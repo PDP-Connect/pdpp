@@ -1897,7 +1897,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
       const matchDetail = await matchingDetail(family);
       let matches = true;
       let unproven = false;
-      let refusedAtReview: number | undefined;
+      const refusals: string[] = [];
+      let acceptancePrivate: number | undefined;
       const trials: MatchedStatusTrials[] = [];
       const inventory = family.privacyStatusChannels;
       const entryPoints = (await oauth(family)).pushedRequests
@@ -1917,7 +1918,23 @@ export const AUTHORIZATION_REVIEW_CASES = [
           const privateTrial = await decidingRun(() =>
             comparison(family, variant, entryPoint, matchDetail, false, inventory, true)
           );
-          refusedAtReview ??= privateTrial.reviewRefusedStatus;
+          if (variant === "declaration-acceptance") {
+            // The privacy premise, on the server this variant was arranged on: "stream absent" is not public invalidity
+            // only if the declaration cannot be had without a credential (Core 1214, 1222). One request with none settles it.
+            const publicAnswer = family.publicDeclaration
+              ? await decidingRun(async () => family.publicDeclaration?.(FIXTURE.stream))
+              : undefined;
+            acceptancePrivate = publicAnswer?.status;
+            if (privateTrial.reviewRefusedStatus !== undefined) {
+              refusals.push(
+                `acceptance variant: stream absent from a non-public declaration; Vana has no private acceptance step (an unauthenticated request for the declaration answered HTTP ${acceptancePrivate ?? "none"}; the owner's review answered HTTP ${privateTrial.reviewRefusedStatus} and no review was shown)`
+              );
+            }
+          } else if (privateTrial.reviewRefusedStatus !== undefined) {
+            refusals.push(
+              `${variant} variant: the owner's review answered HTTP ${privateTrial.reviewRefusedStatus} and no review was shown`
+            );
+          }
           trials.push([decline, privateTrial]);
           matches &&=
             decline.denied &&
@@ -1930,16 +1947,19 @@ export const AUTHORIZATION_REVIEW_CASES = [
             sameTerminal(mask, decline, privateTrial);
         }
       }
+      // A stream absent from a declaration the public can read is public invalidity, not a private acceptance step: the
+      // comparison then decides nothing about privacy, so it is not counted.
+      const premiseHolds = acceptancePrivate === 401 || acceptancePrivate === 403;
       const exchanges = pairVerdict(
         observed(
           "Matched direct and pushed owner interactions",
           matches,
           "Private declaration acceptance, time capability and view availability all matched owner refusal.",
-          refusedAtReview === undefined
+          refusals.length === 0
             ? "A private declaration, time or view variant changed the client-visible transcript."
-            : `A private declaration, time or view variant changed the client-visible transcript: the owner's review of the request answered HTTP ${refusedAtReview} and no review was shown, so the client received no authorization response, where an ordinary owner decline ends in an access_denied callback (Core 1214).`
+            : `A private declaration, time or view variant changed the client-visible transcript, and no review was shown, so the client received no authorization response, where an ordinary owner decline ends in an access_denied callback (Core 1214). ${refusals.join("; ")}.`
         ),
-        unproven
+        unproven || (!matches && !premiseHolds)
       );
       return {
         byRecord: {
