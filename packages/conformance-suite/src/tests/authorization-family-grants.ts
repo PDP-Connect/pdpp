@@ -847,13 +847,33 @@ function representativeStability([first, again]: readonly RepresentativeGrant[])
   );
 }
 
+/**
+ * Whether an OpenID Connect request makes this client's token response carry an ID Token. Only an issued grant decides:
+ * a refused request says nothing about what the AS would have issued, so it is unobserved.
+ */
+async function idTokenIssued(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
+  try {
+    const result = await decidingRun(() => attempt(family, selection(), undefined, identity, { scope: "openid" }));
+    return result.issued ? !!text(result.body.id_token) : undefined;
+  } catch (error) {
+    if (error instanceof CaseStop && error.outcome.outcome !== "error") {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 /** Core 1431 and 2545: compare the same authenticated person's observed ID Token subject across client sectors. */
 function pairwiseIdToken(
   distinct: AssertionOutcome,
-  [first, , other]: readonly RepresentativeGrant[]
+  [first, , other]: readonly RepresentativeGrant[],
+  noSignIn?: AssertionOutcome
 ): AssertionOutcome {
   if (distinct.outcome === "fail") {
     return distinct;
+  }
+  if (noSignIn && !first && !other) {
+    return noSignIn;
   }
   const left = first?.authenticated;
   const right = other?.authenticated;
@@ -2536,9 +2556,9 @@ export const AUTHORIZATION_GRANT_CASES = [
           byRecord: Object.fromEntries(PAIRWISE_IDENTIFIER_RECORDS.map((id) => [id, missing])),
         };
       }
-      const first = await attempt(family, selection());
+      const first = await decidingRun(() => attempt(family, selection()));
       const again = await attempt(family, selection());
-      const separate = await attempt(family, selection(), undefined, other);
+      const separate = await decidingRun(() => attempt(family, selection(), undefined, other));
       [first, again, separate].forEach(requireGrantForDetails);
       // Core 1429: clients that share a sector count as one client. Without a sector identifier URI, the sector is the
       // redirect URI's host, so the two clients are shown to be in different sectors only when those hosts differ.
@@ -2619,6 +2639,33 @@ export const AUTHORIZATION_GRANT_CASES = [
       const representedRecords = representativeOutcomes(first.grant, representatives);
       const distinct = distinctAcrossClients(first.grant, separate.grant, representatives);
       const grantorStability = representativeStability(representatives);
+      // An AS with no representative approval issues no `grantors`, and one whose token responses carry no ID Token
+      // has no `sub` to compare. What it gives a client are then `subject.id` and the instance handles (Core 1431).
+      const noSignIn: AssertionOutcome | undefined = await (async () => {
+        if (family.representativeSessions || [first, separate].some(({ grant }) => "grantors" in grant)) {
+          return undefined;
+        }
+        const tokens = [await idTokenIssued(family, family.client), await idTokenIssued(family, other)];
+        if (tokens.some((issued) => issued !== false)) {
+          return undefined;
+        }
+        const [one, two] = [first.grant, separate.grant];
+        const [oneHandles, twoHandles] = [handlesOf(one), handlesOf(two)];
+        const identifiers =
+          !!text(record(one.subject).id) &&
+          !!text(record(two.subject).id) &&
+          oneHandles.length > 0 &&
+          twoHandles.length > 0;
+        return identifiers
+          ? observed(
+              "Two clients' grants and OpenID Connect token responses",
+              record(one.subject).id !== record(two.subject).id &&
+                !oneHandles.some((handle) => twoHandles.includes(handle)),
+              "The grants name no grantors and the OpenID Connect token responses carry no ID Token, so the identifiers the clients receive are subject.id and the instance handles, and they differ between the clients.",
+              "Two clients were given the same subject.id or instance handle for one subject."
+            )
+          : undefined;
+      })();
       // Stable for one client and different for a second client, with the handle of the first grant in each.
       const instancePairwise =
         Array.isArray(stream(first.grant).instance_ids) &&
@@ -2652,7 +2699,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           "A client's instance handles are the same in its two grants and differ for a second client.",
           "An instance handle is not pairwise for the grant's client."
         ),
-        "AS-29a": pairwiseIdToken(distinct, representatives),
+        "AS-29a": pairwiseIdToken(distinct, representatives, noSignIn),
         "AS-29b": observed(
           "Two client-facing grant series",
           stableForOneClient,
