@@ -185,6 +185,7 @@ export type { CapturedRequest } from "./harness/http-evidence-shape.ts";
 export { captureBodyShape } from "./harness/http-evidence-shape.ts";
 export type { InstructionRecord, InstructionRecordProbe } from "./harness/instruction-record.ts";
 export type {
+  DeploymentLifetimes,
   LifecycleDeployment,
   LifecycleDisposition,
   LifecycleFixture,
