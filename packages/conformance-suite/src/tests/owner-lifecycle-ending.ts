@@ -10,6 +10,7 @@ import type { LifecycleDisposition, LifecycleGrantFixture } from "../harness/lif
 import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { expectedEffect, retentionLimitShown } from "./owner-keep-terms.ts";
 import {
   answer,
   available,
@@ -103,6 +104,24 @@ const COMPROMISED = /\bcompromis(?:e|ed)\b/iu;
 const NOT_COMPROMISED = /(?:not|never) (?:been )?compromised/iu;
 const ORDINARY_USE = /approved purpose/iu;
 const USE_LIMIT = /(?:only|within|limited to)/iu;
+
+/**
+ * Core 1576: keep shows the surviving-use terms. The purpose is the issued one and the text names the approved purpose
+ * and a limit on the use. The typed flags are judged when the deployment serves them; a deployment that serves only
+ * display text is not failed for flags it never sent, and none is filled in for it.
+ */
+function keepTermsShown(keep: Record<string, unknown>, issuedPurpose: unknown): boolean {
+  const text = keep.ordinarySurvivingUse;
+  return (
+    typeof issuedPurpose === "string" &&
+    keep.purpose === issuedPurpose &&
+    (keep.allowsNewUse === undefined || keep.allowsNewUse === false) &&
+    (keep.independentRecipientDisclosure === undefined || keep.independentRecipientDisclosure === false) &&
+    typeof text === "string" &&
+    ORDINARY_USE.test(text) &&
+    USE_LIMIT.test(text)
+  );
+}
 
 function withoutProcessing(outcome: ReturnType<typeof observed>, fixture: OwnerHistoryFixture, lacks: string) {
   if (outcome.outcome !== "pass") {
@@ -216,21 +235,10 @@ const ownerChoices = ownerCase(
       "7.15-11":
         activeArtifact && consumedArtifact
           ? observed(
-              terms.purpose === activeArtifact.artifact.purpose_code &&
-                typeof activeArtifact.artifact.purpose_code === "string" &&
-                terms.allowsNewUse === false &&
-                terms.independentRecipientDisclosure === false &&
-                typeof terms.ordinarySurvivingUse === "string" &&
-                ORDINARY_USE.test(terms.ordinarySurvivingUse) &&
-                USE_LIMIT.test(terms.ordinarySurvivingUse) &&
-                isDeepStrictEqual(terms.retention, activeArtifact.artifact.retention) &&
-                unbounded.purpose === consumedArtifact.artifact.purpose_code &&
-                unbounded.allowsNewUse === false &&
-                unbounded.independentRecipientDisclosure === false &&
-                typeof unbounded.ordinarySurvivingUse === "string" &&
-                ORDINARY_USE.test(unbounded.ordinarySurvivingUse) &&
-                USE_LIMIT.test(unbounded.ordinarySurvivingUse) &&
-                unbounded.retention === null,
+              keepTermsShown(terms, activeArtifact.artifact.purpose_code) &&
+                retentionLimitShown(terms.retention, activeArtifact.artifact.retention) &&
+                keepTermsShown(unbounded, consumedArtifact.artifact.purpose_code) &&
+                retentionLimitShown(unbounded.retention, consumedArtifact.artifact.retention),
               "Keep discloses each surviving purpose and the issued retention ceiling or its absence",
               [activeArtifact.reply, consumedArtifact.reply, response],
               decodedOwner(response)
@@ -267,6 +275,12 @@ const ownerChoices = ownerCase(
     await fixture.ownerEnd([ended.grantId], { [ended.grantId]: "keep" });
     const endedAnswer = await query(ended);
     const processing = await ownerProcessingControls(fixture);
+    // The role each grant must have comes from the read state the suite observes for it, not from how it was made.
+    // Core 1483: "The end of the window ends read access only." A consumed grant whose window closed is still to be ended.
+    const observedRoles = {
+      live: expectedEffect(answer(await query(active), active.grantId).read_state as string | undefined),
+      consumed: expectedEffect(answer(await query(consumed), consumed.grantId).read_state as string | undefined),
+    };
     const extendedReview = await review({ clientId: active.clientId });
     const c = ownerRow(extendedReview, ended.grantId);
     const liveRow = ownerRow(extendedReview, active.grantId);
@@ -276,8 +290,10 @@ const ownerChoices = ownerCase(
         status(endedAnswer, ended.grantId, "revoked", "permitted") &&
         // Setup can stop after issuing a processing grant. Its absence from our evidence is not a bad roster.
         ("outcome" in processing || list(body(extendedReview).grants).length === 3 + processing.grants.length) &&
-        liveRow.effect === "end-grant" &&
-        consumedRow.effect === "record-disposition" &&
+        observedRoles.live !== undefined &&
+        liveRow.effect === observedRoles.live &&
+        observedRoles.consumed !== undefined &&
+        consumedRow.effect === observedRoles.consumed &&
         c.effect === "record-disposition" &&
         c.readState === "revoked",
       "Disconnect includes a live grant, a consumed grant and a separately ended grant with held data",
@@ -785,7 +801,10 @@ const decommission = ownerCase(
     ];
     const first = await fixture.ownerHistory.view("decommission");
     const roster = observed(
-      offersDecommissionDispositions(list(body(first).grants), grants.map(({ grantId }) => grantId)),
+      offersDecommissionDispositions(
+        list(body(first).grants),
+        grants.map(({ grantId }) => grantId)
+      ),
       "Decommission offers a disposition for every grant with a held copy",
       [first],
       decodedOwner(first)

@@ -13,6 +13,7 @@ export type OwnerLifecycleFault =
   | "malformed-owner-review"
   | "preselect-disposition"
   | "omit-single-use"
+  | "record-for-live-grant"
   | "omit-retention-limit"
   | "omit-delete-scope"
   | "apply-one-choice-to-all"
