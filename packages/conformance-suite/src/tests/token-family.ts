@@ -25,6 +25,7 @@ import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
 import { isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
+import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
 
 const BEARER_CHALLENGE = /^\s*Bearer\b/iu;
 const BEARER_SCHEME = /^\s*Bearer\b(?<parameters>[\s\S]*?)(?=,\s*(?:Basic|Digest)\b|$)/iu;
@@ -2462,23 +2463,19 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
 });
 
 const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token", async (family) => {
-  const advance = needed(
-    family.controls?.advanceTo,
-    reason.control("tokens.controls.advanceTo", "Controlled clock for the grant expiry")
-  );
   needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
-  const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
   const as = await oauth(family);
-  const granted = await issue(family, as, false, { expiresAt: expiresAt.toISOString().replace(FRACTION, "Z") });
+  const granted = await issue(family, as, false, { expiresAt: requestedGrantEnding() });
   const refresh = needed(
     granted.refresh,
     reason.fixture("refresh-credential-continuous-grant", "Refresh credential of a continuous grant")
   );
+  const ending = answeredGrantEnding(granted.grant.expires_at);
   established(
     tokenObservation(await family.introspect(granted.token)).active === true,
     reason.fixture("initially-active-token-status", "Initially active token status")
   );
-  await advance(expiresAt.getTime() + 1000);
+  await waitPastEnding(ending);
   const token = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
   const refreshed = await as.refresh(refresh).catch(() => undefined);
   const lifecycleResponse = await as.lifecycle(granted.id, refresh).catch(() => undefined);

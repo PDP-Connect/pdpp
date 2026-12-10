@@ -25,8 +25,10 @@ import {
 } from "./legacy-outcome-kit.ts";
 import { failedCaseVerdict } from "./legacy-record-kit.ts";
 import type { LegacyAssertionResult } from "./legacy-view.ts";
+import { peerClock, sharedRealTimeRun } from "./real-time-case.ts";
 import {
   CONFIDENTIAL,
+  cites,
   expectedCleanOutcome,
   expectedFailingCaseIds,
   isAllowedFaultOutcome,
@@ -43,17 +45,19 @@ const object = (value: unknown): Record<string, unknown> =>
 const subject = { id: "Core client peer", version: "0.1", limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT] };
 const plan = TOKEN_LIFECYCLE_CASES.flatMap(familyPlanItems);
 
-async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) {
-  const registration = CONFIDENTIAL.has(testCase.requirements[0].id)
-    ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
-    : undefined;
-  const peer = await startClientFixture(undefined, registration, undefined, undefined, { clock: () => now });
-  try {
-    peer.tokenLifecycle.fault(fault);
-    return await runFamilyAssertions(testCase, { families: { tokens: peer.tokenLifecycle } });
-  } finally {
-    await peer.close();
-  }
+function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) {
+  return sharedRealTimeRun(testCase, fault, fault !== undefined && cites(testCase, fault), async (injected) => {
+    const registration = CONFIDENTIAL.has(testCase.requirements[0].id)
+      ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
+      : undefined;
+    const peer = await startClientFixture(undefined, registration, undefined, undefined, peerClock(testCase, now));
+    try {
+      peer.tokenLifecycle.fault(injected);
+      return await runFamilyAssertions(testCase, { families: { tokens: peer.tokenLifecycle } });
+    } finally {
+      await peer.close();
+    }
+  });
 }
 
 /** One case's result. A case that decides its records one by one reports its first record here. */
@@ -290,7 +294,7 @@ async function runWithTokenEndpoint(caseId: string, answer: (form: URLSearchPara
     caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
       ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
       : undefined;
-  const peer = await startClientFixture(undefined, registration, undefined, undefined, { clock: () => now });
+  const peer = await startClientFixture(undefined, registration, undefined, undefined, peerClock(testCase, now));
   const realFetch = globalThis.fetch;
   globalThis.fetch = (input, init) => {
     const body = typeof init?.body === "string" ? new URLSearchParams(init.body) : undefined;
@@ -310,7 +314,7 @@ async function runWithTokenEndpoint(caseId: string, answer: (form: URLSearchPara
 async function runWithTokenFamily(caseId: string, change: (family: TokenLifecycleFamily) => TokenLifecycleFamily) {
   const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === caseId);
   assert.ok(testCase, caseId);
-  const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, peerClock(testCase, now));
   try {
     return await runCaseResult(testCase, { families: { tokens: change(peer.tokenLifecycle) } });
   } finally {
@@ -350,7 +354,7 @@ async function runWithFetchRewrite(
     caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"
       ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
       : undefined;
-  const peer = await startClientFixture(undefined, registration, undefined, undefined, { clock: () => now });
+  const peer = await startClientFixture(undefined, registration, undefined, undefined, peerClock(testCase, now));
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const request = input instanceof Request ? input : new Request(input, init);
