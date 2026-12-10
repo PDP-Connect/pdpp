@@ -35,6 +35,7 @@ import {
   INSTANT_RANGE,
   MINIMUM_RANGE,
   mainStream,
+  ORDINARY_INSTANT_RANGE,
   PURPOSE_CODE,
   PURPOSE_DESCRIPTION,
   RETENTION,
@@ -1455,16 +1456,18 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
+      // Millisecond-aligned bounds: the duty here is the empty stream, not date-time precision, and an owner surface that
+      // keeps whole milliseconds must still be able to name the window.
       const stream = {
         name: FIXTURE.dateTime,
         fields: [FIXTURE.minimum],
         time_range: INSTANT_MINIMUM_CEILING,
-        minimum: { fields: [FIXTURE.minimum], time_range: instantMinimum },
+        minimum: { fields: [FIXTURE.minimum], time_range: ORDINARY_INSTANT_RANGE },
         necessity: "required",
       };
       const result = await finish(
         await select(fixture, detail([stream]), {
-          streams: [{ name: stream.name, fields: stream.minimum.fields, timeRange: instantMinimum }],
+          streams: [{ name: stream.name, fields: stream.minimum.fields, timeRange: ORDINARY_INSTANT_RANGE }],
         })
       );
       if ("verdict" in result) {
@@ -1481,7 +1484,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const row = singleStream(grant?.streams);
       return row?.name === stream.name &&
         exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]) &&
-        isDeepStrictEqual(row.time_constraint, { field: FIXTURE.instantField, type: "date-time", ...instantMinimum })
+        isDeepStrictEqual(row.time_constraint, { field: FIXTURE.instantField, type: "date-time", ...ORDINARY_INSTANT_RANGE })
         ? pass(decisive(outcome))
         : fail(
             "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records."
