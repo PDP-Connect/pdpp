@@ -142,6 +142,31 @@ it("P1 does not treat a temporarily unavailable disposition read as a failed dis
   }
 });
 
+it("P7 accepts the product's own explanation and still fails a missing explanation", async () => {
+  const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/P7-security-revocation-offers-later-disposition")
+  );
+  assert.ok(scenario);
+  for (const [display, expected] of [["We stopped access because the app was compromised.", "pass"], ["  ", "fail"]] as const) {
+    let reviewed = false;
+    const target = lifecycleTarget((fixture) => {
+      const { ownerReview } = fixture;
+      assert.ok(ownerReview);
+      return {
+        async ownerReview(...args) {
+          const review = await ownerReview(...args);
+          reviewed = review.grants.length > 0;
+          return { ...review, grants: review.grants.map((row) => ({ ...row, reason: display })) };
+        },
+      };
+    });
+    // biome-ignore lint/performance/noAwaitInLoops: Each run uses its own owner display.
+    const result = await runCase(scenario, makeContext(target, []));
+    assert.equal(reviewed, true);
+    assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
+  }
+});
+
 it("D5 permits omission of the deletion date, but a displayed date still needs the receipt boundary", async () => {
   const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
     caseId.endsWith("/D5-deletion-date-only-after-authenticated-receipt")
