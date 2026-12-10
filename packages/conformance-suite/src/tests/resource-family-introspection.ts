@@ -66,6 +66,25 @@ function challengesInvalidToken(response: PdppResponse): boolean {
   return false;
 }
 
+/**
+ * Whether the target can record the RS-to-AS introspection calls. A facet whose `calls` stops with a typed reason
+ * (a co-located product exposes no such route) records nothing, so it does not stand in for a cooperating AS.
+ */
+function capturesIntrospectionCalls(family: ResourcesFamily): boolean {
+  if (!family.introspection) {
+    return false;
+  }
+  try {
+    family.introspection.calls();
+    return true;
+  } catch (error) {
+    if (isStop(error)) {
+      return false;
+    }
+    throw error;
+  }
+}
+
 function facetOf(family: ResourcesFamily): ResourceIntrospectionFacet {
   return needed(
     family.introspection,
@@ -229,7 +248,7 @@ const oneAuthenticatedCall = defineCase(
   async (family, context) => {
     const colocated = topologyEvidence(context, "co-located");
     if (
-      !(family.introspection || family.openSeparatedResources) &&
+      !(capturesIntrospectionCalls(family) || family.openSeparatedResources) &&
       family.resourceTopology !== "separated" &&
       colocated
     ) {
@@ -237,7 +256,7 @@ const oneAuthenticatedCall = defineCase(
       return {
         byRecord: {
           "8.L2006c": observedConditionAbsent("8.L2006c", colocated),
-          "8.3-1": uncaptured,
+          "8.3-1": observedConditionAbsent("8.3-1", colocated),
           "8.L1957a": uncaptured,
         },
       };
@@ -714,7 +733,7 @@ const grantContext = defineCase(
   async (family, context) => {
     const colocated = topologyEvidence(context, "co-located");
     if (
-      !(family.introspection || family.openSeparatedResources) &&
+      !(capturesIntrospectionCalls(family) || family.openSeparatedResources) &&
       family.resourceTopology !== "separated" &&
       colocated
     ) {
@@ -722,7 +741,7 @@ const grantContext = defineCase(
         byRecord: Object.fromEntries(
           GRANT_CONTEXT_RECORDS.map((id) => [
             id,
-            id === "8.L2006b"
+            id === "8.L2006b" || id === "8.3-17b"
               ? observedConditionAbsent(id, colocated)
               : ({ outcome: "not-run", reason: reason.fixture("capture", CAPTURE) } as const),
           ])
@@ -898,7 +917,9 @@ async function ownerReadsAroundDisconnect(
       `An owner connection ended through the owner route (it answered ${ended.status})`
     )
   );
-  seen.cite("The owner ended one of two connections through the product's own owner route and the product accepted it.");
+  seen.cite(
+    "The owner ended one of two connections through the product's own owner route and the product accepted it."
+  );
   return { before, after: await seen.get(family, path, { token, query }) };
 }
 

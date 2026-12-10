@@ -1,0 +1,60 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A co-located product offers a facet that can answer for a revoked bearer but cannot record the resource server's own
+// lookups. Its facet must not stop the two introspection cases from taking the co-located route: the records whose Core
+// condition is a separated deployment are then not applicable, and the rest are not run, with no call log invented.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { stop } from "../src/harness/case-stop.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+
+const MANIFEST = {
+  kind: "role-manifest",
+  source: "synthetic AS/RS role inventory",
+  observedState: "co-located",
+  sha256: "7".repeat(64),
+} as const;
+
+const SEPARATED_ONLY = {
+  "8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection": ["8.L2006c", "8.3-1"],
+  "8.L2006b/rs-enforces-the-grant-context-from-the-answer": ["8.L2006b", "8.3-17b"],
+} as const;
+
+for (const [caseId, notApplicable] of Object.entries(SEPARATED_ONLY)) {
+  test(`${caseId}: a facet that cannot record calls leaves the separated-only records not applicable`, async () => {
+    const probe = RESOURCE_CASES.find((item) => item.caseId === caseId);
+    assert.ok(probe);
+    const standIn = await startResourceStandIn();
+    try {
+      const facet = {
+        calls: () => {
+          throw stop.control("resources.introspection.calls", "not recorded");
+        },
+      };
+      const resources = {
+        ...standIn,
+        introspection: facet,
+        openSeparatedResources: undefined,
+        resourceTopology: undefined,
+      } as unknown as typeof standIn;
+      const rows = await runFamilyAssertions(probe, {
+        families: { resources },
+        applicability: { topology: { state: "co-located", evidence: [MANIFEST] } },
+      });
+      for (const row of rows) {
+        const id = row.caseId.slice(caseId.length + 1);
+        assert.equal(
+          row.outcome,
+          notApplicable.includes(id as never) ? "not-applicable" : "not-run",
+          `${id}: ${JSON.stringify(row)}`
+        );
+      }
+    } finally {
+      await standIn.close();
+    }
+  });
+}
