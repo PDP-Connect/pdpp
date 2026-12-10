@@ -20,7 +20,8 @@ export type TokenRoute =
   | "RS ordinary read"
   | "Token introspection"
   | "Owner approval callback"
-  | "Owner erasure confirmation";
+  | "Owner erasure confirmation"
+  | "Owner action ending grants";
 
 interface Capture {
   readonly decoded: boolean;
@@ -75,6 +76,17 @@ export class TokenFamilyCapture {
       observation:
         `Redirect endpoint matched=${matchesRedirect}; ` +
         `state matched=${hasExpectedState}; code=${present(hasCode)}.`,
+    });
+  }
+
+  /** The owner action's own answer: only whether it decoded to a result with a per-grant list. */
+  ownerEnding(status: number, body: unknown): void {
+    const result = fields(fields(body)?.result);
+    const listed = Array.isArray(result?.grants) ? result.grants.length : undefined;
+    this.exchanges.push({
+      route: "Owner action ending grants",
+      decoded: listed !== undefined && typeof result?.complete === "boolean",
+      observation: `HTTP ${status}; result complete=${String(result?.complete)}; grants listed=${String(listed)}.`,
     });
   }
 

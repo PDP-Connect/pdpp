@@ -497,6 +497,7 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   "S10-revocation-15": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "AS-8": ["Token introspection"],
   "7.18-29": ["Owner erasure confirmation"],
+  "AS-44h": ["Owner action ending grants"],
   "AS-9": ["POST token endpoint (authorization code)", "Token introspection"],
   "S10-token-security-12": [
     "POST token endpoint (authorization code)",
@@ -4377,6 +4378,7 @@ const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", a
   const second = await issue(family, as);
   const wanted = [first.id, second.id];
   const answer = await arrange("Owner action ending two grants of one client", () => endMany(wanted, "keep"));
+  family.capture.ownerEnding(answer.status, answer.body);
   const result = object(object(answer.body).result);
   const listed = rows(result.grants).map(object);
   if (!(Array.isArray(result.grants) && typeof result.complete === "boolean")) {
