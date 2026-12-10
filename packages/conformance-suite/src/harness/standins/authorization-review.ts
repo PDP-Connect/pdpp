@@ -272,13 +272,13 @@ function validatedNameFor(names: IdentityNames, fault: AuthorizationFault | unde
   return names.registration ?? names.statement ?? names.binding;
 }
 
-/** The client's declared commitments, Unicode-normalized for display. */
-function normalizedCommitments(detail: Detail): string[] {
+/** The client's declared commitments, bound exactly as sent: Core names no normalization form. */
+function sentCommitments(detail: Detail): string[] {
   const claims = object(detail.client_claims)?.commitments;
   if (!Array.isArray(claims)) {
     return [];
   }
-  return claims.filter((value): value is string => typeof value === "string").map((value) => value.normalize("NFC"));
+  return claims.filter((value): value is string => typeof value === "string");
 }
 
 /** Core 6.R1091-2: when the description is present, the review displays it; the fault drops it. */
@@ -339,8 +339,8 @@ export function renderReview(
   if (fault === "6.1-7") {
     delete links.tos_uri;
   }
-  const normalized = normalizedCommitments(detail);
-  const [claim] = normalized;
+  const sent = sentCommitments(detail);
+  const [claim] = sent;
   const localized = localizedLabel(options.language, params.get("ui_locales") ?? "", fault);
   const shownLabel =
     declarationText === undefined
@@ -370,7 +370,7 @@ export function renderReview(
       earlierDeclarationLabels: [],
       disclosureStatements: statements,
       ...(timeExplanation ? { timeExplanation, timeExplanationLanguage: "en" } : {}),
-      ...claimTerms(claim, normalized, clientId, fault),
+      ...claimTerms(claim, sent, clientId, fault),
     },
     fault
   );

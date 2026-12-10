@@ -22,7 +22,7 @@ import type {
 } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import {
   callback,
   decideSentRefusals,
@@ -901,45 +901,55 @@ export function verdictOver(
   return observed(source, true, success, "");
 }
 
-/** Core 7.2-10: the approval artifact and the review revision bind the normalized exact claims, attributed to the client. */
-function bindsClaims({
+/**
+ * Core 7.2-10: the approval artifact and the review revision bind the exact claims, attributed to the client. The claims
+ * are compared as sent, by code-point equality: Core names no normalization form, so none is imposed. The same request
+ * with different claims shows whether the revision and the artifact move with the claims.
+ */
+function claimBindingConditions({
   artifact,
-  changedRevision,
+  changed,
   clientId,
   clientName,
-  expected,
   retained,
   revision,
+  sent,
 }: {
   readonly artifact: AuthorizationReviewTerms | null;
-  readonly changedRevision: string;
+  readonly changed: { readonly artifact: AuthorizationReviewTerms | null; readonly revision: string };
   readonly clientId: string;
   readonly clientName?: string;
-  readonly expected: readonly string[];
   readonly retained: AuthorizationReviewTerms | null;
   readonly revision: string;
-}): AssertionOutcome {
-  const source = "Final review, approval artifact, review revisions and retained consent evidence";
-  if (artifact?.clientClaims === undefined || artifact.claimPresentation === undefined) {
-    return {
-      outcome: "not-run" as const,
-      reason: reason.fixture(
-        "approval-artifact-and-rendered-client-claim",
-        "An approval artifact for a review that rendered client claims, with their client attribution"
-      ),
-    };
-  }
-  return observed(
-    source,
-    isDeepStrictEqual(artifact.clientClaims, expected) &&
-      (artifact.claimPresentation.attributedTo === clientId ||
-        (clientName !== undefined && artifact.claimPresentation.attributedTo === clientName)) &&
-      artifact.clientId === clientId &&
-      isDeepStrictEqual(retained?.clientClaims, expected) &&
-      revision !== changedRevision,
-    "The artifact and the retained evidence carry the normalized claims attributed to the client, and the review revision differs when only the claims differ.",
-    "The approval artifact or retained evidence lacks the exact normalized claims or their client attribution, or the review revision does not change when the claims change."
-  );
+  readonly sent: readonly string[];
+}): Condition[] {
+  const attributedTo = artifact?.claimPresentation?.attributedTo;
+  const moved = artifact?.clientClaims !== undefined && changed.artifact?.clientClaims !== undefined;
+  return [
+    equals("approval artifact claims (code-point equality with the claims sent)", artifact?.clientClaims, sent),
+    {
+      name: "approval artifact claim attribution",
+      ok: attributedTo === undefined ? undefined : attributedTo === clientId || attributedTo === clientName,
+      observed: attributedTo,
+      expected: `${clientName ?? "the requester's name"} or ${clientId}`,
+    },
+    equals("approval artifact client id", artifact?.clientId, clientId),
+    {
+      name: "review revision after only the claims changed (it must move with the claims)",
+      ok: revision !== changed.revision,
+      observed: changed.revision,
+      expected: `a value other than ${revision}`,
+    },
+    {
+      name: "approval artifact claims after only the claims changed (they must move with the claims)",
+      ok: moved ? !isDeepStrictEqual(artifact?.clientClaims, changed.artifact?.clientClaims) : undefined,
+      observed: changed.artifact?.clientClaims,
+      expected: `claims other than ${shownValue(artifact?.clientClaims)}`,
+    },
+    ...(retained?.clientClaims === undefined
+      ? []
+      : [equals("retained claims (code-point equality with the claims sent)", retained.clientClaims, sent)]),
+  ];
 }
 
 // One exchange decides these records: the requester, the claims and their categories on the final review, and the retained record.
@@ -1171,15 +1181,23 @@ export const AUTHORIZATION_REVIEW_CASES = [
         }),
       })
     );
-    const claimBinding = bindsClaims({
-      artifact,
-      clientId: family.client.id,
-      ...(typeof shown?.requesterLabel === "string" ? { clientName: shown.requesterLabel } : {}),
-      expected: claims.map((claim) => claim.normalize("NFC")),
-      retained,
-      revision: review.revision,
-      changedRevision: changedClaims.revision,
-    });
+    const claimBinding = verdictOver(
+      "Final review, approval artifact, review revisions and retained consent evidence",
+      claimBindingConditions({
+        artifact,
+        changed: { artifact: changedClaims.artifact, revision: changedClaims.revision },
+        clientId: family.client.id,
+        ...(typeof shown?.requesterLabel === "string" ? { clientName: shown.requesterLabel } : {}),
+        retained,
+        revision: review.revision,
+        sent: claims,
+      }),
+      "The artifact carried the exact claims attributed to the client, and the revision and artifact moved when only the claims changed.",
+      {
+        code: "approval-artifact-and-rendered-client-claim",
+        need: "An approval artifact for a review that rendered client claims, with their client attribution",
+      }
+    );
     const code = callback(finished, family.client)?.get("code");
     const reply = code ? await decidingRun(() => client.redeem(code)) : undefined;
     const grant = reply?.status === 200 ? dataAccessGrant(record(await reply.json()).authorization_details) : undefined;
@@ -1239,18 +1257,21 @@ export const AUTHORIZATION_REVIEW_CASES = [
       observed: presentation?.attributedTo,
       expected: `${shown?.requesterLabel ?? "the requester's name"} or ${family.client.id}`,
     };
-    // Rendering and attribution (Core 1051) judge what the page shows once normalized; the exact normalized form bound into the
-    // artifact (Core 1053) is judged on the artifact alone.
+    // Rendering and attribution (Core 1051) judge what the page shows once normalized. Binding (Core 1053) is exact: the
+    // claims sent, shown, bound into the artifact and, where read, retained, are equal by code-point equality. Core names
+    // no normalization form, so none is imposed.
     const shownClaims = equals(
       "client claims shown on the final review (compared after Unicode normalization)",
       shown?.clientClaims?.map((claim) => claim.normalize("NFC")),
       expectedClaims
     );
-    const artifactNormalized = equals(
-      "client claims bound into the approval artifact (normalized to NFC)",
-      artifact?.clientClaims,
-      expectedClaims
-    );
+    const exactClaims = (name: string, found: readonly string[] | undefined) =>
+      equals(`${name} (code-point equality with the claims sent)`, found, claims);
+    const exactBinding = [
+      exactClaims("client claims shown on the final review", shown?.clientClaims),
+      exactClaims("client claims bound into the approval artifact", artifact?.clientClaims),
+      ...(retained?.clientClaims === undefined ? [] : [exactClaims("retained client claims", retained.clientClaims)]),
+    ];
     const treatments = equals(
       "four distinct presentation treatments (claim, declaration, field, purpose)",
       approaches,
@@ -1299,11 +1320,19 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const retainedClaims = equals("retained client claims", retained?.clientClaims, shown?.clientClaims);
     const retainedPresentation = equals("retained claim presentation", retained?.claimPresentation, presentation);
     const grantRead = retainedDisplay !== undefined;
-    const retainedMetadata = equals(
-      "retained client_display (name and links)",
-      presented(retainedDisplay),
-      presented(shown?.clientDisplay),
-      grantRead
+    // Every member the grant retained in client_display is compared with what the page presented, and so is every member the
+    // page presented: a logo the grant kept when the page showed a monogram is a difference.
+    const presentedDisplay = shown?.clientDisplay;
+    const retainedMetadata = [
+      ...new Set([
+        "name",
+        "policy_uri",
+        "tos_uri",
+        ...Object.keys(retainedDisplay ?? {}),
+        ...Object.keys(presentedDisplay ?? {}),
+      ]),
+    ].map((member) =>
+      equals(`retained client_display.${member}`, retainedDisplay?.[member], presentedDisplay?.[member], grantRead)
     );
     const retainedPolicy = equals(
       "retained policy_uri",
@@ -1329,6 +1358,15 @@ export const AUTHORIZATION_REVIEW_CASES = [
       shown?.clientDisplay?.tos_uri,
       grantRead
     );
+    // Whether the page keeps the data container apart from the other categories is a person's reading of the page, not a
+    // difference between HTML elements.
+    const dataContainerReading: AssertionOutcome = {
+      outcome: "not-run" as const,
+      reason: reason.input(
+        INPUT.review("human-reading-of-data-container"),
+        "Human reading of data container: whether the final owner review keeps the data container distinct from the other categories is read from the page capture (the final review page in the run's pages folder), not judged from a difference between HTML elements."
+      ),
+    };
     const source = "Final owner consent, approval artifact and retained record";
     const judge = (conditions: readonly Condition[], success: string) =>
       verdictOver(source, conditions, success, {
@@ -1355,23 +1393,26 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "AS-7b-mn": judge([inlineName, clientAttribution, shownClaims], "The claims were attributed to the client."),
         "6.R1051-1": judge([clientAttribution, shownClaims], "The claims were rendered and attributed to the client."),
         "6.R1051-2": judge([treatments], "Claims were not rendered in the register of protocol terms."),
-        "6.R1069-1": judge([treatments], "The four categories were rendered distinctly."),
-        "6.R1069-2": judge([treatments], "The four categories were not flattened into one surface."),
+        "6.R1069-1": dataContainerReading,
+        "6.R1069-2": dataContainerReading,
         // The approval artifact and the retained record.
         "AS-7c": judge(
           [approved, artifactClient, artifactClaims, artifactDisplay],
           "The approval artifact bound the client, claims and display."
         ),
         "6.R1053-1": judge(
-          [artifactNormalized, artifactAttribution],
-          "The artifact bound the exact claims attributed to the client."
+          [...exactBinding, artifactAttribution],
+          "The claims sent were shown, bound into the artifact and, where read, retained, equal by code-point equality, attributed to the client."
         ),
         "6.R1053-2": judge([retainedClaims, retainedPresentation], "The retained record preserved the claim binding."),
         "7.2-9": judge(
           [artifactDisplay, retainedClaims],
           "The artifact bound the display and the retained record kept the claims."
         ),
-        "7-1379-5": judge([approved, retainedMetadata], "The retained client_display was the metadata presented."),
+        "7-1379-5": judge(
+          [approved, ...retainedMetadata],
+          "Every member of the retained client_display was the metadata presented."
+        ),
         "7-1379-7": judge(
           [approved, presentedPolicy, omittedTerms, retainedPolicy, retainedTerms],
           "The retained links were the exact URIs presented."
