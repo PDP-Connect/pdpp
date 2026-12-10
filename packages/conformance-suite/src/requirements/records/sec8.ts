@@ -3308,6 +3308,26 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "After selecting a contract, the RS MUST include exactly one `PDPP-Version` response field containing the selected identifier on every response it generates for that operation, including errors, `HEAD` responses, and blob redirects.",
     trigger: { kind: "unconditional" },
   },
+  // Split of 8.17-12 by response kind. Core states no condition for either, so each stays unconditional: 8.17-12
+  // is decided on the responses the case observes (the success and the error), and these two name the kinds it does not.
+  {
+    id: "8.17-12-hd",
+    coreLine: 2486,
+    level: "must",
+    role: "resource-server",
+    evidenceMethod: "exchange",
+    text: "After selecting a contract, the RS MUST include exactly one `PDPP-Version` response field containing the selected identifier on every response it generates for that operation, including errors, `HEAD` responses, and blob redirects.",
+    trigger: { kind: "unconditional" },
+  },
+  {
+    id: "8.17-12-br",
+    coreLine: 2486,
+    level: "must",
+    role: "resource-server",
+    evidenceMethod: "exchange",
+    text: "After selecting a contract, the RS MUST include exactly one `PDPP-Version` response field containing the selected identifier on every response it generates for that operation, including errors, `HEAD` responses, and blob redirects.",
+    trigger: { kind: "unconditional" },
+  },
   {
     id: "8.17-13",
     coreLine: 2486,

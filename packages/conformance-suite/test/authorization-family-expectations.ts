@@ -23,7 +23,10 @@ export const policyExpiryForCase = (caseId: string): boolean => POLICY_EXPIRY_CA
 // The processing-authority duties need a registered profile; none is registered, so they are Not applicable (Core 2660).
 export const NOT_APPLICABLE_ON_STAND_IN = [
   "7-1389-5",
+  "7-1385-4",
   "7-1391-6",
+  "7-1391-7",
+  "AS-14c-after",
   ...PROCESSING_ABSENCE_RECORDS,
   "AS-37c",
   "AS-37d",

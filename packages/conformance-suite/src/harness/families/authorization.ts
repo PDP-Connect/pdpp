@@ -233,6 +233,12 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
      */
     readonly submit?: (document: Readonly<Record<string, unknown>>) => Promise<import("../adapter.ts").DeclarationOutcome | null>;
     /**
+     * Offer a declaration pointer (an HTTPS URL the AS is asked to retrieve a declaration from) on the product's own
+     * route for it, and report the AS's decision with the request that was sent. Absent when the product has no such
+     * route; the suite then reads no pointer observable and the retrieval duties it would decide stay Not run.
+     */
+    readonly pointer?: (url: string) => Promise<import("../adapter.ts").DeclarationOutcome | null>;
+    /**
      * What the product serves back for an accepted declaration revision. Tests that judge retention (AS-12 view
      * membership, 5.10-4 equivocation) require it and are Not run without it. It never stands in for an input.
      */

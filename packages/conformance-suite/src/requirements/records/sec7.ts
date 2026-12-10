@@ -1029,7 +1029,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The exact set of processing permissions the owner approved, as unique absolute URIs.",
-    trigger: { kind: "unconditional" },
+    // Core 1385, same row: the member exists only when a permission was approved.
+    trigger: { kind: "core-condition", coreLine: 1385, condition: "Present only when non-empty" },
   },
   {
     id: "7-1385-5",
@@ -1184,7 +1185,8 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "A processing permission is carried only in `processing_permissions`, never in `extensions`.",
-    trigger: { kind: "unconditional" },
+    // Core 1391, same row: `extensions` is an optional object, so a grant without it carries nothing there.
+    trigger: { kind: "core-condition", coreLine: 1391, condition: "Optional object keyed by absolute profile URI. Core preserves or ignores an unknown extension value" },
   },
   {
     id: "7.2-18",

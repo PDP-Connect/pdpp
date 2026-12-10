@@ -1006,6 +1006,8 @@ const versioning = defineCase(
     "8.17-10",
     "8.17-11",
     "8.17-12",
+    "8.17-12-hd",
+    "8.17-12-br",
     "8.17-13",
     "8.17-18",
   ],
@@ -1250,6 +1252,22 @@ const versioning = defineCase(
         ),
         "8.17-11": joinOutcomes([aliasParam.outcome(), malformedParamOutcome]),
         "8.17-12": joinOutcomes([exactOutcome, main.outcome()]),
+        // Core 2486 names no condition for a HEAD or a blob-redirect response, so these stay unconditional. Neither
+        // is read here (the case reads list and detail responses), so each is a named not-run, never a pass.
+        "8.17-12-hd": {
+          outcome: "not-run" as const,
+          reason: reason.fixture(
+            "head-response-version-header",
+            "A HEAD request on a version-selected resource and the version header of its response."
+          ),
+        },
+        "8.17-12-br": {
+          outcome: "not-run" as const,
+          reason: reason.fixture(
+            "blob-redirect-response-version-header",
+            "A signed blob redirect response and its version header; the kit's signed-blob-redirect answer is No."
+          ),
+        },
         "8.17-13": joinOutcomes([aliasFallback.outcome(), malformedOmissionOutcome]),
         "8.17-18": binding,
       },

@@ -82,6 +82,21 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
         "A valid `op: upsert` RECORD in an `append_only` stream is a duplicate when a record with the same canonical key is already stored for the same source, stream and instance",
     },
   },
+  // Split of 4.2-1b: 4.2-1b is the change-history event; this one is the stored version, which Core gives no HTTP surface.
+  {
+    coreLine: 274,
+    evidenceMethod: "isolated-control",
+    id: "4.2-1b-v",
+    level: "must-not",
+    role: "resource-server",
+    text: "The resource server MUST leave the stored record, including its `emitted_at`, unchanged, and MUST NOT create a version or a change-history event.",
+    trigger: {
+      kind: "core-condition",
+      coreLine: 274,
+      condition:
+        "A valid `op: upsert` RECORD in an `append_only` stream is a duplicate when a record with the same canonical key is already stored for the same source, stream and instance",
+    },
+  },
   {
     coreLine: 274,
     evidenceMethod: "isolated-control",

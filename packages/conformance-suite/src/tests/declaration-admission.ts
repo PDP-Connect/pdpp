@@ -59,7 +59,7 @@ export const editBooks =
   (revision) =>
     declaration(revision, { streams: [{ ...books, ...changes }, history] });
 const editSchema = (changes: Document): Change => editBooks({ schema: { ...schema, ...changes } });
-const editTitleSchema = (reference: Document): Change =>
+export const editTitleSchema = (reference: Document): Change =>
   editSchema({
     $defs: { title: { ...schema.properties.title, $dynamicAnchor: "book-title" } },
     properties: { ...schema.properties, title: reference },

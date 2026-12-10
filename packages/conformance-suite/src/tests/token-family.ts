@@ -2969,18 +2969,14 @@ const requestErrors = defineCase(
         ),
         "7-1739-1": capture.attach(
           !authLegApplies
-            ? {
-                outcome: "not-applicable",
-                condition: {
-                  coreLine: 1739,
-                  condition: "failed client authentication (the AS registers confidential clients)",
-                },
-                evidence: [
-                  {
-                    source: "Lifecycle request with client credentials for an unknown client",
-                    observation: `The public-client fixture has no secret to get wrong; the AS answered HTTP ${wrongSecret.status} to an unknown client id, not as failed client authentication.`,
-                  },
-                ],
+            ? // Core 1739 states no condition for the failed-authentication half, so the record stays unconditional:
+              // with no client secret to get wrong, that half is unexercised and the record is a named not-run.
+              {
+                outcome: "not-run" as const,
+                reason: reason.fixture(
+                  "confidential-client-lifecycle-authentication",
+                  `A registered client with a secret to get wrong. The public-client fixture has none; the AS answered HTTP ${wrongSecret.status} to an unknown client id, not as failed client authentication.`
+                ),
               }
             : judgement(
             "Malformed request and failed client authentication",

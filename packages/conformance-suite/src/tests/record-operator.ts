@@ -142,7 +142,11 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
     ? inconclusive("A decided readback of the original record after the duplicate.", storedEvidence)
     : storedDecision;
   const historyVerdict = duplicateHistoryVerdict(opened, delta);
-  const byRecord = { "4.2-1a": stored, "4.2-1b": historyVerdict };
+  const byRecord = {
+    "4.2-1a": stored,
+    "4.2-1b": historyVerdict,
+    "4.2-1b-v": duplicateVersionVerdict(opened, delta),
+  };
   const expected = variant === "retry" ? ["accepted", "duplicate"] : ["conflict"];
   if (!expected.includes(result)) {
     return { ...fail(`The producer observed ${result} for the ${variant} submission.`, evidence), byRecord };
@@ -157,22 +161,32 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
 }
 
 /**
- * Whether the duplicate left a change-history event. Only the product's own sync answer decides: a delta from the
- * pre-duplicate checkpoint that carries a record is an event, and fails. Core names no HTTP surface for stored versions
- * or for history written outside the sync stream, so the fixture's durable counts never decide (they are the adapter's
- * claim, not an answer); with no event visible the "no version or change-history event" leg is not run, with its reason.
+ * 4.2-1b, the change-history half: whether the duplicate left a change-history event. Only the product's own sync
+ * answer decides: a delta from the pre-duplicate checkpoint that closes with no record shows no new change for the key
+ * (a pass), and one that carries a record is an event (a fail). With no closed delta there is no answer to read.
  */
 function duplicateHistoryVerdict(opened: PdppResponse, delta: PdppResponse): CaseVerdict {
   const evidence = [opened.evidence, delta.evidence];
-  if (terminal(delta)?.records.length) {
-    return fail("The duplicate produced a sync event.", evidence);
+  const closed = terminal(delta);
+  if (closed === undefined) {
+    return inconclusive("A closed changes_since delta from the pre-duplicate checkpoint.", evidence);
   }
+  return closed.records.length > 0
+    ? fail("The duplicate produced a sync event.", evidence)
+    : pass(evidence);
+}
+
+/**
+ * 4.2-1b-v, the stored-version half of the same Core sentence. Core 274 states no condition for it and names no HTTP
+ * surface for stored versions, so it stays unconditional and is a named not-run, never a pass from the sync answer.
+ */
+function duplicateVersionVerdict(opened: PdppResponse, delta: PdppResponse): CaseVerdict {
   return notRun(
     reason.fixture(
       "version-and-history-over-http",
-      "A product answer that shows whether the duplicate created a stored version or a change-history event outside the sync stream. Core names no HTTP surface for either, so only the absence of a sync event is observed."
+      "A product answer that shows whether the duplicate created a stored version. Core names no HTTP surface for stored versions, so the absence of a sync event does not decide it."
     ),
-    evidence
+    [opened.evidence, delta.evidence]
   );
 }
 

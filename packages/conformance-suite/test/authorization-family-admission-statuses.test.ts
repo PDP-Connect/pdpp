@@ -245,6 +245,7 @@ test("AS-14 reports an unregistered advertisement independently from reserved-pe
     "AS-14a": "pass",
     "AS-14b": "fail",
     "AS-14c": "pass",
+    "AS-14c-after": "not-applicable",
     "6.8-1": "pass",
     "6.8-2": "pass",
     ...Object.fromEntries(PROCESSING_ABSENCE_RECORDS.map((id) => [id, "not-verified"])),
@@ -268,7 +269,8 @@ test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async
   const results = await runLegacyFamilyAssertions(found("AS-14a"), { families: { authorization: family } });
   // Every record the rate-limited probes decide reads Not verified. AS-14b is judged on the metadata alone (Core 2527):
   // the supported stand-in advertises a permission with no registered definition, which a rate limit cannot excuse.
-  const probeJudged = results.filter(({ caseId }) => !caseId.endsWith("@AS-14b"));
+  // AS-14c-after is judged on the registry and the metadata alone too (Core 2527, 2660).
+  const probeJudged = results.filter(({ caseId }) => !(caseId.endsWith("@AS-14b") || caseId.endsWith("@AS-14c-after")));
   assert.ok(
     probeJudged.length > 0 && probeJudged.every(({ outcome }) => outcome === "not-verified"),
     JSON.stringify(results)

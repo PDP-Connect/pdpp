@@ -7,6 +7,7 @@ import { performControl } from "../controls/perform.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
@@ -41,6 +42,7 @@ import {
 import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./authorization-profile-absence.ts";
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { renderedConsentText } from "./consent-artifact.ts";
+import { declaration as baselineDeclaration, editTitleSchema, hasDecision } from "./declaration-admission.ts";
 import { DATE_RANGE, INSTANT_RANGE, ORDINARY_INSTANT_RANGE } from "./selection-request-shape.ts";
 
 const source = { id: "urn:conformance:source:admission", kind: "connector" };
@@ -502,6 +504,94 @@ const processingAuthority: FamilyCase<"authorization"> = {
   ),
   verdict: "per-record",
 };
+
+/** A pointer the product is asked to retrieve; it names no real host (the .invalid TLD never resolves). */
+const POINTER_PROBE_URL = "https://declarations.conformance.invalid/declaration.json";
+
+const TRACE_NEEDED: Readonly<Record<string, string>> = {
+  "AS-48b": "The operator's per-hop policy decision (URL, decision, time) for each redirect and the final URL.",
+  "AS-48c": "The operator's record of the socket destination of each connection, with the address validated immediately before it.",
+  default: "The declaration retrieval traces: accepted pointer, out-of-policy redirect and remote schema capture.",
+};
+
+const traceNotRun = (id: string): AssertionOutcome => ({
+  outcome: "not-run",
+  reason: reason.fixture("declaration-retrieval-traces", TRACE_NEEDED[id] ?? TRACE_NEEDED.default ?? ""),
+});
+
+/**
+ * The retrieval duties of Core 942 and 944 for a target that supplies no retrieval trace.
+ *
+ * AS-48a, AS-48b and AS-48c restate Core 942 "When retrieving a declaration, ...". A product that takes a declaration
+ * only by value never retrieves one, so the condition is absent. That is Not applicable only when the product's own
+ * route for a pointer shows it: the pointer is refused on a route that accepts a by-value declaration of the same
+ * source. A pointer the AS accepted, or no pointer route, decides nothing and the record stays Not run.
+ *
+ * AS-48d ("rejects a declaration that requires automatic retrieval of a remote schema") has no condition in Core. It is
+ * read by value: a declaration whose schema reaches for a remote schema is refused beside an accepted baseline.
+ */
+async function retrievalWithoutTraces(
+  registry: NonNullable<AuthorizationFamily["declarations"]>
+): Promise<Record<string, AssertionOutcome>> {
+  const records = ["AS-48a", "AS-48b", "AS-48c", "AS-48d", "5.R942-1", "5.R942-2", "5.R942-3a", "5.R942-3b", "5.R944-1", "5.R944-2"];
+  const outcomes: Record<string, AssertionOutcome> = Object.fromEntries(records.map((id) => [id, traceNotRun(id)]));
+  if (!registry.submit) {
+    return outcomes;
+  }
+  const control = await decidingRun(() => registry.submit?.(baselineDeclaration(randomUUID())) ?? Promise.resolve(null));
+  if (!(hasDecision(control) && control.accepted)) {
+    return outcomes;
+  }
+  const remote = await decidingRun(
+    () =>
+      registry.submit?.(
+        editTitleSchema({ $dynamicRef: "https://schemas.example/mutable/meta#book-title" })(randomUUID())
+      ) ?? Promise.resolve(null)
+  );
+  if (hasDecision(remote)) {
+    const wire = capturedExchanges(outcomeExchange(control), outcomeExchange(remote));
+    outcomes["AS-48d"] = remote.accepted
+      ? {
+          outcome: "fail",
+          detail: "The AS accepted a declaration whose schema requires retrieving a remote schema.",
+          evidence: [
+            { source: "Declaration admission", observation: "A declaration with a remote $dynamicRef was accepted." },
+          ],
+          ...(wire.length > 0 ? { exchanges: wire } : {}),
+        }
+      : {
+          outcome: "pass",
+          evidence: [
+            {
+              source: "Declaration admission of a remote schema reference beside an accepted baseline",
+              observation: `The declaration with a remote $dynamicRef was refused (HTTP ${remote.status}) beside an accepted baseline.`,
+            },
+          ],
+          ...(wire.length > 0 ? { exchanges: wire } : {}),
+        };
+  }
+  const pointer = registry.pointer ? await decidingRun(() => registry.pointer?.(POINTER_PROBE_URL) ?? Promise.resolve(null)) : null;
+  if (hasDecision(pointer) && !pointer.accepted) {
+    const wire = capturedExchanges(outcomeExchange(control), outcomeExchange(pointer));
+    for (const id of ["AS-48a", "AS-48b", "AS-48c"]) {
+      const { trigger } = requirementRecord(id);
+      if (trigger.kind === "core-condition") {
+        outcomes[id] = {
+          outcome: "not-applicable",
+          condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+          evidence: [
+            {
+              source: "Declaration admission, pointer route",
+              observation: `A declaration pointer (${POINTER_PROBE_URL}) was refused with HTTP ${pointer.status}${pointer.errorCode ? ` (${pointer.errorCode})` : ""}, while a by-value declaration of the same source was accepted: the product retrieves no declaration.`,
+            },
+          ],
+          ...(wire.length > 0 ? { exchanges: wire } : {}),
+        };
+      }
+    }
+  }
+  return outcomes;
+}
 
 export const AUTHORIZATION_ADMISSION_CASES = [
   defineAuthorizationCase(["5.6-13"], "nullable-consent-time-exclusion", async (family) => {
@@ -1033,18 +1123,13 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         family.declarations,
         reason.control("declarations", "Declaration retrieval and address-policy audit")
       );
-      const allowed = requiredObservation(
-        await registry.fetch("accepted-pointer"),
-        reason.fixture("declaration-retrieval-traces", "Accepted HTTPS declaration capture")
-      );
-      const outside = requiredObservation(
-        await registry.fetch("redirect-outside-policy"),
-        reason.fixture("declaration-retrieval-traces", "Out-of-policy redirect capture")
-      );
-      const remote = requiredObservation(
-        await registry.fetch("remote-schema-reference"),
-        reason.fixture("declaration-retrieval-traces", "Remote schema refusal capture")
-      );
+      const allowed = await registry.fetch("accepted-pointer");
+      const outside = await registry.fetch("redirect-outside-policy");
+      const remote = await registry.fetch("remote-schema-reference");
+      if (!(allowed && outside && remote)) {
+        // No retrieval trace: the duties that read one are Not run, and the by-value route decides what it can.
+        return { byRecord: await retrievalWithoutTraces(registry) };
+      }
       const traces = [allowed, outside, remote];
       const shape = `${auditShape("accepted pointer", allowed)}; ${auditShape("redirect outside policy", outside)}; ${auditShape("remote schema", remote)}`;
       const aggregate = observed(

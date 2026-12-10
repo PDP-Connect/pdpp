@@ -54,6 +54,7 @@ import {
 import {
   PROCESSING_ABSENCE_RECORDS,
   processingAbsenceOutcomes,
+  processingProfileDuty,
   UNREGISTERED_PROCESSING_PERMISSION,
 } from "./authorization-profile-absence.ts";
 import { judged } from "./case-judgements.ts";
@@ -687,7 +688,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   },
   {
     ...defineAuthorizationCase(
-      ["AS-14a", "AS-14b", "AS-14c", "6.8-1", "6.8-2", ...PROCESSING_ABSENCE_RECORDS],
+      ["AS-14a", "AS-14b", "AS-14c", "AS-14c-after", "6.8-1", "6.8-2", ...PROCESSING_ABSENCE_RECORDS],
       "closed-processing-permissions",
       async (family) => {
         const metadata = await discovery(family);
@@ -789,6 +790,13 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
                   )
                 : closed,
               evidence
+            ),
+            // Core 2527: the later half of this sentence ("afterwards") needs a published and approved AI Training
+            // Profile (Core 1166: forthcoming). With none registered or advertised it is not applicable, else not run.
+            "AS-14c-after": processingProfileDuty(
+              "AS-14c-after",
+              { metadata, source: family.metadataUrl },
+              "The published, approved AI Training Profile and an AS that advertises it."
             ),
             "6.8-1": withExchangeEvidence(closed, evidence),
             "6.8-2": withExchangeEvidence(noSubstitution, evidence),

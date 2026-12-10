@@ -342,6 +342,22 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: { kind: "unconditional" },
     text: "Treats `https://pdpp.dev/processing/ai_training` as unsupported until the PDPP AI Training Profile is published and its registration is approved, and afterwards supports it only by conforming to that profile.",
   },
+  // Split of AS-14c at the sentence's own "until ... and afterwards": AS-14c is decided on the "until" arm (the permission
+  // is unsupported now); this one is the "afterwards" arm, which Core applies only once the profile is published.
+  {
+    id: "AS-14c-after",
+    coreLine: 2527,
+    leadInLine: 2512,
+    level: "normative-statement",
+    role: "authorization-server",
+    evidenceMethod: "exchange",
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2527,
+      condition: "the PDPP AI Training Profile is published and its registration is approved, and afterwards",
+    },
+    text: "Treats `https://pdpp.dev/processing/ai_training` as unsupported until the PDPP AI Training Profile is published and its registration is approved, and afterwards supports it only by conforming to that profile.",
+  },
   {
     id: "AS-15a",
     coreLine: 2528,
@@ -1363,7 +1379,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    // Core 942: the duty is stated for the moment an AS retrieves a declaration; Section 9 item 48 only summarizes it.
+    trigger: { kind: "core-condition", coreLine: 942, condition: "When retrieving a declaration" },
     text: "Retrieves declarations over HTTPS without ambient credentials.",
   },
   {
@@ -1373,7 +1390,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    // Core 942: the duty is stated for the moment an AS retrieves a declaration; Section 9 item 48 only summarizes it.
+    trigger: { kind: "core-condition", coreLine: 942, condition: "When retrieving a declaration" },
     text: "Validates every redirect and final URL against its accepted pointer and network policy.",
   },
   {
@@ -1383,7 +1401,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    // Core 942: the duty is stated for the moment an AS retrieves a declaration; Section 9 item 48 only summarizes it.
+    trigger: { kind: "core-condition", coreLine: 942, condition: "When retrieving a declaration" },
     text: "Validates the destination immediately before each connection and connects only to that validated address.",
   },
   {

@@ -1410,7 +1410,7 @@ async function outsidePurposeRecord(family: AuthorizationFamily): Promise<Assert
 }
 
 /**
- * 7-1389-5 and 7-1391-6: conditional rows the issued grant decides. Each is judged when the grant shows its Core
+ * 7-1385-4, 7-1389-5, 7-1391-6 and 7-1391-7: conditional rows the issued grant decides. Each is judged when the grant shows its Core
  * condition present, and is not applicable when the grant shows it absent.
  */
 function conditionalGrantRows(
@@ -1420,6 +1420,24 @@ function conditionalGrantRows(
 ): Record<string, AssertionOutcome> {
   const aiTraining = Array.isArray(grant.processing_permissions) && grant.processing_permissions.includes(AI_TRAINING);
   return {
+    // Core 1385: "Present only when non-empty". A grant with no processing_permissions member shows the condition absent.
+    "7-1385-4":
+      grant.processing_permissions === undefined
+        ? notApplicableOn("7-1385-4", "The issued grant carries no processing_permissions member: the owner approved none.", evidence)
+        : shapeRow(
+            isApprovedPermissionSet(grant.processing_permissions),
+            "The grant lists approved processing permissions, each a unique absolute URI.",
+            "The issued processing permissions are not a non-empty list of unique absolute URIs."
+          ),
+    // Core 1391: `extensions` is an optional object. A grant with no extensions member shows the condition absent.
+    "7-1391-7":
+      grant.extensions === undefined
+        ? notApplicableOn("7-1391-7", "The issued grant carries no extensions member.", evidence)
+        : shapeRow(
+            !JSON.stringify(grant.extensions).includes("https://pdpp.dev/processing/"),
+            "No extension carries a processing permission.",
+            "An extension carries a processing permission."
+          ),
     "7-1389-5": aiTraining
       ? shapeRow(
           grant.expires_at !== undefined,
@@ -1506,11 +1524,6 @@ function sectionSevenRows(
       grant.grantors === undefined,
       "The grant omits grantors, as the subject approved it.",
       "The grant names grantors although the subject approved it."
-    ),
-    "7-1391-7": shapeRow(
-      !JSON.stringify(grant.extensions ?? {}).includes("https://pdpp.dev/processing/"),
-      "No extension carries a processing permission.",
-      "An extension carries a processing permission."
     ),
     "7-1397-5": shapeRow(
       everyStream(streams, hasConcreteName),
@@ -2087,11 +2100,6 @@ export const AUTHORIZATION_GRANT_CASES = [
             "The issued grant's version is not exactly 0.1.0."
           ),
           "7-1383-5": await outsidePurposeRecord(family),
-          "7-1385-4": shapeRow(
-            isApprovedPermissionSet(grant.processing_permissions),
-            "The owner approved no processing permission, so the set is absent; any listed permission is a unique absolute URI.",
-            "The issued processing permissions are not a non-empty list of unique absolute URIs."
-          ),
           ...conditionalGrantRows(grant, shapeRow, issuedEvidence),
           "7.2-2": observed(
             issuedGrant,
