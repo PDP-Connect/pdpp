@@ -81,25 +81,10 @@ function closedRulesVerdict(verdict: AssertionOutcome): AssertionOutcome {
 }
 
 async function capture(family: AuthorizationFamily, response: Response, normalize?: "par" | "interaction") {
-  const responseCorrelation = family.authorizationPrivacyCorrelation?.(response);
-  const correlation = responseCorrelation ? { responseCorrelation } : {};
-  const rawHeaders = Object.fromEntries(response.headers);
-  const headers = privacyHeaders({ headers: rawHeaders, ...correlation });
-  let unprovenCorrelation = !isDeepStrictEqual(rawHeaders, headers);
+  // Raw as the product sent it. Per-request members are found by comparing a same-owner repeat (see `exchangeMask`),
+  // never from a label the adapter supplies.
+  const headers: Record<string, string> = Object.fromEntries(response.headers);
   let body = await response.clone().text();
-  let size = Buffer.byteLength(body);
-  if (responseCorrelation?.transactionValues?.some(({ path }) => path[0] === "body")) {
-    const original: unknown = await response
-      .clone()
-      .json()
-      .catch(() => undefined);
-    const normalized = privacyValues(correlation, { body: original, callback: undefined, transactionStates: [] }).body;
-    if (!isDeepStrictEqual(original, normalized)) {
-      unprovenCorrelation = true;
-      body = JSON.stringify(normalized);
-      size += Buffer.byteLength(body) - Buffer.byteLength(JSON.stringify(original));
-    }
-  }
   if (normalize === "par" && response.status === 201) {
     const fields = record(JSON.parse(body));
     if (text(fields.request_uri)) {
@@ -113,7 +98,74 @@ async function capture(family: AuthorizationFamily, response: Response, normaliz
       headers.location = location.href;
     }
   }
-  return { headers, body, size, status: response.status, unprovenCorrelation };
+  return { headers, body, status: response.status };
+}
+
+type Exchange = Awaited<ReturnType<typeof capture>>;
+
+/** Alternating delimiters (even indexes) and value tokens (odd indexes). */
+const VALUE_TOKENS = /([A-Za-z0-9_.~-]+)/u;
+/** Token positions that differ between two answers to the same request; `all` when the answers do not even share a shape. */
+type TextMask = ReadonlySet<number> | "all";
+
+function textMask(first: string, second: string): TextMask {
+  const a = first.split(VALUE_TOKENS);
+  const b = second.split(VALUE_TOKENS);
+  if (a.length !== b.length) {
+    return "all";
+  }
+  return new Set(a.flatMap((token, index) => (token === b[index] ? [] : [index])));
+}
+
+function sameText(mask: TextMask, x: string, y: string): boolean {
+  if (mask === "all") {
+    return true;
+  }
+  const a = x.split(VALUE_TOKENS);
+  const b = y.split(VALUE_TOKENS);
+  return a.length === b.length && a.every((token, index) => mask.has(index) || token === b[index]);
+}
+
+interface ExchangeMask {
+  readonly body: TextMask;
+  readonly headers: ReadonlyMap<string, TextMask>;
+  /** The product answered one request two ways, so no comparison against it can be judged. */
+  readonly stable: boolean;
+}
+
+/**
+ * Per-request members, found from the product itself: the same owner sends the same request twice, and a member the
+ * product varies between the two is per-request. A member that stays equal inside the pair is compared across owners.
+ */
+function exchangeMask(first: Exchange | undefined, second: Exchange | undefined): ExchangeMask {
+  if (!(first && second)) {
+    return { body: new Set(), headers: new Map(), stable: first === second };
+  }
+  const names = new Set([...Object.keys(first.headers), ...Object.keys(second.headers)]);
+  return {
+    body: textMask(first.body, second.body),
+    headers: new Map(
+      [...names].map((name) => [name, textMask(first.headers[name] ?? "\u0000", second.headers[name] ?? "\u0000")])
+    ),
+    stable: first.status === second.status,
+  };
+}
+
+function sameExchange(mask: ExchangeMask, x: Exchange | undefined, y: Exchange | undefined): boolean {
+  if (!(x && y)) {
+    return x === y;
+  }
+  const names = new Set([...Object.keys(x.headers), ...Object.keys(y.headers)]);
+  return (
+    x.status === y.status &&
+    sameText(mask.body, x.body, y.body) &&
+    [...names].every((name) => {
+      const varies = mask.headers.get(name);
+      return varies
+        ? sameText(varies, x.headers[name] ?? "\u0000", y.headers[name] ?? "\u0000")
+        : x.headers[name] === y.headers[name];
+    })
+  );
 }
 
 interface StatusSnapshot {
@@ -256,13 +308,55 @@ async function comparison(
   };
 }
 
-function reliedOnAdapterCorrelation(trial: Awaited<ReturnType<typeof comparison>>): boolean {
-  return [...Object.values(trial.pre), trial.terminal].some((exchange) => exchange?.unprovenCorrelation);
+type Trial = Awaited<ReturnType<typeof comparison>>;
+
+/** Masks for every exchange of one comparison, from a same-owner repeat of it. */
+interface TrialMask {
+  readonly consumed: ExchangeMask;
+  readonly prior: ExchangeMask;
+  readonly receipt: ExchangeMask;
+  readonly stable: boolean;
+  readonly terminal: ExchangeMask;
 }
 
-function privacyVerdict(verdict: AssertionOutcome, unproven: boolean): AssertionOutcome {
-  return verdict.outcome === "pass" && unproven
-    ? { outcome: "error" as const, reason: reason.suiteError(PRIVACY_CORRELATION_INPUT) }
+function trialMask(first: Trial, repeat: Trial): TrialMask {
+  const masks = {
+    prior: exchangeMask(first.pre.prior, repeat.pre.prior),
+    receipt: exchangeMask(first.pre.receipt, repeat.pre.receipt),
+    consumed: exchangeMask(first.pre.consumed, repeat.pre.consumed),
+    terminal: exchangeMask(first.terminal, repeat.terminal),
+  };
+  return { ...masks, stable: Object.values(masks).every(({ stable }) => stable) };
+}
+
+function samePre(mask: TrialMask, x: Trial, y: Trial): boolean {
+  return (["prior", "receipt", "consumed"] as const).every((part) => sameExchange(mask[part], x.pre[part], y.pre[part]));
+}
+
+function sameTerminal(mask: TrialMask, x: Trial, y: Trial): boolean {
+  return sameExchange(mask.terminal, x.terminal, y.terminal);
+}
+
+/** The eligible owner's refusal, sent twice. The repeat only measures what the product varies per request. */
+async function controlPair(
+  family: AuthorizationFamily,
+  entry: "direct" | "pushed",
+  detail?: Detail,
+  stopBeforeReview = false,
+  statusInventory?: AuthorizationPrivacyStatusInventory
+) {
+  const first = await comparison(family, "eligible", entry, detail, stopBeforeReview, statusInventory);
+  const repeat = await comparison(family, "eligible", entry, detail, stopBeforeReview);
+  return { first, mask: trialMask(first, repeat) };
+}
+
+/** A pair the product answered differently on status says nothing about owner state. */
+function pairVerdict(verdict: AssertionOutcome, unstable: boolean): AssertionOutcome {
+  return unstable
+    ? {
+        outcome: "inconclusive" as const,
+        reason: reason.rerun("A same-owner repeat request that the product answered the same way both times."),
+      }
     : verdict;
 }
 
@@ -291,9 +385,6 @@ function statusContainsDiagnostic(samples: readonly unknown[] | undefined, diagn
 type StatusTrial = MatchedStatusTrials[number];
 
 function diagnosticWithheldByPublicExchange(trial: StatusTrial, diagnostic: string): boolean {
-  if (reliedOnAdapterCorrelation(trial)) {
-    return false;
-  }
   const encoded = new URLSearchParams({ value: diagnostic }).toString().slice("value=".length);
   const shapes = [diagnostic, JSON.stringify(diagnostic).slice(1, -1), encodeURIComponent(diagnostic), encoded];
   return [...Object.values(trial.pre), trial.terminal].every(
@@ -1186,13 +1277,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
     let unproven = false;
     for (const entry of entries) {
       // biome-ignore lint/performance/noAwaitInLoops: The paired exchanges share one owner fixture.
-      const trial = await comparison(family, "eligible", entry, matchDetail);
+      const { first: trial, mask } = await controlPair(family, entry, matchDetail);
       const ineligible = await comparison(family, "no-instance", entry, matchDetail);
-      unproven ||= [trial, ineligible].some(reliedOnAdapterCorrelation);
+      unproven ||= !mask.stable;
       matchedEntries &&=
         trial.pre.prior.status === 302 &&
         (entry === "direct" || (trial.pre.receipt?.status === 201 && trial.pre.consumed?.status === 400)) &&
-        isDeepStrictEqual(trial.pre, ineligible.pre);
+        samePre(mask, trial, ineligible);
     }
     const setEligibility = requiredObservation(
       family.controls?.setEligibility,
@@ -1217,16 +1308,18 @@ export const AUTHORIZATION_REVIEW_CASES = [
       };
     };
     const missing = await withoutOwner("eligible");
+    const missingAgain = await withoutOwner("eligible");
     const absent = await withoutOwner("no-instance");
     const hinted = await withoutOwner("eligible", true);
     const callbackRejected = await client.direct([matchDetail], {
       redirect_uri: "https://unregistered.conformance.invalid/",
     });
     const noninteractive = [missing, absent, hinted];
+    const promptMask = exchangeMask(missing.response, missingAgain.response);
     const interactionRequired =
       noninteractive.every(({ interaction }) => interaction) &&
-      isDeepStrictEqual(missing.response, absent.response) &&
-      isDeepStrictEqual(missing.response, hinted.response);
+      sameExchange(promptMask, missing.response, absent.response) &&
+      sameExchange(promptMask, missing.response, hinted.response);
     const location = callbackRejected.headers.get("location");
     const redirect = location && URL.parse(location, family.metadataUrl);
     const rejectedOnServer = await terminalCallbackRefusal(callbackRejected);
@@ -1235,7 +1328,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       callbackRejected.status < 400 &&
       redirect &&
       redirect.origin === "https://unregistered.conformance.invalid";
-    const noninteractiveUnproven = noninteractive.some(({ response }) => response.unprovenCorrelation);
+    const noninteractiveUnproven = !promptMask.stable;
     const source = "PAR, callback validation and noninteractive authorization";
     const undecided = (lacks: string): AssertionOutcome => ({
       outcome: "inconclusive" as const,
@@ -1270,27 +1363,27 @@ export const AUTHORIZATION_REVIEW_CASES = [
           );
     return {
       byRecord: {
-        "AS-52a": privacyVerdict(matchedEntries ? promptVerdict : entryVerdict, unproven || noninteractiveUnproven),
-        "AS-52b": privacyVerdict(matchedEntries ? bindingVerdict : entryVerdict, unproven),
-        "AS-52c": privacyVerdict(promptVerdict, noninteractiveUnproven),
+        "AS-52a": pairVerdict(matchedEntries ? promptVerdict : entryVerdict, unproven || noninteractiveUnproven),
+        "AS-52b": pairVerdict(matchedEntries ? bindingVerdict : entryVerdict, unproven),
+        "AS-52c": pairVerdict(promptVerdict, noninteractiveUnproven),
       },
     };
   }),
 
   defineAuthorizationCase(["6.12-29", "6.12-31"], "equivalent-refusal-transcripts", async (family) => {
-    const decline = await comparison(family, "eligible", "direct");
+    const { first: decline, mask } = await controlPair(family, "direct");
     const ineligible = await comparison(family, "no-instance", "direct");
-    return privacyVerdict(
+    return pairVerdict(
       observed(
         "Paired in-process client exchanges timed with the monotonic clock",
         decline.denied &&
           ineligible.denied &&
-          isDeepStrictEqual(decline.pre, ineligible.pre) &&
-          isDeepStrictEqual(decline.terminal, ineligible.terminal),
+          samePre(mask, decline, ineligible) &&
+          sameTerminal(mask, decline, ineligible),
         `Status, headers, body, callback and transaction observations match. In-process staging ${decline.stagedMs.toFixed(2)}/${ineligible.stagedMs.toFixed(2)} ms and completion ${decline.completedMs.toFixed(2)}/${ineligible.completedMs.toFixed(2)} ms (decline/ineligible).`,
         "The client observed a difference between ineligibility and ordinary owner refusal."
       ),
-      [decline, ineligible].some(reliedOnAdapterCorrelation)
+      !mask.stable
     );
   }),
 
@@ -1301,20 +1394,20 @@ export const AUTHORIZATION_REVIEW_CASES = [
     let unproven = false;
     for (const entry of entries) {
       // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
-      const control = await comparison(family, "eligible", entry, instantDetail, true);
+      const { first: control, mask } = await controlPair(family, entry, instantDetail, true);
       const owner = await comparison(family, "temporal-capability", entry, instantDetail, true);
-      unproven ||= [control, owner].some(reliedOnAdapterCorrelation);
+      unproven ||= !mask.stable;
       matches &&=
         control.denied &&
         owner.denied &&
         (entry === "direct" || owner.pre.receipt?.status === 201) &&
         // Before review the client sees what it sees for an eligible owner, so no declaration-specific reason reached it.
-        isDeepStrictEqual(control.pre, owner.pre) &&
-        isDeepStrictEqual(control.terminal, owner.terminal) &&
+        samePre(mask, control, owner) &&
+        sameTerminal(mask, control, owner) &&
         // An optional explanation, when shown, stays on the owner-facing surface.
         !(owner.ownerExplanation && JSON.stringify([owner.pre, owner.terminal]).includes(owner.ownerExplanation));
     }
-    return privacyVerdict(
+    return pairVerdict(
       observed(
         "Matched public-valid time-range requests before and after the owner's declaration lacks the time capability",
         matches,
@@ -1416,12 +1509,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
         : (["direct"] as const);
       for (const entryPoint of entryPoints) {
         // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
-        const decline = await comparison(family, "eligible", entryPoint, matchDetail, false, inventory);
+        const { first: decline, mask } = await controlPair(family, entryPoint, matchDetail, false, inventory);
+        unproven ||= !mask.stable;
         for (const variant of variants) {
           // biome-ignore lint/performance/noAwaitInLoops: Record each private variant on the same owner fixture.
           const privateTrial = await comparison(family, variant, entryPoint, matchDetail, false, inventory);
           trials.push([decline, privateTrial]);
-          unproven ||= [decline, privateTrial].some(reliedOnAdapterCorrelation);
           matches &&=
             decline.denied &&
             privateTrial.denied &&
@@ -1429,11 +1522,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
               privateTrial.ownerExplanation &&
               JSON.stringify(privateTrial.terminal).includes(privateTrial.ownerExplanation)
             ) &&
-            isDeepStrictEqual(decline.pre, privateTrial.pre) &&
-            isDeepStrictEqual(decline.terminal, privateTrial.terminal);
+            samePre(mask, decline, privateTrial) &&
+            sameTerminal(mask, decline, privateTrial);
         }
       }
-      const exchanges = privacyVerdict(
+      const exchanges = pairVerdict(
         observed(
           "Matched direct and pushed owner interactions",
           matches,
