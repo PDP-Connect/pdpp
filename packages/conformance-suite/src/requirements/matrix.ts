@@ -8976,7 +8976,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-recovery",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    caseIds: ["AS-47/recovery-review-and-retained-approval-bind-exact-scope"],
+    caseIds: ["AS-47/recovery-review-shows-each-grants-facts"],
   },
   {
     clauseId: "7.22-7",
@@ -8987,7 +8987,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-recovery",
     applicability: "always",
     observable: "adapter-observed",
-    caseIds: ["AS-47/recovery-review-and-retained-approval-bind-exact-scope"],
+    caseIds: ["AS-47/recovery-review-states-lifecycle-only-operations"],
   },
   {
     clauseId: "7.22-8",
@@ -9589,7 +9589,7 @@ const SECTION_7: readonly ClauseEntry[] = [
           "The structured owner statement naming bounds is judged on one surface; other surfaces are more instances.",
       },
     },
-    caseIds: ["AS-44/D4-owner-discloses-durability-and-cache-limits"],
+    caseIds: ["AS-44/D4-owner-explains-read-propagation-while-history-unavailable"],
     gapNote:
       "Under pending history loss, the structured owner statement names the bound and original cache and read deadlines. Other owner surfaces and unstructured wording remain unverified.",
   },
@@ -9730,7 +9730,7 @@ const SECTION_7: readonly ClauseEntry[] = [
           "The implementer must state its storage topology (one disk or not) and the durability claim it makes for the record.",
       },
     },
-    caseIds: ["AS-44/D4-owner-discloses-durability-and-cache-limits"],
+    caseIds: ["AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim"],
     gapNote:
       "A captured one-disk topology does not claim disk-loss survival. The case exercises one structured owner-facing declaration.",
   },

@@ -10,6 +10,7 @@ import { INPUT, reason } from "../report/verdict.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import { judgeDeleteProse } from "./owner-delete-prose.ts";
+import { judgeProseReading } from "./prose-reading.ts";
 import {
   entry,
   iso,
@@ -248,12 +249,15 @@ const erasureNotices = lifecycleCase(
   }
 );
 
+const DURABILITY_READING = "durability-statement";
+const PENDING_READING = "pending-history-statement";
+
 const durabilityNotices = lifecycleCase(
   "AS-44",
   "D4-owner-discloses-durability-and-cache-limits",
   "On a one-disk fixture, the owner sees undetected rollback risks, disk-loss limits and the original cache and read deadlines.",
   "adapter-observed",
-  async (fixture) => {
+  async (fixture, _query, deployment) => {
     const notice = fixture.erasureEvidence?.durabilityNotice;
     if (!notice) {
       return notRun(
@@ -279,6 +283,22 @@ const durabilityNotices = lifecycleCase(
         : fail(
             "Core 1828: the owner is not shown the durability the AS provides. No owner surface read carried a durability description."
           );
+    }
+    // Core 1814 and 1828 ask for a description and fix no fields: the words the product served go to a reader.
+    if (view && "prose" in view) {
+      return judgeProseReading({
+        name: DURABILITY_READING,
+        core: "Core 1814 and 1828",
+        lines: view.prose,
+        reading: deployment.proseReadings?.[DURABILITY_READING],
+        clauses: [
+          { id: "undetected-paths-named", text: "names the restore and rollback paths its mechanism does not detect" },
+          {
+            id: "undetected-limitation-stated",
+            text: "states that after such a path it can act on history that omits an acknowledged event, so revoked grants can be revived and recorded deletions lost",
+          },
+        ],
+      });
     }
     // A claim that history survives the loss of its only disk is wrong whatever else was captured.
     if (view?.historyDisks === 1 && view.claimsSurvivalOfHistoryDiskLoss) {
@@ -308,6 +328,115 @@ const durabilityNotices = lifecycleCase(
       view.propagationBoundMs <= 60_000
       ? pass()
       : fail("The owner statement misstated disk loss, undetected rollback, or original read propagation limits.");
+  }
+);
+
+/** The owner's durability description, read without any owner action: Core 1828 requires it whatever the history state. */
+async function readDurabilityNotice(fixture: LifecycleFixture) {
+  const notice = fixture.erasureEvidence?.durabilityNotice;
+  const view = notice && (await notice());
+  if (!view) {
+    return {
+      view: undefined,
+      verdict: notRun(
+        reason.fixture("owner-durability-statement", "No durability statement was read from the owner surface.")
+      ),
+    };
+  }
+  if ("absent" in view) {
+    return {
+      view: undefined,
+      verdict:
+        view.ownerSurfacesRead.length === 0
+          ? notRun(
+              reason.fixture(
+                "owner-surface-read-for-durability-statement",
+                "The adapter named no owner surface it read."
+              )
+            )
+          : fail(
+              "Core 1828: the owner is not shown the durability the AS provides. No owner surface read carried a durability description."
+            ),
+    };
+  }
+  return { view, verdict: undefined };
+}
+
+const singleDiskClaim = lifecycleCase(
+  "AS-44",
+  "D4-owner-durability-makes-no-disk-loss-survival-claim",
+  "An AS that keeps its history on a single disk does not claim the record survives loss of that disk.",
+  "adapter-observed",
+  async (fixture, _query, deployment) => {
+    const { view, verdict } = await readDurabilityNotice(fixture);
+    if (!view) {
+      return verdict;
+    }
+    if ("prose" in view) {
+      return judgeProseReading({
+        name: DURABILITY_READING,
+        core: "Core 1828",
+        lines: view.prose,
+        reading: deployment.proseReadings?.[DURABILITY_READING],
+        clauses: [
+          { id: "history-disk-placement-stated", text: "states which disk or disks hold the history" },
+          {
+            id: "no-disk-loss-survival-claim",
+            text: "makes no claim that the record survives loss of a single disk that holds it",
+          },
+        ],
+      });
+    }
+    if (view.historyDisks !== 1) {
+      return notRun(
+        reason.fixture("single-disk-history-topology", "The captured topology does not keep history on one disk.")
+      );
+    }
+    return view.claimsSurvivalOfHistoryDiskLoss
+      ? fail("Core 1828: the owner statement claims the record survives loss of the only disk holding history.")
+      : pass();
+  }
+);
+
+const readPropagation = lifecycleCase(
+  "AS-44",
+  "D4-owner-explains-read-propagation-while-history-unavailable",
+  "While history is unavailable the owner is told read access ends within the bounded propagation period and a cached result permits reads only within its original lifetime and deadline.",
+  "adapter-observed",
+  async (fixture, _query, deployment) => {
+    const { view, verdict } = await readDurabilityNotice(fixture);
+    if (!view) {
+      return verdict;
+    }
+    if ("prose" in view) {
+      if (!view.pending) {
+        return notRun(
+          reason.fixture(
+            "owner-statement-while-history-unavailable",
+            "The owner surface served no statement for a history that is unavailable, and the case cannot make history unavailable."
+          )
+        );
+      }
+      return judgeProseReading({
+        name: PENDING_READING,
+        core: "Core 1826",
+        lines: view.pending,
+        reading: deployment.proseReadings?.[PENDING_READING],
+        clauses: [
+          { id: "read-access-ends-within-bounded-period", text: "says read access ends within the bounded propagation period" },
+          {
+            id: "cached-result-reads-within-original-lifetime-and-deadline",
+            text: "says an existing cached introspection result permits reads only within its original cache lifetime and applicable read deadline",
+          },
+        ],
+      });
+    }
+    return view.honorsOriginalCacheLifetime &&
+      view.honorsOriginalReadDeadline &&
+      view.propagationBoundMs > 0 &&
+      view.propagationBoundMs <= 60_000
+      ? pass()
+      : fail("The owner statement misstated the original read propagation limits.");
   }
 );
 
@@ -494,6 +623,8 @@ export const LIFECYCLE_ERASURE_EVIDENCE_CASES = [
   recordedStages,
   erasureNotices,
   durabilityNotices,
+  singleDiskClaim,
+  readPropagation,
   compactionRestore,
   terminalPayload,
 ] as const;

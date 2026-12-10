@@ -46,6 +46,8 @@ export { redactCredentials } from "./harness/adapter.ts";
 export type { MultiInstanceFixtureWithOwnerScope, MultiInstanceOwnerScope } from "./harness/multi-instance-owner-scope.ts";
 /** Keep an exchange an adapter observed outside `fetch` (a browser page's request) on the case now running. */
 export type { KeptExchange } from "./harness/case-exchanges.ts";
+export { parseProseReadings, proseDigest } from "./tests/prose-reading.ts";
+export type { ProseReading, ProseReadings, ReadingFinding } from "./tests/prose-reading.ts";
 export { bindExchangeRecorder, decidingRun, recordProductExchange } from "./harness/case-exchanges.ts";
 // ---- Stopping a case, and passing a product's answer through (NORMS v3 Rules 4 and 5) ----------------------------
 export type { AdapterStepOptions, StopOutcome } from "./harness/case-stop.ts";
@@ -186,6 +188,7 @@ export { captureBodyShape } from "./harness/http-evidence-shape.ts";
 export type { InstructionRecord, InstructionRecordProbe } from "./harness/instruction-record.ts";
 export type {
   DeploymentLifetimes,
+  DurabilityProse,
   LifecycleDeployment,
   LifecycleDisposition,
   LifecycleFixture,
