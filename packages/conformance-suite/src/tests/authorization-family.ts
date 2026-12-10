@@ -551,7 +551,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   shapeCase(
     ["6.R1206-1", "6.R1206-2", "6.R1210-1", "6.R1187-1"],
     "stream-request-shape",
-    ordinaryAndPreset,
+    // The records judge only how a stream list is shaped, so the valid control is an ordinary selection. A preset control
+    // would stop every record here on the product's refusal of a preset, which is 6.13-1's to decide.
+    async () => [ordinary],
     async (family) => [
       [selection({ streams: [{ name: "*", fields: ["*"] }, plain] })],
       [selection({ streams: [plain, plain] })],
