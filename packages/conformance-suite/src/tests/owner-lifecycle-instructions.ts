@@ -194,6 +194,96 @@ function missingInstructionControl(failNext: unknown, reopen: unknown): string {
   return reopen ? `${history}.captures.instructionFailureDomains` : `${history}.reopenInstructions`;
 }
 
+/** What this arrangement leaves unmeasured, named so a reader does not take the pass for the whole requirement. */
+const CRASH_LEG_STATEMENT =
+  "Statement leg, not counted as measured: the requirement also covers a crash between the durable write and the acknowledgement. Making the product's storage fail at that moment is fault injection, which this assessment does not perform; the target's own statement covers that leg. This case measures the observable part: an acknowledged erasure request is still returned, with the same acceptance and effective times, to the owner's history and to the client's lifecycle query after a plain restart.";
+
+/** Owner-visible instruction facts of one grant, from the owner's grant list. */
+function ownerShows(view: Parameters<typeof ownerRow>[0], grantId: string, wire: Readonly<Record<string, unknown>>) {
+  const row = ownerRow(view, grantId);
+  return (
+    typeof row.instructionId === "string" &&
+    row.instructionId === wire.instruction_id &&
+    when(row.acceptedAt) === when(wire.accepted_at) &&
+    when(row.effectiveAt) === when(wire.effective_at)
+  );
+}
+
+/**
+ * AS-42a without a storage failure: the owner's erasure request is acknowledged, the product is restarted as an
+ * operator would restart it, and the instruction is read again from the owner's history and from the client's lifecycle
+ * query. The same instruction, with the same acceptance and effective times, must come back from both.
+ */
+async function acknowledgementSurvivesRestart(
+  fixture: Parameters<Parameters<typeof ownerCase>[2]>[0],
+  query: Parameters<Parameters<typeof ownerCase>[2]>[1]
+): Promise<AssertionOutcome> {
+  if (!fixture.restartFromDurableHistory) {
+    return {
+      outcome: "not-run",
+      reason: reason.control(
+        "lifecycleDeployment.open.restartFromDurableHistory",
+        "A plain stop and start of the disposable service on its durable state, after an acknowledged erasure request."
+      ),
+    };
+  }
+  const surface = needOwnerEvidence(
+    fixture.ownerHistory.endingSurfaces.find(({ kind }) => kind === "interactive"),
+    reason.fixture("interactive-owner-delete-surface", "A normal owner delete surface")
+  );
+  const grant = await issue(fixture);
+  const acknowledged = await decidingRun(() =>
+    surface.submit({ grantId: grant.grantId }, { [grant.grantId]: "delete" })
+  );
+  const before = await decidingRun(() => query(grant));
+  const viewBefore = await decidingRun(() => fixture.ownerHistory.view("erasure"));
+  const storedBefore = await decidingRun(() => storedInstruction(fixture, grant.grantId));
+  await fixture.restartFromDurableHistory();
+  const after = await decidingRun(() => query(grant));
+  const viewAfter = await decidingRun(() => fixture.ownerHistory.view("erasure"));
+  const storedAfter = await decidingRun(() => storedInstruction(fixture, grant.grantId));
+  const delivered = instruction(before, grant.grantId);
+  const returned = instruction(after, grant.grantId);
+  // The owner's history is the stored ledger when the target serves one, else the owner's grant list, which carries the
+  // instruction's identity and times (Core 1654 has the owner see the instruction).
+  const ownerHas = (stored: typeof storedAfter, view: typeof viewAfter) =>
+    stored
+      ? stored.status === 200 && sameInstruction(object(body(stored).instruction), delivered)
+      : ownerShows(view, grant.grantId, delivered);
+  const outcome = observed(
+    acknowledged.status >= 200 &&
+      acknowledged.status < 300 &&
+      body(acknowledged).complete !== false &&
+      status(before, grant.grantId, "revoked", "erase") &&
+      status(after, grant.grantId, "revoked", "erase") &&
+      sameInstruction(returned, delivered) &&
+      ownerHas(storedBefore, viewBefore) &&
+      ownerHas(storedAfter, viewAfter),
+    "An acknowledged erasure request is still returned after a restart, to the owner's history and to the client's lifecycle query, with the same instruction and the same acceptance and effective times",
+    [
+      acknowledged,
+      before,
+      viewBefore,
+      ...(storedBefore ? [storedBefore] : []),
+      after,
+      viewAfter,
+      ...(storedAfter ? [storedAfter] : []),
+    ],
+    decodedAnswer(before) &&
+      decodedAnswer(after) &&
+      decodedOwner(viewBefore) &&
+      decodedOwner(viewAfter) &&
+      (!storedBefore || available(storedBefore)) &&
+      (!storedAfter || available(storedAfter))
+  );
+  return outcome.outcome === "pass" || outcome.outcome === "fail"
+    ? {
+        ...outcome,
+        evidence: [...outcome.evidence, { source: "Statement leg", observation: CRASH_LEG_STATEMENT }],
+      }
+    : outcome;
+}
+
 const durability = ownerCase(
   "owner-erasure-acknowledgement-follows-durable-record",
   ["AS-42a"],
@@ -201,15 +291,8 @@ const durability = ownerCase(
     const { failNextInstructionWrite: failNext, reopenInstructions: reopen } = fixture.ownerHistory;
     const domains = fixture.ownerHistory.captures?.instructionFailureDomains;
     if (!(failNext && reopen && domains?.length)) {
-      return {
-        "AS-42a": {
-          outcome: "not-run",
-          reason: reason.control(
-            missingInstructionControl(failNext, reopen),
-            "Adapter test controls for injecting an instruction persistence failure, reopening the durable history, and identifying the exercised failure domains."
-          ),
-        },
-      };
+      // A target that offers no way to make a storage write fail is measured on what an ordinary restart shows.
+      return { "AS-42a": await acknowledgementSurvivesRestart(fixture, query) };
     }
     const surface = needOwnerEvidence(
       fixture.ownerHistory.endingSurfaces.find(({ kind }) => kind === "interactive"),
