@@ -49,7 +49,6 @@ const withBindings = async (answer: Promise<unknown>) => ({
 // An answer that is not a decoded introspection response lacks the member only because nothing was read: it decides
 // nothing, whatever the resource server's channel carries.
 for (const [label, answer] of [
-  ["refused with HTTP 401", { status: 401, body: { error: "invalid_client" } }],
   ["unavailable with HTTP 503", { status: 503, body: { error: "temporarily_unavailable" } }],
   ["answered 200 with an undecodable body", { status: 200, body: "<html>bad gateway</html>" }],
   ["answered 200 with an empty object", { status: 200, body: {} }],
@@ -72,6 +71,40 @@ for (const [label, answer] of [
     }
   });
 }
+
+// A refusal is the AS returning the client nothing there. It decides the record only with a control that the member
+// exists on the resource server's channel for this token, and only when no client-facing output carries it.
+for (const status of [401, 403]) {
+  test(`AS-18b and 8.3-18 pass when the client's own call is refused with HTTP ${status} and the RS channel carries bindings`, async () => {
+    for (const record of ["AS-18b", "8.3-18"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: one fixture peer at a time.
+      const result = await as18b(
+        (family) => ({
+          introspect: (token) => withBindings(family.introspect(token)),
+          introspectAsClient: () => Promise.resolve({ status, body: { error: "invalid_client" } }),
+        }),
+        record
+      );
+      assert.equal(result.outcome, "pass", `${record}: ${JSON.stringify(result)}`);
+    }
+  });
+}
+
+test("AS-18b is Not verified when the client's call is refused and the RS channel shows no bindings to withhold", async () => {
+  const result = await as18b(() => ({
+    introspectAsClient: () => Promise.resolve({ status: 401, body: { error: "invalid_client" } }),
+  }));
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("AS-18b fails when the refusal body itself carries bindings", async () => {
+  const result = await as18b((family) => ({
+    introspect: (token) => withBindings(family.introspect(token)),
+    introspectAsClient: () =>
+      Promise.resolve({ status: 401, body: { error: "invalid_client", pdpp_instance_bindings: BINDINGS } }),
+  }));
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
 
 test("AS-18b passes on a decoded 200 introspection answer to the client that carries no bindings", async () => {
   const result = await as18b((family) => ({
