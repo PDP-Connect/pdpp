@@ -2307,8 +2307,14 @@ export const AUTHORIZATION_GRANT_CASES = [
       shownOneInstance,
       resolved,
       ...(binding ? [instanceBound] : []),
-      namedPart(noChoiceRefused, "approval without an eligible choice was refused"),
-      namedPart(chosenKept, "the chosen instance was kept"),
+      // The no-choice and kept-choice probes are the branch where the owner must choose among instances. With one
+      // eligible instance the AS resolves it, which the facts above judge; Core asks for one branch or the other.
+      ...(secondInstanceControl
+        ? [
+            namedPart(noChoiceRefused, "approval without an eligible choice was refused"),
+            namedPart(chosenKept, "the chosen instance was kept"),
+          ]
+        : []),
     ];
     return {
       byRecord: {
