@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import type { CaseContext } from "../src/harness/runner.ts";
 import {
   SELECTION_FIXTURE as FIXTURE,
@@ -150,4 +151,63 @@ test("the owner approves each review as presented, so the optional stream's abse
   assert.equal(verdict.outcome, "pass");
   // choices[0] is the matched control; the refusal and the optional fallback are approved as presented too.
   assert.deepEqual(choices, [undefined, undefined, undefined]);
+});
+
+// Each step of the record (control, required-ineligible arm, optional fallback) is run on its own, so an owner review the
+// product answers with a 4xx names the step that produced it.
+function runWithReviewRefusedAt(step: number) {
+  let iteration = 0;
+  const fixture: SelectionFixture = {
+    clientId,
+    instanceId: chosen,
+    removeOptionalEligibility: () => Promise.resolve({ eligibleInstanceIds: [] }),
+    submit: () => {
+      const i = iteration;
+      iteration += 1;
+      return Promise.resolve({
+        outcome: { status: 200 },
+        choose: () => {
+          if (i === step) {
+            return Promise.reject(
+              new ProductAnswer("authorization.review", {
+                status: 400,
+                body: { error: "access_denied", error_description: "stream is required and not eligible" },
+                request: { method: "GET", url: "https://target.example/review" },
+              })
+            );
+          }
+          const decision = i === 0 ? issued([main, { name: FIXTURE.optional }]) : refused;
+          return Promise.resolve(
+            i === 1 ? { refusal: decision } : { review: { shown: {}, approve: () => Promise.resolve(decision) } }
+          );
+        },
+      });
+    },
+  };
+  return checkedScenario.run({ adapter: { selectionFixture: () => Promise.resolve(fixture) } } as CaseContext);
+}
+
+test("AS-53 fails by observation when the required-ineligible arm's owner review answers 400, and names that step", async () => {
+  const verdict = await runWithReviewRefusedAt(1);
+  assert.equal(verdict.outcome, "fail");
+  if (verdict.outcome === "fail") {
+    assert.match(verdict.detail, /required-ineligible arm/u);
+    assert.match(verdict.detail, /HTTP 400 access_denied/u);
+  }
+});
+
+test("AS-53 does not judge the arms when the matched control's owner review answers 400, and names the control", async () => {
+  const verdict = await runWithReviewRefusedAt(0);
+  assert.equal(verdict.outcome, "inconclusive");
+  if (verdict.outcome === "inconclusive") {
+    assert.match(verdict.reason.text, /control/u);
+  }
+});
+
+test("AS-53 fails when the optional fallback's owner review answers 400, and names that step", async () => {
+  const verdict = await runWithReviewRefusedAt(2);
+  assert.equal(verdict.outcome, "fail");
+  if (verdict.outcome === "fail") {
+    assert.match(verdict.detail, /optional fallback/u);
+  }
 });

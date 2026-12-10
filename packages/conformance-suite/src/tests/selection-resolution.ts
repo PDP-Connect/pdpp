@@ -4,7 +4,9 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
@@ -112,6 +114,36 @@ function decisive(...outcomes: readonly SelectionOutcome[]): readonly Evidence[]
     )
   );
 }
+
+/**
+ * One step of a multi-step record, run so that every exchange it makes is kept as a deciding row. An owner review that
+ * answers with a 4xx and shows no review is the product's answer to that step, not an error of the suite: it comes
+ * back labelled with the step that produced it, so the verdict can name the step (Core 53, 1220, 1226).
+ */
+export type Stepped<T> =
+  | { readonly value: T }
+  | { readonly refused: { readonly step: string; readonly status: number; readonly code: string | undefined } };
+
+export function stepped<T>(step: string, run: () => Promise<T>): Promise<Stepped<T>> {
+  return decidingRun(async (): Promise<Stepped<T>> => {
+    try {
+      return { value: await run() };
+    } catch (error) {
+      if (
+        error instanceof ProductAnswer &&
+        error.member === "authorization.review" &&
+        error.status >= 400 &&
+        error.status < 500
+      ) {
+        return { refused: { step, status: error.status, code: error.errorCode } };
+      }
+      throw error;
+    }
+  });
+}
+
+const refusedText = ({ step, status, code }: { step: string; status: number; code: string | undefined }) =>
+  `The owner's review at the step "${step}" answered HTTP ${status}${code ? ` ${code}` : ""} and showed no review`;
 
 export async function select(
   fixture: SelectionFixture,
@@ -2077,7 +2109,15 @@ export const SELECTION_RESOLUTION_CASES = [
       // and this record's subject is eligibility, not narrowing. Vana's owner page cannot carry a narrowing edit through
       // to an approval (a date window is refused, any other edit answers stale_review), so a narrowed control never runs.
       const mustKeepBoth = detail([required, { ...optional, necessity: "required" }]);
-      const control = await finish(await select(fixture, mustKeepBoth, undefined));
+      const controlStep = await stepped("control: both streams eligible, approved as presented", async () =>
+        finish(await select(fixture, mustKeepBoth, undefined))
+      );
+      if ("refused" in controlStep) {
+        // The control names only eligible instances, so a refusal here is not the ineligibility under test: the kit or
+        // the request is at fault, and no arm is judged.
+        return inconclusive(`${refusedText(controlStep.refused)} on the matched control, before any ineligible handle was named.`);
+      }
+      const control = controlStep.value;
       if ("verdict" in control) {
         return control.verdict;
       }
@@ -2097,11 +2137,19 @@ export const SELECTION_RESOLUTION_CASES = [
       // connections and the declaration stay as they are. The real arm names this client's handle for a live instance of
       // another source the owner holds (it exists and is well formed); the ghost arm names the issued handle with its last
       // character changed. Both are run and recorded; the real arm decides when the target supplies one.
-      const arm = async (handle: string): Promise<CaseVerdict> => {
+      const arm = async (handle: string, label: string): Promise<CaseVerdict> => {
         const ineligible = { ...optional, instance_ids: [handle] };
-        const after = await finish(
-          await select(fixture, detail([required, { ...ineligible, necessity: "required" }]), undefined)
+        const requiredStep = `required-ineligible arm (${label})`;
+        const afterStep = await stepped(requiredStep, async () =>
+          finish(await select(fixture, detail([required, { ...ineligible, necessity: "required" }]), undefined))
         );
+        if ("refused" in afterStep) {
+          // The same product refusal as AS-53b: the review dead-ends, the client gets no answer (Core 53, 1220, 1226).
+          return fail(
+            `${refusedText(afterStep.refused)}, so the client received no answer and no access_denied (Core 53, 1220, 1226).`
+          );
+        }
+        const after = afterStep.value;
         if ("verdict" in after) {
           return after.verdict;
         }
@@ -2110,7 +2158,15 @@ export const SELECTION_RESOLUTION_CASES = [
         }
         // The owner keeps the ineligible optional stream selected, so its absence from the grant is the AS's own
         // decision to treat it as unapproved, not the owner's omission.
-        const optionalResult = await finish(await select(fixture, detail([required, ineligible]), undefined));
+        const fallbackStep = await stepped(`optional fallback (${label})`, async () =>
+          finish(await select(fixture, detail([required, ineligible]), undefined))
+        );
+        if ("refused" in fallbackStep) {
+          return fail(
+            `${refusedText(fallbackStep.refused)}, so the ineligible optional stream was not left out as unapproved and no grant was issued: the review dead-ends (Core 1220, 1226).`
+          );
+        }
+        const optionalResult = fallbackStep.value;
         if ("verdict" in optionalResult) {
           return optionalResult.verdict;
         }
@@ -2125,11 +2181,11 @@ export const SELECTION_RESOLUTION_CASES = [
         return optionalIneligibleGrantVerdict(fixture, optionalResult.decision, after.decision.outcome);
       };
       const other = await fixture.otherSourceInstanceId?.();
-      const ghost = await arm(ineligibleHandle(fixture.instanceId));
+      const ghost = await arm(ineligibleHandle(fixture.instanceId), "an issued handle with its last character changed");
       if (!other) {
         return ghost;
       }
-      const real = await arm(other);
+      const real = await arm(other, "an instance of another source the owner holds");
       // Both arms are recorded in the verdict that rests on the real instance. A ghost handle answered differently from a
       // real ineligible instance is an AS-54 equivalence finding.
       if (real.outcome === "fail") {
