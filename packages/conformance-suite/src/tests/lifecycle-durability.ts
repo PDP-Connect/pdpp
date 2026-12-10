@@ -7,7 +7,11 @@ import { isDeepStrictEqual } from "node:util";
 import { stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
-import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
+import type {
+  LifecycleFixture,
+  LifecycleGrantFixture,
+  LifecyclePackageFixture,
+} from "../harness/lifecycle-deployment.ts";
 import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
@@ -19,9 +23,14 @@ import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import { clockStateNeeded, endedByAssessment } from "./lifecycle-clock.ts";
 import {
   beforeEnding,
+  endedWithinRequest,
   isShortGrant,
   issueShortGrant,
+  LONGEST_CASE_WAIT_MS,
   tokenOutlivesGrant,
+  recordedWithinRequest,
+  sleepUntil,
+  startOnRealClock,
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
@@ -36,11 +45,13 @@ import {
   object,
   REVOCATION_PROPAGATION,
   readExchange,
+  REAL_HOUR,
   recorded,
   refreshExchange,
   restoreFromBackup,
   time,
 } from "./lifecycle-case.ts";
+import { missingLifetime } from "./real-lifetime.ts";
 import { failedClosedTokenAnswer, refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
 
 const served = (status: number): boolean => status >= 200 && status < 300;
@@ -94,6 +105,39 @@ function grantDecision(reply: { readonly status: number; readonly body: unknown 
     served(reply.status) && (named(body.access_token) || named(body.code) || Array.isArray(body.authorization_details))
   );
 }
+
+/**
+ * A single-use grant whose read window the product itself closed: issued with the server's own lifetimes, then waited
+ * on the real clock until one second past the access token's ending the product reported. A token that lasts longer
+ * than a real wait allows (Ruling A, 30 minutes) is a lifetime the deployment cannot be started with, so the case is
+ * Not run naming that input. Otherwise the lifecycle answer must show the closed window with held data permitted.
+ */
+async function closedSingleUse(
+  fixture: LifecycleFixture,
+  query: Parameters<LifecycleScenario>[1]
+): Promise<LifecycleGrantFixture | CaseVerdict> {
+  const single = await fixture.issue({ accessMode: "single_use" });
+  if (!single) {
+    return notRun(reason.fixture("continuous-and-single-use-grants", "No single-use grant was issued."));
+  }
+  if (single.tokenExpiresAt - Date.now() > LONGEST_CASE_WAIT_MS) {
+    return missingLifetime(
+      "accessTokenSeconds",
+      `the first single-use access token lasts until ${iso(single.tokenExpiresAt)}, longer than a real wait of 30 minutes, and its lifetime is set by the server's own configuration`
+    );
+  }
+  await fixture.advanceTo(single.tokenExpiresAt + 1000);
+  return matches(entry(await query(single), single), "window_closed", "permitted")
+    ? single
+    : notRun(
+        reason.fixture(
+          "consumed-single-use-grant",
+          "The single-use grant did not demonstrate consumption and read-window closure."
+        )
+      );
+}
+
+const isGrant = (value: LifecycleGrantFixture | CaseVerdict): value is LifecycleGrantFixture => "grantId" in value;
 
 const withdrawalReview = lifecycleCase(
   "AS-41",
@@ -178,32 +222,41 @@ const withdrawThenErase = lifecycleCase(
   "P1. A revoked grant with keep has a positive assessment until a later erasure instruction, preserving its first ending.",
   "protocol-visible",
   async (fixture, query) => {
+    await startOnRealClock(fixture);
     const grant = await fixture.issue({});
     if (!grant) {
       return notRun(reason.fixture("ordinary-grant", "No ordinary grant issued."));
     }
-    await fixture.advanceTo(T0 + HOUR);
-    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+    const keptSentAt = Date.now();
+    const keepReply = await decidingRun(() => fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" }));
+    const keptReceivedAt = Date.now();
+    if (!keepReply.acknowledged) {
       return notRun(reason.fixture("acknowledged-owner-withdrawal", "Owner withdrawal was not acknowledged."));
     }
-    const kept = await query(grant);
+    const kept = await decidingRun(() => query(grant));
     if (isNonDecision(kept.status)) {
       return inconclusive(`Post-keep lifecycle query returned non-decision status ${kept.status}.`);
     }
-    if (!matches(entry(kept, grant), "revoked", "permitted", T0 + HOUR)) {
+    const keptEntry = entry(kept, grant);
+    if (!endedWithinRequest(keptEntry, "revoked", "permitted", keptSentAt, keptReceivedAt)) {
       return fail("A keep disposition did not yield a revoked grant with permitted held data.");
     }
-    const erasedAt = T0 + DAY;
-    await fixture.advanceTo(erasedAt);
-    if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
+    const firstEnding = time(keptEntry.ended_at);
+    // A real gap, so a later erasure is visibly later than the first ending.
+    await sleepUntil(Date.now() + REAL_HOUR);
+    const eraseSentAt = Date.now();
+    const erasure = await decidingRun(() => fixture.ownerErase(grant.grantId, "now"));
+    const eraseReceivedAt = Date.now();
+    if (!erasure.acknowledged) {
       return fail("The owner could not request erasure for the ended grant.");
     }
-    const erased = await query(grant);
+    const erased = await decidingRun(() => query(grant));
     if (isNonDecision(erased.status)) {
       return inconclusive(`Post-erasure lifecycle query returned non-decision status ${erased.status}.`);
     }
     const after = entry(erased, grant);
-    return matches(after, "revoked", "erase", T0 + HOUR) && time(object(after.erasure).effective_at) === erasedAt
+    return matches(after, "revoked", "erase", firstEnding) &&
+      recordedWithinRequest(time(object(after.erasure).effective_at), eraseSentAt, eraseReceivedAt)
       ? pass()
       : fail("Later erasure lost the original grant ending or used the wrong effective time.");
   }
@@ -488,26 +541,32 @@ const reportsAfterRevocation = lifecycleCase(
         "No inspected owner display and recovery operation."
       );
     }
+    await startOnRealClock(fixture);
     const grant = await fixture.issue({});
     if (!grant) {
       return notRun(reason.fixture("public-client-grant", "No public client's grant."));
     }
-    const receiptAt = T0 + HOUR;
-    if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
+    const eraseSentAt = Date.now();
+    if (!(await decidingRun(() => fixture.ownerErase(grant.grantId, "now"))).acknowledged) {
       return notRun(reason.fixture("acknowledged-owner-erasure", "Owner erasure request could not be arranged."));
     }
-    await fixture.advanceTo(receiptAt);
-    const queried = await query(grant);
+    const eraseReceivedAt = Date.now();
+    // A real gap, so the receipt the case reports is later than the instruction it reports on.
+    await sleepUntil(Date.now() + REAL_HOUR);
+    const queried = await decidingRun(() => query(grant));
     const erased = entry(queried, grant);
     const instructionId = object(erased.erasure).instruction_id;
+    const endedAt = time(erased.ended_at);
     const delivered =
-      matches(erased, "revoked", "erase", T0) && typeof instructionId === "string"
+      endedWithinRequest(erased, "revoked", "erase", eraseSentAt, eraseReceivedAt) && typeof instructionId === "string"
         ? pass([queried.evidence])
         : fail("A revoked public credential did not receive the instruction through a query.", [queried.evidence]);
     const byRecord = { "D5-1": delivered };
     if (delivered.outcome !== "pass" || typeof instructionId !== "string") {
       return { ...delivered, byRecord };
     }
+    // The receipt time is an instant the product itself stated: its assessment time for the delivered instruction.
+    const receiptAt = time(erased.assessed_at);
     return await completeLifecycleVerdicts(byRecord, async () => {
       const fields = { instruction_id: instructionId, reported_at: iso(receiptAt) };
       for (const report of ["received", "completed"]) {
@@ -520,7 +579,6 @@ const reportsAfterRevocation = lifecycleCase(
       if (shown?.stage !== "sent" || shown.receipt !== undefined || shown.deletionDate !== undefined) {
         return fail("Owner display showed a deletion date or reported receipt before receiving a valid report.");
       }
-      await fixture.advanceTo(receiptAt + HOUR);
       const recoveryResult = await recover(grant.clientId, [grant.grantId]);
       const recoveryToken = object(recoveryResult.body).access_token;
       if (typeof recoveryToken !== "string") {
@@ -532,13 +590,13 @@ const reportsAfterRevocation = lifecycleCase(
             entry(await query(grant, { ...fields, report: "received" }, recoveryToken), grant),
             "revoked",
             "erase",
-            T0
+            endedAt
           ) &&
           matches(
             entry(await query(grant, { ...fields, report: "completed" }, recoveryToken), grant),
             "revoked",
             "erase",
-            T0
+            endedAt
           )
         )
       ) {
@@ -571,9 +629,7 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
         );
       }
       // A single_use grant's access token belongs to no refresh family (Core P5 variant, line 2671).
-      const grant = await fixture.issue(
-        needsFamily ? { refresh: true } : { refresh: false, accessMode: "single_use" }
-      );
+      const grant = await fixture.issue(needsFamily ? { refresh: true } : { refresh: false, accessMode: "single_use" });
       const live = grant ? entry(await query(grant), grant) : {};
       if (
         !grant ||
@@ -1367,33 +1423,35 @@ const distinctWithdrawal = lifecycleCase(
   "P1. Owner withdrawal ends both continuous and consumed grants and records each grant's chosen disposition.",
   "protocol-visible",
   async (fixture, query) => {
+    await startOnRealClock(fixture);
     const continuous = await fixture.issue({ accessMode: "continuous" });
-    const single = await fixture.issue({ accessMode: "single_use", tokenExpiresAt: T0 + HOUR });
-    if (!(continuous && single)) {
+    if (!continuous) {
       return notRun(reason.fixture("continuous-and-single-use-grants", "Could not issue both grant modes."));
     }
-    await fixture.advanceTo(T0 + 2 * HOUR);
-    if (!matches(entry(await query(single), single), "window_closed", "permitted")) {
-      return notRun(
-        reason.fixture("consumed-single-use-grant", "No consumed single-use grant with held data in scope.")
-      );
+    const single = await closedSingleUse(fixture, query);
+    if (!isGrant(single)) {
+      return single;
     }
-    const endedAt = T0 + 4 * HOUR;
-    await fixture.advanceTo(endedAt);
     const ids = [continuous.grantId, single.grantId];
-    const ending = await fixture.ownerEnd(ids, { [continuous.grantId]: "keep", [single.grantId]: "delete" });
+    const sentAt = Date.now();
+    const ending = await decidingRun(() =>
+      fixture.ownerEnd(ids, { [continuous.grantId]: "keep", [single.grantId]: "delete" })
+    );
+    const receivedAt = Date.now();
     const failure = "Owner withdrawal failed to preserve the separate choices for the continuous and consumed grants.";
     if (!ending.acknowledged) {
       return fail(failure);
     }
-    const kept = await query(continuous);
-    const erased = await query(single);
+    const kept = await decidingRun(() => query(continuous));
+    const erased = await decidingRun(() => query(single));
     const evidence = [kept.evidence, erased.evidence];
     const keptUnavailable = isNonDecision(kept.status);
     const erasedUnavailable = isNonDecision(erased.status);
     if (
-      (!keptUnavailable && !matches(entry(kept, continuous), "revoked", "permitted", endedAt)) ||
-      (!erasedUnavailable && !matches(entry(erased, single), "revoked", "erase", endedAt))
+      (!keptUnavailable && !endedWithinRequest(entry(kept, continuous), "revoked", "permitted", sentAt, receivedAt)) ||
+      (!erasedUnavailable && !endedWithinRequest(entry(erased, single), "revoked", "erase", sentAt, receivedAt)) ||
+      (!(keptUnavailable || erasedUnavailable) &&
+        time(entry(kept, continuous).ended_at) !== time(entry(erased, single).ended_at))
     ) {
       return fail(failure, evidence);
     }
@@ -1476,6 +1534,7 @@ const decommissionStages = lifecycleCase(
     if (!(fixture.ownerReview && fixture.recover)) {
       return suiteError("No decommission review and lifecycle recovery controls.");
     }
+    await startOnRealClock(fixture);
     const offered = await fixture.issue({});
     const recordedGrant = await fixture.issue({});
     const sent = await fixture.issue({});
@@ -1483,17 +1542,23 @@ const decommissionStages = lifecycleCase(
     if (!(offered && recordedGrant && sent && received)) {
       return suiteError("No four held-data grants.");
     }
+    const erasuresSentAt = Date.now();
     for (const grant of [recordedGrant, sent, received]) {
       // biome-ignore lint/performance/noAwaitInLoops: coordinate multiple terminal actions on one deployment clock.
       if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
         return suiteError("Could not arrange all erasure stages.");
       }
     }
-    await fixture.advanceTo(T0 + HOUR);
+    const erasuresReceivedAt = Date.now();
+    // A real gap, so the receipt reported below is later than the instruction it reports on.
+    await sleepUntil(Date.now() + REAL_HOUR);
     const sentEntry = entry(await query(sent), sent);
     const receivedEntry = entry(await query(received), received);
     const instructionId = object(receivedEntry.erasure).instruction_id;
-    if (!matches(sentEntry, "revoked", "erase", T0) || typeof instructionId !== "string") {
+    if (
+      !endedWithinRequest(sentEntry, "revoked", "erase", erasuresSentAt, erasuresReceivedAt) ||
+      typeof instructionId !== "string"
+    ) {
       return suiteError("No first return of the staged instructions.");
     }
     const recovered = await fixture.recover(received.clientId, [received.grantId]);
@@ -1507,13 +1572,13 @@ const decommissionStages = lifecycleCase(
         {
           report: "received",
           instruction_id: instructionId,
-          reported_at: iso(T0 + HOUR),
+          reported_at: iso(time(receivedEntry.assessed_at)),
         },
         token
       ),
       received
     );
-    if (!matches(reported, "revoked", "erase", T0)) {
+    if (!matches(reported, "revoked", "erase", time(receivedEntry.ended_at))) {
       return suiteError("A receipt report could not be arranged.");
     }
     const ids = [offered.grantId, recordedGrant.grantId, sent.grantId, received.grantId];

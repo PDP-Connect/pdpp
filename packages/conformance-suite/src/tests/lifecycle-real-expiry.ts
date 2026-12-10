@@ -5,7 +5,7 @@ import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecyc
 import type { CaseVerdict } from "../harness/runner.ts";
 import { notRun } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
-import { time } from "./lifecycle-case.ts";
+import { matches, time } from "./lifecycle-case.ts";
 
 /**
  * Real, short grant lifetimes for the cases that watch a grant end. The suite asks the ordinary issuance
@@ -105,3 +105,28 @@ export const tokenOutlivesGrant = (tokenExpiresAt: number, grantEnding: number):
  */
 export const recordedWithinRequest = (recorded: number, sentAt: number, receivedAt: number): boolean =>
   Number.isFinite(recorded) && recorded >= sentAt && recorded <= receivedAt;
+
+/**
+ * True when `answer` shows a grant ended by the request sent at `sentAt` and answered at `receivedAt`: the answer's own
+ * ended_at lies inside that request window (no slack) and the answer matches the given state with that ending.
+ */
+export function endedWithinRequest(
+  answer: Readonly<Record<string, unknown>>,
+  readState: string,
+  heldData: "permitted" | "erase",
+  sentAt: number,
+  receivedAt: number
+): boolean {
+  const endedAt = time(answer.ended_at);
+  return recordedWithinRequest(endedAt, sentAt, receivedAt) && matches(answer, readState, heldData, endedAt);
+}
+
+/**
+ * Start a case on the product's own clock. The product is never moved: a time that is already now needs no wait, and the
+ * deployment answers with the times it records on its real clock. A stand-in that keeps a virtual clock follows the wall
+ * clock from here on, as a deployed server's clock does.
+ */
+export const startOnRealClock = (fixture: LifecycleFixture): Promise<void> => fixture.advanceTo(Date.now());
+
+/** The longest real wait a case makes for one ending (Ruling A: a declared lifetime of 30 minutes or less). */
+export const LONGEST_CASE_WAIT_MS = 30 * 60_000;
