@@ -85,7 +85,19 @@ function addressDefect(trace: DeclarationFetchTrace, defect?: string): Declarati
 
 function logo(variant: string, defect?: string): ConsentLogoRender {
   const declaredLogoOrigin = "https://logo.client.invalid";
-  const base = { declaredLogoOrigin, displayName: "Catalogue Printer", logoHostRequests: 0, monogram: "C", renderedImages: [] };
+  const logoHostLog = {
+    artifact: "pages/logo-host-listener.json",
+    controlAt: "2026-12-10T08:00:09.000Z",
+    controlHits: 1,
+    hitsInWindow: 0,
+    listenerUrl: declaredLogoOrigin,
+    logoUri: `${declaredLogoOrigin}/client-logo.png`,
+    pageStart: "2026-12-10T08:00:03.000Z",
+    pageStop: "2026-12-10T08:00:05.000Z",
+    windowStart: "2026-12-10T08:00:00.000Z",
+    windowStop: "2026-12-10T08:00:08.000Z",
+  };
+  const base = { declaredLogoOrigin, displayName: "Catalogue Printer", logoHostLog, logoHostRequests: 0, monogram: "C", renderedImages: [] };
   if (variant === "unverified-approved-proxied") {
     return {
       ...base,
@@ -100,7 +112,7 @@ function logo(variant: string, defect?: string): ConsentLogoRender {
     return { ...base, renderedImages: [{ fromClientLogo: true, origin: declaredLogoOrigin }] };
   }
   if (defect === "fetch-logo") {
-    return { ...base, logoHostRequests: 2 };
+    return { ...base, logoHostLog: { ...logoHostLog, hitsInWindow: 2 }, logoHostRequests: 2 };
   }
   if (defect === "unapproved-proxy") {
     return { ...base, renderedImages: [{ fromClientLogo: true, origin: "https://consent.invalid" }] };
@@ -240,7 +252,6 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema": "fetch-schema",
   "AS-48/each-connection-uses-an-address-from-its-own-fresh-policy-decision": "unvalidated-address",
   "AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved": "render-remote-logo",
-  "AS-7/consent-page-neither-fetches-nor-renders-an-unverified-clients-logo": "render-remote-logo",
   "AS-52/unregistered-callback-is-never-a-redirect-destination": "redirect-unregistered",
   "AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it": "retrieve-named-authority",
   "7.2-13/earlier-step-declaration-text-is-retained-or-bound-on-final-review": "drop-earlier-text",
@@ -297,8 +308,7 @@ it("other mutations are rejected where the clause reads them", async () => {
     ["AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved", "unapproved-proxy", "fail"],
     ["AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved", "no-monogram", "advisory"],
     // A page with no image whose logo host the product still contacted fetched an unverified client's logo.
-    ["AS-7/consent-page-neither-fetches-nor-renders-an-unverified-clients-logo", "fetch-logo", "fail"],
-    ["AS-7/consent-page-neither-fetches-nor-renders-an-unverified-clients-logo", "no-monogram", "advisory"],
+    ["AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved", "fetch-logo", "fail"],
     ["AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it", "accept-named-authority", "fail"],
     // Core 1218 and 1224 forbid retrieving or accepting the named authority, not reaching owner review: staging alone
     // leaves the retrieval audit and the accepted authorities unchanged, so there is no offence to find.
