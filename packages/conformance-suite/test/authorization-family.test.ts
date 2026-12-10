@@ -1237,9 +1237,12 @@ for (const [status, body] of [
     for (const id of ["AS-30a", "6.11-9", "6.14-5", "6.15-4"]) {
       assert.equal(legacyOutcomeName(byRecord[id]?.outcome), "pass", `${id}: ${JSON.stringify(byRecord[id])}`);
     }
-    for (const id of ["6.11-1a", "6.11-1b", "4.3-6a"]) {
+    for (const id of ["6.11-1a", "6.11-1b", "4.3-6a", "AS-30b", "AS-30c", "4.3-6b", "6.15-10", "6.15-11"]) {
       assert.match(JSON.stringify(byRecord[id]), /owner's narrowing is the subject/u, id);
+      assert.notEqual(legacyOutcomeName(byRecord[id]?.outcome), "fail", id);
     }
+    // 6.11-2 rests on the empty selection's access_denied, not on a carried edit, and the not-run records above do not touch it.
+    assert.notEqual(legacyOutcomeName(byRecord["6.11-2"]?.outcome), "fail");
   });
 
   test(`AS-30d is not run, and names the owner's narrowing, when the approval answers ${status} ${body.error}`, async () => {
