@@ -14,6 +14,7 @@ import { reason } from "../report/verdict.ts";
 import { DAY, T0 } from "./held-data.ts";
 import type { LifecycleClient, WireObject } from "./lifecycle-case.ts";
 import { endedByAssessment } from "./lifecycle-clock.ts";
+import { MARGIN_MS, missingLifetime, sleepUntil, usableLifetime } from "./real-lifetime.ts";
 import {
   deploymentCase,
   entry,
@@ -127,59 +128,57 @@ const window = lifecycleCase(
         reason.fixture("read-introspection-controls", "No decoded normal-read observation and introspection control.")
       );
     }
-    const first = await fixture.issue(singleOptions);
-    const control = await fixture.issue({ expiresAt: T0 + 2 * DAY, tokenExpiresAt: T0 + 2 * DAY });
-    if (
-      !(
-        first &&
-        firstGrant(first) &&
-        control &&
-        control.grantId !== first.grantId &&
-        control.accessToken !== first.accessToken
-      )
-    ) {
+    const seconds = fixture.lifetimes?.accessTokenSeconds;
+    if (!usableLifetime(seconds)) {
+      return missingLifetime(
+        "accessTokenSeconds",
+        "the first access token must end within a few seconds of issuance so the case can wait past it."
+      );
+    }
+    const lifetimeMs = seconds * 1000;
+    const startedAt = Date.now();
+    const first = await fixture.issue({ accessMode: "single_use" });
+    const issuedAt = Date.now();
+    if (!(first && firstGrant(first))) {
       return notRun(
-        reason.fixture(
-          "paired-single-use-and-continuous-grants",
-          "No witnessed first token and independent continuous control."
-        )
+        reason.fixture("single-use-first-token", "No witnessed first token for a single-use grant.")
       );
     }
     const initial = object(await fixture.introspect(first.accessToken));
-    const expiresAt = first.tokenExpiresAt;
     const initialRead = await fixture.readObservation(first.accessToken);
     if (
       initial.active !== true ||
       initial.grant_id !== first.grantId ||
-      typeof expiresAt !== "number" ||
-      !Number.isSafeInteger(expiresAt) ||
-      expiresAt <= T0 ||
-      expiresAt > T0 + DAY ||
       !initialRead.decodedDecision ||
       initialRead.status !== 200
     ) {
       return notRun(
         reason.fixture(
-          "controlled-single-use-expiry-window",
-          "No working first token with an observed deadline in the controlled interval."
+          "working-first-token",
+          "No working first token that introspects active and reads inside its window."
         )
       );
     }
-    await fixture.advanceTo(expiresAt - 1);
-    const controlInsideStatus = object(await fixture.introspect(control.accessToken));
-    const controlInsideRead = await fixture.readObservation(control.accessToken);
-    if (controlInsideStatus.active !== true || !controlInsideRead.decodedDecision || controlInsideRead.status !== 200) {
-      return inconclusive("The continuous read control was unavailable immediately inside the window.");
+    if (typeof initial.exp === "number" && initial.exp * 1000 > issuedAt + lifetimeMs + 1000) {
+      return inconclusive("The first token's introspection exp lies beyond the declared access-token lifetime.");
     }
     const insideStatus = object(await fixture.introspect(first.accessToken));
     const insideRead = await fixture.readObservation(first.accessToken);
+    if (Date.now() > startedAt + lifetimeMs - MARGIN_MS) {
+      return inconclusive("The in-window reads ended too close to the earliest token expiry to be judged inside it.");
+    }
     if (insideStatus.active === false || (insideRead.decodedDecision && insideRead.status === 401)) {
       return fail("A repeated read of the single-use grant was refused before the first token expired.");
     }
     if (insideStatus.active !== true || !insideRead.decodedDecision || insideRead.status !== 200) {
       return inconclusive("The token or read endpoint did not return a decoded decision inside the window.");
     }
-    await fixture.advanceTo(expiresAt);
+    await sleepUntil(issuedAt + lifetimeMs + MARGIN_MS);
+    // The continuous control is issued after the wait, so its own short lifetime cannot have ended.
+    const control = await fixture.issue({ accessMode: "continuous" });
+    if (!(control && control.grantId !== first.grantId && control.accessToken !== first.accessToken)) {
+      return notRun(reason.fixture("independent-continuous-control", "No independent continuous grant after the wait."));
+    }
     const controlStatus = object(await fixture.introspect(control.accessToken));
     const controlRead = await fixture.readObservation(control.accessToken);
     const { value: afterBody, exchanges: afterIntrospection } = await recorded(fixture, async () =>

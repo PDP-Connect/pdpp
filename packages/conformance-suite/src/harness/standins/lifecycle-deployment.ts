@@ -4,6 +4,7 @@
 
 import { createServer } from "node:http";
 import type {
+  DeploymentLifetimes,
   HeldPositiveIntrospection,
   LifecycleDeployment,
   LifecycleFixture,
@@ -222,7 +223,9 @@ function lifecycleObservation(caseId: string) {
 
 export function createLifecycleDeployment(
   defect?: LifecycleDefect,
-  advertisedPermissions?: unknown
+  advertisedPermissions?: unknown,
+  /** Short lifetimes this stand-in is "started with". Supplying them puts its clock on real time, with no moved clock. */
+  lifetimes?: DeploymentLifetimes
 ): LifecycleDeployment {
   return {
     adapterId: "synthetic-lifecycle",
@@ -263,6 +266,13 @@ export function createLifecycleDeployment(
     },
     async open(started) {
       let now = started;
+      const realStart = Date.now();
+      // On real time the stand-in's clock follows the wall clock from `started`; every operation first catches up.
+      const syncClock = () => {
+        if (lifetimes) {
+          now = Math.max(now, started + (Date.now() - realStart));
+        }
+      };
       let rsWallOffsetMs = 0;
       const rsWallTime = () => now + rsWallOffsetMs;
       const elapsedTime = () => now - started;
@@ -722,6 +732,7 @@ export function createLifecycleDeployment(
       });
       const address = await listenLoopback(server);
       const operations: LifecycleFixture = {
+        ...(lifetimes && { lifetimes }),
         registeredRedirectUri: "https://client.example/callback?state=expected",
         revocationUrl: `http://127.0.0.1:${address.port}/revoke`,
         metadataUrl: `http://127.0.0.1:${address.port}/.well-known/oauth-authorization-server`,
@@ -758,10 +769,12 @@ export function createLifecycleDeployment(
           const expiresAt = options.expiresAt ?? started + 30 * DAY;
           const accessMode = options.accessMode ?? "continuous";
           const clientId = options.client ?? "fixture-client";
+          const shortToken =
+            lifetimes?.accessTokenSeconds === undefined ? undefined : now + lifetimes.accessTokenSeconds * 1000;
           const tokenExpiresAt =
             accessMode === "single_use"
-              ? Math.min(expiresAt, options.tokenExpiresAt ?? singleUseTokenDeadline(expiresAt))
-              : (options.tokenExpiresAt ?? started + 40 * DAY);
+              ? Math.min(expiresAt, options.tokenExpiresAt ?? shortToken ?? singleUseTokenDeadline(expiresAt))
+              : (options.tokenExpiresAt ?? shortToken ?? started + 40 * DAY);
           const refresh = options.refresh && (accessMode === "continuous" || defect === "single-use-refresh");
           const grant: Grant = {
             grantId: `grant-${n}`,
@@ -1220,7 +1233,7 @@ export function createLifecycleDeployment(
             positiveCache.set(token, {
               requestedAt,
               requestedAtElapsedMs,
-              lifetimeMs: 60_000,
+              lifetimeMs: (lifetimes?.positiveCacheSeconds ?? 60) * 1000,
               readDeadline: cacheReadDeadline(grant),
             });
             return { ...serve, introspectionRequestedAtElapsedMs: requestedAtElapsedMs };
@@ -1536,7 +1549,27 @@ export function createLifecycleDeployment(
           await closeLoopback(server);
         },
       };
-      return withRecordedExchanges(operations);
+      return withRecordedExchanges(lifetimes ? onRealTime(operations, syncClock) : operations);
     },
+  };
+}
+
+/** Every operation first lets the stand-in's clock catch up with the wall clock. */
+function onRealTime(fixture: LifecycleFixture, sync: () => void): LifecycleFixture {
+  const wrap = <T extends object>(target: T): T =>
+    Object.fromEntries(
+      Object.entries(target).map(([name, member]) => [
+        name,
+        typeof member === "function"
+          ? (...args: unknown[]) => {
+              sync();
+              return member.apply(target, args);
+            }
+          : member,
+      ])
+    ) as T;
+  return {
+    ...wrap(fixture),
+    ...(fixture.introspectionProbe && { introspectionProbe: wrap(fixture.introspectionProbe) }),
   };
 }
