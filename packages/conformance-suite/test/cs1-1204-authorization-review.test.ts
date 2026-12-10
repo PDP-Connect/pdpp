@@ -82,9 +82,15 @@ function withHtml(html: string): AuthorizationFamily {
   };
 }
 
-test("5.10-8 does not award a verdict from one HTML escaping spelling", async () => {
+test("5.10-8 passes against the stand-in, which shows each submitted value as inert text", async () => {
   const result = await runLegacyFamilyCase(inertText, { families: { authorization: createAuthorizationStandIn() } });
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+test("5.10-8 fails when a submitted value reaches the review as a live element", async () => {
+  const live = "<h1>Reader & <Club></h1><p>Fiction & <history></p><p>A promise & <note></p>";
+  const result = await runLegacyFamilyCase(inertText, { families: { authorization: withHtml(live) } });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
 test("5.10-8 does not treat repeated serialized text as evidence of structured sink safety", async () => {
