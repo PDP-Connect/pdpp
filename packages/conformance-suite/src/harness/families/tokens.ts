@@ -294,6 +294,12 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly approve?: (authorizationUrl: string, choice?: TokenOwnerChoice) => Promise<string | null>;
   /** How to start the setup exchange for token probes. Defaults to using PAR when advertised. */
   readonly authorizationEntry?: "direct";
+  /**
+   * The target's own client entry for an authorization request, when it serves none at the advertised
+   * `authorization_endpoint` (a target whose request is a JSON POST, with no pushed endpoint). The suite sends the
+   * client's request through it only for the first answer to a refused request; the answer is the target's own.
+   */
+  readonly request?: (request: Request) => Promise<Response>;
   /** Read finished, correlated observations only; this hook must not generate a request or use a credential. */
   readonly capturedIntrospectionLifecycle?: () => Promise<CapturedTokenIntrospectionLifecycle | null>;
   /** Read completed, redacted evidence only. This must not use a credential or generate a request. */
