@@ -914,6 +914,13 @@ export interface DeclarationOutcome {
    * a refused equivocation, and only this makes that half observable.
    */
   readonly retainedContent?: readonly SourceDeclarationStream[];
+  /**
+   * What the acknowledgment of an accepted declaration names as the retained revision for the key (for example the
+   * digest of the bytes first accepted), when the product states one. The same value after a second acceptance whose
+   * bytes differ from the first, though its parsed content is equal, shows the answer came from the retained revision and
+   * not from the second submission.
+   */
+  readonly retainedDigest?: string;
   readonly status?: number;
 }
 

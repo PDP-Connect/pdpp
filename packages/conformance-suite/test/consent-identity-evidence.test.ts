@@ -392,6 +392,31 @@ it("requires a real redirect for the registered callback and a decoded decision 
   assert.equal(legacyOutcomeName(result.outcome), "not-verified");
 });
 
+it("keeps the registered callback identity when valid authorization response extensions are present", async () => {
+  const registered = "https://client.invalid/callback?view=summary";
+  const controls = [
+    { label: "extensions", location: registered + "&code=fixture&resource=records&handoff=demo", result: "pass" },
+    { label: "different path", location: "https://client.invalid/other?view=summary&code=fixture", result: "not-verified" },
+    { label: "different registered query", location: "https://client.invalid/callback?view=detail&code=fixture", result: "not-verified" },
+    { label: "missing registered query", location: "https://client.invalid/callback?code=fixture", result: "not-verified" },
+    { label: "fragment", location: registered + "#code=fixture", result: "not-verified" },
+    { label: "duplicate result parameter", location: registered + "&code=one&code=two", result: "not-verified" },
+  ];
+  for (const control of controls) {
+    const result = await outcome("AS-52/unregistered-callback-is-never-a-redirect-destination", {
+      ...fixture(),
+      redirectValidation: async () => redirects().map((trace) => ({
+        ...trace,
+        registered: {
+          redirectUri: registered,
+          responses: [{ status: 302, location: control.location }],
+        },
+      })),
+    });
+    assert.equal(legacyOutcomeName(result.outcome), control.result, control.label);
+  }
+});
+
 it("does not count authentication failures, not-found, rate limits, or server errors as decoded consent decisions", async () => {
   const [trace] = redirects();
   assert.ok(trace);

@@ -76,6 +76,112 @@ function readBack(registry: NonNullable<AuthorizationFamily["declarations"]>) {
     reason.control("declarations.read", "What the product serves back for an accepted declaration revision")
   );
 }
+/**
+ * Equivocation judged from the product's own acknowledgments, for a target that serves no readback of an accepted
+ * revision (`declarations.read`) but names the retained revision in its acknowledgment (`retainedDigest`).
+ *
+ * The first acceptance and a later acceptance of the same parsed content sent as different bytes are told apart by what
+ * the acknowledgments name as retained. If a refused equivocation had replaced or discarded the original, the later
+ * acceptance would name the new submission or be refused. Both are failures only when the product's own answers show it;
+ * an acknowledgment that names the new submission settles nothing, and the case is Not run.
+ */
+async function equivocationFromAcknowledgments(
+  submit: NonNullable<NonNullable<AuthorizationFamily["declarations"]>["submit"]>
+): Promise<{ byRecord: Record<string, AssertionOutcome> }> {
+  const equivocated = { ...declaration, display: { name: "Changed at the same key" } };
+  // The same parsed content as `declaration`, in different bytes: the top-level members in reverse order.
+  const resent = Object.fromEntries(Object.entries(declaration).reverse());
+  const opaque = { ...equivocated, declaration_version: "r1" };
+  const opaqueResent = Object.fromEntries(Object.entries(opaque).reverse());
+  return await decidingRun(async () => {
+    const first = await submit(declaration);
+    const refused = await submit(equivocated);
+    const again = await submit(resent);
+    const missing = (need: string): AssertionOutcome => ({
+      outcome: "not-run",
+      reason: reason.control("declarations.read", need),
+    });
+    const decided = first && refused && again;
+    let equivocation: AssertionOutcome;
+    if (!decided) {
+      equivocation = missing("An operator declaration submission that answers each request with the product's decision, or a readback");
+    } else if (!first.accepted || first.retainedDigest === undefined) {
+      equivocation = {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "accepted-declaration-acknowledgment",
+          "A first acceptance of the declaration whose acknowledgment names the retained revision"
+        ),
+      };
+    } else if (refused.accepted) {
+      equivocation = observed(
+        "Declaration submissions under one key",
+        false,
+        "",
+        "Different content under an accepted key was accepted."
+      );
+    } else if (!again.accepted) {
+      equivocation = observed(
+        "Declaration submissions under one key",
+        false,
+        "",
+        "After the refusal, the original content was no longer accepted under its key: the retained revision was not kept."
+      );
+    } else if (again.retainedDigest === undefined || again.retainedDigest !== first.retainedDigest) {
+      equivocation = {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "retained-revision-named-by-acknowledgment",
+          "A later acceptance whose acknowledgment names the first accepted revision; it named the new submission, so retention is not shown"
+        ),
+      };
+    } else {
+      equivocation = observed(
+        "Declaration submissions under one key, with the acknowledgment of each",
+        true,
+        "Different content under an accepted key was refused, and a later acceptance of the original content, sent as different bytes, was acknowledged with the first accepted revision.",
+        ""
+      );
+    }
+    // 'r1' sorts before the retained 'r9'. Admitting it as its own revision, and keeping it, shows declaration_version is
+    // not read as an order. Its retention is shown like the original's: the same content in other bytes names its digest.
+    const lower = decided ? await submit(opaque) : null;
+    const lowerAgain = lower?.accepted ? await submit(opaqueResent) : null;
+    let unordered: AssertionOutcome;
+    if (!(lower && first?.retainedDigest)) {
+      unordered = missing("An operator declaration submission that answers each request with the product's decision, or a readback");
+    } else if (!lower.accepted) {
+      unordered = observed(
+        "Declaration submission of a lower declaration_version",
+        false,
+        "",
+        "A declaration_version that sorts below a retained one was refused, so its ordering was inferred from the version."
+      );
+    } else if (
+      lower.retainedDigest === undefined ||
+      lower.retainedDigest === first.retainedDigest ||
+      !lowerAgain?.accepted ||
+      lowerAgain.retainedDigest !== lower.retainedDigest
+    ) {
+      unordered = {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "retained-revision-named-by-acknowledgment",
+          "An acknowledgment that names the lower revision as its own retained revision, apart from the earlier one"
+        ),
+      };
+    } else {
+      unordered = observed(
+        "Declaration submissions of a lower declaration_version, with the acknowledgment of each",
+        true,
+        "A declaration_version that sorts below a retained one was accepted as its own revision, and a later acceptance of its content, sent as different bytes, was acknowledged with that revision.",
+        ""
+      );
+    }
+    return { byRecord: { "5.10-4": equivocation, "5.10-4-mn": unordered } };
+  });
+}
+
 const REPRESENTATIVE_LABEL = /on behalf of the data subject.+legal representative/u;
 
 /**
@@ -1183,6 +1289,13 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       family.declarations,
       reason.control("declarations", "Accepted declaration revision readback")
     );
+    if (registry.submit !== undefined) {
+      const acknowledged = await equivocationFromAcknowledgments(registry.submit);
+      // A readback decides what the acknowledgments could not.
+      if (registry.read === undefined || acknowledged.byRecord["5.10-4"]?.outcome !== "not-run") {
+        return acknowledged;
+      }
+    }
     // Re-admission cannot tell a retained original from one accepted anew after being discarded (Core 940), so
     // retention is judged only from an independent readback of the accepted revision.
     const read = readBack(registry);

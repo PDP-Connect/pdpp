@@ -32,11 +32,13 @@
 
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { capturedExchanges, requestCore } from "../harness/http.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { SELECTION_FIXTURE } from "../harness/selection-fixture.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
+import { detail } from "./selection-request-shape.ts";
 import { reachedReview } from "./selection-validation.ts";
 
 const NO_VIEW_HOOK =
@@ -150,6 +152,64 @@ async function firstDeclaredView(
 ): Promise<{ readonly stream: string; readonly view: string; readonly fields: readonly string[] } | null> {
   const views = (await adapter.declaredViews?.()) ?? [];
   return views[0] ?? null;
+}
+
+/** A view URI no AS defines. Core treats a view URI as an opaque identifier, so it is an undefined name. */
+const UNDEFINED_VIEW = "https://pdpp.dev/views/pdpp_conformance_undefined_view/v2#pdpp_conformance_undefined_view";
+
+/**
+ * AS-13 for a target that decides selections only in the owner's review: the request naming the undefined view is staged
+ * on the disposable selection fixture, and both answers are kept (the entry's, then the review's decision). Refused at
+ * either step, with no token or grant, passes; a grant for the undefined view fails.
+ */
+async function undefinedViewInReview(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const fixture = await adapter.selectionFixture?.();
+  if (!fixture) {
+    return notRun(
+      reason.control(
+        "selectionFixture",
+        "The target decides a selection only in the owner's review, so the undefined view can be judged only through a selectionFixture that drives the review."
+      )
+    );
+  }
+  const staged = await fixture.submit([detail([{ name: SELECTION_FIXTURE.stream, view: UNDEFINED_VIEW }])]);
+  if (!staged) {
+    return inconclusive("No target observation for the request naming the undefined view.");
+  }
+  const entry = capturedExchanges(staged.outcome);
+  if (isProductAnswerNonDecision(staged.outcome.status)) {
+    return inconclusive(`The request returned HTTP ${staged.outcome.status}, which is not a decision.`, entry);
+  }
+  const issued = (outcome: { body?: unknown }) => {
+    const body = typeof outcome.body === "object" && outcome.body !== null ? (outcome.body as Record<string, unknown>) : {};
+    return body.authorization_details !== undefined || body.access_token !== undefined;
+  };
+  if (staged.outcome.status >= 400) {
+    return staged.outcome.errorCode === SELECTION_ERROR
+      ? pass(entry)
+      : fail(
+          `The undefined view URI was refused (${staged.outcome.status}) but classified as "${staged.outcome.errorCode ?? "no error code"}" rather than ${SELECTION_ERROR}.`,
+          entry
+        );
+  }
+  const opened = await staged.choose?.();
+  if (!opened) {
+    return notRun(reason.control("selectionFixture.choose", "The fixture's consent surface did not open the staged review."), entry);
+  }
+  const decision = "refusal" in opened ? opened.refusal : await opened.review.approve();
+  if (!decision) {
+    return inconclusive("The review returned no observed client result.", entry);
+  }
+  const shown = [...entry, ...capturedExchanges(decision.outcome)];
+  if (issued(decision.outcome)) {
+    return fail(
+      `A selection naming the undefined view URI '${UNDEFINED_VIEW}' was approved and issued authority. Core Section 5: an unrecognized view URI is an opaque identifier and is refused as undefined.`,
+      shown
+    );
+  }
+  return decision.outcome.ownerPageRefusal !== undefined || (decision.outcome.status >= 400 && !isProductAnswerNonDecision(decision.outcome.status))
+    ? pass(shown)
+    : inconclusive(`The review ended with HTTP ${decision.outcome.status}, which neither refuses nor issues the request.`, shown);
 }
 
 /** Views are optional in Core, so every case here is gated on the declaration. */
@@ -414,12 +474,9 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       "An unrecognized view URI is treated as an opaque identifier: it is refused as undefined, never parsed or matched against a similar known view.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public view capabilities independent of owner eligibility."
-          )
-        );
+        // The target validates a selection only in the owner's review. The view URI is still an undefined name, so the
+        // request is staged and the owner's review is asked to decide it: it must not issue authority for the view.
+        return await undefinedViewInReview(adapter);
       }
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
