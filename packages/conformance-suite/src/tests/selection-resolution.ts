@@ -478,8 +478,10 @@ async function setupControl(fixture: SelectionFixture) {
 const inclusionChoice = { ...fieldMinimum, fields: [FIXTURE.floor, FIXTURE.minimum] };
 
 /** The grant a field-only narrowing issues: the stream's requested time window is unchanged. */
+// The grant a client receives names the client's own handle for the instance, never the owner-side instance id, so the
+// control checks for one client-facing handle, as the plain-review cases do (Core 1429).
 const setupGrant = (grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture) =>
-  narrowedGrant(grant, fixture, undefined, DATE_RANGE);
+  narrowedGrant(grant, fixture, oneInstanceHandle, DATE_RANGE);
 const setupRow = (value: unknown, fixture: SelectionFixture) => exactRow(value, fixture, undefined, DATE_RANGE);
 
 /**
@@ -1733,7 +1735,12 @@ export const SELECTION_RESOLUTION_CASES = [
           ["review revision", revision],
           ["retained consent evidence", result.decision.retained],
         ],
-        (terms) => setupRow(terms.streams, fixture),
+        // This case's duty is which streams the owner's approval carries, not how a surface words the floor or lists the
+        // account: each surface must carry the required stream alone, with the fields the owner kept.
+        (terms) => {
+          const row = singleStream(terms.streams);
+          return row?.name === FIXTURE.stream && exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]);
+        },
         "the approved scope limited to the required stream"
       );
       if (bindingFault?.outcome === "fail") {
