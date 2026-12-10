@@ -866,7 +866,7 @@ const MINIMA_RECORDS = [
 
 /**
  * The owner's narrowed date is a MAY (Core 1250). When the target answers the valid narrowing as a malformed request
- * (HTTP 400 invalid_request, no redirect), no grant exists for the records below to judge: each is not applicable.
+ * (HTTP 400 invalid_request, no redirect), no grant exists for the records below to judge: each stays undecided.
  */
 async function refusedNarrowing(approved: Awaited<ReturnType<typeof attempt>>): Promise<boolean> {
   return (
@@ -2393,21 +2393,14 @@ export const AUTHORIZATION_GRANT_CASES = [
       async (family) => {
         const { detail, chosen, approved } = await minimaFixture(family, attempt);
         if (await refusedNarrowing(approved)) {
-          const notApplicable: AssertionOutcome = {
-            outcome: "not-applicable",
-            condition: {
-              coreLine: 1250,
-              condition: "The AS MAY let the owner remove optional streams and narrow retained streams",
-            },
-            evidence: [
-              {
-                source: "The owner's approval of the valid time-narrowed selection",
-                observation:
-                  "The target answered HTTP 400 invalid_request instead of issuing the narrowed grant or denying it.",
-              },
-            ],
+          // These records carry no Core condition on owner narrowing, so none can be not applicable: each stays undecided.
+          const undecided: AssertionOutcome = {
+            outcome: "inconclusive",
+            reason: reason.rerun(
+              "A grant from the valid owner narrowing; the target answered it HTTP 400 invalid_request, and owner narrowing is a MAY (Core 1250)."
+            ),
           };
-          return { byRecord: Object.fromEntries(MINIMA_RECORDS.map((id) => [id, notApplicable])) };
+          return { byRecord: Object.fromEntries(MINIMA_RECORDS.map((id) => [id, undecided])) };
         }
         const checkedStage = async (request: Detail, choice: AuthorizationOwnerChoice) => {
           try {
