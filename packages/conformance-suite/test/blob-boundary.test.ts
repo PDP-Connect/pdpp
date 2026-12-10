@@ -78,24 +78,34 @@ function reference(blobId: string) {
 }
 
 /**
- * The first page of a paged projection-target list, or undefined when the list fits one page. The referencing record
- * sits on page two, so an enumeration that stops at page one misses it; the broken modes never give a usable second page.
+ * The projection-target list as the given token reads it. In the paged modes the referencing record sits on page two, so
+ * an enumeration that stops at page one misses it. In the broken modes the referencing record is on page one and the
+ * list's end is unusable, so only a suite that refuses an incomplete enumeration withholds credit.
  */
-function firstPage(token: string, mode: Mode, cursor: string | null): Record<string, unknown> | undefined {
+function listPage(
+  token: string,
+  mode: Mode,
+  cursor: string | null,
+  rows: readonly unknown[]
+): readonly [number, Record<string, unknown>] {
+  const whole = [200, { object: "list", has_more: false, data: rows }] as const;
   const owner = token === TOKENS.owner;
-  const paged =
-    (owner && ["owner-paged", "owner-no-cursor", "owner-cursor-after-end"].includes(mode)) ||
-    (token === TOKENS.projectionControl && ["control-paged", "control-page-fails"].includes(mode));
-  if (!paged || cursor === "page-2") {
-    return undefined;
+  const control = token === TOKENS.projectionControl;
+  if ((owner && mode === "owner-paged") || (control && mode === "control-paged")) {
+    return cursor === "page-2" ? whole : [200, { object: "list", has_more: true, next_cursor: "page-2", data: [] }];
   }
-  if (mode === "owner-no-cursor") {
-    return { object: "list", has_more: true, data: [] };
+  if (owner && mode === "owner-no-cursor") {
+    return [200, { object: "list", has_more: true, data: rows }];
   }
-  if (mode === "owner-cursor-after-end") {
-    return { object: "list", has_more: false, next_cursor: "page-2", data: [] };
+  if (owner && mode === "owner-cursor-after-end") {
+    return [200, { object: "list", has_more: false, next_cursor: "page-2", data: rows }];
   }
-  return { object: "list", has_more: true, next_cursor: "page-2", data: [] };
+  if (control && mode === "control-page-fails") {
+    return cursor === "page-2"
+      ? [500, { error: { code: "internal_error" } }]
+      : [200, { object: "list", has_more: true, next_cursor: "page-2", data: rows }];
+  }
+  return whole;
 }
 
 /** An owner sees the stored instance id; a client sees its pairwise handle (Core AS item 29). */
@@ -128,28 +138,21 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
         (mode === "fixture-references-excluded" && token !== TOKENS.main);
       const visible = target ? [PROJECTION] : [CONTROL];
       const control = token === TOKENS.projectionControl;
-      const page = target ? firstPage(token, mode, url.searchParams.get("cursor")) : undefined;
-      if (page) {
-        return json(200, page);
-      }
-      if (target && mode === "control-page-fails" && control) {
-        return json(500, { error: { code: "internal_error" } });
-      }
-      return json(200, {
-        object: "list",
-        has_more: false,
-        data: [
-          ...visible.map((blobId) => ({
-            id: control && mode === "control-other-record" ? `r-other-${blobId}` : `r-${blobId}`,
-            ...(mode === "owner-reference-unplaced" && token === TOKENS.owner
-              ? {}
-              : { instance_id: instanceFor(token, mode) }),
-            data: { id: `r-${blobId}`, ...(!target || showReference ? reference(blobId) : {}) },
-          })),
-          // A row the suite cannot read as a record could hide a second reference.
-          ...(mode === "owner-row-not-record" && token === TOKENS.owner ? ["not-a-record"] : []),
-        ],
-      });
+      const rows = [
+        ...visible.map((blobId) => ({
+          id: control && mode === "control-other-record" ? `r-other-${blobId}` : `r-${blobId}`,
+          ...(mode === "owner-reference-unplaced" && token === TOKENS.owner
+            ? {}
+            : { instance_id: instanceFor(token, mode) }),
+          data: { id: `r-${blobId}`, ...(!target || showReference ? reference(blobId) : {}) },
+        })),
+        // A row the suite cannot read as a record could hide a second reference.
+        ...(mode === "owner-row-not-record" && token === TOKENS.owner ? ["not-a-record"] : []),
+      ];
+      const [status, body] = target
+        ? listPage(token, mode, url.searchParams.get("cursor"), rows)
+        : [200, { object: "list", has_more: false, data: rows }];
+      return json(status, body);
     }
     const id = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
     const redirect = (location: string) => response.writeHead(302, { location, "cache-control": "no-store" }).end();
@@ -165,7 +168,7 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
       return redirect("/login?next=sample");
     }
     const ownerFetch = token === TOKENS.owner && url.searchParams.get("instance_id") === OWNER_INSTANCE;
-    const wrongBytes = mode === "control-wrong-bytes" && token === TOKENS.projectionControl;
+    const wrongBytes = mode === "control-wrong-bytes" && token === TOKENS.projectionControl && id === PROJECTION;
     const bytes = wrongBytes ? BYTES.get(WINDOW) : BYTES.get(id);
     const leaks =
       (id === PROJECTION && mode === "leak-projection" && token === TOKENS.projection) ||

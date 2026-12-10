@@ -517,10 +517,11 @@ async function confirmExclusion(
   return undefined;
 }
 
-/** The top-level field of a record's data whose value is a reference to `blobId`, if exactly one is. */
-function fieldReferencing(data: unknown, blobId: string): string | undefined {
-  const entries = Object.entries(object(data) ?? {}).filter(([, value]) => object(value)?.blob_id === blobId);
-  return entries.length === 1 ? entries[0]?.[0] : undefined;
+/** Every top-level field of a record's data that holds a reference to the blob. */
+function referencingFields(data: unknown, blobId: string): string[] {
+  return Object.entries(object(data) ?? {}).flatMap(([field, value]) =>
+    object(value)?.blob_id === blobId ? [field] : []
+  );
 }
 
 /** Why the projection control could not be shown; named in the not-run reason so a reader sees which step stopped. */
@@ -539,7 +540,11 @@ interface LocatedReference {
 
 const LIST_PAGE_CAP = 20;
 
-/** The rows of one stream's complete owner read that reference the blob through a top-level field. */
+/**
+ * The rows of one stream's complete read that reference the blob through a top-level field. A referencing row that names
+ * another stream, references the blob through more than one field, or has no id or instance_id leaves uniqueness
+ * undecided.
+ */
 function referencesIn(
   listed: readonly Record<string, unknown>[],
   granted: GrantRequest["streams"][number],
@@ -547,17 +552,22 @@ function referencesIn(
 ): LocatedReference[] | ControlMissing {
   const found: LocatedReference[] = [];
   for (const record of listed) {
-    const field = fieldReferencing(record.data, blobId);
-    if (!field || (record.stream !== undefined && record.stream !== granted.name)) {
+    const fields = referencingFields(record.data, blobId);
+    if (fields.length === 0) {
       continue;
     }
-    // A referencing row the read cannot name (id) or place (instance_id) leaves uniqueness undecided.
-    if (!(typeof record.id === "string" && record.id && typeof record.instance_id === "string" && record.instance_id)) {
+    const [field] = fields;
+    const placed =
+      typeof record.id === "string" &&
+      record.id !== "" &&
+      typeof record.instance_id === "string" &&
+      record.instance_id !== "";
+    if (!(field && fields.length === 1 && placed && (record.stream === undefined || record.stream === granted.name))) {
       return {
-        missing: `the owner's read of ${granted.name} shows a record referencing the excluded blob without an id and instance_id`,
+        missing: `the read of ${granted.name} shows a record referencing the excluded blob that is not one id, instance, stream and field`,
       };
     }
-    found.push({ stream: granted, field, id: record.id, ownerInstance: record.instance_id });
+    found.push({ stream: granted, field, id: record.id as string, ownerInstance: record.instance_id as string });
   }
   return found;
 }
@@ -593,8 +603,8 @@ async function readWholeList(
       return { missing: `the record list of ${stream} answered HTTP ${listed.status} without a record list` };
     }
     const records = body.data.map(object);
-    if (records.some((record) => record === undefined)) {
-      return { missing: `the record list of ${stream} held a row that is not a record` };
+    if (records.some((record) => record === undefined || object(record.data) === undefined)) {
+      return { missing: `the record list of ${stream} held a row that is not a record with data` };
     }
     seen.push(...(records as Record<string, unknown>[]));
     const next = nextPage(body, cursor);
@@ -718,12 +728,17 @@ async function controlServesExcluded(
   if (!Array.isArray(listed)) {
     return listed;
   }
-  const readable = listed.some(
-    (record) =>
-      record.id === located.id &&
-      record.instance_id === instanceId &&
-      fieldReferencing(record.data, excluded.blobId) === located.field
-  );
+  // The control's complete read must show exactly the owner's one referencing record, on the grant's instance.
+  const referencing = referencesIn(listed, located.stream, excluded.blobId);
+  if (!Array.isArray(referencing)) {
+    return referencing;
+  }
+  const [shown] = referencing;
+  const readable =
+    referencing.length === 1 &&
+    shown?.id === located.id &&
+    shown.ownerInstance === instanceId &&
+    shown.field === located.field;
   if (!readable) {
     return { missing: "the control grant's complete read did not show the referencing record and field" };
   }
