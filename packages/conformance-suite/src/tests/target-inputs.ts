@@ -109,15 +109,15 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
   "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": {
     "AS-46a": reason.fixture(
       "security-revocation-evidence",
-      "Owner interface or adapter evidence of a synthetic security revocation: the ending, its reason and the disposition offer."
+      "Owner interface or adapter evidence of a synthetic security revocation: the ending, its reason and the disposition offer. The product has no owner route that ends a grant for security: its lifecycle code has a security revocation no HTTP route calls."
     ),
     "AS-46b": reason.fixture(
       "decommission-inventory",
-      "An owner-only decommission fixture: the inventory, each disposition's stage and the warning for each delete no client has received."
+      "An owner-only decommission fixture: the inventory, each disposition's stage and the warning for each delete no client has received. The product serves GET /owner/decommission and POST /owner/decommission/confirm; the kit has no control that reads them."
     ),
     "AS-46d": reason.fixture(
       "ended-grant-with-held-data",
-      "An ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows."
+      "An ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows. The product serves /pdpp/v1/owner/grants/erasure; the kit has no control that drives it."
     ),
   },
   "AS-48a/authorization-family-retrieval-policy-audit": {
