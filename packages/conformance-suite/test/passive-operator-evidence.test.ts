@@ -13,6 +13,8 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { it } from "node:test";
 import type { PassiveOperatorEvidence, TargetAdapter } from "../src/harness/adapter.ts";
 import { contractProblems } from "../src/harness/artifact-contract.ts";
@@ -2161,6 +2163,45 @@ it("fails when the next owner sync omits the tombstone or returns a stale reinse
     Object.assign(draft.next[0]?.rows?.[0] ?? {}, { instanceId: "same-key-in-another-instance" })
   );
   assert.equal(outcomeOf(await outcomes({ withheldRecord: { reinserted: otherInstance } }), REINSERTED_CASE), "fail");
+});
+
+it("passes with the adapter's deciding reads kept as unmarked evidence, not appended", async () => {
+  const server = createServer((request, response) => {
+    response.statusCode = request.method === "DELETE" ? 204 : 200;
+    response.end(request.method === "DELETE" ? "" : "{}");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const live = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const capture = { deleted: withheldCapture(false), reinserted: withheldCapture(true) };
+    const adapter = Object.defineProperties(target("absent"), {
+      passiveOperatorEvidence: {
+        configurable: true,
+        enumerable: true,
+        value: async () => {
+          await fetch(`${live}/records/a-victim`, { method: "DELETE" });
+          await fetch(`${live}/records?changes_since=beginning`);
+          return { withheldRecord: capture };
+        },
+      },
+    });
+    for (const caseId of [DELETED_CASE, REINSERTED_CASE]) {
+      const scenario = PASSIVE_OPERATOR_EVIDENCE_CASES.find((item) => item.caseId === caseId);
+      assert.ok(scenario, caseId);
+      // biome-ignore lint/performance/noAwaitInLoops: Cases run in order on one adapter.
+      const result = await runCase(scenario, makeContext(adapter, []));
+      assert.equal(result.outcome, "pass", `${caseId} ${JSON.stringify(result)}`);
+      const rows = "evidence" in result ? (result.evidence ?? []) : [];
+      assert.deepEqual(
+        rows.map((row) => row.response.status),
+        [204, 200]
+      );
+      assert.ok(rows.every((row) => !row.appended), caseId);
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
 });
 
 /** The product fails the second page of the session read across the delete with 410, then a restart is read. */
