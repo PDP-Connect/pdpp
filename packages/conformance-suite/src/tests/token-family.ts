@@ -492,6 +492,7 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   "P4-5": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "S10-revocation-10": ["POST revocation endpoint"],
   "S10-revocation-13": ["POST revocation endpoint"],
+  "S10-revocation-19": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "AS-8": ["Token introspection"],
   "7.18-29": ["Owner erasure confirmation"],
   "AS-9": ["POST token endpoint (authorization code)", "Token introspection"],
