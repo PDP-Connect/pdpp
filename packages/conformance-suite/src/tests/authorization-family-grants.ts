@@ -2062,15 +2062,14 @@ export const AUTHORIZATION_GRANT_CASES = [
     const retainedRevision = record(oldGrant.source_declaration).version === FIXTURE.revision;
     const issuedRevision = record(newGrant.source_declaration).version === next.version;
     const verdict = observed(
-      "Request-time declaration, later declaration, and the grant after refresh",
+      "Owner review page, token-response grants of both revisions, and the grant after refresh",
       retainedRevision &&
         issuedRevision &&
         !JSON.stringify(oldGrant).includes(next.addedField) &&
         Array.isArray(currentFields) &&
         currentFields.includes(next.addedField) &&
         isDeepStrictEqual(oldGrant, refreshed) &&
-        isDeepStrictEqual(oldReview.shown?.streams, oldGrant.streams) &&
-        isDeepStrictEqual((await oldReview.retained())?.streams, oldGrant.streams),
+        isDeepStrictEqual(oldReview.shown?.streams, oldGrant.streams),
       "A later declaration did not substitute for the request snapshot or widen the old grant.",
       "A later declaration changed the pending review, issued grant, or refreshed result."
     );

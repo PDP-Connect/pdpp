@@ -222,6 +222,27 @@ test("7-1381-4 fails when the grant issued before a later declaration names anot
   assert.equal(await outcomeOf("AS-16a", "7-1381-4", family), "fail");
 });
 
+test("AS-16a fails when the pending review shows a stream other than the request-time snapshot", async () => {
+  const family = reviewRewrite((shown) => {
+    shown.streams = [];
+  });
+  assert.equal(await outcomeOf("AS-16a", "AS-16a", family), "fail");
+});
+
+test("AS-16a decides without reading the retained consent evidence", async () => {
+  const base = createAuthorizationStandIn();
+  const { review } = base;
+  assert.ok(review);
+  const family: AuthorizationFamily = {
+    ...base,
+    review: async (location: string, choice?: Parameters<typeof review>[1]) => {
+      const observed = await review(location, choice);
+      return observed && { ...observed, retained: () => Promise.reject(new Error("retained evidence must not be read")) };
+    },
+  };
+  assert.equal(await outcomeOf("AS-16a", "AS-16a", family), "pass");
+});
+
 test("6.16-9 fails when the final review shows a purpose other than the requested one", async () => {
   const family = reviewRewrite((shown) => {
     shown.purposeDescription = "A different purpose.";
