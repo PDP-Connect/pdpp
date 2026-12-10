@@ -56,6 +56,10 @@ it("does not credit a verified dependent comparison when its required control is
   assert.equal(findings.find(({ facet }) => facet === "comparison")?.state, "unobserved");
 });
 const WRONG_SYNC_REFUSAL_PARAM = /PDPP-Version/u;
+const METADATA_STREAM_PATH = /^\/query\/streams\/(?<stream>parents|alternate|children)$/u;
+const UNAMBIGUOUS_RELATIONSHIP_GAP = /unambiguous relationship/u;
+const ATTRIBUTABLE_CAPTURE_GAP = /independently attributable client detail captures/iu;
+const READABLE_METADATA_GAP = /readable current owner stream metadata/u;
 const REVOKED = sha("synthetic-token-revoked");
 const CONTROL = sha("synthetic-token-control");
 const T0 = 1_700_000_000_000;
@@ -1675,57 +1679,77 @@ it("leaves client refusal open when its ordinary control or its request comparis
   assert.equal(legacyOutcomeName(wrongCredential.client.result), "not-verified");
 });
 
-it("grades client detail from the live pair rather than the operator transcript", async (t) => {
+it("uses only ordinary current metadata and leaves client detail unverified without attributable captures", async (t) => {
   const adapter = target({ detailExpansion: detailExpansionTranscript() });
-  t.mock.method(adapter, "issueGrant", async () => ({
-    accessToken: "client-test",
-    grantId: "client-test",
-    streams: [],
-  }));
-  t.mock.method(adapter, "ownerToken", async () => "owner-test");
-  const pair: URL[] = [];
-  let allowExpansion = true;
-  const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { "PDPP-Version": "0.1" } });
+  const archive = t.mock.method(adapter, "passiveOperatorEvidence", () =>
+    Promise.resolve({ detailExpansion: detailExpansionTranscript() })
+  );
+  const issuance = t.mock.method(adapter, "issueGrant", () =>
+    Promise.reject(new Error("Metadata discovery must not issue a client grant."))
+  );
+  t.mock.method(adapter, "ownerToken", () => Promise.resolve("inert-metadata-fixture"));
+
+  interface Reply {
+    readonly body: unknown;
+    readonly status: number;
+  }
+  const streamMetadata = (name: string, expand: unknown[], relationships: unknown[]): Reply => ({
+    status: 200,
+    body: { object: "stream_metadata", name, query: { expand }, relationships },
+  });
+  const metadataUnavailable: Reply = { status: 503, body: {} };
+  let metadata: Readonly<Record<string, Reply>> = {};
+  const requests: string[] = [];
   t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], options?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input);
     assert.equal(url.origin, "https://rs.example");
-    if (url.pathname === "/query/streams/parents") {
-      assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer owner-test");
-      return Promise.resolve(response({ name: "parents", query: { expand: [{ name: "published-children" }] } }));
-    }
-    assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer client-test");
-    if (url.pathname === "/query/streams/parents/records") {
-      return Promise.resolve(response({ object: "list", has_more: false, data: [PARENT] }));
-    }
-    assert.equal(url.pathname, "/query/streams/parents/records/parent%2F1");
-    pair.push(url);
-    return Promise.resolve(
-      !url.searchParams.has("expand[]") || allowExpansion ? response(PARENT) : response(INVALID_REQUEST, 400)
-    );
+    assert.equal(options?.method ?? (input instanceof Request ? input.method : "GET"), "GET");
+    const key = METADATA_STREAM_PATH.exec(url.pathname)?.groups?.stream;
+    assert.ok(key, "Only the ordinary stream metadata path may be read.");
+    requests.push(key);
+    const reply = metadata[key] ?? metadataUnavailable;
+    return Promise.resolve(Response.json(reply.body, { status: reply.status, headers: { "PDPP-Version": "0.1" } }));
   });
   const scenario = PASSIVE_OPERATOR_EVIDENCE_CASES.find(({ caseId }) => caseId === CLIENT_DETAIL_CASE);
   assert.ok(scenario);
-  const context = makeContext(adapter, [
-    { name: "parents", fields: ["id"], recordCount: 1, semantics: "mutable_state", primaryKey: ["id"] },
-  ]);
-  const violation = await runCase(scenario, context);
-  assert.equal(legacyOutcomeName(violation.outcome), "fail", legacyDetail(violation));
-  assert.deepEqual(
-    pair.map((url) => [...url.searchParams]),
-    [
-      [["instance_id", "instance-alias"]],
-      [
-        ["instance_id", "instance-alias"],
-        ["expand[]", "published-children"],
-      ],
-    ]
+  const context = makeContext(
+    adapter,
+    ["parents", "alternate", "children"].map((name) => ({
+      name,
+      fields: ["id"],
+      recordCount: 1,
+      semantics: "mutable_state" as const,
+      primaryKey: ["id"],
+    }))
   );
-  allowExpansion = false;
-  const allowed = await runCase(scenario, context);
-  assert.equal(legacyOutcomeName(allowed.outcome), "pass", legacyDetail(allowed));
+  const run = async (expectedRequests: string[], gap: RegExp) => {
+    requests.length = 0;
+    const result = await runCase(scenario, context);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.match(legacyDetail(result), gap);
+    assert.deepEqual(requests, expectedRequests);
+    assert.equal(issuance.mock.callCount(), 0);
+    assert.equal(archive.mock.callCount(), 0);
+  };
+
+  metadata = {
+    parents: streamMetadata("parents", [], [{ name: "children", stream: "children" }]),
+    alternate: streamMetadata("alternate", [{ name: " children " }], [{ name: " children ", stream: "children" }]),
+    children: streamMetadata("children", [{ name: "unbound" }], [{ name: "unbound" }]),
+  };
+  await run(["parents", "alternate", "children"], UNAMBIGUOUS_RELATIONSHIP_GAP);
+
+  metadata = {
+    parents: metadataUnavailable,
+    alternate: streamMetadata("alternate", [{ name: " children " }], [{ name: "children", stream: "children" }]),
+  };
+  await run(["parents", "alternate"], ATTRIBUTABLE_CAPTURE_GAP);
+
+  metadata = {};
+  await run(["parents", "alternate", "children"], READABLE_METADATA_GAP);
 });
 
-it("passes complete passive records and leaves live client detail unverified without a live pair", async () => {
+it("passes complete passive records and leaves client detail unverified without current metadata", async () => {
   const passing = await outcomes({
     ownerDelete: ownerDeleteTranscript(204),
     signedTokenStatus: signed(),
