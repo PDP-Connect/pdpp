@@ -10,7 +10,7 @@ import type {
 } from "../src/harness/families/authorization.ts";
 import { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "../src/harness/families/authorization.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
-import { assertionId, familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
+import { assertionId, familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
@@ -1145,6 +1145,23 @@ test("AS-13c uses the issued credential on the companion resource boundary", asy
     assert.equal(missing.cause, "target");
     assert.ok(missing.missingInput.includes("companion Resource Server"));
   }
+});
+
+test("AS-13c keeps the owner metadata, the ordinary read and the view read as unmarked evidence rows", async () => {
+  const probe = AUTHORIZATION_CASES.find((item) => cites(item, "AS-13c"));
+  assert.ok(probe);
+  const result = await runFamilyCase(probe, { families: { authorization: createAuthorizationStandIn() } });
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  const rows = "exchanges" in result ? (result.exchanges ?? []) : [];
+  // Owner metadata that names the view, the client's ordinary read, then the same client's read asking for the view.
+  assert.deepEqual(
+    rows.map((row) => [row.request.method, row.response.status, "appended" in row]),
+    [
+      ["GET", 200, false],
+      ["GET", 200, false],
+      ["GET", 400, false],
+    ]
+  );
 });
 
 test("7.3-4 fails an issued grant carrying an explicitly empty processing_permissions when none was approved", async () => {

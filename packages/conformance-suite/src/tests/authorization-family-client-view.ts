@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { describeResourceExchange } from "../harness/families/resources.ts";
 import { isNonDecision, requestCore } from "../harness/http.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
@@ -26,7 +27,11 @@ export const CLIENT_VIEW_CASE = defineAuthorizationCase(
     );
     try {
       const stream = `/streams/${encodeURIComponent(FIXTURE.stream)}`;
-      const owner = await requestCore(peer.queryBase, `${peer.queryBase}${stream}`, { token: peer.ownerToken });
+      // The three requests the verdict rests on are the deciding exchanges: the owner's metadata that names the view, the
+      // client's ordinary read, and the same client's read that asks for that view.
+      const owner = await decidingRun(() =>
+        requestCore(peer.queryBase, `${peer.queryBase}${stream}`, { token: peer.ownerToken })
+      );
       const meta = object(owner.json);
       requiredObservation(
         owner.status === 200 &&
@@ -48,7 +53,7 @@ export const CLIENT_VIEW_CASE = defineAuthorizationCase(
         )
       );
       const url = `${peer.queryBase}${stream}/records`;
-      const baseline = await requestCore(peer.queryBase, url, { token });
+      const baseline = await decidingRun(() => requestCore(peer.queryBase, url, { token }));
       requiredObservation(
         decodedListReply(baseline) && dataOf(baseline).length > 0,
         reason.fixture(
@@ -56,7 +61,7 @@ export const CLIENT_VIEW_CASE = defineAuthorizationCase(
           "A successful ordinary resource read using the assessed issuer's exact client token"
         )
       );
-      const reply = await requestCore(peer.queryBase, url, { token, query: { view: peer.view } });
+      const reply = await decidingRun(() => requestCore(peer.queryBase, url, { token, query: { view: peer.view } }));
       requireDecision(
         !isNonDecision(reply.status),
         "The companion resource server's observed decision on the query-time view"
