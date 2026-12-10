@@ -2981,6 +2981,37 @@ const requestErrors = defineCase(
   "per-record"
 );
 
+/** Core 1709: the lifecycle endpoint answers each malformed shape with HTTP 400 invalid_request. */
+const malformedLifecycleRequests = defineCase("7.21-5", "lifecycle-malformed-requests-get-invalid-request", async (family) => {
+  const as = await oauth(family);
+  const { capture } = family;
+  const granted = await issue(family, as);
+  const missingGrant = await as.lifecycleForm([]);
+  const unknownValue = await as.lifecycle(granted.id, granted.token, { report: "not-a-report-kind" });
+  const bothWrites = await as.lifecycle(granted.id, granted.token, {
+    report: "received",
+    instruction_id: "conformance-no-such-instruction",
+    reported_at: "2000-01-01T00:00:00Z",
+    pdpp_disposition: "delete",
+  });
+  const refused = (reply: { readonly status: number; readonly json: unknown }) =>
+    replyDecision(reply, reply.status === 400 && object(reply.json).error === "invalid_request");
+  return {
+    byRecord: {
+      "7.21-5": capture.attach(
+        judgement(
+          "Malformed lifecycle requests",
+          decide(refused(missingGrant), refused(unknownValue), refused(bothWrites)),
+          "A request without grant_id, one with an unknown report value, and one carrying both report and pdpp_disposition each got 400 invalid_request.",
+          "A malformed lifecycle request did not get HTTP 400 invalid_request.",
+          "Decoded answers to the malformed lifecycle requests"
+        ),
+        "lifecycle"
+      ),
+    },
+  };
+});
+
 /** Recovery stays open to a client whose lifecycle token was disabled: the exchange succeeds and the recovery token reads nothing. */
 const recoveryOpenAfterDisable = defineCase(
   "7-1717-0",
@@ -3939,6 +3970,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   endedTokenCannotWrite,
   currentWriteAuthentication,
   requestErrors,
+  malformedLifecycleRequests,
   recoveryOpenAfterDisable,
   recoveryTokenScope,
   lifecycleAnswerAndFirstEnding,

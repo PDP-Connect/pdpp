@@ -8486,7 +8486,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#grant-lifecycle",
     applicability: "always",
     observable: "black-box-http",
-    caseIds: ["AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request"],
+    caseIds: [
+      "AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request",
+      "7.21-5/lifecycle-malformed-requests-get-invalid-request",
+    ],
     partial: {
       "authorization-server": {
         scope: "sample",
