@@ -2354,10 +2354,12 @@ export const AUTHORIZATION_GRANT_CASES = [
       "the later grant carries the field the later declaration added":
         Array.isArray(currentFields) && currentFields.includes(next.addedField),
       "the grant after refresh equals the old grant": isDeepStrictEqual(oldGrant, refreshed),
-      "the pending review's streams equal the old grant's streams": isDeepStrictEqual(
-        oldReview.shown?.streams,
-        oldGrant.streams
-      ),
+      // Field and handle lists are sets: the review and the grant may list them in different orders.
+      [`the pending review's streams equal the old grant's streams (review ${shownValue(canonicalStreamRows(oldReview.shown?.streams))}, grant ${shownValue(canonicalStreamRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined))})`]:
+        isDeepStrictEqual(
+          canonicalStreamRows(oldReview.shown?.streams),
+          canonicalStreamRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined)
+        ),
     };
     const unmet = failedChecks(checks);
     const verdict = observed(
