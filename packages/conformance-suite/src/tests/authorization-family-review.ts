@@ -1897,6 +1897,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       const matchDetail = await matchingDetail(family);
       let matches = true;
       let unproven = false;
+      let refusedAtReview: number | undefined;
       const trials: MatchedStatusTrials[] = [];
       const inventory = family.privacyStatusChannels;
       const entryPoints = (await oauth(family)).pushedRequests
@@ -1904,11 +1905,19 @@ export const AUTHORIZATION_REVIEW_CASES = [
         : (["direct"] as const);
       for (const entryPoint of entryPoints) {
         // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
-        const { first: decline, mask } = await controlPair(family, entryPoint, matchDetail, false, inventory);
+        const { first: decline, mask } = await decidingRun(() =>
+          controlPair(family, entryPoint, matchDetail, false, inventory)
+        );
         unproven ||= !mask.stable;
         for (const variant of variants) {
+          // The request is valid for every owner; only the declaration the owner holds differs. An owner review that
+          // answers with an error is then what the client's side of the comparison records, not a stop: no review was
+          // shown, so the client received no authorization response (Core 1214).
           // biome-ignore lint/performance/noAwaitInLoops: Record each private variant on the same owner fixture.
-          const privateTrial = await comparison(family, variant, entryPoint, matchDetail, false, inventory);
+          const privateTrial = await decidingRun(() =>
+            comparison(family, variant, entryPoint, matchDetail, false, inventory, true)
+          );
+          refusedAtReview ??= privateTrial.reviewRefusedStatus;
           trials.push([decline, privateTrial]);
           matches &&=
             decline.denied &&
@@ -1926,7 +1935,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
           "Matched direct and pushed owner interactions",
           matches,
           "Private declaration acceptance, time capability and view availability all matched owner refusal.",
-          "A private declaration, time or view variant changed the client-visible transcript."
+          refusedAtReview === undefined
+            ? "A private declaration, time or view variant changed the client-visible transcript."
+            : `A private declaration, time or view variant changed the client-visible transcript: the owner's review of the request answered HTTP ${refusedAtReview} and no review was shown, so the client received no authorization response, where an ordinary owner decline ends in an access_denied callback (Core 1214).`
         ),
         unproven
       );
