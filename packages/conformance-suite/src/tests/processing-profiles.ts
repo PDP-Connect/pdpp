@@ -182,6 +182,10 @@ export const PROCESSING_PROFILE_CASES = PROFILE_ASSERTIONS.map((assertion) =>
 const REPORTED_UNDER: Readonly<Record<string, string>> = {
   "AS-36/processing-approval": "6.8-20",
   "AS-43/processing-owner-stop-time": "7.18-20",
+  // Core 1164 and 1172: a grant or detail carrying the AI training permission. An AS that advertises no processing
+  // permission (Core 1144) and refuses the reserved one (Core 1120) issues no such grant.
+  "AS-36/training-grant-input-scope": "6.9-2",
+  "AS-36/training-consent-expiry": "6.10-2",
 };
 
 async function assessAdvertisedProfiles(
