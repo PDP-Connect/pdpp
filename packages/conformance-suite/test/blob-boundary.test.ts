@@ -14,6 +14,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { describe, it } from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import type { BlobFixture, GrantRequest, IssuedGrant, TargetAdapter } from "../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
@@ -37,7 +38,11 @@ type Mode =
   | "signed-storage"
   | "consent-redirect"
   | "login-redirect"
-  | "direct-then-redirect";
+  | "direct-then-redirect"
+  | "owner-paged"
+  | "control-other-record"
+  | "control-other-instance"
+  | "control-wrong-bytes";
 
 const INSTANCE = "blob-boundary-instance";
 const CONTROL = "blob_control";
@@ -57,12 +62,21 @@ const TOKENS = {
   window: "token-window",
 } as const;
 const PROJECTION_STREAM = "projection-target";
+const OWNER_INSTANCE = "stored-instance-id";
 
 const RANGE_HEADER = /^bytes=0-(?<last>\d+)$/u;
 const NOT_FOUND = { error: { type: "not_found_error", code: "blob_not_found" } };
 
 function reference(blobId: string) {
   return { blob_ref: { blob_id: blobId, mime_type: MIME, size_bytes: BYTES.get(blobId)?.length } };
+}
+
+/** An owner sees the stored instance id; a client sees its pairwise handle (Core AS item 29). */
+function instanceFor(token: string, mode: Mode): string {
+  if (token === TOKENS.owner) {
+    return OWNER_INSTANCE;
+  }
+  return token === TOKENS.projectionControl && mode === "control-other-instance" ? "other-handle" : INSTANCE;
 }
 
 async function run(caseId: string, mode: Mode, withBytes = true) {
@@ -86,13 +100,17 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
         token === TOKENS.owner ||
         (mode === "fixture-references-excluded" && token !== TOKENS.main);
       const visible = target ? [PROJECTION] : [CONTROL];
+      const control = token === TOKENS.projectionControl;
+      // The owner's referencing record sits on a second page; an enumeration that stops at page one misses it.
+      if (mode === "owner-paged" && target && token === TOKENS.owner && url.searchParams.get("cursor") !== "page-2") {
+        return json(200, { object: "list", has_more: true, next_cursor: "page-2", data: [] });
+      }
       return json(200, {
         object: "list",
         has_more: false,
         data: visible.map((blobId) => ({
-          id: `r-${blobId}`,
-          // An owner sees the stored instance id; a client sees its pairwise handle (Core AS item 29).
-          instance_id: token === TOKENS.owner ? "stored-instance-id" : INSTANCE,
+          id: control && mode === "control-other-record" ? `r-other-${blobId}` : `r-${blobId}`,
+          instance_id: instanceFor(token, mode),
           data: { id: `r-${blobId}`, ...(!target || showReference ? reference(blobId) : {}) },
         })),
       });
@@ -110,13 +128,18 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
     if (mode === "login-redirect" && positive) {
       return redirect("/login?next=sample");
     }
-    const bytes = BYTES.get(id);
+    const ownerFetch = token === TOKENS.owner && url.searchParams.get("instance_id") === OWNER_INSTANCE;
+    const wrongBytes = mode === "control-wrong-bytes" && token === TOKENS.projectionControl;
+    const bytes = wrongBytes ? BYTES.get(WINDOW) : BYTES.get(id);
     const leaks =
       (id === PROJECTION && mode === "leak-projection" && token === TOKENS.projection) ||
       (id === WINDOW && mode === "leak-window" && token === TOKENS.window);
     const authorizedProjection =
       id === PROJECTION && token === TOKENS.projectionControl && mode !== "projection-control-refused";
     const allowed = id === CONTROL || leaks || authorizedProjection;
+    if (ownerFetch && bytes) {
+      return response.writeHead(200, { "content-type": MIME, "content-length": String(bytes.length) }).end(bytes);
+    }
     if (!(bytes && allowed) || url.searchParams.get("instance_id") !== INSTANCE) {
       return mode === "forbidden-instead-of-not-found"
         ? json(403, { error: { code: "forbidden" } })
@@ -158,9 +181,16 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
       issueGrant: {
         value: (asked: GrantRequest) => {
           const name = asked.streams[0]?.name as keyof typeof TOKENS;
-          const expanded = asked.streams
-            .find((stream) => stream.name === PROJECTION_STREAM)
-            ?.fields.includes("blob_ref");
+          const narrowed = fixture.projectionExcluded?.grantRequest;
+          // Only a request equal to the narrowed one except for the one added field earns the control token.
+          const expanded =
+            narrowed !== undefined &&
+            isDeepStrictEqual(asked, {
+              ...narrowed,
+              streams: narrowed.streams.map((stream) =>
+                stream.name === PROJECTION_STREAM ? { ...stream, fields: [...stream.fields, "blob_ref"] } : stream
+              ),
+            });
           const accessToken = expanded ? TOKENS.projectionControl : TOKENS[name];
           const grantId = `fixture-grant-${expanded ? "expanded" : name}`;
           return Promise.resolve({
@@ -209,6 +239,17 @@ describe("blob exclusion and range cases", () => {
   it("does not credit a projection denial when the same-instance control cannot obtain the excluded blob", async () => {
     const result = await run(PROJECTION_CASE, "projection-control-refused");
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  });
+  it("follows the owner's record list past its first page to locate the excluded reference", async () => {
+    const result = await run(PROJECTION_CASE, "owner-paged");
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  });
+  it("does not credit a projection denial when the control shows another record, another instance or other bytes", async () => {
+    for (const mode of ["control-other-record", "control-other-instance", "control-wrong-bytes"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+      const result = await run(PROJECTION_CASE, mode);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${mode}: ${legacyDetail(result)}`);
+    }
   });
   it("does not credit a projection denial without the owner's read locating the excluded reference", async () => {
     const result = await run(PROJECTION_CASE, "no-owner");

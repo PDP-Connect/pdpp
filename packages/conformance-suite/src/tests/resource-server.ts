@@ -528,6 +528,110 @@ interface ControlMissing {
   readonly missing: string;
 }
 
+/** The one record the owner's read shows referencing the excluded blob, and the field that references it. */
+interface LocatedReference {
+  readonly field: string;
+  readonly id: string;
+  /** The instance id on the owner's read (a stored id, not a client's pairwise handle). */
+  readonly ownerInstance: string | undefined;
+  readonly stream: GrantRequest["streams"][number];
+}
+
+const LIST_PAGE_CAP = 20;
+
+/** The rows of one stream's complete owner read that reference the blob through a top-level field. */
+function referencesIn(
+  listed: readonly Record<string, unknown>[],
+  granted: GrantRequest["streams"][number],
+  blobId: string
+): LocatedReference[] {
+  return listed.flatMap((record) => {
+    const field = fieldReferencing(record.data, blobId);
+    const sameStream = record.stream === undefined || record.stream === granted.name;
+    return field && sameStream && typeof record.id === "string" && record.id
+      ? [
+          {
+            stream: granted,
+            field,
+            id: record.id,
+            ownerInstance: typeof record.instance_id === "string" ? record.instance_id : undefined,
+          },
+        ]
+      : [];
+  });
+}
+
+/**
+ * Every row of one ordinary record list, following next_cursor while has_more is true. An unavailable page, a page that
+ * is not a record list, a promised page with no cursor or more than LIST_PAGE_CAP pages is an incomplete enumeration,
+ * so no uniqueness or absence is decided from it.
+ */
+async function readWholeList(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  stream: string,
+  token: string,
+  query: Readonly<Record<string, string>>,
+  evidence: Evidence[]
+): Promise<Record<string, unknown>[] | ControlMissing> {
+  const seen: Record<string, unknown>[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < LIST_PAGE_CAP; page += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each page needs the previous page's cursor.
+    const listed = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream)}/records`), {
+      token,
+      query: { ...query, ...(cursor ? { cursor } : {}) },
+    }).catch(() => undefined);
+    if (!listed) {
+      return { missing: `the record list of ${stream} did not return an observable reply` };
+    }
+    evidence.push(listed.evidence);
+    const body = listed.status === 200 ? object(listed.json) : undefined;
+    if (!(body?.object === "list" && Array.isArray(body.data))) {
+      return { missing: `the record list of ${stream} answered HTTP ${listed.status} without a record list` };
+    }
+    for (const row of body.data) {
+      const record = object(row);
+      if (record) {
+        seen.push(record);
+      }
+    }
+    if (body.has_more !== true) {
+      return seen;
+    }
+    if (typeof body.next_cursor !== "string" || body.next_cursor === "") {
+      return { missing: `the record list of ${stream} said more records follow and gave no next_cursor` };
+    }
+    cursor = body.next_cursor;
+  }
+  return { missing: `the record list of ${stream} ran past ${LIST_PAGE_CAP} pages` };
+}
+
+/** The owner's own fetch of the blob: the byte witness for a control grant's 200. */
+async function ownerBlobBytes(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  blobId: string,
+  ownerInstance: string | undefined,
+  evidence: Evidence[]
+): Promise<Uint8Array | ControlMissing> {
+  const owner = await adapter.ownerToken().catch(() => null);
+  if (!owner) {
+    return { missing: "no owner token to fetch the excluded blob as the byte witness" };
+  }
+  const fetched = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(blobId)}`), {
+    token: owner,
+    query: { ...adapter.ownerReadParams, ...(ownerInstance ? { instance_id: ownerInstance } : {}) },
+  }).catch(() => undefined);
+  if (!fetched) {
+    return { missing: "the owner's fetch of the excluded blob did not return an observable reply" };
+  }
+  evidence.push(fetched.evidence);
+  return fetched.status === 200 && fetched.body.byteLength > 0
+    ? fetched.body
+    : { missing: `the owner's fetch of the excluded blob answered HTTP ${fetched.status} without bytes` };
+}
+
 /**
  * The projection control: the owner's own read of the grant's streams shows which record and which field reference
  * the excluded blob; a grant that differs from the narrowed request only by adding that field must then read the
@@ -542,33 +646,28 @@ async function locateExcludedReference(
   path: (suffix: string) => string,
   excluded: NonNullable<BlobFixture["projectionExcluded"]>,
   evidence: Evidence[]
-): Promise<
-  { readonly stream: GrantRequest["streams"][number]; readonly field: string; readonly id: unknown } | ControlMissing
-> {
+): Promise<LocatedReference | ControlMissing> {
   const owner = await adapter.ownerToken().catch(() => null);
   if (!owner) {
     return { missing: "no owner token to read which field references the excluded blob" };
   }
-  const found: { readonly stream: GrantRequest["streams"][number]; readonly field: string; readonly id: unknown }[] =
-    [];
-  for (const granted of excluded.grantRequest.streams.filter(({ view }) => view === undefined)) {
-    // biome-ignore lint/performance/noAwaitInLoops: one owner read per granted stream keeps the evidence attributable.
-    const listed = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(granted.name)}/records`), {
-      token: owner,
-      ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
-    });
-    evidence.push(listed.evidence);
-    for (const record of listed.status === 200 ? (asList(listed.json)?.data ?? []) : []) {
-      const field = fieldReferencing(record.data, excluded.blobId);
-      if (field) {
-        found.push({ stream: granted, field, id: record.id });
-      }
+  const found: LocatedReference[] = [];
+  const streams = excluded.grantRequest.streams.filter(({ view }) => view === undefined);
+  if (streams.length === 0) {
+    return { missing: "no explicitly projected stream to locate on the ordinary owner list" };
+  }
+  for (const granted of streams) {
+    // biome-ignore lint/performance/noAwaitInLoops: one complete owner enumeration per granted stream keeps the evidence attributable.
+    const listed = await readWholeList(adapter, path, granted.name, owner, { ...adapter.ownerReadParams }, evidence);
+    if (!Array.isArray(listed)) {
+      return listed;
     }
+    found.push(...referencesIn(listed, granted, excluded.blobId));
   }
   const [only] = found;
   if (found.length !== 1 || !only) {
     return {
-      missing: `the owner's read shows ${found.length} records referencing the excluded blob, not one`,
+      missing: `the owner's complete read shows ${found.length} records referencing the excluded blob, not one`,
     };
   }
   return only.stream.fields.includes(only.field)
@@ -583,7 +682,7 @@ async function controlServesExcluded(
   adapter: TargetAdapter,
   path: (suffix: string) => string,
   excluded: NonNullable<BlobFixture["projectionExcluded"]>,
-  located: Exclude<Awaited<ReturnType<typeof locateExcludedReference>>, ControlMissing>,
+  located: LocatedReference,
   instanceId: string,
   evidence: Evidence[]
 ): Promise<PdppBytesResponse | ControlMissing> {
@@ -597,24 +696,18 @@ async function controlServesExcluded(
   if (!control) {
     return { missing: "the target did not issue the control grant that adds only the referencing field" };
   }
-  const listed = await requestCore(
-    adapter.baseUrl,
-    path(`/streams/${encodeURIComponent(located.stream.name)}/records`),
-    {
-      token: control.accessToken,
-    }
-  );
-  evidence.push(listed.evidence);
-  const readable = (listed.status === 200 ? (asList(listed.json)?.data ?? []) : []).some(
+  const listed = await readWholeList(adapter, path, located.stream.name, control.accessToken, {}, evidence);
+  if (!Array.isArray(listed)) {
+    return listed;
+  }
+  const readable = listed.some(
     (record) =>
       record.id === located.id &&
       record.instance_id === instanceId &&
       fieldReferencing(record.data, excluded.blobId) === located.field
   );
   if (!readable) {
-    return {
-      missing: `the control grant's read (HTTP ${listed.status}) did not show the referencing record and field`,
-    };
+    return { missing: "the control grant's complete read did not show the referencing record and field" };
   }
   const fetched = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(excluded.blobId)}`), {
     token: control.accessToken,
@@ -633,12 +726,21 @@ async function observeProjectionBlobControl(
   priorHandoff: SignedBlobShape | undefined
 ): Promise<{ readonly signedShape?: SignedBlobShape } | ControlMissing> {
   const located = await locateExcludedReference(adapter, path, excluded, evidence);
-  const fetched =
-    "missing" in located
-      ? located
-      : await controlServesExcluded(adapter, path, excluded, located, instanceId, evidence);
-  if ("missing" in fetched || fetched.status === 200) {
-    return "missing" in fetched ? fetched : {};
+  if ("missing" in located) {
+    return located;
+  }
+  const fetched = await controlServesExcluded(adapter, path, excluded, located, instanceId, evidence);
+  if ("missing" in fetched) {
+    return fetched;
+  }
+  if (fetched.status === 200) {
+    const witness = await ownerBlobBytes(adapter, path, excluded.blobId, located.ownerInstance, evidence);
+    if (!(witness instanceof Uint8Array)) {
+      return witness;
+    }
+    return fetched.body.byteLength > 0 && Buffer.from(fetched.body).equals(Buffer.from(witness))
+      ? {}
+      : { missing: "the control grant's blob body did not match the owner's own fetch of the same blob" };
   }
   const unserved = { missing: `the control grant's blob fetch answered HTTP ${fetched.status}, not the blob` };
   if (fetched.status !== 302 || redirectHeaderFailure(fetched.evidence, fetched.headers)) {
