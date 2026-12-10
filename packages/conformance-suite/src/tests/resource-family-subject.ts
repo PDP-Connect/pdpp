@@ -3,7 +3,7 @@
 //
 // Compare client response values with the fixture's independently configured internal identifier.
 
-import { CaseStop, needed, stop } from "../harness/case-stop.ts";
+import { CaseStop, isStop, needed, stop } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
@@ -72,26 +72,52 @@ function capturedWitness(family: ResourcesFamily, from: number, grantId: string,
     );
 }
 
-/** The authorization server's own RFC 7662 answer for the client bearer, authenticated with the owner bearer, names the subject. */
-async function introspectedWitness(family: ResourcesFamily, token: string, internalId: string): Promise<boolean> {
-  if (!family.ownerToken) {
-    return false;
+/** What the authorization server's introspection route showed: a witness, no witness, or no decision (unanswered). */
+type RouteWitness = "witness" | "none" | "undecided";
+
+/**
+ * The authorization server's own RFC 7662 answer for the client bearer, authenticated with the owner bearer, names the
+ * subject. Only an issuer in the independently configured inventory is asked, so the bearers never go to an origin
+ * the configuration did not name. An unanswered or interrupted exchange decides nothing.
+ */
+async function introspectedWitness(family: ResourcesFamily, token: string, internalId: string): Promise<RouteWitness> {
+  const inventory = family.authorizationServerInventory;
+  if (!(family.ownerToken && Array.isArray(inventory))) {
+    return "none";
   }
-  const metadata = await request(family.queryBase, protectedResourceMetadataUrl(family.resource));
-  const issuers = object(metadata.json).authorization_servers;
-  const issuer = metadata.status === 200 && Array.isArray(issuers) ? issuers[0] : undefined;
-  const endpoint = typeof issuer === "string" ? await discoverIntrospectionEndpoint(issuer) : null;
-  if (!endpoint) {
-    return false;
+  try {
+    const metadata = await request(family.queryBase, protectedResourceMetadataUrl(family.resource));
+    if (isNonDecision(metadata.status)) {
+      return "undecided";
+    }
+    const issuers = object(metadata.json).authorization_servers;
+    const issuer =
+      metadata.status === 200 && Array.isArray(issuers)
+        ? issuers.find((entry): entry is string => typeof entry === "string" && inventory.includes(entry))
+        : undefined;
+    const endpoint = issuer === undefined ? null : await discoverIntrospectionEndpoint(issuer);
+    if (!endpoint) {
+      return "none";
+    }
+    const reply = await request(family.queryBase, endpoint, {
+      method: "POST",
+      token: family.ownerToken,
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ token }).toString(),
+    });
+    if (isNonDecision(reply.status)) {
+      return "undecided";
+    }
+    const body = object(reply.json);
+    return reply.status === 200 && body.active === true && sameSubject(body.subject_id, internalId)
+      ? "witness"
+      : "none";
+  } catch (error) {
+    if (isStop(error)) {
+      throw error;
+    }
+    return "undecided";
   }
-  const reply = await request(family.queryBase, endpoint, {
-    method: "POST",
-    token: family.ownerToken,
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ token }).toString(),
-  });
-  const body = object(reply.json);
-  return reply.status === 200 && body.active === true && sameSubject(body.subject_id, internalId);
 }
 
 /** How many RS-to-AS introspection calls the target had captured before a case's reads. */
@@ -112,15 +138,20 @@ export async function requireSubjectWitness(
   internalId: string,
   mark: number
 ): Promise<void> {
-  if (seen.failed) {
+  if (seen.failed || seen.undecided) {
     return;
   }
   if (capturedWitness(family, mark, grant.grantId, internalId)) {
     seen.expect(true, "The resource server's own introspection of the client bearer received the identifier.", "");
     return;
   }
-  if (await introspectedWitness(family, grant.token, internalId).catch(() => false)) {
+  const routed = await introspectedWitness(family, grant.token, internalId);
+  if (routed === "witness") {
     seen.expect(true, "The authorization server's introspection of the client bearer names the identifier.", "");
+    return;
+  }
+  if (routed === "undecided") {
+    seen.unresolved("the authorization server's introspection answer for the client bearer");
     return;
   }
   throw stop.fixture(
