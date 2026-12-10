@@ -169,3 +169,10 @@ test("a worksheet No holds a record back only when no ordinary request can show 
   const held = CORE_RECORDS.filter((entry) => worksheetDeselection(entry, { "live-passthrough": false }));
   assert.ok(held.length > 0, "a No for a capability no request can show absent still holds its records");
 });
+
+test("a processing-permissions No does not hold records the authorization-server metadata can show absent", async () => {
+  const { worksheetDeselection } = await import("../src/suite.ts");
+  for (const id of ["6.8-20", "6.8-21", "6.8-22", "6.9-2", "6.10-2"]) {
+    assert.equal(worksheetDeselection(record(id), { "processing-permissions": false }), undefined, id);
+  }
+});
