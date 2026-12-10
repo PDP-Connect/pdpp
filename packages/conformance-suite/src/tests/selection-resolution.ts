@@ -1438,9 +1438,15 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in result) {
         return result.verdict;
       }
-      return refusedWithoutGrant(result.decision)
-        ? pass(decisive(result.decision.outcome))
-        : fail("Declining all streams did not end in access_denied.");
+      if (refusedWithoutGrant(result.decision)) {
+        return pass(decisive(result.decision.outcome));
+      }
+      const ended = result.decision.outcome;
+      const body = object(ended.body);
+      return fail(
+        `Declining all streams did not end in access_denied. The decision ended with HTTP ${ended.status}, error code ${shownJson(ended.errorCode)}; ${body?.access_token === undefined ? "no access token" : "an access token"} and ${body?.authorization_details === undefined ? "no grant" : "a grant"} came back.`,
+        decisive(ended)
+      );
     }
   ),
   selectionCase(
@@ -1783,7 +1789,11 @@ export const SELECTION_RESOLUTION_CASES = [
       if (row?.name !== stream.name || !isDeepStrictEqual(row.time_constraint, expectedWindow)) {
         return fail(
           withUnmet("The owner chose the exact minimum, but the AS did not issue that exact typed window.", [
-            ...(row?.name === stream.name ? [] : [`the grant names the stream (it names ${shownJson(row?.name)})`]),
+            ...(row?.name === stream.name
+              ? []
+              : [
+                  `the approval issued one grant naming the stream (it ended with HTTP ${control.decision?.outcome.status}, error ${shownJson(control.decision?.outcome.errorCode)}, stream ${shownJson(row?.name)})`,
+                ]),
             ...(isDeepStrictEqual(row?.time_constraint, expectedWindow)
               ? []
               : [

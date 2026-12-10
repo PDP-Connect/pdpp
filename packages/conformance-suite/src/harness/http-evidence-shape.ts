@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
 
 const REDACTED = "<redacted>";
@@ -140,8 +141,31 @@ function isErrorCodeWord(value: string): boolean {
   return ERROR_CODES.has(value) || (value.length <= 64 && ERROR_CODE_WORD.test(value));
 }
 
+/**
+ * An opaque handle (an instance handle too long to show) is named by its length and a short digest, so two of them can
+ * be told apart or found equal without copying either. A bearer or JWT shape gets no fingerprint.
+ */
+export function handleFingerprint(value: string): string | undefined {
+  if (/^eyJ|bearer\s/iu.test(value) || value.length > 512) {
+    return;
+  }
+  return `<handle ${value.length} chars sha256:${createHash("sha256").update(value).digest("hex").slice(0, 8)}>`;
+}
+const FINGERPRINT = /^<handle \d+ chars sha256:[0-9a-f]{8}>$/u;
+const HANDLE_KEYS = new Set(["instance_id", "instance_ids"]);
+
 function publicValue(value: string, key: string): boolean {
   return PUBLIC_VALUE_KEYS.has(key) && PLAIN_VALUE.test(value) && !SECRET_SHAPE.test(value);
+}
+
+function shownString(value: string, key: string): string {
+  if (publicValue(value, key)) {
+    return value;
+  }
+  if (HANDLE_KEYS.has(key)) {
+    return FINGERPRINT.test(value) ? value : (handleFingerprint(value) ?? "<string>");
+  }
+  return "<string>";
 }
 
 interface ShapeContext {
@@ -186,7 +210,7 @@ function visit(value: unknown, context: ShapeContext, key = "", parent = "", dep
   }
   context.remaining -= 1;
   if (typeof value === "string") {
-    return allowedEnum(value, key, parent) || publicValue(value, key) ? value : "<string>";
+    return allowedEnum(value, key, parent) ? value : shownString(value, key);
   }
   if (typeof value === "number") {
     return key === "version" ? value : "<number>";
