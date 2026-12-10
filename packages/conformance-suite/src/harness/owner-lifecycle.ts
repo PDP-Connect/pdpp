@@ -3,6 +3,7 @@
 
 import type { PdppResponse } from "./http.ts";
 import type { LifecycleDisposition, LifecycleFixture, LifecycleGrantFixture } from "./lifecycle-deployment.ts";
+import type { OwnerViewDeclaration } from "./owner-view-decoder.ts";
 import type { LifecycleProcessingProfile } from "./processing-lifecycle.ts";
 
 export type OwnerEndingScope = { readonly grantId: string } | { readonly clientId: string };
@@ -34,6 +35,12 @@ export interface OwnerLifecycleCapture {
       >
     >
   >;
+  /**
+   * Declared decoders (data, not code) for owner-view, ending and stored-history answers whose body is
+   * not the built-in { grants: [{ grantId, … }] } / { reports: […] } shape. See owner-view-decoder.ts.
+   * Without a matching declaration such an answer is Not run, naming `ownerLifecycleView`.
+   */
+  readonly ownerLifecycleView?: readonly OwnerViewDeclaration[];
   /** Names the actual failure domains exercised by failNextInstructionWrite and reopenInstructions. */
   readonly instructionFailureDomains?: readonly string[];
   /** Target's deployment claim, registration, or metadata supporting profile applicability. */

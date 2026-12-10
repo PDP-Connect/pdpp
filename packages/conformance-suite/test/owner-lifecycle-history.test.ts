@@ -60,8 +60,9 @@ const mutations: readonly {
   // A notice the suite cannot read is Not verified; only a contradiction or an observed empty section fails (Core 1652).
   {
     fault: "malformed-owner-review",
-    fails: ["P1-1", "7.15-11", "AS-41b"],
-    unverified: ["7.15-12", "AS-43a"],
+    // A review answer that is not the built-in shape and has no declared decoder is Not run, naming ownerLifecycleView.
+    fails: [],
+    unverified: ["P1-1", "7.15-11", "7.15-12", "AS-41b", "AS-43a"],
   },
   { fault: "preselect-disposition", fails: ["P1-1", "AS-41b", "P7-2", "7.15-4b", "P9-1"] },
   { fault: "omit-single-use", fails: ["P1-1", "7.15-11", "AS-41b"], unverified: ["7.15-12"] },

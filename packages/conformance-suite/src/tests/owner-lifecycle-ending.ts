@@ -34,6 +34,7 @@ import {
   status,
   successfulRead,
   unboundCapture,
+  undeclaredView,
 } from "./owner-lifecycle-kit.ts";
 import { deleteNotice, outageWarning } from "./owner-notice-observation.ts";
 import {
@@ -199,7 +200,8 @@ const ownerChoices = ownerCase(
               ),
             } as const),
       "7.15-12":
-        !decodedOwner(response) || unboundCapture(response)
+        undeclaredView([response], "the owner's delete review") ??
+        (!decodedOwner(response) || unboundCapture(response)
           ? ({
               outcome: "not-run",
               reason: reason.fixture("bound-owner-delete-review", "A decoded, bound owner delete review."),
@@ -207,7 +209,7 @@ const ownerChoices = ownerCase(
           : joinOwnerOutcomes([
               deleteNotice(a.delete, active.grantId, await fixture.erasureEvidence?.ownerNotice?.(active.grantId)),
               deleteNotice(b.delete, consumed.grantId, await fixture.erasureEvidence?.ownerNotice?.(consumed.grantId)),
-            ]),
+            ])),
     };
     let ended: LifecycleGrantFixture;
     try {
@@ -559,12 +561,13 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
   const response = await review({ grantId: grant.grantId });
   const row = ownerRow(response, grant.grantId);
   const notice: AssertionOutcome =
-    decodedOwner(response) && !unboundCapture(response)
+    undeclaredView([response], "the owner's delete disclosure") ??
+    (decodedOwner(response) && !unboundCapture(response)
       ? deleteNotice(row.delete, grant.grantId, await fixture.erasureEvidence?.ownerNotice?.(grant.grantId))
       : {
           outcome: "not-run",
           reason: reason.fixture("bound-owner-delete-review", "A decoded, bound owner delete review."),
-        };
+        });
   if (notice.outcome !== "pass") {
     return { "AS-43a": notice };
   }
