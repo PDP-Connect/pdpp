@@ -9,6 +9,7 @@
 // Not verified result, never a pass.
 
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { LifecycleDisposition, LifecycleFixture, LifecycleOwnerView } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
@@ -62,7 +63,9 @@ const orderedComputation = lifecycleCase(
       );
     }
     await fixture.restoreMain(snapshot);
-    const { value, exchanges } = await recorded(fixture, async () => fixture.introspect?.(revoked.accessToken));
+    const { value, exchanges } = await decidingRun(() =>
+      recorded(fixture, async () => fixture.introspect?.(revoked.accessToken))
+    );
     return staleIntrospection(value, exchanges);
   },
   { restores: "database-only" }
@@ -185,7 +188,7 @@ const identifierAllocation = lifecycleCase(
     if (stopped) {
       return stopped;
     }
-    const next = await fixture.issue({});
+    const next = await decidingRun(() => fixture.issue({}));
     if (next && new Set([kept.grantId, lost.grantId]).has(next.grantId)) {
       return fail("An identifier exposed before the restore was allocated again afterwards.");
     }
@@ -193,7 +196,8 @@ const identifierAllocation = lifecycleCase(
       // On the declared detected restore the server issues nothing, so no identifier can be reused. The recorded 503
       // counts as that decision only beside the history read that shows the restore. The leg after history is current
       // again is a statement, not measured here.
-      const attempt = await fixture.issueAttempt();
+      const { issueAttempt } = fixture;
+      const attempt = await decidingRun(() => issueAttempt());
       const closed = await failedClosedAfterRestore(fixture, attempt.status, attempt.body);
       if (closed.decided) {
         return pass([...capturedExchanges(attempt), ...closed.evidence]);
@@ -241,13 +245,19 @@ const pairwiseContinuity = lifecycleCase(
     if (stopped) {
       return stopped;
     }
-    const again = await fixture.issue({});
+    const again = await decidingRun(() => fixture.issue({}));
     const after = subjectOf(again);
     // Core 1824 binds the earlier pair. An identifier the product did not deliver after the restore is not observed, so it cannot pass.
     if (again && after !== undefined) {
       return after === before
         ? pass([...issuedExchange(earlier), ...issuedExchange(again)])
         : fail("The same owner and client received a different pairwise identifier after the restore.");
+    }
+    if (!again && fixture.issueAttempt) {
+      // Record what the server answered and the history read beside it: a fail-closed 503 issues no handle to compare.
+      const { issueAttempt } = fixture;
+      const attempt = await decidingRun(() => issueAttempt());
+      await failedClosedAfterRestore(fixture, attempt.status, attempt.body);
     }
     return notRun(
       reason.fixture(

@@ -80,6 +80,8 @@ const historyAfterRestore =
       request: { method: "GET", url: "https://fixture.invalid/pdpp/v1/owner/lifecycle/history", headerNames: [] },
     }),
   });
+/** A deployment whose fixture has no history read: nothing ties a 503 to the restore. */
+const noHistory: Patch = () => ({ readRestoreHistory: undefined as never });
 const both =
   (first: Patch, second: Patch): Patch =>
   async (fixture, afterRestore) => ({
@@ -104,7 +106,12 @@ it("a fail-closed temporarily_unavailable answer beside a not-current history re
 it("the same 503 with no history read, or a current history, is an ordinary outage and stays undecided", () =>
   expectOutcomes(
     exchangeCases.flatMap((suffix) => [
-      [suffix, issuance(suffix), targetWith(afterRestoreExchange(failClosedReply)), "not-verified"] as const,
+      [
+        suffix,
+        issuance(suffix),
+        targetWith(both(afterRestoreExchange(failClosedReply), noHistory)),
+        "not-verified",
+      ] as const,
       [
         `${suffix} current history`,
         issuance(suffix),
@@ -191,7 +198,10 @@ it("a refresh answered 503 temporarily_unavailable passes only beside a not-curr
       "without history",
       issuance(REFRESH),
       targetWith(
-        afterRestoreRefresh({ status: 503, tokenResponseBody: { error: "temporarily_unavailable" } }, { active: false })
+        both(
+          afterRestoreRefresh({ status: 503, tokenResponseBody: { error: "temporarily_unavailable" } }, { active: false }),
+          noHistory
+        )
       ),
       "not-verified",
     ],

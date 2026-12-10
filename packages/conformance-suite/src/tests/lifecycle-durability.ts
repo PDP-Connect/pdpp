@@ -32,6 +32,7 @@ import {
   REAL_HOUR,
   REVOCATION_PROPAGATION,
   readExchange,
+  readRestoreHistory,
   recorded,
   refreshExchange,
   restoreFromBackup,
@@ -578,7 +579,7 @@ const restoreSafety = lifecycleCase(
     if (stopped) {
       return stopped;
     }
-    const restored = await query(grant);
+    const restored = await decidingRun(() => query(grant));
     const answer = entry(restored, grant);
     const preserved =
       matches(answer, "revoked", "erase", erasedAt) &&
@@ -589,11 +590,12 @@ const restoreSafety = lifecycleCase(
       restored.status === 503 &&
       object(restored.json).error === "temporarily_unavailable" &&
       Boolean(restored.headers.get("retry-after"));
-    const { value: introspected, exchanges: introspectionExchange } = await recorded(fixture, async () =>
-      fixture.introspect?.(grant.accessToken)
+    const { value: introspected, exchanges: introspectionExchange } = await decidingRun(() =>
+      recorded(fixture, async () => fixture.introspect?.(grant.accessToken))
     );
     const introspection = object(introspected);
-    const exchange = await fixture.exchangeRefresh(grant.refreshToken);
+    const { exchangeRefresh } = fixture;
+    const exchange = await decidingRun(() => exchangeRefresh(grant.refreshToken ?? ""));
     const exchanged = tokenDecision(exchange.status, exchange.tokenResponseBody);
     if (
       !(preserved || unavailable) ||
@@ -975,13 +977,20 @@ const staleElection = lifecycleCase(
     }
     await fixture.restoreMain(snapshot);
     await waitPastEnding(scheduledEnd);
-    const response = await query(grant);
+    const response = await decidingRun(() => query(grant));
     if (
       response.status === 503 &&
       object(response.json).error === "temporarily_unavailable" &&
       response.headers.get("retry-after")
     ) {
-      return pass();
+      // The fail-closed 503 decides on the declared detected restore only beside a history read that shows the restore.
+      const history = await readRestoreHistory(fixture);
+      return history.notCurrent
+        ? pass([response.evidence, ...history.evidence])
+        : inconclusive("The lifecycle query answered 503 but the history read did not show the restore, so the 503 decides nothing.", [
+            response.evidence,
+            ...history.evidence,
+          ]);
     }
     const restored = entry(response, grant);
     return matches(restored, "revoked", "erase", effective) &&

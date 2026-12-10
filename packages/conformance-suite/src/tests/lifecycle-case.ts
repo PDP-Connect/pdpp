@@ -1,13 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { performControl } from "../controls/perform.ts";
 import type { RestorePath } from "../controls/v1.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { redactCredentials, unavailableHook } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
-import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
+import type { CapturedExchange, CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type {
   FrozenLifecycleReplica,
   LifecycleDeployment,
@@ -145,7 +146,7 @@ export async function readRestoreHistory(fixture: LifecycleFixture): Promise<Res
   if (!fixture.readRestoreHistory) {
     return { notCurrent: false, evidence: [] };
   }
-  const answer = await fixture.readRestoreHistory();
+  const answer = await decidingRun(() => fixture.readRestoreHistory?.() as Promise<CapturedExchange>);
   const body = object(answer.body);
   return {
     notCurrent: answer.status === 200 && body.current === false && typeof body.reason === "string" && body.reason.trim() !== "",

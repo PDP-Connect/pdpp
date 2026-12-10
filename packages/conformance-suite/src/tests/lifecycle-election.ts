@@ -83,7 +83,7 @@ const survivesRestore = lifecycleCase(
     if (!beforeEnding(deadline)) {
       return tooSlowForShortGrant();
     }
-    const beforeExpiry = await query(grant);
+    const beforeExpiry = await decidingRun(() => query(grant));
     if (beforeExpiry.status !== 200 || !hasLifecycleAnswer(beforeExpiry, grant)) {
       return inconclusive(`Restored lifecycle query returned no answer (${beforeExpiry.status}).`);
     }
@@ -95,7 +95,7 @@ const survivesRestore = lifecycleCase(
       return fail("The restored advance election ended reads or held-data permission before expiry.");
     }
     await waitPastEnding(deadline);
-    const expiryReply = await query(grant);
+    const expiryReply = await decidingRun(() => query(grant));
     if (expiryReply.status !== 200 || !hasLifecycleAnswer(expiryReply, grant)) {
       return inconclusive(`Expiry lifecycle query returned no answer (${expiryReply.status}).`);
     }

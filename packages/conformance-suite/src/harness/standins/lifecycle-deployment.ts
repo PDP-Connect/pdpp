@@ -1572,6 +1572,13 @@ export function createLifecycleDeployment(
             }
           }
         },
+        // The owner's history read: current while history holds every acknowledged event, with a reason when it does not.
+        async readRestoreHistory() {
+          return {
+            status: 200,
+            body: current() ? { current: true } : { current: false, reason: "history-behind-acknowledged-events" },
+          };
+        },
         async loseHistory() {
           authoritativeHistory = history;
           history = new Map();

@@ -138,7 +138,7 @@ const coldReadAfterRestore = lifecycleCase(
     if (stopped) {
       return stopped;
     }
-    const read = await probe.read(grant.accessToken, "records");
+    const read = await decidingRun(() => probe.read(grant.accessToken, "records"));
     return revokedGrantVerdict(
       read,
       "The RS served records under the revoked grant after the restore.",

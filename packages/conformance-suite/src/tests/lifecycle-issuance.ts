@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { Evidence } from "../report/result.ts";
@@ -131,7 +132,7 @@ function restoredIssuance(path: IssuancePath) {
       if (stopped) {
         return stopped;
       }
-      const after = await paused();
+      const after = await decidingRun(paused);
       return exchangeVerdict(fixture, after, "A staged exchange issued a credential from the restored pre-revocation snapshot.");
     },
     { restores: "database-only" }
@@ -179,9 +180,10 @@ const restoredRefresh = lifecycleCase(
     if (stopped) {
       return stopped;
     }
-    const after = await fixture.exchangeRefresh(rotated.refreshToken);
-    const { value: introspected, exchanges: introspectionExchange } = await recorded(fixture, async () =>
-      fixture.introspect?.(rotated.accessToken ?? "")
+    const { exchangeRefresh } = fixture;
+    const after = await decidingRun(() => exchangeRefresh(rotated.refreshToken ?? ""));
+    const { value: introspected, exchanges: introspectionExchange } = await decidingRun(() =>
+      recorded(fixture, async () => fixture.introspect?.(rotated.accessToken ?? ""))
     );
     const introspection = object(introspected);
     if (
@@ -358,11 +360,11 @@ const restoredSingleUse = lifecycleCase(
       return stopped;
     }
     // Both halves of the duty are read from the product after the restore: the first window must stay closed, and the code must not redeem again.
-    const reread = await recorded(fixture, async () => fixture.read?.(token) ?? 0);
+    const reread = await decidingRun(() => recorded(fixture, async () => fixture.read?.(token) ?? 0));
     if (reread.value >= 200 && reread.value < 300) {
       return fail("The first single-use credential read again after the restore.");
     }
-    const after = await redeem();
+    const after = await decidingRun(redeem);
     const redeemed = tokenDecision(after.status, after.body);
     if (redeemed === "issued") {
       return fail("The consumed grant or redeemed code opened another read window after restoration.");
