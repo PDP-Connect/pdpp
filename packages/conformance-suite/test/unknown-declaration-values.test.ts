@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { DeclarationOutcome } from "../src/harness/adapter.ts";
 import {
-  UNRECOGNIZED_VALUE_CONDITION,
+  SEMANTIC_OR_KIND_TRIGGER,
   unknownValueRefusals,
   unknownValuesOutcome,
   unknownValuesVerdict,
@@ -25,22 +25,22 @@ function server(answers: readonly DeclarationOutcome[]) {
   return async () => (call++ === 0 ? accepted : (answers[call - 2] ?? null));
 }
 
-test("refusals of both unrecognized values end not applicable with Core 278", async () => {
+test("refusals of both unrecognized values end not applicable with the RS-17 trigger", async () => {
   const found = await unknownValueRefusals(server([refused, refused]));
   assert.equal(found.kind, "refused");
-  const verdict = unknownValuesVerdict(found, UNRECOGNIZED_VALUE_CONDITION);
+  const verdict = unknownValuesVerdict(found, SEMANTIC_OR_KIND_TRIGGER);
   assert.equal(verdict.outcome, "not-applicable");
-  const outcome = unknownValuesOutcome(found, UNRECOGNIZED_VALUE_CONDITION);
+  const outcome = unknownValuesOutcome(found, SEMANTIC_OR_KIND_TRIGGER);
   assert.equal(outcome.outcome, "not-applicable");
-  assert.equal(outcome.outcome === "not-applicable" && outcome.condition.coreLine, 278);
+  assert.equal(outcome.outcome === "not-applicable" && outcome.condition.coreLine, 2596);
   assert.equal(outcome.outcome === "not-applicable" ? outcome.exchanges?.length : undefined, 2);
 });
 
 test("an accepted unrecognized value fails, and no answer decides nothing", async () => {
   const acceptedProbe = await unknownValueRefusals(server([refused, accepted]));
   assert.equal(acceptedProbe.kind, "accepted");
-  assert.equal(unknownValuesVerdict(acceptedProbe, UNRECOGNIZED_VALUE_CONDITION).outcome, "fail");
+  assert.equal(unknownValuesVerdict(acceptedProbe, SEMANTIC_OR_KIND_TRIGGER).outcome, "fail");
   const silent = await unknownValueRefusals(server([refused]));
   assert.equal(silent.kind, "undecided");
-  assert.equal(unknownValuesOutcome(silent, UNRECOGNIZED_VALUE_CONDITION).outcome, "inconclusive");
+  assert.equal(unknownValuesOutcome(silent, SEMANTIC_OR_KIND_TRIGGER).outcome, "inconclusive");
 });

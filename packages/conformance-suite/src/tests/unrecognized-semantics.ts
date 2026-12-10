@@ -21,7 +21,7 @@ import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runne
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { UNRECOGNIZED_VALUE_CONDITION, unknownValueRefusals, unknownValuesVerdict } from "./unknown-declaration-values.ts";
+import { SEMANTIC_TRIGGER, unknownValueRefusals, unknownValuesVerdict } from "./unknown-declaration-values.ts";
 import { matchesStored, openEmptyOperator, ownerReads, sample, terminal } from "./record-operator.ts";
 
 type Write = Awaited<ReturnType<RecordOperatorFixture["write"]>>;
@@ -120,7 +120,7 @@ export const UNRECOGNIZED_SEMANTICS_CASES: readonly ConformanceCase[] = [
         if (context.adapter.submitDeclarationDocument) {
           return unknownValuesVerdict(
             await unknownValueRefusals(context.adapter.submitDeclarationDocument.bind(context.adapter)),
-            UNRECOGNIZED_VALUE_CONDITION
+            SEMANTIC_TRIGGER
           );
         }
         return notRun(

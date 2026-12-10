@@ -15,6 +15,7 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { inconclusive, notApplicable, notRun } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence, EvidenceOfCondition } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import type { CoreCondition } from "../requirements/catalog.ts";
 import { declaration, editBooks, hasDecision, source } from "./declaration-admission.ts";
 
 export type SubmitDeclaration = (document: Readonly<Record<string, unknown>>) => Promise<DeclarationOutcome | null>;
@@ -70,21 +71,22 @@ export async function unknownValueRefusals(submit: SubmitDeclaration): Promise<U
     : { kind: "undecided", baselineRefused: false, detail: "No probe was submitted." };
 }
 
-/**
- * The trigger of the resource-server duty, as the 4.2-4 and RS-17 records state it (Core 278; Core 2596 item 17 and 1112
- * extend it to the grant source.kind). The refusals of both values are the evidence that it is absent.
- */
-export const UNRECOGNIZED_VALUE_CONDITION = "an unrecognized stream semantic";
+/** The 4.2-4 record's trigger: Core 278 has the RS not read an unrecognized stream semantic as a known one. */
+export const SEMANTIC_TRIGGER = { coreLine: 278, condition: "an unrecognized stream semantic" } as const;
 
-const condition = (text: string) => ({ coreLine: 278, condition: text });
+/** The RS-17 record's trigger, in Core's words: an unrecognized stream semantic or an unrecognized grant `source.kind`. */
+export const SEMANTIC_OR_KIND_TRIGGER = {
+  coreLine: 2596,
+  condition: "an unrecognized stream semantic as `append_only` or `mutable_state`, or an unrecognized grant `source.kind`",
+} as const;
 
 /** The legacy case's verdict for what the admission probes showed. */
-export function unknownValuesVerdict(found: UnknownValueRefusals, text: string): CaseVerdict {
+export function unknownValuesVerdict(found: UnknownValueRefusals, trigger: CoreCondition): CaseVerdict {
   switch (found.kind) {
     case "refused":
       return notApplicable(
-        `Core line 278: ${text}. The AS refused a declaration with an unrecognized semantics and one with an unrecognized source.kind, so neither reaches the resource server.`,
-        { condition: condition(text), evidence: found.observations },
+        `Core line ${trigger.coreLine}: ${trigger.condition}. The AS refused a declaration with an unrecognized semantics and one with an unrecognized source.kind, so neither reaches the resource server.`,
+        { condition: trigger, evidence: found.observations },
         found.wire
       );
     case "accepted":
@@ -97,10 +99,10 @@ export function unknownValuesVerdict(found: UnknownValueRefusals, text: string):
 }
 
 /** The family record's outcome for the same observation. */
-export function unknownValuesOutcome(found: UnknownValueRefusals, text: string): AssertionOutcome {
+export function unknownValuesOutcome(found: UnknownValueRefusals, trigger: CoreCondition): AssertionOutcome {
   switch (found.kind) {
     case "refused":
-      return { outcome: "not-applicable", condition: condition(text), evidence: found.observations, exchanges: found.wire };
+      return { outcome: "not-applicable", condition: trigger, evidence: found.observations, exchanges: found.wire };
     case "accepted":
       return {
         outcome: "fail",

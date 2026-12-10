@@ -1468,6 +1468,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
     const vectors = [
       { locale: "eo", language: undefined, tag: "FR", label: "Bibliothèque de test" },
+      // A well-formed tag the AS has no version for: Core 2550 forbids rejecting the request for it.
+      { locale: "zz-ZZ", language: undefined, tag: "FR", label: "Bibliothèque de test" },
       { locale: "eo es-MX en-US", language: undefined, tag: "es", label: "Biblioteca de prueba" },
       { locale: "es-MX fr", language: "en-GB", tag: "en", label: "Fixture library" },
       { locale: "es-MX- en-US", language: undefined, tag: "en", label: "Fixture library" },
@@ -1549,23 +1551,38 @@ export const AUTHORIZATION_REVIEW_CASES = [
           : language.outcome === "pass"
             ? observed("Localized consent and immutable approval record", false, "", `The retained consent evidence differed from the shown label (${describe("retained")}).`)
             : language;
-    // Core 1073: the request is a hint, "The AS ignores each tag it cannot parse", and the AS does not reject it for its
-    // language. An entry that refused a vector's request is a refusal of that duty at that entry, whatever the other entries did.
-    const refusedEntries = results.flatMap(({ locale, entryRefusals }) =>
-      entryRefusals.map(
-        ({ entry, status, errorCode }) =>
-          `${entry} answered HTTP ${status}${errorCode ? ` ${errorCode}` : ""} to a request with ui_locales "${locale}"`
-      )
-    );
+    // Core 2550: the AS does not reject a request solely because a requested language is unsupported. An entry that
+    // refused a request whose tags are all well formed refused it for its language. An entry's refusal of a malformed tag
+    // falls under Core 1073 ("The AS ignores each tag it cannot parse"), which has no numbered record: it is kept as
+    // context in the detail and does not decide this record.
+    const wellFormed = (locale: string) => locale.split(" ").every((tag) => /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(tag));
+    const refusedBy = (selected: (locale: string) => boolean) =>
+      results.flatMap(({ locale, entryRefusals }) =>
+        selected(locale)
+          ? entryRefusals.map(
+              ({ entry, status, errorCode }) =>
+                `${entry} answered HTTP ${status}${errorCode ? ` ${errorCode}` : ""} to a request with ui_locales "${locale}"`
+            )
+          : []
+      );
+    const refusedEntries = refusedBy(wellFormed);
+    const malformedContext = refusedBy((locale) => !wellFormed(locale));
     const noRejection: AssertionOutcome =
       refusedEntries.length > 0
         ? observed(
-            "Each entry's answer to requests with unparseable or unsupported ui_locales tags",
+            "Each entry's answer to requests with well-formed but unsupported ui_locales tags",
             false,
             "",
-            `${refusedEntries.join("; ")}. Core 1073 has the AS ignore a tag it cannot parse and not reject the request for its language.`
+            `${refusedEntries.join("; ")}. Core 2550 does not let the AS reject a request solely because a requested language is unsupported.`
           )
-        : language;
+        : results.every(({ accepted }) => accepted)
+          ? observed(
+              "Each entry's answer to requests with well-formed but unsupported ui_locales tags",
+              true,
+              `Every entry accepted the requests whose tags are well formed but unsupported.${malformedContext.length > 0 ? ` Context, not judged here (Core 1073): ${malformedContext.join("; ")}.` : ""}`,
+              ""
+            )
+          : language;
     const direction = directionVerdict(
       results.some(({ directional }) => directional === false)
         ? false

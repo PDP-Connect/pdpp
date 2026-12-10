@@ -16,7 +16,7 @@ import {
   Observation,
   object,
 } from "./resource-family-kit.ts";
-import { UNRECOGNIZED_VALUE_CONDITION, unknownValueRefusals, unknownValuesOutcome } from "./unknown-declaration-values.ts";
+import { SEMANTIC_OR_KIND_TRIGGER, unknownValueRefusals, unknownValuesOutcome } from "./unknown-declaration-values.ts";
 
 function correlated(facet: ResourceIntrospectionFacet, first: number, reply: PdppResponse) {
   const [inbound, duplicate] = facet.requests().slice(first);
@@ -235,7 +235,7 @@ export const RESOURCE_PROVENANCE_CASE = defineCase(
       // reaches the RS; the recorded refusals are the evidence that the RS-side trigger is absent.
       return unknownValuesOutcome(
         await unknownValueRefusals(target.submitDeclarationDocument),
-        UNRECOGNIZED_VALUE_CONDITION
+        SEMANTIC_OR_KIND_TRIGGER
       );
     }
     const open = needed(
