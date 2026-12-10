@@ -607,20 +607,31 @@ function lockedRefusalArm(locked: readonly LockedOwnerControl[], evidence: reado
     return narrowingSubjectNotRun(evidence);
   }
   const pages = [...new Set(locked.map((row) => row.page).filter((page): page is string => page !== null))];
-  return notApplicable(
-    `Core line 1250: ${REFUSAL_ARM_DOES_NOT_APPLY} (${pages.length > 0 ? `saved page ${pages.join(", ")}` : "no saved page was kept"}). The inclusion arm found every minimum field in the grant the owner's approval issued.`,
-    {
-      condition: {
-        coreLine: 1250,
-        condition: "Narrowing a retained stream below its minimum is something the AS MAY let the owner do",
+  return combineArms(
+    pass(evidence),
+    notApplicable(
+      `Core line 1250: ${REFUSAL_ARM_DOES_NOT_APPLY} (${pages.length > 0 ? `saved page ${pages.join(", ")}` : "no saved page was kept"}). The inclusion arm found every minimum field in the grant the owner's approval issued.`,
+      {
+        condition: {
+          coreLine: 1250,
+          condition: "Narrowing a retained stream below its minimum is something the AS MAY let the owner do",
+        },
+        evidence: locked.map((row) => ({
+          source: row.page === null ? "the owner page (no page was saved)" : `saved owner page ${row.page}`,
+          observation: `${row.stream}.${row.field}: ${row.outcome} (checkbox disabled and checked, labelled Required)`,
+        })),
       },
-      evidence: locked.map((row) => ({
-        source: row.page === null ? "the owner page (no page was saved)" : `saved owner page ${row.page}`,
-        observation: `${row.stream}.${row.field}: ${row.outcome} (checkbox disabled and checked, labelled Required)`,
-      })),
-    },
-    evidence
+      evidence
+    )
   );
+}
+
+/**
+ * One verdict for a case with an observed arm and a refusal arm. A measured pass or fail decides the case; a
+ * does-not-apply arm never outranks it. Both arms does-not-apply gives does-not-apply.
+ */
+export function combineArms(observed: CaseVerdict, refusal: CaseVerdict): CaseVerdict {
+  return observed.outcome === "not-applicable" ? refusal : observed;
 }
 
 function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection, timeSubject = false) {

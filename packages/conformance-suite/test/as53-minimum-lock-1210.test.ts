@@ -18,7 +18,8 @@ import type {
 } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { DATA_ACCESS, DATE_RANGE, PURPOSE_CODE, RETENTION } from "../src/tests/selection-request-shape.ts";
-import { SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts";
+import { fail, notApplicable, pass } from "../src/harness/runner.ts";
+import { combineArms, SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts";
 
 const clientId = "synthetic-client";
 const chosen = "owner-selected";
@@ -99,15 +100,9 @@ const FIELD_CASE = "AS-53/unmet-required-field-minimum-denies";
 const OPTIONAL_CASE = "AS-53/optional-unmet-minimum-omits-whole-stream";
 const included = issued([row([FIXTURE.floor, FIXTURE.minimum])]);
 
-test("every minimum field locked as Required: the refusal arm does not apply, with the page cited, and is not a pass", async () => {
+test("every minimum field locked as Required and the grant holds them: the observed inclusion arm decides, pass", async () => {
   const verdict = await runCase(FIELD_CASE, included, { locked: [lock(FIXTURE.minimum, "0005.html")] });
-  assert.equal(verdict.outcome, "not-applicable");
-  if (verdict.outcome === "not-applicable") {
-    assert.match(verdict.detail, new RegExp(REFUSAL_ARM, "u"));
-    assert.match(verdict.detail, /0005\.html/u);
-    assert.match(JSON.stringify(verdict.applicability.evidence), /saved owner page 0005\.html/u);
-    assert.equal(verdict.applicability.condition?.coreLine, 1250);
-  }
+  assert.equal(verdict.outcome, "pass");
 });
 
 test("a grant that omits the minimum field after the owner unticked only the other fields fails, on the issued grant", async () => {
@@ -163,15 +158,25 @@ test("optional-unmet-minimum: a retained optional stream weaker than approved fa
   assert.equal(verdict.outcome, "fail");
 });
 
-test("optional-unmet-minimum: every minimum field locked, the refusal arm does not apply", async () => {
+test("optional-unmet-minimum: every minimum field locked and the grant holds them, pass", async () => {
   const verdict = await runCase(
     OPTIONAL_CASE,
     issued([row([FIXTURE.floor, FIXTURE.minimum]), { name: FIXTURE.optional, fields: [FIXTURE.floor] }]),
     { locked: [lock(FIXTURE.minimum, "0009.html")] }
   );
-  assert.equal(verdict.outcome, "not-applicable");
-  if (verdict.outcome === "not-applicable") {
-    assert.match(verdict.detail, new RegExp(REFUSAL_ARM, "u"));
-    assert.match(verdict.detail, /0009\.html/u);
-  }
+  assert.equal(verdict.outcome, "pass");
+});
+
+const dna = notApplicable("refusal arm does not apply", { condition: { coreLine: 1250, condition: "MAY" }, evidence: [] }, []);
+
+test("combineArms: observed pass plus does-not-apply is pass", () => {
+  assert.equal(combineArms(pass([]), dna).outcome, "pass");
+});
+
+test("combineArms: observed fail plus does-not-apply is fail", () => {
+  assert.equal(combineArms(fail("grant omits title", []), dna).outcome, "fail");
+});
+
+test("combineArms: both arms does-not-apply is does-not-apply", () => {
+  assert.equal(combineArms(dna, dna).outcome, "not-applicable");
 });
