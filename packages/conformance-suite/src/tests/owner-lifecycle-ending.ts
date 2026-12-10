@@ -35,6 +35,7 @@ import {
   successfulRead,
   unboundCapture,
 } from "./owner-lifecycle-kit.ts";
+import { MARGIN_MS, sleepUntil, usableLifetime } from "./real-lifetime.ts";
 import { deleteNotice, outageWarning } from "./owner-notice-observation.ts";
 import {
   absentProcessingArm,
@@ -418,8 +419,19 @@ const afterEnding = ownerCase(
   "owner-disconnect-applies-distinct-dispositions",
   ["P1-3", "P1-5"],
   async (fixture, query) => {
+    // Core's setup needs a consumed single-use grant. Its read window closes with its access token, so the deployment
+    // is started with a short access-token lifetime and the case waits that lifetime out in real time.
+    const declared = fixture.lifetimes?.accessTokenSeconds;
+    const tokenSeconds = needOwnerEvidence(
+      usableLifetime(declared) ? declared : undefined,
+      reason.input(
+        "lifetimes.accessTokenSeconds",
+        "needs settable lifetime accessTokenSeconds: a single-use grant whose read window closes within seconds"
+      )
+    );
     const kept = await issue(fixture);
     const deleted = await issue(fixture, { accessMode: "single_use" });
+    const issuedAt = Date.now();
     needOwnerEvidence(
       successfulRead(await fixture.ownerHistory.read(deleted)),
       reason.fixture(
@@ -427,7 +439,7 @@ const afterEnding = ownerCase(
         "A single-use grant with a successful resource disclosure"
       )
     );
-    await fixture.advanceTo(deleted.tokenExpiresAt + MINUTE);
+    await sleepUntil(issuedAt + tokenSeconds * 1000 + MARGIN_MS);
     const before = await query(deleted);
     needOwnerEvidence(
       status(before, deleted.grantId, "window_closed", "permitted"),

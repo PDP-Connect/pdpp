@@ -348,6 +348,11 @@ export interface CapturedLocalTokenValidation {
 }
 
 export interface ResourceIntrospectionFacet {
+  /**
+   * The short lifetimes the deployment was started with. The cache-expiry case waits `positiveCacheSeconds` in real
+   * time when set, and otherwise the 60 second Core ceiling.
+   */
+  readonly lifetimes?: import("../lifecycle-deployment.ts").DeploymentLifetimes;
   /** Move the resource server's clock forward, so cached introspection results age. */
   advance: (seconds: number) => void | Promise<void>;
   /** Change later answers for this bearer. The optional selector names a stream, instance binding, source kind, or replacement grant major. */
@@ -502,10 +507,12 @@ export type SignedBlobIntrospectionFacet = ResourceIntrospectionFacet & {
 };
 
 export interface ResourceSyncHistory {
+  /** Moves the fixture clock. The retention-horizon case still uses it; the complete-walk case waits in real time instead. */
   readonly advance: (seconds: number) => void | Promise<void>;
-  /** Complete owner-accessible stream and row inventory, read independently of the sync endpoint. */
+  /** One disposable record per owner-accessible stream, for the operator control to write and remove. The product's own listings decide what is live. */
   readonly inventory: readonly {
     readonly stream: string;
+    /** Not read by the complete-walk case, which takes the live rows from the product's own list. */
     readonly records: readonly { readonly id: string; readonly instanceId: string }[];
     readonly disposable: {
       readonly id: string;
@@ -514,6 +521,8 @@ export interface ResourceSyncHistory {
     };
   }[];
   /** Prune the baseline it names, leaving the checkpoint's identity and context checks intact. */
+  /** The short lifetimes the deployment was started with. A finite retention window needs `checkpointRetentionSeconds`. */
+  readonly lifetimes?: import("../lifecycle-deployment.ts").DeploymentLifetimes;
   readonly loseHistory: (checkpoint: string) => void | Promise<void>;
   readonly now: () => number;
   readonly retentionSeconds: number;

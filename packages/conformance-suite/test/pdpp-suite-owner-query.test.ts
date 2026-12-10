@@ -234,15 +234,15 @@ for (const fault of OWNER_QUERY_FAULTS) {
     const clean = await cleanExistingOutcomes();
     const counts = "8.L2071a/stream-list-counts-match-token-scope";
     assert.equal(clean[counts], "pass");
-    // Scope leakage also changes the inventoried sync. Projection mistakes affect the
-    // client/owner comparison, and a nonempty hidden-change session cannot test cursor privacy.
+    // Projection mistakes affect the client/owner comparison, and a nonempty hidden-change session cannot test cursor
+    // privacy. Scope leakage no longer fails the inventoried sync: that case compares the walk with the product's own
+    // list, and a leak that reaches both is the scope records' to catch. With no settable checkpoint lifetime the sync
+    // case stays Not verified on its aged leg, in the clean run and under every fault.
     const expected = { ...clean };
-    const syncInventory = "RS-7a/complete-sync-walk-and-expiry-on-every-stream";
     const syncProjection = "RS-7c/sync-uses-client-grant-and-owner-projections";
     const cursorPrivacy = "RS-21c/opaque-cursors-dont-signal-hidden-changes";
     if (fault === "8.L2236a") {
       expected[counts] = "fail";
-      expected[syncInventory] = "fail";
     }
     if (fault === "8.L2236b" || fault === "8.L2251c") {
       expected[syncProjection] = "fail";

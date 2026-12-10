@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { performControl } from "../controls/perform.ts";
-import type { ControlObservationsV1 } from "../controls/v1.ts";
-import type { SignedBlobDeadline, SignedBlobExpiryFixture, TargetAdapter } from "../harness/adapter.ts";
+import type { SignedBlobDeadline, SignedBlobExpiryFixture } from "../harness/adapter.ts";
 import { isNonDecision, requestBytes, requestCoreBytes } from "../harness/http.ts";
-import { judgeSignedLinkExpiry } from "../harness/resource-review-receipts.ts";
-import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import type { ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { MARGIN_MS, missingLifetime, sleepUntil, usableLifetime } from "./real-lifetime.ts";
+
+/** Core 2376: with no cached result the signed URL ends within this long of the RS's introspection request. */
+const CORE_INTROSPECTION_CEILING_SECONDS = 60;
 
 function fixtureUrl(value: string | null, fixture: SignedBlobExpiryFixture): URL | undefined {
   const authority = URL.parse(fixture.authorityOrigin);
@@ -53,29 +54,33 @@ async function readSignature(url: URL, expectedDigest: string) {
   };
 }
 
-function deadlineValue(
-  timing: NonNullable<Awaited<ReturnType<SignedBlobExpiryFixture["timing"]>>>,
-  kind: SignedBlobDeadline
-) {
-  if (
-    ![timing.now, timing.introspectionSentAt].every(Number.isSafeInteger) ||
-    timing.introspectionSentAt > timing.now
-  ) {
-    return;
+/**
+ * How long, after the blob request, the original URL may still serve. The token bound is the access-token lifetime the
+ * deployment was started with (the token was issued before the request). The cache and introspection bounds are the
+ * positive-cache lifetime when the deployment declares one, and otherwise the 60 second Core ceiling. A grant bound
+ * needs a grant that ends within seconds, which this fixture does not supply.
+ */
+function lifetimeSeconds(kind: SignedBlobDeadline, fixture: SignedBlobExpiryFixture) {
+  if (kind === "token") {
+    return usableLifetime(fixture.lifetimes?.accessTokenSeconds)
+      ? { seconds: fixture.lifetimes.accessTokenSeconds }
+      : { missing: missingLifetime("accessTokenSeconds", "the signed URL may not outlive the access token") };
   }
-  const limits =
-    timing.cacheExpiresAt === undefined
-      ? { introspection: timing.introspectionSentAt + 60_000, cache: undefined }
-      : { cache: timing.cacheExpiresAt, introspection: undefined };
-  const boundaries = { ...limits, token: timing.tokenExpiresAt, grant: timing.grantExpiresAt };
-  const target = boundaries[kind];
-  if (target === undefined || !Number.isSafeInteger(target) || target <= timing.now) {
-    return;
+  if (kind === "grant") {
+    return {
+      missing: notRun(
+        reason.input(
+          "grantEndingSoon",
+          "needs a grant whose own expiry falls within seconds; the fixture supplies only an access-token lifetime"
+        )
+      ),
+    };
   }
-  const competitors = Object.entries(boundaries).filter(([name]) => name !== kind);
-  return competitors.every(([, value]) => value === undefined || (Number.isSafeInteger(value) && value > target))
-    ? target
-    : undefined;
+  const declared = fixture.lifetimes?.positiveCacheSeconds;
+  if (declared !== undefined && !usableLifetime(declared)) {
+    return { missing: missingLifetime("positiveCacheSeconds", "declared outside 4 to 600 seconds") };
+  }
+  return { seconds: Math.min(declared ?? CORE_INTROSPECTION_CEILING_SECONDS, CORE_INTROSPECTION_CEILING_SECONDS) };
 }
 
 /** Admit only attributable storage evidence to the lifetime verdict. */
@@ -95,26 +100,10 @@ export function storageDeadlineVerdict(
   return [401, 403, 404, 410].includes(observation.status) ? "refused" : "undecided";
 }
 
-/**
- * The fixture's own clock, performed as the clock control. It reports the instant it was set to, or nothing when the
- * fixture refused the advance. The caller reads the clock back independently, so this step only acts.
- */
-async function advanceFixtureClock(
-  fixture: SignedBlobExpiryFixture,
-  untilMs: number | undefined
-): Promise<ControlObservationsV1["clock"]> {
-  if (untilMs === undefined) {
-    return {};
-  }
-  const moved = await arrange("advance the adapter-owned clock to the deadline", () => fixture.advanceClock(untilMs));
-  return moved ? { effectiveTime: String(untilMs) } : {};
-}
-
 async function checkStorageLifetime(
-  adapter: TargetAdapter,
   fixture: SignedBlobExpiryFixture,
   signed: URL,
-  deadline: number,
+  deadlineMs: number,
   evidence: Evidence[]
 ) {
   const before = await readSignature(signed, fixture.sha256);
@@ -125,28 +114,8 @@ async function checkStorageLifetime(
       evidence
     );
   }
-  const advanced = await performControl(
-    "clock",
-    { action: "advance", untilMs: deadline },
-    {
-      adapter,
-      bindings: { clock: { kind: "binding", run: (request) => advanceFixtureClock(fixture, request.untilMs) } },
-    }
-  );
-  if (advanced.outcome !== "observed" || advanced.observation.effectiveTime === undefined) {
-    return notRun(
-      reason.control("signedBlobExpiryFixture.advanceClock", "The fixture clock did not reach the selected deadline.")
-    );
-  }
-  const atDeadline = await arrange("read back the adapter-owned clock", fixture.timing);
-  if (atDeadline?.now !== deadline) {
-    return notRun(
-      reason.control(
-        "signedBlobExpiryFixture.timing",
-        "The independent clock readback did not match the selected deadline."
-      )
-    );
-  }
+  // Real time: the deadline is read from the suite's own clock, and the product has no way to be early or late by it.
+  await sleepUntil(deadlineMs + MARGIN_MS);
   const expired = await readSignature(signed, fixture.sha256);
   evidence.push(expired.evidence);
   const decision = storageDeadlineVerdict("deadline", expired);
@@ -193,34 +162,23 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
   observation: { kind: "adapter-observed" },
   assertion: `An independently reachable fixture signed URL expires by the binding ${kind} deadline.`,
   appliesWhen: (adapter) => adapter.capabilities.blobs === true,
-  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the receipt branch and the live-link branch return the same verdict shape in order.
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one ordered request, redirect and storage sequence.
   async run({ adapter, path }) {
     const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
-    const receipts = adapter.families?.resources?.reviewReceipts?.signedLinkExpiry;
-    if (receipts) {
-      const observation = judgeSignedLinkExpiry(kind, receipts[kind]);
-      const verdict: CaseVerdict =
-        observation.outcome === "not-run"
-          ? notRun(observation.reason)
-          : { outcome: observation.outcome, detail: observation.evidence[0].observation };
-      return {
-        ...verdict,
-        observation: {
-          kind: "adapter-observed",
-          provenanceNote: "Receipt already captured independently; this case did not access a link.",
-        },
-        byRecord: { [record]: verdict },
-      };
-    }
     const fixture = await adapter.signedBlobExpiryFixture?.(kind);
     if (!fixture) {
       return notRun(
         reason.input(
           "capability:signed-blob-redirect",
-          "Requires signedBlobExpiryFixture with a controlled clock and an independently configured loopback storage authority."
+          "Requires signedBlobExpiryFixture with an independently configured loopback storage authority and the short lifetimes the deployment was started with."
         )
       );
     }
+    const lifetime = lifetimeSeconds(kind, fixture);
+    if (lifetime.missing) {
+      return { ...lifetime.missing, byRecord: { [record]: lifetime.missing } };
+    }
+    const requestedAt = Date.now();
     const response = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
       token: fixture.grant.accessToken,
       query: { instance_id: fixture.instanceId },
@@ -261,17 +219,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
         )
       );
     }
-    const timing = await arrange("read the original deadline observations", fixture.timing);
-    const deadline = timing ? deadlineValue(timing, kind) : undefined;
-    if (deadline === undefined) {
-      return notRun(
-        reason.control(
-          "signedBlobExpiryFixture.timing",
-          "The fixture did not independently establish the selected deadline as the earliest bound."
-        )
-      );
-    }
-    const verdict = await checkStorageLifetime(adapter, fixture, signed, deadline, evidence);
+    const verdict = await checkStorageLifetime(fixture, signed, requestedAt + lifetime.seconds * 1000, evidence);
     return { ...verdict, byRecord: { [record]: verdict } };
   },
 }));

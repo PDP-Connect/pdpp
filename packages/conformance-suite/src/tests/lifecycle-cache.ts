@@ -250,20 +250,22 @@ const lateIntrospection = (surface: "records" | "signed-blob", tokenExpiresFirst
 const sixtySeconds = lifecycleCase(
   "RS-3",
   "D1a-positive-cache-expires-by-sixty-seconds",
-  "D1a. A warm positive introspection result cannot authorize a read after the deployment's cache lifetime, which is at most 60 seconds, even once the grant has been revoked.",
+  "D1a. A warm positive introspection result cannot authorize a read after the cache lifetime, which is at most 60 seconds (the declared lifetime when the deployment gives one), even once the grant has been revoked.",
   "protocol-visible",
   async (fixture, _query) => {
     const probe = fixture.introspectionProbe;
     if (!probe) {
       return notRun(reason.control("introspectionProbe", "No introspection probe on the RS read path."));
     }
-    const cacheSeconds = fixture.lifetimes?.positiveCacheSeconds;
-    if (!(usableLifetime(cacheSeconds) && cacheSeconds <= CACHE_LIMIT / 1000)) {
+    // Core fixes the ceiling at 60 s, so an undeclared cache lifetime is waited out at that ceiling; a declared one is the shorter wait.
+    const declaredSeconds = fixture.lifetimes?.positiveCacheSeconds;
+    if (declaredSeconds !== undefined && !(usableLifetime(declaredSeconds) && declaredSeconds <= CACHE_LIMIT / 1000)) {
       return missingLifetime(
         "positiveCacheSeconds",
-        "the positive introspection cache must end within a few seconds, and within the 60 second Core limit."
+        "the declared positive introspection cache lifetime must be within 4 and 60 seconds, the Core limit."
       );
     }
+    const cacheSeconds = declaredSeconds ?? CACHE_LIMIT / 1000;
     const tokenSeconds = fixture.lifetimes?.accessTokenSeconds;
     if (tokenSeconds !== undefined && tokenSeconds * 1000 < cacheSeconds * 1000 + 2 * MARGIN_MS) {
       return missingLifetime(
@@ -288,7 +290,7 @@ const sixtySeconds = lifecycleCase(
     ];
     if (served(after)) {
       return fail(
-        "A positive introspection result authorized a read after the cache lifetime the deployment declared had ended."
+        "A positive introspection result authorized a read after the cache lifetime had ended."
       );
     }
     if (!sibling.authorized) {

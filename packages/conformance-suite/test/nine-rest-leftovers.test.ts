@@ -8,7 +8,6 @@ import test from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { AssertionOutcome } from "../src/report/result.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
-import { SIGNED_BLOB_EXPIRY_CASES } from "../src/tests/signed-blob-expiry.ts";
 import { retiredPublicLifecycleOutcomes } from "../src/tests/token-family.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
@@ -122,60 +121,6 @@ test("local validation decides its kind and lifetime only from correlated contro
   });
   assert.equal(contradicted.byRecord?.["8.L1958a"]?.outcome, "fail");
   assert.equal(contradicted.byRecord?.["S10-token-security-5"]?.outcome, "fail");
-});
-
-const receipt = {
-  provenance: "independent-authorized-capture",
-  deadlines: { cache: null, introspection: 550, token: 500, grant: 400 },
-  before: { at: 399, status: 200, matchesKnownBytes: true },
-  atDeadline: { at: 400, status: 404, matchesKnownBytes: false },
-  fresh: { at: 400, status: 200, matchesKnownBytes: true },
-};
-
-async function opaqueOutcome(observation?: typeof receipt) {
-  const selected = SIGNED_BLOB_EXPIRY_CASES.find(
-    (entry) => entry.caseId === "RS-18/loopback-signed-url-expires-by-grant-deadline"
-  );
-  assert.ok(selected);
-  const noNetwork = (): never => {
-    throw new Error("A receipt must not trigger a request");
-  };
-  const adapter = {
-    capabilities: { blobs: true },
-    families: { resources: { reviewReceipts: { signedLinkExpiry: { grant: observation } } } },
-  } as unknown as TargetAdapter;
-  return (await selected.run({
-    adapter,
-    streams: [],
-    streamWith: () => undefined,
-    path: noNetwork,
-    wellKnownPath: noNetwork,
-  } as Parameters<typeof selected.run>[0])) as Verdict & Result;
-}
-
-test("a redacted independent deadline receipt is judged without using the link", async () => {
-  const passed = await opaqueOutcome(receipt);
-  assert.equal(passed.outcome, "pass");
-  assert.equal(passed.byRecord?.["RS-18d"]?.outcome, "pass");
-  assert.equal((await opaqueOutcome()).outcome, "not-run");
-  assert.equal(
-    (
-      await opaqueOutcome({
-        ...receipt,
-        atDeadline: { ...receipt.atDeadline, status: 200, matchesKnownBytes: true },
-      })
-    ).byRecord?.["RS-18d"]?.outcome,
-    "fail"
-  );
-  assert.equal(
-    (
-      await opaqueOutcome({
-        ...receipt,
-        atDeadline: { ...receipt.atDeadline, status: 410 },
-      })
-    ).outcome,
-    "not-run"
-  );
 });
 
 test("the freshness receipt distinguishes an early publication and an outside-scope change", async () => {

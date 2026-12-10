@@ -29,8 +29,16 @@ const UNDECIDED_FAULTS: readonly ResourceFault[] = [
   "serves-unknown-kind-labelled-unknown",
   "serves-unknown-kind-without-decision-record",
 ];
+// 8.L2018a (a cache that outlives `exp`) needs `exp` inside the cache window. The real-time cache case moves no clock
+// and a short access-token lifetime is a separate deployment input, so the case cannot separate this fault.
+const NOT_SEPARABLE_FAULTS: readonly ResourceFault[] = ["8.L2018a"];
 export const LEGACY_RESOURCE_FAULTS = RESOURCE_FAULTS.filter(
-  (fault) => !((OWNER_QUERY_FAULTS as readonly ResourceFault[]).includes(fault) || UNDECIDED_FAULTS.includes(fault))
+  (fault) =>
+    !(
+      (OWNER_QUERY_FAULTS as readonly ResourceFault[]).includes(fault) ||
+      UNDECIDED_FAULTS.includes(fault) ||
+      NOT_SEPARABLE_FAULTS.includes(fault)
+    )
 );
 
 /** The same store under other names: nothing a case may look up by its default spelling. */
@@ -52,7 +60,7 @@ export const RENAMED: ResourceNames = {
 
 /** Runs one resource case against a fresh stand-in, with an optional fault and store names. */
 export async function runOnStandIn(testCase: FamilyCase<"resources">, fault?: ResourceFault, names?: ResourceNames) {
-  const peer = await startResourceStandIn(names);
+  const peer = await startResourceStandIn(names, undefined, { positiveCacheSeconds: 3 });
   try {
     peer.fault(fault);
     return await collapsedFamilyCase(testCase, { families: { resources: peer } });

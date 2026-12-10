@@ -117,6 +117,8 @@ export async function startResourceStandIn(
     readonly evidenceProfile?: EvidenceProfileFault;
     readonly separated?: SeparatedResourceFault;
     readonly omitSignedTokenExpiry?: boolean;
+    /** Run the introspection cache with this ceiling (seconds) and declare it as the deployment's lifetime. */
+    readonly positiveCacheSeconds?: number;
     readonly alternateResourceContract?: () => FixtureAlternateContract | undefined;
     readonly provenance?: Pick<ResourceProvenanceProbe, "policy" | "streams">;
     readonly sourceId?: string;
@@ -240,6 +242,7 @@ export async function startResourceStandIn(
     owners: owned.scopes,
     separated: () => separated !== undefined,
     separatedFault: faults.separated,
+    ...(faults.positiveCacheSeconds !== undefined && { positiveCacheSeconds: faults.positiveCacheSeconds }),
     ...(faults.provenance && { knownProvenanceKinds: faults.provenance.policy.knownKinds }),
     verifiedJwt: (token, now) => separated?.verify(token, now),
     stored: [...new Set(seeded.streamFixtures.flatMap(({ instanceIds }) => instanceIds))],

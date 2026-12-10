@@ -375,6 +375,8 @@ const unauthorized = (message: string) =>
 const grantInvalid = (message: string) => refusal(403, "permission_error", "grant_invalid", message);
 
 export interface IntrospectionOptions {
+  /** A shorter positive-cache ceiling than Core's 60 seconds, so a real-time run waits seconds, not a minute. */
+  readonly positiveCacheSeconds?: number;
   /** The current fault, read at each request. */
   readonly active: () => ResourceFault | undefined;
   /** The authorization server's own answer for a client token, without RS-only members. */
@@ -633,7 +635,8 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       return;
     }
     const fault = options.active();
-    const lifetime = fault === "8.L1957b" ? 2 * POSITIVE_CACHE_SECONDS : POSITIVE_CACHE_SECONDS;
+    const ceiling = options.positiveCacheSeconds ?? POSITIVE_CACHE_SECONDS;
+    const lifetime = fault === "8.L1957b" ? 2 * ceiling : ceiling;
     const exp = typeof answer.exp === "number" && fault !== "8.L2018a" ? answer.exp : Number.POSITIVE_INFINITY;
     cache.set(token, { answer, until: Math.min(at + lifetime, exp) });
   }
@@ -944,7 +947,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     const canRestartDeadline =
       fault === "age-answer-from-receipt" || (heldAnswer !== undefined && fault === heldAnswerFault);
     const start = canRestartDeadline ? receivedAt : at;
-    const maximum = start + POSITIVE_CACHE_SECONDS;
+    const maximum = start + (options.positiveCacheSeconds ?? POSITIVE_CACHE_SECONDS);
     const expiry = typeof answer.exp === "number" ? answer.exp : Number.POSITIVE_INFINITY;
     return fault === "use-expired-answer" ? maximum : Math.min(maximum, expiry);
   }
@@ -1048,6 +1051,9 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       });
     },
     facet: {
+      ...(options.positiveCacheSeconds !== undefined && {
+        lifetimes: { positiveCacheSeconds: options.positiveCacheSeconds },
+      }),
       calls: () => [...calls],
       requests: () => [...requests],
       answer(token, change, stream) {

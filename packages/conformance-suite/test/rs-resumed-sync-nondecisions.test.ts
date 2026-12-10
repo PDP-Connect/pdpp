@@ -137,60 +137,89 @@ for (const [status, accepted, expected] of [
   });
 }
 
-for (const [mode, expected] of [
-  ["normal-expiry", "pass"],
-  ["retains-beyond-window", "pass"],
-  ["no-finite-window", "pass"],
-  ["early-expiry", "fail"],
-] as const) {
-  test(`RS-7a ${mode} yields ${expected}`, async () => {
-    const selected = FAMILY_CASES.resources?.find(
-      ({ caseId }) => caseId === "RS-7a/complete-sync-walk-and-expiry-on-every-stream"
-    );
-    assert.ok(selected);
-    await behind(
-      {
-        edit: ({ url }, answer) => {
-          const since = url.searchParams.get("changes_since");
-          return mode === "early-expiry" && since && since !== "beginning"
-            ? json({ ...answer, status: 410 }, error(EXPIRED))
-            : answer;
-        },
+// The complete walk crosses the deployment's own checkpoint retention in real time. The stand-in's horizons run on its
+// fixture clock, so a product that expires a checkpoint after the retention is a front that answers 410 once the
+// declared four seconds have passed. Each mode owns its stand-in, so the modes run side by side and add one wait.
+const RETENTION_SECONDS = 4;
+const RS_7A = "RS-7a/complete-sync-walk-and-expiry-on-every-stream";
+type RetentionMode =
+  | "normal-expiry"
+  | "retains-beyond-window"
+  | "no-finite-window"
+  | "early-expiry"
+  | "no-lifetime"
+  | "tombstone-without-removal"
+  | "tombstone-without-emitted-at";
+
+async function runRetentionMode(mode: RetentionMode) {
+  const selected = FAMILY_CASES.resources?.find(({ caseId }) => caseId === RS_7A);
+  assert.ok(selected);
+  let firstResumed: number | undefined;
+  let outcome: Awaited<ReturnType<typeof runFamilyAssertions>>[number] | undefined;
+  await behind(
+    {
+      edit: ({ url }, answer) => {
+        const since = url.searchParams.get("changes_since");
+        if (!since || since === "beginning") {
+          return answer;
+        }
+        firstResumed ??= Date.now();
+        if (mode === "early-expiry" || (mode === "normal-expiry" && Date.now() - firstResumed >= 1000 * RETENTION_SECONDS)) {
+          return json({ ...answer, status: 410 }, error(EXPIRED));
+        }
+        if (mode === "tombstone-without-removal" || mode === "tombstone-without-emitted-at") {
+          const body = JSON.parse(answer.body) as { data?: Record<string, unknown>[] };
+          const drop = mode === "tombstone-without-removal" ? "removal" : "emitted_at";
+          return json(answer, {
+            ...body,
+            data: body.data?.map(({ [drop]: _dropped, ...row }) => row),
+          });
+        }
+        return answer;
       },
-      async (family) => {
-        const open = family.openSyncHistory;
-        assert.ok(open);
-        const controlled = {
-          ...family,
-          openSyncHistory: async () => {
-            const fixture = await open();
-            if (mode === "no-finite-window") {
-              return { ...fixture, retentionSeconds: Number.POSITIVE_INFINITY };
-            }
-            if (mode !== "retains-beyond-window") {
-              return fixture;
-            }
-            // Advance the independent clock, keeping the stand-in's historical data available.
-            let elapsed = 0;
-            return {
-              ...fixture,
-              advance: (seconds: number) => {
-                elapsed += seconds;
-              },
-              now: () => fixture.now() + elapsed,
-            };
+    },
+    async (family) => {
+      const open = family.openSyncHistory;
+      assert.ok(open);
+      const controlled = {
+        ...family,
+        openSyncHistory: async () => {
+          const fixture = await open();
+          if (mode === "no-finite-window") {
+            return { ...fixture, retentionSeconds: Number.POSITIVE_INFINITY };
+          }
+          return {
+            ...fixture,
+            retentionSeconds: RETENTION_SECONDS + 1,
+            ...(mode !== "no-lifetime" && { lifetimes: { checkpointRetentionSeconds: RETENTION_SECONDS } }),
+          };
+        },
+      };
+      [outcome] = await runFamilyAssertions(selected, {
+        families: {
+          resources: {
+            ...family,
+            openRecordReads: async () => ({ family: controlled, close: async () => undefined }),
           },
-        };
-        const [result] = await runFamilyAssertions(selected, {
-          families: {
-            resources: {
-              ...family,
-              openRecordReads: async () => ({ family: controlled, close: async () => undefined }),
-            },
-          },
-        });
-        assert.equal(legacyOutcomeName(result?.outcome), expected, JSON.stringify(result));
-      }
-    );
-  });
+        },
+      });
+    }
+  );
+  return outcome;
 }
+
+test("RS-7a waits out a real checkpoint retention and decides from the product's own lists and tombstones", async () => {
+  const expectations: readonly (readonly [RetentionMode, string])[] = [
+    ["normal-expiry", "pass"],
+    ["retains-beyond-window", "pass"],
+    ["no-finite-window", "pass"],
+    ["early-expiry", "fail"],
+    ["no-lifetime", "not-verified"],
+    ["tombstone-without-removal", "fail"],
+    ["tombstone-without-emitted-at", "fail"],
+  ];
+  const results = await Promise.all(expectations.map(([mode]) => runRetentionMode(mode)));
+  for (const [index, [mode, expected]] of expectations.entries()) {
+    assert.equal(legacyOutcomeName(results[index]?.outcome), expected, `${mode}: ${JSON.stringify(results[index])}`);
+  }
+});

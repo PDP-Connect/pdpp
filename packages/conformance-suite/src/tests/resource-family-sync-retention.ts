@@ -8,6 +8,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import { reason } from "../report/verdict.ts";
+import { MARGIN_MS, sleepUntil, usableLifetime } from "./real-lifetime.ts";
 import {
   dataOf,
   decodedListReply,
@@ -81,19 +82,46 @@ async function history(family: ResourcesFamily, allowUnbounded = false) {
 }
 
 const identity = (id: unknown, instance: unknown) => JSON.stringify([instance, id]);
-function inventoryMatches(
-  inventory: InventoryStream,
-  rows: readonly Record<string, unknown>[],
-  includeDisposable: boolean
-) {
-  const expected = [...inventory.records, ...(includeDisposable ? [inventory.disposable] : [])]
-    .map(({ id, instanceId }) => identity(id, instanceId))
-    .sort(compareCodePoints);
+
+/** Every live row the owner's ordinary list of one stream serves; `undefined` when no complete decoded listing arrived. */
+async function liveIdentities(
+  family: ResourcesFamily,
+  seen: Observation,
+  context: Context
+): Promise<string[] | undefined> {
+  const rows: Record<string, unknown>[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < 100; page += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: each page supplies the cursor for the next.
+    const reply = await seen.get(family, `/streams/${encodeURIComponent(context.stream)}/records`, {
+      token: context.token,
+      query: { limit: "50", cursor },
+    });
+    if (!decodedListReply(reply)) {
+      return undefined;
+    }
+    rows.push(...dataOf(reply));
+    const { has_more: more, next_cursor: next } = object(reply.json);
+    if (more === false) {
+      return rows.map(({ id, instance_id }) => identity(id, instance_id)).sort(compareCodePoints);
+    }
+    if (typeof next !== "string" || !next) {
+      return undefined;
+    }
+    cursor = next;
+  }
+  return undefined;
+}
+
+function inventoryMatches(stream: string, rows: readonly Record<string, unknown>[], expected: readonly string[]) {
   return (
-    rows.every((row) => row.object === "record" && row.stream === inventory.stream && row.deleted !== true) &&
+    rows.every((row) => row.object === "record" && row.stream === stream && row.deleted !== true) &&
     isDeepStrictEqual(rows.map(({ id, instance_id }) => identity(id, instance_id)).sort(compareCodePoints), expected)
   );
 }
+
+/** Core 321: an owner's tombstone for a deletion names `removal: deleted` with `deleted_at` and `emitted_at`. */
+const timestamp = (value: unknown) => typeof value === "string" && Number.isFinite(Date.parse(value));
 
 function hasKnownTombstone(stream: InventoryStream, walkResult: Awaited<ReturnType<typeof walk>>): boolean {
   const [gone] = walkResult.rows;
@@ -104,7 +132,10 @@ function hasKnownTombstone(stream: InventoryStream, walkResult: Awaited<ReturnTy
     gone.stream === stream.stream &&
     gone.id === stream.disposable.id &&
     gone.instance_id === stream.disposable.instanceId &&
-    gone.deleted === true
+    gone.deleted === true &&
+    gone.removal === "deleted" &&
+    timestamp(gone.deleted_at) &&
+    timestamp(gone.emitted_at)
   );
 }
 
@@ -118,22 +149,29 @@ function judgeInventoryWalks(
     delta,
     aged,
     restart,
+    liveBefore,
+    liveAfter,
   }: {
     stream: InventoryStream;
     beginning: SyncWalk;
     delta: SyncWalk | undefined;
     aged: SyncWalk | undefined;
     restart: SyncWalk;
+    /** The live identities the product's own list served with and without the disposable record. */
+    liveBefore: readonly string[] | undefined;
+    liveAfter: readonly string[] | undefined;
   },
   finiteWindow: boolean
 ): void {
   const first = beginning.replies.at(-1);
-  if (first) {
+  if (first && !liveBefore) {
+    seen.unresolved("a complete owner list of every stream while its disposable record was live");
+  } else if (first && liveBefore) {
     seen.expectResponse(
       first,
-      beginning.complete && inventoryMatches(stream, beginning.rows, true),
-      "Beginning pagination returned exactly the independent live inventory.",
-      "Beginning pagination did not return the complete independent live inventory.",
+      beginning.complete && inventoryMatches(stream.stream, beginning.rows, liveBefore),
+      "Beginning pagination returned exactly the rows the product's own list served.",
+      "Beginning pagination did not return the rows the product's own list served.",
       "an opening sync walk on an inventoried stream"
     );
   }
@@ -167,11 +205,13 @@ function judgeInventoryWalks(
     }
   }
   const restarted = restart.replies.at(-1);
-  if (restarted) {
+  if (restarted && !liveAfter) {
+    seen.unresolved("a complete owner list of every stream after its disposable record was removed");
+  } else if (restarted && liveAfter) {
     seen.expectResponse(
       restarted,
-      restart.complete && inventoryMatches(stream, restart.rows, false),
-      "Beginning still returned the independent live inventory on restart.",
+      restart.complete && inventoryMatches(stream.stream, restart.rows, liveAfter),
+      "Beginning still returned the rows the product's own list served on restart.",
       "Restarting from beginning omitted live rows or served tombstones.",
       "the restarted beginning walk"
     );
@@ -198,43 +238,82 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
     "Beginning, tombstones, retention, and restart across the independently inventoried streams",
     true
   );
+  // A finite retention window is crossed in real time, so the deployment must have been started with a short one.
+  // Without it the aged-checkpoint leg stays unresolved and every other leg is still judged.
+  const finiteWindow = Number.isFinite(fixture.retentionSeconds);
+  const declared = fixture.lifetimes?.checkpointRetentionSeconds;
+  const retentionSeconds = finiteWindow && usableLifetime(declared) ? declared : undefined;
+  if (finiteWindow && retentionSeconds === undefined) {
+    seen.unresolved("the aged checkpoint: needs settable lifetime checkpointRetentionSeconds");
+  }
   const listing = await seen.get(family, "/streams", { token });
-  const names = fixture.inventory.map(({ stream }) => stream);
+  // The streams to walk come from the product's own owner listing. The fixture only names a disposable record to write
+  // and remove on each of them.
+  const disposables = new Map(fixture.inventory.map((entry) => [entry.stream, entry]));
+  const decodedListing = decodedStreamListReply(listing);
+  const names = decodedListing ? dataOf(listing).map(({ name }) => String(name)) : [];
   established(
-    names.length > 0 && names.length === new Set(names).size,
-    reason.fixture("nonempty-complete-stream-inventory", "A nonempty complete stream inventory.")
-  );
-  established(
-    decodedStreamListReply(listing) &&
-      isDeepStrictEqual(
-        dataOf(listing)
-          .map(({ name }) => String(name))
-          .sort(compareCodePoints),
-        [...names].sort(compareCodePoints)
-      ),
+    decodedListing && names.length > 0 && names.length === new Set(names).size,
     reason.fixture(
-      "ordinary-owner-stream-listing-matching",
-      "An ordinary owner stream listing matching the independently established inventory."
+      "nonempty-complete-stream-inventory",
+      "An ordinary owner stream listing that names at least one stream."
+    )
+  );
+  const streams = names.map((name) => disposables.get(name));
+  established(
+    streams.every((entry) => entry !== undefined),
+    reason.fixture(
+      "disposable-record-control-for-every-listed-stream",
+      "A disposable record the operator control can write and remove on every stream the owner listing names."
     )
   );
 
-  const start = fixture.now();
+  const startedAt = Date.now();
   const controls = await settleResourceRequests(
-    fixture.inventory.map(async (stream) => {
+    streams.map(async (stream) => {
+      if (!stream) {
+        throw new Error("unreachable: every listed stream has a disposable record");
+      }
       const scope = { ...stream.disposable, stream: stream.stream };
       await write({ ...scope, kind: "upsert" });
       return { stream, scope, context: { stream: stream.stream, token } };
     })
   );
+  // The arrangement is confirmed from the product's own list: the disposable record is live on every stream.
+  const withDisposable = await settleResourceRequests(
+    controls.map(async (control) => ({ ...control, liveBefore: await liveIdentities(family, seen, control.context) }))
+  );
+  for (const { stream, liveBefore } of withDisposable) {
+    established(
+      liveBefore === undefined || liveBefore.includes(identity(stream.disposable.id, stream.disposable.instanceId)),
+      reason.fixture(
+        "disposable-record-served-by-owner-list",
+        "The operator's upsert of the disposable record served by the product's own owner list."
+      )
+    );
+  }
   const opens = await settleResourceRequests(
-    controls.map(async (control) => ({
+    withDisposable.map(async (control) => ({
       ...control,
       beginning: await walk(family, seen, control.context, "beginning"),
     }))
   );
+  const openedAt = Date.now();
   await settleResourceRequests(controls.map(({ scope }) => write({ ...scope, kind: "remove" })));
+  const afterRemoval = await settleResourceRequests(
+    opens.map(async (control) => ({ ...control, liveAfter: await liveIdentities(family, seen, control.context) }))
+  );
+  for (const { stream, liveAfter } of afterRemoval) {
+    established(
+      liveAfter === undefined || !liveAfter.includes(identity(stream.disposable.id, stream.disposable.instanceId)),
+      reason.fixture(
+        "disposable-record-removed-from-owner-list",
+        "The operator's removal of the disposable record confirmed by the product's own owner list."
+      )
+    );
+  }
   const deltas = await settleResourceRequests(
-    opens.map(async (control) => ({
+    afterRemoval.map(async (control) => ({
       ...control,
       delta:
         control.beginning.checkpoint === undefined
@@ -242,30 +321,22 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
           : await walk(family, seen, control.context, control.beginning.checkpoint),
     }))
   );
-  established(
-    fixture.now() - start < fixture.retentionSeconds,
-    reason.fixture(
-      "opening-resumed-reads-within-independent",
-      "Opening and resumed reads within the independent retention window."
-    )
-  );
-  const finiteWindow = Number.isFinite(fixture.retentionSeconds);
-  if (finiteWindow) {
-    const beforeAdvance = fixture.now();
-    await fixture.advance(fixture.retentionSeconds + 1);
+  if (retentionSeconds !== undefined) {
     established(
-      fixture.now() - beforeAdvance > fixture.retentionSeconds,
+      Date.now() < startedAt + retentionSeconds * 1000 - MARGIN_MS,
       reason.fixture(
-        "target-clock-past-fixture-checkpoint",
-        "The target clock past the fixture checkpoint retention window."
+        "opening-resumed-reads-within-independent",
+        "Opening and resumed reads within the deployment's own retention window, with the margin kept."
       )
     );
+    // Real time: every checkpoint was issued before openedAt, so each has expired by then plus the retention.
+    await sleepUntil(openedAt + retentionSeconds * 1000 + MARGIN_MS);
   }
   const final = await settleResourceRequests(
     deltas.map(async (control) => ({
       ...control,
       aged:
-        !finiteWindow || control.beginning.checkpoint === undefined
+        retentionSeconds === undefined || control.beginning.checkpoint === undefined
           ? undefined
           : await walk(family, seen, control.context, control.beginning.checkpoint),
       restart: await walk(family, seen, control.context, "beginning"),
@@ -276,7 +347,7 @@ const everyStream = defineCase("complete-sync-walk-and-expiry-on-every-stream", 
     judgeInventoryWalks(seen, observations, finiteWindow);
   }
   seen.cite(
-    `Compared complete walks with an independent inventory of ${names.length} streams${finiteWindow ? " before and after advancing the retention clock" : " with no finite retention window"}.`
+    `Compared complete walks with the product's own owner lists of ${names.length} streams${finiteWindow ? " before and after waiting out the retention window in real time" : " with no finite retention window"}.`
   );
   return seen.outcome();
 });

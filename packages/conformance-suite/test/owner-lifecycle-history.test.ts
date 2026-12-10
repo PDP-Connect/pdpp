@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
+import { openStandInOwnerLifecycle } from "../src/harness/standins/owner-lifecycle-adapter.ts";
 import type { OwnerEndingScope, OwnerLifecycleFixture } from "../src/harness/owner-lifecycle.ts";
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
@@ -21,6 +22,8 @@ const cases = [
   ...OWNER_INSTRUCTION_CASES,
   ...OWNER_REPORT_CASES,
 ];
+/** Records of the case that waits out a real single-use access-token lifetime; Not run without one. */
+const NEEDS_SHORT_ACCESS_TOKEN: readonly string[] = ["P1-3", "P1-5"];
 const MISSING_OWNER_OPERATION = /owner-ending and erasure-history operation/u;
 
 for (const scenario of cases) {
@@ -29,7 +32,13 @@ for (const scenario of cases) {
     t.after(peer.close);
     assert.ok(FAMILY_CASES.tokens?.includes(scenario));
     const clean = await runLegacyFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
-    for (const item of clean) {
+    for (const [index, item] of clean.entries()) {
+      if (NEEDS_SHORT_ACCESS_TOKEN.includes(scenario.requirements[index]?.id ?? "")) {
+        // The consumed single-use grant needs a short access-token lifetime the stand-in is not started with here.
+        assert.equal(item.outcome, "not-verified", JSON.stringify(item));
+        assert.match(item.missingInput ?? "", /accessTokenSeconds/u);
+        continue;
+      }
       assert.equal(item.outcome, "pass", JSON.stringify(item));
     }
     const { openOwnerLifecycle: _open, ...missing } = peer.tokenLifecycle;
@@ -150,6 +159,9 @@ for (const { fault, fails, unverified = [] } of mutations) {
       outcomes.push(...scenario.requirements.map(({ id }, index) => [id, results[index]?.outcome] as const));
     }
     function expected(id: string) {
+      if (NEEDS_SHORT_ACCESS_TOKEN.includes(id)) {
+        return "not-verified";
+      }
       if (fails.includes(id)) {
         return "fail";
       }
@@ -161,6 +173,42 @@ for (const { fault, fails, unverified = [] } of mutations) {
     );
   });
 }
+
+// The consumed single-use grant is waited out in real time on a stand-in started with a 4 s access-token lifetime.
+// Each run owns its stand-in, so the runs go side by side and add one wait (about 7 s) of wall time.
+test("the mixed disconnect case waits out a real single-use lifetime: passes, fails its named faults", async () => {
+  const afterEnding = cases.find(({ requirements }) => requirements.some(({ id }) => id === "P1-3"));
+  assert.ok(afterEnding);
+  const run = async (fault?: OwnerLifecycleFault) => {
+    const peer = await startClientFixture();
+    try {
+      if (fault) {
+        peer.tokenLifecycle.ownerLifecycleFault(fault);
+      }
+      const results = await runLegacyFamilyAssertions(afterEnding, {
+        families: {
+          tokens: {
+            ...peer.tokenLifecycle,
+            openOwnerLifecycle: () =>
+              openStandInOwnerLifecycle(startClientFixture, fault, { accessTokenSeconds: 4 }),
+          },
+        },
+      });
+      return Object.fromEntries(afterEnding.requirements.map(({ id }, index) => [id, results[index]?.outcome]));
+    } finally {
+      await peer.close();
+    }
+  };
+  const [clean, oneChoice, noErasure] = await Promise.all([
+    run(),
+    run("apply-one-choice-to-all"),
+    run("ignore-erasure-after-keep"),
+  ]);
+  assert.deepEqual(clean, { "P1-3": "pass", "P1-5": "pass" });
+  assert.equal(oneChoice["P1-3"], "fail");
+  assert.equal(noErasure["P1-5"], "fail");
+  assert.equal(noErasure["P1-3"], "pass");
+});
 
 async function runWithOwnerFixture(id: string, change: (fixture: OwnerLifecycleFixture) => OwnerLifecycleFixture) {
   const peer = await startClientFixture();

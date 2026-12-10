@@ -10,7 +10,7 @@ import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../client-oauth.ts";
 import { LIFECYCLE_RECOVERY, object } from "../client-selection.ts";
 import type { PdppResponse } from "../http.ts";
 import { request, requestCore } from "../http.ts";
-import type { LifecycleGrantFixture } from "../lifecycle-deployment.ts";
+import type { DeploymentLifetimes, LifecycleGrantFixture } from "../lifecycle-deployment.ts";
 import type { OwnerEndingScope, OwnerEndingSurface, OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 import type { LifecycleProcessingProfile } from "../processing-lifecycle.ts";
 import { directReadHistory } from "./owner-direct-history.ts";
@@ -24,9 +24,14 @@ const iso = (time: number) => new Date(time).toISOString();
 
 export async function openStandInOwnerLifecycle(
   open: typeof startClientFixture,
-  fault?: OwnerLifecycleFault
+  fault?: OwnerLifecycleFault,
+  /** Short lifetimes this stand-in is "started with". Supplying them puts its clock on real time: it cannot be moved. */
+  lifetimes?: DeploymentLifetimes
 ): Promise<OwnerLifecycleFixture> {
-  let now = T0;
+  const realStart = Date.now();
+  let moved = T0;
+  // On real time the stand-in's clock follows the wall clock from T0; otherwise only advanceTo moves it.
+  const readNow = () => (lifetimes ? T0 + (Date.now() - realStart) : moved);
   let queryLimit = false;
   const secondLifecycleClient = {
     clientId: "fixture-second-lifecycle-client",
@@ -37,7 +42,7 @@ export async function openStandInOwnerLifecycle(
   const journal = ownerInstructionJournal(path);
   const history = directReadHistory(journal, join(directory, "restored-read-history"), (probe) => probe === fault);
   const ownerToken = randomBytes(24).toString("base64url");
-  const processing = fault?.startsWith("processing-") ? standInProcessing(() => now, fault) : undefined;
+  const processing = fault?.startsWith("processing-") ? standInProcessing(readNow, fault) : undefined;
   const registration = processing
     ? { clientId: "fixture-client", clientSecret: randomBytes(24).toString("base64url") }
     : undefined;
@@ -45,7 +50,8 @@ export async function openStandInOwnerLifecycle(
   try {
     await writeFile(path, "", { mode: 0o600 });
     peer = await open(undefined, registration, undefined, undefined, {
-      clock: () => now,
+      clock: readNow,
+      ...(lifetimes?.accessTokenSeconds !== undefined && { accessTokenSeconds: lifetimes.accessTokenSeconds }),
       ownerHistory: { journal, fault: () => fault, queryLimitEnabled: () => queryLimit },
       ownerHistoryToken: ownerToken,
       secondLifecycleClient,
@@ -174,7 +180,7 @@ export async function openStandInOwnerLifecycle(
       },
       accessToken: token.access_token,
       expiresAt: typeof grant.expires_at === "string" ? Date.parse(grant.expires_at) : Number.POSITIVE_INFINITY,
-      tokenExpiresAt: now + token.expires_in * 1000,
+      tokenExpiresAt: readNow() + token.expires_in * 1000,
       issuedGrant: grant,
       ...(response.evidence.request && { tokenRequest: response.evidence.request }),
 
@@ -213,7 +219,7 @@ export async function openStandInOwnerLifecycle(
     read: async (bearer, binding, context) => {
       if (context) {
         const state = object(await family.introspect(bearer));
-        if (state?.active !== false || context.accessToken !== bearer || now < context.tokenExpiresAt) {
+        if (state?.active !== false || context.accessToken !== bearer || readNow() < context.tokenExpiresAt) {
           return null;
         }
       }
@@ -229,12 +235,16 @@ export async function openStandInOwnerLifecycle(
 
   return {
     metadataUrl: family.metadataUrl,
-    now: () => now,
+    ...(lifetimes && { lifetimes }),
+    now: readNow,
     advanceTo: (next) => {
-      if (!Number.isFinite(next) || next < now) {
+      if (lifetimes) {
+        return Promise.reject(new Error("This owner fixture runs on real time; its clock cannot be moved."));
+      }
+      if (!Number.isFinite(next) || next < moved) {
         return Promise.reject(new Error("The owner fixture clock can only move forward."));
       }
-      now = next;
+      moved = next;
       return Promise.resolve();
     },
     async close() {
@@ -290,6 +300,8 @@ export async function openStandInOwnerLifecycle(
       introspect: (token) => ownerRequest("introspection", undefined, { token }),
 
       captures: {
+        // On real time the suite's reads of "now" and the product's stamps differ by the time between the two calls.
+        ...(lifetimes && { clockUncertaintyMs: 1000 }),
         endingInventory: () => ownerRequest("inventory"),
         endpoints: {
           inventory: endpoint("inventory"),

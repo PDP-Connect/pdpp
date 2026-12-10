@@ -9,6 +9,10 @@ import { RECORD_READ_CASES } from "../src/tests/resource-family-record-reads.ts"
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const SINGLE_INSTANCE_COVERAGE = /does not cover both fixture instances/u;
+// RS-7a crosses a checkpoint retention in real time. This stand-in is started with no settable lifetime, so on clean
+// traffic its aged-checkpoint leg stays unresolved (Not verified) and every other leg is judged. The real wait is
+// proved in rs-resumed-sync-nondecisions.test.ts.
+const cleanOutcome = (record: string) => (record === "RS-7a" ? "not-verified" : "pass");
 
 async function run(family: ResourcesFamily, record: string) {
   const probe = RECORD_READ_CASES.find(({ requirements }) => requirements[0]?.id === record);
@@ -114,7 +118,7 @@ for (const { record, fault, resourceFault, sibling, missing, input } of proofs) 
     try {
       faulty.fault(resourceFault);
       const ok = await run(clean, record);
-      assert.equal(ok.outcome, "pass", JSON.stringify(ok));
+      assert.equal(ok.outcome, cleanOutcome(record), JSON.stringify(ok));
       if (record === "RS-21c") {
         assert.equal(ok.outcome === "pass" && ok.testedOn?.length, 8);
       }
@@ -140,7 +144,7 @@ for (const { record, fault, resourceFault, sibling, missing, input } of proofs) 
       try {
         isolated.fault(resourceFault);
         const control = await run(isolated, sibling);
-        assert.equal(control.outcome, "pass", JSON.stringify(control));
+        assert.equal(control.outcome, cleanOutcome(sibling), JSON.stringify(control));
       } finally {
         await isolated.close();
       }

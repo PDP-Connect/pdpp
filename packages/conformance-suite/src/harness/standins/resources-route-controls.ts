@@ -22,7 +22,8 @@ type ShapeFault =
   | "invalid-before-valid";
 type LocalResolution = "current" | "stale-after-revocation" | "no-revoke" | "no-lookup-observation";
 interface Options {
-  readonly ignoreClockAdvance?: boolean;
+  /** Run the stand-in's cache on real time and declare this positive-cache lifetime to the case. */
+  readonly positiveCacheSeconds?: number;
   readonly localResolution?: LocalResolution;
   readonly revokedStatus?: 410 | 429 | 500 | 503;
   readonly shapeFault?: ShapeFault;
@@ -126,7 +127,11 @@ export async function startRouteLevelResourceStandIn(options: Options = {}) {
   const capture: Trace[] = [];
   const ownerToken = randomUUID();
   const advances: number[] = [];
-  let now = EPOCH;
+  const startedAt = Date.now();
+  let moved = EPOCH;
+  /** Real elapsed seconds when the run declares a lifetime; the moved virtual clock otherwise. */
+  const clock = () =>
+    options.positiveCacheSeconds === undefined ? moved : EPOCH + (Date.now() - startedAt) / 1000;
   let revokedCount = 0;
 
   function freshnessFor(instancesInScope: readonly string[], owner: boolean, issued?: Issued) {
@@ -189,12 +194,13 @@ export async function startRouteLevelResourceStandIn(options: Options = {}) {
     const owner = token === ownerToken;
     const issued = token ? clientGrants.get(token) : undefined;
     const expiresAt = issued?.expiresAt;
+    const now = clock();
     const active = issued?.active === true && (expiresAt === undefined || now < expiresAt);
     const stale =
       options.localResolution === "stale-after-revocation" &&
       issued?.firstLookup !== undefined &&
       expiresAt === undefined &&
-      now > issued.firstLookup + 60;
+      now > issued.firstLookup + (options.positiveCacheSeconds ?? 60);
     const localAuthorization =
       issued && options.localResolution !== "no-lookup-observation"
         ? { active, ...(expiresAt === undefined ? {} : { expiresIn: expiresAt - now }) }
@@ -215,7 +221,7 @@ export async function startRouteLevelResourceStandIn(options: Options = {}) {
       refusal(response, options.revokedStatus ?? 401);
     }
     capture.push({
-      at: now,
+      at: clock(),
       inbound: capture.length + 1,
       path: url.pathname,
       status: response.statusCode,
@@ -264,13 +270,14 @@ export async function startRouteLevelResourceStandIn(options: Options = {}) {
       });
     },
     introspection: {
+      ...(options.positiveCacheSeconds !== undefined && {
+        lifetimes: { positiveCacheSeconds: options.positiveCacheSeconds },
+      }),
       calls: () => [],
       requests: () => capture,
       advance(seconds) {
         advances.push(seconds);
-        if (!options.ignoreClockAdvance) {
-          now += seconds;
-        }
+        moved += seconds;
       },
       answer(token, change: IntrospectionAnswerChange) {
         const issued = clientGrants.get(token);
@@ -278,7 +285,7 @@ export async function startRouteLevelResourceStandIn(options: Options = {}) {
           return;
         }
         if (change === "exp-soon") {
-          issued.expiresAt = now + 5;
+          issued.expiresAt = clock() + 5;
         } else if (change === "exp-absent") {
           issued.expiresAt = undefined;
         }

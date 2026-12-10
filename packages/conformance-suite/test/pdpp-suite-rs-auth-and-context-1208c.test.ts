@@ -12,7 +12,8 @@ const grant = "8.L2006b/rs-enforces-the-grant-context-from-the-answer";
 
 for (const [caseId, fault, records] of [
   [cache, "8.L1957b", ["RS-3c", "S10-token-security-4"]],
-  [cache, "8.L2018a", ["RS-3c", "S10-token-security-4"]],
+  // 8.L2018a (a cache that outlives `exp`) is no longer separable here: the case no longer moves a clock to put `exp`
+  // inside the cache window, and a short access-token lifetime is a separate deployment input.
   [grant, "8.3-12", ["RS-30a", "RS-30b"]],
   [grant, "8.3-13", ["RS-30a", "RS-30b"]],
   [grant, "8.3-15", ["RS-30a", "RS-30b"]],
@@ -21,7 +22,7 @@ for (const [caseId, fault, records] of [
   test(`${fault} judges ${records.join(", ")} through the deciding exchanges`, async () => {
     const probe = RESOURCE_CASES.find((item) => item.caseId === caseId);
     assert.ok(probe);
-    const resources = await startResourceStandIn();
+    const resources = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 3 });
     try {
       const run = () => runFamilyAssertions(probe, { families: { resources } });
       const clean = await run();

@@ -87,45 +87,41 @@ test("matching cast IDs on the page and freshness do not prove use of the grant 
   assert.equal(outcome(result, "8.L2183a"), "fail");
 });
 
-test("locally resolving the revoked bearer after both cache bounds passes", async (t) => {
-  const target = await startRouteLevelResourceStandIn({ localResolution: "current" });
+// The cache case waits the declared lifetime in real time (the stand-in's own cache runs on real time too), so each
+// run here costs about 3 s. Runs are parallel to keep one wait of wall time.
+const SHORT = { positiveCacheSeconds: 1 };
+
+test("a revoked bearer refused after the cache lifetime passes in real time", async (t) => {
+  const target = await startRouteLevelResourceStandIn({ localResolution: "current", ...SHORT });
   t.after(target.close);
   const result = await actualResults(target.family, CACHE);
   assert.equal(outcome(result, "8.L1957b"), "pass", JSON.stringify(result).slice(0, 800));
-  assert.deepEqual(target.seen(), { requests: 4, advances: [61, 6], revocations: 2 });
+  assert.equal(target.seen().revocations, 1);
+  assert.deepEqual(target.seen().advances, []);
 });
 
-test("the genuine synthetic stale acceptance fails after the 60-second bound", async (t) => {
-  const target = await startRouteLevelResourceStandIn({ localResolution: "stale-after-revocation" });
+test("the genuine synthetic stale acceptance fails after the cache lifetime", async (t) => {
+  const target = await startRouteLevelResourceStandIn({ localResolution: "stale-after-revocation", ...SHORT });
   t.after(target.close);
   const result = await actualResults(target.family, CACHE);
   assert.equal(outcome(result, "8.L1957b"), "fail", JSON.stringify(result).slice(0, 800));
-  assert.deepEqual(target.seen(), { requests: 4, advances: [61, 6], revocations: 2 });
+  assert.deepEqual(target.seen().advances, []);
 });
 
-for (const localResolution of ["no-revoke", "no-lookup-observation"] as const) {
-  test(`a local run without ${localResolution} stays undecided`, async (t) => {
-    const target = await startRouteLevelResourceStandIn({ localResolution });
-    t.after(target.close);
-    const result = await actualResults(target.family, CACHE);
-    // A run that never asked for revocation leaves the exchange undecided (a rerun); the missing lookup is a missing control.
-    assert.equal(outcome(result, "8.L1957b"), localResolution === "no-revoke" ? "inconclusive" : "not-run");
-  });
-}
+test("without an ordinary revocation operation the cache case stops before any wait", async (t) => {
+  const target = await startRouteLevelResourceStandIn({ localResolution: "no-revoke" });
+  t.after(target.close);
+  const result = await actualResults(target.family, CACHE);
+  // No revocation operation: the case stops before any wait, naming the missing control.
+  assert.equal(legacyOutcomeName(outcome(result, "8.L1957b")), "not-verified");
+  assert.deepEqual(target.seen().advances, []);
+});
 
 for (const revokedStatus of [410, 429, 500, 503] as const) {
   test(`HTTP ${revokedStatus} did not establish a cache authorization decision`, async (t) => {
-    const target = await startRouteLevelResourceStandIn({ revokedStatus });
+    const target = await startRouteLevelResourceStandIn({ revokedStatus, ...SHORT });
     t.after(target.close);
     const result = await actualResults(target.family, CACHE);
     assert.equal(legacyOutcomeName(outcome(result, "8.L1957b")), "not-verified");
   });
 }
-
-test("a requested advance without advancing the observed local clock does not earn a cache Pass", async (t) => {
-  const target = await startRouteLevelResourceStandIn({ ignoreClockAdvance: true });
-  t.after(target.close);
-  const result = await actualResults(target.family, CACHE);
-  assert.equal(legacyOutcomeName(outcome(result, "8.L1957b")), "not-verified");
-  assert.deepEqual(target.seen(), { requests: 4, advances: [61, 6], revocations: 2 });
-});

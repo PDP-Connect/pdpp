@@ -59,6 +59,8 @@ const CASES = [
     suffix: "D1a-positive-cache-expires-by-sixty-seconds",
     lifetimes: { positiveCacheSeconds: 5 },
     defect: "serve-cache-past-sixty-seconds",
+    // An undeclared cache lifetime waits out the 60 s Core ceiling, so Not run is reached by a declared one over it.
+    unusable: { positiveCacheSeconds: 90 },
     missing: "input:lifetimes.positiveCacheSeconds",
   },
   {
@@ -71,16 +73,17 @@ const CASES = [
   suffix: string;
   lifetimes: DeploymentLifetimes;
   defect: LifecycleDefect;
+  unusable?: DeploymentLifetimes;
   missing: string;
 }[];
 
 it("a case that crosses a lifetime passes on a conforming product, fails on its named fault and is Not run without the setting", async () => {
   const results = await Promise.all(
-    CASES.map(async ({ suffix, lifetimes, defect }) => {
+    CASES.map(async ({ suffix, lifetimes, defect, ...rest }) => {
       const [pass, fault, none] = await Promise.all([
         run(suffix, undefined, lifetimes),
         run(suffix, defect, lifetimes),
-        run(suffix),
+        run(suffix, undefined, "unusable" in rest ? rest.unusable : undefined),
       ]);
       return { suffix, pass, fault, none };
     })

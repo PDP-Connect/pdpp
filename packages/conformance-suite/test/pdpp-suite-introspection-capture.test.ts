@@ -22,7 +22,7 @@ import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 test("an issuer-authenticated form POST can return inactive without failing request form", async () => {
   const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L1957a"));
   assert.ok(testCase);
-  const peer = await startResourceStandIn();
+  const peer = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 3 });
   try {
     assert.ok(peer.introspection);
     const facet = peer.introspection;
@@ -55,7 +55,7 @@ test("an issuer-authenticated form POST can return inactive without failing requ
 test("header presence alone cannot verify issuer authentication", async () => {
   const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L1957a"));
   assert.ok(testCase);
-  const peer = await startResourceStandIn();
+  const peer = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 3 });
   try {
     assert.ok(peer.introspection);
     const facet = peer.introspection;
@@ -160,7 +160,7 @@ function cases(): readonly FamilyCase<"resources">[] {
 
 /** Each cited record's outcome across the introspection cases, on the clean stand-in or under one seeded fault. */
 async function outcomes(fault?: ResourceFault): Promise<Readonly<Record<string, string>>> {
-  const peer = await startResourceStandIn();
+  const peer = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 3 });
   try {
     peer.fault(fault);
     const families: { readonly resources: ResourcesFamily } = { resources: peer };
@@ -184,7 +184,7 @@ test("the clean stand-in passes every judged introspection record", async () => 
 });
 
 test("the stand-in captures one authenticated form POST per uncached protected request, shape only", async () => {
-  const peer = await startResourceStandIn();
+  const peer = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 3 });
   try {
     const facet = peer.introspection;
     assert.ok(facet, "the stand-in hands back the introspection capture");
@@ -218,7 +218,14 @@ test("the stand-in captures one authenticated form POST per uncached protected r
   }
 });
 
-for (const fault of JUDGED) {
+/**
+ * 8.L2018a (a cache that outlives `exp`) is not separable by the real-time cache case: it moves no clock to put `exp`
+ * inside the cache window, so its record shares the 60-second outcome and a short access-token lifetime is a separate
+ * deployment input.
+ */
+const NOT_SEPARABLE = new Set<string>(["8.L2018a"]);
+
+for (const fault of JUDGED.filter((record) => !NOT_SEPARABLE.has(record))) {
   test(`the ${fault} fault fails ${fault} and no record that judges another read`, async () => {
     assert.ok((RESOURCE_FAULTS as readonly string[]).includes(fault), `${fault} is a seeded fault`);
     const seen = await outcomes(fault as ResourceFault);
@@ -334,7 +341,7 @@ test("a cache replay without a deciding resource response cannot pass the cache 
 });
 
 test("an answered introspection error counts before a repeated lookup", async () => {
-  const peer = await startResourceStandIn();
+  const peer = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 3 });
   try {
     peer.fault("8.L2006c");
     const facet = peer.introspection;

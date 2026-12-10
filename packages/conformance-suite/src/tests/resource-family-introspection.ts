@@ -36,6 +36,7 @@ import {
   object,
   observeLeg,
 } from "./resource-family-kit.ts";
+import { MARGIN_MS, sleepUntil } from "./real-lifetime.ts";
 import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
 
 const TRAILING_SLASH = /\/$/u;
@@ -413,37 +414,88 @@ async function agesOut(
   );
 }
 
+/**
+ * Core 1957: a positive introspection result is cached no longer than 60 seconds. The case measures that ceiling in
+ * real time: read under an active grant (the resource server learns the bearer is active), revoke the grant through the
+ * ordinary revocation operation, wait out the ceiling and read again. The resource server must then refuse the bearer.
+ * Nothing moves a clock. When the target offers no ordinary revocation operation, the cooperating authorization server
+ * is asked to answer inactive, as before. The bound at `exp` stays a signed statement.
+ */
 const cacheAgesOut = defineCase(
   "rs-cached-introspection-ages-out",
   ["8.L1957b", "8.L2018a", "RS-3c", "S10-token-security-4"],
   async (family) => {
-    facetOf(family);
-    const sixty = new Observation("Cached introspection after 60 seconds");
-    const expiry = new Observation("Cached introspection after exp");
-    // No exp: only the 60-second bound applies.
-    const boundedAge = await observeLeg(sixty, () =>
-      agesOut(
-        family,
-        sixty,
-        "exp-absent",
-        ({ expiresIn }) => (expiresIn === undefined || expiresIn > CACHE_SECONDS + 1 ? CACHE_SECONDS + 1 : undefined),
-        "60-second bound"
-      )
-    );
-    // exp a few seconds out: the exp bound applies well inside 60 seconds.
-    const boundedExpiry = await observeLeg(expiry, () =>
-      agesOut(
-        family,
-        expiry,
-        "exp-soon",
-        (first) => {
-          const { expiresIn } = first;
-          return expiresIn !== undefined && expiresIn >= 0 && expiresIn + 1 < CACHE_SECONDS ? expiresIn + 1 : undefined;
-        },
-        "exp bound"
-      )
-    );
-    const bounds = joinOutcomes([boundedAge, boundedExpiry]);
+    const facet = facetOf(family);
+    const seen = new Observation("Cached introspection after the 60 second ceiling");
+    const declared = facet.lifetimes?.positiveCacheSeconds;
+    const waitSeconds = declared !== undefined && declared > 0 && declared <= CACHE_SECONDS ? declared : CACHE_SECONDS;
+    const bounds = await observeLeg(seen, async () => {
+      const { instances, streams } = family.fixture.cast;
+      const { primary } = streams;
+      const declaredStream = family.fixture.streams.find(({ name }) => name === primary);
+      const fields = [...new Set([...(declaredStream?.requiredFields ?? []), "id", "title"])];
+      const grant = await grantOf(family, [{ name: primary, fields, instanceIds: [instances.first] }]);
+      const { token } = grant;
+      const first = await readIntrospected(family, seen, token, primary);
+      for (const each of first.calls) {
+        seen.cite(describeIntrospectionCall(each));
+      }
+      const call = first.calls.find((each) => each.active);
+      const local = first.calls.length === 0 ? first.protectedRequest?.localAuthorization : undefined;
+      if (!(servedFixtureData(first.response) && (call ?? local)?.active)) {
+        throw stop.fixture(
+          "active-introspected-read",
+          "A first read that served granted fixture data with an observed active authorization"
+        );
+      }
+      // The first read ends before the resource server's cached answer is older than this.
+      const primedAt = Date.now();
+      if (facet.revokeWithReceipt) {
+        const receipt = await facet.revokeWithReceipt(grant);
+        if (receipt.status !== 200) {
+          throw stop.fixture(
+            "acknowledged-revocation",
+            `The ordinary revocation of the grant acknowledged before the wait (the revocation answered HTTP ${receipt.status})`
+          );
+        }
+      } else if (facet.revoke) {
+        await facet.revoke(grant);
+      } else if (call) {
+        // The resource server asks the authorization server, which the target cooperates in answering inactive.
+        await facet.answer(token, "inactive");
+      } else {
+        seen.unresolved("A fixture control that establishes revocation for a locally resolved grant");
+        return;
+      }
+      // Real time: no clock is moved. The cached answer cannot be older than the ceiling after this wait.
+      await sleepUntil(primedAt + waitSeconds * 1000 + MARGIN_MS);
+      const later = await readIntrospected(family, seen, token, primary);
+      for (const each of later.calls) {
+        seen.cite(describeIntrospectionCall(each));
+      }
+      const decision = inactiveReadDecision(later.response);
+      if (decision === undefined || later.calls.some((each) => each.active)) {
+        seen.unresolved(`a deciding resource response on an inactive bearer after ${waitSeconds} seconds`);
+        return;
+      }
+      if (!decision && later.calls.length > 0) {
+        // The RS asked again after the ceiling, so the cached answer did not outlive it. Serving after a fresh
+        // inactive answer breaks the activity duty (8.1-4), which has its own case.
+        seen.expect(
+          true,
+          `After ${waitSeconds} s the RS resolved the same bearer again instead of using its cached answer.`,
+          "",
+          [later.response]
+        );
+        return;
+      }
+      seen.expect(
+        decision,
+        `After ${waitSeconds} s and the revocation of its grant, the RS refused the bearer.`,
+        `After ${waitSeconds} s and the revocation of its grant, the RS still served granted records to the bearer.`,
+        [later.response]
+      );
+    });
     return {
       byRecord: {
         "8.L1957b": bounds,

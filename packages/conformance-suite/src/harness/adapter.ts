@@ -32,7 +32,7 @@ import type { GrantIntegrityEvidence } from "./grant-integrity-audit.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { InProcessResponse, PdppResponse } from "./http.ts";
 import type { CapturedRequest } from "./http-evidence-shape.ts";
-import type { LifecycleDeployment } from "./lifecycle-deployment.ts";
+import type { DeploymentLifetimes, LifecycleDeployment } from "./lifecycle-deployment.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { LiveUpstreamScopeEvidence } from "./live-upstream-scope.ts";
 import type { OperatorHttpFixture } from "./operator-http.ts";
@@ -562,20 +562,30 @@ export interface FieldRefusalFixture {
 
 export type SignedBlobDeadline = "cache" | "introspection" | "token" | "grant";
 
-/** An independently controlled clock and signed storage sink owned by a disposable deployment adapter. */
+/**
+ * A signed storage sink owned by a disposable deployment adapter. The case never moves a clock: it waits in real time
+ * past a lifetime the deployment was started with and judges the answers the product and the sink give afterwards.
+ */
 export interface SignedBlobExpiryFixture {
-  readonly advanceClock: (timeMs: number) => Promise<boolean>;
+  /** Not read. The case no longer moves a clock. */
+  readonly advanceClock?: (timeMs: number) => Promise<boolean>;
   /** Exact loopback origin and path for the fixture's preconfigured signed storage endpoint. */
   readonly authorityOrigin: string;
   readonly authorityPath: string;
   readonly blobId: string;
-  /** An unrelated still-valid signature for the same fixture bytes after the clock changes. */
+  /** An unrelated still-valid signature for the same fixture bytes, minted after the wait. */
   readonly controlUrl: () => Promise<string>;
   readonly grant: IssuedGrant;
   readonly instanceId: string;
+  /**
+   * The short lifetimes the deployment was started with (see {@link DeploymentLifetimes}). The token case needs
+   * `accessTokenSeconds`; the cache and introspection cases use `positiveCacheSeconds` when set and otherwise the
+   * 60 second Core ceiling.
+   */
+  readonly lifetimes?: DeploymentLifetimes;
   readonly sha256: string;
-  /** Boundaries independently observed from the AS, RS and fixture clock after issuing the redirect. */
-  readonly timing: () => Promise<{
+  /** Not read. Deadlines come from the lifetimes and the suite's own clock. */
+  readonly timing?: () => Promise<{
     readonly now: number;
     readonly introspectionSentAt: number;
     readonly cacheExpiresAt?: number;
