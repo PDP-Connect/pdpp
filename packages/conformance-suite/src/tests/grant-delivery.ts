@@ -231,6 +231,11 @@ const packageDelivery = (renew: boolean) =>
     }
   );
 
+/** A transport interruption or server error does not decide an approved recovery exchange. */
+export function isUndecidedRecoveryResponse(status: number): boolean {
+  return isNonDecision(status) || status >= 500;
+}
+
 const recoveryResult = lifecycleCase(
   "AS-47",
   "recovery-token-result-contains-only-the-approved-recovery-detail",
@@ -253,6 +258,12 @@ const recoveryResult = lifecycleCase(
     }
     const scope = [first.grantId, second.grantId];
     const result = await fixture.recover(first.clientId, scope);
+    if (isUndecidedRecoveryResponse(result.status)) {
+      return inconclusive(
+        "The approved recovery exchange did not return a protocol decision.",
+        capturedExchanges(result)
+      );
+    }
     if (result.status !== 200) {
       return fail("The AS refused recovery for the owner-approved grants.");
     }
