@@ -18,12 +18,14 @@ import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import { clockStateNeeded, endedByAssessment } from "./lifecycle-clock.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import {
+  endedAsAnswered,
   entry,
   iso,
   lifecycleCase,
   lifecycleControlGap,
   matches,
   object,
+  REVOCATION_PROPAGATION,
   readExchange,
   recorded,
   refreshExchange,
@@ -525,8 +527,6 @@ const reportsAfterRevocation = lifecycleCase(
 
 const tokenRevocation = (credential: "family-refresh" | "family-access" | "standalone-access") => {
   const needsFamily = credential !== "standalone-access";
-  const grantState = credential === "family-access" ? "active" : "revoked";
-  const endedAt = credential === "family-access" ? undefined : T0 + HOUR;
   const tokenHint = credential === "family-refresh" ? "refresh_token" : "access_token";
   return lifecycleCase(
     "AS-25",
@@ -542,10 +542,11 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
         );
       }
       const grant = await fixture.issue({ refresh: needsFamily });
+      const live = grant ? entry(await query(grant), grant) : {};
       if (
         !grant ||
         object(await fixture.introspect(grant.accessToken)).active !== true ||
-        !matches(entry(await query(grant), grant), "active", "permitted")
+        !matches(live, "active", "permitted")
       ) {
         return notRun(
           reason.fixture("live-grant-and-access-credential", "A live grant and access token could not be established.")
@@ -559,7 +560,6 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
           )
         );
       }
-      await fixture.advanceTo(T0 + HOUR);
       const token = credential === "family-refresh" ? (grant.refreshToken ?? "") : grant.accessToken;
       const { value: status, exchanges: revocation } = await recorded(fixture, async () =>
         fixture.revokeToken?.(token, tokenHint)
@@ -572,7 +572,9 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
       if (
         status !== 200 ||
         object(introspected).active !== false ||
-        !matches(response, grantState, "permitted", endedAt)
+        !(credential === "family-access"
+          ? matches(response, "active", "permitted")
+          : endedAsAnswered(response, "revoked", "permitted", time(live.assessed_at)))
       ) {
         return fail("Token revocation did not preserve exactly the grant state and disposition allowed by Core.");
       }
@@ -821,11 +823,15 @@ const conveyDelete = (sendReceipt: boolean) =>
       if (!grant) {
         return notRun(reason.fixture("current-covering-credential", "No current covering token."));
       }
-      const received = T0 + HOUR;
-      const submitted = T0 + DAY;
-      if (sendReceipt) {
-        await fixture.advanceTo(submitted);
+      // The product's own answer names its current time. The owner's choice is reported as an hour before it, so the
+      // reported time is in the past and no clock is moved.
+      const live = time(entry(await query(grant), grant).assessed_at);
+      if (!Number.isFinite(live)) {
+        return notRun(
+          reason.fixture("decoded-live-lifecycle-answer", "A decoded lifecycle answer naming the AS's current time.")
+        );
       }
+      const received = live - HOUR;
       const response = entry(
         await query(grant, {
           pdpp_disposition: "delete",
@@ -833,11 +839,7 @@ const conveyDelete = (sendReceipt: boolean) =>
         }),
         grant
       );
-      // Without a reported receipt time no fixture time stands in for the owner's choice: the answer is judged against itself.
-      const conveyed = sendReceipt
-        ? matches(response, "revoked", "erase", submitted)
-        : endedByAssessment(response, "revoked", "erase");
-      if (!conveyed) {
+      if (!endedAsAnswered(response, "revoked", "erase", live)) {
         return fail("A current covering token did not convey the erasure and revoke its grant.");
       }
       const shown = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
@@ -1121,12 +1123,16 @@ const observeWithdrawPackageChild = packageCase(
         reason.fixture("readable-package-children", "The shared credential did not originally read both children.")
       );
     }
-    await fixture.advanceTo(T0 + HOUR);
+    const liveAt = time(entry(await query(a), a).assessed_at);
     if (!(await fixture.ownerEnd([a.grantId], { [a.grantId]: "delete" })).acknowledged) {
       return fail("Owner withdrawal of one child was not accepted.");
     }
-    await fixture.advanceTo(T0 + 3 * HOUR);
-    const withdrawnRead = await readPackageChild(bundle.accessToken, a.grantId);
+    let withdrawnRead = await readPackageChild(bundle.accessToken, a.grantId);
+    if (served(withdrawnRead)) {
+      // Core 2785 lets a read succeed for up to 60 seconds after revocation. Wait past that bound, then read again.
+      await new Promise((resolve) => setTimeout(resolve, REVOCATION_PROPAGATION.waitMs));
+      withdrawnRead = await readPackageChild(bundle.accessToken, a.grantId);
+    }
     const byRecord: Record<string, CaseVerdict> = {};
     const openAfterWithdrawal = served(withdrawnRead)
       ? fail("The revoked package child still read after withdrawal.")
@@ -1135,7 +1141,7 @@ const observeWithdrawPackageChild = packageCase(
       byRecord,
       async () => {
         const withdrawn = await query(a);
-        const erased = matches(entry(withdrawn, a), "revoked", "erase", T0 + HOUR)
+        const erased = endedAsAnswered(entry(withdrawn, a), "revoked", "erase", liveAt)
           ? pass([withdrawn.evidence])
           : fail("The withdrawn package child did not answer erase.", [withdrawn.evidence]);
         byRecord["P2-1"] = erased;

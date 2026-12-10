@@ -11,10 +11,14 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { ELAPSED_PAUSE } from "../src/tests/resource-family-cursor-privacy.ts";
 import { object, rows } from "../src/tests/resource-family-kit.ts";
 import { OWNER_QUERY_CASES } from "../src/tests/resource-family-owner-query.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+
+// The cursor case pauses in real time between samples. The unit run shortens it.
+ELAPSED_PAUSE.ms = 20;
 
 test("owner fields preserve additional required members declared in the stream schema", async () => {
   const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2223e"));

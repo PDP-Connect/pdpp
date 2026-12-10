@@ -9,6 +9,7 @@ import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import {
+  endedAsAnswered,
   entry,
   firstUnbound,
   lifecycleCase,
@@ -17,6 +18,7 @@ import {
   object,
   observedTakeover,
   recorded,
+  time,
 } from "./lifecycle-case.ts";
 import { endedByAssessment } from "./lifecycle-clock.ts";
 
@@ -128,8 +130,7 @@ const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
       if (rotated.status !== 200 || !rotated.refreshToken || rotated.refreshToken === grant.refreshToken) {
         return notRun(reason.fixture("rotated-refresh-credential", "No superseded but authentic old refresh token."));
       }
-      const endedAt = T0 + 2 * HOUR;
-      await fixture.advanceTo(endedAt);
+      const live = entry(await query(grant), grant);
       const response = await fixture.revokeToken(grant.refreshToken, "refresh_token", {
         disposition: "delete",
         clientAuthentication,
@@ -137,7 +138,12 @@ const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
       const after = entry(await query(grant), grant);
       if (
         response !== 200 ||
-        !matches(after, "revoked", clientAuthentication === "public" ? "permitted" : "erase", endedAt)
+        !endedAsAnswered(
+          after,
+          "revoked",
+          clientAuthentication === "public" ? "permitted" : "erase",
+          time(live.assessed_at)
+        )
       ) {
         return fail(
           "The AS did not distinguish a historical public token from current confidential client authentication."
