@@ -63,8 +63,6 @@ import { isErrorCode } from "./public-refusal-answer.ts";
 import { retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
 import { DATE_RANGE, INSTANT_RANGE, ORDINARY_INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
 
-import { LEAP_SECOND_RANGE } from "./selection-resolution.ts";
-
 // One hour wide, with sub-millisecond digits on both bounds: Core 1202 forbids rounding a bound, and Core 1508 compares
 // date-times at their stated precision, so this range is valid and must reach approval with its digits intact.
 const SUB_MILLISECOND_HOUR_RANGE = {
@@ -805,13 +803,14 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     ["AS-27b", "6.11-16", "6.11-17", "6.R1202-1", "6.11-14"],
     "typed-time-bounds",
     // The last control is the same stream with no time_range: the refusal of the time_range probe below is
-    // then the time_range's own doing, not the stream's.
+    // then the time_range's own doing, not the stream's. A leap-second control is not here: Vana's owner page cannot finish
+    // that request (page capture: Approve disabled, "Request could not be completed"), and the dedicated case
+    // AS-27/ordinary-bounds-accept-lowercase-and-actual-leap-second sends it and records that answer.
     [
       timed(DATE_RANGE),
       // One hour wide and aligned to the millisecond: Vana's owner page collapses a one-nanosecond window to an empty one, so
       // the valid control uses a window the page can offer (the one-nanosecond window stays as probe 2's wrong-type bound).
       timed(ORDINARY_INSTANT_RANGE, instant),
-      timed(LEAP_SECOND_RANGE, instant),
       [selection({ streams: [timeless] })],
     ],
     [
@@ -844,7 +843,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       { probe: 4, control: 1 },
       // The stream has no time field and its control sends no time_range, so a refusal could be of time_range itself: it is a
       // Fail only beside a valid time_range request (controls 0 and 1) accepted into review.
-      { probe: 7, control: 3, capability: { name: "time_range", witnesses: [0, 1] } },
+      { probe: 7, control: 2, capability: { name: "time_range", witnesses: [0, 1] } },
     ]
   ),
   // Core 5.3-7: the AS rejects a grant that requests time_range on a stream without a consent_time_field, and one that

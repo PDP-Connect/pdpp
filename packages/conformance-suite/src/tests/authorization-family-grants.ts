@@ -2256,11 +2256,17 @@ export const AUTHORIZATION_GRANT_CASES = [
         ordinary.response,
         literal.response,
         ...(spelled ? [spelled.response] : []),
-        ...(publicAnswer?.response ? [publicAnswer.response] : []),
         ...controlResponses,
-        ...badResponses.flat(),
-        ...[...dependent.values()].flatMap((observation) => observation?.responses ?? [])
+        ...badResponses.flat()
       );
+      // The unauthenticated declaration request (publicAnswer) is a deciding exchange of its own: decidingRun recorded it, and
+      // it is read from the declaration it returned, so it is not one of the authorization answers held to the callback rule.
+      // The owner-review exchanges of a key only the declaration makes invalid (PAR, review page, owner decision, callback)
+      // bear on AS-11a alone, and only their answers that settle something (the callback's error or issued code) decide it;
+      // the intermediate page and decision responses decide nothing, so they are not held to the deciding-exchange rule.
+      const reviewEvidence = (
+        await exchangeEvidence(...[...dependent.values()].flatMap((observation) => observation?.responses ?? []))
+      ).filter(({ decisive }) => decisive);
       const source = "PAR and OAuth results against the two-component key declaration";
       // Each record takes the keys its own duty covers: AS-11a the shape of every key, AS-11c the canonical spelling.
       const refusedKeys = (indexes: readonly number[]) =>
@@ -2269,7 +2275,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           : observed(source, false, "", "A compound key changed during issuance.");
       return {
         byRecord: {
-          "AS-11a": withExchangeEvidence(refusedKeys([0, 1, 2]), evidence),
+          "AS-11a": withExchangeEvidence(refusedKeys([0, 1, 2]), [...evidence, ...reviewEvidence]),
           "AS-11b": resourcesWithMultipleHandles
             ? withExchangeEvidence(
                 observed(
