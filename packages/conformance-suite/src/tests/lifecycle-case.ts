@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { performControl } from "../controls/perform.ts";
+import type { RestorePath } from "../controls/v1.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { redactCredentials, unavailableHook } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -39,12 +40,48 @@ export type LifecycleScenario = (
 ) => Promise<CaseVerdict>;
 
 /**
+ * Core 1814: the restore rules bind a path the AS declares its mechanism detects; a path it does not detect is a
+ * limitation of the deployment, not a conformance failure. A restore case asks this before it sets anything up.
+ * Returns undefined when the deployment declares `path` detected, so the case judges it. A path left out of the
+ * declared list ends Not applicable; no declared list ends Not run naming the input. The list is a declared input and
+ * is never read from the durability statement's prose.
+ */
+export function restorePathGate(deployment: LifecycleDeployment, path: RestorePath): CaseVerdict | undefined {
+  const detected = deployment.detectedRestorePaths;
+  if (detected === undefined) {
+    return notRun(
+      reason.input(
+        "detected-restore-paths",
+        `The deployment declares no list of restore paths its mechanism detects, so whether the ${path} restore binds the AS is not known (Core 1814).`
+      )
+    );
+  }
+  if (detected.includes(path)) {
+    return;
+  }
+  return notApplicable(
+    `Core line 1814: the ${path} restore is not a path this deployment declares detected (declared: ${detected.length > 0 ? detected.join(", ") : "none"}).`,
+    {
+      condition: { coreLine: 1814, condition: "A path that the mechanism does not detect" },
+      evidence: [
+        {
+          source: `lifecycleDeployment ${deployment.adapterId} detectedRestorePaths`,
+          observation: `The declared detected restore paths are [${detected.join(", ")}]; ${path} is not among them.`,
+        },
+      ],
+      recordEvidenceGap:
+        "A deciding observation of a restore path the deployment declares detected; this case restores a path it does not detect.",
+    }
+  );
+}
+
+/**
  * Restore the deployment from the backup taken before `terminalEvent`, as the operator would: the `restart` control
  * with `restoreFrom: "backup"` and the backup id the fixture's capture returned (Core 1817-1828, D1, D1a). The
  * deployment's declared `restart` (fixture.controls) runs first; the fixture's restoreMain is only the fallback for a
  * kit that declares none. Each call is recorded as a controlCall.
  * Returns undefined once the deployment is restarted from that backup, otherwise the Not run verdict that names what
- * is missing. It judges nothing: the case reads the product's answers after the restart.
+ * is missing. The calling case declares `restores: "backup"` on `lifecycleCase`, which applies Core 1814 first. It judges nothing: the case reads the product's answers after the restart.
  */
 export async function restoreFromBackup(
   fixture: LifecycleFixture,
@@ -145,9 +182,15 @@ export function lifecycleCase(
   suffix: string,
   assertion: string,
   kind: "protocol-visible" | "adapter-observed",
-  run: LifecycleScenario
+  run: LifecycleScenario,
+  /** `restores`: the restore path the case takes. The case ends at once on a path the deployment does not declare detected. */
+  options?: { readonly restores?: RestorePath }
 ): ConformanceCase {
   return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment, adapter) => {
+    const undetected = options?.restores && restorePathGate(deployment, options.restores);
+    if (undetected) {
+      return undetected;
+    }
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     const endpoint = lifecycleEndpoint(object(metadata.json).pdpp_grant_lifecycle_endpoint);
     if (metadata.status !== 200 || !endpoint) {

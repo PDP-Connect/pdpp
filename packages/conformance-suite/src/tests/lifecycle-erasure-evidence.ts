@@ -342,7 +342,8 @@ const compactionRestore = lifecycleCase(
             "No live read control succeeded after the durable reopen, so the refusals prove nothing."
           )
         );
-  }
+  },
+  { restores: "backup" }
 );
 
 const terminalPayload = lifecycleCase(

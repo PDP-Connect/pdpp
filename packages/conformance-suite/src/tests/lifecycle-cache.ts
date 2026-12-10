@@ -87,7 +87,8 @@ const originalBound = (earlierReadDeadline: boolean) =>
         "Restore or renewed cache use let read authority outlast its original limit.",
         "No explicit refusal of the revoked grant after the restore."
       );
-    }
+    },
+    { restores: "backup" }
   );
 
 const coldReadAfterRestore = lifecycleCase(
@@ -142,7 +143,8 @@ const coldReadAfterRestore = lifecycleCase(
       "The RS served records under the revoked grant after the restore.",
       "No explicit refusal on the restored records path."
     );
-  }
+  },
+  { restores: "backup" }
 );
 
 async function crossReadDeadline(

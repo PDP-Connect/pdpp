@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { ControlBindingV1 } from "../controls/v1.ts";
+import type { ControlBindingV1, RestorePath } from "../controls/v1.ts";
 import type { DeploymentObservation } from "../report/result.ts";
 
 import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
@@ -464,6 +464,12 @@ export interface LifecycleDeployment extends DeploymentObservation {
       >
     >
   >;
+  /**
+   * The restore paths this AS declares its mechanism detects (Core 1814), named as the `restart` control's
+   * `restoreFrom`. A restore case judges a path listed here and ends Not applicable on a path left out; with no list
+   * declared the case ends Not run naming this input. Never read from the durability statement's prose.
+   */
+  readonly detectedRestorePaths?: readonly RestorePath[];
   /** Narrow the declared probe labels to the surfaces and failure domains of one assertion. */
   observationFor?: (caseId: string) => Omit<DeploymentObservation, "adapterId">;
   open: (time: number) => Promise<LifecycleFixture | null>;

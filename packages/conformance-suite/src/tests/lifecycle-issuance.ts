@@ -114,7 +114,8 @@ function restoredIssuance(path: IssuancePath) {
       }
       const after = await paused();
       return exchangeVerdict(after, "A staged exchange issued a credential from the restored pre-revocation snapshot.");
-    }
+    },
+    { restores: "backup" }
   );
   if (path === "authorization-code") {
     return probe;
@@ -177,7 +178,8 @@ const restoredRefresh = lifecycleCase(
     return tokenDecision(after.status, after.tokenResponseBody) === "refused" && decided
       ? pass([...capturedExchanges({ ...after, body: after.tokenResponseBody }), ...introspectionExchange])
       : inconclusive("The refresh refusal or the introspection result was not a decoded decision.");
-  }
+  },
+  { restores: "backup" }
 );
 
 const restoredWrite = lifecycleCase(
@@ -238,7 +240,8 @@ const restoredWrite = lifecycleCase(
       : inconclusive("The lifecycle write after the restore returned no decoded authentication refusal.", [
           attempt.evidence,
         ]);
-  }
+  },
+  { restores: "backup" }
 );
 
 const restoredPackageFanout = lifecycleCase(
@@ -291,7 +294,8 @@ const restoredPackageFanout = lifecycleCase(
     return refusedByStatus(status) || failedClosed
       ? pass(exchanges)
       : inconclusive("The fan-out read after the restore was neither served nor refused with a client error.");
-  }
+  },
+  { restores: "backup" }
 );
 
 const restoredSingleUse = lifecycleCase(
@@ -338,7 +342,8 @@ const restoredSingleUse = lifecycleCase(
       : inconclusive(
           "The read with the first credential or the second redemption returned no decoded refusal after the restore, so no decision was observed."
         );
-  }
+  },
+  { restores: "backup" }
 );
 
 export const LIFECYCLE_ISSUANCE_CASES = [

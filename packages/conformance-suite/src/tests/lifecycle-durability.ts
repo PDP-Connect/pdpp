@@ -454,7 +454,8 @@ const restoreSafety = lifecycleCase(
     return refused && (introspection.active === false || introspection.error === "temporarily_unavailable")
       ? pass([restored.evidence, ...introspectionExchange, ...refreshExchange(exchange)])
       : inconclusive("The refresh refusal or the introspection result after the restore was not a decoded decision.");
-  }
+  },
+  { restores: "backup" }
 );
 
 const reportsAfterRevocation = lifecycleCase(
@@ -816,7 +817,8 @@ const staleElection = lifecycleCase(
       )
       ? pass()
       : fail("A restore exposed the old election or inferred new erasure clocks from stale state.");
-  }
+  },
+  { restores: "backup" }
 );
 
 const conveyDelete = (sendReceipt: boolean) =>

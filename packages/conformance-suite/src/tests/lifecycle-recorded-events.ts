@@ -64,7 +64,8 @@ const orderedComputation = lifecycleCase(
     await fixture.restoreMain(snapshot);
     const { value, exchanges } = await recorded(fixture, async () => fixture.introspect?.(revoked.accessToken));
     return staleIntrospection(value, exchanges);
-  }
+  },
+  { restores: "backup" }
 );
 
 function staleIntrospection(body: unknown, exchanges: readonly Evidence[]) {
@@ -203,7 +204,8 @@ const identifierAllocation = lifecycleCase(
     return exposed.has(next.grantId) || nextInstruction === lostInstruction
       ? fail("An identifier exposed before the restore was allocated again afterwards.")
       : pass();
-  }
+  },
+  { restores: "backup" }
 );
 
 const pairwiseContinuity = lifecycleCase(
@@ -267,7 +269,8 @@ const pairwiseContinuity = lifecycleCase(
     return [idA, idOther, late].includes(fresh)
       ? fail("A new pair received a pairwise identifier already assigned to another pair.")
       : pass(delivered);
-  }
+  },
+  { restores: "backup" }
 );
 
 function ownerGrantStages(view: LifecycleOwnerView, ids: readonly string[]) {
