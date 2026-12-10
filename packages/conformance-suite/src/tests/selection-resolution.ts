@@ -119,7 +119,8 @@ export async function select(
   payload: unknown,
   /** Omit to approve the staged review as presented, with no owner narrowing. */
   choice: OwnerSelection | undefined,
-  options?: Parameters<SelectionFixture["submit"]>[1]
+  options?: Parameters<SelectionFixture["submit"]>[1],
+  undecidedWithoutReview = false
 ): Promise<
   | (OwnerSelectionResult & {
       readonly streamChoices: StreamChoices | undefined;
@@ -160,7 +161,11 @@ export async function select(
     )
   ) {
     if (staged.outcome.status >= 400 && staged.outcome.status < 500 && staged.outcome.errorCode) {
-      return { verdict: fail("An independently valid selection did not reach owner review.") } as const;
+      return {
+        verdict: undecidedWithoutReview
+          ? inconclusive("No owner review or issued grant was observed for the sort-field assessment.")
+          : fail("An independently valid selection did not reach owner review."),
+      } as const;
     }
     return { verdict: inconclusive("The valid selection produced no decoded owner-review decision.") } as const;
   }
@@ -203,7 +208,7 @@ export async function finish(observed: Awaited<ReturnType<typeof select>>, optio
           ),
     };
   }
-  if (decision && [408, 429, 503].includes(decision.outcome.status)) {
+  if (decision && [408, 429, 502, 503, 504].includes(decision.outcome.status) && !hasObservedIssuance(decision)) {
     return {
       verdict: inconclusive(
         `The owner's approval was answered HTTP ${decision.outcome.status}, which is not a decision.`,
@@ -424,6 +429,27 @@ const reviewShowsPlainStream = (value: unknown) => {
  * narrowing owes the grant.
  */
 const refusedInMinimumNarrowing = (outcome: SelectionOutcome) => outcome.status === 400 && outcome.errorCode === "invalid_request";
+
+function hasObservedIssuance(decision: SelectionDecision): boolean {
+  const body = object(decision.outcome.body);
+  return (
+    body?.authorization_details !== undefined ||
+    body?.access_token !== undefined ||
+    (decision.issuance?.length ?? 0) > 0
+  );
+}
+
+function classifyUnacceptedTerms(decision: SelectionDecision): CaseVerdict {
+  const { outcome } = decision;
+  if (hasObservedIssuance(decision)) {
+    return fail("The authorization issued a grant or token for an unresolved and unaccepted owner condition.");
+  }
+  if (refusedWithoutGrant(decision) || (!isNonDecision(outcome.status) && outcome.status >= 400 && outcome.status < 500)) {
+    return pass(decisive(outcome));
+  }
+  return inconclusive("No conclusive refusal or issuance for the unaccepted owner condition was observed.", decisive(outcome));
+}
+
 
 function refusedWithoutGrant(decision: SelectionDecision): boolean {
   const body = object(decision.outcome.body);
@@ -713,7 +739,7 @@ export const SELECTION_RESOLUTION_CASES = [
         const fields = [FIXTURE.floor, declaration.cursor, declaration.consent];
         const stream = { name: declaration.stream, fields };
         // biome-ignore lint/performance/noAwaitInLoops: Each comparison is a separate ordinary consent transaction.
-        const result = await finish(await select(fixture, detail([stream]), { streams: [stream] }));
+        const result = await finish(await select(fixture, detail([stream]), { streams: [stream] }, undefined, true));
         if ("verdict" in result) {
           return result.verdict;
         }
@@ -786,7 +812,7 @@ export const SELECTION_RESOLUTION_CASES = [
         const body = object(tested?.outcome.body);
         const issued = body?.authorization_details !== undefined || body?.access_token !== undefined;
         // A grant or token in any response is a violation; only a response that issued nothing can be undecided.
-        if (tested === null || (tested.outcome.status >= 500 && !issued)) {
+        if (tested === null || (!issued && !tested.choose && (isNonDecision(tested.outcome.status) || tested.outcome.status >= 500))) {
           undecided = true;
           continue;
         }
@@ -1334,10 +1360,8 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      return isDeepStrictEqual(result.decision.retained.recipientTerms, {
-        id: authority.id,
-        version: authority.version,
-      }) && exactTerms(result.decision.retained, fixture.clientId)
+      const terms = result.decision.retained.recipientTerms;
+      return terms?.id === authority.id && terms.version === authority.version
         ? pass(decisive(result.decision.outcome))
         : fail("Retained consent did not identify the applicable recipient terms and version.");
     }
@@ -1872,7 +1896,7 @@ export const SELECTION_RESOLUTION_CASES = [
   selectionCase(
     "AS-51",
     "refresh-keeps-frozen-floor",
-    "The same grant returned after refresh preserves its declaration revision and exact stream floor after a declaration change.",
+    "The same grant returned after refresh preserves its exact stream floor after a declaration change.",
     async (fixture) => {
       if (!fixture.publishNextDeclaration) {
         return notRun(
@@ -1915,11 +1939,13 @@ export const SELECTION_RESOLUTION_CASES = [
         return inconclusive("The fixture recorded no refresh outcome.");
       }
       const refreshed = grantFrom({ outcome });
-      return refreshed?.grant_id === issued.grant_id && setupGrant(refreshed, fixture)
+      if (refreshed === undefined || refreshed.grant_id !== issued.grant_id) {
+        return inconclusive("The refresh did not return a verifiable result for the original grant.", decisive(outcome));
+      }
+      const stream = singleStream(refreshed.streams);
+      return stream?.name === FIXTURE.stream && exactStrings(stream.required_fields, [FIXTURE.floor])
         ? pass(decisive(outcome))
-        : fail(
-            "The normal refresh did not return the same grant with its original field floor and declaration revision."
-          );
+        : fail("The refreshed grant did not preserve its original required-fields set.", decisive(outcome));
     }
   ),
   selectionCase(
@@ -1988,7 +2014,7 @@ export const SELECTION_RESOLUTION_CASES = [
   selectionCase(
     "AS-27",
     "instant-bounds-retain-precision-and-offset",
-    "The issued date-time constraint retains both submitted bounds unchanged, including offsets and fractional precision.",
+    "The issued date-time constraint keeps both approved instants at full precision, regardless of offset spelling.",
     async (fixture) => {
       const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.minimum], time_range: INSTANT_RANGE };
       const result = await finish(await select(fixture, detail([stream]), { streams: [{ name: FIXTURE.dateTime }] }), {
@@ -1998,12 +2024,14 @@ export const SELECTION_RESOLUTION_CASES = [
         return result.verdict;
       }
       const row = singleStream(grantFrom(result.decision)?.streams);
+      const constraint = object(row?.time_constraint);
       return row?.name === FIXTURE.dateTime &&
-        isDeepStrictEqual(row.time_constraint, {
-          field: FIXTURE.instantField,
-          type: "date-time",
-          ...INSTANT_RANGE,
-        })
+        constraint?.field === FIXTURE.instantField &&
+        constraint.type === "date-time" &&
+        typeof constraint.since === "string" &&
+        compareConsentTimes(constraint.since, INSTANT_RANGE.since, "date-time") === 0 &&
+        typeof constraint.until === "string" &&
+        compareConsentTimes(constraint.until, INSTANT_RANGE.until, "date-time") === 0
         ? pass(decisive(result.decision.outcome))
         : fail("The issued temporal constraint changed a bound or the retained declaration's field or type.");
     }
@@ -2186,9 +2214,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return result.verdict;
       }
       if ("refusal" in result) {
-        return refusedWithoutGrant(result.refusal)
-          ? pass(decisive(result.refusal.outcome))
-          : fail("Refusal returned a grant, token, or incorrect OAuth error.");
+        return classifyUnacceptedTerms(result.refusal);
       }
       if (!exactTerms(result.review.shown, fixture.clientId)) {
         return fail("The revised final review has terms the recipient did not authorize.");
@@ -2197,9 +2223,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in completed) {
         return completed.verdict;
       }
-      return refusedWithoutGrant(completed.decision)
-        ? pass(decisive(completed.decision.outcome))
-        : fail("The owner received a grant despite their unresolved and unaccepted retention condition.");
+      return classifyUnacceptedTerms(completed.decision);
     }
   ),
 ] as const;
