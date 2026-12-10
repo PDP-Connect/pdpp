@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
+import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
@@ -644,15 +645,18 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const grant = grantFrom(control.decision);
       const row = singleStream(grant?.streams);
-      if (
-        !(
-          issuedFromFixtureDeclaration(grant) &&
-          row?.name === name &&
-          exactStrings(row.resources, [canonical]) &&
-          exactStrings(row.instance_ids, [fixture.instanceId])
-        )
-      ) {
-        return fail("The canonical compound resource control did not issue the exact resource grant.");
+      const unmetControl = failedChecks({
+        "the grant came from the fixture declaration": issuedFromFixtureDeclaration(grant),
+        [`the grant names the compound stream (it names ${shownJson(row?.name)})`]: row?.name === name,
+        [`the grant's resources are exactly the canonical key (they are ${shownJson(row?.resources)}, the key is ${shownJson(canonical)})`]:
+          exactStrings(row?.resources, [canonical]),
+        [`the grant's instance_ids are exactly the fixture instance (they are ${shownJson(row?.instance_ids)}, the fixture instance is ${shownJson(fixture.instanceId)})`]:
+          exactStrings(row?.instance_ids, [fixture.instanceId]),
+      });
+      if (unmetControl.length > 0) {
+        return fail(
+          withUnmet("The canonical compound resource control did not issue the exact resource grant.", unmetControl)
+        );
       }
       let undecided = false;
       const refusals: SelectionOutcome[] = [];
@@ -1775,15 +1779,18 @@ export const SELECTION_RESOLUTION_CASES = [
         return control.verdict;
       }
       const row = singleStream(grantFrom(control.decision)?.streams);
-      if (
-        row?.name !== stream.name ||
-        !isDeepStrictEqual(row.time_constraint, {
-          field: FIXTURE.instantField,
-          type: "date-time",
-          ...instantMinimum,
-        })
-      ) {
-        return fail("The owner chose the exact minimum, but the AS did not issue that exact typed window.");
+      const expectedWindow = { field: FIXTURE.instantField, type: "date-time", ...instantMinimum };
+      if (row?.name !== stream.name || !isDeepStrictEqual(row.time_constraint, expectedWindow)) {
+        return fail(
+          withUnmet("The owner chose the exact minimum, but the AS did not issue that exact typed window.", [
+            ...(row?.name === stream.name ? [] : [`the grant names the stream (it names ${shownJson(row?.name)})`]),
+            ...(isDeepStrictEqual(row?.time_constraint, expectedWindow)
+              ? []
+              : [
+                  `the grant's time_constraint is ${shownJson(row?.time_constraint)}, the owner's minimum window is ${shownJson(expectedWindow)}`,
+                ]),
+          ])
+        );
       }
       let incomplete: CaseVerdict | undefined;
       const refusals: SelectionOutcome[] = [];

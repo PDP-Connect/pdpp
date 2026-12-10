@@ -5,6 +5,7 @@ import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { ENCODED_KEY_PROBE, RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { shownValue } from "../harness/shown-value.ts";
 import { reason } from "../report/verdict.ts";
 import {
   dataOf,
@@ -127,12 +128,14 @@ const deleteSelector = defineCase("owner-delete-obeys-instance-selector", ["8.L2
   async function present(stream: string, id: string, instance: string, failure: string, implicit = false) {
     const reply = await read(stream, id, implicit ? undefined : instance);
     const row = object(reply.json);
+    const listed = family.fixture.streams.find((candidate) => candidate.name === stream)?.instanceIds.length;
     decided(
       seen,
       reply,
       isRecord(reply) && row.id === id && row.stream === stream && row.instance_id === instance && row.deleted !== true,
       isRecord(reply),
-      failure
+      `${failure} The read answered HTTP ${reply.status}${isRecord(reply) ? "" : `, error code ${shownValue(errorOf(reply).code)}`}; ` +
+        `the fixture lists ${shownValue(listed)} instance(s) for this stream and the owner store holds ${stored.length}.`
     );
   }
   async function absent(stream: string, id: string, instance: string | undefined, failure: string) {

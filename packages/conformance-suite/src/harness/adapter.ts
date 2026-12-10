@@ -107,6 +107,7 @@ const AUTHORIZATION_VALUE = /\bAuthorization\s*:\s*(?:Basic\s+[A-Za-z0-9+/=]+|Be
 // nested credential assignment in its value or in an embedded callback URL.
 const NAMED_KEY = /(?<![\w-])(?<name>[\w-]+)"?\s*[:=]\s*/gu;
 const VALUE_END = /[\s"',;&}]/u;
+const ERROR_CODE_VALUE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/u;
 
 function namedValueEnd(text: string, start: number): number {
   const quote = text[start];
@@ -140,6 +141,10 @@ function redactNamedValues(text: string): string {
     }
     const start = match.index + match[0].length;
     const end = namedValueEnd(text, start);
+    // A quoted `code` that is a protocol error word (grant_expired) is the answer under test, not a credential.
+    if (match.groups?.name?.toLowerCase() === "code" && text[start] === '"' && ERROR_CODE_VALUE.test(text.slice(start + 1, end - 1))) {
+      continue;
+    }
     if (end > start) {
       pieces.push(text.slice(begin, start), '"[redacted]"');
       begin = end;
