@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { expectedEffect, retentionLimitShown } from "../src/tests/owner-keep-terms.ts";
 
@@ -48,4 +49,36 @@ test("Core 1483: a closed window is not an ending, so it stays an end-grant entr
   assert.equal(expectedEffect("expired"), "record-disposition");
   assert.equal(expectedEffect("revoked"), "record-disposition");
   assert.equal(expectedEffect(undefined), undefined);
+});
+
+// A real capture: the affected-set review as the personal server served it to the conformance check.
+const captured = JSON.parse(
+  readFileSync(new URL("./fixtures/owner-affected-review.captured.json", import.meta.url), "utf8")
+) as { reviews: { grants: Record<string, any>[] }[] };
+const shown = captured.reviews.flatMap(({ grants }) => grants);
+
+test("captured review: keep terms and limit are served as text the parser reads", () => {
+  const live = shown.find((grant) => grant.read_state === "active");
+  const closed = shown.find((grant) => grant.read_state === "window_closed");
+  assert.ok(live && closed);
+  assert.equal(
+    retentionLimitShown(live.options.keep.retention_limit, { max_duration: "P17D", on_expiry: "delete" }),
+    true
+  );
+  assert.equal(retentionLimitShown(live.options.keep.retention_limit, undefined), false);
+  assert.equal(retentionLimitShown(closed.options.keep.retention_limit, undefined), true);
+  assert.equal(
+    retentionLimitShown(closed.options.keep.retention_limit, { max_duration: "P17D", on_expiry: "delete" }),
+    false
+  );
+  // The same capture with the limit sentence removed fails.
+  assert.equal(retentionLimitShown(undefined, { max_duration: "P17D", on_expiry: "delete" }), false);
+});
+
+test("captured review: the role served for each read state is the one the suite expects", () => {
+  const roles: Record<string, string> = { end: "end-grant", record: "record-disposition" };
+  assert.ok(shown.some((grant) => grant.read_state === "window_closed"));
+  for (const grant of shown) {
+    assert.equal(roles[grant.effect], expectedEffect(grant.read_state), `${grant.grant_id} ${grant.read_state}`);
+  }
 });
