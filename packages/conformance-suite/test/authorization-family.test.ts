@@ -15,6 +15,7 @@ import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.t
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { ProductAnswer } from "../src/harness/product-answer.ts";
+import { stop } from "../src/harness/case-stop.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
 import {
@@ -792,6 +793,21 @@ test("AS-27f scores an owner page that refuses a Core-valid time-bounded request
     for (const result of results) {
       assert.equal(result.outcome, "fail", `${result.caseId} (HTTP ${status})`);
     }
+  }
+});
+
+test("AS-27f scores an owner page that disables Approve for a one-hour sub-millisecond range as a fail", async () => {
+  const authorization = pageRefusing(() => {
+    throw stop.control(
+      "owner-decision.page",
+      "The owner page disabled Approve: Choose valid dates within the requested period, with the start before the end. (http://localhost:3184/pdpp/authorize?client_id=x)"
+    );
+  });
+  const results = await runLegacyFamilyAssertions(TIME_TYPE, { families: { authorization } });
+  assert.equal(results.length > 0, true);
+  for (const result of results) {
+    assert.equal(result.outcome, "fail", result.caseId);
+    assert.match(JSON.stringify(result), /Choose valid dates within the requested period/u);
   }
 });
 

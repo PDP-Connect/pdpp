@@ -151,15 +151,78 @@ function envelopeReview(html: string): AssertionOutcome {
   });
   return reviewWordingOutcome(wording, "the inclusion of envelope identifiers in every disclosed record");
 }
-const OUTSIDE_CONTENT =
-  /(?:outside the selected (?:window|period)|outside (?:these|the selected) (?:bounds|dates|days|times|window|period))/iu;
 // A wide net for any wording that could carry the disclosure. A review with none of these says nothing about it in any words.
 const OUTSIDE_CUES =
   /\b(?:outside|beyond|exceed\w*|not limited|other (?:dates?|times?|periods?)|may (?:also )?(?:contain|include|hold))\b/iu;
 const LEAVING_CUES =
   /\b(?:leav\w+|left|exit\w*|drop\w*|fall\w* out|no longer|remov\w+|disappear\w*|stop\w* (?:matching|being))\b/iu;
-const RECORDS_LEAVING =
-  /(?:see (?:a |the )?records? leave|observe records? (?:leave|fall outside)|see when records? leave)/iu;
+
+// AS-28c and AS-28d are judged by what a sentence means, in Core's terms (Core 2544), not by one product's wording.
+// The bounds the owner chose, in any of the words an owner review uses for them.
+const BOUNDS_NOUN = String.raw`(?:bounds?|dates?|days?|window|period|range|time ?(?:range|frame)|limits?)`;
+const BOUNDS_REF = String.raw`(?:of\s+)?(?:the\s+|these\s+|those\s+|this\s+|its\s+|that\s+)?(?:selected\s+|approved\s+|requested\s+|stated\s+|chosen\s+)?${BOUNDS_NOUN}`;
+const OUTSIDE_BOUNDS = String.raw`\b(?:outside|beyond)\s+${BOUNDS_REF}\b`;
+const HOLDS = String.raw`\b(?:contain|include|hold|carry|have|show|return)\w*`;
+const LEAVES = String.raw`\b(?:leav\w+|left|fall\w* out(?: of)?|mov\w+ out(?: of)?|drop\w* out(?: of)?|stop\w* matching)\b`;
+const SEES = String.raw`\b(?:see|observe|notice|learn|be told|be notified|be informed|know)\b`;
+const NOT_ABLE = String.raw`\b(?:cannot|can't|can not|never|will not|won't|does not|do not|must not|not|no)\b`;
+
+/** Core 2544 (AS-28c): a record matched by the time bounds can hold data from outside them. */
+const OUTSIDE_CONTENT = new RegExp(
+  [
+    String.raw`\b(?:records?|data|content|results?)\b[^.!?]{0,80}\b(?:can|may|could|might)\b[^.!?]{0,40}${HOLDS}[^.!?]{0,80}${OUTSIDE_BOUNDS}`,
+    String.raw`\b(?:data|content)\b[^.!?]{0,40}${OUTSIDE_BOUNDS}[^.!?]{0,60}\b(?:can|may|could|might)\b`,
+  ].join("|"),
+  "iu"
+);
+/** The opposite of AS-28c: matched records hold nothing from outside the bounds. */
+const OUTSIDE_CONTRADICTIONS: readonly RegExp[] = [
+  new RegExp(String.raw`${NOT_ABLE}[^.!?]{0,40}${HOLDS}[^.!?]{0,80}${OUTSIDE_BOUNDS}`, "iu"),
+  new RegExp(String.raw`\b(?:never|cannot|can't|can not)\b[^.!?]{0,60}${OUTSIDE_BOUNDS}`, "iu"),
+  new RegExp(String.raw`\b(?:no|nothing|none)\b[^.!?]{0,40}${OUTSIDE_BOUNDS}`, "iu"),
+  new RegExp(String.raw`\b(?:only|exclusively|solely)\b[^.!?]{0,60}\b(?:inside|within)\s+${BOUNDS_REF}\b`, "iu"),
+  new RegExp(String.raw`\b(?:all|every|each)\b[^.!?]{0,60}\b(?:inside|within|fall\w* within)\s+${BOUNDS_REF}\b`, "iu"),
+];
+/** Core 2544 (AS-28d), continuous grant: the client can see a record leave the window. */
+const RECORDS_LEAVING = new RegExp(
+  [
+    String.raw`\b(?:can|may|could|will|would)\s+(?:also\s+)?${SEES}[^.!?]{0,60}\b(?:records?|data|items?)\b[^.!?]{0,40}${LEAVES}[^.!?]{0,60}\b${BOUNDS_NOUN}\b`,
+    String.raw`\b(?:records?|data|items?)\b[^.!?]{0,40}${LEAVES}[^.!?]{0,60}\b${BOUNDS_NOUN}\b[^.!?]{0,80}\b(?:can|may) be (?:seen|observed|noticed)\b`,
+  ].join("|"),
+  "iu"
+);
+/** The opposite of AS-28d: the client cannot see records leave, or records do not leave. */
+const LEAVING_CONTRADICTIONS: readonly RegExp[] = [
+  new RegExp(String.raw`${NOT_ABLE}[^.!?]{0,30}${SEES}[^.!?]{0,60}\b(?:records?|data|items?)\b[^.!?]{0,40}${LEAVES}`, "iu"),
+  new RegExp(String.raw`${NOT_ABLE}\s+(?:be\s+)?(?:told|notified|informed|shown|reported)\b[^.!?]{0,60}${LEAVES}`, "iu"),
+  new RegExp(
+    String.raw`\b(?:records?|data|items?)\b[^.!?]{0,30}${NOT_ABLE}\s+(?:ever\s+)?(?:leave|move out|fall out|drop out)\b[^.!?]{0,60}\b${BOUNDS_NOUN}\b`,
+    "iu"
+  ),
+];
+
+export interface TimeDisclosureJudgement {
+  /** Sentences that state the disclosure and are not denied. */
+  readonly affirmed: readonly string[];
+  /** Sentences that match the topic but are negated, so they deny it. */
+  readonly denied: readonly string[];
+  /** Sentences that say the opposite of the disclosure. */
+  readonly contradicted: readonly string[];
+}
+
+/** The owner-shown text for AS-28c (`outside`) or AS-28d (`leaving`), judged sentence by sentence. */
+export function timeDisclosureJudgement(kind: "outside" | "leaving", text: string): TimeDisclosureJudgement {
+  const phrase = kind === "outside" ? OUTSIDE_CONTENT : RECORDS_LEAVING;
+  const guards = kind === "outside" ? OUTSIDE_CONTRADICTIONS : LEAVING_CONTRADICTIONS;
+  const sentences = sentencesOf(text).map((sentence) => sentence.text);
+  const contradicted = sentences.filter((sentence) => guards.some((guard) => guard.test(sentence)));
+  const topical = sentences.filter((sentence) => phrase.test(sentence));
+  return {
+    affirmed: topical.filter((sentence) => !contradicted.includes(sentence) && affirmsDisclosure(sentence, phrase)),
+    denied: topical.filter((sentence) => !contradicted.includes(sentence) && !affirmsDisclosure(sentence, phrase)),
+    contradicted,
+  };
+}
 
 /** AS-28a: sampled exact bounds and the declared meaning must all be present. */
 function reviewedBounds(wording: string, source: string): AssertionOutcome {
@@ -2108,7 +2171,24 @@ export const AUTHORIZATION_GRANT_CASES = [
         Promise.all(entryPoints.map((entry) => sendOn(client, entry, value)));
       const sentControl = await sendEach([withResource(canonical)]);
       const sentBad = await Promise.all(badKeys.map((key) => sendEach([withResource(key)])));
-      const acceptance = family.declarationAcceptance;
+      // Core 1190 and 1222: a check against the declaration's primary_key is declaration-dependent only for a declaration
+      // that is accepted for the owner alone. One request with no credential settles whether the declaration can be had.
+      const declared = family.declarationAcceptance;
+      const publicAnswer =
+        declared?.scope === "owner" && family.publicDeclaration
+          ? await decidingRun(async () => {
+              const response = await family.publicDeclaration?.(name);
+              const body = response?.ok ? await response.clone().json().catch(() => undefined) : undefined;
+              return { response, obtainable: isDeepStrictEqual(record(body).primary_key, fields) };
+            })
+          : undefined;
+      const acceptance: typeof declared =
+        publicAnswer?.obtainable === true
+          ? {
+              scope: "public",
+              source: `An unauthenticated request for the source's declaration was answered HTTP ${publicAnswer.response?.status} and carried its primary_key, so the declaration is publicly obtainable and the type and arity checks do not depend on owner-only state`,
+            }
+          : declared;
       // Key 0 is the noncanonical spelling of a valid key: the value grammar is public invalidity (Core 1222), so the AS
       // refuses it to the client whoever owns the declaration. Keys 1 and 2 are invalid only against the declared primary_key.
       const spellingOnly = (index: number) => index === 0;
@@ -2164,6 +2244,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         ordinary.response,
         literal.response,
         ...(spelled ? [spelled.response] : []),
+        ...(publicAnswer?.response ? [publicAnswer.response] : []),
         ...controlResponses,
         ...badResponses.flat(),
         ...[...dependent.values()].flatMap((observation) => observation?.responses ?? [])
@@ -2798,27 +2879,43 @@ export const AUTHORIZATION_GRANT_CASES = [
     const ownerShown = review.renderedHtml
       ? `${wording}. ${decodeEntities(renderedConsentText(review.renderedHtml))}`
       : wording;
-    // A matching phrase that is not denied is positive evidence. A matching phrase the review denies is a
-    // contrary statement and fails. Core asks for the disclosure, not set words, so other wording that could
-    // carry it goes to a human reader; a review with none of the cue words says nothing about it and fails.
-    const disclosureOutcome = (text: string, phrase: RegExp, cues: RegExp, what: string): AssertionOutcome => {
-      if (affirmsDisclosure(text, phrase)) {
-        return observed(source, true, `The review discloses that ${what}.`, "");
-      }
-      if (phrase.test(text)) {
+    // Each option is judged sentence by sentence against Core's meaning (Core 2544). A sentence that states the disclosure
+    // is positive evidence; one that says the opposite, or negates it, fails; the verdict names the sentences it rests on.
+    // Core asks for the disclosure, not set words, so other wording that could carry it goes to a human reader; a review
+    // with none of the cue words says nothing about it and fails.
+    const disclosureOutcome = (
+      kind: "outside" | "leaving",
+      cues: RegExp,
+      what: string
+    ): AssertionOutcome => {
+      const judged = timeDisclosureJudgement(kind, ownerShown);
+      const read = `Review time explanation: ${shownReviewText(wording)}`;
+      const quote = (sentences: readonly string[]) => sentences.map((sentence) => JSON.stringify(sentence)).join(" ");
+      if (judged.contradicted.length > 0) {
         return observed(
           source,
           false,
           "",
-          `The review denies that ${what}. Review time explanation: ${shownReviewText(text)}`
+          `The review contradicts that ${what}: ${quote(judged.contradicted)}. ${read}`
         );
       }
-      if (cues.test(text)) {
+      if (judged.affirmed.length > 0) {
+        return observed(source, true, `The review discloses that ${what}. Sentence read as that disclosure: ${quote(judged.affirmed)}. ${read}`, "");
+      }
+      if (judged.denied.length > 0) {
+        return observed(
+          source,
+          false,
+          "",
+          `The review denies that ${what}: ${quote(judged.denied)}. ${read}`
+        );
+      }
+      if (cues.test(ownerShown)) {
         return {
           outcome: "not-run" as const,
           reason: reason.input(
             "review:owner-temporal-explanation",
-            `A human reading of whether the review discloses that ${what}: the suite found none of its known phrasings, and other words can convey it.`
+            `A human reading of whether the review discloses that ${what}: the suite found no sentence that states it, and other words can convey it.`
           ),
         };
       }
@@ -2826,25 +2923,15 @@ export const AUTHORIZATION_GRANT_CASES = [
         source,
         false,
         "",
-        `The review does not disclose in any wording that ${what}. Review time explanation: ${shownReviewText(text)}`
+        `The review does not disclose in any wording that ${what}. ${read}`
       );
     };
     return {
       byRecord: {
         "AS-28a": reviewedBounds(wording, source),
         // A matching phrase is positive evidence only. Core asks for the disclosure, not set wording, so other words go to a human reader.
-        "AS-28c": disclosureOutcome(
-          ownerShown,
-          OUTSIDE_CONTENT,
-          OUTSIDE_CUES,
-          "matched records can hold content from outside the bounds"
-        ),
-        "AS-28d": disclosureOutcome(
-          ownerShown,
-          RECORDS_LEAVING,
-          LEAVING_CUES,
-          "the client can see records leave the window"
-        ),
+        "AS-28c": disclosureOutcome("outside", OUTSIDE_CUES, "matched records can hold content from outside the bounds"),
+        "AS-28d": disclosureOutcome("leaving", LEAVING_CUES, "the client can see records leave the window"),
       },
     };
   }),

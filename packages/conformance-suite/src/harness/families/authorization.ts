@@ -190,6 +190,13 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * interaction reached from each entry point.
    */
   readonly declarationAcceptance?: DeclarationAcceptance;
+  /**
+   * One request with no credential for the declaration of the fixture source's stream (or its public registry or metadata
+   * entry), as an outside client would send it. The suite reads the answer to settle whether the declaration is publicly
+   * obtainable, which decides whether a check against its `primary_key` may be refused before owner review (Core 1190,
+   * 1222). Omit it when the target has no such entry; the answer then stays unsettled and acceptance is as declared.
+   */
+  readonly publicDeclaration?: (stream: string) => Promise<Response>;
   readonly declarations?: {
     readonly admit: (document: unknown, protectedResource?: string) => Promise<"accepted" | "rejected" | "violation">;
     /**
