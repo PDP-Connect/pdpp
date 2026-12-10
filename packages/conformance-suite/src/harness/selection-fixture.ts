@@ -11,13 +11,16 @@ import type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./
  * records. It declares every named field except instantField, which belongs
  * to the dateTime stream. The main stream requires only id and declares
  * event_date as a date consent field. The optional stream requires only id
- * and has no consent time field. All streams expose explicit field selection.
+ * and has no consent time field. The cursor-only stream requires only id and declares instantField as its cursor and
+ * no consent time field. All streams expose explicit field selection.
  */
 export const SELECTION_FIXTURE = {
   source: "https://pdpp-conformance.invalid/source/selection",
   revision: "selection-v1",
   stream: "fixture_items",
   optional: "fixture_optional",
+  /** Declares a cursor_field (instantField) and no consent_time_field: it orders listing but supports no time_range. */
+  cursorOnly: "fixture_cursor_only",
   dateTime: "fixture_events",
   floor: "id",
   minimum: "title",

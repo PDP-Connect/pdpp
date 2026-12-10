@@ -1034,11 +1034,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       "Accepts ordinary selection on a cursor-only stream and refuses time_range on it as invalid_authorization_details.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.fixture(
-            "cursor-only-stream-in-selection-fixture",
-            "The selection fixture's declaration has no stream that declares cursor_field without consent_time_field, so the target's owner review cannot be asked about time_range on one. Closing this needs a fixture declaration with such a stream."
-          )
+        return decidingRun(() =>
+          privateReview(adapter, "time_range on a stream that declares cursor_field and no consent_time_field", [
+            requestDetail([{ name: FIXTURE.cursorOnly, fields: [FIXTURE.floor], time_range: DATE_RANGE }]),
+          ])
         );
       }
       const cursorOnly = streams.find((s) => s.cursorField !== undefined && s.consentTimeField === undefined);

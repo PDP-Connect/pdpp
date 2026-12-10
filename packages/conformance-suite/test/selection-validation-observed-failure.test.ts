@@ -187,6 +187,7 @@ const PRIVATE_CASES = [
   "AS-2/nonexistent-field-refused",
   "AS-2/dotted-nested-field-refused",
   "AS-2/time-range-without-consent-time-field-refused",
+  "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
 ] as const;
 const ACCESS_DENIED: SelectionOutcome = { status: 400, errorCode: "access_denied" };
 const stagedThenGranted = {
@@ -235,12 +236,21 @@ for (const caseId of PRIVATE_CASES) {
   });
 }
 
-it("the cursor-only time_range case without public capabilities is not run for want of a cursor-only fixture stream", async () => {
-  const outcome = await privateOutcome(
-    "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
-    stagedThenAnswered(ACCESS_DENIED)
-  );
-  assert.equal(outcome, "not-verified");
+it("the cursor-only time_range case without public capabilities asks the review about the fixture's cursor-only stream", async () => {
+  const staged: string[] = [];
+  const fixture = {
+    submit: async (details: readonly unknown[]) => {
+      const detail = details[0] as { streams?: { name: string; time_range?: unknown }[] };
+      staged.push(`${detail.streams?.[0]?.name}${detail.streams?.[0]?.time_range ? "+time_range" : ""}`);
+      return {
+        outcome: ACCEPTED,
+        choose: async () => ({ review: { shown: {}, approve: async () => ({ outcome: ACCESS_DENIED }) } }),
+      };
+    },
+  } as unknown as SelectionFixture;
+  const outcome = await privateOutcome("AS-2/time-range-refused-where-only-a-cursor-field-is-declared", fixture);
+  assert.equal(outcome, "pass");
+  assert.ok(staged.includes("fixture_cursor_only+time_range"), staged.join(", "));
 });
 
 it("a faulty public target still fails the dotted-nested-field case", async () => {
