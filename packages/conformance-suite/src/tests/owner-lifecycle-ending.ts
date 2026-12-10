@@ -128,6 +128,33 @@ function withoutProcessing(outcome: ReturnType<typeof observed>, fixture: OwnerH
     : ({ outcome: "not-run", reason: reason.fixture("processing-profile-control", lacks) } as const);
 }
 
+const ADVANCE_TO = "control:lifecycleDeployment.open.advanceTo";
+
+/**
+ * Closes a single-use window by waiting for the token to expire. A deployment that runs on its real clock and cannot
+ * wait that long refuses with the advanceTo control; the case then judges what it can read without the closed window.
+ * Any other stop or error still propagates.
+ */
+async function closeWindow(fixture: OwnerHistoryFixture, at: number): Promise<boolean> {
+  try {
+    await fixture.advanceTo(at);
+    return true;
+  } catch (error) {
+    if (error instanceof CaseStop && error.outcome.reason.code === ADVANCE_TO) {
+      return false;
+    }
+    throw error;
+  }
+}
+
+const needsClosedWindow = {
+  outcome: "not-run",
+  reason: reason.control(
+    "lifecycleDeployment.open.advanceTo",
+    "A consumed single-use grant, which needs the clock past the token expiry; the product runs on its real clock."
+  ),
+} as const;
+
 const ownerChoices = ownerCase(
   "owner-disconnect-shows-complete-affected-set",
   ["P1-1", "7.15-11", "7.15-12", "AS-41b"],
@@ -144,12 +171,14 @@ const ownerChoices = ownerCase(
       successfulRead(consumedRead) && list(body(consumedRead).data).length > 0,
       reason.fixture("disclosed-single-use-record", "A disclosed record under the single-use grant")
     );
-    await fixture.advanceTo(consumed.tokenExpiresAt + MINUTE);
-    const closed = await query(consumed);
-    needOwnerEvidence(
-      status(closed, consumed.grantId, "window_closed", "permitted"),
-      reason.fixture("consumed-single-use-grant-with-held-data", "A consumed single-use grant with held data")
-    );
+    const windowClosed = await closeWindow(fixture, consumed.tokenExpiresAt + MINUTE);
+    if (windowClosed) {
+      const closed = await query(consumed);
+      needOwnerEvidence(
+        status(closed, consumed.grantId, "window_closed", "permitted"),
+        reason.fixture("consumed-single-use-grant-with-held-data", "A consumed single-use grant with held data")
+      );
+    }
     const review = needOwnerEvidence(
       endingSurface(fixture, "interactive").review,
       reason.control("tokens.openOwnerLifecycle.ownerHistory.endingSurfaces.review", "A captured disconnect review")
@@ -164,6 +193,16 @@ const ownerChoices = ownerCase(
       [response],
       decodedOwner(response)
     );
+    if (!windowClosed) {
+      // Core 1566 asks for the complete affected set, which the two live grants already make. The keep terms, delete
+      // notice and ended-grant roles below are judged on a consumed grant, which needs the window closed.
+      return {
+        "P1-1": observedRoster,
+        "7.15-11": needsClosedWindow,
+        "7.15-12": needsClosedWindow,
+        "AS-41b": needsClosedWindow,
+      };
+    }
     const terms = object(a.keep);
     const activeArtifact = issuedArtifact(fixture, active);
     const consumedArtifact = issuedArtifact(fixture, consumed);
@@ -334,7 +373,8 @@ const noDefault = ownerCase(
         "A single-use grant with a successful resource disclosure"
       )
     );
-    await fixture.advanceTo(second.tokenExpiresAt + MINUTE);
+    // The window closing is not what the choices depend on; a deployment that cannot wait for it is judged without it.
+    await closeWindow(fixture, second.tokenExpiresAt + MINUTE);
     const scope = { clientId: first.clientId };
     const entryPoints = needOwnerEvidence(
       fixture.ownerHistory.endingSurfaces.length > 0 && fixture.ownerHistory.endingSurfaces,
@@ -426,7 +466,9 @@ const noDefault = ownerCase(
         all,
         observed(true, "The captured deployment inventory names every exercised owner-ending interface", [inventory]),
       ]);
-    } else if (all.outcome !== "fail") {
+    } else if (inventory && all.outcome !== "fail") {
+      // Core 1576 binds every interface that ends a grant; an inventory the deployment does not serve does not make
+      // the interfaces that were exercised unjudgeable, so only a served, incomplete inventory withholds the verdict.
       every = {
         outcome: "not-run",
         reason: reason.fixture(

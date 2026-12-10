@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { CaseStop } from "../harness/case-stop.ts";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -445,6 +446,20 @@ const retained = ownerCase(
   }
 );
 
+const INSTRUCTION_READBACK = "control:tokens.openOwnerLifecycle.ownerHistory.instruction";
+
+/** The stored instruction record, or undefined when the deployment serves no such readback. Other stops propagate. */
+async function storedInstruction(fixture: OwnerHistoryFixture, grantId: string) {
+  try {
+    return await fixture.ownerHistory.instruction(grantId);
+  } catch (error) {
+    if (error instanceof CaseStop && error.outcome.reason.code === INSTRUCTION_READBACK) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 const conveyed = ownerCase(
   "client-erasure-receipt-distinguishes-event-time-and-omission",
   ["D5-5", "D5-6"],
@@ -455,31 +470,33 @@ const conveyed = ownerCase(
     const receiptAt = fixture.now() - MINUTE;
     const explicit = await query(withReceipt, { pdpp_disposition: "delete", reported_at: iso(receiptAt) });
     const omitted = await query(withoutReceipt, { pdpp_disposition: "delete" });
-    const a = await fixture.ownerHistory.instruction(withReceipt.grantId);
-    const b = await fixture.ownerHistory.instruction(withoutReceipt.grantId);
+    // Core 1654 asks what the owner is shown. The stored ledger is a second witness: a deployment that serves no
+    // such readback is judged on the owner's display alone.
+    const a = await storedInstruction(fixture, withReceipt.grantId);
+    const b = await storedInstruction(fixture, withoutReceipt.grantId);
     const displayed = await fixture.ownerHistory.view("erasure");
     const receiptRow = ownerRow(displayed, withReceipt.grantId);
     const omittedRow = ownerRow(displayed, withoutReceipt.grantId);
     return {
       "D5-5": observed(
         accepted(explicit, withReceipt.grantId) &&
-          isDeepStrictEqual(recordedTimes(a, "received"), [receiptAt]) &&
+          (a === undefined || isDeepStrictEqual(recordedTimes(a, "received"), [receiptAt])) &&
           stage(receiptRow.stage) === "receipt-reported" &&
           time(receiptRow.receipt) === receiptAt &&
           (receiptRow.deletionDate === undefined || time(receiptRow.deletionDate) === receiptAt + 30 * DAY),
         "An authenticated client delete records the supplied owner-choice time as the receipt",
-        [explicit, a, displayed],
-        decodedAnswer(explicit) && a.status === 200 && decodedOwner(displayed)
+        [explicit, ...(a ? [a] : []), displayed],
+        decodedAnswer(explicit) && (a === undefined || a.status === 200) && decodedOwner(displayed)
       ),
       "D5-6": observed(
         accepted(omitted, withoutReceipt.grantId) &&
-          recordedTimes(b, "received").length === 0 &&
+          (b === undefined || recordedTimes(b, "received").length === 0) &&
           (stage(omittedRow.stage) === "recorded" || stage(omittedRow.stage) === "sent") &&
           omittedRow.receipt === undefined &&
           omittedRow.deletionDate === undefined,
         "An authenticated client delete without a reported time records no receipt and shows no receipt deadline",
-        [omitted, b, displayed],
-        decodedAnswer(omitted) && b.status === 200 && decodedOwner(displayed)
+        [omitted, ...(b ? [b] : []), displayed],
+        decodedAnswer(omitted) && (b === undefined || b.status === 200) && decodedOwner(displayed)
       ),
     };
   }
