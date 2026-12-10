@@ -770,7 +770,10 @@ const DEFECTS: Readonly<Record<string, string>> = {
 // not on a response the target gave.
 const TRACE_ONLY_PASS = "representative-authority-precedes-private-review";
 
-for (const testCase of SELECTION_RESOLUTION_CASES) {
+// AS-22 source kind now runs on the authorization family's live issuance: rd-state-forgin-2-source-kind.test.ts.
+const LIVE_FAMILY_CASES = new Set(["AS-22/issued-grant-records-the-declared-source-kind"]);
+
+for (const testCase of SELECTION_RESOLUTION_CASES.filter(({ caseId }) => !LIVE_FAMILY_CASES.has(caseId))) {
   it(`${testCase.caseId} discriminates a faulty captured decision`, async () => {
     const adapter: TargetAdapter = new SelfTestAdapter();
     const defect = DEFECTS[testCase.caseId.split("/")[1] ?? ""];

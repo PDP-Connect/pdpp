@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
-import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
   OwnerSelection,
@@ -728,37 +728,56 @@ export const SELECTION_RESOLUTION_CASES = [
         : fail("The AS issued a resource other than the literal canonical entry it was given.");
     }
   ),
-  selectionCase(
-    "AS-22",
-    "issued-grant-records-the-declared-source-kind",
-    "A selection that carries no source.kind is issued a grant whose source.kind is the class read back from the retained declaration.",
-    async (fixture) => {
-      const declared = fixture.declaredSourceKind && (await arrange("declaredSourceKind", fixture.declaredSourceKind));
-      if (!declared) {
+  {
+    requirementId: "AS-22",
+    caseId: "AS-22/issued-grant-records-the-declared-source-kind",
+    assertion:
+      "A selection that carries no source.kind is issued a grant whose source.kind is the class the product serves back for the declaration it accepted.",
+    observation: { kind: "adapter-observed" },
+    // The expected kind is what the product serves back for the accepted revision (`declarations.read`); the
+    // grant is a live issuance through the family's own owner review and token exchange. No adapter value decides.
+    async run({ adapter }: CaseContext) {
+      const family = adapter.families?.authorization;
+      if (!family) {
         return notRun(
-          reason.control(
-            "selectionFixture.declaredSourceKind",
-            "Requires the retained declaration's source.kind, read independently of any grant."
+          reason.control("authorization", "Requires the authorization family's live owner review and token exchange.")
+        );
+      }
+      const readBack = family.declarations?.read;
+      if (!readBack) {
+        return notRun(
+          reason.control("declarations.read", "What the product serves back for an accepted declaration revision")
+        );
+      }
+      const retained = await arrange("declarations.read", () => readBack(FIXTURE.source, FIXTURE.revision));
+      const declared = object(object(retained)?.source)?.kind;
+      if (typeof declared !== "string" || declared === "") {
+        return notRun(
+          reason.fixture(
+            "served-declaration-source-kind",
+            "The product's served declaration for the fixture source carried no source.kind."
           )
         );
       }
-      const request = detail([{ ...mainStream }]);
-      if ("kind" in (object(object(request)?.source) ?? { kind: true })) {
+      // Imported here because the family cases import this file.
+      const { issue } = await import("./authorization-family-grants.ts");
+      const { plain, selection } = await import("./authorization-family-support.ts");
+      const request = selection({ access_mode: "continuous", streams: [{ ...plain }] });
+      if ("kind" in (object(request.source) ?? { kind: true })) {
         return suiteError("The selection request itself must carry no source.kind.");
       }
-      const result = await finish(await select(fixture, request, { streams: [exactMinimum] }));
-      if ("verdict" in result) {
-        return result.verdict;
+      const issued = await issue(family, request);
+      if (!issued.issued) {
+        return inconclusive("The product issued no grant for the selection, so no source.kind could be compared.");
       }
-      const grant = grantFrom(result.decision);
-      if (!issuedFromFixtureDeclaration(grant)) {
-        return inconclusive("The captured authorization did not issue a grant from the fixture declaration.");
+      if (object(issued.grant.source)?.id !== FIXTURE.source) {
+        return inconclusive("The issued grant did not come from the fixture source.");
       }
-      return object(grant?.source)?.kind === declared
-        ? pass(decisive(result.decision.outcome))
-        : fail("The issued grant did not record the source.kind of the declaration the AS accepted.");
-    }
-  ),
+      return object(issued.grant.source)?.kind === declared
+        ? pass()
+        : fail("The issued grant did not record the source.kind the product serves for the declaration it accepted.");
+    },
+  },
   selectionCase(
     "AS-28",
     "period-review-explains-content-beyond-the-bound",
