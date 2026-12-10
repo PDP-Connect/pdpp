@@ -389,14 +389,57 @@ export function matchesClock(fixture: OwnerLifecycleFixture, value: unknown, exp
   );
 }
 
-export function immediateClocks(fixture: OwnerLifecycleFixture, entry: Readonly<Record<string, unknown>>, at: number) {
-  const effective = typeof entry.effective_at === "string" ? Date.parse(entry.effective_at) : Number.NaN;
+type ErasureRequestWindow = { readonly sentAt: number; readonly receivedAt: number };
+
+const FRACTION_PAST_MILLISECONDS = /\.\d{3}(\d+)(?:[Zz]|[+-]\d{2}:\d{2})$/u;
+const TRAILING_ZEROES = /0+$/u;
+
+function fractionPastMilliseconds(value: string): string {
+  return (FRACTION_PAST_MILLISECONDS.exec(value)?.[1] ?? "").replace(TRAILING_ZEROES, "");
+}
+
+export function immediateClocks(
+  fixture: OwnerLifecycleFixture,
+  entry: Readonly<Record<string, unknown>>,
+  { sentAt, receivedAt }: ErasureRequestWindow
+) {
+  const { instruction_id: id, accepted_at: acceptance, effective_at: effect, stop_use_by: stop } = entry;
+  if (
+    typeof id !== "string" ||
+    id.length === 0 ||
+    typeof acceptance !== "string" ||
+    typeof effect !== "string" ||
+    typeof stop !== "string"
+  ) {
+    return false;
+  }
+  const effective = Date.parse(effect);
+  const fraction = fractionPastMilliseconds(effect);
+  const uncertainty = fixture.ownerHistory?.captures?.clockUncertaintyMs ?? 0;
+  if (!(Number.isFinite(sentAt) && Number.isFinite(receivedAt) && Number.isFinite(uncertainty) && uncertainty >= 0)) {
+    return false;
+  }
+  if (
+    sentAt > receivedAt ||
+    !Number.isFinite(effective) ||
+    Date.parse(acceptance) !== effective ||
+    fractionPastMilliseconds(acceptance) !== fraction
+  ) {
+    return false;
+  }
+  // Compare within the millisecond so sub-millisecond differences are not lost when added to an epoch-sized number.
+  const subMillisecond = Number(`0.${fraction || "0"}`);
+  const lower = sentAt - uncertainty - effective;
+  const upper = receivedAt + uncertainty - effective;
+  const deadline = effective + 48 * 60 * MINUTE;
   return (
-    typeof entry.instruction_id === "string" &&
-    entry.instruction_id.length > 0 &&
-    matchesClock(fixture, entry.accepted_at, at) &&
-    matchesClock(fixture, entry.effective_at, at) &&
-    matchesClock(fixture, entry.stop_use_by, effective + 48 * 60 * MINUTE)
+    lower < 1 &&
+    subMillisecond >= lower &&
+    subMillisecond <= upper &&
+    (upper !== 0 || fraction === "") &&
+    matchesClock(fixture, stop, deadline) &&
+    Date.parse(stop) === deadline &&
+    fractionPastMilliseconds(stop) === fraction
   );
 }
 
