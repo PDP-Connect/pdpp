@@ -86,7 +86,10 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
   const clientCovered = await covered(token);
   const ownerCovered = await covered(owner);
   established(
-    handles.every((handle) => clientCovered.has(servedHandle(grant, handle))),
+    // On the named fan-in refusal the grant lists the first instance only; the owner's scope still covers both.
+    (issuedFor.fanInRefused ? [instances.first] : handles).every((handle) =>
+      clientCovered.has(servedHandle(grant, handle))
+    ),
     reason.fixture(
       "client-grant-covering-both-instances",
       "The issued client grant's own list read does not cover both fixture instances."

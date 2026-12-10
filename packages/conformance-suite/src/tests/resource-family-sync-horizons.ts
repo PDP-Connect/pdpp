@@ -474,7 +474,30 @@ async function judgeHorizon(family: ResourcesFamily) {
   if (!second) {
     return first.result;
   }
-  return second.read.expiredContinuation ? withShortWindow(first, second) : second.result;
+  return second.read.expiredContinuation ? withNamedExpiry(withShortWindow(first, second)) : second.result;
+}
+
+/**
+ * Both attempts met 410 cursor_expired on a continuation page, which Core allows (321, 2599). A third attempt would
+ * meet the same answer, so a leg left open by it is a named skip, not a rerun. Records already decided keep their outcome.
+ */
+function withNamedExpiry(result: Awaited<ReturnType<typeof judgeHorizonAttempt>>) {
+  const text =
+    "The server expired a continuation page of the resumed sync session with 410 cursor_expired on a first attempt and again on a fresh one (Core 321 and 2599 allow it), so what the later pages hold is not observed.";
+  return {
+    byRecord: Object.fromEntries(
+      Object.entries(result.byRecord).map(([id, outcome]): [string, AssertionOutcome] => [
+        id,
+        outcome.outcome === "inconclusive"
+          ? {
+              outcome: "not-run",
+              reason: reason.input("sync-continuation-retained", text),
+              evidence: [...(outcome.evidence ?? []), { source: "Sync continuation retention", observation: text }],
+            }
+          : outcome,
+      ])
+    ),
+  };
 }
 
 export const horizonCase: FamilyCase<"resources"> = {
