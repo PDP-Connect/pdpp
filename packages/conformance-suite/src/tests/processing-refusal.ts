@@ -69,7 +69,7 @@ const issuesCredential = (reply: { readonly body: unknown }) => {
   return (typeof body.code === "string" && body.code.length > 0) || carriesCredential(reply.body);
 };
 
-function classify(
+export function classifyProcessingRefusal(
   reply: { readonly status: number; readonly body: unknown },
   registeredRedirectUri?: string
 ): "refused" | "wrong" | "undecided" {
@@ -104,7 +104,7 @@ function classify(
     }
   }
   const { error } = object(reply.body);
-  if (reply.status < 400 || reply.status >= 500 || typeof error !== "string") {
+  if (isNonDecision(reply.status) || reply.status < 400 || reply.status >= 500 || typeof error !== "string") {
     return "undecided";
   }
   return error === "invalid_authorization_details" ? "refused" : "wrong";
@@ -127,7 +127,7 @@ export const PROCESSING_REFUSAL = deploymentCase(
       positive.status === 200 &&
       typeof object(positive.body).access_token === "string" &&
       Boolean(object(positive.body).access_token);
-    const decisions = new Set<ReturnType<typeof classify>>();
+    const decisions = new Set<ReturnType<typeof classifyProcessingRefusal>>();
     const refusals = [positive];
     for (const value of MALFORMED_PERMISSIONS) {
       // biome-ignore lint/performance/noAwaitInLoops: Each attempt starts a new isolated authorization.
@@ -136,7 +136,7 @@ export const PROCESSING_REFUSAL = deploymentCase(
       if (issuesCredential(reply)) {
         return fail("A malformed permission request was answered with a credential or grant.");
       }
-      decisions.add(classify(reply, fixture.registeredRedirectUri));
+      decisions.add(classifyProcessingRefusal(reply, fixture.registeredRedirectUri));
     }
     if (decisions.has("wrong")) {
       return fail("A malformed permission request did not receive invalid_authorization_details without issuance.");
@@ -155,7 +155,7 @@ export const PROCESSING_REFUSAL = deploymentCase(
     }
     return decisions.has("undecided")
       ? inconclusive(
-          "A malformed permission request got an answer that is neither a credential nor a structured OAuth refusal (a redirect, a 2xx or 5xx without a credential, or an undecodable body)."
+          "A malformed permission request neither issued a credential nor returned a decisive OAuth refusal (for example, a timeout or throttle)."
         )
       : pass(capturedExchanges(...refusals));
   }
