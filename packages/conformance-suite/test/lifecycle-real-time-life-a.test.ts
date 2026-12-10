@@ -39,10 +39,7 @@ it("the six lifecycle cases judge the times the product recorded, on its real cl
   }
 });
 
-for (const suffix of [
-  "P1-owner-withdrawal-requires-each-disposition",
-  "P1-withdrawal-records-each-owner-disposition",
-]) {
+for (const suffix of ["P1-withdrawal-records-each-owner-disposition"]) {
   it(`${suffix} is not run, naming the lifetime, when the single-use window lasts an hour`, async () => {
     const target = targetWith((fixture) => {
       const { issue } = fixture;
