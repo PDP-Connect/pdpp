@@ -37,6 +37,8 @@ const CLOCK_BARRED = [
   "AS-39/D2-expired-token-and-indistinguishable-grant-errors",
   "AS-42/C9-legal-hold-display-and-correction-history",
 ] as const;
+// Decided from the product's own introspection answers; the wrapper-fault proof is "AS-8 decides from the introspection answers" below.
+const WRAPPER_PROVEN = ["AS-8/signed-token-status-inactive-after-revocation-before-expiry"] as const;
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
 const RETENTION_STATEMENT = /statement of the complete grant scope/u;
 const ORDERING_STATEMENT = /statement of the transaction ordering/u;
@@ -93,6 +95,11 @@ for (const scenario of [
       const barred = await runCase(scenario, makeContext(createTarget(), []));
       assert.equal(barred.outcome, "not-run", legacyDetail(barred));
       assert.equal(barred.reason?.code, "control:clock", legacyDetail(barred));
+      return;
+    }
+    if ((WRAPPER_PROVEN as readonly string[]).includes(scenario.caseId)) {
+      const normal = await runCase(scenario, makeContext(createTarget(), []));
+      assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
       return;
     }
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));

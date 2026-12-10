@@ -7,7 +7,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { firstMissing } from "./first-missing.ts";
 import { T0 } from "./held-data.ts";
-import { capabilityAbsent, deploymentCase, lifecycleCase, object, restoreFromBackup } from "./lifecycle-case.ts";
+import { capabilityAbsent, deploymentCase, lifecycleCase, object, recorded, restoreFromBackup } from "./lifecycle-case.ts";
 import { MARGIN_MS, missingLifetime, sleepUntil, usableLifetime } from "./real-lifetime.ts";
 
 const CACHE_LIMIT = 60_000;
@@ -499,6 +499,51 @@ const clockRollback = deploymentCase(
   }
 );
 
+/**
+ * Core 2521. The revoked token's own introspection answer decides: active before revocation, `active: false` at once
+ * after it, with a same-scope control that stays active so the token's own expiry is not what ended it. Nothing
+ * is read from the AS's logs, and no clock is moved.
+ */
+const revokedTokenInactive = deploymentCase(
+  "AS-8",
+  "signed-token-status-inactive-after-revocation-before-expiry",
+  "After the owner revokes a grant, introspection of its still-unexpired token answers active: false at once, while a same-scope token of an unrevoked grant stays active.",
+  "protocol-visible",
+  async (fixture) => {
+    const { introspect } = fixture;
+    if (!introspect) {
+      return notRun(
+        reason.control("lifecycleDeployment.open.introspect", "No ordinary introspection of an access token.")
+      );
+    }
+    const grant = await fixture.issue({});
+    const control = await fixture.issue({});
+    if (!(grant && control && grant.grantId !== control.grantId && grant.accessToken !== control.accessToken)) {
+      return notRun(
+        reason.fixture("separate-revoked-and-control-grants", "No two distinct grants with their own access tokens.")
+      );
+    }
+    const before = object(await introspect(grant.accessToken));
+    if (before.active !== true || object(await introspect(control.accessToken)).active !== true) {
+      return inconclusive("The token and its same-scope control were not both active before revocation.");
+    }
+    const ended = await recorded(fixture, () => fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" }));
+    if (!ended.value.acknowledged) {
+      return inconclusive("No acknowledged revocation of the grant.");
+    }
+    const after = object(await introspect(grant.accessToken));
+    if (after.active === true) {
+      return fail("Introspection still answered active: true for a token whose grant the owner had revoked.");
+    }
+    if (after.active !== false) {
+      return inconclusive("Introspection after revocation carried no decoded active member.");
+    }
+    return object(await introspect(control.accessToken)).active === true
+      ? pass(ended.exchanges)
+      : inconclusive("The same-scope control was no longer active, so expiry may have ended the revoked token.");
+  }
+);
+
 export const LIFECYCLE_CACHE_CASES = [
   coldReadAfterRestore,
   originalBound(false),
@@ -510,4 +555,5 @@ export const LIFECYCLE_CACHE_CASES = [
   sixtySeconds,
   tokenExpiry,
   clockRollback,
+  revokedTokenInactive,
 ] as const;

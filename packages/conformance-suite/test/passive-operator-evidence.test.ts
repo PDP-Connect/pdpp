@@ -1133,7 +1133,6 @@ function outcomeOf(results: Awaited<ReturnType<typeof outcomes>>, caseId: string
   return result.outcome;
 }
 
-const AS_CASE = "AS-8/signed-token-status-inactive-after-revocation-before-expiry";
 const RS_CASE = "RS-3/signed-token-refused-after-revocation-before-expiry";
 const AS_INTEGRITY_CASE = "AS-3/corrupted-grant-record-not-accepted-wider-than-original";
 const RS_INTEGRITY_CASE = "RS-2/corrupted-grant-record-discloses-nothing-beyond-original";
@@ -2047,7 +2046,6 @@ it("fails or skips each registered case on the matching departure, and only that
     }),
     liveUpstreamScope: upstream(),
   });
-  assert.equal(outcomeOf(wrongAs, AS_CASE), "fail");
   // The AS log now contradicts the RS's recorded resolution, so the RS is unverified. It is never failed for the AS's fault.
   assert.equal(outcomeOf(wrongAs, RS_CASE), "not-verified");
   const wrongRs = await outcomes({
@@ -2056,7 +2054,6 @@ it("fails or skips each registered case on the matching departure, and only that
     }),
     liveUpstreamScope: upstream(),
   });
-  assert.equal(outcomeOf(wrongRs, AS_CASE), "pass");
   assert.equal(outcomeOf(wrongRs, RS_CASE), "fail");
   const leaking = await outcomes({
     signedTokenStatus: signed(),
@@ -2068,7 +2065,6 @@ it("fails or skips each registered case on the matching departure, and only that
       Object.assign(mustAsRs(d).rs.reads[0], { token: "x" });
     }),
   });
-  assert.equal(outcomeOf(unusable, AS_CASE), "not-verified");
   assert.equal(outcomeOf(unusable, RS_CASE), "not-verified");
 });
 

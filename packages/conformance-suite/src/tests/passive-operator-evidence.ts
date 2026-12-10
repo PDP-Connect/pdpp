@@ -26,7 +26,7 @@ import { evaluateOwnerViewSync, evaluateOwnerViewSyncRestart } from "../harness/
 import { type Evaluation, unobserved } from "../harness/passive-findings.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, notRun, pass } from "../harness/runner.ts";
-import { evaluateAsSignedTokenStatus, evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
+import { evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
 import { evaluateSyncExpansion } from "../harness/sync-expansion-transcript.ts";
 import { evaluateWithheldRecord } from "../harness/withheld-record-evidence.ts";
 import type { CaseScope, Evidence } from "../report/result.ts";
@@ -200,13 +200,6 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
         ),
       };
     }
-  ),
-  passiveCase(
-    { requirementId: "AS-8" },
-    "signed-token-status-inactive-after-revocation-before-expiry",
-    "The AS's own records show a self-contained signed access token active before revocation and inactive after its acknowledged revocation, while the token is unexpired and a same-scope control stays active.",
-    "signedTokenStatus",
-    evaluateAsSignedTokenStatus
   ),
   passiveCase(
     { requirementId: "RS-3" },
