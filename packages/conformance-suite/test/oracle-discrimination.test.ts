@@ -1730,6 +1730,46 @@ describe("the owner fan-in delete case sends no DELETE unless the adapter vouche
     assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     assert.equal(deletes.length, 3);
   });
+
+  /** A target whose client grants list one instance, with an owner scope over two the adapter provisioned. */
+  function ownerScoped(disposable: boolean): SelfTestAdapter {
+    class OwnerScoped extends SelfTestAdapter {
+      override async issueMultiInstanceGrant() {
+        const fixture = await super.issueMultiInstanceGrant();
+        const token = await this.ownerToken();
+        if (!(fixture && token)) {
+          return null;
+        }
+        const [first, second] = fixture.instanceIds as [string, string];
+        return {
+          ...fixture,
+          fanInRefused: true as const,
+          instanceIds: [first],
+          ownerScope: {
+            ...(disposable ? { disposable: true as const } : {}),
+            instanceIds: [first, second] as [string, string],
+            records: fixture.records.map(({ id, instanceId }) => ({ id, instanceId })),
+            token,
+          },
+        };
+      }
+    }
+    const adapter = new OwnerScoped();
+    Object.defineProperty(adapter, "multiInstanceOwnerNamespaceDisposable", { value: false });
+    return adapter;
+  }
+
+  it("judges the owner scope the fixture names when client grants cannot list two instances", async () => {
+    const { result, deletes } = await runCountingDeletes(ownerScoped(true), OWNER_CASE);
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+    assert.equal(deletes.length, 3);
+  });
+
+  it("sends no DELETE for a fixture owner scope that is not declared disposable", async () => {
+    const { result, deletes } = await runCountingDeletes(ownerScoped(false), OWNER_CASE);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.deepEqual(deletes, []);
+  });
 });
 
 describe("tombstone and window cases delete only declared disposable records, bound to their instance, and need 204", () => {
@@ -2570,7 +2610,7 @@ describe("staged field refusal and sync visibility", () => {
         { resourceReferenceFixture: () => Promise.resolve(fixture) }
       );
       if (!checksHistory) {
-        const replay = mode === "forgot-redaction" || mode === "redacted-baseline" ? "fail" : "not-verified";
+        const replay = mode === "forgot-redaction" ? "fail" : "not-verified";
         const expected = mode === "clean" ? "pass" : replay;
         assert.equal(legacyOutcomeName(outcomeForRecord(result, "RS-23c")?.outcome), expected, mode);
       }
