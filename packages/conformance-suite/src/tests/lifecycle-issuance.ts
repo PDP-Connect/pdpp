@@ -175,7 +175,11 @@ const restoredRefresh = lifecycleCase(
     }
     // A refusal is a decoded token error; an inactive result or the explicit unavailable answer is the introspection decision.
     const decided = introspection.active === false || introspection.error === "temporarily_unavailable";
-    return tokenDecision(after.status, after.tokenResponseBody) === "refused" && decided
+    // Core 1825: a refresh answered `temporarily_unavailable` with no credential is the fail-closed refusal.
+    const refused =
+      tokenDecision(after.status, after.tokenResponseBody) === "refused" ||
+      failedClosedTokenAnswer(after.status, after.tokenResponseBody);
+    return refused && decided
       ? pass([...capturedExchanges({ ...after, body: after.tokenResponseBody }), ...introspectionExchange])
       : inconclusive("The refresh refusal or the introspection result was not a decoded decision.");
   },
@@ -328,16 +332,24 @@ const restoredSingleUse = lifecycleCase(
       return stopped;
     }
     // Both halves of the duty are read from the product after the restore: the first window must stay closed, and the code must not redeem again.
+    const logged = fixture.exchanges?.().length ?? 0;
     const reread = await recorded(fixture, async () => fixture.read?.(token) ?? 0);
     if (reread.value >= 200 && reread.value < 300) {
       return fail("The first single-use credential read again after the restore.");
     }
+    // Core 1825: while currency is not established the answer is `temporarily_unavailable` with Retry-After, a fail-closed refusal.
+    const answered = fixture.exchanges?.().slice(logged).at(-1);
+    const readFailedClosed =
+      reread.value === 503 &&
+      object(answered?.body).error === "temporarily_unavailable" &&
+      Boolean(answered?.headers?.some(([name]) => name.toLowerCase() === "retry-after"));
     const after = await redeem();
     const redeemed = tokenDecision(after.status, after.body);
     if (redeemed === "issued") {
       return fail("The consumed grant or redeemed code opened another read window after restoration.");
     }
-    return redeemed === "refused" && refusedByStatus(reread.value)
+    return (redeemed === "refused" || failedClosedTokenAnswer(after.status, after.body)) &&
+      (refusedByStatus(reread.value) || readFailedClosed)
       ? pass([...reread.exchanges, ...capturedExchanges(after)])
       : inconclusive(
           "The read with the first credential or the second redemption returned no decoded refusal after the restore, so no decision was observed."
