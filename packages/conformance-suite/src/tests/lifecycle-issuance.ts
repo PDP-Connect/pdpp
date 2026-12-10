@@ -205,7 +205,9 @@ const restoredWrite = lifecycleCase(
     const attempt = await query(grant, { pdpp_disposition: "delete" });
     const answer = entry(attempt, grant);
     if (answer.error === undefined && typeof object(answer.erasure).instruction_id === "string") {
-      return fail("A credential made current only by restoration authenticated a new lifecycle write.");
+      return fail("A credential made current only by restoration authenticated a new lifecycle write.", [
+        attempt.evidence,
+      ]);
     }
     // Only a refusal attributable to this duty counts: a grant-matched per-grant
     // current_authentication_required entry (entry() binds grant_id), the one
@@ -230,9 +232,12 @@ const restoredWrite = lifecycleCase(
           },
           "a decoded lifecycle authentication refusal"
         ).decision === "refused");
+    // The evidence is the lifecycle write itself, not only the setup exchanges before it.
     return refused
-      ? pass()
-      : inconclusive("The lifecycle write after the restore returned no decoded authentication refusal.");
+      ? pass([attempt.evidence])
+      : inconclusive("The lifecycle write after the restore returned no decoded authentication refusal.", [
+          attempt.evidence,
+        ]);
   }
 );
 

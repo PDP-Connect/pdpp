@@ -3115,23 +3115,34 @@ const recoveryTokenScope = defineCase(
         },
       };
     }
-    const queried = await as.lifecycleForm([
-      ["grant_id", approved.id],
-      ["grant_id", foreign.id],
-      ["token", recovered],
-    ]);
-    const entries = rows(object(queried.json).grants).map(object);
+    // Core 1698: a public client MUST send grant_id once, and Core 1709 has the AS refuse anything else with 400
+    // invalid_request. A public client therefore asks about each grant in its own query; only a confidential client
+    // may repeat the parameter to ask about both at once.
+    const asked =
+      family.client.authentication === "public"
+        ? [await as.lifecycle(approved.id, recovered), await as.lifecycle(foreign.id, recovered)]
+        : [
+            await as.lifecycleForm([
+              ["grant_id", approved.id],
+              ["grant_id", foreign.id],
+              ["token", recovered],
+            ]),
+          ];
     // Entries are matched by grant id: the response order is a separate record (7-1720-1).
+    const entries = asked.flatMap((reply) => rows(object(reply.json).grants).map(object));
     const ownEntry = entries.find((entry) => entry.grant_id === approved.id);
     const otherEntry = entries.find((entry) => entry.grant_id === foreign.id);
-    const queryDecision = replyDecision(
-      queried,
-      queried.status === 200 &&
-        ownEntry?.grant_id === approved.id &&
-        text(ownEntry.read_state) !== undefined &&
-        otherEntry?.grant_id === foreign.id &&
-        otherEntry?.error === "invalid_grant"
-    );
+    const replied = decide(...asked.map((reply) => replyDecision(reply, reply.status === 200)));
+    const bound =
+      ownEntry?.grant_id === approved.id &&
+      text(ownEntry.read_state) !== undefined &&
+      otherEntry?.grant_id === foreign.id &&
+      otherEntry?.error === "invalid_grant";
+    const queryDecision = replied === "pass" ? replyDecision({ status: 200 }, bound) : replied;
+    // A refused query names its HTTP status and error value in the verdict text.
+    const refusedQueries = asked
+      .filter((reply) => reply.status >= 400 && reply.status < 500)
+      .map((reply) => `HTTP ${reply.status} error=${text(object(reply.json).error) ?? "absent"}`);
     // The foreign grant is written first: a product that accepted this write would be changing a grant outside the approval.
     const foreignWrite = lifecycleObservation(
       await as.lifecycle(foreign.id, recovered, { pdpp_disposition: "delete" }),
@@ -3171,7 +3182,9 @@ const recoveryTokenScope = defineCase(
             "Recovery token queries, write, introspection and ordinary read",
             scopeDecision,
             "The recovery token answered for the approved grant, was refused for the other grant in a query and a write, was inactive for introspection, and was refused by the RS.",
-            "The recovery token answered or wrote for a grant outside the approval, refused the approved grant's write, or was not refused by the RS.",
+            `The recovery token answered or wrote for a grant outside the approval, refused the approved grant's write, or was not refused by the RS${
+              refusedQueries.length > 0 ? ` (refused queries: ${refusedQueries.join("; ")})` : ""
+            }.`,
             "Decoded lifecycle answers, a write reply, an introspection result and an RS refusal"
           ),
           "case",
