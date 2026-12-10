@@ -1479,6 +1479,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
     const vectors = [
       { locale: "eo", language: undefined, tag: "FR", label: "Bibliothèque de test" },
+      // A well-formed tag the AS has no version for: Core 2550 forbids rejecting the request for it.
+      { locale: "zz-ZZ", language: undefined, tag: "FR", label: "Bibliothèque de test" },
       { locale: "eo es-MX en-US", language: undefined, tag: "es", label: "Biblioteca de prueba" },
       { locale: "es-MX fr", language: "en-GB", tag: "en", label: "Fixture library" },
       { locale: "es-MX- en-US", language: undefined, tag: "en", label: "Fixture library" },
@@ -1491,7 +1493,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const results = await Promise.all(
       applicable.map(async (vector) => {
         const result = await client.direct([selection()], { ui_locales: vector.locale });
-        const review = await reviewFrom(family, result, vector.language ? { language: vector.language } : {});
+        // The entry answers are part of what this vector's verdict rests on, so they are marked as deciding.
+        const review = await decidingRun(() =>
+          reviewFrom(family, result, vector.language ? { language: vector.language } : {})
+        );
         const expected = { member: "display.name", language: vector.tag, text: vector.label };
         const finished = await review.finish("approve", review.revision);
         const accepted = !!callback(finished, family.client)?.get("code");
@@ -1504,6 +1509,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
           : undefined;
         return {
           accepted,
+          locale: vector.locale,
+          entryRefusals: review.entryRefusals ?? [],
           expected,
           surfaces,
           directional:
@@ -1569,6 +1576,38 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 `The retained consent evidence differed from the shown label (${describe("retained")}).`
               )
             : language;
+    // Core 2550: the AS does not reject a request solely because a requested language is unsupported. An entry that
+    // refused a request whose tags are all well formed refused it for its language. An entry's refusal of a malformed tag
+    // falls under Core 1073 ("The AS ignores each tag it cannot parse"), which has no numbered record: it is kept as
+    // context in the detail and does not decide this record.
+    const wellFormed = (locale: string) => locale.split(" ").every((tag) => /^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(tag));
+    const refusedBy = (selected: (locale: string) => boolean) =>
+      results.flatMap(({ locale, entryRefusals }) =>
+        selected(locale)
+          ? entryRefusals.map(
+              ({ entry, status, errorCode }) =>
+                `${entry} answered HTTP ${status}${errorCode ? ` ${errorCode}` : ""} to a request with ui_locales "${locale}"`
+            )
+          : []
+      );
+    const refusedEntries = refusedBy(wellFormed);
+    const malformedContext = refusedBy((locale) => !wellFormed(locale));
+    const noRejection: AssertionOutcome =
+      refusedEntries.length > 0
+        ? observed(
+            "Each entry's answer to requests with well-formed but unsupported ui_locales tags",
+            false,
+            "",
+            `${refusedEntries.join("; ")}. Core 2550 does not let the AS reject a request solely because a requested language is unsupported.`
+          )
+        : results.every(({ accepted }) => accepted)
+          ? observed(
+              "Each entry's answer to requests with well-formed but unsupported ui_locales tags",
+              true,
+              `Every entry accepted the requests whose tags are well formed but unsupported.${malformedContext.length > 0 ? ` Context, not judged here (Core 1073): ${malformedContext.join("; ")}.` : ""}`,
+              ""
+            )
+          : language;
     const direction = directionVerdict(
       results.some(({ directional }) => directional === false)
         ? false
@@ -1577,6 +1616,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     return {
       byRecord: {
         ...Object.fromEntries(LOCALIZED_DISPLAY_RECORDS.map((id) => [id, language])),
+        "AS-34b": noRejection,
         "AS-34c": binding,
         "AS-34d": binding,
         "7.2-12": binding,

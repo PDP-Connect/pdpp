@@ -29,6 +29,7 @@ import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { digestFault } from "./evidence-binding.ts";
 import { object } from "./record-wire.ts";
+import { SEMANTIC_OR_KIND_TRIGGER, unknownValueRefusals, unknownValuesVerdict } from "./unknown-declaration-values.ts";
 
 const KNOWN_PREFIX = "known:";
 const UNKNOWN_OUTCOMES: ReadonlySet<string> = new Set(["unknown-class", "refused"]);
@@ -86,6 +87,14 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const fixture = await context.adapter.provenancePolicyFixture?.();
       if (!fixture) {
+        // Core 1112 has the AS reject a declaration with an unrecognized source.kind, so no grant carrying one reaches
+        // the RS; the refusals are the evidence that the trigger is absent.
+        if (context.adapter.submitDeclarationDocument) {
+          return unknownValuesVerdict(
+            await unknownValueRefusals(context.adapter.submitDeclarationDocument.bind(context.adapter)),
+            SEMANTIC_OR_KIND_TRIGGER
+          );
+        }
         return notRun(
           reason.input(
             "capability:provenance-policy",

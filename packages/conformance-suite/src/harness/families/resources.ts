@@ -713,6 +713,13 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly sources: readonly ResourcesFamily[];
     readonly close: () => Promise<void>;
   }>;
+  /**
+   * Submit a declaration document as given to the operator's admission route and report the AS's decision with the
+   * request it sent. Used to show that the AS refuses an unrecognized semantics or source kind (Core 278, 1112).
+   */
+  readonly submitDeclarationDocument?: (
+    document: Readonly<Record<string, unknown>>
+  ) => Promise<import("../adapter.ts").DeclarationOutcome | null>;
   /** Provision independently configured source classification and producer stream semantics. */
   readonly openProvenanceProbe?: () => Promise<ResourceProvenanceProbe>;
   /** A provider profile binding with independent data and action authorization. */

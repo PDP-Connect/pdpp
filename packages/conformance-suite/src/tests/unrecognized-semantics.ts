@@ -21,6 +21,7 @@ import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runne
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { SEMANTIC_TRIGGER, unknownValueRefusals, unknownValuesVerdict } from "./unknown-declaration-values.ts";
 import { matchesStored, openEmptyOperator, ownerReads, sample, terminal } from "./record-operator.ts";
 
 type Write = Awaited<ReturnType<RecordOperatorFixture["write"]>>;
@@ -114,6 +115,14 @@ export const UNRECOGNIZED_SEMANTICS_CASES: readonly ConformanceCase[] = [
     async run(context) {
       const unrecognized = await context.adapter.unrecognizedSemanticsFixture?.();
       if (!unrecognized) {
+        // Core 278 has the AS reject such a declaration. Where the AS does, no stream with an unrecognized semantic
+        // reaches the resource server, so the resource-server duty has no trigger; the refusals are the evidence.
+        if (context.adapter.submitDeclarationDocument) {
+          return unknownValuesVerdict(
+            await unknownValueRefusals(context.adapter.submitDeclarationDocument.bind(context.adapter)),
+            SEMANTIC_TRIGGER
+          );
+        }
         return notRun(
           reason.control(
             "seed",

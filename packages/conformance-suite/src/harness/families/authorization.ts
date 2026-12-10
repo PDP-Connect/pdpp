@@ -41,6 +41,12 @@ export interface AuthorizationReview {
     readonly language: string | null;
     readonly mode: AuthorizationReviewTerms["accessMode"] | null;
   };
+  /**
+   * Entries other than the one that opened this review that refused the same client request, as the product answered them
+   * (for example an owner page's own request-push route). Absent when none refused. Each is judged apart from the entry the
+   * review came from.
+   */
+  readonly entryRefusals?: readonly { readonly entry: string; readonly errorCode?: string; readonly status: number }[];
   readonly earlierSteps?: readonly { readonly label: DeclarationLabel; readonly affectedChoice: boolean }[];
   /** Only for the authenticated reviewer. */
   readonly eligibilityExplanation?: string;
@@ -216,6 +222,16 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
      * this. Without it the suite uses `read`, as before.
      */
     readonly input?: (source: string, revision: string) => Promise<unknown>;
+    /**
+     * The protected-resource identifier the AS serves and has accepted, as its own metadata states it. Null when the
+     * target publishes none.
+     */
+    readonly servedResource?: () => Promise<string | null>;
+    /**
+     * Submit a declaration document as given and report the AS's decision with the request that was sent. Used where the
+     * decision itself is the evidence, beside `admit`, which reports only its class.
+     */
+    readonly submit?: (document: Readonly<Record<string, unknown>>) => Promise<import("../adapter.ts").DeclarationOutcome | null>;
     /**
      * What the product serves back for an accepted declaration revision. Tests that judge retention (AS-12 view
      * membership, 5.10-4 equivocation) require it and are Not run without it. It never stands in for an input.

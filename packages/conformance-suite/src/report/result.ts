@@ -181,7 +181,13 @@ export type DecidedAssertionOutcome = ObservationProvenance &
         /** Existing wire evidence, private pack only; never part of an assessment view. */
         readonly exchanges?: readonly Evidence[];
       }
-    | { readonly outcome: "not-applicable"; readonly condition: CoreCondition; readonly evidence: EvidenceOfCondition }
+    | {
+        readonly outcome: "not-applicable";
+        readonly condition: CoreCondition;
+        readonly evidence: EvidenceOfCondition;
+        /** The exchanges the absence of the condition rests on, private pack only; never part of an assessment view. */
+        readonly exchanges?: readonly Evidence[];
+      }
   );
 
 /** The outcomes a case reaches when it stops without a verdict on the product. Each carries a typed reason. */

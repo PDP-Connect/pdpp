@@ -337,7 +337,10 @@ export function privateFamilyResults(family: readonly FamilyCaseResults[]): read
     caseId,
     results: results.map((result) => {
       const projected = privateFailureAssertion(result);
-      if ((projected.outcome === "pass" || projected.outcome === "fail") && projected.exchanges?.length) {
+      if (
+        (projected.outcome === "pass" || projected.outcome === "fail" || projected.outcome === "not-applicable") &&
+        projected.exchanges?.length
+      ) {
         const { exchanges, ...rest } = projected;
         return { ...rest, evidence: [...projected.evidence, ...exchanges] } as unknown as AssertionResult;
       }

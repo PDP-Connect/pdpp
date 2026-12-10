@@ -485,6 +485,11 @@ export function familyResultWithExchanges(result: AssertionResult, recorded: rea
       ),
     };
   }
+  if (result.outcome === "not-applicable") {
+    // The exchanges a `decidingRun` marked are the ones the condition's absence rests on; others are not kept.
+    const deciding = recorded.filter((exchange) => decidingRows.has(exchange));
+    return deciding.length > 0 ? { ...result, exchanges: deciding } : result;
+  }
   if (result.outcome !== "pass" && result.outcome !== "fail") {
     return result;
   }

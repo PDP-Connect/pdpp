@@ -1962,7 +1962,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2596,
+      condition:
+        "an unrecognized stream semantic as `append_only` or `mutable_state`, or an unrecognized grant `source.kind`",
+    },
     text: "Does not interpret an unrecognized stream semantic as `append_only` or `mutable_state`, or an unrecognized grant `source.kind` as a known provenance class.",
   },
   {

@@ -16,6 +16,7 @@ import {
   Observation,
   object,
 } from "./resource-family-kit.ts";
+import { SEMANTIC_OR_KIND_TRIGGER, unknownValueRefusals, unknownValuesOutcome } from "./unknown-declaration-values.ts";
 
 function correlated(facet: ResourceIntrospectionFacet, first: number, reply: PdppResponse) {
   const [inbound, duplicate] = facet.requests().slice(first);
@@ -229,6 +230,14 @@ export const RESOURCE_PROVENANCE_CASE = defineCase(
   "does-not-normalize-unknown-source-kinds-or-stream-semantics",
   ["RS-17"],
   async (target) => {
+    if (!target.openProvenanceProbe && target.submitDeclarationDocument) {
+      // Core 278 and 1112 have the AS reject a declaration with an unrecognized semantics or source kind, so neither
+      // reaches the RS; the recorded refusals are the evidence that the RS-side trigger is absent.
+      return unknownValuesOutcome(
+        await unknownValueRefusals(target.submitDeclarationDocument),
+        SEMANTIC_OR_KIND_TRIGGER
+      );
+    }
     const open = needed(
       target.openProvenanceProbe,
       reason.control(
