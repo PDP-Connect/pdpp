@@ -163,7 +163,9 @@ export async function select(
     })
   | { readonly verdict: CaseVerdict }
 > {
-  const observed = await selectOrLocked(fixture, payload, choice, options, undecidedWithoutReview);
+  // This case does not decide what a locked control means, so the target's own `choose` answers: it keeps the fields the page
+  // locks as Required and stops only when the owner's choice cannot be made on the page at all.
+  const observed = await selectOrLocked(fixture, payload, choice, options, undecidedWithoutReview, false);
   if ("locked" in observed) {
     // A case that does not decide on a locked control cannot carry this owner choice out: the page offers no such control.
     const [first] = observed.locked;
@@ -185,7 +187,8 @@ export async function selectOrLocked(
   payload: unknown,
   choice: OwnerSelection | undefined,
   options?: Parameters<SelectionFixture["submit"]>[1],
-  undecidedWithoutReview = false
+  undecidedWithoutReview = false,
+  decidesLock = true
 ): Promise<
   | (OwnerSelectionResult & {
       readonly streamChoices: StreamChoices | undefined;
@@ -235,7 +238,7 @@ export async function selectOrLocked(
     return { verdict: inconclusive("The valid selection produced no decoded owner-review decision.") } as const;
   }
   const { streamChoices } = staged;
-  const result = await (staged.chooseOrLocked ?? staged.choose)(choice);
+  const result = await ((decidesLock ? staged.chooseOrLocked : undefined) ?? staged.choose)(choice);
   if (result && "locked" in result) {
     return { locked: result.locked, submitted: selectionSubmissionOutcome(staged) };
   }
