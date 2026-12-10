@@ -869,13 +869,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const { timeExplanation } = review.review.shown;
       const witness = decisive(review.submitted);
       return meaning === null
-        ? checkTemporalWording(
-            timeExplanation,
-            witness,
-            ["The date the source records."],
-            [ownerEntered],
-            []
-          )
+        ? checkTemporalWording(timeExplanation, witness, ["The date the source records."], [ownerEntered], [])
         : checkTemporalWording(timeExplanation, witness, [meaning], []);
     }
   ),
@@ -1872,8 +1866,51 @@ export const SELECTION_RESOLUTION_CASES = [
         if (!invalid) {
           return inconclusive(`No selection observation for ${label}.`);
         }
-        if (invalid.choose || !denied(invalid.outcome, "invalid_authorization_details")) {
-          return fail(`The AS did not reject :60 on ${label} before owner review.`);
+        if (invalid.choose) {
+          // Core 1218 lets the AS validate before owner authentication (MAY): a request staged into review is judged by what
+          // the review finally answers. It must not end in a grant or token.
+          const opened = await invalid.choose({ streams: [stream] });
+          if (!opened) {
+            return notRun(
+              reason.input(
+                "capability:owner-narrowing",
+                "This owner choice was not exercised on the fixture's consent surface."
+              )
+            );
+          }
+          const decision = "refusal" in opened ? opened.refusal : await opened.review.approve();
+          if (!decision) {
+            return inconclusive(`Approval of the request with ${label} returned no observed client result.`);
+          }
+          const answer = object(decision.outcome.body);
+          if (
+            grantFrom(decision) ||
+            answer?.authorization_details !== undefined ||
+            answer?.access_token !== undefined ||
+            (decision.outcome.ownerPageRefusal === undefined && acceptedOutcome(decision.outcome))
+          ) {
+            return fail(`The AS accepted :60 on ${label} and issued authority for it.`);
+          }
+          if (
+            decision.outcome.ownerPageRefusal === undefined &&
+            !denied(decision.outcome, "invalid_authorization_details")
+          ) {
+            return inconclusive(
+              `The review of the request with ${label} ended with HTTP ${decision.outcome.status}, not a refusal of the invalid bound.`
+            );
+          }
+          rejections.push(decision.outcome);
+          continue;
+        }
+        if (isNonDecision(invalid.outcome.status)) {
+          return inconclusive(
+            `The request with ${label} returned HTTP ${invalid.outcome.status}, which is not a decision.`
+          );
+        }
+        if (!denied(invalid.outcome, "invalid_authorization_details")) {
+          return fail(
+            `The AS did not reject :60 on ${label}: it answered HTTP ${invalid.outcome.status} without invalid_authorization_details.`
+          );
         }
         rejections.push(selectionSubmissionOutcome(invalid));
       }

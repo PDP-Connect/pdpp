@@ -1524,3 +1524,52 @@ it("a redirected invalid request that cannot be followed is Not verified", async
   const result = await redirectedInvalid();
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
+
+for (const slug of ["date-time-range-shape", "instant-time-range-shape"]) {
+  it(`AS-27/${slug} does not credit a refusal caused by a missing minimum`, async () => {
+    const testCase = SELECTION_REQUEST_SHAPE_CASES.find(({ caseId }) => caseId.endsWith(`/${slug}`));
+    assert.ok(testCase);
+    const adapter: TargetAdapter = new SelfTestAdapter();
+    const normal = fixture();
+    // A product that wrongly requires a minimum: every request without one is refused, valid ones included.
+    adapter.selectionFixture = async () => ({
+      ...normal,
+      submit: async (details, options) => {
+        const [request] = details as readonly { streams: readonly { minimum?: unknown }[] }[];
+        return request?.streams.every((stream) => stream.minimum !== undefined)
+          ? normal.submit(details, options)
+          : { outcome: INVALID };
+      },
+    });
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.notEqual(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  });
+}
+
+it("the leap-second case passes when the owner's review refuses :60, and fails when it issues", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/ordinary-bounds-accept-lowercase-and-actual-leap-second")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  const normal = fixture("uppercase-bounds");
+  const deferred = (answer: SelectionOutcome) => ({
+    ...normal,
+    submit: async (details: readonly unknown[], options?: Parameters<typeof normal.submit>[1]) => {
+      const text = JSON.stringify(details);
+      return text.includes("2016-12-31t00:59:60") || text.includes("2017-01-01t00:58:60")
+        ? { outcome: STAGED, choose: async () => ({ refusal: { outcome: answer } }) }
+        : normal.submit(details, options);
+    },
+  });
+  adapter.selectionFixture = async () => deferred(INVALID) as unknown as SelectionFixture;
+  const refused = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(refused.outcome), "pass", legacyDetail(refused));
+  adapter.selectionFixture = async () =>
+    deferred({
+      status: 200,
+      body: { authorization_details: [{ type: "data_access" }] },
+    }) as unknown as SelectionFixture;
+  const issued = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(issued.outcome), "fail", legacyDetail(issued));
+});
