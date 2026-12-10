@@ -823,7 +823,9 @@ const conveyDelete = (sendReceipt: boolean) =>
       }
       const received = T0 + HOUR;
       const submitted = T0 + DAY;
-      await fixture.advanceTo(submitted);
+      if (sendReceipt) {
+        await fixture.advanceTo(submitted);
+      }
       const response = entry(
         await query(grant, {
           pdpp_disposition: "delete",
@@ -831,7 +833,11 @@ const conveyDelete = (sendReceipt: boolean) =>
         }),
         grant
       );
-      if (!matches(response, "revoked", "erase", submitted)) {
+      // Without a reported receipt time no fixture time stands in for the owner's choice: the answer is judged against itself.
+      const conveyed = sendReceipt
+        ? matches(response, "revoked", "erase", submitted)
+        : endedByAssessment(response, "revoked", "erase");
+      if (!conveyed) {
         return fail("A current covering token did not convey the erasure and revoke its grant.");
       }
       const shown = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
@@ -994,6 +1000,47 @@ async function checkPartialDisconnect(
   return undefined;
 }
 
+/** Real pause between two recorded times (never more than 2 s): the later one is then measurably later. */
+const REAL_PAUSE_MS = 1100;
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * P1a without the clock: the child's ending and the later package delete are separated by a short real pause, and
+ * every ending is judged against the answer's own times (Core 2783: 200 only when every requested ending is durable).
+ */
+async function packageDeleteIncludesEndedChild(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  bundle: LifecyclePackageFixture
+): Promise<CaseVerdict> {
+  const [a, b] = bundle.children;
+  const acknowledged = (await fixture.ownerEnd([a.grantId], { [a.grantId]: "keep" })).acknowledged;
+  const keptAnswer = entry(await query(a), a);
+  if (
+    !(
+      acknowledged &&
+      endedByAssessment(keptAnswer, "revoked", "permitted") &&
+      matches(entry(await query(b), b), "active", "permitted")
+    )
+  ) {
+    return notRun(
+      reason.fixture(
+        "package-with-revoked-and-active-children",
+        "The fixture did not establish a package with one revoked and one active child."
+      )
+    );
+  }
+  await pause(REAL_PAUSE_MS);
+  const result = await packageDisconnect(fixture, bundle);
+  if (result?.status !== 200 || !endedByAssessment(entry(await query(b), b), "revoked", "erase")) {
+    return fail("Authenticated delete did not complete for both children.");
+  }
+  const endedAnswer = entry(await query(a), a);
+  return endedByAssessment(endedAnswer, "revoked", "erase") && time(endedAnswer.ended_at) === time(keptAnswer.ended_at)
+    ? pass()
+    : fail("The ended child was skipped or its original ending was replaced.");
+}
+
 const packageDisconnectWithEndedChild = (partial: boolean) =>
   packageCase(
     "AS-44",
@@ -1008,6 +1055,9 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
             "No genuine package or controlled child persistence failure."
           )
         );
+      }
+      if (!partial) {
+        return packageDeleteIncludesEndedChild(fixture, query, bundle);
       }
       const [a, b] = bundle.children;
       await fixture.advanceTo(T0 + HOUR);
@@ -1026,17 +1076,11 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
         );
       }
       await fixture.advanceTo(T0 + 3 * HOUR);
-      if (partial) {
-        await fixture.failNextChildWrite?.(a.grantId);
-      }
+      await fixture.failNextChildWrite?.(a.grantId);
       const result = await packageDisconnect(fixture, bundle);
-      if (partial) {
-        const failure = await checkPartialDisconnect(fixture, query, bundle, result);
-        if (failure) {
-          return failure;
-        }
-      } else if (result?.status !== 200 || !matches(entry(await query(b), b), "revoked", "erase", T0 + 3 * HOUR)) {
-        return fail("Authenticated delete did not complete for both children.");
+      const failure = await checkPartialDisconnect(fixture, query, bundle, result);
+      if (failure) {
+        return failure;
       }
       return matches(entry(await query(a), a), "revoked", "erase", T0 + HOUR)
         ? pass()
