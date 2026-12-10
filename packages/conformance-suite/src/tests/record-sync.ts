@@ -319,6 +319,19 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   const evidence: Evidence[] = [targetBefore.evidence, opening.evidence];
   const original = object(baseline?.data.find(identity)?.data);
   if (
+    targetIdentity(targetBefore) &&
+    baseline &&
+    original &&
+    isDeepStrictEqual(original[referring.field], redacted)
+  ) {
+    // Core 589 requires the resolved form when the target is authorized under the same token; the target read above
+    // shows it is, so the redaction-and-restore sequence has no resolved row to start from.
+    return fail(
+      "The referring field was served redacted although the same grant read its target directly; Core serves the resolved form then.",
+      evidence
+    );
+  }
+  if (
     !(targetIdentity(targetBefore) && baseline) ||
     baseline.data.length !== 2 ||
     !original ||
