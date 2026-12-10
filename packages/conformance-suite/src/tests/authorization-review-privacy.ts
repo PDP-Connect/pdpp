@@ -8,6 +8,7 @@ import type {
   AuthorizationReviewEvent,
   PrivateSelectionVariant,
 } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
@@ -317,7 +318,8 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       "Private ineligibility and ordinary decline expose equivalent responses before authentication and after the owner's interaction ends.",
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
-      const fixture = await adapter.authorizationPrivacyFixture?.();
+      // The flows the fixture ran on the product's routes are what the verdict rests on.
+      const fixture = await decidingRun(async () => await adapter.authorizationPrivacyFixture?.());
       const boundary = fixture?.reviewBoundary;
       if (!boundary) {
         return notRun(
