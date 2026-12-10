@@ -26,20 +26,67 @@ const missing = (input: string, want: string): AssertionOutcome => ({
   reason: reason.input(input, want),
 });
 
-/** Read the links captured on the owner surface, not the input or issued grant. */
+const ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
+const decodeEntities = (text: string) => text.replaceAll(/&(?:amp|lt|gt|quot|#39);/gu, (entity) => ENTITIES[entity] ?? entity);
+
+/** The exact URI appears on the rendered owner page as visible text or as a link target. */
+function pagePresents(html: string, uri: string): boolean {
+  const live = html.replaceAll(/<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1>/giu, "");
+  if (renderedConsentText(live).includes(uri)) {
+    return true;
+  }
+  return [...live.matchAll(/<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/giu)].some(
+    ([, quoted, single, bare]) => decodeEntities(quoted ?? single ?? bare ?? "") === uri
+  );
+}
+
+/**
+ * Core 1031 obligation 3, SHOULD half: the owner page presents each resolved policy and terms URI. An omission is a
+ * departure from a SHOULD and the record's level folds it into a warning. The page is read, not the review JSON.
+ */
 export function requesterLinks(
   capture: Capture,
   resolved: Readonly<Record<(typeof LINKS)[number], string>>
 ): AssertionOutcome {
-  const shown = capture.shown?.clientDisplay;
-  return shown
-    ? observed(
-        SOURCE,
-        LINKS.every((member) => shown[member] === resolved[member]),
-        "The owner review displays both resolved policy and terms targets.",
-        "The captured owner review omits or changes a resolved policy or terms target."
-      )
-    : missing("requester-link-render", "The independently captured requester links on the final owner review.");
+  const html = capture.renderedHtml;
+  if (html === undefined) {
+    return missing("requester-link-render", "The rendered owner review page for a request that carries policy and terms links.");
+  }
+  const omitted = LINKS.filter((member) => !pagePresents(html, resolved[member]));
+  return observed(
+    SOURCE,
+    omitted.length === 0,
+    "The rendered owner page presents both resolved policy and terms URIs.",
+    `The rendered owner page does not present the resolved ${omitted.join(" and ")} (SHOULD departure): neither the URI as text nor a link to it appears.`
+  );
+}
+
+/**
+ * Core 1031 obligation 3, MUST half: the issued grant's client.client_display holds exactly the URIs the page
+ * presented and omits any it did not present. It fails only for a grant URI the page did not present or that differs
+ * from the presented one. A grant is required; without one the duty is not decided.
+ */
+export function requesterGrantLinks(
+  capture: Capture,
+  grantDisplay: Readonly<Record<string, unknown>> | undefined
+): AssertionOutcome {
+  const html = capture.renderedHtml;
+  if (html === undefined || grantDisplay === undefined) {
+    return missing(
+      "issued-grant-client-display",
+      "The rendered owner review page and the client_display of the grant issued after that review was approved."
+    );
+  }
+  const unpresented = LINKS.filter((member) => {
+    const carried = grantDisplay[member];
+    return carried !== undefined && !(typeof carried === "string" && pagePresents(html, carried));
+  });
+  return observed(
+    "Captured owner review page and the grant issued by approving it",
+    unpresented.length === 0,
+    "Every policy or terms URI in the issued grant's client_display was presented on the owner page; the grant omits the rest.",
+    `The issued grant's client_display carries ${unpresented.join(" and ")} that the owner page did not present, or presented differently.`
+  );
 }
 
 /** Unknown prose is not a missing notice: the AS need not use the fixture's wording or language. */

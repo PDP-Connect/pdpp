@@ -47,6 +47,7 @@ import type { ReviewWording } from "./consent-artifact.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
 import { observeConsentUiLocale } from "./consent-ui-locale.ts";
 import {
+  requesterGrantLinks,
   requesterLinks,
   requesterMonograms,
   requesterNotice,
@@ -2003,7 +2004,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
   // Each recommendation uses the owner-facing capture and does not infer display from submitted or issued metadata.
   {
     ...defineAuthorizationCase(
-      ["6.1-7", "6.1-12", "6.L1032-1", "6.L1034-1"],
+      ["6.1-7", "6.1-8", "6.1-12", "6.L1032-1", "6.L1034-1"],
       "observable-requester-presentation",
       async (family) => {
         const ask = requireIdentityClient(family);
@@ -2035,9 +2036,17 @@ export const AUTHORIZATION_REVIEW_CASES = [
           review({ name: "J" }),
           review({ name: "M" }),
         ]);
+        // The MUST half of Core 1031 obligation 3 needs a grant: approve the review that carried the links and read the
+        // client_display of the grant that approval issues. Ordinary approval and redemption, nothing forged.
+        const finished = await decidingRun(() => withLinks.finish("approve", withLinks.revision));
+        const code = callback(finished, as.family.client)?.get("code");
+        const reply = code ? await decidingRun(() => client.redeem(code)) : undefined;
+        const grant = reply?.status === 200 ? dataAccessGrant(record(await reply.json()).authorization_details) : undefined;
+        const issued = grant ? record(record(grant.client).client_display) : undefined;
         return {
           byRecord: {
             "6.1-7": requesterLinks(withLinks, links),
+            "6.1-8": requesterGrantLinks(withLinks, issued),
             "6.1-12": requesterNotice(fallback),
             "6.L1032-1": unverifiedIndicator(fallback),
             "6.L1034-1": requesterMonograms([
