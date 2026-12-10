@@ -96,10 +96,12 @@ const NOT_JUDGED_HERE: Readonly<Record<string, string>> = {
   "7-1746-2": "not-verified",
   "7-1746-4": "not-verified",
   "C4-4": "not-verified",
-  "7.L1808-1": "not-verified",
   "AS-43a": "not-applicable",
 };
-const OWNER_VIEW_FREE = ["AS-42b/immediate-erasure-ends-active-grant"];
+const OWNER_VIEW_FREE = [
+  "AS-42b/immediate-erasure-ends-active-grant",
+  "7.L1808-1/recovery-writes-remain-valid-through-the-deletion-bound",
+];
 const eight = cases.filter(({ caseId }) => OWN_HISTORY.includes(caseId));
 
 async function run(
