@@ -144,7 +144,13 @@ test("AS-49 fails when a client claim reaches the page unescaped though the decl
 test("AS-49 fails when the declaration label is lost from the page", async () => {
   const probe = caseNamed("/authorization-family-inert-declaration-review-text");
   const result = await runLegacyFamilyCase(probe, {
-    families: { authorization: withHtml(AS49_SINKS.slice(1).map((text) => `<p>${text}</p>`).join("")) },
+    families: {
+      authorization: withHtml(
+        AS49_SINKS.slice(1)
+          .map((text) => `<p>${text}</p>`)
+          .join("")
+      ),
+    },
   });
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
@@ -269,7 +275,9 @@ function stamping(stamp: (served: number, eligibility: string) => Record<string,
 
 test("a cookie the product varies between two requests of the same owner is not owner state, and no adapter label is needed", async () => {
   const probe = caseNamed("/authorization-family-owner-declaration-failure-is-eligibility");
-  const authorization = stamping((served) => ({ "set-cookie": `review=fixture-transaction-${served}; Secure; HttpOnly` }));
+  const authorization = stamping((served) => ({
+    "set-cookie": `review=fixture-transaction-${served}; Secure; HttpOnly`,
+  }));
   assert.equal((await runLegacyFamilyCase(probe, { families: { authorization } })).outcome, "pass");
   assert.deepEqual(await recordsOf(authorization), { "AS-52a": "pass", "AS-52b": "pass", "AS-52c": "pass" });
 });
@@ -278,6 +286,13 @@ test("a member that is equal for one owner's two requests but differs for the ot
   const found = await recordsOf(stamping((_served, eligibility) => ({ "x-owner-state": eligibility })));
   assert.equal(found["AS-52a"], "fail");
   assert.equal(found["AS-52b"], "fail");
+});
+
+test("a Date header that differs between owners' answers is the time of the answer, not owner state, so AS-52 still passes (Core 1236)", async () => {
+  const authorization = stamping((_served, eligibility) => ({
+    date: eligibility === "eligible" ? "Tue, 10 Dec 2030 12:00:00 GMT" : "Tue, 10 Dec 2030 12:00:07 GMT",
+  }));
+  assert.deepEqual(await recordsOf(authorization), { "AS-52a": "pass", "AS-52b": "pass", "AS-52c": "pass" });
 });
 
 test("a same-owner pair the product answers with two statuses decides nothing", async () => {

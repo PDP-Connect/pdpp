@@ -2380,32 +2380,38 @@ export const AUTHORIZATION_GRANT_CASES = [
     async (family) => {
       // Each seed is read through two issued grants: a view, and a field list that omits the cursor. A record takes
       // the verdict of the facts that decide it, so a missing sort field never fails a record about the floor.
-      const variants = await Promise.all(
-        [SEEDS.dates, SEEDS.instants].map(async (seed) => ({
-          seed,
-          viewName: await retainedViewName(family, seed.stream, [seed.cursor]),
-        }))
+      // Every request below (the declaration read and each issuance) is what the records are judged from.
+      const variants = await decidingRun(() =>
+        Promise.all(
+          [SEEDS.dates, SEEDS.instants].map(async (seed) => ({
+            seed,
+            viewName: await retainedViewName(family, seed.stream, [seed.cursor]),
+          }))
+        )
       );
-      const seen = await Promise.all(
-        variants.map(async ({ seed, viewName }) => {
-          const view = stream(
-            (await issue(family, selection({ streams: [{ name: seed.stream, view: viewName }] }))).grant
-          );
-          const list = stream(
-            (await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }))).grant
-          );
-          const floorKept = (row: Detail) => isDeepStrictEqual(row.required_fields, [FIXTURE.floor]);
-          const carriesFloor = (row: Detail) => Array.isArray(row.fields) && row.fields.includes(FIXTURE.floor);
-          return {
-            viewResolved: !("view" in view) && sameFields(view.fields, [FIXTURE.floor, seed.cursor]) && floorKept(view),
-            sortFrozen: view.sort_field === seed.cursor,
-            sortAbsentWithoutCursor: list.name === seed.stream && !("sort_field" in list),
-            floorStored: floorKept(view) && floorKept(list),
-            floorInFields: carriesFloor(view) && carriesFloor(list),
-            fieldsNotEmpty: [view, list].every((row) => Array.isArray(row.fields) && row.fields.length > 0),
-            requiredPresent: [view, list].every((row) => Array.isArray(row.required_fields)),
-          };
-        })
+      const seen = await decidingRun(() =>
+        Promise.all(
+          variants.map(async ({ seed, viewName }) => {
+            const view = stream(
+              (await issue(family, selection({ streams: [{ name: seed.stream, view: viewName }] }))).grant
+            );
+            const list = stream(
+              (await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }))).grant
+            );
+            const floorKept = (row: Detail) => isDeepStrictEqual(row.required_fields, [FIXTURE.floor]);
+            const carriesFloor = (row: Detail) => Array.isArray(row.fields) && row.fields.includes(FIXTURE.floor);
+            return {
+              viewResolved:
+                !("view" in view) && sameFields(view.fields, [FIXTURE.floor, seed.cursor]) && floorKept(view),
+              sortFrozen: view.sort_field === seed.cursor,
+              sortAbsentWithoutCursor: list.name === seed.stream && !("sort_field" in list),
+              floorStored: floorKept(view) && floorKept(list),
+              floorInFields: carriesFloor(view) && carriesFloor(list),
+              fieldsNotEmpty: [view, list].every((row) => Array.isArray(row.fields) && row.fields.length > 0),
+              requiredPresent: [view, list].every((row) => Array.isArray(row.required_fields)),
+            };
+          })
+        )
       );
       const judge = (
         check: (facts: (typeof seen)[number]) => boolean,
