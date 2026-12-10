@@ -26,6 +26,7 @@ import {
   object,
   observeBlobDelivery,
   rows,
+  servedHandle,
 } from "./resource-family-kit.ts";
 import { active, awaitCacheLapse, open, openOrLocal, read } from "./resource-family-separated.ts";
 
@@ -426,14 +427,21 @@ function readScope(family: ResourcesFamily, get: Reader, witness: Witness, trace
   };
   const path = recordPath(stream);
   async function check(selection: ResourceStreamSelection) {
-    const { token } = await grantOf(family, [selection]);
+    const issued = await grantOf(family, [selection]);
+    const { token } = issued;
     const list = await get(token, path, { limit: "100" });
     const sync = await get(token, path, { limit: "100", changes_since: "beginning" });
-    const detail = await get(token, detailPath(stream, allowed), { instance_id: first });
+    const detail = await get(token, detailPath(stream, allowed), {
+      instance_id: servedHandle(issued, first),
+    });
     // Use a fresh lease with the same frozen selection for the remaining captures.
     const other = await grantOf(family, [selection]);
-    const hiddenDetail = await get(other.token, detailPath(stream, hidden), { instance_id: first });
-    const siblingDetail = await get(other.token, detailPath(stream, allowed), { instance_id: second });
+    const hiddenDetail = await get(other.token, detailPath(stream, hidden), {
+      instance_id: servedHandle(other, first),
+    });
+    const siblingDetail = await get(other.token, detailPath(stream, allowed), {
+      instance_id: servedHandle(other, second),
+    });
     const blob = needed(
       family.fixture.blobs.find(({ instanceId, recordId }) => instanceId === first && recordId === hidden),
       reason.fixture(
@@ -441,7 +449,9 @@ function readScope(family: ResourcesFamily, get: Reader, witness: Witness, trace
         "A fixture blob independently bound to the excluded record"
       )
     );
-    const blobReply = await get(other.token, `/blobs/${encodeURIComponent(blob.id)}`, { instance_id: first });
+    const blobReply = await get(other.token, `/blobs/${encodeURIComponent(blob.id)}`, {
+      instance_id: servedHandle(other, first),
+    });
     for (const exchange of traced ? [list, sync, detail, hiddenDetail, siblingDetail, blobReply] : []) {
       const call = active(exchange, "client", "the four frozen stream constraints and their instance bindings");
       const resolved = needed(
@@ -468,6 +478,7 @@ function readScope(family: ResourcesFamily, get: Reader, witness: Witness, trace
       );
     }
     return {
+      served: servedHandle(issued, first),
       list: list.response,
       sync: sync.response,
       detail: detail.response,
@@ -505,10 +516,10 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
     active(baseline, "client", "the independently issued broad witness grant");
   }
   const allowed = dataOf(baseline.response).find(
-    ({ id, instance_id }) => id === records.shared && instance_id === instances.first
+    ({ id, instance_id }) => id === records.shared && instance_id === servedHandle(positive, instances.first)
   );
   const hidden = dataOf(baseline.response).find(
-    ({ id, instance_id }) => id === records.blobbed && instance_id === instances.first
+    ({ id, instance_id }) => id === records.blobbed && instance_id === servedHandle(positive, instances.first)
   );
   const second = dataOf(baselineSecond.response).find(({ id }) => id === records.shared);
   const bound = object(hidden?.data)[time.field];
@@ -557,7 +568,7 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
       (reply) =>
         decodedListReply(reply) &&
         object(reply.json).has_more === false &&
-        dataOf(reply).some(({ id, instance_id }) => id === records.shared && instance_id === instances.first)
+        dataOf(reply).some(({ id, instance_id }) => id === records.shared && instance_id === sample.served)
     );
   const listAndSync = (sample: typeof restrictedInstance, predicate: (row: Record<string, unknown>) => boolean) =>
     [sample.list, sample.sync].every((reply) => dataOf(reply).every(predicate));
@@ -565,7 +576,7 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
   seen.expect(
     [restrictedInstance, restrictedTime, restrictedFields, restrictedResources].every(goodControls) &&
       decodedRecordReply(restrictedInstance.hidden, records.blobbed) &&
-      listAndSync(restrictedInstance, ({ instance_id }) => instance_id === instances.first) &&
+      listAndSync(restrictedInstance, ({ instance_id }) => instance_id === restrictedInstance.served) &&
       refuse(restrictedTime.hidden) &&
       blobDenied(restrictedTime.blob) &&
       listAndSync(restrictedTime, ({ data }) => {
