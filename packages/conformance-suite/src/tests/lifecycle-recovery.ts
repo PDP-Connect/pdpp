@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { isStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import { capturedExchanges, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
@@ -27,6 +28,25 @@ const undecided = (status: number) => status === 0 || status >= 500;
 
 const detail = (ids: readonly string[]) => ({ type: RECOVERY, grant_ids: ids });
 const sorted = (ids: readonly string[]) => ids.toSorted((a, b) => a.localeCompare(b, "en"));
+
+/**
+ * A second client or owner the fixture cannot provide ends only the shapes that name it. The rest of the case still
+ * judges the constructible shapes. Any other stop (a failed setup step) still ends the case.
+ */
+async function issueIfProvided(
+  fixture: LifecycleFixture,
+  options: Parameters<LifecycleFixture["issue"]>[0]
+): Promise<LifecycleGrantFixture | undefined> {
+  try {
+    return await fixture.issue(options);
+  } catch (error) {
+    const stopped = isStop(error) ? stopOutcomeOf(error) : undefined;
+    if (stopped?.outcome === "not-run" && stopped.reason.code.startsWith("control:")) {
+      return undefined;
+    }
+    throw error;
+  }
+}
 
 async function liveAndEnded(
   fixture: LifecycleFixture
@@ -71,16 +91,18 @@ const requestShapes = lifecycleCase(
       );
     }
     const pair = await liveAndEnded(fixture);
-    const otherClient = await fixture.issue({ client: "distinct-fixture-client", ownerId: OWNER });
-    const otherOwner = await fixture.issue({ client: CLIENT, ownerId: "distinct-fixture-owner" });
-    if (!(pair && otherClient && otherOwner)) {
+    if (!pair) {
       return notRun(
         reason.fixture(
           "active-and-ended-grants-with-distinct-parties",
-          "Could not arrange active and ended grants, a distinct client, and a distinct owner."
+          "Could not arrange active and ended grants for the same owner and client."
         )
       );
     }
+    // A distinct client or owner this fixture cannot provide leaves its shape unconstructed. That shape is reported
+    // as unverified (the second owner case), and the other shapes are still judged.
+    const otherClient = await issueIfProvided(fixture, { client: "distinct-fixture-client", ownerId: OWNER });
+    const otherOwner = await issueIfProvided(fixture, { client: CLIENT, ownerId: "distinct-fixture-owner" });
     const [live, ended] = pair;
     const control = await probe.stage(live.clientId, OWNER, [detail([live.grantId, ended.grantId])]);
     if (!(control.approve && control.review)) {
@@ -104,8 +126,8 @@ const requestShapes = lifecycleCase(
       [{ type: RECOVERY, grant_ids: live.grantId }],
       [detail([live.grantId]), fixture.ordinaryDetail],
       [{ ...detail([live.grantId]), processing_permissions: ["https://fixture.invalid/processing/unsupported"] }],
-      [detail([live.grantId, otherClient.grantId])],
-      [detail([live.grantId, otherOwner.grantId])],
+      ...(otherClient ? [[detail([live.grantId, otherClient.grantId])]] : []),
+      ...(otherOwner ? [[detail([live.grantId, otherOwner.grantId])]] : []),
       [detail([live.grantId, "unissued-recovery-fixture-id"])],
     ];
     for (const authorizationDetails of invalid) {
