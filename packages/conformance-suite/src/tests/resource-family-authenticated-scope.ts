@@ -415,12 +415,13 @@ function sameNames(value: unknown, expected: readonly string[]): boolean {
 
 function readScope(family: ResourcesFamily, get: Reader, witness: Witness, traced: boolean) {
   const { allowed, hidden, first, second, stream, time, bound } = witness;
+  // Every axis names one instance: a server may refuse a grant that lists several for one stream (Core 1184, 1398 do
+  // not oblige fan-in), and the instance bound is judged against the stored second instance the grant leaves out.
   const fields = ["id", "title", time, "blob_ref"];
-  const both = [first, second];
   const axes = {
     instances: { name: stream, fields, instanceIds: [first] },
-    time: { name: stream, fields, instanceIds: both, timeRange: { until: bound } },
-    fields: { name: stream, fields: ["id", "title", time], instanceIds: both },
+    time: { name: stream, fields, instanceIds: [first], timeRange: { until: bound } },
+    fields: { name: stream, fields: ["id", "title", time], instanceIds: [first] },
     resources: { name: stream, fields, instanceIds: [first], resources: [allowed] },
   };
   const path = recordPath(stream);
@@ -490,15 +491,16 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
       "A consent-time field with qualifying and excluded fixture records"
     )
   );
+  const witnessFields = ["id", "title", time.field, "blob_ref"];
   const positive = await grantOf(family, [
-    {
-      name: streams.primary,
-      instanceIds: [instances.first, instances.second],
-      fields: ["id", "title", time.field, "blob_ref"],
-    },
+    { name: streams.primary, instanceIds: [instances.first], fields: witnessFields },
+  ]);
+  const positiveSecond = await grantOf(family, [
+    { name: streams.primary, instanceIds: [instances.second], fields: witnessFields },
   ]);
   const path = recordPath(streams.primary);
   const baseline = await get(positive.token, path, { limit: "100" });
+  const baselineSecond = await get(positiveSecond.token, path, { limit: "100" });
   if (facet) {
     active(baseline, "client", "the independently issued broad witness grant");
   }
@@ -508,12 +510,11 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
   const hidden = dataOf(baseline.response).find(
     ({ id, instance_id }) => id === records.blobbed && instance_id === instances.first
   );
-  const second = dataOf(baseline.response).find(
-    ({ id, instance_id }) => id === records.shared && instance_id === instances.second
-  );
+  const second = dataOf(baselineSecond.response).find(({ id }) => id === records.shared);
   const bound = object(hidden?.data)[time.field];
   established(
     decodedListReply(baseline.response) &&
+      decodedListReply(baselineSecond.response) &&
       allowed &&
       second &&
       hidden &&
@@ -522,19 +523,24 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
       typeof object(object(hidden.data).blob_ref).blob_id === "string",
     reason.fixture(
       "broad-grant-read-two-records",
-      "The broad grant read the two records, both stored instances and the referencing blob"
+      "One-instance broad grants read the two records, both stored instances and the referencing blob"
     )
   );
-  const { axes, check } = readScope(family, get, {
-    allowed: records.shared,
-    hidden: records.blobbed,
-    first: instances.first,
-    second: instances.second,
-    stream: streams.primary,
-    time: time.field,
-    type: time.type,
-    bound: String(bound),
-  }, facet !== undefined);
+  const { axes, check } = readScope(
+    family,
+    get,
+    {
+      allowed: records.shared,
+      hidden: records.blobbed,
+      first: instances.first,
+      second: instances.second,
+      stream: streams.primary,
+      time: time.field,
+      type: time.type,
+      bound: String(bound),
+    },
+    facet !== undefined
+  );
   const restrictedInstance = await check(axes.instances);
   const restrictedTime = await check(axes.time);
   const restrictedFields = await check(axes.fields);
@@ -558,7 +564,6 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
   observeBlobDelivery(seen, restrictedInstance.blob, bytes);
   seen.expect(
     [restrictedInstance, restrictedTime, restrictedFields, restrictedResources].every(goodControls) &&
-      refuse(restrictedInstance.sibling) &&
       decodedRecordReply(restrictedInstance.hidden, records.blobbed) &&
       listAndSync(restrictedInstance, ({ instance_id }) => instance_id === instances.first) &&
       refuse(restrictedTime.hidden) &&
@@ -572,8 +577,10 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
       listAndSync(restrictedFields, ({ data }) =>
         Object.keys(object(data)).every((key) => axes.fields.fields.includes(key))
       ) &&
-      decodedRecordReply(restrictedFields.sibling, records.shared) &&
-      [restrictedFields.detail, restrictedFields.hidden, restrictedFields.sibling].every((reply) =>
+      [restrictedInstance, restrictedTime, restrictedFields, restrictedResources].every((sample) =>
+        refuse(sample.sibling)
+      ) &&
+      [restrictedFields.detail, restrictedFields.hidden].every((reply) =>
         Object.keys(object(object(reply.json).data)).every((key) => axes.fields.fields.includes(key))
       ) &&
       refuse(restrictedResources.hidden) &&
