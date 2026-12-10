@@ -8,8 +8,9 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
+  LockedOwnerControl,
   OwnerSelection,
   OwnerSelectionResult,
   SelectionDecision,
@@ -162,6 +163,37 @@ export async function select(
     })
   | { readonly verdict: CaseVerdict }
 > {
+  const observed = await selectOrLocked(fixture, payload, choice, options, undecidedWithoutReview);
+  if ("locked" in observed) {
+    // A case that does not decide on a locked control cannot carry this owner choice out: the page offers no such control.
+    const [first] = observed.locked;
+    return {
+      verdict: notRun(
+        reason.control(
+          "owner-page.control",
+          `An owner narrowing control for the field ${first?.field} of ${first?.stream} (the page shows it as required)`
+        )
+      ),
+    };
+  }
+  return observed;
+}
+
+/** `select`, except that controls the page locks are returned to the case, which decides what they mean. */
+export async function selectOrLocked(
+  fixture: SelectionFixture,
+  payload: unknown,
+  choice: OwnerSelection | undefined,
+  options?: Parameters<SelectionFixture["submit"]>[1],
+  undecidedWithoutReview = false
+): Promise<
+  | (OwnerSelectionResult & {
+      readonly streamChoices: StreamChoices | undefined;
+      readonly submitted: SelectionOutcome;
+    })
+  | { readonly locked: readonly LockedOwnerControl[]; readonly submitted: SelectionOutcome }
+  | { readonly verdict: CaseVerdict }
+> {
   const staged = await fixture.submit([payload], options);
   if (!staged) {
     return { verdict: inconclusive("No target observation for the staged selection.") } as const;
@@ -203,7 +235,10 @@ export async function select(
     return { verdict: inconclusive("The valid selection produced no decoded owner-review decision.") } as const;
   }
   const { streamChoices } = staged;
-  const result = await staged.choose(choice);
+  const result = await (staged.chooseOrLocked ?? staged.choose)(choice);
+  if (result && "locked" in result) {
+    return { locked: result.locked, submitted: selectionSubmissionOutcome(staged) };
+  }
   return result
     ? { ...result, streamChoices, submitted: selectionSubmissionOutcome(staged) }
     : {
@@ -520,12 +555,90 @@ function narrowingSubject(exercise: (fixture: SelectionFixture) => Promise<CaseV
   };
 }
 
+/** Every field the fixture's required stream names in `minimum.fields`. */
+const MINIMUM_FIELDS: readonly string[] = [FIXTURE.minimum];
+
+const REFUSAL_ARM_DOES_NOT_APPLY =
+  "owner cannot narrow below the minimum: every minimum field is locked as Required on the owner page";
+
+/** The step could not reach approve and the token exchange as shipped: named, so a reader sees why nothing was measured. */
+const notMeasurable = (why: string, evidence?: readonly Evidence[]) =>
+  notRun(reason.input("not-measurable-as-shipped", `Not measurable as shipped: ${why}`), evidence);
+
+/** A verdict from the inclusion leg's setup that decided nothing is the named not-run; one that decided stays. */
+const inclusionSetupVerdict = (verdict: CaseVerdict): CaseVerdict =>
+  verdict.outcome === "inconclusive" ||
+  (verdict.outcome === "not-run" && verdict.reason.code === "input:capability:owner-narrowing")
+    ? notMeasurable(
+        "the owner's approval with only the non-minimum fields unticked did not reach a decision and token exchange on this page",
+        "evidence" in verdict ? verdict.evidence : undefined
+      )
+    : verdict;
+
+/**
+ * Core 1260: "For a retained stream, the AS MUST include every `minimum.fields` member in the resolved field selection."
+ * The grant the owner's approval issued, with only the non-minimum fields unticked, must carry each of them.
+ */
+function missingMinimumFields(row: Record<string, unknown> | undefined): readonly string[] {
+  const fields = row?.fields;
+  return MINIMUM_FIELDS.filter((field) => !(Array.isArray(fields) && fields.includes(field)));
+}
+
+function grantStream(grant: ReturnType<typeof grantFrom>, name: string): Record<string, unknown> | undefined {
+  return Array.isArray(grant?.streams) ? grant.streams.map((row) => object(row)).find((row) => row?.name === name) : undefined;
+}
+
+/**
+ * The refusal arm when the owner's page locks the field the owner would have to remove. Every minimum field locked as
+ * Required means the owner cannot narrow below the minimum on this page (Core 1250 lets an AS offer narrowing, a MAY, and
+ * this one offers none there): the arm does not apply, and it is never a pass, since no refusal was observed.
+ */
+function lockedRefusalArm(locked: readonly LockedOwnerControl[], evidence: readonly Evidence[]): CaseVerdict {
+  const held = (field: string) =>
+    locked.filter((row) => row.stream === FIXTURE.stream && row.field === field && row.outcome === "locked, required");
+  if (!MINIMUM_FIELDS.every((field) => held(field).length > 0)) {
+    return narrowingSubjectNotRun(evidence);
+  }
+  const pages = [...new Set(locked.map((row) => row.page).filter((page): page is string => page !== null))];
+  return notApplicable(
+    `Core line 1250: ${REFUSAL_ARM_DOES_NOT_APPLY} (${pages.length > 0 ? `saved page ${pages.join(", ")}` : "no saved page was kept"}). The inclusion arm found every minimum field in the grant the owner's approval issued.`,
+    {
+      condition: {
+        coreLine: 1250,
+        condition: "Narrowing a retained stream below its minimum is something the AS MAY let the owner do",
+      },
+      evidence: locked.map((row) => ({
+        source: row.page === null ? "the owner page (no page was saved)" : `saved owner page ${row.page}`,
+        observation: `${row.stream}.${row.field}: ${row.outcome} (checkbox disabled and checked, labelled Required)`,
+      })),
+    },
+    evidence
+  );
+}
+
 function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection, timeSubject = false) {
   const exercise = async (fixture: SelectionFixture): Promise<CaseVerdict> => {
-    // Only the time-minimum case is about a date narrowing; the others set up with fields alone.
-    const control = timeSubject ? await narrowingControl(fixture) : await setupControl(fixture);
+    // Only the time-minimum case is about a date narrowing; the others set up with fields alone. The fields-only
+    // control is the inclusion arm: its approval and token exchange are the exchanges its verdict rests on.
+    const control = timeSubject ? await narrowingControl(fixture) : await decidingRun(() => setupControl(fixture));
     if ("verdict" in control) {
-      return control.verdict;
+      return timeSubject ? control.verdict : inclusionSetupVerdict(control.verdict);
+    }
+    if (!timeSubject) {
+      const issued = grantFrom(control.decision);
+      const row = grantStream(issued, FIXTURE.stream);
+      if (!row) {
+        return narrowingNotCarried(control.decision.outcome)
+          ? notMeasurable("the owner's approval was not carried through to a grant", decisive(control.decision.outcome))
+          : fail("The matched authorization meeting the minimum did not issue the expected grant.");
+      }
+      const omitted = missingMinimumFields(row);
+      if (omitted.length > 0) {
+        return fail(
+          `The grant issued after the owner unticked only the non-minimum fields omits the minimum field${omitted.length > 1 ? "s" : ""} ${omitted.join(", ")} of ${FIXTURE.stream} (Core 1260: the AS MUST include every minimum.fields member in the resolved field selection).`,
+          decisive(control.decision.outcome)
+        );
+      }
     }
     if (timeSubject && refusedInMinimumNarrowing(control.decision.outcome)) {
       return fail(
@@ -538,7 +651,11 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
         ? narrowingSubjectNotRun(decisive(control.decision.outcome))
         : fail("The matched authorization meeting the minimum did not issue the expected grant.");
     }
-    const result = await finish(await select(fixture, both, choice));
+    const arm = timeSubject ? await select(fixture, both, choice) : await selectOrLocked(fixture, both, choice);
+    if ("locked" in arm) {
+      return lockedRefusalArm(arm.locked, decisive(control.decision.outcome));
+    }
+    const result = await finish(arm);
     if ("verdict" in result) {
       return result.verdict;
     }
@@ -1671,9 +1788,10 @@ export const SELECTION_RESOLUTION_CASES = [
     narrowingSubject(async (fixture) => {
       const payload = detail([optional, mainStream]);
       const kept = { streams: [optional, fieldMinimum] };
-      const control = await finish(await select(fixture, payload, kept));
+      // The inclusion arm: its approval and token exchange are the exchanges its verdict rests on.
+      const control = await decidingRun(async () => finish(await select(fixture, payload, kept)));
       if ("verdict" in control) {
-        return control.verdict;
+        return inclusionSetupVerdict(control.verdict);
       }
       const rows = grantFrom(control.decision)?.streams;
       if (
@@ -1686,11 +1804,30 @@ export const SELECTION_RESOLUTION_CASES = [
         )
       ) {
         return narrowingNotCarried(control.decision.outcome)
-          ? narrowingSubjectNotRun(decisive(control.decision.outcome))
+          ? notMeasurable("the owner's approval was not carried through to a grant", decisive(control.decision.outcome))
           : fail("The control did not issue both optional streams when the main stream met its minimum.");
       }
+      const omitted = missingMinimumFields(grantStream(grantFrom(control.decision), FIXTURE.stream));
+      if (omitted.length > 0) {
+        return fail(
+          `The grant issued after the owner unticked only the non-minimum fields omits the minimum field${omitted.length > 1 ? "s" : ""} ${omitted.join(", ")} of ${FIXTURE.stream} (Core 1260: the AS MUST include every minimum.fields member in the resolved field selection).`,
+          decisive(control.decision.outcome)
+        );
+      }
+      // The optional stream carries no minimum: it is retained as approved or omitted whole (Core 1260), never retained weaker.
+      const retainedOptional = grantStream(grantFrom(control.decision), FIXTURE.optional);
+      if (retainedOptional && !optional.fields.every((field) => (retainedOptional.fields as unknown[] | undefined)?.includes(field))) {
+        return fail(
+          `The retained optional stream ${FIXTURE.optional} is missing a field the owner approved (${optional.fields.join(", ")}); Core 1260 permits omitting the whole stream, not a weaker retained one.`,
+          decisive(control.decision.outcome)
+        );
+      }
       const weakened = { ...fieldMinimum, fields: [FIXTURE.removable] };
-      const result = await finish(await select(fixture, payload, { streams: [optional, weakened] }));
+      const arm = await selectOrLocked(fixture, payload, { streams: [optional, weakened] });
+      if ("locked" in arm) {
+        return lockedRefusalArm(arm.locked, decisive(control.decision.outcome));
+      }
+      const result = await finish(arm);
       if ("verdict" in result) {
         return result.verdict;
       }
