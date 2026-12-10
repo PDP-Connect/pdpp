@@ -122,3 +122,14 @@ export async function declaredNameRequest(
     ? { kind: "valid", declaredName: kind }
     : undefined;
 }
+
+/** Every stream the retained declaration declares, with the fields its schema declares: what a wildcard must expand to. */
+export async function retainedDeclaredStreams(family: DeclarationReader): Promise<ReadonlyMap<string, readonly string[]>> {
+  const declaration = await selectionDeclaration(family);
+  const streams = (declaration as { streams?: readonly { name?: unknown; schema?: { properties?: Record<string, unknown> } }[] }).streams ?? [];
+  return new Map(
+    streams.flatMap((stream) =>
+      typeof stream.name === "string" ? [[stream.name, Object.keys(stream.schema?.properties ?? {})] as const] : []
+    )
+  );
+}
