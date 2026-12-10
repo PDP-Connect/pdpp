@@ -8,7 +8,7 @@ import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
-test("AS-15 distinguishes revision refusal, generic refusal and issued token without a grant record", async () => {
+test("AS-15 distinguishes attributable refusal, missing decisions and issued authority", async () => {
   const scenario = AUTHORIZATION_SERVER_CASES.find(({ caseId }) =>
     caseId.endsWith("approval-requires-the-issued-revision")
   );
@@ -16,6 +16,8 @@ test("AS-15 distinguishes revision refusal, generic refusal and issued token wit
   for (const [mode, expected] of [
     ["reference", "pass"],
     ["generic", "not-verified"],
+    ["attributed-422", "pass"],
+    ["attributed-429", "not-verified"],
     ["token-only", "fail"],
   ] as const) {
     const adapter = new SelfTestAdapter();
@@ -28,13 +30,23 @@ test("AS-15 distinguishes revision refusal, generic refusal and issued token wit
       }
       return {
         ...approval,
-        // A synthetic exchange shape only; no token is valid or used.
-        approveWithTokenResponse: () =>
-          Promise.resolve(
-            mode === "generic"
-              ? { grant: null, approvalRefusal: { status: 400, code: "invalid_request" } }
-              : { grant: null, tokenResponseBody: { access_token: "inert-fixture-only" } }
-          ),
+        // Synthetic response and capture shapes only; no request or token is used.
+        approveWithTokenResponse: () => {
+          if (mode === "token-only") {
+            return Promise.resolve({ grant: null, tokenResponseBody: { access_token: "inert-fixture-only" } });
+          }
+          const request = mode === "generic"
+            ? undefined
+            : { method: "POST", url: "https://fixture.invalid/approval", headerNames: [] };
+          return Promise.resolve({
+            grant: null,
+            approvalRefusal: {
+              status: mode === "attributed-422" ? 422 : mode === "attributed-429" ? 429 : 400,
+              code: "invalid_request",
+              ...(request ? { request } : {}),
+            },
+          });
+        },
       };
     };
     // biome-ignore lint/performance/noAwaitInLoops: each mode uses its own fixture

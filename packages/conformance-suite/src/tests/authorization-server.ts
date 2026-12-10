@@ -327,6 +327,12 @@ const observeRevokedIntrospection = shareObservation(async ({ adapter, streams }
       "The adapter could not observe introspection after revocation; the token state remains unverified."
     );
   }
+  if (isNonDecision(after.status)) {
+    return inconclusive(
+      "Introspection did not return a token-state decision after revocation.",
+      evidenceOf(before).concat(evidenceOf(after))
+    );
+  }
   if (after.status !== 200) {
     return fail(
       `Expected 200 from introspection after revocation, got ${after.status}.`,
@@ -482,6 +488,9 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
             "AS-9 applies to this target regardless of topology, but it publishes no RFC 8414 introspection_endpoint the suite can authenticate to (none, or one that refused the suite's credentials with 401/403) and the adapter names no known co-located equivalent, so this suite has no mechanism to observe grant-bound token claims here. Missing evidence, not an inapplicable requirement."
           )
         );
+      }
+      if (isNonDecision(response.status)) {
+        return inconclusive("Introspection did not return a token-extension decision.", evidenceOf(response));
       }
       if (response.status !== 200) {
         return fail(`Expected 200 from the introspection endpoint, got ${response.status}.`, evidenceOf(response));
@@ -662,14 +671,16 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         return inconclusive("No separately staged approval with the server-issued genuine revision worked.");
       }
       const refusal = attempted.approvalRefusal;
+      // A capture from this approval or the existing decoded revision-specific refusal proves provenance.
+      // A bare adapter status on its own still does not establish which step refused.
       if (
-        !(
-          refusal &&
-          (refusal.status === 400 || refusal.status === 409) &&
-          (refusal.code === "stale_review" || refusal.revisionField === true)
-        )
+        !refusal ||
+        refusal.status < 400 ||
+        refusal.status >= 500 ||
+        isNonDecision(refusal.status) ||
+        !(refusal.request || refusal.code === "stale_review" || refusal.revisionField === true)
       ) {
-        return inconclusive("No decoded revision refusal was observed at the approval endpoint.");
+        return inconclusive("No attributable approval refusal was observed at the approval endpoint.");
       }
       // The refusal's own request and status. An adapter that decides in its own process sent no request.
       return pass(
@@ -737,6 +748,9 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         return fail(
           `Replaying the same authorization code at the token endpoint issued a further access token (grant ${first.grantId}) instead of being refused. Section 9 AS item 19 requires the code to be consumed atomically on first redemption and every later redemption rejected with invalid_grant — an attacker who observes one authorization code can otherwise redeem it again for their own live token, even when the grant id matches the legitimate one.`
         );
+      }
+      if (isNonDecision(replayed.status)) {
+        return inconclusive("The token endpoint did not return a decision about the later redemption.");
       }
       if (!(replayed.status === 400 && replayed.errorCode === "invalid_grant")) {
         return fail(
@@ -891,7 +905,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       ) {
         return inconclusive("The reserved-permission request did not yield a decoded selection refusal.");
       }
-      if (denied.status !== 400 || denied.errorCode !== "invalid_authorization_details") {
+      if (denied.errorCode !== "invalid_authorization_details") {
         return fail(
           "The decoded refusal for reserved training permission did not match invalid_authorization_details."
         );

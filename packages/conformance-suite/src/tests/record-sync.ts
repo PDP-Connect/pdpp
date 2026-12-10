@@ -341,7 +341,8 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   if (!noChange || noChange.data.some(identity)) {
     return fail("The unchanged control session redelivered the referring row or failed to complete.", evidence);
   }
-  const first = await list({ changes_since: "beginning", limit: "1" });
+  const openingPageQuery = { changes_since: "beginning", limit: "1" };
+  const first = await list(openingPageQuery);
   evidence.push(first.evidence);
   const firstBody = object(first.json);
   const nextCursor = firstBody?.next_cursor;
@@ -373,7 +374,7 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
   if (deleted.status !== 404) {
     return fail("The deleted disposable target was still directly visible.", evidence);
   }
-  const resumedPage = await list({ cursor: nextCursor, limit: "1" });
+  const resumedPage = await list({ ...openingPageQuery, cursor: nextCursor });
   evidence.push(resumedPage.evidence);
   const continuationMissing = undecidedResume(resumedPage);
   if (continuationMissing) {
