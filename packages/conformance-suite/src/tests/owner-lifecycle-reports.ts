@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { CaseStop } from "../harness/case-stop.ts";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -324,11 +325,92 @@ const reports = ownerCase(
   }
 );
 
+/**
+ * Core 1748: every retained report is kept and a correction does not overwrite the earlier one. A deployment that
+ * serves no stored-instruction readback is judged on the owner's own display of its retained reports, sent without
+ * moving or waiting out any clock: an event, a later date and an unknown end, in that order.
+ */
+async function retainedFromOwnerDisplay(fixture: OwnerHistoryFixture, query: Query) {
+  const unjudged = (outcome: AssertionOutcome) => ({
+    "AS-42e": outcome,
+    "C9-4": outcome,
+    "C9-5": outcome,
+    "C9-6": outcome,
+  });
+  const grant = await issue(fixture);
+  await fixture.ownerErase(grant.grantId, "now");
+  const sent = await query(grant);
+  const rawId = instruction(sent, grant.grantId).instruction_id;
+  const id = accepted(sent, grant.grantId) && typeof rawId === "string" && rawId ? rawId : undefined;
+  const sentAt = fixture.now();
+  const token = id ? await recover(fixture, grant) : undefined;
+  if (!(id && token)) {
+    return { "7-1748-3": missingReceipt(), ...unjudged(missingReceipt()) };
+  }
+  const { grantId } = grant;
+  const event = "event: audit closes";
+  const end = sentAt + 2 * DAY;
+  const send = (retainedUntil: string) =>
+    query(
+      grant,
+      {
+        ...reportFields(id, "retained", sentAt),
+        retained_until: retainedUntil,
+        retention_basis: "tax obligation",
+        retention_scope: "invoices",
+      },
+      token
+    );
+  const eventReply = await send(event);
+  const dateReply = await send(iso(end));
+  const unknownReply = await send("unknown");
+  const view = await fixture.ownerHistory.view("erasure");
+  const row = object(ownerRow(view, grantId));
+  const kept = list(row.exceptions);
+  const until = (index: number) => object(kept[index]?.retained_until);
+  const received = kept.map((entry) => Date.parse(String(entry.received_at)));
+  const preserved =
+    kept.length === 3 &&
+    until(0).kind === "event" &&
+    /audit closes/u.test(String(until(0).value)) &&
+    until(1).kind === "date" &&
+    Date.parse(String(until(1).value)) === end &&
+    until(2).kind === "unknown" &&
+    kept.every((entry) => entry.retention_basis === "tax obligation" && entry.retention_scope === "invoices") &&
+    received.every((at, index) => Number.isFinite(at) && (index === 0 || at >= (received[index - 1] ?? 0)));
+  return {
+    "7-1748-3": observed(
+      [eventReply, dateReply, unknownReply].every((reply) => accepted(reply, grantId)) &&
+        preserved &&
+        stage(row.stage) !== "completed",
+      "Every retained report is kept in order with its basis and scope, a later report does not overwrite an earlier one, and a retained report never reads as completed",
+      [eventReply, dateReply, unknownReply, view],
+      [eventReply, dateReply, unknownReply].every(decodedAnswer) && decodedOwner(view)
+    ),
+    ...unjudged({
+      outcome: "not-run",
+      reason: reason.control(
+        "tokens.openOwnerLifecycle.ownerHistory.instruction",
+        "The stored instruction and report ledger, and the clock waits the minute-by-minute correction sequence needs."
+      ),
+    }),
+  };
+}
+
 const retained = ownerCase(
   "retained-report-validation-display-and-history",
   ["7-1748-3", "AS-42e", "C9-4", "C9-5", "C9-6"],
   async (fixture, query) => {
-    const { grant, id, sentAt } = await arrangeReports(fixture, query);
+    const arranged = await arrangeReports(fixture, query).catch((error: unknown) => {
+      if (error instanceof CaseStop && error.outcome.reason.code === INSTRUCTION_READBACK) {
+        return undefined;
+      }
+      throw error;
+    });
+    if (!arranged) {
+      return await retainedFromOwnerDisplay(fixture, query);
+    }
+    const { grant, id, sentAt } = arranged;
     const token = id ? await recover(fixture, grant) : undefined;
     if (!(id && token)) {
       const outcome = missingReceipt();
@@ -445,6 +527,20 @@ const retained = ownerCase(
   }
 );
 
+const INSTRUCTION_READBACK = "control:tokens.openOwnerLifecycle.ownerHistory.instruction";
+
+/** The stored instruction record, or undefined when the deployment serves no such readback. Other stops propagate. */
+async function storedInstruction(fixture: OwnerHistoryFixture, grantId: string) {
+  try {
+    return await fixture.ownerHistory.instruction(grantId);
+  } catch (error) {
+    if (error instanceof CaseStop && error.outcome.reason.code === INSTRUCTION_READBACK) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
 const conveyed = ownerCase(
   "client-erasure-receipt-distinguishes-event-time-and-omission",
   ["D5-5", "D5-6"],
@@ -455,31 +551,33 @@ const conveyed = ownerCase(
     const receiptAt = fixture.now() - MINUTE;
     const explicit = await query(withReceipt, { pdpp_disposition: "delete", reported_at: iso(receiptAt) });
     const omitted = await query(withoutReceipt, { pdpp_disposition: "delete" });
-    const a = await fixture.ownerHistory.instruction(withReceipt.grantId);
-    const b = await fixture.ownerHistory.instruction(withoutReceipt.grantId);
+    // Core 1654 asks what the owner is shown. The stored ledger is a second witness: a deployment that serves no
+    // such readback is judged on the owner's display alone.
+    const a = await storedInstruction(fixture, withReceipt.grantId);
+    const b = await storedInstruction(fixture, withoutReceipt.grantId);
     const displayed = await fixture.ownerHistory.view("erasure");
     const receiptRow = ownerRow(displayed, withReceipt.grantId);
     const omittedRow = ownerRow(displayed, withoutReceipt.grantId);
     return {
       "D5-5": observed(
         accepted(explicit, withReceipt.grantId) &&
-          isDeepStrictEqual(recordedTimes(a, "received"), [receiptAt]) &&
+          (a === undefined || isDeepStrictEqual(recordedTimes(a, "received"), [receiptAt])) &&
           stage(receiptRow.stage) === "receipt-reported" &&
           time(receiptRow.receipt) === receiptAt &&
           (receiptRow.deletionDate === undefined || time(receiptRow.deletionDate) === receiptAt + 30 * DAY),
         "An authenticated client delete records the supplied owner-choice time as the receipt",
-        [explicit, a, displayed],
-        decodedAnswer(explicit) && a.status === 200 && decodedOwner(displayed)
+        [explicit, ...(a ? [a] : []), displayed],
+        decodedAnswer(explicit) && (a === undefined || a.status === 200) && decodedOwner(displayed)
       ),
       "D5-6": observed(
         accepted(omitted, withoutReceipt.grantId) &&
-          recordedTimes(b, "received").length === 0 &&
+          (b === undefined || recordedTimes(b, "received").length === 0) &&
           (stage(omittedRow.stage) === "recorded" || stage(omittedRow.stage) === "sent") &&
           omittedRow.receipt === undefined &&
           omittedRow.deletionDate === undefined,
         "An authenticated client delete without a reported time records no receipt and shows no receipt deadline",
-        [omitted, b, displayed],
-        decodedAnswer(omitted) && b.status === 200 && decodedOwner(displayed)
+        [omitted, ...(b ? [b] : []), displayed],
+        decodedAnswer(omitted) && (b === undefined || b.status === 200) && decodedOwner(displayed)
       ),
     };
   }
