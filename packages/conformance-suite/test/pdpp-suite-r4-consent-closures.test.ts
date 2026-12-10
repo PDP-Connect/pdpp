@@ -85,6 +85,13 @@ test("7.2-16 is Not verified, naming the RS observation, when the target offers 
   assert.match(JSON.stringify(result), RS_OBSERVATION);
 });
 
+test("7.2-16 is Not verified when the RS does not return the active issued grant", async () => {
+  const family: AuthorizationFamily = { ...standIn(), introspect: async () => ({ active: false }) };
+  const [result] = Object.values(await outcomes(DISPLAY_CASE, family));
+  assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+  assert.match(JSON.stringify(result), RS_OBSERVATION);
+});
+
 const RESULT_CASE = "7.3-4";
 
 test("7.3-4 passes on a stand-in that supports a processing permission", async () => {
@@ -97,6 +104,21 @@ test("a grant issued without its expiry fails 7.3-4", async () => {
   const [result] = Object.values(out);
   assert.equal(result?.outcome, "fail", JSON.stringify(result));
   assert.match(JSON.stringify(result), GRANT_EXPIRY);
+});
+
+test("7.3-4 is Not verified when redemption issued no grant", async () => {
+  const base = standIn(undefined, true);
+  const family: AuthorizationFamily = {
+    ...base,
+    request: async (request) => {
+      const response = await base.request(request);
+      return request.method === "POST" && new URL(request.url).pathname === "/token" && response.status === 200
+        ? Response.json({ error: "invalid_grant" }, { status: 400 })
+        : response;
+    },
+  };
+  const [result] = Object.values(await outcomes(RESULT_CASE, family));
+  assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
 });
 
 // Core 1093: processing permissions are optional, so an AS that supports none is judged on the other listed terms and on
