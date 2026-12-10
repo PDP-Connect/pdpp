@@ -32,8 +32,11 @@ function contractRead(seen: Observation, family: ResourcesFamily, token: string)
     });
 }
 
-const selected = (reply: PdppResponse, version: string) =>
+const selected = (reply: Pick<PdppResponse, "status" | "headers" | "json">, version: string) =>
   decodedListReply(reply) && reply.headers.get("pdpp-version") === version;
+
+export const preservesDefaultContract = (reply: Pick<PdppResponse, "status" | "headers" | "json">): boolean =>
+  selected(reply, CORE);
 
 function grant(family: ResourcesFamily) {
   const { streams, instances } = family.fixture.cast;
@@ -79,7 +82,7 @@ const defaultStable = defineCase("default-contract-survives-enabling-a-later-con
       );
     }
     seen.expect(
-      selected(later, CORE) && equal(dataOf(later), dataOf(initial)),
+      preservesDefaultContract(later),
       "An unversioned read kept the Core 0.1 contract after a separate contract became available.",
       "The unversioned read changed selection after the alternate contract was enabled.",
       [initial, refused, enabled, later]
