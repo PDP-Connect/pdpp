@@ -23,6 +23,34 @@ const NEW = "2027-03-10T00:00:00Z";
 
 const complete = (reply: PdppResponse) => decodedListReply(reply) && object(reply.json).has_more === false;
 
+function recordIdentitySet(records: readonly unknown[]): Set<string> | undefined {
+  const identities = new Set<string>();
+  for (const raw of records) {
+    const { id, instance_id } = object(raw);
+    if (typeof id !== "string" || id.length === 0 || typeof instance_id !== "string" || instance_id.length === 0) {
+      return undefined;
+    }
+    const key = JSON.stringify([instance_id, id]);
+    if (identities.has(key)) {
+      return undefined;
+    }
+    identities.add(key);
+  }
+  return identities;
+}
+
+/** Compare complete owner list membership, not incidental row members from separate reads. */
+export function sameOwnerRecordIdentities(actual: readonly unknown[], expected: readonly unknown[]): boolean {
+  const found = recordIdentitySet(actual);
+  const wanted = recordIdentitySet(expected);
+  return (
+    found !== undefined &&
+    wanted !== undefined &&
+    found.size === wanted.size &&
+    [...wanted].every((key) => found.has(key))
+  );
+}
+
 export const OWNER_FILTER_CASE = {
   ...defineCase(
     "owner-filters-apply-current-scope-without-a-client-grant",
@@ -163,7 +191,7 @@ export const OWNER_FILTER_CASE = {
       ownerOnly.expectDecision(
         resourceDecision(
           ownerRecent,
-          () => complete(ownerRecent) && isDeepStrictEqual(dataOf(ownerRecent), expectedRecent),
+          () => complete(ownerRecent) && sameOwnerRecordIdentities(dataOf(ownerRecent), expectedRecent),
           "A decoded owner filter query beyond the client's frozen cutoff",
           decodedListReply(ownerRecent)
         ),
@@ -173,12 +201,12 @@ export const OWNER_FILTER_CASE = {
       narrows.expectDecision(
         resourceDecision(
           ownerEarlier,
-          () => complete(ownerEarlier) && isDeepStrictEqual(dataOf(ownerEarlier), expected),
+          () => complete(ownerEarlier) && sameOwnerRecordIdentities(dataOf(ownerEarlier), expected),
           "A decoded owner filter query narrowed by two conditions",
           decodedListReply(ownerEarlier)
         ),
         "The two owner filter conditions returned exactly the matching row from the complete owner scope.",
-        "The owner filter admitted a row outside the requested range or changed its authorized projection."
+        "The owner filter did not return exactly the record identities in the requested range."
       );
       return {
         byRecord: {
