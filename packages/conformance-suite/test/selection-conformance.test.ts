@@ -1180,6 +1180,42 @@ it("private review permits omitted explanations and rejects every misplaced or l
   );
 });
 
+it("private review masks only members that differ between two identical requests of one owner", async () => {
+  const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/private-review-finishes-before-client-denial")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  const base = before.kind === "client" ? before.transcript : undefined;
+  assert.ok(base);
+  const opened = (session: string, extra: Record<string, unknown> = {}) => ({
+    ...base,
+    headers: {},
+    body: { session_id: session, status: "open", ...extra },
+  });
+  const client = (session: string, extra: Record<string, unknown> = {}): AuthorizationReviewEvent => ({
+    kind: "client",
+    transcript: opened(session, extra),
+  });
+  const control = [opened("s-1"), opened("s-2")] as const;
+  const run = (declinedOpen: AuthorizationReviewEvent, ineligibleOpen: AuthorizationReviewEvent) => {
+    adapter.authorizationPrivacyFixture = async () => ({
+      reviewBoundary: {
+        declined: [declinedOpen, authenticated, completed, denied],
+        ineligible: [ineligibleOpen, authenticated, explained, completed, denied],
+        control,
+      },
+    });
+    return runCase(testCase, makeContext(adapter, []));
+  };
+  assert.equal(legacyOutcomeName((await run(client("a"), client("b"))).outcome), "pass", "session_id varies in the control");
+  assert.equal(
+    legacyOutcomeName((await run(client("a"), client("b", { eligible: false }))).outcome),
+    "fail",
+    "a member the control holds fixed may not change with eligibility"
+  );
+});
+
 it("privacy equivalence withholds a verdict on adapter-labelled values encoding owner eligibility", async () => {
   const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) =>
     caseId.endsWith("/private-review-finishes-before-client-denial")

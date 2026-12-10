@@ -8,6 +8,7 @@ import type {
   AuthorizationReviewEvent,
   PrivateSelectionVariant,
 } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
@@ -178,6 +179,41 @@ function requestUriShape(uri: string) {
   return { prefix: uri.slice(0, cut), length: tail.length, unreserved: /^[A-Za-z0-9._~-]+$/u.test(tail) };
 }
 
+const VARIES_IN_CONTROL = "<varies between two identical requests>";
+
+/** Every member of a transcript as a flat path -> value map, headers by lower-case name. */
+function members(transcript: AuthorizationPrivacyTranscript): Map<string, string> {
+  const out = new Map<string, string>();
+  const visit = (value: unknown, path: string) => {
+    if (typeof value === "object" && value !== null) {
+      for (const [key, entry] of Object.entries(value)) {
+        visit(entry, `${path}.${key}`);
+      }
+    } else {
+      out.set(path, JSON.stringify(value));
+    }
+  };
+  visit(transcript.status, "status");
+  visit(Object.fromEntries(Object.entries(transcript.headers).map(([name, value]) => [name.toLowerCase(), value])), "headers");
+  visit(transcript.body, "body");
+  visit(transcript.callback ?? null, "callback");
+  visit(transcript.transactionStates, "transactionStates");
+  return out;
+}
+
+/**
+ * The members that differ between two identical requests of the same owner: the product's own per-transaction values.
+ * No adapter label decides this; the product shows which members vary.
+ */
+function varyingMembers(pair: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript]) {
+  const [a, b] = [members(pair[0]), members(pair[1])];
+  return new Set([...a.keys(), ...b.keys()].filter((path) => a.get(path) !== b.get(path)));
+}
+
+function comparableWithout(transcript: AuthorizationPrivacyTranscript, varying: ReadonlySet<string>) {
+  return [...members(transcript)].map(([path, value]) => [path, varying.has(path) ? VARIES_IN_CONTROL : value]);
+}
+
 function missingOwnerInteraction(transcript: AuthorizationPrivacyTranscript) {
   const { error, credential } = clientOutcome(transcript);
   return (
@@ -282,7 +318,8 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       "Private ineligibility and ordinary decline expose equivalent responses before authentication and after the owner's interaction ends.",
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
-      const fixture = await adapter.authorizationPrivacyFixture?.();
+      // The flows the fixture ran on the product's routes are what the verdict rests on.
+      const fixture = await decidingRun(async () => await adapter.authorizationPrivacyFixture?.());
       const boundary = fixture?.reviewBoundary;
       if (!boundary) {
         return notRun(
@@ -324,12 +361,18 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
           )
         );
       }
-      if (
-        !isDeepStrictEqual(
-          declineBefore.map((item) => comparable(item)),
-          ineligibleBefore.map((item) => comparable(item))
-        )
-      ) {
+      const control = boundary.control;
+      const varying = control ? varyingMembers(control) : undefined;
+      const sameBefore = varying
+        ? isDeepStrictEqual(
+            declineBefore.map((item) => comparableWithout(item, varying)),
+            ineligibleBefore.map((item) => comparableWithout(item, varying))
+          )
+        : isDeepStrictEqual(
+            declineBefore.map((item) => comparable(item)),
+            ineligibleBefore.map((item) => comparable(item))
+          );
+      if (!sameBefore) {
         return fail(
           "Observable status, headers, redirects, body, or transaction state changed before owner authentication."
         );
