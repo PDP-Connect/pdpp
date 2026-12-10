@@ -127,6 +127,8 @@ export type {
   ResourceGrant,
   ResourceIntrospectionCall,
   ResourceIntrospectionFacet,
+  ResourcePresetRevision,
+  ResourcePresets,
   ResourceProtectedRequest,
   ResourceStreamFixture,
   ResourceStreamSelection,

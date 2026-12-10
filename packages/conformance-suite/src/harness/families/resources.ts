@@ -514,6 +514,19 @@ export const OWNER_QUERY_FAULTS = [
 export type OwnerQueryFault = (typeof OWNER_QUERY_FAULTS)[number];
 
 /** A later revision of the same fixture source, with a different time field on its primary stream. */
+/** The declaration revision the server accepted for a published preset, as its registration answer named it. */
+export interface ResourcePresetRevision {
+  readonly digest: string;
+  readonly version: string;
+}
+
+export interface ResourcePresets {
+  /** Issue an ordinary grant by selecting a preset from the source's current declaration. */
+  readonly grant: (name: string) => Promise<ResourceGrant>;
+  /** Publish a revision that replaces the named preset in the real source declaration; the accepted revision. */
+  readonly publish: (name: string, streams: readonly ResourceStreamSelection[]) => Promise<ResourcePresetRevision>;
+}
+
 export interface ResourceTimeRevision {
   readonly field: string;
   readonly version: string;
@@ -766,6 +779,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly protectedUrl: string;
   /** Publish a new declaration through the operator's normal registration path, preserving the source identity and its records. */
   readonly publishTimeRevision?: (revision: ResourceTimeRevision) => Promise<void>;
+  /**
+   * Preset publication and preset grants on a co-located server, through its ordinary routes: the operator's
+   * declaration registration and the owner's authorization of a request that names a preset. A separated fixture
+   * supplies the same pair on its introspection facet instead.
+   */
+  readonly presets?: ResourcePresets;
   /** Absolute URL the Core endpoint paths extend, as the adapter declares it (no trailing slash). */
   readonly queryBase: string;
   /** Select and confirm Core HTTP 0.1 for ordinary probes on a server that also serves another contract. */

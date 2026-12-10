@@ -1012,8 +1012,16 @@ const lifetime = defineCase("separated-delayed-answers-expire-before-use", ["S10
   return joinOutcomes([await delayedAnswer(family, facet, "60 seconds"), await delayedAnswer(family, facet, "exp")]);
 });
 
-function issuedPreset(grant: ResourceGrant, preset: string, stream: string, fields: readonly string[]): string {
+function issuedPreset(
+  grant: ResourceGrant,
+  preset: string,
+  stream: string,
+  fields: readonly string[],
+  // The revision the server's registration answer accepted, when the publish step reports one: the grant must name it.
+  published: unknown
+): string {
   const issued = object(grant.issuedGrant);
+  const accepted = object(published).version;
   const [row] = Array.isArray(issued.streams) ? issued.streams.map(object) : [];
   const { version } = object(issued.source_declaration);
   return established(
@@ -1022,6 +1030,7 @@ function issuedPreset(grant: ResourceGrant, preset: string, stream: string, fiel
       row?.name === stream &&
       isDeepStrictEqual(row.fields, fields) &&
       typeof version === "string" &&
+      (typeof accepted === "string" ? version === accepted : true) &&
       version,
     reason.fixture(
       "issued-grant-selected-preset-label",
@@ -1031,6 +1040,7 @@ function issuedPreset(grant: ResourceGrant, preset: string, stream: string, fiel
 }
 
 function presetContext(
+  facet: Facet | undefined,
   exchange: Exchange,
   grant: ResourceGrant,
   preset: string,
@@ -1038,6 +1048,10 @@ function presetContext(
   name: string,
   fields: readonly string[]
 ) {
+  // A co-located server's lookups are internal; its issued grant (checked by issuedPreset) is the binding witness.
+  if (facet === undefined) {
+    return;
+  }
   const context = active(exchange, "client", "the issued grant's preset label and frozen fields");
   established(
     context.grantId === grant.grantId &&
@@ -1055,15 +1069,17 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
   // Core 1387, 1407 and 1317 hold on a co-located RS too, so the separated fixture is not required. The case judges the
   // client read only once a changed preset is shown in effect: the issued grant must name the revised declaration.
   const facet = await openOrLocal(family);
+  // A separated fixture publishes and issues through its facet; a co-located server through its own ordinary routes,
+  // whose registration answer names the accepted revision so the issued grant can be held to it.
   const publish = needed(
-    facet?.publishPreset,
+    facet?.publishPreset ?? family.presets?.publish,
     reason.fixture(
       "preset-change-in-effect",
       "A source preset change shown in effect by a declaration or metadata read before the client read"
     )
   );
   const issue = needed(
-    facet?.grantFromPreset,
+    facet?.grantFromPreset ?? family.presets?.grant,
     reason.fixture(
       "preset-change-in-effect",
       "A grant issued from the revised preset, showing the change in effect before the client read"
@@ -1077,11 +1093,11 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
   const selection = (fields: readonly string[]) => [{ name, fields, instanceIds: [instances.first] }];
   const seen = phase("Read under an issued grant after the source preset changes");
 
-  await publish(preset, selection(originalFields));
+  const originalRevision = await publish(preset, selection(originalFields));
   const original = await issue(preset);
-  const originalVersion = issuedPreset(original, preset, name, originalFields);
+  const originalVersion = issuedPreset(original, preset, name, originalFields, originalRevision);
   const before = await read(family, facet, seen, original.token);
-  presetContext(before, original, preset, originalVersion, name, originalFields);
+  presetContext(facet, before, original, preset, originalVersion, name, originalFields);
   const priorData = object(object(before.response.json).data);
   established(
     detail(family, before.response) && priorData.title === titles.sharedFirst && !("body" in priorData),
@@ -1091,15 +1107,15 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
     )
   );
 
-  await publish(preset, selection(currentFields));
+  const currentRevision = await publish(preset, selection(currentFields));
   const current = await issue(preset);
-  const currentVersion = issuedPreset(current, preset, name, currentFields);
+  const currentVersion = issuedPreset(current, preset, name, currentFields, currentRevision);
   established(
     currentVersion !== originalVersion && current.grantId !== original.grantId,
     reason.fixture("separately-issued-grant-revised-preset", "A separately issued grant from the revised preset")
   );
   const fresh = await read(family, facet, seen, current.token);
-  presetContext(fresh, current, preset, currentVersion, name, currentFields);
+  presetContext(facet, fresh, current, preset, currentVersion, name, currentFields);
   const currentData = object(object(fresh.response.json).data);
   established(
     detail(family, fresh.response) && typeof currentData.body === "string" && !("title" in currentData),
@@ -1112,7 +1128,7 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
   // The original grant was read before the revision; read it again only after any cached lookup has lapsed.
   await awaitCacheLapse(original.token);
   const after = await read(family, facet, seen, original.token);
-  presetContext(after, original, preset, originalVersion, name, originalFields);
+  presetContext(facet, after, original, preset, originalVersion, name, originalFields);
   const laterData = object(object(after.response.json).data);
   check(
     seen,
