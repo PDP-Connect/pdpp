@@ -102,7 +102,7 @@ async function observeInvalidRequests(fixture: LifecycleFixture): Promise<CaseVe
       );
     }
   }
-  return { ...pass(exchanges), observation: { kind: "protocol-visible", ...lifecycleProvenance(undefined) } };
+  return { ...pass(exchanges), observation: { kind: "protocol-visible", provenanceNote: LIVE_PROBE_NOTE } };
 }
 
 /**
@@ -153,8 +153,11 @@ async function observeDisabledToken(fixture: LifecycleFixture): Promise<CaseVerd
       exchanges
     );
   }
-  return { ...pass(exchanges), observation: { kind: "protocol-visible", ...lifecycleProvenance(undefined) } };
+  return { ...pass(exchanges), observation: { kind: "protocol-visible", provenanceNote: LIVE_PROBE_NOTE } };
 }
+
+/** A pass from live requests describes the deployment that answered them, not records the operator supplied. */
+const LIVE_PROBE_NOTE = "This Pass describes the answers the deployment gave to the requests the suite sent, as cited.";
 
 /** The groups a deployment can be checked on by an ordinary request when it supplies no passive records. */
 const ACTIVE_PROBES: Partial<Record<WireGroup, (fixture: LifecycleFixture) => Promise<CaseVerdict>>> = {
