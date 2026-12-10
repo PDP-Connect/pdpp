@@ -220,16 +220,7 @@ const sparseCases = [
 
 for (const [suffix, title] of sparseCases) {
   test(`${title} treats 429/503 as unobserved without forgiving a 410 beginning reply`, async (t) => {
-    // The stored-null case reads the stream metadata (its schema-required fields) before each opening sync.
-    const metadata = () => (suffix.startsWith("stored-null") ? [syncReply(200, { schema: { required: ["id"] } })] : []);
-    noTransport(t, [
-      ...metadata(),
-      syncReply(429, {}),
-      ...metadata(),
-      syncReply(503, {}),
-      ...metadata(),
-      syncReply(410, { error: { code: "cursor_expired" } }),
-    ]);
+    noTransport(t, [syncReply(429, {}), syncReply(503, {}), syncReply(410, { error: { code: "cursor_expired" } })]);
     const candidate = syncCase("RS-30/", suffix);
     const adapter = {
       baseUrl: ORIGIN,

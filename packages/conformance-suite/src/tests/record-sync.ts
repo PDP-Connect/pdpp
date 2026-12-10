@@ -208,21 +208,9 @@ async function checkSparseSyncAbsence(context: CaseContext, fixture: SparseProje
       )
     );
   }
-  const metadata = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream)}`), {
-    token: grant.accessToken,
-  });
-  if (isNonDecision(metadata.status)) {
-    return inconclusive(`HTTP ${metadata.status} did not decide the stream metadata read.`, [metadata.evidence]);
-  }
-  const schemaRequired = object(object(metadata.json)?.schema)?.required;
-  const required = (Array.isArray(schemaRequired) ? schemaRequired : []).filter(
-    (field): field is string => typeof field === "string"
-  );
-  if (metadata.status !== 200 || required.length === 0) {
-    return inconclusive("The stream metadata did not publish the schema-required fields the sparse sync must keep.", [
-      metadata.evidence,
-    ]);
-  }
+  // Core 449: a client read's projection is the requested fields plus the grant's `required_fields`, which the product
+  // issued with the grant; the client's stream metadata does not publish the schema's `required` list.
+  const required = requiredFields;
   const allowed = { frozen, required };
   const endpoint = path(`/streams/${encodeURIComponent(stream)}/records`);
   const read = (changesSince: string) =>
