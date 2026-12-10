@@ -310,6 +310,9 @@ function fixture(defect?: string): SelectionFixture {
             if (defect === "round-bound") {
               time = { ...bounds, since: "2026-01-01T00:00:00.123Z" };
             }
+            if (defect === "normalize-bound-offset") {
+              time = { ...bounds, since: "2026-01-01T00:00:00.123456789Z" };
+            }
             if (defect === "collapse-leap-bound") {
               time = { ...bounds, since: "2017-01-01T00:00:00.125Z" };
             }
@@ -1462,11 +1465,28 @@ function compoundWith(
   } as SelectionFixture;
 }
 
-it("AS-11 noncanonical resource: a 5xx that carries an issued grant or token is a failure, not an unread decision", async () => {
+it("AS-11 separates a non-decision from observed issuance and a definite refusal", async () => {
   const testCase = resolutionCase("reject-noncanonical-compound-resource-id");
+  assert.equal(await runWith(testCase, compoundWith([{ outcome: INVALID }])), "pass");
   assert.equal(await runWith(testCase, compoundWith([forbiddenIssuance(503)])), "fail");
+  assert.equal(await runWith(testCase, compoundWith([forbiddenIssuance(429)])), "fail");
   assert.equal(await runWith(testCase, compoundWith([{ outcome: { status: 503 } }])), "not-verified");
+  assert.equal(await runWith(testCase, compoundWith([{ outcome: { status: 429 } }])), "not-verified");
 });
+it("an equivalent UTC instant preserves the bound; rounding it does not", async () => {
+  const testCase = resolutionCase("instant-bounds-retain-precision-and-offset");
+  assert.equal(await runWith(testCase, fixture("normalize-bound-offset")), "pass");
+  assert.equal(await runWith(testCase, fixture("round-bound")), "fail");
+});
+
+it("an unrelated refusal before owner review does not decide what an issued grant freezes", async () => {
+  const testCase = resolutionCase("freeze-included-temporal-cursor-field");
+  const rejected = { ...fixture(), submit: async () => ({ outcome: INVALID }) };
+  assert.equal(await runWith(testCase, rejected), "not-verified");
+  assert.equal(await runWith(testCase, fixture()), "pass");
+  assert.equal(await runWith(testCase, fixture("sort-by-consent-date")), "fail");
+});
+
 
 it("AS-11 noncanonical resource: a later spelling that issues a grant still fails after an earlier 5xx", async () => {
   const testCase = resolutionCase("reject-noncanonical-compound-resource-id");

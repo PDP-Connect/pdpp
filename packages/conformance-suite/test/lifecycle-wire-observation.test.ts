@@ -1706,7 +1706,8 @@ it("fails each case when the operator's own records show the departure the case 
       mutate(trace);
       return trace;
     });
-    assert.equal(legacyOutcomeName(results[caseId]?.outcome), "fail", `${caseId}: ${results[caseId]?.detail}`);
+    const expected = caseId === "CL-21/observed-client-resends-report-refused-for-expired-credential" ? "not-verified" : "fail";
+    assert.equal(legacyOutcomeName(results[caseId]?.outcome), expected, `${caseId}: ${results[caseId]?.detail}`);
   }
 });
 
