@@ -1804,7 +1804,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "The client observed the same PAR, interaction and callback as for an ordinary owner decline.",
         refusedAtReview === undefined
           ? "The client saw a reason that differs from an ordinary owner decline."
-          : `The owner's review of the request answered HTTP ${refusedAtReview} and no review was shown, so the owner could not conclude it and the client received no access_denied callback like an ordinary owner decline's. Fail, under review: Core 1228 and 1232 ask for an owner interaction that ends in the decline the client sees.`
+          : `The owner's review of the request answered HTTP ${refusedAtReview} and no review was shown, so the owner could not conclude it. The client received no authorization response at all: no code, no error and no access_denied callback like an ordinary owner decline's (the dead end; Core 53, 1228, 1232).`
       ),
       unproven
     );

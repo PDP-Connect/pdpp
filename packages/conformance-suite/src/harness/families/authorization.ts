@@ -86,6 +86,12 @@ export interface AuthorizationControls extends FamilyControls {
   readonly loadAuthorizationState: (state: unknown) => Promise<boolean>;
   /** Changes synthetic eligibility without publishing public capabilities. */
   readonly publishNextDeclaration: () => Promise<{ readonly version: string; readonly addedField: string }>;
+  /**
+   * The handle this client holds for a live instance of ANOTHER source the owner holds: well formed and issued by the AS,
+   * naming an instance that exists but is no instance of the fixture source's streams. Null when the owner holds none.
+   * A target without it leaves AS-53's real ineligible-instance arm unavailable; only the ghost arm is judged.
+   */
+  readonly otherSourceInstance?: (clientId: string) => Promise<string | null>;
   readonly setDeclarationLabel: (text: string) => Promise<void>;
   readonly setEligibility: (eligibility: OwnerEligibility) => Promise<void>;
   readonly setIdentifierElection: (clientId: string, election: IdentifierElection) => Promise<boolean>;

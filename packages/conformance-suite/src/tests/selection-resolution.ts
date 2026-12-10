@@ -2091,33 +2091,52 @@ export const SELECTION_RESOLUTION_CASES = [
       ) {
         return fail("The matched control did not authorize both eligible streams.");
       }
-      // The optional stream is made ineligible from the request side, on its own row only: it names an instance handle
-      // that has no eligible instance (Core 1220, 1226), so the owner's connections and the declaration stay as they are.
-      const ineligible = { ...optional, instance_ids: [ineligibleHandle(fixture.instanceId)] };
-      const after = await finish(
-        await select(fixture, detail([required, { ...ineligible, necessity: "required" }]), keepBoth)
-      );
-      if ("verdict" in after) {
-        return after.verdict;
-      }
-      if (!refusedWithoutGrant(after.decision)) {
-        return fail("The required ineligible stream did not result in access_denied.");
-      }
-      // The owner keeps the ineligible optional stream selected, so its absence from the grant is the AS's own
-      // decision to treat it as unapproved, not the owner's omission.
-      const optionalResult = await finish(await select(fixture, detail([required, ineligible]), keepBoth));
-      if ("verdict" in optionalResult) {
-        return optionalResult.verdict;
-      }
-      if (refusedWithoutGrant(optionalResult.decision)) {
-        return notRun(
-          reason.productAnswered(
-            "selectionFixture.submit",
-            "The required case was denied. The deployment did not issue a grant for the optional fallback."
-          )
+      // The optional stream is made ineligible from the request side, on its own row only (Core 1220, 1226): the owner's
+      // connections and the declaration stay as they are. The real arm names this client's handle for a live instance of
+      // another source the owner holds (it exists and is well formed); the ghost arm names the issued handle with its last
+      // character changed. Both are run and recorded; the real arm decides when the target supplies one.
+      const arm = async (handle: string): Promise<CaseVerdict> => {
+        const ineligible = { ...optional, instance_ids: [handle] };
+        const after = await finish(
+          await select(fixture, detail([required, { ...ineligible, necessity: "required" }]), keepBoth)
         );
+        if ("verdict" in after) {
+          return after.verdict;
+        }
+        if (!refusedWithoutGrant(after.decision)) {
+          return fail("The required ineligible stream did not result in access_denied.");
+        }
+        // The owner keeps the ineligible optional stream selected, so its absence from the grant is the AS's own
+        // decision to treat it as unapproved, not the owner's omission.
+        const optionalResult = await finish(await select(fixture, detail([required, ineligible]), keepBoth));
+        if ("verdict" in optionalResult) {
+          return optionalResult.verdict;
+        }
+        if (refusedWithoutGrant(optionalResult.decision)) {
+          return notRun(
+            reason.productAnswered(
+              "selectionFixture.submit",
+              "The required case was denied. The deployment did not issue a grant for the optional fallback."
+            )
+          );
+        }
+        return optionalIneligibleGrantVerdict(fixture, optionalResult.decision, after.decision.outcome);
+      };
+      const other = await fixture.otherSourceInstanceId?.();
+      const ghost = await arm(ineligibleHandle(fixture.instanceId));
+      if (!other) {
+        return ghost;
       }
-      return optionalIneligibleGrantVerdict(fixture, optionalResult.decision, after.decision.outcome);
+      const real = await arm(other);
+      // Both arms are recorded in the verdict that rests on the real instance. A ghost handle answered differently from a
+      // real ineligible instance is an AS-54 equivalence finding.
+      if (real.outcome === "fail") {
+        const note = `Arms: real instance of another source -> ${real.outcome}; ghost handle (last character changed) -> ${ghost.outcome}.${
+          ghost.outcome === real.outcome ? "" : " The two arms were answered differently: an AS-54 equivalence finding."
+        }`;
+        return { ...real, detail: `${real.detail} ${note}` };
+      }
+      return real;
     }
   ),
   selectionCase(

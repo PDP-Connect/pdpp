@@ -1905,11 +1905,20 @@ async function judgePair(
       return judgeApproved(family, probe, mine, label);
     case "review-refused": {
       const matched = control ? await earlyOf(family, control) : undefined;
-      return matched?.hop === "review"
-        ? pair(probe, [...mine.responses, ...matched.responses], { kind: "review-refused" })
-        : pair(probe, mine.responses, {
+      if (matched?.hop !== "review" || !control) {
+        return pair(probe, mine.responses, {
+          kind: "undecided",
+          lacks: `A matched valid request of ${label} that the ${name} shows to the owner, to attribute the owner review's refusal to the declaration`,
+        });
+      }
+      // The matched all-valid request, finished with the owner approving, must issue: only then is the owner review's
+      // refusal of the probe the product's own rejection of it and not a review that refuses everything.
+      const finished = await finishedOf(family, control);
+      return isAcceptedControl(await observedPublicAnswer(family, control, finished))
+        ? pair(probe, [...mine.responses, ...finished.responses], { kind: "review-refused" })
+        : pair(probe, [...mine.responses, ...finished.responses], {
             kind: "undecided",
-            lacks: `A matched valid request of ${label} that the ${name} shows to the owner, to attribute the owner review's refusal to the declaration`,
+            lacks: `A matched valid request of ${label} that the ${name} issues, to attribute the owner review's refusal to the declaration`,
           });
     }
     default:
@@ -2021,14 +2030,36 @@ function severityKey(part: AssertionOutcome): keyof typeof VERDICT_SEVERITY {
   return part.outcome === "not-applicable" ? "pass" : part.outcome;
 }
 
+/**
+ * Records whose duty is the client's terminal answer (Core 53: access_denied; 6.12-13; AS-53b). An owner review that
+ * answers with a 4xx and shows no review leaves the client with no answer, which is the dead end these duties fail on.
+ */
+const TERMINAL_ANSWER_RECORDS: ReadonlySet<string> = new Set(["AS-53", "AS-53a", "AS-53b", "6.12-12", "6.12-13"]);
+
+/** Whether a recorded owner-review 4xx is the rejection a record asks for (a rejection duty, not a terminal answer). */
+export const ownerReviewRefusalRejects = (recordId: string | undefined): boolean =>
+  recordId === undefined || !TERMINAL_ANSWER_RECORDS.has(recordId);
+
 export function deferralOutcome(
   deferrals: readonly Deferral[],
   source: string,
-  acceptance: DeclarationAcceptance
+  acceptance: DeclarationAcceptance,
+  ownerReviewRejects = true
 ): AssertionOutcome {
   const failed = deferrals.find((deferral) => deferral.outcome === "fail");
   if (failed?.outcome === "fail") {
     return withAcceptanceScope(observed(source, false, "", failed.detail), acceptance);
+  }
+  if (!ownerReviewRejects && deferrals.some((deferral) => deferral.outcome === "decided")) {
+    return withAcceptanceScope(
+      observed(
+        source,
+        false,
+        "",
+        "The owner's review answered the request with an error and showed no review, so the client received no terminal answer, and not access_denied (Core 53)."
+      ),
+      acceptance
+    );
   }
   const unverified = deferrals.flatMap((deferral) => (deferral.outcome === "undecided" ? [deferral] : []));
   if (unverified.length === 0 && deferrals.length > 0) {
@@ -2112,7 +2143,8 @@ export function judgeRefusals(
   acceptance: AuthorizationFamily["declarationAcceptance"],
   dependent: ReadonlyMap<number, DeferralObservation | undefined>,
   acceptanceDuty = false,
-  publicOnly = false
+  publicOnly = false,
+  ownerReviewRejects = true
 ): AssertionOutcome {
   const own = indexes.filter((index) => !dependent.has(index));
   const declared = indexes.filter((index) => dependent.has(index));
@@ -2149,7 +2181,8 @@ export function judgeRefusals(
           deferralOutcome(
             observedDeferrals.flatMap((index) => dependent.get(index)?.deferral ?? []),
             source,
-            acceptance
+            acceptance,
+            ownerReviewRejects
           )
         );
       }
@@ -2160,7 +2193,8 @@ export function judgeRefusals(
         deferralOutcome(
           declared.flatMap((index) => dependent.get(index)?.deferral ?? []),
           source,
-          acceptance
+          acceptance,
+          ownerReviewRejects
         )
       );
     }
@@ -2312,7 +2346,8 @@ export function shapeCase(
               acceptance,
               dependent,
               id === entryRequirement,
-              publicEvidenceOnly.includes(id)
+              publicEvidenceOnly.includes(id),
+              ownerReviewRefusalRejects(id)
             ),
             await exchangeEvidence(
               ...controlResponses,
