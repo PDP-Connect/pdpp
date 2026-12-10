@@ -1519,7 +1519,7 @@ const ownerMetadata = defineCase(
     const scope = new Observation("Owner stream metadata access within the fixture's store", true);
     const contents = new Observation("Owner stream metadata versus independently arranged current capabilities", true);
     const owner = needed(family.ownerToken, reason.control("resources.ownerToken", "Owner token for the store"));
-    let populatedQuery = false;
+    let populated = false;
     for (const name of [names.primary, names.related]) {
       // biome-ignore lint/performance/noAwaitInLoops: each observation binds its response to its own seeded stream.
       const response = await scope.get(family, `/streams/${encodeURIComponent(name)}`, { token: owner });
@@ -1566,7 +1566,9 @@ const ownerMetadata = defineCase(
         );
         continue;
       }
-      populatedQuery ||= Object.keys(expected.query).length > 0;
+      // The seed must put at least one capability container in the answer: a query capability, a view or a relationship.
+      // An all-empty seed would pass an owner document that carries the three containers and nothing in them.
+      populated ||= Object.keys(expected.query).length > 0 || expected.views.length > 0 || expected.relationships.length > 0;
       contents.expectResponse(
         response,
         readable &&
@@ -1579,9 +1581,9 @@ const ownerMetadata = defineCase(
         "A deciding owner metadata reply to compare with the seeded capabilities"
       );
     }
-    if (!populatedQuery) {
+    if (!populated) {
       contents.unresolved(
-        "An independent positive seed of current owner query capabilities, rather than empty container shape only"
+        "An independent positive seed of at least one current owner capability (a query capability, a view or a relationship), rather than empty container shape only"
       );
     }
     const caseId = "RS-14/owner-stream-metadata-is-whole";

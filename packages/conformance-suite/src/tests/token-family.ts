@@ -3684,9 +3684,11 @@ async function selfContainedRevocation(
 }
 
 /**
- * AS-18b: what the AS returns to the client itself. The client-facing answers are the token response and the
- * introspection answer to the client's own credential. `family.introspect` is the resource server's channel,
- * where Core 2002 puts the bindings, so it never decides this record.
+ * AS-18b: what the AS returns to the client itself. The client-facing answers are the token response, the
+ * introspection answer to the client's own credential (a refusal is an answer) and the client's records response.
+ * `family.introspect` is the resource server's channel, where Core 2002 puts the bindings, so it never decides this
+ * record by what it returns; it only shows, when the client's own call is refused, that the member exists for the
+ * token and is withheld.
  */
 async function bindingsToClient(
   family: TokenLifecycleFamily,
@@ -3705,19 +3707,48 @@ async function bindingsToClient(
     return unresolved(source, "An introspection answer to the client's own credential");
   }
   // Positive control: the product answered the client's own credential with a decoded introspection response (HTTP 200
-  // and a boolean active). An unavailable, refused or undecodable answer lacks the member only because nothing was read.
+  // and a boolean active). An unavailable, unauthorised or undecodable answer lacks the member only because nothing was read.
   const answered = object(answer.body);
-  if (answer.status !== 200 || typeof answered.active !== "boolean") {
-    return unresolved(
+  if (answer.status === 200 && typeof answered.active === "boolean") {
+    return observed(
       source,
-      `A decoded introspection answer (HTTP 200 with a boolean active) to the client's own credential, not HTTP ${answer.status}`
+      !("pdpp_instance_bindings" in answered),
+      `The token response carried no pdpp_instance_bindings, and the introspection endpoint answered the client's own credential with HTTP ${answer.status} and no pdpp_instance_bindings.`,
+      `The introspection endpoint answered the client's own credential with HTTP ${answer.status} and pdpp_instance_bindings.`
     );
   }
+  // A deployment may refuse the client's own introspection call (HTTP 401 or 403 with an error object): the AS then
+  // returns the client nothing there. The duty is "never to a client", so it is decided on every output the client
+  // receives, and only when the member demonstrably exists for this token on the resource server's channel (a control
+  // that it is withheld, not absent). A 5xx or an undecodable body is no refusal and decides nothing.
+  const refused = (answer.status === 401 || answer.status === 403) && typeof answered.error !== "undefined";
+  if (!refused) {
+    return unresolved(
+      source,
+      `A decoded introspection answer (HTTP 200 with a boolean active) or a decoded refusal (HTTP 401 or 403 with an error member) to the client's own credential, not HTTP ${answer.status}`
+    );
+  }
+  const resourceServer = object(tokenObservation(await family.introspect(granted.token).catch(() => undefined)).body);
+  if (!("pdpp_instance_bindings" in resourceServer)) {
+    return unresolved(
+      source,
+      "The resource server's introspection answer for this token carrying pdpp_instance_bindings, to show the member exists and is withheld from the client"
+    );
+  }
+  const read = await family.read(granted.token).catch(() => undefined);
+  if (read === undefined || read.status !== 200) {
+    return unresolved(source, "A decoded records response to the client's own token");
+  }
+  const readText = await read.text().catch(() => undefined);
+  if (readText === undefined) {
+    return unresolved(source, "A decoded records response to the client's own token");
+  }
+  const clientOutputs = [JSON.stringify(granted.body), JSON.stringify(answer.body), readText, [...read.headers].join("\n")];
   return observed(
     source,
-    !("pdpp_instance_bindings" in answered),
-    `The token response carried no pdpp_instance_bindings, and the introspection endpoint answered the client's own credential with HTTP ${answer.status} and no pdpp_instance_bindings.`,
-    `The introspection endpoint answered the client's own credential with HTTP ${answer.status} and pdpp_instance_bindings.`
+    clientOutputs.every((output) => !output.includes("pdpp_instance_bindings")),
+    `The resource server's introspection of this token carries pdpp_instance_bindings. The client's own introspection call was refused with HTTP ${answer.status}, and neither that refusal, the token response nor the client's records response (HTTP ${read.status}) carried pdpp_instance_bindings.`,
+    "A client-facing output (token response, introspection refusal or records response) carried pdpp_instance_bindings."
   );
 }
 
