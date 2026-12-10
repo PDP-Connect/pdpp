@@ -31,10 +31,10 @@ import {
 } from "../harness/http.ts";
 import { isValidMediaType } from "../harness/media-type.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notApplicable, notRun, pass, suiteError, warning } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass, suiteError, warning } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
-import type { AssertionEvidence, Evidence } from "../report/result.ts";
+import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { object, rows } from "./record-wire.ts";
@@ -2298,7 +2298,6 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
       const evidence: Evidence[] = [];
       let range: { stream: SeededStream; field: string; operator: string } | undefined;
-      let declarationEvidence: AssertionEvidence | undefined;
       if (owner) {
         for (const candidate of populated) {
           // biome-ignore lint/performance/noAwaitInLoops: stop at the first stream whose own metadata declares a range filter.
@@ -2324,12 +2323,6 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
             break;
           }
         }
-        declarationEvidence = {
-          source: `GET /streams/{stream} (owner stream metadata) for ${populated.map((s) => s.name).join(", ")}`,
-          observation: range
-            ? `query.range_filters declares ${range.operator} for ${range.field} on ${range.stream.name}.`
-            : "No populated seeded stream's query.range_filters declares a range operator for one of its fields.",
-        };
       }
 
       const stream = range?.stream ?? first;
@@ -2393,26 +2386,16 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (range) {
         return pass(evidence);
       }
-      // Core 2234 binds a declared filter too, but no stream of this product declares one to send. A pass on the
-      // undeclared shapes alone would not show that the declared shape is refused.
-      if (!(owner && declarationEvidence)) {
-        return notRun(
-          reason.control(
-            "ownerToken",
-            "An owner token to read the product's own query.range_filters declaration, so the declared-filter leg can be judged."
-          )
-        );
-      }
-      return notApplicable(
-        "Core line 2234: the product declares no range filter on a populated seeded stream, so the declared-filter leg has nothing to send; the undeclared-field and unknown-operator legs were refused with 400 invalid_request.",
-        {
-          condition: {
-            coreLine: 2234,
-            condition: "a client-token filter[...] on a field the stream's metadata declares as a range filter",
-          },
-          evidence: [declarationEvidence],
-        },
-        evidence
+      // Core 2234 is unconditional (records 8.L2234a and 8.L2234b have no planned trigger), so a product that declares
+      // no range filter does not make the duty not applicable. The declared-filter leg cannot be sent, and a pass on
+      // the undeclared shapes alone would not show that the declared shape is refused.
+      return notRun(
+        reason.fixture(
+          "declared-range-filter",
+          owner
+            ? "A populated seeded stream whose own owner metadata (query.range_filters) declares a range operator on one of its fields; none of the populated seeded streams does."
+            : "An owner token to read the product's own query.range_filters declaration, so the declared-filter leg can be judged."
+        )
       );
     },
   },
