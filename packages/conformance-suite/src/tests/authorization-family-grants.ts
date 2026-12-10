@@ -669,6 +669,30 @@ function canonicalStreamRows(rows: readonly (object & { readonly name?: unknown 
     .sort((left, right) => String(left.name).localeCompare(String(right.name)));
 }
 
+/** Names where reviewed stream rows and granted stream rows differ: a key on one side only, or a key with other content. */
+function streamRowsDifference(
+  review: readonly Record<string, unknown>[] | undefined,
+  grant: readonly Record<string, unknown>[] | undefined
+): string {
+  if (review === undefined || grant === undefined) {
+    return `review ${review === undefined ? "absent" : "present"}, grant ${grant === undefined ? "absent" : "present"}`;
+  }
+  if (review.length !== grant.length) {
+    return `${review.length} reviewed streams, ${grant.length} granted`;
+  }
+  const notes = review.flatMap((row, index) => {
+    const other = record(grant[index]);
+    return [...new Set([...Object.keys(row), ...Object.keys(other)])]
+      .filter((key) => !isDeepStrictEqual(row[key], other[key]))
+      .map((key) =>
+        key in row && key in other
+          ? `${shownValue(row.name)} ${key} differs (reviewed ${JSON.stringify(row[key])?.length ?? 0} chars, granted ${JSON.stringify(other[key])?.length ?? 0} chars)`
+          : `${shownValue(row.name)} ${key} only in the ${key in row ? "review" : "grant"}`
+      );
+  });
+  return notes.join("; ") || "rows are equal";
+}
+
 /** A wildcard expands to the stream's declared fields and nothing else. The fixture documents only that the
  * optional stream requires the floor field, so it is held to the floor plus fields the fixture names. */
 function declaresExactly(name: string, fields: readonly unknown[]): boolean {
@@ -2355,7 +2379,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         Array.isArray(currentFields) && currentFields.includes(next.addedField),
       "the grant after refresh equals the old grant": isDeepStrictEqual(oldGrant, refreshed),
       // Field and handle lists are sets: the review and the grant may list them in different orders.
-      [`the pending review's streams equal the old grant's streams (review ${shownValue(canonicalStreamRows(oldReview.shown?.streams))}, grant ${shownValue(canonicalStreamRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined))})`]:
+      [`the pending review's streams equal the old grant's streams (${streamRowsDifference(canonicalStreamRows(oldReview.shown?.streams), canonicalStreamRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined))})`]:
         isDeepStrictEqual(
           canonicalStreamRows(oldReview.shown?.streams),
           canonicalStreamRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined)
