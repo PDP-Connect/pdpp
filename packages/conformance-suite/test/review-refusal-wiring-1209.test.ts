@@ -29,9 +29,11 @@ const request = (changes: Record<string, unknown>) => ({
 
 test("a request is marked only when every preset and view it names is in the retained declaration", async () => {
   const marked = { kind: "valid", reviewResolution: "declared-selection" };
+  const preset = { ...marked, declaredName: "preset" };
+  const view = { ...marked, declaredName: "view" };
   const cases: readonly [string, Record<string, unknown>, unknown][] = [
-    ["a declared preset", { streams: undefined, selection_preset: "library-minimum" }, marked],
-    ["a declared view", { streams: [{ name: FIXTURE.stream, view: "owner-reading" }] }, marked],
+    ["a declared preset", { streams: undefined, selection_preset: "library-minimum" }, preset],
+    ["a declared view", { streams: [{ name: FIXTURE.stream, view: "owner-reading" }] }, view],
     ["a wildcard", { streams: [{ name: "*", fields: ["*"] }] }, marked],
     ["an undeclared preset", { streams: undefined, selection_preset: "invented" }, undefined],
     ["an undeclared view", { streams: [{ name: FIXTURE.stream, view: "invented" }] }, undefined],
