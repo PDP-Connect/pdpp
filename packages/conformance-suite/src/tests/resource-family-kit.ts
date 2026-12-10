@@ -487,16 +487,6 @@ export async function grantOf(family: ResourcesFamily, streams: readonly Resourc
   try {
     return await family.grant(streams);
   } catch (error) {
-    if (
-      error instanceof ProductAnswer &&
-      error.errorCode === "unsupported_instance_fan_in" &&
-      streams.some(({ instanceIds }) => instanceIds.length > 1) &&
-      family.ownerToken
-    ) {
-      // Core 1184 and 1398 do not oblige an authorization server to issue fan-in. The case still asks the server for
-      // the grant first; on that named refusal it reads under the owner's scope, which covers several instances.
-      return { grantId: "owner-scope", ownerScope: true as const, token: family.ownerToken } satisfies ResourceGrant;
-    }
     if (error instanceof CaseStop || error instanceof ProductAnswer) {
       throw error;
     }
@@ -505,6 +495,45 @@ export async function grantOf(family: ResourcesFamily, streams: readonly Resourc
       error
     );
   }
+}
+
+/** The server's named refusal of a grant that lists several instances for one stream (Core 1184 and 1398 do not oblige it). */
+export const isFanInRefusal = (error: unknown): error is ProductAnswer =>
+  error instanceof ProductAnswer && error.errorCode === "unsupported_instance_fan_in";
+
+export interface GrantFor {
+  readonly grant: ResourceGrant;
+  /** The selections this grant was issued for. */
+  readonly selections: readonly ResourceStreamSelection[];
+}
+
+/**
+ * The grants a case reads under. It asks for the grant the case needs; when the server refuses a stream that lists
+ * several instances with `unsupported_instance_fan_in`, it asks for one grant per instance instead, each listing that
+ * one handle. The case judges each, and reports the part that only a response spanning instances shows as not
+ * arranged (`fanInRefused`). Any other answer passes through unchanged.
+ */
+export async function grantsOf(
+  family: ResourcesFamily,
+  selections: readonly ResourceStreamSelection[]
+): Promise<{ readonly fanInRefused: boolean; readonly issued: readonly GrantFor[] }> {
+  try {
+    return { fanInRefused: false, issued: [{ grant: await grantOf(family, selections), selections }] };
+  } catch (error) {
+    if (!(isFanInRefusal(error) && selections.some(({ instanceIds }) => instanceIds.length > 1))) {
+      throw error;
+    }
+  }
+  const instances = [...new Set(selections.flatMap(({ instanceIds }) => instanceIds))];
+  const issued: GrantFor[] = [];
+  for (const instance of instances) {
+    const own = selections
+      .filter(({ instanceIds }) => instanceIds.includes(instance))
+      .map((selection) => ({ ...selection, instanceIds: [instance] }));
+    // biome-ignore lint/performance/noAwaitInLoops: one grant at a time
+    issued.push({ grant: await grantOf(family, own), selections: own });
+  }
+  return { fanInRefused: true, issued };
 }
 
 /** A case over the inventory records it observes. The first id keys the case and its fault. */

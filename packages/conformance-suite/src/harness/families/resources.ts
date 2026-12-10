@@ -80,12 +80,6 @@ export interface ResourceGrant {
   readonly issuanceCapture?: PdppResponse;
   /** Frozen grant from the target's own issuance response when it exposes one. */
   readonly issuedGrant?: unknown;
-  /**
-   * Set when the target refused a grant listing more than one instance for a stream (`unsupported_instance_fan_in`;
-   * Core 1184 and 1398 constrain what fan-in means, not whether an authorization server issues it) and the case
-   * went on under the owner's own scope, which covers several instances. The bearer is the owner's, not a client's.
-   */
-  readonly ownerScope?: true;
   /** Bearer for exactly this grant. */
   readonly token: string;
 }
