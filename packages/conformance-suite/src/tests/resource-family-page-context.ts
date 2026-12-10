@@ -103,13 +103,9 @@ export const PAGE_CONTEXT_CASE = defineCase(
         "The target supplies no owner credentials varying just subject or effective scope, and no equivalent view."
       )
     );
-    const write = needed(
-      family.controls?.write,
-      reason.control(
-        "resources.controls.write",
-        "The target supplies no way to arrange two eligible expansion parents."
-      )
-    );
+    // A leg the product cannot offer is left out only when the target states why (Core 2228: owner expansion, owner
+    // filters and a second subject are each optional for an owner read); the statement is part of the outcome.
+    const statedAbsent = (leg: "expansion" | "filter" | "subject") => family.unavailable?.[`ownerQuery.${leg}`];
     const { cast, streams } = family.fixture;
     const primary = needed(
       streams.find(({ name }) => name === cast.streams.primary),
@@ -131,31 +127,57 @@ export const PAGE_CONTEXT_CASE = defineCase(
       reason.fixture("two-separately-issued-grants-selection", "Two separately issued grants for the same selection.")
     );
     const seen = new Observation("One changed first-page context dimension at a time", true);
-    const expansion = needed(
-      ownerQuery.expansion,
-      reason.fixture("owner-query-expansion-fixture", "The target supplies no owner expansion fixture.")
-    );
+    const expansion = statedAbsent("expansion")
+      ? undefined
+      : needed(
+          ownerQuery.expansion,
+          reason.fixture("owner-query-expansion-fixture", "The target supplies no owner expansion fixture.")
+        );
+    const subject = statedAbsent("subject")
+      ? undefined
+      : needed(
+          authority.otherSubject,
+          reason.fixture(
+            "owner-credentials-varying-just-subject",
+            "The target supplies no owner credential for another subject."
+          )
+        );
+    for (const leg of ["expansion", "filter", "subject"] as const) {
+      const statement = statedAbsent(leg);
+      if (statement) {
+        seen.expect(true, `The ${leg} legs do not apply to this owner surface: ${statement}`, "");
+      }
+    }
     const ownerView = needed(
       ownerQuery.view,
       reason.fixture("owner-query-view-fixture", "The target supplies no published owner view.")
     );
-    await write({
-      kind: "upsert",
-      stream: expansion.stream,
-      instanceId: cast.instances.first,
-      id: "cursor-parent-control",
-      data: { id: "cursor-parent-control", label: "Second expansion parent" },
-    });
+    if (expansion) {
+      const write = needed(
+        family.controls?.write,
+        reason.control(
+          "resources.controls.write",
+          "The target supplies no way to arrange two eligible expansion parents."
+        )
+      );
+      await write({
+        kind: "upsert",
+        stream: expansion.stream,
+        instanceId: cast.instances.first,
+        id: "cursor-parent-control",
+        data: { id: "cursor-parent-control", label: "Second expansion parent" },
+      });
+    }
 
     const client = { stream: primary.name, token: firstGrant.token };
     const ownerContext = { stream: primary.name, token: owner };
     const view = { ...ownerContext, query: { view: ownerView } };
-    const expanded = {
+    const expanded = expansion && {
       ...ownerContext,
       stream: expansion.stream,
       query: { "expand[]": expansion.many, [`expand_limit[${expansion.many}]`]: "1" },
     };
-    const onlyExpansion = { ...expanded, query: { "expand[]": expansion.many } };
+    const onlyExpansion = expanded && expansion && { ...expanded, query: { "expand[]": expansion.many } };
     const sync = { ...ownerContext, query: { changes_since: "beginning" } };
     const complete = await read(family, seen, sync, "100");
     const checkpoint = object(complete.json).next_changes_since;
@@ -177,11 +199,15 @@ export const PAGE_CONTEXT_CASE = defineCase(
         ["order", { ...client, query: { order: "asc" } }],
       ])),
       ...(await matrix(family, seen, ownerContext, [
-        [
-          "owner subject",
-          { ...ownerContext, token: authority.otherSubject.token },
-          (reply) => dataOf(reply).some(({ id }) => id === authority.otherSubject.visibleId),
-        ],
+        ...(subject
+          ? ([
+              [
+                "owner subject",
+                { ...ownerContext, token: subject.token },
+                (reply: PdppResponse) => dataOf(reply).some(({ id }) => id === subject.visibleId),
+              ],
+            ] as const satisfies readonly Variation[])
+          : []),
         [
           "effective owner scope",
           { ...ownerContext, token: authority.narrowerScope.token },
@@ -189,24 +215,32 @@ export const PAGE_CONTEXT_CASE = defineCase(
             dataOf(reply).length > 0 &&
             dataOf(reply).every(({ instance_id }) => instance_id !== authority.narrowerScope.excludedInstance),
         ],
-        [
-          "exact filter",
-          { ...ownerContext, query: { "filter[title]": cast.titles.sharedFirst } },
-          (reply) => dataOf(reply).some(({ id }) => id === cast.records.shared),
-        ],
-        [
-          "range filter",
-          { ...ownerContext, query: { "filter[created_at][gte]": "2026-01-01T00:00:00Z" } },
-          (reply) => dataOf(reply).some(({ id }) => id === cast.records.shared),
-        ],
+        ...(statedAbsent("filter")
+          ? []
+          : ([
+              [
+                "exact filter",
+                { ...ownerContext, query: { "filter[title]": cast.titles.sharedFirst } },
+                (reply: PdppResponse) => dataOf(reply).some(({ id }) => id === cast.records.shared),
+              ],
+              [
+                "range filter",
+                { ...ownerContext, query: { "filter[created_at][gte]": "2026-01-01T00:00:00Z" } },
+                (reply: PdppResponse) => dataOf(reply).some(({ id }) => id === cast.records.shared),
+              ],
+            ] as const satisfies readonly Variation[])),
       ])),
       ...(await matrix(family, seen, view, [
         ["view identity", { ...view, query: { view: authority.equivalentView } }],
       ])),
-      ...(await matrix(family, seen, onlyExpansion, [["expand[]", { ...ownerContext, stream: expansion.stream }]])),
-      ...(await matrix(family, seen, expanded, [
-        ["expand_limit", { ...expanded, query: { ...expanded.query, [`expand_limit[${expansion.many}]`]: "2" } }],
-      ])),
+      ...(onlyExpansion && expansion
+        ? await matrix(family, seen, onlyExpansion, [["expand[]", { ...ownerContext, stream: expansion.stream }]])
+        : []),
+      ...(expanded && expansion
+        ? await matrix(family, seen, expanded, [
+            ["expand_limit", { ...expanded, query: { ...expanded.query, [`expand_limit[${expansion.many}]`]: "2" } }],
+          ])
+        : []),
       ...(await matrix(family, seen, sync, [
         ["changes_since token", { ...sync, query: { changes_since: prior } }],
         ["changes_since presence", ownerContext],

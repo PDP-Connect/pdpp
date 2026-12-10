@@ -465,7 +465,7 @@ export interface OwnerQueryFixture {
     /** Two names resolving to the same explicit field set. */
     readonly equivalentView: string;
     /** These owner bearers vary exactly one dimension from the fixture's main owner. */
-    readonly otherSubject: { readonly token: string; readonly visibleId: string };
+    readonly otherSubject?: { readonly token: string; readonly visibleId: string };
     readonly narrowerScope: { readonly token: string; readonly excludedInstance: string };
   };
   readonly scope?: {
@@ -696,6 +696,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * the operator's diagnostic sink; a present trace with reported=false records a complete capture.
    */
   readonly openFailureProbe?: (kind: ResourceFailureKind) => Promise<ResourceFailureProbe>;
+  /**
+   * End one of the owner's connections through the deployment's own owner route and return its answer. Offer it only
+   * on a disposable deployment: a connection ended this way is not restored.
+   */
+  readonly disconnectOwnerInstance?: (instanceId: string) => Promise<PdppResponse>;
   /** Open the complete configured inventory of independently reachable protected sources in one deployment. */
   readonly openProtectedSources?: () => Promise<{
     readonly sources: readonly ResourcesFamily[];

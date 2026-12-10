@@ -574,6 +574,7 @@ async function ownerContexts(context: CaseContext, family: Family) {
     token,
   };
   const notConstructed: string[] = [];
+  const notApplicable: string[] = [];
   const variants: Variant[] = [
     { label: `the owner fields selection ${primary.fields[0]}`, query: { fields: primary.fields[0] } },
     { label: "the opposite order", query: { order: "asc" } },
@@ -612,12 +613,15 @@ async function ownerContexts(context: CaseContext, family: Family) {
       label: "another owner subject",
       token: foreignToken,
     });
+  } else if (adapter.unavailable?.foreignSubjectOwnerToken) {
+    // The target states why it has no second subject (a single-owner deployment, ruling 05:13Z, Q-RV): the leg does not apply.
+    notApplicable.push(`another owner subject does not apply: ${adapter.unavailable.foreignSubjectOwnerToken}`);
   } else {
     notConstructed.push(
       "another owner subject (no foreignSubjectOwnerToken, or no foreignSubjectRecordIds naming that subject's own records)"
     );
   }
-  return { notConstructed, origin, variants } as const;
+  return { notApplicable, notConstructed, origin, variants } as const;
 }
 
 async function ownerContextVerdict(context: CaseContext, family: Family): Promise<CaseVerdict> {
@@ -628,6 +632,9 @@ async function ownerContextVerdict(context: CaseContext, family: Family): Promis
   }
   return await judged(subject, async (walk) => {
     await walkFamily(context.adapter, family, plan.origin, plan.variants, walk);
+    if (walk.observed.length > 0) {
+      walk.observed.push(...plan.notApplicable);
+    }
     return plan.notConstructed;
   });
 }

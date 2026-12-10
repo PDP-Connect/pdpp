@@ -869,6 +869,39 @@ async function ownerBindingReads(
   }
 }
 
+/**
+ * The same owner list on each side of the owner ending one connection through the product's own owner route, for a
+ * deployment with no cooperating authorization server to withdraw a binding. The disconnect is an arrangement the
+ * disposable deployment makes; its answer is read, never assumed.
+ */
+async function ownerReadsAroundDisconnect(
+  family: ResourcesFamily,
+  seen: Observation,
+  path: string,
+  query: Record<string, string>
+) {
+  const disconnect = needed(
+    family.disconnectOwnerInstance?.bind(family),
+    reason.control("resources.disconnectOwnerInstance", "An owner route that ends one of the owner's connections")
+  );
+  const token = needed(
+    family.ownerToken,
+    reason.control("resources.ownerToken", "Owner bearer with two distinct stored instance bindings")
+  );
+  const { instances } = family.fixture.cast;
+  const before = await seen.get(family, path, { token, query });
+  const ended = await disconnect(instances.first);
+  established(
+    ended.status >= 200 && ended.status < 300,
+    reason.fixture(
+      "owner-connection-ended-through-owner-route",
+      `An owner connection ended through the owner route (it answered ${ended.status})`
+    )
+  );
+  seen.cite("The owner ended one of two connections through the product's own owner route and the product accepted it.");
+  return { before, after: await seen.get(family, path, { token, query }) };
+}
+
 async function ownerHandleDecision(family: ResourcesFamily, path: string): Promise<AssertionOutcome> {
   const { instances, records } = family.fixture.cast;
   const seen = new Observation("Owner record read with and without an introspected instance binding", true);
@@ -993,7 +1026,9 @@ export const OWNER_BINDING_LIST_CASE = defineCase(
       dataOf(reply).some((row) => row.instance_id === instance && row.id === records.shared);
     const complete = (reply: PdppResponse) => decodedListReply(reply) && object(reply.json).has_more === false;
     await observeLeg(seen, async () => {
-      const { before, after } = await ownerBindingReads(family, seen, path, { limit: "100" });
+      const { before, after } = family.disconnectOwnerInstance
+        ? await ownerReadsAroundDisconnect(family, seen, path, { limit: "100" })
+        : await ownerBindingReads(family, seen, path, { limit: "100" });
       established(
         complete(before) && has(before, instances.first) && has(before, instances.second),
         reason.fixture(
