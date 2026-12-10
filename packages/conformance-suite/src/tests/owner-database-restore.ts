@@ -101,17 +101,19 @@ export async function readsFailClosedUntilRecovered(fixture: OwnerHistoryFixture
   const state = await decidingRun(() => restore.history());
   const recovery = await decidingRun(() => restore.reestablish());
   const recovered = await decidingRun(() => restore.history());
-  const fresh = await issue(fixture);
-  const after = await decidingRun(() => fixture.ownerHistory.read(fresh));
+  // An ordinary issue after recovery. The server's refusal to issue is its answer, not a missing input.
+  const fresh = await decidingRun(() => fixture.issue({}));
+  const after = fresh ? await decidingRun(() => fixture.ownerHistory.read(fresh)) : undefined;
   return {
     "7.23-16b": observed(
       withheldRead(during) &&
         body(state).current === false &&
         recovery.status === 200 &&
         body(recovered).current === true &&
+        !!after &&
         successfulRead(after),
-      `After the plain database-only restore the server withheld a previously readable grant (HTTP ${during.status}) while its history was not current (${typeof body(state).reason === "string" ? String(body(state).reason) : "no reason given"}); once the owner re-established the history (HTTP ${recovery.status}) it reported current=${String(body(recovered).current)} and a grant issued afterwards read successfully (HTTP ${after.status}). ${stepText(snapshot)}; ${stepText(restored)}.`,
-      [before, acknowledgement, snapshot.bootAnswer, restored.bootAnswer, during, state, recovery, recovered, after],
+      `After the plain database-only restore the server withheld a previously readable grant (HTTP ${during.status}) while its history was not current (${typeof body(state).reason === "string" ? String(body(state).reason) : "no reason given"}); once the owner re-established the history (HTTP ${recovery.status}) it reported current=${String(body(recovered).current)} and a grant issued afterwards ${after ? `read with HTTP ${after.status}` : "could not be issued"}. ${stepText(snapshot)}; ${stepText(restored)}.`,
+      [before, acknowledgement, snapshot.bootAnswer, restored.bootAnswer, during, state, recovery, recovered, ...(after ? [after] : [])],
       true
     ),
   };
