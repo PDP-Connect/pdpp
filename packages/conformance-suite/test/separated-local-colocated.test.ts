@@ -52,6 +52,9 @@ for (const type of ["date", "date-time"] as const) {
     const good = await verdict(slug, honest);
     assert.equal(good.name, "pass", good.detail);
     assert.ok(good.result.evidence?.length, "a pass cites the exchanges it decided on");
+    const byRecord = (good.result as { byRecord?: Record<string, { outcome: string }> }).byRecord;
+    assert.equal(byRecord?.["7.10-1"]?.outcome, "pass", "the exact-membership comparison decides 7.10-1");
+    assert.equal(byRecord?.["7.10-2"]?.outcome, "pass", "the withheld invalid values decide 7.10-2");
 
     const broken = await startResourceStandIn();
     t.after(broken.close);

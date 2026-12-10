@@ -833,7 +833,19 @@ const liveFreshnessPageMembershipCase: ConformanceCase = {
   assertion:
     "Populated and empty client record pages that attach freshness list every frozen grant instance exactly once and omit stream.",
   observation: { kind: "adapter-observed" },
-  async run({ adapter, path, streamWith }) {
+  async run(context) {
+    // RS-25a is judged on this case's own observation, so the record takes the case's verdict as its entry.
+    const verdict = await liveFreshnessPageMembership(context);
+    return { ...verdict, byRecord: { "RS-25a": verdict } };
+  },
+};
+
+async function liveFreshnessPageMembership({
+  adapter,
+  path,
+  streamWith,
+}: Pick<CaseContext, "adapter" | "path" | "streamWith">): Promise<CaseVerdict> {
+  {
     const stream = streamWith("mutable_state");
     if (!stream) {
       return notRun(
@@ -928,8 +940,8 @@ const liveFreshnessPageMembershipCase: ConformanceCase = {
           "Not every page attached freshness, or the reads did not include both a populated and an empty page.",
           evidence
         );
-  },
-};
+  }
+}
 
 function comparePageFreshness({
   instances,
@@ -1004,23 +1016,34 @@ export const OPERATOR_HTTP_CASES = [
       });
       const body = object(observed.json);
       const issuers = body?.authorization_servers;
-      if (
-        !(
-          observed.status === 200 &&
-          body &&
-          body.resource === resourceId &&
-          Array.isArray(issuers) &&
-          issuers.length === expected.length &&
-          expected.every((item) => issuers.includes(item))
-        )
-      ) {
-        return fail(
-          "The configured resource-specific endpoint did not publish its exact identifier and issuer inventory."
-        );
-      }
-      return typeof body.resource_name === "string" && body.resource_name.trim()
-        ? pass([observed.evidence])
-        : warning("The resource metadata omitted a human-readable resource_name.", [observed.evidence]);
+      const evidence = [observed.evidence];
+      // 8.5-1 asks only that RFC 9728 metadata is published for the resource; 8.5-9 that its issuer list is the
+      // enumerable configured one; 8.5-8 that it names the resource. Each record takes its own entry.
+      const published = observed.status === 200 && body !== undefined && body.resource === resourceId;
+      const issuersExact =
+        Array.isArray(issuers) && issuers.length === expected.length && expected.every((item) => issuers.includes(item));
+      const named = typeof body?.resource_name === "string" && body.resource_name.trim() !== "";
+      const byRecord = {
+        "8.5-1": published
+          ? pass(evidence)
+          : fail("The identifier-specific well-known path did not publish metadata naming the resource.", evidence),
+        "8.5-9": published
+          ? issuersExact
+            ? pass(evidence)
+            : fail("The published authorization_servers did not contain exactly the configured issuer identifiers.", evidence)
+          : fail("The identifier-specific well-known path did not publish metadata naming the resource.", evidence),
+        "8.5-8": published
+          ? named
+            ? pass(evidence)
+            : warning("The resource metadata omitted a human-readable resource_name.", evidence)
+          : fail("The identifier-specific well-known path did not publish metadata naming the resource.", evidence),
+      };
+      const overall = !(published && issuersExact)
+        ? fail("The configured resource-specific endpoint did not publish its exact identifier and issuer inventory.")
+        : named
+          ? pass(evidence)
+          : warning("The resource metadata omitted a human-readable resource_name.", evidence);
+      return { ...overall, byRecord };
     }
   ),
   operatorCase(

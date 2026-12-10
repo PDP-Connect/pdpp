@@ -109,15 +109,15 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
   "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": {
     "AS-46a": reason.fixture(
       "security-revocation-evidence",
-      "Owner interface or adapter evidence of a synthetic security revocation: the ending, its reason and the disposition offer."
+      "Owner interface or adapter evidence of a synthetic security revocation: the ending, its reason and the disposition offer. The product has no owner route that ends a grant for security: its lifecycle code has a security revocation no HTTP route calls."
     ),
     "AS-46b": reason.fixture(
       "decommission-inventory",
-      "An owner-only decommission fixture: the inventory, each disposition's stage and the warning for each delete no client has received."
+      "An owner-only decommission fixture: the inventory, each disposition's stage and the warning for each delete no client has received. The product serves GET /owner/decommission and POST /owner/decommission/confirm; the kit has no control that reads them."
     ),
     "AS-46d": reason.fixture(
       "ended-grant-with-held-data",
-      "An ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows."
+      "An ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows. The product serves /pdpp/v1/owner/grants/erasure; the kit has no control that drives it."
     ),
   },
   "AS-48a/authorization-family-retrieval-policy-audit": {
@@ -152,9 +152,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
     "S10-token-security-21b": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
   },
   "8.L1995a/token-family-introspection-response-members": {
-    "8.L2002a": reason.control("resources.separatedIntrospectionFixture", SEPARATED_INTROSPECTION),
-    "8.L2002b": reason.control("resources.separatedIntrospectionFixture", SEPARATED_INTROSPECTION),
-    "8.L2006a": reason.control("resources.separatedIntrospectionFixture", SEPARATED_INTROSPECTION),
     "AS-18a": reason.control("resources.separatedIntrospectionFixture", SEPARATED_INTROSPECTION),
   },
 };
@@ -164,6 +161,10 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
  * it. These records stay unjudged as the suite's gap, not the target's: the suite must define the member first.
  */
 export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "8.L1995a/token-family-introspection-response-members": {
+    "8.L2002b": `An owner token to introspect on the resource server's channel, with the owner's own independently listed connection scope to compare its bindings against. ${NO_MEMBER} (the token family offers neither).`,
+    "8.L2006a": `An independent inventory of everything the resource server needs to enforce one request (expiry, subject, constraints, bindings), to compare its introspection response against. The members the Core lists are seen present, but presence does not show the context is complete. ${NO_MEMBER}.`,
+  },
   "AS-2a/authorization-family-public-capabilities": {
     "AS-2b": `Adapter evidence of the retained SourceDeclaration snapshot that the resolution and the grant each used, to show they are the same snapshot (Core 2515). ${NO_MEMBER}.`,
   },

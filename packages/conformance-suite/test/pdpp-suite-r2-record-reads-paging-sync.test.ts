@@ -61,7 +61,7 @@ async function outcomeOf(caseId: string, record: string, fault?: ResourceFault):
  * may come from the unknown view. They stay Not verified on the clean stand-in (named in case-judgements.ts) and fail
  * when the server accepts the view.
  */
-const NOT_SHOWN_BY_A_PASS: ReadonlySet<string> = new Set(["8.L2222a"]);
+const NOT_SHOWN_BY_A_PASS: ReadonlySet<string> = new Set<string>();
 
 for (const { record, caseId, fault } of CLOSED) {
   test(`${record} ${NOT_SHOWN_BY_A_PASS.has(record) ? "stays Not verified" : "passes"} on the clean stand-in through ${caseId}`, async () => {

@@ -54,6 +54,74 @@ function listPath(family: ResourcesFamily, stream: string): string {
  * members come from the product's own unbounded answer, compared by the grant's frozen type, never from the kit.
  */
 export async function localTimeWindow(adapter: Pick<TargetAdapter, "families">, type: TimeType): Promise<CaseVerdict> {
+  const comparison = await localWindowMembership(adapter, type);
+  const family = resourcesOf(adapter);
+  const validity = isVerdict(family) ? family : await localInvalidTimeExcluded(family, type);
+  // 7.10-1 rests on the exact-membership comparison, 7.10-2 on the withheld invalid values. The case's own verdict is
+  // a pass only when both pass, so neither record is decided by the other's observation.
+  const [first, second] = [comparison, validity];
+  const overall =
+    first.outcome === "pass" && second.outcome === "pass"
+      ? pass([...(first.evidence ?? []), ...(second.evidence ?? [])])
+      : [first, second].find(({ outcome }) => outcome === "fail") ?? (first.outcome === "pass" ? second : first);
+  return { ...overall, byRecord: { "7.10-1": comparison, "7.10-2": validity } };
+}
+
+/**
+ * Core 1510 (7.10-2): the RS applies the date and instant format rules itself. A list under a window of this type must
+ * hold the fixture's valid witness and none of its invalid values (an invalid leap second; a date-time or null in a
+ * date field). The RS is the only party that can exclude them: a schema `format` annotation does not.
+ */
+async function localInvalidTimeExcluded(family: ResourcesFamily, type: TimeType): Promise<CaseVerdict> {
+  const entries = family.fixture.cast.time.constrained.filter(
+    ({ range }) => isConsentTimeValue(range.since, type) && isConsentTimeValue(range.until, type)
+  );
+  if (entries.length === 0) {
+    return noProbe(type);
+  }
+  const { instances } = family.fixture.cast;
+  const evidence: Evidence[] = [];
+  for (const entry of entries) {
+    // biome-ignore lint/performance/noAwaitInLoops: each entry reads under its own grant, in order.
+    const grant = await grantOf(family, [
+      { name: entry.stream, fields: ["id", entry.field], instanceIds: [instances.first], timeRange: entry.range },
+    ]);
+    const list = await requestCore(family.queryBase, listPath(family, entry.stream), {
+      token: grant.token,
+      query: { limit: "100" },
+    });
+    evidence.push(...evidenceOf(list));
+    if (isNonDecision(list.status)) {
+      return inconclusive("A protocol decision for the list under the constrained grant.", evidence);
+    }
+    if (!decodedListReply(list)) {
+      return fail(
+        `The client list under a ${type} window grant was not served (HTTP ${list.status}).`,
+        evidence
+      );
+    }
+    const returned = dataOf(list).map((row) => String(row.id));
+    if (!returned.includes(entry.valid)) {
+      return notRun(
+        reason.fixture(
+          "time-window-fixture",
+          `The valid ${type} witness ${entry.valid} in the list under its window; without it the exclusion cannot be attributed to the format rule.`
+        ),
+        evidence
+      );
+    }
+    const leaked = entry.invalid.filter(({ id }) => returned.includes(id));
+    if (leaked.length > 0) {
+      return fail(
+        `The list under a ${type} window grant disclosed a record whose time is not a valid ${type} (${leaked.map(({ why }) => why).join("; ")}).`,
+        evidence
+      );
+    }
+  }
+  return pass(evidence);
+}
+
+async function localWindowMembership(adapter: Pick<TargetAdapter, "families">, type: TimeType): Promise<CaseVerdict> {
   const family = resourcesOf(adapter);
   if (isVerdict(family)) {
     return family;

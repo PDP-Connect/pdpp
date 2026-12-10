@@ -70,7 +70,6 @@ export const UNJUDGED_BY_DESIGN = [
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21b",
   "AS-35/token-family-continuous-token-finite-expiration@8.L2000b",
   "AS-10/token-family-first-single-use-window@7.L1483-1",
-  "8.L1995a/token-family-introspection-response-members@8.L2002a",
   "8.L1995a/token-family-introspection-response-members@8.L2002b",
   "8.L1995a/token-family-introspection-response-members@8.L2006a",
   "8.L1995a/token-family-introspection-response-members@AS-18a",
@@ -166,6 +165,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   // It does not fail the AS-9 binding case: only a token positively resolved to another grant or client does (Core 2028, 2522).
   "8.L1996a": ["8.L1996a"],
   "8.L1998a": ["8.L1998a"],
+  // Bindings are judged on the resource server's channel only; the client channel is AS-18b.
+  "8.L2002a": ["8.L2002a"],
   "8.L2001a": ["8.L2001a", "AS-32"],
   // A grant that lost members is also not the complete client-visible grant 8.L2001a now requires (Core 2001).
   "8.L2028a": ["8.L2028a", "8.L2001a", "AS-32"],

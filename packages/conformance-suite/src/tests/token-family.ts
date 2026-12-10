@@ -3721,9 +3721,62 @@ async function bindingsToClient(
   );
 }
 
+const CLIENT_BINDING_KEYS = ["instance_id", "rs_instance", "source_id", "stream"];
+
+/**
+ * Core 2002 (8.L2002a): to the resource server, a client token's introspection carries one
+ * `{ source_id, stream, instance_id, rs_instance }` entry for each stream and handle in the grant. The handles come
+ * from the grant the AS issued to the client, and the answer is the resource server's own channel, never the client's.
+ */
+function clientBindingEntries(
+  source: string,
+  decoded: boolean,
+  body: Record<string, unknown>,
+  grant: Record<string, unknown>
+): AssertionOutcome {
+  if (!decoded) {
+    return unresolved(source, "A decoded introspection response for the issued token");
+  }
+  const granted = rows(grant.streams).map(object);
+  const expected = granted.flatMap((stream) => {
+    const handles: unknown[] = Array.isArray(stream.instance_ids) ? stream.instance_ids : [];
+    return handles.map((handle) => ({ stream: stream.name, handle }));
+  });
+  if (
+    granted.length === 0 ||
+    expected.length === 0 ||
+    granted.some((stream) => !Array.isArray(stream.instance_ids) || stream.instance_ids.length === 0) ||
+    expected.some(({ stream, handle }) => typeof stream !== "string" || typeof handle !== "string")
+  ) {
+    return unresolved(source, "The stream names and instance handles the AS froze into the issued grant");
+  }
+  const bindings = body.pdpp_instance_bindings;
+  if (!Array.isArray(bindings)) {
+    return observed(source, false, "", "The resource server's introspection response carried no pdpp_instance_bindings.");
+  }
+  const entries = bindings.map(object);
+  const shaped = entries.every(
+    (entry) =>
+      Object.keys(entry).sort().join(",") === CLIENT_BINDING_KEYS.join(",") &&
+      CLIENT_BINDING_KEYS.every((key) => typeof entry[key] === "string" && entry[key] !== "")
+  );
+  const exact =
+    entries.length === expected.length &&
+    expected.every(
+      ({ stream, handle }) =>
+        entries.filter((entry) => entry.stream === stream && entry.instance_id === handle).length === 1
+    );
+  return observed(
+    source,
+    shaped && exact,
+    "The introspection response carried exactly one complete binding for each stream and handle in the grant.",
+    "The introspection response's pdpp_instance_bindings were not exactly one {source_id, stream, instance_id, rs_instance} entry for each stream and handle in the grant."
+  );
+}
+
 /**
  * 8.L1995a and its siblings: the members an introspection response carries, each judged on one positive
- * response. Bindings (AS-18a, 8.L2002a, 8.L2002b, 8.L2006a) are RS-facing and are not judged here; AS-18b is
+ * response. The RS-facing bindings are judged on this same RS-channel answer for 8.L2002a only; AS-18b is
  * judged on the client's own channels, not on this response.
  */
 const introspectionMembers = defineCase(
@@ -3804,6 +3857,7 @@ const introspectionMembers = defineCase(
           "case",
           ROUTE
         ),
+        "8.L2002a": capture.attach(clientBindingEntries(source, decoded, body, granted.grant), "case", ROUTE),
         "AS-18b": clientBindings,
         "8.3-18": clientBindings,
         "S10-token-security-3": capture.attach(await selfContainedRevocation(family, granted), "case", ROUTE),

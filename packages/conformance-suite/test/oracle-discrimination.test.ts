@@ -2132,7 +2132,7 @@ describe("Core record evidence, references and freshness wire controls", () => {
       expectedAuthorizationServers: [issuer],
     });
     assert.equal(legacyOutcomeName(enumerable.outcome), "pass");
-    assert.equal(legacyOutcomeName(outcomeForRecord(enumerable, "8.L2054b")?.outcome), "not-verified");
+    assert.equal(legacyOutcomeName(outcomeForRecord(enumerable, "8.L2054b")?.outcome), "not-applicable");
   });
 
   it("judges interval closure only for aligned client freshness timestamps", async () => {

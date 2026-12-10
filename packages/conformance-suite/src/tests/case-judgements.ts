@@ -61,6 +61,7 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-22/separated-date-time-window-uses-introspected-constraint",
   "RS-22/separated-date-window-uses-introspected-constraint",
   "RS-28/served-evidence-stays-inside-record-envelope",
+  "RS-16/resource-discovery-matches-independent-identifier-and-issuer",
 ]);
 
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
@@ -336,8 +337,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the probe shows a client-token expansion request is refused with 400 invalid_request; that refusal comes before declaration lookup is not visible on the wire, since a server that checks the declaration first returns the same reply",
     "8.L2334c":
       "the probe shows client-token expansion is refused; the owner-token half (owner reads support expand[]) needs an owner read, which this case does not make, and the refusal-before-lookup order is not visible on the wire",
-    "8.L2222a":
-      "the probe names the view 'basic', which the target may not publish; a 400 for an unknown view does not show that a valid view is refused on a client read, and the names the target publishes need an owner read this case does not make. An accepted view still fails this record",
   },
   "RS-9a/filter-rejected-before-declaration": {
     "RS-9a-lookup-order":
@@ -369,12 +368,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
   "8.L1995a/token-family-introspection-response-members": {
-    "8.L2002a":
-      "the per-stream instance bindings are returned only to the resource server that authenticates to introspection, and AS-18b forbids returning them to a client; the suite introspects as a client, so the entries this duty names are not in the response it reads",
-    "8.L2002b":
-      "the owner-token instance bindings are returned only to the resource server that authenticates to introspection, and AS-18b forbids returning them to a client; the suite introspects as a client, so the entries this duty names are not in the response it reads",
-    "8.L2006a":
-      "the complete enforcement context includes pdpp_instance_bindings, which only the authenticated resource server receives; the client-facing response the suite reads must not carry them, so the completeness of the resource-server response is not observed",
     "AS-18a":
       "for a separated AS and RS the bindings come back in the resource server's authenticated introspection response; the suite has no authenticated resource-server introspection call, so that response is not observed",
   },
