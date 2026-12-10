@@ -213,6 +213,7 @@ const CONDITION_8_10_5: CoreCondition = {
 };
 const CONDITION_8_10_6: CoreCondition = { coreLine: 2195, condition: "In a client-token response" };
 // Tests with no linked record: the RS-25 trigger (Core 2604) that the multi-instance sibling also uses.
+const CONDITION_NOT_ENUMERABLE: CoreCondition = { coreLine: 2054, condition: "When the set is not enumerable" };
 const CONDITION_RS_25: CoreCondition = { coreLine: 2604, condition: "When it attaches `freshness`" };
 
 function freshnessAbsent(condition: CoreCondition, evidence: readonly Evidence[]): CaseVerdict {
@@ -391,14 +392,35 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
         return { ...verdict, byRecord: { "8.L2054b": verdict } };
       }
       const actual = metadata.authorization_servers;
-      return Array.isArray(actual) &&
+      const verdict =
+        Array.isArray(actual) &&
         actual.length === expected.length &&
         expected.every((issuer) => actual.includes(issuer))
-        ? pass(evidence)
-        : fail(
-            "The published authorization_servers did not contain exactly the configured issuer identifiers.",
+          ? pass(evidence)
+          : fail(
+              "The published authorization_servers did not contain exactly the configured issuer identifiers.",
+              evidence
+            );
+      // Core 2054 (8.L2054b) binds a resource whose issuer set is not enumerable. The adapter's configured inventory
+      // lists this resource's issuers, so the set is enumerable and the omission duty does not arise.
+      return {
+        ...verdict,
+        byRecord: {
+          "8.L2054b": notApplicable(
+            "Core 2054 binds only a resource whose authorization-server set is not enumerable; the configured inventory enumerates it.",
+            {
+              condition: CONDITION_NOT_ENUMERABLE,
+              evidence: [
+                {
+                  source: "adapter.expectedAuthorizationServers",
+                  observation: `The deployment configures ${expected.length} issuer identifier(s), so its authorization-server set is enumerable.`,
+                },
+              ],
+            },
             evidence
-          );
+          ),
+        },
+      };
     },
   },
   {
