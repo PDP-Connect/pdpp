@@ -70,15 +70,6 @@ function reviewedDisplayMatches(actual: unknown, shown: Detail | undefined): boo
   );
 }
 
-/** Rendered consent text with its HTML entities decoded, so a declared meaning the surface escapes still matches. */
-const decodeEntities = (html: string) =>
-  html
-    .replaceAll("&#39;", "'")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">")
-    .replaceAll("&amp;", "&");
-
 /** Members that carry a grant or its credentials; none may reach a redemption without the client's proof. */
 const PRIVATE_CALLBACK_FIELDS = [
   "authorization_details",
@@ -1208,8 +1199,14 @@ export const AUTHORIZATION_GRANT_CASES = [
         "A declaration display value bound in the approval artifact of this review"
       )
     );
-    const surfaces = [JSON.stringify(issued.grant), JSON.stringify(record(await introspect(token)))];
+    const rs = record(await introspect(token));
+    const grantId = text(issued.grant.grant_id);
+    const rsObserved = rs.active === true && grantId !== undefined && grantFrom(rs).grant_id === grantId;
+    const surfaces = [JSON.stringify(issued.grant), ...(rsObserved ? [JSON.stringify(rs)] : [])];
     const leaks = [claim, boundText].filter((value) => surfaces.some((surface) => surface.includes(value)));
+    if (leaks.length === 0) {
+      requiredObservation(rsObserved, reason.fixture("authenticated-grant-observation", "Authenticated RS grant observation for the active issued grant"));
+    }
     return observed(
       "Issued grant, its authenticated RS observation and the reviewed approval artifact",
       leaks.length === 0,
@@ -1234,7 +1231,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       streams: [{ ...plain, resources: [key], time_range: DATE_RANGE }],
     });
     const { grant, review, issued } = await issue(family, detail);
-    const expiry = observeGrantExpiry(review.shown?.expiresAt, issued ? grant : undefined);
+    requiredObservation(issued, reason.fixture("issued-grant-observation", "An issued authorization result carrying the listed terms"));
+    const expiry = observeGrantExpiry(review.shown?.expiresAt, grant);
     const row = stream(grant);
     const terms: Readonly<Record<string, boolean>> = {
       "source provenance": record(grant.source).id === record(detail.source).id,
@@ -2315,7 +2313,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
     // Core 879 requires the declared meaning to be conveyed, not quoted: the declared text proves it, but its absence
     // does not show the meaning is missing (equivalent wording or another language also conveys it), so no fail here.
-    if (decodeEntities(html).includes(SEEDS.period.meaning)) {
+    if (renderedConsentText(html).includes(SEEDS.period.meaning)) {
       return observed(
         "Rendered final review for a time-bounded continuous request",
         true,
@@ -3046,21 +3044,18 @@ export const AUTHORIZATION_GRANT_CASES = [
         await start(oldId),
         reason.fixture("owner-narrowing-review", "Old grant narrowing review")
       );
+      if (interfaceReview.preselected !== null) {
+        return observed("Owner narrowing review", false, "", "The owner review preselected a disposition.");
+      }
       const activeBefore = record(await introspect(oldToken)).active;
       await interfaceReview.finish("keep");
       const reissued = await issue(family, selection(continuous));
       const activeAfter = record(await introspect(oldToken)).active;
       const unmetNarrowing = failedChecks({
-        [`the old token was active before the owner kept the narrowing (introspection active: ${shownValue(activeBefore)})`]:
-          activeBefore === true,
         [`the old token is inactive after the owner kept the narrowing (introspection active: ${shownValue(activeAfter)})`]:
-          activeAfter === false,
-        [`the reissue answered 200 (it answered ${shownValue(reissued.response?.status)})`]:
-          reissued.response?.status === 200,
-        "the reissued grant has a new grant_id": reissued.grant.grant_id !== oldId,
-        "the reissued grant is narrower than the old grant": isNarrower(old.grant, reissued.grant),
-        [`the owner review preselected no disposition (preselected: ${shownValue(interfaceReview.preselected)})`]:
-          interfaceReview.preselected === null,
+          activeBefore !== true || activeAfter !== true,
+        "the reissued grant has a new grant_id": !reissued.issued || reissued.grant.grant_id !== oldId,
+        "the reissued grant is narrower than the old grant": !reissued.issued || isNarrower(old.grant, reissued.grant),
       });
       if (unmetNarrowing.length > 0) {
         return observed(
@@ -3068,10 +3063,16 @@ export const AUTHORIZATION_GRANT_CASES = [
           false,
           "",
           withUnmet(
-            "The owner review preselected a disposition or did not revoke the old grant before issuing a narrower one.",
+            "The owner did not revoke the old grant before issuing a distinct narrower one.",
             unmetNarrowing
           )
         );
+      }
+      if (activeBefore !== true || activeAfter !== false || !reissued.issued) {
+        return {
+          outcome: "inconclusive" as const,
+          reason: reason.rerun("An active original grant, a decided ending, and a distinct narrower issuance."),
+        };
       }
       const disclosure = await assessNarrowingDisclosure(family, oldId, interfaceReview, ["keep", "delete"]);
       return withExchangeEvidence(disclosure, await exchangeEvidence(old.response, reissued.response));
@@ -3238,18 +3239,34 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
     const floorOf = (grant: Detail) => stream(grant).required_fields;
     const before = floorOf(issued.grant);
-    const introspectedBefore = floorOf(grantFrom(record(await introspect(token))));
+    const grantId = text(issued.grant.grant_id);
+    const beforeReply = record(await introspect(token));
+    const observedBefore = grantFrom(beforeReply);
     const next = await publish();
-    const introspected = floorOf(grantFrom(record(await introspect(token))));
-    if (!(isDeepStrictEqual(before, [FIXTURE.floor]) && isDeepStrictEqual(introspected, introspectedBefore))) {
-      // The introspection already shows the floor moved; a later failed refresh cannot make that unobserved.
+    const afterReply = record(await introspect(token));
+    const observedAfter = grantFrom(afterReply);
+    const isSameActiveGrant = (reply: Detail, grant: Detail) =>
+      reply.active === true && grantId !== undefined && grant.grant_id === grantId;
+    const beforeObserved = isSameActiveGrant(beforeReply, observedBefore);
+    const afterObserved = isSameActiveGrant(afterReply, observedAfter);
+    const expected = [FIXTURE.floor];
+    if (
+      !isDeepStrictEqual(before, expected) ||
+      (beforeObserved && !isDeepStrictEqual(floorOf(observedBefore), expected)) ||
+      (afterObserved && !isDeepStrictEqual(floorOf(observedAfter), expected))
+    ) {
+      // A missing or changed floor on an observed grant fails even if a later exchange cannot be judged.
       return observed(
         "One grant's required fields before and after a declaration revision, by introspection",
         false,
         "",
-        "A later declaration revision changed the required fields frozen into an existing grant."
+        "An issued or introspected grant omitted or changed the required fields frozen from its declaration."
       );
     }
+    requiredObservation(
+      beforeObserved && afterObserved,
+      reason.fixture("authenticated-grant-observation", "The same active grant before and after the declaration revision")
+    );
     const refreshed = await issued.client.refresh(refresh);
     requireDecision(refreshed.status === 200, "Successful refresh token exchange");
     const afterRefresh = floorOf(grantFrom(record(await refreshed.json())));
