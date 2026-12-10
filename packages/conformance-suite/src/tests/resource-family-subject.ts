@@ -3,14 +3,12 @@
 //
 // Compare client response values with the fixture's independently configured internal identifier.
 
-import { CaseStop, isStop, needed, stop } from "../harness/case-stop.ts";
+import { CaseStop, needed, stop } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isNonDecision, request } from "../harness/http.ts";
+import { isNonDecision } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
-import { discoverIntrospectionEndpoint } from "./authorization-server.ts";
-import { protectedResourceMetadataUrl } from "./resource-family-access.ts";
 import { defineCase, grantOf, Observation, object, servedHandle } from "./resource-family-kit.ts";
 
 // Letter case does not make a different identifier: a checksummed hex address is the same address as its lowercase form.
@@ -66,58 +64,10 @@ function capturedWitness(family: ResourcesFamily, from: number, grantId: string,
       (call) =>
         call.active &&
         call.kind === "client" &&
-        call.authenticated !== false &&
+        call.authenticated === true &&
         call.context?.grantId === grantId &&
         sameSubject(call.context.subject, internalId)
     );
-}
-
-/** What the authorization server's introspection route showed: a witness, no witness, or no decision (unanswered). */
-type RouteWitness = "witness" | "none" | "undecided";
-
-/**
- * The authorization server's own RFC 7662 answer for the client bearer, authenticated with the owner bearer, names the
- * subject. Only an issuer in the independently configured inventory is asked, so the bearers never go to an origin
- * the configuration did not name. An unanswered or interrupted exchange decides nothing.
- */
-async function introspectedWitness(family: ResourcesFamily, token: string, internalId: string): Promise<RouteWitness> {
-  const inventory = family.authorizationServerInventory;
-  if (!(family.ownerToken && Array.isArray(inventory))) {
-    return "none";
-  }
-  try {
-    const metadata = await request(family.queryBase, protectedResourceMetadataUrl(family.resource));
-    if (isNonDecision(metadata.status)) {
-      return "undecided";
-    }
-    const issuers = object(metadata.json).authorization_servers;
-    const issuer =
-      metadata.status === 200 && Array.isArray(issuers)
-        ? issuers.find((entry): entry is string => typeof entry === "string" && inventory.includes(entry))
-        : undefined;
-    const endpoint = issuer === undefined ? null : await discoverIntrospectionEndpoint(issuer);
-    if (!endpoint) {
-      return "none";
-    }
-    const reply = await request(family.queryBase, endpoint, {
-      method: "POST",
-      token: family.ownerToken,
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ token }).toString(),
-    });
-    if (isNonDecision(reply.status)) {
-      return "undecided";
-    }
-    const body = object(reply.json);
-    return reply.status === 200 && body.active === true && sameSubject(body.subject_id, internalId)
-      ? "witness"
-      : "none";
-  } catch (error) {
-    if (isStop(error)) {
-      throw error;
-    }
-    return "undecided";
-  }
 }
 
 /** How many RS-to-AS introspection calls the target had captured before a case's reads. */
@@ -126,18 +76,19 @@ export function introspectionMark(family: ResourcesFamily): number {
 }
 
 /**
- * Positive control for an absence judgement: a product answer shows the resource server holds the configured identifier
- * for this client bearer, either in the RS-to-AS introspection calls captured during the case or in the authorization
- * server's own introspection of the bearer (authenticated with the owner bearer). Without one, an RS that never received
- * the identifier would pass vacuously, so the case does not run. A disclosure already observed is a failure without it.
+ * Positive control for an absence judgement: the resource server's own authenticated introspection of this client
+ * bearer, captured during the case, received the configured identifier. An authorization server's answer alone does not
+ * show the resource server received it. Without the witness an RS that never received the identifier would pass
+ * vacuously, so the case does not run. A disclosure already observed fails without it; an unanswered read stays
+ * inconclusive.
  */
-export async function requireSubjectWitness(
+export function requireSubjectWitness(
   family: ResourcesFamily,
   seen: Observation,
   grant: ResourceGrant,
   internalId: string,
   mark: number
-): Promise<void> {
+): void {
   if (seen.failed || seen.undecided) {
     return;
   }
@@ -145,18 +96,9 @@ export async function requireSubjectWitness(
     seen.expect(true, "The resource server's own introspection of the client bearer received the identifier.", "");
     return;
   }
-  const routed = await introspectedWitness(family, grant.token, internalId);
-  if (routed === "witness") {
-    seen.expect(true, "The authorization server's introspection of the client bearer names the identifier.", "");
-    return;
-  }
-  if (routed === "undecided") {
-    seen.unresolved("the authorization server's introspection answer for the client bearer");
-    return;
-  }
   throw stop.fixture(
     "product-shows-rs-holds-subject-identifier",
-    "A product answer showing the resource server holds the configured identifier for the client bearer (its introspection of that bearer), so the identifier's absence from client responses is not vacuous"
+    "A captured, authenticated introspection by the resource server of the client bearer for this grant that received the configured identifier, so the identifier's absence from client responses is not vacuous"
   );
 }
 
@@ -213,7 +155,7 @@ const subjectNeverNamedOnRecordReads = defineCase(
     if (isNonDecision(missing.status) || missing.status < 400 || missing.json === undefined) {
       seen.unresolved("a captured refusal of the independently arranged absent record");
     }
-    await requireSubjectWitness(family, seen, grant, internalId, mark);
+    requireSubjectWitness(family, seen, grant, internalId, mark);
     return seen.sampledOutcome("8.3-2b", "A client single-record read and a refusal of an absent record");
   }
 );

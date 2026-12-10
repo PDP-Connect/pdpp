@@ -531,6 +531,10 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
       query: instanceQuery(family, handle),
     });
     clean("not-found error", absent);
+    if (seen.undecided) {
+      // An unanswered read stays inconclusive; the shape guards below would turn it into a missing fixture.
+      return;
+    }
     if (streams.status !== 200 || !dataOf(streams).some((row) => row.name === names.primary)) {
       throw stop.fixture(
         "decoded-stream-listing-names-listing",
@@ -561,7 +565,7 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
         `A decoded not-found refusal for ${records.absent} (the read returned ${absent.status})`
       );
     }
-    await requireSubjectWitness(family, seen, grant, internalId, mark);
+    requireSubjectWitness(family, seen, grant, internalId, mark);
   });
 });
 

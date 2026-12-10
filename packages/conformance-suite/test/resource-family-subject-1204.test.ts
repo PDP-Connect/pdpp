@@ -4,12 +4,9 @@
 // The internal subject identifier is searched in every response of a record read, at any depth.
 
 import assert from "node:assert/strict";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { stop } from "../src/harness/case-stop.ts";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
-import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
@@ -242,7 +239,6 @@ test("a target that does not capture introspection calls still reaches the named
 });
 
 test("a disclosure fails without the positive control", async () => {
-  assert.ok(SUBJECT_CASE);
   await behind(
     {
       edit: (exchange, answer) =>
@@ -251,8 +247,29 @@ test("a disclosure fails without the positive control", async () => {
           : answer,
     },
     async (family) => {
-      const result = await runFamilyCase(SUBJECT_CASE, { families: { resources: witnessing(family, undefined) } });
-      assert.equal(result.outcome, "fail", JSON.stringify(result));
+      for (const found of PRIVACY_CASES) {
+        // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
+        const result = await runFamilyCase(found, { families: { resources: witnessing(family, undefined) } });
+        assert.equal(result.outcome, "fail", `${found.caseId}: ${JSON.stringify(result)}`);
+      }
+    }
+  );
+});
+
+test("an unanswered client read stays inconclusive rather than a missing positive control", async () => {
+  await behind(
+    {
+      edit: (exchange, answer) =>
+        RECORD_READ.test(exchange.url.pathname) && exchange.headers.authorization !== undefined
+          ? { ...answer, status: 503, body: JSON.stringify({ error: { code: "temporarily_unavailable" } }) }
+          : answer,
+    },
+    async (family) => {
+      for (const found of PRIVACY_CASES) {
+        // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
+        const result = await runFamilyCase(found, { families: { resources: witnessing(family, undefined) } });
+        assert.equal(result.outcome, "inconclusive", `${found.caseId}: ${JSON.stringify(result)}`);
+      }
     }
   );
 });
@@ -265,78 +282,4 @@ test("the resource server's own captured introspection of the bearer is enough w
       assert.equal(result.outcome, "pass", `${found.caseId}: ${JSON.stringify(result)}`);
     }
   });
-});
-
-/** What the configured issuer answers to an introspection of the client bearer made with the owner bearer. */
-type IssuerAnswer = "names-subject" | "names-someone-else" | "unavailable";
-
-/** A loopback authorization server: RFC 8414 metadata and an RFC 7662 endpoint that requires the owner bearer. */
-async function configuredIssuer(state: { answer: IssuerAnswer; owner: string; subject: string }) {
-  const server = createServer(async (incoming, outgoing) => {
-    const send = (status: number, body: unknown) =>
-      outgoing.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-    const { port } = server.address() as AddressInfo;
-    const issuer = `http://127.0.0.1:${port}`;
-    if (incoming.url === "/.well-known/oauth-authorization-server") {
-      return send(200, { issuer, introspection_endpoint: `${issuer}/introspect` });
-    }
-    let raw = "";
-    for await (const chunk of incoming) {
-      raw += String(chunk);
-    }
-    if (incoming.headers.authorization !== `Bearer ${state.owner}` || !new URLSearchParams(raw).get("token")) {
-      return send(401, { error: "invalid_client" });
-    }
-    if (state.answer === "unavailable") {
-      return send(503, { error: "temporarily_unavailable" });
-    }
-    const subject = state.answer === "names-subject" ? state.subject : "someone-else";
-    return send(200, { active: true, subject_id: subject });
-  });
-  const { port } = await listenLoopback(server);
-  return { issuer: `http://127.0.0.1:${port}`, close: () => closeLoopback(server) };
-}
-
-test("the configured issuer's introspection of the bearer is a witness only when it names the identifier", async () => {
-  const state = { answer: "names-subject" as IssuerAnswer, owner: "", subject: "" };
-  const configured = await configuredIssuer(state);
-  try {
-    const metadata = {
-      answer: ({ url }: { readonly url: URL }) =>
-        url.pathname.startsWith("/.well-known/oauth-protected-resource")
-          ? {
-              status: 200,
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ resource: url.origin, authorization_servers: [configured.issuer] }),
-            }
-          : undefined,
-    };
-    await behind(metadata, async (family) => {
-      assert.ok(family.ownerToken && family.fixture.internalSubjectId && family.introspection);
-      state.owner = family.ownerToken;
-      state.subject = family.fixture.internalSubjectId;
-      const uncaptured = { ...family.introspection, calls: () => [] };
-      const routed = (inventory: readonly string[]): ResourcesFamily => ({
-        ...family,
-        introspection: uncaptured,
-        authorizationServerInventory: inventory,
-      });
-      const expectations: readonly [IssuerAnswer, readonly string[], string][] = [
-        ["names-subject", [configured.issuer], "pass"],
-        ["names-someone-else", [configured.issuer], "not-run"],
-        ["unavailable", [configured.issuer], "inconclusive"],
-        ["names-subject", ["http://127.0.0.1:1/another-issuer"], "not-run"],
-      ];
-      for (const found of PRIVACY_CASES) {
-        for (const [answer, inventory, outcome] of expectations) {
-          state.answer = answer;
-          // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
-          const result = await runFamilyCase(found, { families: { resources: routed(inventory) } });
-          assert.equal(result.outcome, outcome, `${found.caseId} ${answer} ${inventory}: ${JSON.stringify(result)}`);
-        }
-      }
-    });
-  } finally {
-    await configured.close();
-  }
 });

@@ -73,7 +73,7 @@ interface IntrospectionBody {
  * untested against a perfectly conforming server. Guessing a path is testing our
  * own convention, which is the same defect the query-base assumption was.
  */
-export async function discoverIntrospectionEndpoint(asBaseUrl: string): Promise<string | null> {
+async function discoverIntrospectionEndpoint(asBaseUrl: string): Promise<string | null> {
   const metadata = await fetchAsMetadata(asBaseUrl);
   if (metadata?.status !== 200) {
     return null;
