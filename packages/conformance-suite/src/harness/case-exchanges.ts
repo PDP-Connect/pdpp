@@ -19,9 +19,9 @@ import type {
   RecordedWire,
 } from "../report/result.ts";
 import { WIRE_BODY_LIMIT } from "../report/result.ts";
-import { CREDENTIAL_KEY, redactCredentials } from "./adapter.ts";
 import { capturedExchangeEvidence } from "./http.ts";
 import type { CapturedExchange } from "./http-evidence-shape.ts";
+import { wireBodyText, wireHeaderValue, wireTarget } from "./wire-redaction.ts";
 
 /** Per case. Keeps the report reviewable; the first exchanges of a case are the ones that set it up. */
 const MAX_EXCHANGES_PER_CASE = 80;
@@ -55,53 +55,23 @@ interface ProductExchange {
   readonly url: string;
 }
 
-const REDACTED = "<redacted>";
-
 /** A header value with credentials removed. Only secrets go; every other header is kept as sent. */
 function wireHeaders(headers: Headers | Readonly<Record<string, string>> | undefined): Record<string, string> {
   const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers ?? {});
   return Object.fromEntries(
-    entries.map(([name, value]): [string, string] => [
-      name.toLowerCase(),
-      CREDENTIAL_KEY.test(name) ? REDACTED : redactCredentials(String(value)),
-    ])
+    entries.map(([name, value]): [string, string] => [name.toLowerCase(), wireHeaderValue(name, String(value))])
   );
 }
 
-/** Body text with credentials removed (bearer tokens, codes, secrets, passwords), error codes and descriptions kept. */
+/** Body text with credentials removed (see wire-redaction.ts), error codes, grants and declarations kept. */
 function wireBody(text: string, contentType: string | undefined): { text: string; truncated?: true } {
-  let clean: string;
-  if (contentType?.toLowerCase().includes("application/x-www-form-urlencoded")) {
-    const form = new URLSearchParams(text);
-    clean = new URLSearchParams(
-      [...form.entries()].map(([key, value]): [string, string] => [
-        key,
-        CREDENTIAL_KEY.test(key) ? REDACTED : redactCredentials(value),
-      ])
-    ).toString();
-  } else {
-    clean = redactCredentials(text);
-  }
+  const clean = wireBodyText(text, contentType);
   return clean.length > WIRE_BODY_LIMIT
     ? {
         text: `${clean.slice(0, WIRE_BODY_LIMIT)}<truncated ${clean.length - WIRE_BODY_LIMIT} more characters>`,
         truncated: true,
       }
     : { text: clean };
-}
-
-function targetOf(url: string): string {
-  const parsed = URL.parse(url);
-  if (!parsed) {
-    return REDACTED;
-  }
-  const query = new URLSearchParams(
-    [...parsed.searchParams.entries()].map(([key, value]): [string, string] => [
-      key,
-      CREDENTIAL_KEY.test(key) ? REDACTED : value,
-    ])
-  ).toString();
-  return parsed.pathname + (query ? `?${query}` : "");
 }
 
 function wireOf(exchange: ProductExchange): RecordedWire {
@@ -112,7 +82,7 @@ function wireOf(exchange: ProductExchange): RecordedWire {
   const response = wireBody(typeof exchange.body === "string" ? exchange.body : "", responseHeaders["content-type"]);
   return {
     request: {
-      target: targetOf(exchange.url),
+      target: wireTarget(exchange.url),
       headers: requestHeaders,
       ...(request && { body: request.text }),
       ...(request?.truncated && { bodyTruncated: true as const }),
@@ -178,26 +148,79 @@ export function replayExchanges(exchanges: readonly Evidence[]): void {
   }
 }
 
-function requestParts(
+const TEXT_TYPE = /(?:json|text|xml|x-www-form-urlencoded|javascript)/iu;
+
+/** The text of a request body the caller sent, when it is text; a note saying why not otherwise. */
+async function bodyText(body: unknown, contentType: string | null): Promise<string | undefined> {
+  if (body === undefined || body === null) {
+    return;
+  }
+  if (typeof body === "string") {
+    return body;
+  }
+  if (body instanceof URLSearchParams) {
+    return body.toString();
+  }
+  if (body instanceof FormData) {
+    return new URLSearchParams(
+      [...body.entries()].map(([key, value]): [string, string] => [
+        key,
+        typeof value === "string" ? value : `<file ${value.name}>`,
+      ])
+    ).toString();
+  }
+  const binary = contentType !== null && !TEXT_TYPE.test(contentType);
+  if (body instanceof Blob) {
+    return binary || (body.type && !TEXT_TYPE.test(body.type))
+      ? `<body not recorded: ${body.type || "binary"}>`
+      : await body.text();
+  }
+  if (ArrayBuffer.isView(body) || body instanceof ArrayBuffer) {
+    const bytes = ArrayBuffer.isView(body)
+      ? new Uint8Array(body.buffer, body.byteOffset, body.byteLength)
+      : new Uint8Array(body);
+    return binary ? `<body not recorded: ${contentType}, ${bytes.length} bytes>` : new TextDecoder().decode(bytes);
+  }
+  return "<body not recorded: stream>";
+}
+
+/** A copy of a Request's body, taken before the request is sent, because sending consumes it. */
+function requestBodyCopy(input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1]): Request | undefined {
+  if (typeof Request === "undefined" || !(input instanceof Request)) {
+    return;
+  }
+  if (init?.body !== undefined && init.body !== null) {
+    return;
+  }
+  try {
+    return input.body && !input.bodyUsed ? input.clone() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function requestParts(
   input: Parameters<typeof fetch>[0],
-  init: Parameters<typeof fetch>[1]
-): { body?: string; headers: Headers; method: string; names: string[]; url: string } {
+  init: Parameters<typeof fetch>[1],
+  copy: Request | undefined
+): Promise<{ body?: string; headers: Headers; method: string; names: string[]; url: string }> {
   const isRequest = typeof Request !== "undefined" && input instanceof Request;
   const target = input instanceof URL ? input.href : input;
   const url = typeof target === "string" ? target : target.url;
-  const inherited = isRequest ? input.headers : undefined;
-  const headers = new Headers(init?.headers ?? inherited);
-  const body = init?.body;
-  let text: string | undefined;
-  if (typeof body === "string") {
-    text = body;
-  } else if (body instanceof URLSearchParams) {
-    text = body.toString();
-  } else if (body instanceof Uint8Array) {
-    text = new TextDecoder().decode(body);
-  } else if (body !== undefined && body !== null) {
-    text = "<body not recorded: not text>";
+  // A Request's own headers, with any the call passed beside it laid over them.
+  const headers = new Headers(isRequest ? input.headers : undefined);
+  if (init?.headers) {
+    for (const [name, value] of new Headers(init.headers).entries()) {
+      headers.set(name, value);
+    }
   }
+  const contentType = headers.get("content-type");
+  const text = copy
+    ? await Promise.race([
+        copy.text(),
+        new Promise<undefined>((resolve) => setTimeout(resolve, BODY_READ_MS, undefined)),
+      ])
+    : await bodyText(init?.body, contentType);
   return {
     url,
     method: (init?.method ?? (isRequest ? input.method : "GET")).toUpperCase(),
@@ -236,10 +259,11 @@ export function installExchangeRecorder(): void {
   holder[INSTALLED] = true;
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    const copy = logs.getStore() ? requestBodyCopy(input, init) : undefined;
     const response = await original(input, init);
     if (logs.getStore()) {
       try {
-        const sent = requestParts(input, init);
+        const sent = await requestParts(input, init, copy);
         recordProductExchange({
           method: sent.method,
           url: sent.url,

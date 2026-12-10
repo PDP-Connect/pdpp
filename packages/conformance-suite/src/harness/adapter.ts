@@ -175,6 +175,18 @@ export function unavailableHook(
   return adapter.unavailable?.[hook] ?? generic;
 }
 
+/**
+ * Text with the values that are credentials by their own shape removed (an Authorization line, a bearer value, a JWT,
+ * URL userinfo), whatever key carried them. It names no key, so a grant or declaration in the text stays readable.
+ */
+export function redactCredentialShapes(text: string): string {
+  return text
+    .replace(AUTHORIZATION_VALUE, "Authorization: [redacted]")
+    .replace(BEARER_VALUE, redactBearer)
+    .replace(JWT_VALUE, "[redacted]")
+    .replace(URL_USERINFO, "$<scheme>[redacted]@");
+}
+
 export function redactCredentials(text: string): string {
   const redactText = (value: string) =>
     redactNamedValues(
