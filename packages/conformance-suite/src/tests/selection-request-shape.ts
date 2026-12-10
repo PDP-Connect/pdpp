@@ -111,8 +111,32 @@ export function denied(outcome: SelectionOutcome, code: string): boolean {
   return outcome.status === 400 && outcome.errorCode === code;
 }
 
+/**
+ * A refusal delivered by the OAuth redirect binding (RFC 6749 4.1.2.1): a 302 or 303 whose Location is the client's
+ * registered redirect_uri and carries `error` as the one query member that decides it, with no code. Read from the
+ * Location, never from a status or body the adapter derived from it.
+ */
+function redirectRefusal(redirect: NonNullable<SelectionOutcome["redirect"]>, status: number, code: string): boolean {
+  const target = URL.parse(redirect.location);
+  const registered = URL.parse(redirect.registeredUri);
+  if (!(target && registered && (status === 302 || status === 303))) {
+    return false;
+  }
+  const sameTarget = target.origin === registered.origin && target.pathname === registered.pathname;
+  const { searchParams } = target;
+  return (
+    sameTarget &&
+    searchParams.getAll("error").length === 1 &&
+    searchParams.get("error") === code &&
+    !searchParams.has("code")
+  );
+}
+
 /** A decoded refusal in a later OAuth/owner decision. */
 export function deniedOutcome(outcome: SelectionOutcome, code: string): boolean {
+  if (outcome.redirect) {
+    return redirectRefusal(outcome.redirect, outcome.status, code);
+  }
   return outcome.status >= 200 && outcome.status < 500 && outcome.errorCode === code;
 }
 

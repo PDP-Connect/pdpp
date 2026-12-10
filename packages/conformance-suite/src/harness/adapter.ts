@@ -142,7 +142,11 @@ function redactNamedValues(text: string): string {
     const start = match.index + match[0].length;
     const end = namedValueEnd(text, start);
     // A quoted `code` that is a protocol error word (grant_expired) is the answer under test, not a credential.
-    if (match.groups?.name?.toLowerCase() === "code" && text[start] === '"' && ERROR_CODE_VALUE.test(text.slice(start + 1, end - 1))) {
+    if (
+      match.groups?.name?.toLowerCase() === "code" &&
+      text[start] === '"' &&
+      ERROR_CODE_VALUE.test(text.slice(start + 1, end - 1))
+    ) {
       continue;
     }
     if (end > start) {
@@ -757,6 +761,12 @@ export interface SelectionOutcome {
   readonly body?: unknown;
   /** The RFC 9396 / OAuth error code, when the response carried one. */
   readonly errorCode?: string;
+  /**
+   * Set when the answer was the OAuth redirect binding (RFC 6749 4.1.2): the Location the client was sent to and the
+   * redirect_uri the client registered. The suite reads the error from the Location itself; `errorCode` is only a
+   * convenience copy and is not trusted for a redirect.
+   */
+  readonly redirect?: { readonly location: string; readonly registeredUri: string };
   /**
    * Set, with status 0, when the owner page the target served for this request refused to let the owner approve
    * and showed its own reason. Neither a grant nor a denial happened; the page's refusal is the target's answer.
@@ -1663,12 +1673,6 @@ export interface TargetAdapter {
   readonly roles: readonly Role[];
 
   /**
-   * The seeded source capabilities used in selection probes are public and
-   * independent of any owner's connected sources or accepted declarations.
-   */
-  readonly selectionCapabilitiesArePublic?: true;
-
-  /**
    * The target keeps owner-independent selection checks (undeclared stream, field or preset) private: it validates them
    * only within authenticated owner review and refuses there as `access_denied`, which Core lets it do (1218, 1220, 1228).
    * `source` names where the target states this. The duty to preserve the public binding errors "for those failures"
@@ -1676,6 +1680,12 @@ export interface TargetAdapter {
    * a duty to reject, which the review must still do.
    */
   readonly selectionCapabilitiesArePrivate?: { readonly source: string };
+
+  /**
+   * The seeded source capabilities used in selection probes are public and
+   * independent of any owner's connected sources or accepted declarations.
+   */
+  readonly selectionCapabilitiesArePublic?: true;
 
   /** Prepare a fresh, disposable synthetic OAuth/RAR selection fixture. */
   selectionFixture?: () => Promise<SelectionFixture | null>;

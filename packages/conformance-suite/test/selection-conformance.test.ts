@@ -61,6 +61,21 @@ const INVALID = { status: 400, errorCode: "invalid_authorization_details", reque
 const REFUSED = {
   outcome: { status: 302, errorCode: "access_denied", body: { error: "access_denied" }, request: DECISION },
 };
+const CALLBACK = "https://client.invalid/callback";
+/** The refusal as the OAuth redirect binding carries it: the Location holds the answer, the status is the redirect's. */
+const redirectRefusal = (query: string) => ({
+  outcome: {
+    status: 302,
+    request: DECISION,
+    redirect: { location: `${CALLBACK}?${query}`, registeredUri: CALLBACK },
+  },
+});
+const REDIRECT_DEFECTS: Record<string, ReturnType<typeof redirectRefusal>> = {
+  "redirect-denied": redirectRefusal("error=access_denied&error_description=declined&state=synthetic-selection-state"),
+  "redirect-no-error": redirectRefusal("state=synthetic-selection-state"),
+  "redirect-other-error": redirectRefusal("error=invalid_request&state=synthetic-selection-state"),
+  "redirect-with-code": redirectRefusal("code=synthetic-code&state=synthetic-selection-state"),
+};
 const STAGED = { status: 201, body: { session_id: "synthetic-review" }, request: PAR };
 const row = {
   name: FIXTURE.stream,
@@ -340,7 +355,7 @@ function fixture(defect?: string): SelectionFixture {
         );
         const refused = streams.length === 0 || requiredMissing;
         if (refused && defect !== "issue-denied-choice") {
-          return { refusal: REFUSED };
+          return { refusal: (defect && REDIRECT_DEFECTS[defect]) || REFUSED };
         }
         const clientDisplay =
           options?.clientDisplay &&
@@ -805,6 +820,30 @@ it("a required-stream refusal passes on the access_denied exchange it rests on, 
   adapter.selectionFixture = async () => fixture("issue-denied-choice");
   const faulty = await runCase(testCase, makeContext(adapter, []));
   assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
+});
+
+it("declining every stream passes on a redirect whose Location carries error=access_denied, and fails on any other redirect", async () => {
+  const testCase = resolutionCase("declining-all-optional-streams-denies");
+  const outcomes: Record<string, string> = {};
+  for (const defect of Object.keys(REDIRECT_DEFECTS)) {
+    const adapter: TargetAdapter = new SelfTestAdapter();
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: each redirect shape is its own full transaction.
+    const result = await runCase(testCase, makeContext(adapter, []));
+    outcomes[defect] = legacyOutcomeName(result.outcome);
+    if (defect === "redirect-denied") {
+      assert.deepEqual(
+        result.evidence?.map(({ response }) => [response.status, Object.keys(response.headers)]),
+        [[302, ["location"]]]
+      );
+    }
+  }
+  assert.deepEqual(outcomes, {
+    "redirect-denied": "pass",
+    "redirect-no-error": "fail",
+    "redirect-other-error": "fail",
+    "redirect-with-code": "fail",
+  });
 });
 
 it("an explicit instant minimum rejects a one-nanosecond loss at either end", async () => {

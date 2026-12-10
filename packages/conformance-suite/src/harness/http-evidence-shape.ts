@@ -141,12 +141,14 @@ function isErrorCodeWord(value: string): boolean {
   return ERROR_CODES.has(value) || (value.length <= 64 && ERROR_CODE_WORD.test(value));
 }
 
+const BEARER_OR_JWT = /^eyJ|bearer\s/iu;
+
 /**
  * An opaque handle (an instance handle too long to show) is named by its length and a short digest, so two of them can
  * be told apart or found equal without copying either. A bearer or JWT shape gets no fingerprint.
  */
 export function handleFingerprint(value: string): string | undefined {
-  if (/^eyJ|bearer\s/iu.test(value) || value.length > 512) {
+  if (BEARER_OR_JWT.test(value) || value.length > 512) {
     return;
   }
   return `<handle ${value.length} chars sha256:${createHash("sha256").update(value).digest("hex").slice(0, 8)}>`;

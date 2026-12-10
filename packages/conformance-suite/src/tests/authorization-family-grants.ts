@@ -22,7 +22,6 @@ import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
-import { compareConsentTimes } from "../source/consent-time.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
 import {
   affirmsDisclosure,
@@ -47,8 +46,8 @@ import {
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
-import { sampleReviewBounds } from "./consent-review-bounds.ts";
 import { carriesGrantResult } from "./consent-identity-evidence.ts";
+import { sampleReviewBounds } from "./consent-review-bounds.ts";
 import { declaredSelectionRequest, retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
@@ -293,7 +292,8 @@ type Part = { readonly ok: boolean; readonly name?: string } | { readonly missin
 const held = (ok: boolean, name?: string): Part => (name === undefined ? { ok } : { ok, name });
 const lacks = (missing: string): Part => ({ missing });
 /** The same fact under a name that says what it is, when it was built without one. */
-const namedPart = (part: Part, name: string): Part => ("ok" in part && part.name === undefined ? held(part.ok, name) : part);
+const namedPart = (part: Part, name: string): Part =>
+  "ok" in part && part.name === undefined ? held(part.ok, name) : part;
 
 /**
  * The record's verdict from the facts that decide it: a fact that fails fails it; otherwise a fact the run lacks leaves
@@ -880,16 +880,7 @@ async function minimaFixture(family: AuthorizationFamily, issueControl = issue) 
 }
 
 // One exchange issues the reviewed grant, then refuses stale approval: the review, its artifact, and the decision are judged together.
-const EXACT_REVIEW_RECORDS = [
-  "AS-15a",
-  "AS-15b",
-  "AS-15c",
-  "6.16-11",
-  "7.2-6",
-  "7.2-8",
-  "7.2-15",
-  "7.2-17",
-] as const;
+const EXACT_REVIEW_RECORDS = ["AS-15a", "AS-15b", "AS-15c", "6.16-11", "7.2-6", "7.2-8", "7.2-15", "7.2-17"] as const;
 
 const AI_TRAINING = "https://pdpp.dev/processing/ai_training";
 /** A purpose code outside Appendix A: its grant must carry purpose_description (Section 6, purpose_code). */
@@ -1350,6 +1341,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       "7-1391-6",
     ],
     "complete-grant-and-protected-delivery",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one case reads one issued grant against every term the request listed.
     async (family) => {
       const description = "A distinctive client-authored commitment.";
       const detail = selection({
@@ -1537,16 +1529,28 @@ export const AUTHORIZATION_GRANT_CASES = [
 
     const mismatches: string[] = [];
     for (const { label, detail, name, fields } of variants) {
+      // biome-ignore lint/performance/noAwaitInLoops: each variant is its own owner transaction on the same target.
       const sent = await declaredSelectionRequest(family, detail, true);
-      if (!sent) throw stop.fixture("retained-selection-declaration", "The retained declaration for the submitted selection.");
+      if (!sent) {
+        throw stop.fixture("retained-selection-declaration", "The retained declaration for the submitted selection.");
+      }
       const client = await oauth(family, family.client, sent);
       // Preserve a declared-selection refusal with its captured exchange for the suite runner.
       const review = await reviewFrom(family, await client.direct([detail]));
       if (!review.shown) {
-        throw stop.fixture("authenticated-owner-review-terms", "The expanded streams and fields shown in authenticated owner review.");
+        throw stop.fixture(
+          "authenticated-owner-review-terms",
+          "The expanded streams and fields shown in authenticated owner review."
+        );
       }
       const [row] = review.shown.streams;
-      if (review.shown.streams.length !== 1 || !row || row.name !== name || "view" in row || !sameFields(row.fields, fields)) {
+      if (
+        review.shown.streams.length !== 1 ||
+        !row ||
+        row.name !== name ||
+        "view" in row ||
+        !sameFields(row.fields, fields)
+      ) {
         mismatches.push(label);
       }
     }
@@ -2046,14 +2050,22 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
     const evidence = await exchangeEvidence(control.response);
     const source = "Final owner review and the grant from the same authenticated exchange";
-    const verdict = (id: string, facet: (typeof result)["review"], success: string, failure: string): AssertionOutcome => {
+    const verdict = (
+      id: string,
+      facet: (typeof result)["review"],
+      success: string,
+      failure: string
+    ): AssertionOutcome => {
       if (facet === "not-applicable") {
         return notApplicableOn(id, "The final review and the issued grant both have no expiry.", evidence);
       }
       if (facet === "unobserved") {
         return {
           outcome: "not-run",
-          reason: reason.fixture("reviewed-grant-expiry", "The observed expiry on the final review and issued Core grant"),
+          reason: reason.fixture(
+            "reviewed-grant-expiry",
+            "The observed expiry on the final review and issued Core grant"
+          ),
         };
       }
       return withExchangeEvidence(observed(source, facet === "pass", success, failure), evidence);

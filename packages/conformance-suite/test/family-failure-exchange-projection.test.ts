@@ -133,7 +133,7 @@ test("only private pack files keep a case's already observed Fail exchange", () 
     }
     const savedExchanges = readFileSync(join(pack, "private", "exchanges.json"), "utf8");
     assert.ok(!savedExchanges.includes(MARKER));
-    const saved = JSON.parse(savedExchanges)["family:fixture-failure"].failures[0];
+    const [saved] = JSON.parse(savedExchanges)["family:fixture-failure"].failures;
     assert.equal(saved.assertion, failing.caseId);
     assert.equal(saved.exchanges[0].request.url, HIDDEN_URL);
     assert.equal(saved.exchanges[0].request.headers.authorization, "[redacted]");

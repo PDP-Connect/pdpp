@@ -5,7 +5,6 @@ import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
-import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
@@ -22,6 +21,7 @@ import {
   SELECTION_FIXTURE as FIXTURE,
   selectionSubmissionOutcome,
 } from "../harness/selection-fixture.ts";
+import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
@@ -102,7 +102,12 @@ export function selectionCase(
  * An answer the adapter did not record a request for adds nothing, so a case resting on it stays bare.
  */
 function decisive(...outcomes: readonly SelectionOutcome[]): readonly Evidence[] {
-  return capturedExchanges(...outcomes);
+  // A redirect answer's Location is a header of the exchange; its value is redacted like any other header value.
+  return capturedExchanges(
+    ...outcomes.map((outcome) =>
+      outcome.redirect ? { ...outcome, headers: [["location", outcome.redirect.location]] as const } : outcome
+    )
+  );
 }
 
 export async function select(
@@ -332,7 +337,7 @@ function observedOwnerInstance(
 function optionalIneligibleGrantVerdict(
   fixture: SelectionFixture,
   decision: SelectionDecision,
-  requiredRefusal: SelectionOutcome
+  refusedRequired: SelectionOutcome
 ): CaseVerdict {
   const grant = grantFrom(decision);
   if (!narrowedGrant(grant, fixture, (value) => soleInstanceHandle(value) !== undefined)) {
@@ -348,7 +353,7 @@ function optionalIneligibleGrantVerdict(
     );
   }
   return observed === fixture.instanceId
-    ? pass(decisive(requiredRefusal, decision.outcome))
+    ? pass(decisive(refusedRequired, decision.outcome))
     : fail("The optional fallback grant authorizes a different instance than the fixture owner's selected instance.");
 }
 
@@ -1443,8 +1448,12 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const ended = result.decision.outcome;
       const body = object(ended.body);
+      const sentTo = ended.redirect ? URL.parse(ended.redirect.location) : null;
+      const answer = ended.redirect
+        ? `a redirect to ${sentTo?.searchParams.has("code") ? "a callback carrying a code" : "the callback"} whose error parameter is ${shownJson(sentTo?.searchParams.get("error") ?? undefined)}`
+        : `error code ${shownJson(ended.errorCode)}`;
       return fail(
-        `Declining all streams did not end in access_denied. The decision ended with HTTP ${ended.status}, error code ${shownJson(ended.errorCode)}; ${body?.access_token === undefined ? "no access token" : "an access token"} and ${body?.authorization_details === undefined ? "no grant" : "a grant"} came back.`,
+        `Declining all streams did not end in access_denied. The decision ended with HTTP ${ended.status}, ${answer}; ${body?.access_token === undefined ? "no access token" : "an access token"} and ${body?.authorization_details === undefined ? "no grant" : "a grant"} came back.`,
         decisive(ended)
       );
     }
