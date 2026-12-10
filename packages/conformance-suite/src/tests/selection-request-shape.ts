@@ -622,7 +622,10 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
         time_range: { since: DATE_RANGE.until, until: DATE_RANGE.since },
         minimum: undefined,
       }),
-    ]
+    ],
+    // Each variant above also drops `minimum`, so a valid request with the same range and no minimum is a control too:
+    // a product that wrongly requires a minimum then fails the control instead of earning refusal credit.
+    [[detail([{ ...mainStream, minimum: undefined }])]]
   ),
   requestShape(
     { requirementId: "AS-27" },
@@ -652,7 +655,9 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
           ]),
         ],
       },
-    ]
+    ],
+    // Each variant drops `minimum`; the matching valid control (same range kind, no minimum) shows a refusal is not about it.
+    [[detail([{ ...dateTimeStream, minimum: undefined }])]]
   ),
   requestShape(
     { requirementId: "AS-53" },

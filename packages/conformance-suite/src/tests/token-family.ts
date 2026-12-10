@@ -3030,6 +3030,27 @@ const recoveryOpenAfterDisable = defineCase(
     // Disable while the grant is live: a target resolves the token's grant and client by introspecting it, and an ended
     // grant introspects as inactive.
     await disable(granted.token);
+    // Confirm the arrangement from the product: the disabled token is refused on a lifecycle query. Otherwise this is not
+    // a recovery for a client whose token was disabled.
+    const refused = await as.lifecycleForm([
+      ["grant_id", granted.id],
+      ["token", granted.token],
+    ]);
+    if (refused.status >= 500 || refused.status === 429) {
+      return unresolved(
+        "Lifecycle query with the disabled token",
+        `A decoded lifecycle answer; observed HTTP ${refused.status}.`
+      );
+    }
+    if (!(refused.status === 401 && object(refused.json).error === "invalid_token")) {
+      return {
+        outcome: "not-run",
+        reason: reason.control(
+          "tokens.controls.disableLifecycleToken",
+          `A disable that makes the old token refuse a lifecycle query with 401 invalid_token; the product answered HTTP ${refused.status}`
+        ),
+      };
+    }
     await end(granted.id, "keep");
     const recoveryReply = await as.exchange([{ type: RECOVERY, grant_ids: [granted.id] }]);
     const recovered = text(object(recoveryReply.json).access_token);
@@ -3045,6 +3066,22 @@ const recoveryOpenAfterDisable = defineCase(
         false,
         "",
         "The AS refused lifecycle recovery for a client whose lifecycle token was disabled."
+      );
+    }
+    // Core 1717: the recovery token must give lifecycle access, so it has to authenticate a query that is bound to the grant.
+    const recoveredQuery = lifecycleObservation(await as.lifecycle(granted.id, recovered), granted.id);
+    if (recoveredQuery.status >= 500 || recoveredQuery.status === 429) {
+      return unresolved(
+        "Lifecycle query with the recovery token",
+        `A decoded lifecycle answer; observed HTTP ${recoveredQuery.status}.`
+      );
+    }
+    if (!(recoveredQuery.decoded && recoveredQuery.bound && recoveredQuery.answer?.error === undefined)) {
+      return observed(
+        "Lifecycle query with the recovery token after the client's token was disabled",
+        false,
+        "",
+        "The recovery token did not authenticate a lifecycle query that answered for the client's grant."
       );
     }
     const read = await family.read(recovered);
