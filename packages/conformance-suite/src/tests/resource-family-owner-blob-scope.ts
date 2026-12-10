@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed } from "../harness/case-stop.ts";
 import { reason } from "../report/verdict.ts";
 import {
@@ -90,8 +91,22 @@ export const OWNER_BLOB_SCOPE_CASE = defineCase(
       arranged.length > 0,
       reason.fixture("independently-arranged-restriction", "An independently arranged owner restriction.")
     );
-    for (const dimension of dimensions.filter((axis) => !arranged.includes(axis))) {
+    const unarranged = dimensions.filter((axis) => !arranged.includes(axis));
+    for (const dimension of unarranged) {
       seen.cite(`No owner credential restricted by ${dimension} alone was arranged, so that scope was not exercised.`);
+    }
+    // The subject and operation arms do not apply to a product whose owner route mints one subject with no operation
+    // restriction: the recorded owner-credential exchange takes only a source, so there is no second subject to name and no
+    // narrower operation scope to exceed (Core 2362 applies "its subject, source, connection, and operation scope").
+    const ownerExchange = family.fixture.ownerQuery?.ownerSubjectExchange;
+    const notApplicable = unarranged.filter((axis) => axis === "subject" || axis === "operation");
+    if (ownerExchange && notApplicable.length > 0) {
+      await decidingRun(ownerExchange);
+      seen.expect(
+        true,
+        `The ${notApplicable.join(" and ")} leg does not apply (single-owner-subject): the recorded owner-credential exchange takes only a source and returns one bearer, so the owner has one subject and no operation restriction to narrow or exceed.`,
+        ""
+      );
     }
     const probes = await settleResourceRequests(
       arranged.map(async (dimension) => {

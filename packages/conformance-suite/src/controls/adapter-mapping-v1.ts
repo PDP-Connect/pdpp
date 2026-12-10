@@ -44,6 +44,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   fieldRefusalFixture: "suite fixture",
   foreignSubjectOwnerToken: "identities",
   foreignSubjectRecordIds: "suite fixture",
+  ownerSubjectExchange: "identities",
   grantWithSchemaVersion: "suite fixture",
   heldDataDeployment: "deployment",
   independentPins: "deployment",

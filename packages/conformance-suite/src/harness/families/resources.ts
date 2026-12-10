@@ -434,6 +434,12 @@ export interface OwnerBlobScopeFixture {
 }
 
 export interface OwnerQueryFixture {
+  /**
+   * Make one more owner-credential request through the product's own owner route, so its exchange is recorded in the
+   * case. A product that mints an owner credential for a source alone, with no way to name a second subject, supplies
+   * it; the case then cites that exchange for a second-subject leg that does not apply.
+   */
+  readonly ownerSubjectExchange?: () => Promise<unknown>;
   readonly blobScope?: OwnerBlobScopeFixture;
   readonly changeView?: (fields: readonly string[]) => Promise<void>;
   readonly crossSourceReference?: {
