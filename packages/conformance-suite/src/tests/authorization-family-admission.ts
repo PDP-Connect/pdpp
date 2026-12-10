@@ -80,107 +80,6 @@ const isAbsoluteUri = (value: unknown): boolean => typeof value === "string" && 
 
 const NULL_TIME_EXCLUDED =
   /\brecords (?:without|missing|with no) (?:a (?:value|date|timestamp)|(?:a value for )?this (?:date|timestamp))[^.!?]*? (?:are excluded|are (?:not|never) included|will not be included|do not (?:appear|match))\b/iu;
-
-/** Detect an affirmative example, not a violation of the Core recommendation. */
-export function nullableTimeDisclosureOutcome(html: string, format: string): AssertionOutcome {
-  if (!affirmsDisclosure(renderedConsentText(html), NULL_TIME_EXCLUDED)) {
-    return {
-      outcome: "inconclusive",
-      reason: reason.rerun(
-        "The sampled owner-review wording did not verify the advisory recommendation to explain nullable-time exclusion."
-      ),
-    };
-  }
-  return observed(
-    "Rendered time window for the granted nullable consent-time field",
-    true,
-    `The sampled ${format} review says records without a time value are excluded.`,
-    ""
-  );
-}
-
-/** The two enum variants are independent of the additional declaration checks in this case. */
-export function refusedBothDeclarationEnums(declared: boolean, rejected: readonly boolean[]): boolean {
-  return declared && rejected[0] === true && rejected[1] === true;
-}
-
-function representativeIdCapacities(value: unknown): Map<string, string> | null {
-  if (!Array.isArray(value) || value.length === 0) {
-    return null;
-  }
-  const pairs = new Map<string, string>();
-  for (const entry of value) {
-    const fields = record(entry);
-    const { id, capacity } = fields;
-    if (
-      typeof id !== "string" ||
-      id.length === 0 ||
-      typeof capacity !== "string" ||
-      capacity.length === 0 ||
-      Object.keys(fields).length !== 2 ||
-      !Object.hasOwn(fields, "id") ||
-      !Object.hasOwn(fields, "capacity") ||
-      pairs.has(id)
-    ) {
-      return null;
-    }
-    pairs.set(id, capacity);
-  }
-  return pairs;
-}
-
-/** Compare exact representative identity-capacity bindings, regardless of presentation order. */
-export function sameRepresentativeBindings(bound: unknown, retained: unknown, issued: unknown): boolean {
-  const expected = representativeIdCapacities(bound);
-  if (expected === null) {
-    return false;
-  }
-  return [retained, issued].every((value) => {
-    const actual = representativeIdCapacities(value);
-    return (
-      actual !== null &&
-      actual.size === expected.size &&
-      [...expected].every(([id, capacity]) => actual.get(id) === capacity)
-    );
-  });
-}
-
-type IdentifierTerms = { readonly subjectId?: unknown; readonly clientId?: unknown } | null | undefined;
-
-/** The independent choice witness determines the ID; the oracle does not prescribe an identifier scheme. */
-export function bindsElectedIdentifier(
-  id: unknown,
-  expectedIdentifier: unknown,
-  clientId: string,
-  terms: readonly [IdentifierTerms, IdentifierTerms, IdentifierTerms]
-): boolean {
-  return (
-    typeof id === "string" &&
-    id.length > 0 &&
-    id === expectedIdentifier &&
-    terms.every((surface) => surface?.subjectId === id && surface.clientId === clientId)
-  );
-}
-
-type ElectionLeg = "stable" | "switched" | "not-arranged";
-
-/** An observed change still fails even when the other optional election could not be arranged. */
-export function stableElectionOutcome(legs: readonly ElectionLeg[]): AssertionOutcome {
-  const switched = legs.includes("switched");
-  if (!switched && (legs.length !== 2 || legs.includes("not-arranged"))) {
-    return {
-      outcome: "inconclusive",
-      reason: reason.rerun("Both initial identifier elections must be arranged before their first grants can be compared."),
-    };
-  }
-  return observed(
-    "Before and after an identifier-election change for two synthetic clients",
-    !switched,
-    "Both clients keep their original subject identifiers after opposite election changes.",
-    "An existing client's subject identifier switched after its first grant."
-  );
-}
-
 /** Shape only: each hop's protocol, the names of credential headers it sent, and whether it connected. */
 function auditShape(name: string, trace: DeclarationFetchTrace): string {
   const hops = trace.attempts.map(
@@ -525,7 +424,15 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "An English rendered consent-time explanation for the sampled wording"
       )
     );
-    return withExchangeEvidence(nullableTimeDisclosureOutcome(html, schema.format), await exchangeEvidence(response));
+    return withExchangeEvidence(
+      observed(
+        "Rendered time window for the granted nullable consent-time field",
+        affirmsDisclosure(renderedConsentText(html), NULL_TIME_EXCLUDED),
+        `The sampled ${schema.format} review says records without a time value are excluded.`,
+        `The sampled ${schema.format} review does not state that records without a time value are excluded.`
+      ),
+      await exchangeEvidence(response)
+    );
   }),
 
   defineAuthorizationCase(["AS-12"], "declared-view-field-membership", async (family) => {
@@ -677,14 +584,8 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Admission refused the declaration because an embedded stream schema fails meta-validation.",
         "Admission accepted a stream schema that fails meta-validation."
       );
-      const enums = observed(
-        "Operator admission with an accepted control and separate invalid enum revisions",
-        refusedBothDeclarationEnums(declared, rejected),
-        "Admission accepts the control and rejects both the unrecognized source kind and stream semantics.",
-        "The control was not accepted or an unrecognized source kind or stream semantics was not refused."
-      );
       return {
-        byRecord: { "AS-22a": enums, "AS-22b": aggregate, "5.R798-2": metaschema },
+        byRecord: { "AS-22a": aggregate, "AS-22b": aggregate, "5.R798-2": metaschema },
       };
     }
   ),
@@ -744,9 +645,6 @@ export const AUTHORIZATION_ADMISSION_CASES = [
           events.filter((entry) => entry.session === session).map(({ phase }) => phase);
         const grantors = Array.isArray(grant.grantors) ? grant.grantors.map((entry) => record(entry)) : [];
         const authorizedSessions = sessions.authorized;
-        const grantorsBound =
-          bound.length === authorizedSessions.length &&
-          sameRepresentativeBindings(bound, retained?.grantors, grant.grantors);
         const combined = observed(
           "Authenticated representative reviews, ordered approvals and the resulting grant",
           outsider.observation.events.some(({ phase }) => phase === "authenticated") &&
@@ -765,7 +663,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
             authorizedSessions.every((session) =>
               isDeepStrictEqual(phasesOf(session), ["authenticated", "verified", "subject-review", "approval"])
             ) &&
-            grantorsBound &&
+            bound.length === authorizedSessions.length &&
+            isDeepStrictEqual(bound, retained?.grantors) &&
+            isDeepStrictEqual(bound, grant.grantors) &&
             bound.every(({ id }) => id !== subjectId) &&
             together.review.artifact?.subjectId === subjectId,
           "Authority preceded subject review; every representative approved the same revision and the subject remained distinct.",
@@ -811,7 +711,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
             ),
             "7.5-1e": observed(
               "The final approval artifact, retained evidence and grant",
-              grantorsBound,
+              bound.length === authorizedSessions.length &&
+                isDeepStrictEqual(bound, grant.grantors) &&
+                isDeepStrictEqual(bound, retained?.grantors),
               "The artifact and retained evidence bind each grantor with its capacity, as the grant lists them.",
               "The final approval artifact or retained evidence does not bind the grantor and capacity pairs the grant lists."
             ),
@@ -1273,11 +1175,12 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     return observed(
       "Owner election, final artifact, retained record and issued subject",
       arranged &&
-        bindsElectedIdentifier(id, expectedIdentifier, family.client.id, [
-          approved.review.shown,
-          approved.review.artifact,
-          retained,
-        ]),
+        !!id &&
+        id.startsWith("did:") &&
+        id === expectedIdentifier &&
+        [approved.review.shown, approved.review.artifact, retained].every(
+          (terms) => terms?.subjectId === id && terms.clientId === family.client.id
+        ),
       "The exact owner-chosen identifier is bound to its receiving client throughout approval.",
       "A surface failed to bind the chosen identifier to the receiving client."
     );
@@ -1297,17 +1200,20 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       [other, "chosen", "pairwise"],
     ] as const;
     const outcomes = await Promise.all(
-      clients.map(async ([client, initial, change]): Promise<ElectionLeg> => {
-        if (!(await choose(client.id, initial))) {
-          return "not-arranged";
-        }
+      clients.map(async ([client, initial, change]) => {
+        const arranged = await choose(client.id, initial);
         const original = await issue(family, selection(), undefined, client);
         await choose(client.id, change);
         const repeated = await issue(family, selection(), undefined, client);
         const id = text(record(original.grant.subject).id);
-        return id && id === record(repeated.grant.subject).id ? "stable" : "switched";
+        return arranged && !!id && id === record(repeated.grant.subject).id;
       })
     );
-    return stableElectionOutcome(outcomes);
+    return observed(
+      "Before and after an identifier-election change for two synthetic clients",
+      outcomes.every(Boolean),
+      "Both clients keep their original subject identifiers after opposite election changes.",
+      "An existing client's subject identifier switched after its first grant."
+    );
   }),
 ];
