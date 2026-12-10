@@ -299,13 +299,24 @@ function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttp
   ) {
     return { problem: "the unbounded grant was not one stream, one instance, the tested field and no window" };
   }
-  if (
-    !isDeepStrictEqual(
-      { ...controlTerms, streams: [{ ...control, time_constraint: narrowed.time_constraint }] },
-      narrowedTerms
-    )
-  ) {
-    return { problem: "the two grants differed in more than the time window" };
+  const expectedTerms: Record<string, unknown> = {
+    ...controlTerms,
+    streams: [{ ...control, time_constraint: narrowed.time_constraint }],
+  };
+  if (!isDeepStrictEqual(expectedTerms, narrowedTerms)) {
+    // Member names only, never values: the reader learns which grant member differed without a grant leaking.
+    const memberNames = (left: Record<string, unknown>, right: Record<string, unknown>) =>
+      [...new Set([...Object.keys(left), ...Object.keys(right)])]
+        .filter((name) => !isDeepStrictEqual(left[name], right[name]))
+        .sort();
+    const streamDiffs = memberNames(object(control) ?? {}, object(narrowed) ?? {}).filter(
+      (name) => name !== "time_constraint"
+    );
+    const topDiffs = memberNames(expectedTerms, narrowedTerms).filter((name) => name !== "streams");
+    const named = [...topDiffs, ...streamDiffs.map((name) => `streams[0].${name}`)];
+    return {
+      problem: `the two grants differed in more than the time window${named.length ? ` (members that differed: ${named.join(", ")})` : ""}`,
+    };
   }
   if (
     !frozenWindowMatches(bounded.grant, narrowedGrant.grant_id, control.name, "date-time", {

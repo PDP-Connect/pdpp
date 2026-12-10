@@ -83,7 +83,6 @@ import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 const BYTES_DO_NOT_MATCH = /do not match/u;
 const OUT_OF_GRANT_BLOB_HOOK = /outOfGrantBlobId/u;
 const MULTI_INSTANCE_HOOK = /issueMultiInstanceGrant/u;
-const DECLARED_RANGE_FILTER = /range_filters/u;
 const ONLY_204_SUCCESS = /locks the success response to 204/u;
 const OWNER_NAMESPACE_DISPOSITION = /multiInstanceOwnerNamespaceDisposable/u;
 const TERMINAL_DELTA_OMITTED_RECORD = /terminal delta omitted the expected record/u;
@@ -280,9 +279,11 @@ describe("RS-9 refusals require working list controls", () => {
     }
   });
 
-  it("is not run, not a pass and not not-applicable, when the product declares no range filter to send", async (t) => {
+  it("passes on the refusals of an exact, an unknown-operator and a standard range probe when the product declares no range filter", async (t) => {
     const { fetch } = globalThis;
+    const sent: string[] = [];
     t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      sent.push(decodeURIComponent(String(input)));
       const response = await fetch(input, init);
       const { pathname } = new URL(String(input));
       if (!pathname.includes("/streams/") || pathname.endsWith("/records") || response.status !== 200) {
@@ -295,9 +296,9 @@ describe("RS-9 refusals require working list controls", () => {
       );
     });
     const result = await runAgainst(clientCase, []);
-    // Core 2234 is unconditional: no planned trigger lets this record be not applicable.
-    assert.equal(result.outcome, "not-run", legacyDetail(result));
-    assert.match(legacyDetail(result), DECLARED_RANGE_FILTER);
+    // Core 2234 rejects every client-token range filter whether or not it is declared, so the refusal decides.
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+    assert.ok(sent.some((url) => url.includes("[gte]")), "a standard range operator was sent");
   });
 
   it("fails an exact-or-range filter the product accepts even when it declares no range filter", async (t) => {
