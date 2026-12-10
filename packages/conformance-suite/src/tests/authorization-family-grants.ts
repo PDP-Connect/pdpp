@@ -2248,42 +2248,53 @@ export const AUTHORIZATION_GRANT_CASES = [
       return { byRecord: { "AS-28a": missing, "AS-28c": missing, "AS-28d": missing } };
     }
     const source = "Final owner review of a time-bounded continuous request";
-    const disclosureNotMatched = (what: string): AssertionOutcome => ({
-      outcome: "not-run" as const,
-      reason: reason.input(
-        "review:owner-temporal-explanation",
-        `A human reading of whether the review discloses that ${what}: the suite found none of its known phrasings, and other words can convey it.`
-      ),
-    });
+    // A matching phrase that is not denied is positive evidence. A matching phrase the review denies is a
+    // contrary statement and fails. Core asks for the disclosure, not set words, so other wording that could
+    // carry it goes to a human reader; a review with none of the cue words says nothing about it and fails.
+    const disclosureOutcome = (text: string, phrase: RegExp, cues: RegExp, what: string): AssertionOutcome => {
+      if (affirmsDisclosure(text, phrase)) {
+        return observed(source, true, `The review discloses that ${what}.`, "");
+      }
+      if (phrase.test(text)) {
+        return observed(
+          source,
+          false,
+          "",
+          `The review denies that ${what}. Review time explanation: ${shownReviewText(text)}`
+        );
+      }
+      if (cues.test(text)) {
+        return {
+          outcome: "not-run" as const,
+          reason: reason.input(
+            "review:owner-temporal-explanation",
+            `A human reading of whether the review discloses that ${what}: the suite found none of its known phrasings, and other words can convey it.`
+          ),
+        };
+      }
+      return observed(
+        source,
+        false,
+        "",
+        `The review does not disclose in any wording that ${what}. Review time explanation: ${shownReviewText(text)}`
+      );
+    };
     return {
       byRecord: {
         "AS-28a": reviewedBounds(wording, source),
         // A matching phrase is positive evidence only. Core asks for the disclosure, not set wording, so other words go to a human reader.
-        "AS-28c": OUTSIDE_CONTENT.test(wording)
-          ? observed(
-              source,
-              true,
-              "The review discloses that matched records can hold content from outside the bounds.",
-              ""
-            )
-          : OUTSIDE_CUES.test(wording)
-            ? disclosureNotMatched("matched records can hold content from outside the bounds")
-            : observed(
-                source,
-                false,
-                "",
-                `The review does not disclose in any wording that matched records can hold content from outside the bounds. Review time explanation: ${shownReviewText(wording)}`
-              ),
-        "AS-28d": affirmsDisclosure(wording, RECORDS_LEAVING)
-          ? observed(source, true, "The review discloses that the client can see records leave the window.", "")
-          : LEAVING_CUES.test(wording)
-            ? disclosureNotMatched("the client can see records leave the window")
-            : observed(
-                source,
-                false,
-                "",
-                `The review does not disclose in any wording that the client can see records leave the window. Review time explanation: ${shownReviewText(wording)}`
-              ),
+        "AS-28c": disclosureOutcome(
+          wording,
+          OUTSIDE_CONTENT,
+          OUTSIDE_CUES,
+          "matched records can hold content from outside the bounds"
+        ),
+        "AS-28d": disclosureOutcome(
+          wording,
+          RECORDS_LEAVING,
+          LEAVING_CUES,
+          "the client can see records leave the window"
+        ),
       },
     };
   }),
@@ -2510,7 +2521,12 @@ export const AUTHORIZATION_GRANT_CASES = [
           !timeControl.issued &&
           !timeControl.query &&
           timeControl.approval?.status === 400 &&
-          record(await timeControl.approval.clone().json().catch(() => undefined)).error === "invalid_request";
+          record(
+            await timeControl.approval
+              .clone()
+              .json()
+              .catch(() => undefined)
+          ).error === "invalid_request";
         const checkedStage = async (request: Detail, choice: AuthorizationOwnerChoice) => {
           try {
             return await (await stage(family, request, choice)).finish();
@@ -2730,13 +2746,20 @@ export const AUTHORIZATION_GRANT_CASES = [
           !approved.issued &&
           !approved.query &&
           approved.approval?.status === 409 &&
-          record(await approved.approval.clone().json().catch(() => undefined)).error === "stale_review";
+          record(
+            await approved.approval
+              .clone()
+              .json()
+              .catch(() => undefined)
+          ).error === "stale_review";
         if (!staleApproval) {
           return decided;
         }
         const undecided: AssertionOutcome = {
           outcome: "inconclusive",
-          reason: reason.rerun("A decided answer for the owner's approval; the target answered 409 stale_review on a fresh review."),
+          reason: reason.rerun(
+            "A decided answer for the owner's approval; the target answered 409 stale_review on a fresh review."
+          ),
         };
         return {
           byRecord: Object.fromEntries(
@@ -2772,7 +2795,12 @@ export const AUTHORIZATION_GRANT_CASES = [
       timeStep &&
       !timeStep.query &&
       timeStep.response?.status === 400 &&
-      record(await timeStep.response.clone().json().catch(() => undefined)).error === "invalid_request"
+      record(
+        await timeStep.response
+          .clone()
+          .json()
+          .catch(() => undefined)
+      ).error === "invalid_request"
     ) {
       return {
         outcome: "inconclusive" as const,
