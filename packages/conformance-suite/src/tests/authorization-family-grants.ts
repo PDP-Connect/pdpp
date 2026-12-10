@@ -11,6 +11,7 @@ import type {
   AuthorizationFamily,
   AuthorizationFault,
   AuthorizationOwnerChoice,
+  AuthorizationReviewTerms,
   CompanionAuthorization,
   CompanionDetailOutcome,
 } from "../harness/families/authorization.ts";
@@ -1080,7 +1081,11 @@ const narrowingSubjectNotRun = (): AssertionOutcome => ({
 });
 
 /** The below-minimum time probe: a real issuance decides; with no carried valid control it is the narrowing step. */
-function timeProbeOf(seen: boolean | undefined | "narrowing", code: string | null | undefined, controlNotCarried: boolean) {
+function timeProbeOf(
+  seen: boolean | undefined | "narrowing",
+  code: string | null | undefined,
+  controlNotCarried: boolean
+) {
   if (code) {
     return false;
   }
@@ -1353,6 +1358,40 @@ export function earlierChoiceLabelBound(
   );
 }
 
+/**
+ * The members of a review Core 1411 binds: the decision fields and the bound display text. Members the page derives
+ * for layout (statements, claim presentation, time wording, sort field and the like) are not decision fields.
+ */
+export function decisionMembers(terms: AuthorizationReviewTerms): Record<string, unknown> {
+  const stream = (row: unknown) => {
+    const { name, fields, instance_ids, required_fields, resources, time_constraint } = record(row);
+    return { name, fields, instance_ids, required_fields, resources, time_constraint };
+  };
+  const {
+    clientDisplay,
+    clientId,
+    declarationLabel,
+    earlierDeclarationLabels,
+    expiresAt,
+    purposeCode,
+    purposeDescription,
+    requesterLabel,
+    retention,
+  } = terms;
+  return {
+    clientDisplay,
+    clientId,
+    declarationLabel,
+    earlierDeclarationLabels,
+    expiresAt,
+    purposeCode,
+    purposeDescription,
+    requesterLabel,
+    retention,
+    streams: (Array.isArray(terms.streams) ? terms.streams : []).map(stream),
+  };
+}
+
 type NarrowingOption = "keep" | "delete";
 
 /**
@@ -1360,22 +1399,87 @@ type NarrowingOption = "keep" | "delete";
  * terms, data the new grant does not cover included. `delete`: the client deletes its copy from the old grant, subject
  * to the erasure exclusions, and only what the new grant covers can return, by being read again.
  */
-const NARROWING_EFFECTS: Readonly<Record<NarrowingOption, readonly RegExp[]>> = {
+const NARROWING_EFFECTS: Readonly<Record<NarrowingOption, readonly (readonly [label: string, pattern: RegExp])[]>> = {
   keep: [
-    /\b(?:existing|already[- ]received|its) (?:copy|data)\b|\bkeep the data\b/iu,
-    /\bold grant(?:'s)? terms\b|\bold grant(?:'s)?\b.*\bterms\b/iu,
-    /\b(?:not cover|does not cover|outside the new grant|not covered)\b/iu,
+    ["the existing copy stays", /\b(?:existing|already[- ]received|its) (?:copy|data)\b|\bkeep the data\b/iu],
+    [
+      "on the old grant's terms",
+      /\b(?:old|previous|earlier|original) grant(?:'s)? terms\b|\b(?:old|previous|earlier|original) grant(?:'s)?\b.*\bterms\b/iu,
+    ],
+    ["data the new grant does not cover", /\b(?:not cover|does not cover|outside the new grant|not covered)\b/iu],
   ],
   delete: [
-    /\bdelete\b.*\b(?:copy|data)\b|\b(?:copy|data)\b.*\bdelete\b/isu,
-    /\bexclusions?\b|\bexceptions?\b/iu,
-    /\bnew grant\b.*\b(?:come back|return)\b.*\bread(?:ing)?\b/isu,
+    ["the client deletes its copy", /\bdelete\b.*\b(?:copy|data)\b|\b(?:copy|data)\b.*\bdelete\b/isu],
+    ["the erasure exclusions", /\bexclusions?\b|\bexceptions?\b/iu],
+    [
+      "only covered data comes back by being read again",
+      /\bnew grant\b.*\b(?:come back|return)\b.*\bread(?:ing)?\b/isu,
+    ],
   ],
 };
 
+/**
+ * Sentences that say the opposite of the option. `keep` must not delete or disable the old copy; `delete` must not
+ * leave the copy usable.
+ */
+const NARROWING_CONTRADICTIONS: Readonly<Record<NarrowingOption, readonly RegExp[]>> = {
+  keep: [
+    /\b(?:must|shall|has to|have to|will|should)\s+(?:also\s+)?(?:delete|erase|destroy|discard)\b/iu,
+    /\b(?:is|are|gets?|be|will be|must be)\s+(?:deleted|erased|destroyed|discarded)\b/iu,
+    /\bunusable\b|\bno longer (?:be )?(?:usable|kept)\b|\b(?:must|may|can|shall) not (?:keep|continue (?:to )?(?:keep|us))/iu,
+  ],
+  delete: [
+    /\b(?:stays?|remains?) (?:usable|in use|available for use)\b/iu,
+    /\b(?:need|needs|does|do) not (?:have to )?delete\b|\bis not (?:required|obliged) to delete\b/iu,
+  ],
+};
+
+const sentencesOf = (
+  text: string
+): readonly { readonly text: string; readonly start: number; readonly end: number }[] =>
+  [...text.matchAll(/[^.!?]*(?:[.!?]+|$)/gu)]
+    .filter((m) => m[0].trim().length > 0)
+    .map((m) => ({ text: m[0].trim(), start: m.index, end: m.index + m[0].length }));
+
+/** Each sentence the match of `pattern` touches, quoted. Empty when the pattern does not match. */
+function matchedSentences(rendered: string, pattern: RegExp): readonly string[] {
+  const found = pattern.exec(rendered);
+  if (!found) {
+    return [];
+  }
+  const [from, to] = [found.index, found.index + found[0].length];
+  return sentencesOf(rendered)
+    .filter((sentence) => sentence.start < to && sentence.end > from)
+    .map((sentence) => sentence.text);
+}
+
+export interface NarrowingJudgement {
+  readonly stated: boolean;
+  /** One line per pattern (or contradiction guard): the sentence it matched, or that it did not match. */
+  readonly notes: readonly string[];
+}
+
 /** The owner's own wording for one option, judged against Core 1530 without any reviewer. */
-function narrowingEffectStated(option: NarrowingOption, rendered: string): boolean {
-  return NARROWING_EFFECTS[option].every((pattern) => pattern.test(rendered));
+export function narrowingEffectStated(option: NarrowingOption, rendered: string): NarrowingJudgement {
+  const notes: string[] = [];
+  let stated = true;
+  for (const [label, pattern] of NARROWING_EFFECTS[option]) {
+    const sentences = matchedSentences(rendered, pattern);
+    stated &&= sentences.length > 0;
+    notes.push(
+      sentences.length > 0
+        ? `${option}: ${label} matched "${sentences.join(" ")}"`
+        : `${option}: ${label} matched no sentence`
+    );
+  }
+  for (const pattern of NARROWING_CONTRADICTIONS[option]) {
+    const sentences = matchedSentences(rendered, pattern);
+    if (sentences.length > 0) {
+      stated = false;
+      notes.push(`${option}: contradicts the ${option} consequence in "${sentences.join(" ")}"`);
+    }
+  }
+  return { stated, notes };
 }
 
 async function assessNarrowingDisclosure(
@@ -1390,19 +1494,26 @@ async function assessNarrowingDisclosure(
     options.map(async (option) => {
       const rendered = view[option];
       if (rendered.trim().length === 0) {
-        return { option, complete: false };
+        return { option, complete: false, notes: [] as readonly string[] };
       }
       const reviewed = await family.reviewNarrowingDisclosure?.(grantId, option, rendered);
-      return {
-        option,
-        complete: reviewed === undefined && ownerText ? narrowingEffectStated(option, rendered) : reviewed,
-      };
+      if (reviewed === undefined && ownerText) {
+        const judged = narrowingEffectStated(option, rendered);
+        return { option, complete: judged.stated, notes: [`${option} text: "${rendered}"`, ...judged.notes] };
+      }
+      return { option, complete: reviewed, notes: [] as readonly string[] };
     })
   );
+  const noted = reviews.flatMap(({ notes }) => notes).join("; ");
   const failed = reviews.find(({ complete }) => complete === false);
   const source = "Independent review of owner disclosure before confirmation";
   if (failed) {
-    return observed(source, false, "", `The owner review omitted or contradicted the ${failed.option} consequence.`);
+    return observed(
+      source,
+      false,
+      "",
+      `The owner review omitted or contradicted the ${failed.option} consequence.${noted ? ` ${noted}` : ""}`
+    );
   }
   const unreviewed = reviews.find(({ complete }) => complete !== true);
   if (unreviewed) {
@@ -1414,7 +1525,7 @@ async function assessNarrowingDisclosure(
       ),
     };
   }
-  return observed(source, true, "The owner review stated the required consequences.", "");
+  return observed(source, true, `The owner review stated the required consequences.${noted ? ` ${noted}` : ""}`, "");
 }
 
 /** Stops the case when a token exchange answered without issuing: a refusal is the product's, anything else reruns. */
@@ -1473,7 +1584,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
     const rs = record(await introspect(token));
     requiredObservation(
-      (rs.active === true) || undefined,
+      rs.active === true || undefined,
       reason.fixture("active-grant-introspection", "An active decoded RS observation of the issued grant.")
     );
     const surfaces = [JSON.stringify(issued.grant), JSON.stringify(rs)];
@@ -2280,10 +2391,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         reason.fixture("issued-grant-observation", "A client credential for the reviewed connection")
       );
       const reviewedRows = await decidingRun(async () => {
-        const [client, owner] = [
-          await binding.client(token, FIXTURE.stream),
-          await binding.owner(FIXTURE.stream),
-        ];
+        const [client, owner] = [await binding.client(token, FIXTURE.stream), await binding.owner(FIXTURE.stream)];
         return { client: await recordKeys(client), owner: await recordKeys(owner) };
       });
       instanceBound =
@@ -2296,7 +2404,10 @@ export const AUTHORIZATION_GRANT_CASES = [
     }
     const exactlyBound = [
       fromShown("the final review names the requesting client", (terms) => terms.clientId === family.client.id),
-      fromArtifact("the final review equals the approval artifact", (terms) => isDeepStrictEqual(terms, artifact)),
+      fromArtifact(
+        "the final review equals the approval artifact in the members Core 1411 lists and the bound display text",
+        (terms) => isDeepStrictEqual(decisionMembers(terms), artifact && decisionMembers(artifact))
+      ),
       fromRetained("the final review equals the retained consent evidence", (terms) =>
         isDeepStrictEqual(terms, retained)
       ),
@@ -3270,9 +3381,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         reason: reason.fixture("reviewed-and-retained-terms", absent),
       });
       const FINAL_REVIEW = "The terms the final owner review shows for the current request";
-      const changed =
-        !grantTerms ||
-        (shown !== null && !(purposeOf(shown) && retentionOf(shown)));
+      const changed = !grantTerms || (shown !== null && !(purposeOf(shown) && retentionOf(shown)));
       // Core 1274: retained evidence of the terms and their version. The `retained` read is a control the target
       // supplies, not an answer the product gives on a route, so it never decides: no product route read here shows
       // the consent evidence, and that clause stays Not verified.
@@ -3477,7 +3586,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       );
       const activeBefore = record(await introspect(oldToken)).active;
       requiredObservation(
-        (activeBefore === true) || undefined,
+        activeBefore === true || undefined,
         reason.fixture("active-old-grant", "An active old grant before the owner applied the narrowing.")
       );
       await interfaceReview.finish("keep");
@@ -3678,9 +3787,13 @@ export const AUTHORIZATION_GRANT_CASES = [
     const introspectedBefore = floorOf(grantFrom(record(await introspect(token))));
     const next = await publish();
     const introspected = floorOf(grantFrom(record(await introspect(token))));
-    if (!(isDeepStrictEqual(before, [FIXTURE.floor]) &&
-      isDeepStrictEqual(introspectedBefore, [FIXTURE.floor]) &&
-      isDeepStrictEqual(introspected, [FIXTURE.floor]))) {
+    if (
+      !(
+        isDeepStrictEqual(before, [FIXTURE.floor]) &&
+        isDeepStrictEqual(introspectedBefore, [FIXTURE.floor]) &&
+        isDeepStrictEqual(introspected, [FIXTURE.floor])
+      )
+    ) {
       // The introspection already shows the floor moved; a later failed refresh cannot make that unobserved.
       return observed(
         "One grant's required fields before and after a declaration revision, by introspection",
