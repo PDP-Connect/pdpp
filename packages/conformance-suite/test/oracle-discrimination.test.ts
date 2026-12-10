@@ -764,6 +764,29 @@ it("AS-14 skips when the selection response is unobserved", async () => {
   }
 });
 
+it("AS-14 accepts the required error code on a decoded non-400 client refusal", async () => {
+  const adapter = new SelfTestAdapter();
+  const submit = adapter.submitSelection.bind(adapter);
+  adapter.submitSelection = async (detail) => {
+    const response = await submit(detail);
+    if (!detail.processingPermissions) {
+      return response;
+    }
+    assert.ok(response);
+    return { ...response, status: 422, errorCode: "invalid_authorization_details" };
+  };
+  const { streams } = await adapter.setup();
+  try {
+    const result = await runCase(
+      caseById("AS-14/reserved-ai-training-permission-refused"),
+      makeContext(adapter, streams)
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  } finally {
+    await adapter.teardown();
+  }
+});
+
 /**
  * Fakes `replayLastCode`'s answer directly via `onReplay`, rather than
  * driving a real second token-endpoint redemption. Proves the AS-19 case
@@ -880,7 +903,7 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
 
   it("fails on an unstructured or wrongly-coded refusal, not just any non-200", async () => {
     const inner = new SelfTestAdapter();
-    const adapter = new CodeReplayStageableAdapter(inner, () => ({ status: 500 }));
+    const adapter = new CodeReplayStageableAdapter(inner, () => ({ status: 400, errorCode: "invalid_request" }));
     const { streams } = await adapter.setup();
     try {
       const result = await runCase(
@@ -892,6 +915,21 @@ describe("AS-19 replay oracle discriminates genuine token-endpoint code replay",
         "fail",
         `expected fail, got ${result.outcome}: ${legacyDetail(result)}`
       );
+    } finally {
+      await adapter.teardown();
+    }
+  });
+
+  it("leaves later-redemption refusal unverified on a transient token response", async () => {
+    const inner = new SelfTestAdapter();
+    const adapter = new CodeReplayStageableAdapter(inner, () => ({ status: 503 }));
+    const { streams } = await adapter.setup();
+    try {
+      const result = await runCase(
+        caseById("AS-19/authorization-code-redemption-is-not-replayable"),
+        makeContext(adapter as TargetAdapter, streams)
+      );
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
     } finally {
       await adapter.teardown();
     }

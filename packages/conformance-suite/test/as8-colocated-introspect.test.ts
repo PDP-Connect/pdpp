@@ -208,6 +208,28 @@ class StubbedAdapter implements TargetAdapter {
 }
 
 describe("AS-8 co-located introspection fallback (coLocatedIntrospect)", () => {
+  it("leaves the post-revocation state unverified on a transient reply", async () => {
+    const adapter = new StubbedAdapter();
+    const introspect = adapter.coLocatedIntrospect;
+    let calls = 0;
+    adapter.coLocatedIntrospect = async (token) => {
+      const response = await introspect(token);
+      calls += 1;
+      if (calls === 1 || !response) {
+        return response;
+      }
+      return { ...response, status: 429, json: undefined };
+    };
+    const { streams } = await adapter.setup();
+    try {
+      const result = await runCase(AS8_CASE, makeContext(adapter, streams));
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+      assert.equal(calls, 2);
+    } finally {
+      await adapter.teardown();
+    }
+  });
+
   it("skips when post-revocation evidence is unavailable", async () => {
     const adapter = new StubbedAdapter();
     const introspect = adapter.coLocatedIntrospect.bind(adapter);

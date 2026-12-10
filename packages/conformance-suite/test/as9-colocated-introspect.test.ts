@@ -227,6 +227,23 @@ class StubbedAdapter implements TargetAdapter {
 }
 
 describe("AS-9 co-located introspection fallback (coLocatedIntrospect)", () => {
+  it("leaves the extension fields unverified on a transient introspection reply", async () => {
+    const adapter = new StubbedAdapter();
+    const introspect = adapter.coLocatedIntrospect;
+    adapter.coLocatedIntrospect = async (token) => {
+      const response = await introspect(token);
+      assert.ok(response);
+      return { ...response, status: 503, json: undefined };
+    };
+    const { streams } = await adapter.setup();
+    try {
+      const result = await runCase(AS9_CASE, makeContext(adapter, streams));
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+    } finally {
+      await adapter.teardown();
+    }
+  });
+
   it("passes against a clean co-located introspection route with no RFC 8414 metadata", async () => {
     const adapter = new StubbedAdapter();
     const { streams } = await adapter.setup();
