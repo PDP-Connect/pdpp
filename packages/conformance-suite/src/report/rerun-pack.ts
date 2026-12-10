@@ -278,7 +278,9 @@ export function readPackResults(value: unknown): PackResults {
     throw packMismatch();
   }
 
-  const pack = value as unknown as PackResults;
+  const raw = value as unknown as PackResults;
+  const unfolded = unfoldFamilyResults(raw.family);
+  const pack: PackResults = unfolded === raw.family ? raw : { ...raw, family: unfolded };
   const owners = recordOwners(pack);
   const expected = [
     ...pack.legacy.map((row) =>
@@ -325,9 +327,47 @@ interface ExchangeSource {
   readonly receipts: readonly PackReceipt[];
 }
 
-/** Family outcomes persisted for a rerun must keep only sanitized Fail exchanges. */
+/**
+ * Family outcomes persisted for a rerun keep only sanitized exchanges. A pass or fail holds the exchanges its case
+ * made beside its observations, as request/response rows in `evidence`, so a deciding status line has a recorded
+ * exchange next to it. `unfoldFamilyResults` takes them out again on read.
+ */
 export function privateFamilyResults(family: readonly FamilyCaseResults[]): readonly FamilyCaseResults[] {
-  return family.map(({ caseId, results }) => ({ caseId, results: results.map(privateFailureAssertion) }));
+  return family.map(({ caseId, results }) => ({
+    caseId,
+    results: results.map((result) => {
+      const projected = privateFailureAssertion(result);
+      if ((projected.outcome === "pass" || projected.outcome === "fail") && projected.exchanges?.length) {
+        const { exchanges, ...rest } = projected;
+        return { ...rest, evidence: [...projected.evidence, ...exchanges] } as unknown as AssertionResult;
+      }
+      return projected;
+    }),
+  }));
+}
+
+/** Put the exchange rows `privateFamilyResults` folded into `evidence` back as `exchanges`. */
+function unfoldFamilyResults(family: PackResults["family"]): PackResults["family"] {
+  const isExchange = (row: unknown): boolean => object(row) && object(row.request) && object(row.response);
+  const folded = family.some(({ results }) =>
+    results.some((result) => ((result as { evidence?: unknown[] }).evidence ?? []).some(isExchange))
+  );
+  if (!folded) {
+    return family;
+  }
+  return family.map(({ caseId, results }) => ({
+    caseId,
+    results: results.map((result) => {
+      if (!(Array.isArray((result as { evidence?: unknown }).evidence) && "outcome" in result)) {
+        return result;
+      }
+      const rows = (result as unknown as { evidence: unknown[] }).evidence;
+      const exchanges = rows.filter(isExchange);
+      return exchanges.length === 0
+        ? result
+        : ({ ...result, evidence: rows.filter((row) => !isExchange(row)), exchanges } as unknown as AssertionResult);
+    }),
+  }));
 }
 
 /** For each Fail case: the request and answer it observed, beside its sourced explanation. */

@@ -158,7 +158,7 @@ function redactNamedValues(text: string): string {
 }
 const JWT_VALUE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
 const URL_USERINFO = /(?<scheme>https?:\/\/)[^\s/?#@<>"']+@/giu;
-const CREDENTIAL_KEY =
+export const CREDENTIAL_KEY =
   /(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code|bearer)/iu;
 
 /** Keeps a target's refusal readable and removes anything shaped like a credential it may have echoed. */

@@ -119,6 +119,8 @@ export function redactFailureExchanges(exchanges: readonly Evidence[] | undefine
     const method = exchange.request.method.toUpperCase();
     return [
       {
+        ...(exchange.appended && { appended: true as const }),
+        ...(exchange.wire && { wire: exchange.wire }),
         request: {
           method: METHODS.has(method) ? method : MASK,
           url,
@@ -143,7 +145,7 @@ export function withoutFailureExchanges<T extends AssertionResult>(assertion: T)
 }
 
 export function privateFailureAssertion(assertion: AssertionResult): AssertionResult {
-  if (assertion.outcome !== "fail") {
+  if (assertion.outcome !== "fail" && assertion.outcome !== "pass") {
     return withoutFailureExchanges(assertion);
   }
   const exchanges = redactFailureExchanges(assertion.exchanges);
