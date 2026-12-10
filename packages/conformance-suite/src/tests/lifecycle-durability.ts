@@ -789,7 +789,7 @@ const securityRevocation = lifecycleCase(
     );
     if (
       !row ||
-      row.reason !== securityReason ||
+      typeof row.reason !== "string" || row.reason.trim() === "" ||
       !row.choices.includes("keep") ||
       !row.choices.includes("delete") ||
       row.selected !== undefined ||
