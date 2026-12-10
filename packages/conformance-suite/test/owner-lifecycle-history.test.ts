@@ -28,15 +28,14 @@ REAL_PAUSE.wait = (ms, fixture) => fixture.advanceTo(fixture.now() + ms);
 
 /**
  * Records that decide nothing on this moved-clock stand-in whatever fault is seeded. AS-42c, 7-1746-2 and 7-1746-4 wait
- * for a short grant to end on the real clock (owner-advance-erasure-real-expiry.test.ts). C4-4 needs a day of waiting and
- * 7.L1808-1 a deletion-bound wait of 30 days. AS-43a is Not applicable when no processing permission is advertised (Core 1650).
+ * for a short grant to end on the real clock (owner-advance-erasure-real-expiry.test.ts). C4-4 needs a day of waiting.
+ * AS-43a is Not applicable when no processing permission is advertised (Core 1650).
  */
 const ALWAYS: Readonly<Record<string, string>> = {
   "AS-42c": "not-verified",
   "7-1746-2": "not-verified",
   "7-1746-4": "not-verified",
   "C4-4": "not-verified",
-  "7.L1808-1": "not-verified",
   "AS-43a": "not-applicable",
 };
 const MISSING_OWNER_OPERATION = /owner-ending and erasure-history operation/u;
@@ -121,7 +120,7 @@ const mutations: readonly {
       "D5-5",
       "D5-6",
     ],
-    unverified: ["P1-5", "7-1748-1", "7-1748-2", "AS-43b", "D5-4", "7-1748-3", "AS-42e", "C9-4", "C9-5", "C9-6"],
+    unverified: ["P1-5", "7-1748-1", "7-1748-2", "AS-43b", "D5-4", "7-1748-3", "AS-42e", "C9-4", "C9-5", "C9-6", "7.L1808-1"],
   },
   { fault: "advance-ends-early", fails: ["AS-42c", "7-1746-2"] },
   { fault: "advance-restarts-clock", fails: ["7-1746-2"] },
@@ -136,12 +135,10 @@ const mutations: readonly {
   {
     fault: "arrival-as-receipt",
     fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-5", "D5-6"],
-    unverified: ["7.L1808-1"],
   },
   {
     fault: "infer-client-receipt",
     fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-6"],
-    unverified: ["7.L1808-1"],
   },
   { fault: "deadline-from-acceptance", fails: ["AS-43b", "D5-4", "D5-5"] },
   { fault: "deadline-from-first-return", fails: ["AS-43b", "D5-5"] },
@@ -150,7 +147,8 @@ const mutations: readonly {
   { fault: "ack-failed-write", fails: ["AS-42a"] },
   { fault: "lose-persisted-instruction", fails: ["AS-42a"] },
   { fault: "accept-pending-write", fails: [] },
-  { fault: "recovery-deadline-from-issuance", fails: ["7.L1808-1"] },
+  // Undetected by design: the case observes the token's declared expiry and one accepted write, and waits for no bound.
+  { fault: "recovery-deadline-from-issuance", fails: [] },
   { fault: "distinguish-foreign-lifecycle-token", fails: ["7-1739-2"] },
   { fault: "share-lifecycle-query-quota", fails: ["7.21-21b"] },
   { fault: "read-with-lifecycle-recovery", fails: ["7.22-9b"] },

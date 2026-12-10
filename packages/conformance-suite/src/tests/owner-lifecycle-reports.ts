@@ -26,6 +26,7 @@ import {
   ownerCase,
   ownerRow,
   pauseReal,
+  capturedRecovery,
   recover,
   refusedRead,
   sameInstruction,
@@ -703,22 +704,39 @@ const conveyed = ownerCase(
 );
 
 /**
- * Core 1808 is a SHOULD, and judging it means writing with a recovery credential just before a deletion bound that is
- * 30 days after the first receipt. No ordinary request can arrange that wait, and a recovery credential that expires
- * earlier is advisory, so the case ends Not run rather than moving a clock.
+ * Core 1808 is a SHOULD: a recovery token stays valid for lifecycle writes until at least the deletion bound (30 days
+ * after the first receipt). No ordinary request can wait that long and no clock is moved, so the case observes what a
+ * request can: the recovery token's own answer, and a write it authenticates after the first return. A token response
+ * that declares an expiry earlier than the bound fails. One that declares none leaves the token unexpired (Core 1802:
+ * absence of an expiry does not make it expired), and the write is accepted. The wait to the bound is not observed.
  */
 const recoveryWriteLifetime = ownerCase(
   "recovery-writes-remain-valid-through-the-deletion-bound",
   ["7.L1808-1"],
-  async () => ({
-    "7.L1808-1": {
-      outcome: "not-run",
-      reason: reason.fixture(
-        "deletion-bound-wait",
-        "A SHOULD (Core 1808) whose judgement needs a real 30-day wait for the deletion bound; no clock is moved."
+  async (fixture, query) => {
+    const arranged = await arrangeReports(fixture, query);
+    const { grant, id, sentAt } = arranged;
+    if (!id) {
+      return { "7.L1808-1": missingReceipt() };
+    }
+    const issuedAt = fixture.now();
+    const { capture, token } = await decidingRun(() => capturedRecovery(fixture, grant.clientId, [grant.grantId]));
+    const write = await decidingRun(() => query(grant, reportFields(id, "received", sentAt), token));
+    const expiresIn = body(capture).expires_in;
+    const declared = expiresIn === undefined ? undefined : Number(expiresIn);
+    const boundAt = sentAt + 30 * DAY;
+    const longEnough = declared === undefined || (Number.isFinite(declared) && issuedAt + declared * 1000 >= boundAt);
+    return {
+      "7.L1808-1": observed(
+        accepted(write, grant.grantId) && longEnough,
+        declared === undefined
+          ? "The recovery token declares no expiry and authenticates a received report after the first return; validity to the deletion bound is not waited for"
+          : "The recovery token declares an expiry no earlier than the deletion bound after the first receipt and authenticates a received report",
+        [capture, write],
+        decodedAnswer(write)
       ),
-    },
-  })
+    };
+  }
 );
 
 export const OWNER_REPORT_CASES = [reports, retained, conveyed, recoveryWriteLifetime];

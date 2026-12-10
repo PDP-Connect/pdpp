@@ -202,6 +202,51 @@ function reviewedFacts(grant: LifecycleGrantFixture) {
   };
 }
 
+const REESTABLISH_FIELDS = ["client_id", "source_id", "issued_at"] as const;
+
+/**
+ * One owner read of the history route after a recovery approval. It lists, when the history is not current, the grants
+ * that re-establishing would end; each entry for an approved grant must agree with the facts the owner reviewed. It
+ * carries no recovery approval, operations or scope, so it can contradict the review but cannot confirm it.
+ */
+async function readHistoryAfterApproval(
+  fixture: LifecycleFixture,
+  grants: readonly LifecycleGrantFixture[]
+): Promise<{ readonly contradiction?: string; readonly detail?: string; readonly evidence: Evidence[] }> {
+  const read = fixture.readRestoreHistory;
+  if (!read) {
+    return { detail: "The adapter offers no owner history read.", evidence: [] };
+  }
+  const reply = await decidingRun(() => read());
+  const evidence = capturedExchanges(reply);
+  const wire = object(reply.body);
+  const entries = Array.isArray(wire.reestablish_ends) ? wire.reestablish_ends.map(object) : [];
+  for (const grant of grants) {
+    const listed = entries.find((row) => row.grant_id === grant.grantId);
+    const facts = reviewedFacts(grant);
+    const issued = object(grant.issuedGrant);
+    const mismatch =
+      listed &&
+      (listed.client_id !== grant.clientId ||
+        listed.source_id !== facts.sourceId ||
+        listed.issued_at !== facts.issuedAt ||
+        (typeof listed.purpose_code === "string" &&
+          typeof issued.purpose_code === "string" &&
+          listed.purpose_code !== issued.purpose_code));
+    if (mismatch) {
+      return {
+        contradiction: `The owner's history route lists approved grant ${grant.grantId} with ${REESTABLISH_FIELDS.join(", ")} or purpose_code that differ from the reviewed facts.`,
+        evidence,
+      };
+    }
+  }
+  const keys = Object.keys(wire).join(", ");
+  return {
+    detail: `The owner's history route (HTTP ${reply.status}) answered with the members ${keys || "none"} and no recovery approval, operations or scope, so it cannot confirm what the review stated.`,
+    evidence,
+  };
+}
+
 const reviewBinding = lifecycleCase(
   "AS-47",
   "recovery-review-and-retained-approval-bind-exact-scope",
@@ -245,10 +290,16 @@ const reviewBinding = lifecycleCase(
       return fail("The approved revision or retained consent changed the recovery client or granted set.");
     }
     if (!operations) {
+      // The review states its operations in prose only. The owner's history route is the one other owner readback
+      // around a recovery; read it once and judge any entry it lists against the grants the owner approved.
+      const history = await readHistoryAfterApproval(fixture, [pair[0], pair[1]]);
+      if (history.contradiction) {
+        return fail(history.contradiction, history.evidence);
+      }
       return notRun(
         reason.control(
           "lifecycleDeployment.open.recoveryProbe",
-          "This adapter does not capture structured recovery operation statements on the review surface."
+          `This adapter does not capture structured recovery operation statements on the review surface. ${history.detail}`
         )
       );
     }

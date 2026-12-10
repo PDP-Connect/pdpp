@@ -1,7 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import { reason } from "../report/verdict.ts";
 import {
@@ -18,6 +20,7 @@ import {
   refusedRead,
   status,
   successfulRead,
+  type Query,
   unboundCapture,
 } from "./owner-lifecycle-kit.ts";
 
@@ -114,17 +117,86 @@ function advertisedInterval(reply: PdppResponse, now: number): number {
   return DELTA_SECONDS.test(value) ? Number(value) * 1000 : Date.parse(value) - now;
 }
 
+const QUOTA_PROBE_LIMIT = 500;
+
+/**
+ * Core 1739 lets the AS rate-limit with HTTP 429 but requires one query per grant per retry interval from each client.
+ * A target that offers no control for its quota has its own, so the first grant is queried until the AS answers 429
+ * (at most QUOTA_PROBE_LIMIT times), and the other grants of both clients are then queried inside the same interval.
+ * Each grant has then been admitted in the interval the 429 opened. The interval after it is not waited for and no
+ * clock is moved, so the case does not observe the next interval.
+ */
+async function quotaWithoutControl(input: {
+  readonly fixture: OwnerHistoryFixture;
+  readonly query: Query;
+  readonly a: LifecycleGrantFixture;
+  readonly b: LifecycleGrantFixture;
+  readonly anotherA: LifecycleGrantFixture;
+  readonly anotherB: LifecycleGrantFixture;
+  readonly issuance: readonly PdppResponse[];
+  readonly otherIssues: readonly { readonly reply: PdppResponse }[];
+}) {
+  const { fixture, query, a, b, anotherA, anotherB, issuance, otherIssues } = input;
+  const start = fixture.now();
+  const aAdmitted: PdppResponse[] = [];
+  let aLimited: PdppResponse | undefined;
+  for (let sent = 0; sent < QUOTA_PROBE_LIMIT && !aLimited; sent++) {
+    // biome-ignore lint/performance/noAwaitInLoops: each query is sent after the previous answer.
+    const reply = await decidingRun(() => query(a));
+    if (reply.status === 429) {
+      aLimited = reply;
+    } else {
+      aAdmitted.push(reply);
+    }
+  }
+  const interval = aLimited ? advertisedInterval(aLimited, start) : Number.NaN;
+  needOwnerEvidence(
+    aLimited && Number.isFinite(interval) && interval >= 1000,
+    reason.fixture(
+      "observed-lifecycle-quota-and-retry-interval",
+      `An observed HTTP 429 declaring a positive lifecycle retry interval within ${QUOTA_PROBE_LIMIT} queries of one grant`
+    )
+  );
+  const bAdmitted = await decidingRun(() => query(b));
+  const anotherAAdmitted = await decidingRun(() => query(anotherA));
+  const anotherBAdmitted = await decidingRun(() => query(anotherB));
+  const bLimited = aLimited ? await decidingRun(() => query(b)) : undefined;
+  needOwnerEvidence(
+    fixture.now() < start + interval,
+    reason.fixture(
+      "adjacent-grant-queries-in-original-interval",
+      "First queries on the other grants within the original retry interval"
+    )
+  );
+  const admitted = [
+    [aAdmitted[0], a],
+    [bAdmitted, b],
+    [anotherAAdmitted, anotherA],
+    [anotherBAdmitted, anotherB],
+  ] as const;
+  const shown = admitted.flatMap(([reply, grant]) => (reply ? [[reply, grant] as const] : []));
+  return {
+    "7.21-21b": observed(
+      shown.length === admitted.length && shown.every(([reply, grant]) => status(reply, grant.grantId, "active", "permitted")),
+      "After an observed HTTP 429 on one grant, each client's other grants are still admitted in the same retry interval and every grant was admitted at least once in it; the next interval is not waited for",
+      [
+        ...issuance,
+        ...otherIssues.map(({ reply }) => reply),
+        ...(aLimited ? [aLimited] : []),
+        ...(bLimited ? [bLimited] : []),
+        ...shown.map(([reply]) => reply),
+      ],
+      shown.every(([reply]) => decodedAnswer(reply))
+    ),
+  };
+}
+
 const queryQuota = ownerCase(
   "lifecycle-query-quota-admits-one-per-client-and-grant",
   ["7.21-21b"],
   async (fixture, query) => {
-    const enable = needOwnerEvidence(
-      fixture.ownerHistory.enableQueryLimit,
-      reason.control(
-        "tokens.openOwnerLifecycle.ownerHistory.enableQueryLimit",
-        "A clocked quota on the target's lifecycle operation"
-      )
-    );
+    // A target with no control for its quota keeps one of its own. It is judged as it stands, without moving a clock.
+    const enable = fixture.ownerHistory.enableQueryLimit;
     const { a, b, issuance } = await registeredClientGrants(fixture);
     const anotherA = await issue(fixture, { client: a.clientId });
     const anotherB = await issue(fixture, { client: b.clientId });
@@ -167,6 +239,9 @@ const queryQuota = ownerCase(
         "A successful query for every client and grant before applying the quota"
       )
     );
+    if (!enable) {
+      return await quotaWithoutControl({ fixture, query, a, b, anotherA, anotherB, issuance, otherIssues });
+    }
     await enable();
     const start = fixture.now();
     const aFirst = await query(a);
