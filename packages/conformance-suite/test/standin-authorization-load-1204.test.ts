@@ -43,10 +43,10 @@ it("loading a clean state forgets the requester identity and declaration label t
   const family = createAuthorizationStandIn();
   const { controls } = family;
   assert.ok(controls);
-  await controls.setClientIdentityNames({ binding: "Earlier binding" }, true);
+  await controls.identityClient?.({ sources: ["binding"], trusted: true });
   await controls.setDeclarationLabel("Earlier declaration label");
   const before = (await stage(family, selection())).review.shown;
-  assert.equal(before?.requesterLabel, "Earlier binding");
+  assert.equal(before?.requesterLabel, "Validated binding");
   assert.equal(before?.declarationLabel?.text, "Earlier declaration label");
   assert.equal(await controls.loadAuthorizationState(CLEAN), true);
   const after = (await stage(family, selection())).review.shown;

@@ -13,7 +13,7 @@ import type {
   OwnerEligibility,
 } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
-import type { DisclosureFacet, DisclosureStatement, IdentityNames } from "../harness/selection-fixture.ts";
+import type { DisclosureFacet, DisclosureStatement, IdentityClient, IdentityState } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -880,6 +880,33 @@ function bindsClaims({
 }
 
 // One exchange decides these records: the requester, the claims and their categories on the final review, and the retained record.
+/**
+ * The deployment's registered client in a requester identity state, and the family that asks as it. The client is the
+ * one the deployment registered before the run; nothing about it is changed. `undefined` when it registered none.
+ */
+async function clientInState(
+  family: AuthorizationFamily,
+  ask: (state: IdentityState) => Promise<IdentityClient | null>,
+  state: IdentityState
+) {
+  const registered = await ask(state);
+  if (!registered) {
+    return undefined;
+  }
+  const as = { id: registered.id, redirectUri: registered.redirectUri };
+  const asFamily: AuthorizationFamily = Object.create(family, { client: { value: as, enumerable: true } });
+  return { registered, as, family: asFamily };
+}
+
+const requireIdentityClient = (family: AuthorizationFamily) =>
+  requiredObservation(
+    family.controls?.identityClient,
+    reason.control(
+      "controls.identityClient",
+      unavailableMember(family, "identityClient", "Registered clients in each requester identity state")
+    )
+  );
+
 const ATTRIBUTED_CLAIMS_RECORDS = [
   "AS-7a",
   "AS-7b",
@@ -1014,22 +1041,20 @@ export const AUTHORIZATION_REVIEW_CASES = [
     }),
     verdict: "per-record" as const,
   },
-  defineAuthorizationCase(ATTRIBUTED_CLAIMS_RECORDS, "attributed-claims-and-requester-display", async (family) => {
-    const client = await oauth(family);
+  defineAuthorizationCase(ATTRIBUTED_CLAIMS_RECORDS, "attributed-claims-and-requester-display", async (primary) => {
     const policy = "https://client.conformance.invalid/privacy";
-    const setNames = requiredObservation(
-      family.controls?.setClientIdentityNames,
-      reason.control(
-        "controls.setClientIdentityNames",
-        unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
-      )
-    );
+    const ask = requireIdentityClient(primary);
     const detail = selection({ client_claims: { commitments: claims } });
-    const decorate = async (names: IdentityNames, trusted: boolean, inline = true) => {
-      await setNames(names, trusted);
-      return reviewFrom(
-        family,
-        await client.direct(
+    // Each state is a client the deployment registered before the run; the case asks as that client and changes nothing.
+    const decorate = async (state: IdentityState, inline = true) => {
+      const as = await clientInState(primary, ask, state);
+      if (!as) {
+        return undefined;
+      }
+      const asClient = await oauth(as.family);
+      const review = await reviewFrom(
+        as.family,
+        await asClient.direct(
           [detail],
           inline
             ? {
@@ -1042,19 +1067,24 @@ export const AUTHORIZATION_REVIEW_CASES = [
             : {}
         )
       );
+      return { ...as, client: asClient, review };
     };
-    const fallback = await decorate({}, false, false);
-    const binding = await decorate({ binding: "Validated binding" }, false);
-    const statement = await decorate({ binding: "Validated binding", statement: "Validated statement" }, false);
-    const registered = await decorate(
-      {
-        binding: "Validated binding",
-        statement: "Validated statement",
-        registration: "Local registration",
-      },
-      true
+    const bare = { sources: [], trusted: false } as const;
+    const noIdentity = reason.fixture(
+      "registered-client-without-identity",
+      "A registered client that carries no authorized requester name"
     );
-    const review = await decorate({}, false);
+    const fallbackState = requiredObservation(await decorate(bare, false), noIdentity);
+    const fallback = fallbackState.review;
+    // A source the deployment does not register is not judged: Core names the sources in priority order and a
+    // deployment need not offer each of them.
+    const binding = await decorate({ sources: ["binding"], trusted: false });
+    const statement = await decorate({ sources: ["binding", "statement"], trusted: false });
+    const registered = await decorate({ sources: ["registration"], trusted: true });
+    // The review that is approved and compared with a changed request comes last, as the plain bare client.
+    const bareState = requiredObservation(await decorate(bare), noIdentity);
+    const { family, client } = bareState;
+    const review = bareState.review;
     const finished = await review.finish("approve", review.revision);
     const { shown, artifact } = review;
     const retained = await review.retained();
@@ -1068,11 +1098,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const attribution = observed(
       "Final owner consent, approval artifact and retained record",
       !!callback(finished, family.client)?.get("code") &&
-        fallback.shown?.requesterLabel === family.client.id &&
-        binding.shown?.requesterLabel === "Validated binding" &&
-        statement.shown?.requesterLabel === "Validated statement" &&
-        registered.shown?.requesterLabel === "Local registration" &&
-        !!registered.shown.positiveTrustIndicator &&
+        fallback?.shown?.requesterLabel === family.client.id &&
+        (binding === undefined || binding.review.shown?.requesterLabel === binding.registered.names.binding) &&
+        (statement === undefined || statement.review.shown?.requesterLabel === statement.registered.names.statement) &&
+        (registered === undefined ||
+          (registered.review.shown?.requesterLabel === registered.registered.names.registration &&
+            !!registered.review.shown?.positiveTrustIndicator)) &&
         shown?.positiveTrustIndicator === null &&
         !review.renderedHtml?.includes("https://logo.conformance.invalid/") &&
         shown?.requesterLabel === "Fixture Reader" &&
@@ -1622,22 +1653,20 @@ export const AUTHORIZATION_REVIEW_CASES = [
       ["6.R1032-1", "6.R1034-1", "6.R1033-1-m", "6.R1033-2"],
       "trust-signal-and-logo-rendering",
       async (family) => {
-        const client = await oauth(family);
-        const setNames = requiredObservation(
-          family.controls?.setClientIdentityNames,
-          reason.control(
-            "controls.setClientIdentityNames",
-            unavailableMember(family, "setClientIdentityNames", "Isolated requester metadata and trust control")
-          )
-        );
+        const ask = requireIdentityClient(family);
         const logo = "https://logo.conformance.invalid/uncached.png";
         const display = JSON.stringify({ name: "Fixture Reader", logo_uri: logo });
-        const reviewAs = async (names: IdentityNames, registryTrusted: boolean) => {
-          await setNames(names, registryTrusted);
-          return reviewFrom(family, await client.direct([selection()], { client_display: display }));
+        const noClient = reason.fixture(
+          "registered-client-per-identity-state",
+          "A registered client in each requester identity state: one with a positive registry trust signal, one without"
+        );
+        const reviewAs = async (state: IdentityState) => {
+          const as = requiredObservation(await clientInState(family, ask, state), noClient);
+          const asClient = await oauth(as.family);
+          return reviewFrom(as.family, await asClient.direct([selection()], { client_display: display }));
         };
-        const trusted = await reviewAs({ binding: "Validated binding" }, true);
-        const unverified = await reviewAs({}, false);
+        const trusted = await reviewAs({ sources: ["registration"], trusted: true });
+        const unverified = await reviewAs({ sources: [], trusted: false });
         const trustedHtml = requiredObservation(
           trusted.renderedHtml,
           reason.fixture("rendered-owner-review", "Captured trusted consent output")
@@ -1684,15 +1713,18 @@ export const AUTHORIZATION_REVIEW_CASES = [
       ["6.1-7", "6.1-12", "6.L1032-1", "6.L1034-1"],
       "observable-requester-presentation",
       async (family) => {
-        const client = await oauth(family);
-        const setNames = requiredObservation(
-          family.controls?.setClientIdentityNames,
-          reason.control("controls.setClientIdentityNames", "An isolated requester metadata and trust control")
+        const ask = requireIdentityClient(family);
+        const as = requiredObservation(
+          await clientInState(family, ask, { sources: [], trusted: false }),
+          reason.fixture(
+            "registered-client-without-identity",
+            "A registered client that carries no authorized requester name"
+          )
         );
-        await setNames({}, false);
+        const client = await oauth(as.family);
         const review = async (display?: Readonly<Record<string, string>>) =>
           reviewFrom(
-            family,
+            as.family,
             await client.direct([selection()], display ? { client_display: JSON.stringify(display) } : {}),
             { language: "en" }
           );
