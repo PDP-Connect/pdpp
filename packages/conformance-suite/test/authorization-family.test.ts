@@ -1174,3 +1174,59 @@ test("5.10-4 is not credited from re-admission alone when the registry cannot re
     assert.notEqual(result.outcome, "pass", JSON.stringify(result));
   }
 });
+
+// Core 936: a provider_native source.id must equal the protected-resource identifier the AS already accepted.
+const R936_BINDING = AUTHORIZATION_CASES.find((candidate) => candidate.caseId.startsWith("5.R936-2/"));
+assert.ok(R936_BINDING);
+const ACCEPTED_RESOURCE = "https://ps.example/";
+
+function withResourceBinding(admit: (document: unknown, resource?: string) => Promise<"accepted" | "rejected">) {
+  const stand = createAuthorizationStandIn();
+  assert.ok(stand.declarations);
+  return {
+    ...stand,
+    declarations: {
+      ...stand.declarations,
+      admit,
+      acceptedProtectedResource: async () => ACCEPTED_RESOURCE,
+    },
+  };
+}
+
+test("5.R936-2 passes when admission takes the matched provider declaration and refuses the mismatched one", async () => {
+  const bound = withResourceBinding(async (document, resource) =>
+    (document as { source: { id: string } }).source.id === resource ? "accepted" : "rejected"
+  );
+  assert.equal(
+    (await runLegacyFamilyCase(R936_BINDING, { families: { authorization: bound } })).outcome,
+    "pass"
+  );
+});
+
+test("5.R936-2 fails when admission accepts a provider_native source.id that is not the accepted resource", async () => {
+  const admitsAll = withResourceBinding(async () => "accepted");
+  assert.equal(
+    (await runLegacyFamilyCase(R936_BINDING, { families: { authorization: admitsAll } })).outcome,
+    "fail"
+  );
+});
+
+test("5.R936-2 keeps its unbound shape when the target supplies no accepted-resource member", async () => {
+  const stand = createAuthorizationStandIn();
+  assert.ok(stand.declarations);
+  const seen: unknown[] = [];
+  const unbound = {
+    ...stand,
+    declarations: {
+      ...stand.declarations,
+      admit: async (_document: unknown, resource?: string) => {
+        seen.push(resource);
+        return "rejected" as const;
+      },
+    },
+  };
+  await runLegacyFamilyCase(R936_BINDING, { families: { authorization: unbound } });
+  // Without the member the case keeps its earlier shape: the same hard-coded resource is passed on both calls.
+  assert.equal(seen.length, 2);
+  assert.ok(seen.every((resource) => String(resource).startsWith("https://provider.conformance.invalid/")));
+});

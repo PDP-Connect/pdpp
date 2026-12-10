@@ -1102,6 +1102,21 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       family.declarations,
       reason.control("declarations", "Provider-native declaration admission")
     );
+    if (registry.acceptedProtectedResource !== undefined) {
+      // Core 936: a provider_native source.id MUST equal the protected-resource identifier the AS already accepted.
+      // The matched declaration names that identifier; the mismatched one names a different identifier. Both go
+      // through the same admission, which must refuse the mismatch before any consent or grant issuance.
+      const accepted = await registry.acceptedProtectedResource();
+      const matched = { ...declaration, source: { id: accepted, kind: "provider_native" } };
+      const mismatched = { ...declaration, source: { id: `${accepted}/other`, kind: "provider_native" } };
+      return observed(
+        "Accepted protected resource and provider-native declaration admission",
+        (await registry.admit(mismatched, accepted)) === "rejected" &&
+          (await registry.admit(matched, accepted)) === "accepted",
+        "Only the provider declaration that names the already accepted protected resource is admitted.",
+        "Admission accepted a mismatched resource identifier or refused the matched control."
+      );
+    }
     const provider = {
       ...declaration,
       source: { id: "https://provider.conformance.invalid/data", kind: "provider_native" },

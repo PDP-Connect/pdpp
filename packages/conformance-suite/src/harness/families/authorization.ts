@@ -201,6 +201,12 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
      * membership, 5.10-4 equivocation) require it and are Not run without it. It never stands in for an input.
      */
     readonly read?: (source: string, revision: string) => Promise<unknown>;
+    /**
+     * The protected-resource identifier this deployment already accepts for itself, read from its ordinary metadata
+     * (for Vana, the `resource` its protected-resource metadata publishes). Core 936 binds a provider_native source.id
+     * to it. Without it the provider-native binding case keeps its earlier, unbound shape.
+     */
+    readonly acceptedProtectedResource?: () => Promise<string>;
     readonly fetch: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
   };
   /**
