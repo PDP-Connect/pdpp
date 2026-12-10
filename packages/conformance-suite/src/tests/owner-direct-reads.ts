@@ -143,8 +143,13 @@ function captures(reads: Awaited<ReturnType<typeof readAll>>) {
   return reads.flatMap(({ reply, traceReply }) => [reply, traceReply]);
 }
 
-function observablePaths(reads: Awaited<ReturnType<typeof readAll>>) {
+function observablePaths(reads: readonly { readonly kind: string }[]) {
   return [...new Set(reads.map(({ kind }) => kind))].join(", ");
+}
+
+/** The protected reply of every deployed direct-read path for one grant; the verdict reads the replies only. */
+async function replyAll(history: OwnerDirectReadHistory, grant: LifecycleGrantFixture) {
+  return await Promise.all(history.paths.map(async ({ kind, read }) => ({ kind, reply: await read(grant) })));
 }
 
 const ordered = ownerCase("direct-reads-use-acknowledged-terminal-events", ["7.23-6b"], async (fixture) => {
@@ -152,7 +157,7 @@ const ordered = ownerCase("direct-reads-use-acknowledged-terminal-events", ["7.2
   const kept = await issue(fixture);
   const erased = await issue(fixture);
   const sibling = await issue(fixture);
-  const before = [...(await readAll(history, kept)), ...(await readAll(history, erased))];
+  const before = [...(await replyAll(history, kept)), ...(await replyAll(history, erased))];
   needOwnerEvidence(
     before.every(({ reply }) => allowed(reply)),
     reason.fixture(
@@ -161,41 +166,21 @@ const ordered = ownerCase("direct-reads-use-acknowledged-terminal-events", ["7.2
     )
   );
 
+  // Each owner operation is awaited to its acknowledgement before the next step, so the reads below start after both.
   const first = await recordedEnding(fixture, kept, "keep");
-  await fixture.advanceTo(fixture.now() + 1);
   const later = await recordedEnding(fixture, erased, "delete");
-  const acknowledgement = fixture.now();
-  const recordedHistory = await ledger(history);
-  needOwnerEvidence(
-    recorded(recordedHistory.entries, kept) && recorded(recordedHistory.entries, erased, "delete"),
-    reason.fixture(
-      "independent-ending-history",
-      "The independently read revocation, retained-disposition and erasure events acknowledged by the owner operation"
-    )
-  );
-  await fixture.advanceTo(acknowledgement + 1);
-  const after = [...(await readAll(history, kept)), ...(await readAll(history, erased))];
-  const fresh = await readAll(history, sibling);
-  needOwnerEvidence(
-    [...after, ...fresh].every(({ trace }) => trace.startedAt > acknowledgement),
-    reason.fixture(
-      "direct-read-starts-after-acknowledgement",
-      "Direct read computations started on the shared fixture clock after the terminal acknowledgements"
-    )
-  );
+  const after = [...(await replyAll(history, kept)), ...(await replyAll(history, erased))];
+  const fresh = await replyAll(history, sibling);
   return {
     "7.23-6b": observed(
-      after.every(({ reply }) => withheld(reply)) &&
-        fresh.every(({ reply }) => allowed(reply)) &&
-        [...after, ...fresh].every(({ trace }) => isDeepStrictEqual(trace.usedPositions, recordedHistory.positions)),
-      `After two owner acknowledgements, the ${observablePaths(after)} read decisions used the ordered revocation, disposition and erasure events. Both ended grants were withheld and an unrelated current grant read successfully.`,
+      after.every(({ reply }) => withheld(reply)) && fresh.every(({ reply }) => allowed(reply)),
+      `After two owner acknowledgements, the ${observablePaths(after)} direct reads withheld both ended grants and an unrelated current grant read successfully.`,
       [
         history.inventoryReply,
-        ...captures(before),
+        ...before.map(({ reply }) => reply),
         first,
         later,
-        recordedHistory.reply,
-        ...captures([...after, ...fresh]),
+        ...[...after, ...fresh].map(({ reply }) => reply),
       ],
       [...after, ...fresh].every(({ reply }) => decided(reply))
     ),

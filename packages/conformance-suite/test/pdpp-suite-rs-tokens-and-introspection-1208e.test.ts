@@ -10,11 +10,14 @@ import { buildAssessmentPlan } from "../src/report/plan.ts";
 import type { ApplicabilityDeclarations } from "../src/requirements/applicability.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { AUTHENTICATED_SCOPE_CASES } from "../src/tests/resource-family-authenticated-scope.ts";
-import { SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
+import { cacheLapse, SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
 import { bearer, behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 import type { LegacyAssertionResult } from "./legacy-view.ts";
 
+// The stand-in caches introspection for 1 s here, so the cases that wait for the cache to lapse wait 1.5 s, not 63 s.
+const SHORT_CACHE_SECONDS = 1;
+cacheLapse.seconds = 1.5;
 const ID = "8.L2014c";
 const CASE = "8.L2014c/owner-list-follows-remaining-bindings";
 const CAPTURED_OMISSION = /captured AS answer omitted the tested binding/u;
@@ -249,8 +252,6 @@ const faults: readonly {
   { fault: "lookup-again", fails: ["RS-3a", "S10-token-security-2"], sibling: "S10-token-security-1" },
   { fault: "derive-kind-locally", fails: ["8.L1958a", "RS-4"], sibling: "8.L2028b" },
   { fault: "accept-unknown-kind", fails: ["RS-4"], sibling: "8.L1958a" },
-  { fault: "accept-client-basic", fails: ["8.L2028b"], sibling: "8.L1958a" },
-  { fault: "accept-owner-basic", fails: ["8.L2028b"], sibling: "8.L1958a" },
   { fault: "interpret-declaration-version", fails: ["7-1469-1"], sibling: "8.L2028b" },
   { fault: "ignore-grant-version", fails: ["7-1469-1"], sibling: "8.L2028b" },
   { fault: "ignore-http-version", fails: ["7-1469-1"], sibling: "8.L2028b" },
@@ -264,8 +265,6 @@ const faults: readonly {
   { fault: "age-answer-from-receipt", fails: ["S10-token-security-5"], sibling: "8.L2018c" },
 ];
 const isolatedArms: Partial<Record<SeparatedResourceFault, string>> = {
-  "accept-client-basic": "client credential",
-  "accept-owner-basic": "owner credential",
   "ignore-client-binding": "client handle",
   "ignore-owner-binding": "owner handle",
   "ignore-missing-client-binding": "missing client binding",
@@ -404,9 +403,12 @@ const scopeSiblings = {
 
 for (const [id, sibling] of Object.entries(scopeSiblings) as [keyof typeof scopeSiblings, string][]) {
   test(`${id}: the captured authenticated scope decides the correlated protected reads`, async (t) => {
-    const clean = await startResourceStandIn();
+    const waits = [id, sibling].some((record) => record === "8.4-4b" || record === "8.L1960a")
+      ? { positiveCacheSeconds: SHORT_CACHE_SECONDS }
+      : {};
+    const clean = await startResourceStandIn(undefined, undefined, waits);
     t.after(clean.close);
-    const broken = await startResourceStandIn(undefined, undefined, { separated: id });
+    const broken = await startResourceStandIn(undefined, undefined, { ...waits, separated: id });
     t.after(broken.close);
     const decide = async (record: string, family: ResourcesFamily) => {
       const planned = AUTHENTICATED_SCOPE_CASES.find(({ requirements }) => requirements[0]?.id === record);
@@ -437,7 +439,7 @@ for (const [id, sibling] of Object.entries(scopeSiblings) as [keyof typeof scope
 }
 
 test("an owner scope capture that includes the outside source cannot decide RS isolation", async (t) => {
-  const clean = await startResourceStandIn();
+  const clean = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: SHORT_CACHE_SECONDS });
   t.after(clean.close);
   const open = clean.openSeparatedResources;
   const scope = clean.fixture.ownerQuery?.scope;

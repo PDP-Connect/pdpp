@@ -16,7 +16,7 @@ import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { reason } from "../src/report/verdict.ts";
-import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { repeatPause, TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import {
   legacyAssertion,
   missingInputOf,
@@ -35,6 +35,9 @@ import {
   NOT_VERIFIED_CLEAN,
 } from "./token-family-expectations.ts";
 
+// The stand-in clock is frozen here and a repeat delete that re-records still changes the instruction id, so the 7-1746-3
+// real pause adds nothing; test/pdpp-suite-lifecycle-remaining.test.ts runs it on a real clock.
+repeatPause.ms = 0;
 const UNEXPECTED_503 = /HTTP 503/u;
 const HTTP_STATUS_LINE = /^HTTP \d{3}\b/u;
 const SUITE_HARNESS_ERROR = /could not decode or complete/u;
