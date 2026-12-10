@@ -1158,6 +1158,12 @@ export interface MultiInstanceFixture {
     readonly instanceId: string;
     readonly cursor: string | null;
   }[];
+  /**
+   * Set when the server refused a grant that lists several instances for one stream (`unsupported_instance_fan_in`;
+   * Core 1184 and 1398 constrain what fan-in means, not whether a server issues it). The grant then lists one
+   * instance and `records` are that instance's; what only a response spanning instances shows is not arranged.
+   */
+  readonly fanInRefused?: true;
   /** Sort field observed in the grant. Null means it was omitted. */
   readonly sortField?: string | null;
   /** A `mutable_state` stream, so `changes_since` applies. */
@@ -1330,6 +1336,11 @@ export interface TargetAdapter {
   ) => Promise<
     | (Pick<MultiInstanceFixture, "grant" | "sortField" | "stream"> & {
         readonly instanceIds: readonly [string, string];
+        /**
+         * When the server does not issue fan-in: one grant per slot, each listing that slot's instance only, in slot
+         * order. `grant` is then slot 0's.
+         */
+        readonly perInstance?: readonly { readonly grant: IssuedGrant; readonly instanceId: string }[];
       })
     | null
   >;

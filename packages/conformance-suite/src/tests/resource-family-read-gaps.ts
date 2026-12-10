@@ -10,7 +10,9 @@ import {
   decodedRecordReply,
   defineCase,
   expectBlobRefusal,
+  type GrantFor,
   grantOf,
+  grantsOf,
   matchesResourceError,
   Observation,
   object,
@@ -51,9 +53,13 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
       "The target supplies no blob with a known readable referencing record."
     )
   );
-  const grant = await grantOf(family, [
+  // The server may not issue fan-in (Core 1184, 1398). On that named refusal the client reads under the first
+  // instance's own grant: the client's reads that omit instance_id, which only a grant over several instances makes
+  // refusable, are not arranged, and the owner's reads, whose scope covers both instances, decide.
+  const issuedFor = await grantsOf(family, [
     { name: stream.name, instanceIds: handles, fields: [...new Set([...stream.requiredFields, "id", "blob_ref"])] },
   ]);
+  const grant = (issuedFor.issued[0] as GrantFor).grant;
   const { token } = grant;
   const seen = new Observation("Single-record and blob requests with and without an instance selector", true);
   const path = recordPath(stream.name, records.deletable);
@@ -91,12 +97,12 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
     reason.fixture("authorized-fetch-named-blob", "The target supplies no authorized fetch for the named blob.")
   );
 
-  const clientMissing = await seen.get(family, path, { token });
+  const clientMissing = issuedFor.fanInRefused ? undefined : await seen.get(family, path, { token });
   const ownerMissing = await seen.get(family, path, { token: owner });
-  const blobMissing = await fetchBlob(false);
+  const blobMissing = issuedFor.fanInRefused ? undefined : await fetchBlob(false);
   const deleteMissing = await seen.get(family, path, { token: owner, method: "DELETE" });
   for (const [label, reply, control] of [
-    ["client detail", clientMissing, clientDetail],
+    ...(clientMissing ? ([["client detail", clientMissing, clientDetail]] as const) : []),
     ["owner detail", ownerMissing, ownerDetail],
     ["owner delete", deleteMissing, ownerDetail],
   ] as const) {
@@ -109,13 +115,20 @@ const selector = defineCase("missing-instance-selector-refusals", ["RS-23f"], as
     );
     seen.cite(`The explicit selector control for ${label} returned HTTP ${control.status}.`);
   }
-  expectBlobRefusal(
-    seen,
-    blobMissing,
-    matchesResourceError(blobMissing, "invalid_request"),
-    "The blob fetch without instance_id returned 400 invalid_request.",
-    "The blob fetch without instance_id did not return 400 invalid_request."
-  );
+  if (blobMissing) {
+    expectBlobRefusal(
+      seen,
+      blobMissing,
+      matchesResourceError(blobMissing, "invalid_request"),
+      "The blob fetch without instance_id returned 400 invalid_request.",
+      "The blob fetch without instance_id did not return 400 invalid_request."
+    );
+  }
+  if (issuedFor.fanInRefused) {
+    seen.cite(
+      "The client's reads without instance_id were not arranged: the server refused a grant over two instances with unsupported_instance_fan_in, which Core 1398 does not oblige."
+    );
+  }
   seen.expect(true, "The explicitly selected blob fetch delivered the authorized blob.", "", [blobControl]);
   if (seen.failed) {
     return seen.outcome();

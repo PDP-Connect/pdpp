@@ -68,7 +68,7 @@ async function arrange(adapter: TargetAdapter): Promise<MultiInstanceFixture | C
       )
     );
   }
-  if (fixture.instanceIds.length < 2 || fixture.records.length <= 100) {
+  if ((fixture.instanceIds.length < 2 && !fixture.fanInRefused) || fixture.records.length <= 100) {
     return notRun(
       reason.fixture(
         "multi-instance-grant",
@@ -792,6 +792,36 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
         return notRun(
           reason.fixture("multi-instance-grant", "Requires two fixture handles in Unicode code-point order.")
         );
+      }
+      if (fixture.perInstance) {
+        // The server does not issue fan-in (Core 1184, 1398), so the cross-instance tie-break is not arranged. Each
+        // instance's own grant still lists exact instants in order and breaks equal instants by canonical key.
+        const evidence: Evidence[] = [];
+        const alone = [
+          [recordIdentity(first, "\uE000"), recordIdentity(first, "\u{10000}")],
+          [recordIdentity(second, "z"), recordIdentity(second, "a")],
+        ];
+        for (const [slot, own] of fixture.perInstance.entries()) {
+          // biome-ignore lint/performance/noAwaitInLoops: two walks, kept sequential so evidence stays ordered.
+          const result = await walk(run, { grant: own.grant, stream: fixture.stream }, { limit: "4", order: "asc" });
+          evidence.push(...result.evidence);
+          if (result.stoppedAt?.reason === "status") {
+            return fail(`A page of the walk returned ${result.stoppedAt.status}.`, evidence);
+          }
+          const stuck = nonTerminating({ ...result, evidence });
+          if (stuck) {
+            return stuck;
+          }
+          const expectedAlone = alone[slot] ?? [];
+          const seenAlone = result.pages.flatMap((page) => page.ids);
+          if (result.stoppedAt) {
+            return inconclusive(NO_NEXT_CURSOR_SKIP);
+          }
+          if (seenAlone.length !== expectedAlone.length || seenAlone.some((id, index) => id !== expectedAlone[index])) {
+            return fail("The list did not order exact instants with the canonical-key tie breaker.", evidence);
+          }
+        }
+        return pass(evidence);
       }
       const result = await walk(run, fixture, { limit: "4", order: "asc" });
       if (result.stoppedAt?.reason === "status") {

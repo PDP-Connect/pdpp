@@ -6,7 +6,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { needed } from "../harness/case-stop.ts";
-import type { ResourcesFamily } from "../harness/families/resources.ts";
+import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { judgeScopedFreshness, withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -17,6 +17,8 @@ import {
   dataOf,
   defineCase,
   grantOf,
+  grantsOf,
+  joinOutcomes,
   Observation,
   object,
   observeLeg,
@@ -262,8 +264,12 @@ const instancesCase: FamilyCase<"resources"> = {
       const { instances, streams: names } = family.fixture.cast;
       const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
       const authorized = stored.includes(instances.second) ? [instances.first, instances.second] : [instances.first];
-      const grant = await grantOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: authorized }]);
+      // The server may not issue fan-in (Core 1184, 1398). On that named refusal each instance is read under its own
+      // grant, which lists that instance alone, and the record is decided by every instance's reads.
+      const issuedFor = await grantsOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: authorized }]);
+      const observe = async (grant: ResourceGrant, covered: readonly string[]) => {
       const { token } = grant;
+      const authorized = covered;
       const authorizedHandles = authorized.map((instance) => servedHandle(grant, instance));
       const fetched = new Observation("Client stream listing, stream metadata and records page", true);
       const listing = await fetched.get(family, "/streams", { token });
@@ -388,6 +394,26 @@ const instancesCase: FamilyCase<"resources"> = {
           ),
           "8.10-10": owned.failure,
         },
+      };
+      };
+      const parts: Awaited<ReturnType<typeof observe>>[] = [];
+      for (const { grant, selections } of issuedFor.issued) {
+        // biome-ignore lint/performance/noAwaitInLoops: each grant's reads are captured in order.
+        parts.push(await observe(grant, selections[0]?.instanceIds ?? authorized));
+      }
+      const [only] = parts;
+      if (parts.length === 1 && only) {
+        return only;
+      }
+      const decided = parts.flatMap((part) => ("byRecord" in part ? [part.byRecord] : []));
+      if (decided.length < parts.length) {
+        return parts.find((part) => !("byRecord" in part)) as (typeof parts)[number];
+      }
+      const keys = Object.keys(decided[0] ?? {});
+      return {
+        byRecord: Object.fromEntries(
+          keys.map((key) => [key, joinOutcomes(decided.map((record) => record[key] as AssertionOutcome))])
+        ),
       };
     }
   ),
