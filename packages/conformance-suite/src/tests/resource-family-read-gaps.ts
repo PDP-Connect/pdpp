@@ -235,7 +235,8 @@ const floorSync = defineCase("sparse-floor-preserves-sync-eligibility-and-tombst
     if (
       typeof next !== "string" ||
       next.length === 0 ||
-      cursors.has(next) || envelope.next_changes_since !== undefined
+      cursors.has(next) ||
+      envelope.next_changes_since !== undefined
     ) {
       break;
     }

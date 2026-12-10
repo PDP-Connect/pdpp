@@ -899,7 +899,10 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
       Object.values(row).some(carriesRecord)
     );
   };
-  for (const [response, denied] of [[existing, "body"], [invented, "zzzzzz"]] as const) {
+  for (const [response, denied] of [
+    [existing, "body"],
+    [invented, "zzzzzz"],
+  ] as const) {
     if (response.status >= 500) {
       seen.unresolved("The resource field refusal returned no protocol decision");
       continue;
@@ -943,7 +946,7 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     if (typeof error.message === "string") {
       error.message = error.message
         .split(/([\p{L}\p{N}_-]+)/u)
-        .map((part, index) => index % 2 === 1 && part === denied ? null : part);
+        .map((part, index) => (index % 2 === 1 && part === denied ? null : part));
     }
     const varyingHeaders = new Set(["content-length", "date", "request-id", "x-envoy-upstream-service-time"]);
     const headers = Object.fromEntries(

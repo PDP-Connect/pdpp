@@ -32,8 +32,8 @@ async function observeReceipt(
   }
   const deadline = expected === undefined ? undefined : expected + DELETE_BOUND;
   // Core 1654 allows omitting the date after a reported receipt; it still forbids one before receipt.
-  const deadlineMatches = row.deletionDate === deadline ||
-    (allowOmittedDate && expected !== undefined && row.deletionDate === undefined);
+  const deadlineMatches =
+    row.deletionDate === deadline || (allowOmittedDate && expected !== undefined && row.deletionDate === undefined);
   return row.receipt === expected && deadlineMatches ? "match" : "conflict";
 }
 

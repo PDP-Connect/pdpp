@@ -874,7 +874,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         const DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/u;
         const DATE_TIME_BOUND = /^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:z|[+-]\d{2}:\d{2})$/iu;
         const boundsHaveType = (issued: Readonly<Record<string, unknown>>, format: RegExp) =>
-          [issued.since, issued.until].every((bound) => bound === undefined || (typeof bound === "string" && format.test(bound)));
+          [issued.since, issued.until].every(
+            (bound) => bound === undefined || (typeof bound === "string" && format.test(bound))
+          );
         const keptExactly = boundsKept(onDate, DATE_RANGE) && boundsKept(onInstant, INSTANT_RANGE);
         const boundsSuccess =
           "Each issued bound is the bound the client sent, with its zone and fractional digits unchanged.";

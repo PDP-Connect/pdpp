@@ -180,7 +180,8 @@ test("an observed field denial with a missing name, an extra name, or a record s
         if (alteration === "record") {
           return json(answer, { ...body, meta: { returned: { object: "record", id: "fixture-row", data: {} } } });
         }
-        const message = alteration === "missing" ? "This field is outside scope." : "Fields body and zzzzzz are denied.";
+        const message =
+          alteration === "missing" ? "This field is outside scope." : "Fields body and zzzzzz are denied.";
         return json(answer, { ...body, error: { ...(body.error as object), message } });
       },
     });

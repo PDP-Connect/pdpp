@@ -3840,7 +3840,10 @@ const revocationAdvertised = defineCase(
         );
       }
       if (isNonDecision(probe.status) || probe.status >= 500) {
-        return unresolved(source, `A decided answer from the advertised revocation_endpoint; observed ${probe.status}.`);
+        return unresolved(
+          source,
+          `A decided answer from the advertised revocation_endpoint; observed ${probe.status}.`
+        );
       }
       return observed(
         source,
