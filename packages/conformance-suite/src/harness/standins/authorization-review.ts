@@ -79,10 +79,14 @@ const OMITTED_DISCLOSURE: Partial<Record<AuthorizationFault, DisclosureFacet>> =
   "6.R1299-1": "offered-deletion-instruction",
 };
 
-/** Core 6.R1298-1: the owner can decline a grant that states no retention limit; the fault leaves that out. */
+/**
+ * Core 6.R1298-1: the owner can decline a grant that states no retention limit. The fault denies it outright. Leaving
+ * the decline sentence out is no longer a fault the suite can decide (835da598da): decline wording may sit in a row it
+ * does not hold, so a missing sentence is Not run, and only an explicit denial fails the record.
+ */
 function unlimitedRetentionText(fault?: AuthorizationFault): string {
   return fault === "6.R1298-1"
-    ? "There is no stated retention limit. The app may keep the data until it receives a deletion request."
+    ? "There is no stated retention limit. The app may keep the data until it receives a deletion request. You cannot decline this request."
     : "There is no stated retention limit. You can decline this request, or the app may keep the data until it receives a deletion request.";
 }
 
