@@ -22,7 +22,8 @@ for (const [id, fault, route] of probes) {
       const registration =
         id === "7-1746-3" ? { clientId: "conformance-client", clientSecret: "synthetic-fixture-only" } : undefined;
       const peer = await startClientFixture(undefined, registration, undefined, undefined, {
-        clock: () => Date.parse("2026-12-01T00:00:00Z"),
+        // 7-1746-3 waits a real second between its two requests, so the stand-in follows real time for it.
+        clock: id === "7-1746-3" ? () => Date.now() : () => Date.parse("2026-12-01T00:00:00Z"),
         pushedRequests,
       });
       try {

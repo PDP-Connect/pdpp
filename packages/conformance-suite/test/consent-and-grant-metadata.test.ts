@@ -7,9 +7,12 @@ import { createAuthorizationStandIn } from "../src/harness/standins/authorizatio
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
-import { RESOURCE_GRANT_METADATA_CASES } from "../src/tests/resource-family-separated.ts";
+import { cacheLapse, RESOURCE_GRANT_METADATA_CASES } from "../src/tests/resource-family-separated.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
+// The stand-in caches introspection for 1 s here, so the preset case waits 1.5 s for the cache to lapse, not 63 s.
+const SHORT_CACHE_SECONDS = 1;
+cacheLapse.seconds = 1.5;
 const MISSING_AS_INPUT = /nullable .* field|classified client registration inventory/u;
 const MISSING_RS_INPUT = /selection preset can be revised|attach an unrecognized URI/u;
 
@@ -57,7 +60,7 @@ for (const [probe, sibling, fault] of [
 ] as const) {
   test(`${probe.caseId} reports only the altered read`, async (t) => {
     assert.ok(FAMILY_CASES.resources?.includes(probe));
-    const clean = await startResourceStandIn();
+    const clean = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: SHORT_CACHE_SECONDS });
     t.after(clean.close);
     const run = (scenario = probe, resources = clean) =>
       runLegacyFamilyAssertions(scenario, { families: { resources } });
@@ -68,7 +71,10 @@ for (const [probe, sibling, fault] of [
       JSON.stringify(passing)
     );
 
-    const broken = await startResourceStandIn(undefined, undefined, { separated: fault });
+    const broken = await startResourceStandIn(undefined, undefined, {
+      positiveCacheSeconds: SHORT_CACHE_SECONDS,
+      separated: fault,
+    });
     t.after(broken.close);
     const [failed] = await run(probe, broken);
     assert.equal(failed?.outcome, "fail", JSON.stringify(failed));

@@ -118,6 +118,8 @@ export async function startResourceStandIn(
     readonly evidenceProfile?: EvidenceProfileFault;
     readonly separated?: SeparatedResourceFault;
     readonly omitSignedTokenExpiry?: boolean;
+    /** Seconds the resource server caches a positive introspection answer (default 60). */
+    readonly positiveCacheSeconds?: number;
     readonly alternateResourceContract?: () => FixtureAlternateContract | undefined;
     readonly provenance?: Pick<ResourceProvenanceProbe, "policy" | "streams">;
     readonly sourceId?: string;
@@ -250,6 +252,7 @@ export async function startResourceStandIn(
       return answer.active === true ? { ...answer, subject_id: INTERNAL_SUBJECT_ID } : answer;
     },
     owners: owned.scopes,
+    positiveCacheSeconds: faults.positiveCacheSeconds,
     separated: () => separated !== undefined,
     separatedFault: faults.separated,
     ...(faults.provenance && { knownProvenanceKinds: faults.provenance.policy.knownKinds }),

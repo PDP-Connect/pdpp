@@ -381,6 +381,8 @@ export interface IntrospectionOptions {
   readonly introspect: (token: string) => Promise<unknown>;
   readonly knownProvenanceKinds?: readonly string[];
   readonly owners: ReadonlyMap<string, OwnerScope>;
+  /** How long a positive answer is cached, in seconds. Unit tests set a short value so real waits stay short. */
+  readonly positiveCacheSeconds?: number | undefined;
   readonly separated: () => boolean;
   readonly separatedFault: SeparatedResourceFault | undefined;
   /** Every instance the store holds, which is also every owner handle. */
@@ -636,7 +638,8 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       return;
     }
     const fault = options.active();
-    const lifetime = fault === "8.L1957b" ? 2 * POSITIVE_CACHE_SECONDS : POSITIVE_CACHE_SECONDS;
+    const cacheSeconds = options.positiveCacheSeconds ?? POSITIVE_CACHE_SECONDS;
+    const lifetime = fault === "8.L1957b" ? 2 * cacheSeconds : cacheSeconds;
     const exp = typeof answer.exp === "number" && fault !== "8.L2018a" ? answer.exp : Number.POSITIVE_INFINITY;
     cache.set(token, { answer, until: Math.min(at + lifetime, exp) });
   }
@@ -958,7 +961,7 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     const canRestartDeadline =
       fault === "age-answer-from-receipt" || (heldAnswer !== undefined && fault === heldAnswerFault);
     const start = canRestartDeadline ? receivedAt : at;
-    const maximum = start + POSITIVE_CACHE_SECONDS;
+    const maximum = start + (options.positiveCacheSeconds ?? POSITIVE_CACHE_SECONDS);
     const expiry = typeof answer.exp === "number" ? answer.exp : Number.POSITIVE_INFINITY;
     return fault === "use-expired-answer" ? maximum : Math.min(maximum, expiry);
   }

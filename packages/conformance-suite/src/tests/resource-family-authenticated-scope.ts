@@ -27,15 +27,30 @@ import {
   observeBlobDelivery,
   rows,
 } from "./resource-family-kit.ts";
-import { active, open, openOrLocal, read } from "./resource-family-separated.ts";
+import { active, awaitCacheLapse, open, openOrLocal, read } from "./resource-family-separated.ts";
 
 type Reader = ReturnType<typeof reader>;
 type Captured = Awaited<ReturnType<Reader>>;
 type Context = ReturnType<typeof active>;
 
-function reader(family: ResourcesFamily, facet: ResourceIntrospectionFacet | undefined, seen: Observation) {
+/**
+ * `real-wait` lets the resource server's cache lifetime lapse in real time before a repeat read with the same bearer.
+ * `fixture-clock` still moves the fixture clock: only the cases blocked on a crafted AS answer or a white-box trace use it.
+ */
+type Aging = "real-wait" | "fixture-clock";
+
+function reader(
+  family: ResourcesFamily,
+  facet: ResourceIntrospectionFacet | undefined,
+  seen: Observation,
+  aging: Aging
+) {
   return async (token: string, path: string, query: Record<string, string> = {}) => {
-    await facet?.advance(61);
+    if (aging === "fixture-clock") {
+      await facet?.advance(61);
+    } else if (facet) {
+      await awaitCacheLapse(token);
+    }
     const exchange = await read(family, facet, seen, token, { path, query });
     seen.cite(describeResourceExchange(exchange.response));
     return exchange;
@@ -52,7 +67,8 @@ function ownerCase(
     seen: Observation;
     get: Reader;
     owner: string;
-  }) => Promise<void>
+  }) => Promise<void>,
+  aging: Aging = "real-wait"
 ) {
   return defineCase(slug, [id], async (family) => {
     const facet = await open(family);
@@ -64,7 +80,7 @@ function ownerCase(
       )
     );
     const seen = new Observation("Authenticated owner authorization and protected HTTP reads", true);
-    await inspect({ family, facet, seen, get: reader(family, facet, seen), owner });
+    await inspect({ family, facet, seen, get: reader(family, facet, seen, aging), owner });
     return seen.sampledOutcome(`${id}/${slug}`, sample);
   });
 }
@@ -221,7 +237,9 @@ function subjectShift(record: "8.4-4a" | "RS-12a", sync: boolean) {
         await restore(owner);
         await facet.advance(61);
       }
-    }
+    },
+    // Blocked: the subject change needs a crafted AS answer (facet.answer), which no ordinary control supplies.
+    "fixture-clock"
   );
 }
 
@@ -370,7 +388,9 @@ const noSyntheticGrant = ownerCase(
       "The grantless owner listed their streams without requiring or constructing a client grant.",
       "The grantless owner read failed or the authorization path constructed a client grant."
     );
-  }
+  },
+  // Blocked: the verdict rests on the resource server's internal authorization-path trace, which is not on the wire.
+  "fixture-clock"
 );
 
 interface Witness {
@@ -461,7 +481,7 @@ function readScope(family: ResourcesFamily, get: Reader, witness: Witness, trace
 const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"], async (family) => {
   const facet = await openOrLocal(family);
   const seen = new Observation("Authenticated client grant constraints on list, sync, detail and blob reads", true);
-  const get = reader(family, facet, seen);
+  const get = reader(family, facet, seen, "fixture-clock");
   const { streams, instances, records } = family.fixture.cast;
   const time = needed(
     family.fixture.streams.find(({ name }) => name === streams.primary)?.consentTime,

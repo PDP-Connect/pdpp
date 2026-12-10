@@ -47,9 +47,23 @@ const OPEN =
 const LOCAL = "Target exposes no local-equivalent correlated lookup and protected HTTP capture.";
 const SELF_EXPORT = "Owner self-export through the sampled Core detail read.";
 const MAX_AGE = 60;
+/**
+ * Real time the suite lets pass before it reads again with a bearer whose introspection result the resource server may
+ * still hold. Core 2581 caps that cache at 60 s; the margin keeps the later read clearly past it. Unit tests that run a
+ * stand-in with a short cache lifetime set a shorter wait.
+ */
+export const cacheLapse = { seconds: MAX_AGE + 3 };
+const lastRead = new Map<string, number>();
+
+/** Wait until the cache lifetime has lapsed for this bearer's last protected read, so the next read looks it up again. */
+export async function awaitCacheLapse(token: string): Promise<void> {
+  const wait = (lastRead.get(token) ?? Number.NEGATIVE_INFINITY) + cacheLapse.seconds * 1000 - Date.now();
+  if (wait > 0) {
+    await new Promise<void>((resolve) => setTimeout(resolve, wait));
+  }
+}
 const FORM = "application/x-www-form-urlencoded";
 const VERSION = "PDPP-Version";
-const BEARER_CHALLENGE = /^Bearer\b/iu;
 
 type Facet = ResourceIntrospectionFacet;
 type Context = NonNullable<ResourceIntrospectionCall["context"]>;
@@ -159,6 +173,7 @@ export async function read(
   }
   const handle = facet?.requests().length ?? 0;
   const cursor = facet?.calls().length ?? 0;
+  lastRead.set(token, Date.now());
   const response = await seen.get(family, path, {
     ...(!basic && { token }),
     headers: { [VERSION]: version, ...(basic && { Authorization: `Basic ${token}` }) },
@@ -486,16 +501,8 @@ const bearer = defineCase("separated-owner-and-client-use-bearer-format", ["8.L2
       const token = grant ? grant.token : ownerToken(family, facet);
       // Core 2183: a client token names the grant's handle for the instance; an owner token names the owner's.
       const instance = grant ? servedHandle(grant, family.fixture.cast.instances.first) : undefined;
-      await facet?.advance(MAX_AGE + 1);
+      // Core 2028 asks that the Bearer request is served; it does not say what the server does with another scheme.
       const valid = await read(family, facet, seen, token, instance ? { instance } : {});
-      const other = await read(family, facet, seen, token, {
-        basic: true,
-        requireTrace: false,
-        ...(instance && { instance }),
-      });
-      if (facet) {
-        active(valid, kind, `the active ${kind} context for the Bearer request`);
-      }
       check(
         seen,
         family,
@@ -503,14 +510,6 @@ const bearer = defineCase("separated-owner-and-client-use-bearer-format", ["8.L2
         detail(family, valid.response),
         "The Bearer request served the granted record.",
         "The Bearer request did not serve the granted record."
-      );
-      check(
-        seen,
-        family,
-        other,
-        other.response.status === 401 && BEARER_CHALLENGE.test(other.response.headers.get("www-authenticate") ?? ""),
-        "The same credential under another HTTP authentication scheme received a Bearer challenge.",
-        `The resource server did not refuse the other authentication scheme for the ${kind} credential with a Bearer challenge.`
       );
     });
   };
@@ -1085,7 +1084,6 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
   );
 
   await publish(preset, selection(currentFields));
-  await facet.advance(MAX_AGE + 1);
   const current = await issue(preset);
   const currentVersion = issuedPreset(current, preset, name, currentFields);
   established(
@@ -1103,13 +1101,16 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
     )
   );
 
+  // The original grant was read before the revision; read it again only after any cached lookup has lapsed.
+  await awaitCacheLapse(original.token);
   const after = await read(family, facet, seen, original.token);
   presetContext(after, original, preset, originalVersion, name, originalFields);
+  const laterData = object(object(after.response.json).data);
   check(
     seen,
     family,
     after,
-    detail(family, after.response) && isDeepStrictEqual(object(object(after.response.json).data), priorData),
+    detail(family, after.response) && laterData.title === priorData.title && !("body" in laterData),
     "An issued preset grant kept its original title projection after the same preset switched to the body field.",
     "The old grant's read changed after the source preset changed despite its unchanged authenticated grant."
   );

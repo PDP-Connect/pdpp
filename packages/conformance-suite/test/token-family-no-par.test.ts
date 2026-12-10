@@ -9,7 +9,7 @@ import { TOKEN_LIFECYCLE_FAULTS, TOKEN_LIFECYCLE_MEMORY_LIMIT } from "../src/har
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
-import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { repeatPause, TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import { legacyAssertion } from "./legacy-outcome-kit.ts";
 import { peerClock, sharedRealTimeRun } from "./real-time-case.ts";
 import {
@@ -23,6 +23,10 @@ import {
 // Core Section 10 makes PAR a SHOULD. The token journey must reach the same MUSTs through the
 // authorization endpoint when the server publishes no pushed endpoint. The expectations are the ones
 // test/token-family.test.ts holds the PAR journey to, read from one module.
+
+// The stand-in clock is frozen here and a repeat delete that re-records still changes the instruction id, so the 7-1746-3
+// real pause adds nothing; test/pdpp-suite-lifecycle-remaining.test.ts runs it on a real clock.
+repeatPause.ms = 0;
 const now = Date.parse("2026-12-01T00:00:00Z");
 const subject = { id: "Core client peer", version: "0.1", limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT] };
 const plan = TOKEN_LIFECYCLE_CASES.flatMap(familyPlanItems);
@@ -54,7 +58,7 @@ test("each token and lifecycle case passes on the clean stand-in without PAR", a
   for (const result of results) {
     assert.equal(result.outcome, expectedCleanOutcome(result.caseId), JSON.stringify(result));
   }
-  assert.equal(results.filter(({ outcome }) => outcome === "pass").length, 79);
+  assert.equal(results.filter(({ outcome }) => outcome === "pass").length, 82);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
   assert.equal(results.filter(({ outcome }) => outcome === "not-verified").length, 53);
 });

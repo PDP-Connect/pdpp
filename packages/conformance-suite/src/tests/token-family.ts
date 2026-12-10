@@ -3370,6 +3370,9 @@ const exactRecoveryResponse: FamilyCase<"tokens"> = {
   run: recovery.run,
 };
 
+/** Real pause between the first delete and its repeat. Unit tests that already run on a frozen stand-in clock set 0. */
+export const repeatPause = { ms: 1100 };
+
 const existingErasureClocks = defineCase(
   "7-1746-3",
   "token-family-repeated-delete-keeps-erasure-clocks",
@@ -3381,10 +3384,6 @@ const existingErasureClocks = defineCase(
     const end = needed(
       family.controls?.endGrant,
       reason.control("tokens.controls.endGrant", "Owner control to issue an effective erasure instruction")
-    );
-    const advance = needed(
-      family.controls?.advanceTo,
-      reason.control("tokens.controls.advanceTo", "Controlled clock to distinguish a newly recorded instruction")
     );
     const as = await oauth(family);
     const granted = await issue(family, as);
@@ -3402,7 +3401,8 @@ const existingErasureClocks = defineCase(
         },
       };
     }
-    await advance(Math.max(accepted, effective) + 60_000);
+    // A short real pause, so an instruction recorded again by the repeat would carry a later time than the first.
+    await new Promise<void>((resolve) => setTimeout(resolve, repeatPause.ms));
     const second = lifecycleObservation(
       await as.lifecycle(granted.id, undefined, { pdpp_disposition: "delete" }),
       granted.id
