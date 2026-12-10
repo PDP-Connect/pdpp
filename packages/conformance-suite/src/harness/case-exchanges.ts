@@ -125,7 +125,19 @@ function wireOf(exchange: ProductExchange): RecordedWire {
   };
 }
 
-function recordInto(log: ExchangeLog | undefined, exchange: ProductExchange): void {
+/**
+ * What the recorder gives back for a kept exchange. An observer that watched the product for a case (a browser page)
+ * knows which of its exchanges the verdict rests on; it says so with `decides()`, and the case's result then keeps that
+ * exchange unmarked, like an exchange an observation cites by status. The suite learns nothing about the product's routes.
+ */
+export interface KeptExchange {
+  decides(): void;
+}
+
+/** Exchanges an observer said the verdict rests on. */
+const decidingRows = new WeakSet<Evidence>();
+
+function recordInto(log: ExchangeLog | undefined, exchange: ProductExchange): KeptExchange | undefined {
   if (!log) {
     return;
   }
@@ -140,23 +152,26 @@ function recordInto(log: ExchangeLog | undefined, exchange: ProductExchange): vo
     };
     const evidence = capturedExchangeEvidence(captured);
     if (evidence) {
-      push(log, { ...evidence, wire: wireOf(exchange) });
+      const row: Evidence = { ...evidence, wire: wireOf(exchange) };
+      push(log, row);
+      return { decides: () => void decidingRows.add(row) };
     }
   } catch {
     // A recording fault never changes what a case decides.
   }
+  return;
 }
 
 /** Keep one exchange for the case now running, if any. Redacts the URL, header values and body like `request()`. */
-export function recordProductExchange(exchange: ProductExchange): void {
-  recordInto(logs.getStore(), exchange);
+export function recordProductExchange(exchange: ProductExchange): KeptExchange | undefined {
+  return recordInto(logs.getStore(), exchange);
 }
 
 /**
  * A recorder bound to the case now running, for an observer that is called back outside the case's async context
  * (a browser page's response events). Call it while the case runs; outside a case it records nothing.
  */
-export function bindExchangeRecorder(): (exchange: ProductExchange) => void {
+export function bindExchangeRecorder(): (exchange: ProductExchange) => KeptExchange | undefined {
   const log = logs.getStore();
   return (exchange) => recordInto(log, exchange);
 }
@@ -281,7 +296,7 @@ export function withRecordedExchanges(
     const [match] = unused.splice(at, 1);
     return row.wire || !match?.wire ? row : { ...row, wire: match.wire };
   });
-  return [...own, ...unused.map((exchange): Evidence => ({ appended: true, ...exchange }))].slice(
+  return [...own, ...unused.map((exchange): Evidence => (decidingRows.has(exchange) ? exchange : { appended: true, ...exchange }))].slice(
     0,
     MAX_EXCHANGES_PER_CASE
   );
@@ -337,7 +352,7 @@ export function familyResultWithExchanges(result: AssertionResult, recorded: rea
   const evidence: EvidenceOfCondition = [...result.evidence, ...extra];
   const deciding = decidingExchanges(result.evidence, recorded);
   const kept = recorded
-    .map((exchange): Evidence => (deciding.has(exchange) ? exchange : { appended: true, ...exchange }))
+    .map((exchange): Evidence => (deciding.has(exchange) || decidingRows.has(exchange) ? exchange : { appended: true, ...exchange }))
     .slice(0, MAX_EXCHANGES_PER_CASE);
   if (result.outcome === "pass") {
     return { ...result, evidence, exchanges: kept };
