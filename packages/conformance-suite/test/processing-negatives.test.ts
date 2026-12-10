@@ -54,15 +54,17 @@ test("captured discovery rejects an unregistered permission independently of reg
         assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       }
       if (expected === "pass") {
+        // AS-37's records (revocation, expiry, erasure) are not conditioned on a processing permission, so an absent
+        // advertisement does not make them not applicable: the case stays Not run, not drifted to a made-up condition.
         const result = await runCase(cessation, makeContext(adapter, []));
-        assert.equal(legacyOutcomeName(result.outcome), "not-applicable", legacyDetail(result));
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
       }
       const withoutInventory = await runCase(discovery, makeContext(target, []));
       assert.equal(legacyOutcomeName(withoutInventory.outcome), expected, legacyDetail(withoutInventory));
       const profileWithoutInventory = await runCase(cessation, makeContext(target, []));
       assert.equal(
         legacyOutcomeName(profileWithoutInventory.outcome),
-        expected === "pass" ? "not-applicable" : "not-verified",
+        "not-verified",
         legacyDetail(profileWithoutInventory)
       );
     } finally {

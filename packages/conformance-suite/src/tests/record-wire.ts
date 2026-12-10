@@ -220,6 +220,12 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         query: { ...query, instance_id: record.instanceId },
       });
       const evidence = [listed.evidence, detail.evidence];
+      if (isNonDecision(listed.status) || isNonDecision(detail.status)) {
+        return inconclusive(
+          `A read ended with HTTP ${isNonDecision(listed.status) ? listed.status : detail.status}, so the sparse read was not observed.`,
+          evidence
+        );
+      }
       const inList = rows(listed.json)?.find((row) => row.id === record.id && row.instance_id === record.instanceId);
       const detailRow = object(detail.json);
       const detailMatches =

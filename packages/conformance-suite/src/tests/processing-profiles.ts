@@ -14,6 +14,7 @@ import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runn
 import type { ProcessingSupportEvidence } from "../report/profile-scope.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { requirementById } from "../requirements/catalog.ts";
+import { processingAdvertisementAbsent, processingNotApplicable } from "./authorization-profile-absence.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
 import type { ProfileAssertion } from "./processing-trials.ts";
 import { inspectTrial, PROFILE_ASSERTIONS } from "./processing-trials.ts";
@@ -172,6 +173,17 @@ export const PROCESSING_PROFILE_CASES = PROFILE_ASSERTIONS.map((assertion) =>
   )
 );
 
+/**
+ * The Core record whose planned trigger a case's absent-advertisement outcome cites. A case lists only a record whose
+ * trigger the observation answers: AS-36's approval records are conditioned on a processing permission in a detail
+ * (Core 1154), and AS-43's stop-time record on a grant carrying a processing permission (Core 1650). AS-37's records
+ * (revocation, expiry, erasure) and the cases with no such record stay Not run.
+ */
+const REPORTED_UNDER: Readonly<Record<string, string>> = {
+  "AS-36/processing-approval": "6.8-20",
+  "AS-43/processing-owner-stop-time": "7.18-20",
+};
+
 async function assessAdvertisedProfiles(
   assertion: (typeof PROFILE_ASSERTIONS)[number],
   fixture: LifecycleFixture,
@@ -184,26 +196,27 @@ async function assessAdvertisedProfiles(
     typeof metadataResponse.json === "object" &&
     !Array.isArray(metadataResponse.json)
   ) {
-    const advertised = object(metadataResponse.json).pdpp_processing_permissions_supported;
+    const metadata = object(metadataResponse.json);
+    const advertised = metadata.pdpp_processing_permissions_supported;
+    const recordId = REPORTED_UNDER[`${assertion.requirement}/${assertion.slug}`];
     // Core 1144: absent or empty means the AS supports none. With no registered permission (Core 1146) no profile
     // can be defined, so the duty has nothing to exercise (Core 2660). The observed metadata decides, not a claim.
-    if (
-      !hasRegisteredProcessingPermissions() &&
-      (advertised === undefined || (Array.isArray(advertised) && !advertised.length))
-    ) {
+    // The condition is the planned trigger of the record this case reports under; a record with no trigger to cite
+    // (an unconditional one) never takes this outcome, so the case falls through to the declared-inventory path.
+    const absent =
+      recordId === undefined || !processingAdvertisementAbsent(metadata)
+        ? undefined
+        : processingNotApplicable(recordId, {
+            source: fixture.metadataUrl,
+            observation: `pdpp_processing_permissions_supported is ${advertised === undefined ? "absent" : "empty"} in the authorization-server metadata (Core 1144), and no processing permission is registered (Core 1146), so no defining profile is registered and supported (Core 2660).`,
+          });
+    if (absent?.outcome === "not-applicable") {
       return notApplicable(
         "Core 1144: the observed authorization-server metadata advertises no processing permission.",
         {
-          condition: {
-            coreLine: 1144,
-            condition: "The AS advertises a processing permission whose complete defining contract it implements",
-          },
-          evidence: [
-            {
-              source: fixture.metadataUrl,
-              observation: `pdpp_processing_permissions_supported is ${advertised === undefined ? "absent" : "empty"} in the authorization-server metadata, and no processing permission is registered (Core 1146).`,
-            },
-          ],
+          condition: absent.condition,
+          evidence: absent.evidence,
+          recordEvidenceGap: `A deciding observation for the other records this case reports under; the absent advertisement answers only the condition of ${recordId}.`,
         }
       );
     }

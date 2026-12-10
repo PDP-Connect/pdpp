@@ -9,6 +9,7 @@ import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
+import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { exerciseProfileAssertion, PROCESSING_PROFILE_CASES } from "../src/tests/processing-profiles.ts";
 import { PROCESSING_REFUSAL } from "../src/tests/processing-refusal.ts";
@@ -196,6 +197,41 @@ test("an observed empty advertisement is not applicable whether or not an invent
     ),
     "not-applicable"
   );
+});
+
+test("an absent advertisement cites the planned trigger of the record each case reports under, and the rest stay Not run", async () => {
+  const deployment = createLifecycleDeployment();
+  const adapter = { lifecycleDeployment: deployment } as TargetAdapter;
+  const planned = (id: string) => {
+    const { trigger } = requirementRecord(id);
+    assert.ok(trigger.kind !== "unconditional", id);
+    return { coreLine: trigger.coreLine, condition: trigger.condition };
+  };
+  for (const [caseId, record] of [
+    ["AS-36/processing-approval", "6.8-20"],
+    ["AS-43/processing-owner-stop-time", "7.18-20"],
+  ] as const) {
+    const testCase = PROCESSING_PROFILE_CASES.find((entry) => entry.caseId === caseId);
+    assert.ok(testCase, caseId);
+    // biome-ignore lint/performance/noAwaitInLoops: one deployment per case.
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(legacyOutcomeName(result.outcome), "not-applicable", legacyDetail(result));
+    assert.deepEqual(result.applicability?.condition, planned(record), caseId);
+    assert.ok(result.applicability?.evidence?.[0]?.observation.includes("pdpp_processing_permissions_supported"));
+  }
+  // No planned trigger to cite, or one the metadata does not answer: the case keeps its declared-inventory Not run.
+  for (const caseId of [
+    "AS-37/processing-issuance",
+    "CL-18/processing-request",
+    "CL-19/processing-ending",
+    "RS-29/processing-credential-read",
+  ]) {
+    const testCase = PROCESSING_PROFILE_CASES.find((entry) => entry.caseId === caseId);
+    assert.ok(testCase, caseId);
+    // biome-ignore lint/performance/noAwaitInLoops: one deployment per case.
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${caseId} ${legacyDetail(result)}`);
+  }
 });
 
 test("a shorter valid authority is allowed, an overlong one fails, and an absent issuance control is incomplete", async () => {
