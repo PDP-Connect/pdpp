@@ -2,7 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { redactCredentials } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import {
+  beforeEnding,
+  isShortGrant,
+  issueShortGrant,
+  recordedWithinRequest,
+  waitPastEnding,
+} from "./lifecycle-real-expiry.ts";
 import {
   answer,
   available,
@@ -12,7 +21,6 @@ import {
   instruction,
   issue,
   MINUTE,
-  matchesClock,
   needOwnerEvidence,
   object,
   observed,
@@ -24,49 +32,91 @@ import {
   successfulRead,
 } from "./owner-lifecycle-kit.ts";
 
+const ADVANCEMENT_IDS = ["AS-42c", "7-1746-2", "7-1746-4"] as const;
+const STOP_USE_AFTER_MS = 48 * 60 * MINUTE;
+
+/** Every record of the case ends Not run for the same arrangement gap. */
+function allNotRun(need: string, description: string): Readonly<Record<string, AssertionOutcome>> {
+  return Object.fromEntries(
+    ADVANCEMENT_IDS.map((id) => [id, { outcome: "not-run", reason: reason.fixture(need, description) } as const])
+  );
+}
+
+const NO_SHORT_GRANT = () =>
+  allNotRun("short-lived-grant", "Three grants with a short real expiry, issued on the product's expiry client.");
+
+const when = (value: unknown) => (typeof value === "string" ? Date.parse(value) : Number.NaN);
+
+/**
+ * The grants end on the product's own short grant lifetime (the expiry client), and the case waits for the real ending:
+ * no clock is moved. The clocks are judged against the ending the product answered at issuance and the windows of the
+ * requests that caused each record.
+ */
 const advancement = ownerCase(
   "advance-erasure-applies-at-expiry-or-explicit-ending",
-  ["AS-42c", "7-1746-2", "7-1746-4"],
+  [...ADVANCEMENT_IDS],
   async (fixture, query) => {
-    const acceptedAt = fixture.now();
-    const expiry = acceptedAt + 4 * MINUTE;
-    const expires = await issue(fixture, { expiresAt: expiry });
-    const clientEnds = await issue(fixture, { expiresAt: expiry });
-    const startsNew = await issue(fixture, { expiresAt: expiry });
-    needOwnerEvidence(
-      expires.expiresAt === expiry && clientEnds.expiresAt === expiry && startsNew.expiresAt === expiry,
-      reason.fixture("three-grants-with-controlled-expiry", "Three issued grants with the fixture's controlled expiry")
-    );
-    const baseline = await fixture.ownerHistory.read(expires);
+    const expiresIssue = await issueShortGrant(fixture);
+    if (!isShortGrant(expiresIssue)) {
+      return NO_SHORT_GRANT();
+    }
+    const clientEndsIssue = await issueShortGrant(fixture);
+    if (!isShortGrant(clientEndsIssue)) {
+      return NO_SHORT_GRANT();
+    }
+    const startsNewIssue = await issueShortGrant(fixture);
+    if (!isShortGrant(startsNewIssue)) {
+      return NO_SHORT_GRANT();
+    }
+    const { grant: expires, deadline: expiry } = expiresIssue;
+    const { grant: clientEnds } = clientEndsIssue;
+    const { grant: startsNew } = startsNewIssue;
+    const window = async <T>(act: () => Promise<T>) => {
+      const sentAt = fixture.now();
+      const value = await decidingRun(act);
+      return { value, sentAt, receivedAt: fixture.now() };
+    };
+    const baseline = await decidingRun(() => fixture.ownerHistory.read(expires));
 
-    const election = await fixture.ownerErase(expires.grantId, "at-end");
-    const otherElection = await fixture.ownerErase(clientEnds.grantId, "at-end");
-    const pre = await query(expires);
-    const stillReadable = await fixture.ownerHistory.read(expires);
-    const beforeOther = await query(clientEnds);
-    const newBefore = await fixture.ownerHistory.instruction(startsNew.grantId);
+    const election = await window(() => fixture.ownerErase(expires.grantId, "at-end"));
+    const otherElection = await window(() => fixture.ownerErase(clientEnds.grantId, "at-end"));
+    const pre = await decidingRun(() => query(expires));
+    const stillReadable = await decidingRun(() => fixture.ownerHistory.read(expires));
+    const beforeOther = await decidingRun(() => query(clientEnds));
+    const newBefore = await decidingRun(() => fixture.ownerHistory.instruction(startsNew.grantId));
+    if (!beforeEnding(expiry)) {
+      return allNotRun(
+        "short-lived-grant-window",
+        "The arrangement took longer than the short grant lifetime, so no read could be made before its ending."
+      );
+    }
 
-    await fixture.advanceTo(acceptedAt + MINUTE);
-    const ending = await query(clientEnds, { pdpp_disposition: "delete" });
-    const whenClientEnded = fixture.now();
-    const newEnding = await query(startsNew, { pdpp_disposition: "delete" });
-    const earlyStorage = await fixture.ownerHistory.instruction(clientEnds.grantId);
-    const newStorage = await fixture.ownerHistory.instruction(startsNew.grantId);
-    await fixture.advanceTo(expiry);
-    const expired = await query(expires);
-    const nowRefused = await fixture.ownerHistory.read(expires);
+    // The earlier ending is the client's own authenticated delete, made while the grants are still live.
+    const ending = await window(() => query(clientEnds, { pdpp_disposition: "delete" }));
+    const newEnding = await window(() => query(startsNew, { pdpp_disposition: "delete" }));
+    const earlyStorage = await decidingRun(() => fixture.ownerHistory.instruction(clientEnds.grantId));
+    const newStorage = await decidingRun(() => fixture.ownerHistory.instruction(startsNew.grantId));
+    const inside = ({ sentAt, receivedAt }: { sentAt: number; receivedAt: number }, value: unknown) =>
+      recordedWithinRequest(when(value), sentAt, receivedAt);
+
+    await waitPastEnding(expiry);
+    const expired = await decidingRun(() => query(expires));
+    const nowRefused = await decidingRun(() => fixture.ownerHistory.read(expires));
 
     const recorded = (reply: typeof earlyStorage, wire: Readonly<Record<string, unknown>>) =>
       reply.status === 200 && sameInstruction(object(body(reply).instruction), wire);
-    const hasClocks = (wire: Readonly<Record<string, unknown>>, accepted: number, effective: number) =>
+    const hasClocks = (
+      wire: Readonly<Record<string, unknown>>,
+      accepted: (value: unknown) => boolean,
+      effective: (value: unknown) => boolean
+    ) =>
       typeof wire.instruction_id === "string" &&
-      matchesClock(fixture, wire.accepted_at, accepted) &&
-      matchesClock(fixture, wire.effective_at, effective) &&
-      typeof wire.effective_at === "string" &&
-      matchesClock(fixture, wire.stop_use_by, Date.parse(wire.effective_at) + 48 * 60 * MINUTE);
+      accepted(wire.accepted_at) &&
+      effective(wire.effective_at) &&
+      when(wire.stop_use_by) === when(wire.effective_at) + STOP_USE_AFTER_MS;
     const atExpiry = instruction(expired, expires.grantId);
-    const early = instruction(ending, clientEnds.grantId);
-    const created = instruction(newEnding, startsNew.grantId);
+    const early = instruction(ending.value, clientEnds.grantId);
+    const created = instruction(newEnding.value, startsNew.grantId);
     return {
       "AS-42c": observed(
         successfulRead(baseline) &&
@@ -74,31 +124,43 @@ const advancement = ownerCase(
           successfulRead(stillReadable) &&
           status(expired, expires.grantId, "expired", "erase") &&
           refusedRead(nowRefused) &&
-          hasClocks(atExpiry, acceptedAt, expiry) &&
-          (!election.instruction || atExpiry.instruction_id === election.instruction.id),
+          hasClocks(
+            atExpiry,
+            (value) => inside(election, value),
+            (value) => when(value) === expiry
+          ) &&
+          (!election.value.instruction || atExpiry.instruction_id === election.value.instruction.id),
         "An advance erasure leaves ordinary access live and takes effect at the observed grant expiry",
         [baseline, pre, stillReadable, expired, nowRefused],
         decodedAnswer(pre) && decodedAnswer(expired) && available(stillReadable) && available(nowRefused)
       ),
       "7-1746-2": observed(
         status(beforeOther, clientEnds.grantId, "active", "permitted") &&
-          status(ending, clientEnds.grantId, "revoked", "erase") &&
-          matchesClock(fixture, answer(ending, clientEnds.grantId).ended_at, whenClientEnded) &&
-          hasClocks(early, acceptedAt, whenClientEnded) &&
-          (!otherElection.instruction || early.instruction_id === otherElection.instruction.id) &&
+          status(ending.value, clientEnds.grantId, "revoked", "erase") &&
+          inside(ending, answer(ending.value, clientEnds.grantId).ended_at) &&
+          hasClocks(
+            early,
+            (value) => inside(otherElection, value),
+            (value) => inside(ending, value)
+          ) &&
+          (!otherElection.value.instruction || early.instruction_id === otherElection.value.instruction.id) &&
           recorded(earlyStorage, early),
         "An authenticated delete makes the earlier election effective at the new ending and preserves its original acceptance",
-        [beforeOther, ending, earlyStorage],
-        decodedAnswer(beforeOther) && decodedAnswer(ending) && available(earlyStorage)
+        [beforeOther, ending.value, earlyStorage],
+        decodedAnswer(beforeOther) && decodedAnswer(ending.value) && available(earlyStorage)
       ),
       "7-1746-4": observed(
         body(newBefore).instruction === undefined &&
-          status(newEnding, startsNew.grantId, "revoked", "erase") &&
-          hasClocks(created, whenClientEnded, whenClientEnded) &&
+          status(newEnding.value, startsNew.grantId, "revoked", "erase") &&
+          hasClocks(
+            created,
+            (value) => inside(newEnding, value),
+            (value) => inside(newEnding, value)
+          ) &&
           recorded(newStorage, created),
         "A new authenticated erasure is accepted and effective at the recorded request time",
-        [newBefore, newEnding, newStorage],
-        decodedAnswer(newEnding) && available(newBefore) && available(newStorage)
+        [newBefore, newEnding.value, newStorage],
+        decodedAnswer(newEnding.value) && available(newBefore) && available(newStorage)
       ),
     };
   }

@@ -9,6 +9,7 @@ import type { FactPath, OwnerViewDeclaration } from "../src/harness/owner-view-d
 import { decodeOwnerView, resolvePath } from "../src/harness/owner-view-decoder.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructions.ts";
+import { REAL_PAUSE } from "../src/tests/owner-lifecycle-kit.ts";
 import { OWNER_REPORT_CASES } from "../src/tests/owner-lifecycle-reports.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
@@ -87,6 +88,17 @@ const OWN_HISTORY = [
   "7-1748-3/retained-report-validation-display-and-history",
   "7.L1808-1/recovery-writes-remain-valid-through-the-deletion-bound",
 ];
+// The cases pause in real time to separate two recorded times. This stand-in keeps its own clock, so a pause moves it.
+REAL_PAUSE.wait = (ms, fixture) => fixture.advanceTo(fixture.now() + ms);
+// Records that decide nothing on this moved-clock stand-in: short real grants, a day's and 30 days' waiting, no processing.
+const NOT_JUDGED_HERE: Readonly<Record<string, string>> = {
+  "AS-42c": "not-verified",
+  "7-1746-2": "not-verified",
+  "7-1746-4": "not-verified",
+  "C4-4": "not-verified",
+  "7.L1808-1": "not-verified",
+  "AS-43a": "not-verified",
+};
 const OWNER_VIEW_FREE = ["AS-42b/immediate-erasure-ends-active-grant"];
 const eight = cases.filter(({ caseId }) => OWN_HISTORY.includes(caseId));
 
@@ -136,19 +148,26 @@ for (const scenario of eight) {
   test(`${scenario.caseId} passes on a product answering in another body shape with a matching declaration`, async () => {
     const outcomes = await run(scenario, { shaped: true, declare: (fixture) => declarations(fixture) });
     for (const [id, item] of Object.entries(outcomes)) {
-      assert.equal(item?.outcome, "pass", `${id}: ${JSON.stringify(item)}`);
+      assert.equal(item?.outcome, NOT_JUDGED_HERE[id] ?? "pass", `${id}: ${JSON.stringify(item)}`);
     }
   });
 
   test(`${scenario.caseId} without a declaration is Not run naming ownerLifecycleView, or decides from Core-named answers alone`, async () => {
     const outcomes = await run(scenario, { shaped: true });
-    const named = Object.values(outcomes).filter((item) => item?.outcome === "not-verified");
+    const named = Object.entries(outcomes)
+      .filter(([id]) => !NOT_JUDGED_HERE[id])
+      .map(([, item]) => item)
+      .filter((item) => item?.outcome === "not-verified");
     if (OWNER_VIEW_FREE.includes(scenario.caseId)) {
       // AS-42b judges the Core lifecycle answer and the ordinary read; no owner view enters its verdict.
       assert.ok(
         Object.values(outcomes).every((item) => item?.outcome === "pass"),
         JSON.stringify(outcomes)
       );
+      return;
+    }
+    if (Object.keys(outcomes).every((id) => NOT_JUDGED_HERE[id])) {
+      // Nothing here reads an owner view: every record of the case is judged elsewhere or not at all.
       return;
     }
     assert.ok(named.length > 0, JSON.stringify(outcomes));

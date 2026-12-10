@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { REAL_EXPIRY_CLIENT } from "../../tests/lifecycle-real-expiry.ts";
 import type { startClientFixture } from "../client-adapter.ts";
 import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../client-oauth.ts";
 import { LIFECYCLE_RECOVERY, object } from "../client-selection.ts";
@@ -143,7 +144,10 @@ export async function openStandInOwnerLifecycle(
     { client = family.client.id, accessMode, expiresAt, retentionDays }: Parameters<OwnerLifecycleFixture["issue"]>[0],
     permission?: string
   ) {
-    if (client !== family.client.id && client !== secondLifecycleClient.clientId) {
+    // The product's short-lived grants are issued on a client registered for them; this stand-in has one client, so the
+    // expiry client's request goes to it and the requested ending is the grant's ending.
+    const wireClient = client === REAL_EXPIRY_CLIENT ? family.client.id : client;
+    if (wireClient !== family.client.id && wireClient !== secondLifecycleClient.clientId) {
       return null;
     }
     const response = await exchange(
@@ -153,7 +157,7 @@ export async function openStandInOwnerLifecycle(
         ...(permission && { processing_permissions: [permission] }),
         ...(retentionDays && { retention: { max_duration: `P${retentionDays}D`, on_expiry: "delete" } }),
       },
-      client,
+      wireClient,
       expiresAt,
       permission ? true : undefined
     );
@@ -170,10 +174,10 @@ export async function openStandInOwnerLifecycle(
     }
     return {
       grantId: grant.grant_id,
-      clientId: client,
+      clientId: wireClient,
       lifecycleAuthentication: () => {
-        const headers = credentialsFor(client);
-        return Promise.resolve({ fields: { client_id: client }, ...(headers && { headers }) });
+        const headers = credentialsFor(wireClient);
+        return Promise.resolve({ fields: { client_id: wireClient }, ...(headers && { headers }) });
       },
       accessToken: token.access_token,
       expiresAt: typeof grant.expires_at === "string" ? Date.parse(grant.expires_at) : Number.POSITIVE_INFINITY,

@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { CaseStop } from "../harness/case-stop.ts";
-import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
+import type { OwnerHistoryFixture, OwnerLifecycleFixture } from "../harness/owner-lifecycle.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { recordedWithinRequest } from "./lifecycle-real-expiry.ts";
 import type { Query } from "./owner-lifecycle-kit.ts";
 import {
   answer,
   body,
-  capturedRecovery,
   DAY,
   decodedAnswer,
   decodedOwner,
@@ -21,13 +22,11 @@ import {
   list,
   MINUTE,
   matchesClock,
-  needOwnerEvidence,
-  noSeparateClientAuthentication,
   object,
   observed,
   ownerCase,
   ownerRow,
-  recordedEnding,
+  pauseReal,
   recover,
   refusedRead,
   sameInstruction,
@@ -44,20 +43,55 @@ function accepted(reply: Parameters<typeof answer>[0], id: string) {
   return status(reply, id, "revoked", "erase");
 }
 
+/** The moments a request was sent and its answer received, read on the suite's real clock. */
+interface RequestWindow {
+  readonly receivedAt: number;
+  readonly sentAt: number;
+}
+
+async function timed<T>(fixture: OwnerLifecycleFixture, act: () => Promise<T>) {
+  const sentAt = fixture.now();
+  const value = await decidingRun(act);
+  return { value, sentAt, receivedAt: fixture.now() } as const;
+}
+
+/** A product-recorded instant lies inside the window of the request that caused it, within the declared clock error. */
+function within(fixture: OwnerLifecycleFixture, window: RequestWindow, value: unknown): boolean {
+  const slack = fixture.ownerHistory?.captures?.clockUncertaintyMs ?? 0;
+  return recordedWithinRequest(time(value), window.sentAt - slack, window.receivedAt + slack);
+}
+
+/**
+ * Accept an erasure, then (a real second later, no clock moved) have the client's first lifecycle answer return it. The
+ * two times are separate because the answer is a later request, not because a clock was moved.
+ */
 async function arrangeReports(fixture: OwnerHistoryFixture, query: Query) {
   const grant = await issue(fixture);
-  const acceptedAt = fixture.now();
-  await fixture.ownerErase(grant.grantId, "now");
-  const recorded = await fixture.ownerHistory.instruction(grant.grantId);
-  const ownerRecorded = await fixture.ownerHistory.view("erasure");
-  await fixture.advanceTo(acceptedAt + MINUTE);
-  const sent = await query(grant);
+  const acceptance = await timed(fixture, () => fixture.ownerErase(grant.grantId, "now"));
+  const acceptedAt = acceptance.sentAt;
+  const recorded = await decidingRun(() => fixture.ownerHistory.instruction(grant.grantId));
+  const ownerRecorded = await decidingRun(() => fixture.ownerHistory.view("erasure"));
+  await pauseReal(fixture);
+  const delivery = await timed(fixture, () => query(grant));
+  const sent = delivery.value;
   const rawId = instruction(sent, grant.grantId).instruction_id;
   const id = accepted(sent, grant.grantId) && typeof rawId === "string" && rawId ? rawId : undefined;
-  const sentAt = fixture.now();
-  const firstReturned = await fixture.ownerHistory.instruction(grant.grantId);
-  const ownerSent = await fixture.ownerHistory.view("erasure");
-  return { grant, id, acceptedAt, recorded, ownerRecorded, sent, sentAt, firstReturned, ownerSent };
+  const sentAt = delivery.receivedAt;
+  const firstReturned = await decidingRun(() => fixture.ownerHistory.instruction(grant.grantId));
+  const ownerSent = await decidingRun(() => fixture.ownerHistory.view("erasure"));
+  return {
+    grant,
+    id,
+    acceptedAt,
+    acceptance,
+    delivery,
+    recorded,
+    ownerRecorded,
+    sent,
+    sentAt,
+    firstReturned,
+    ownerSent,
+  };
 }
 
 const missingReceipt = (): AssertionOutcome => ({
@@ -79,6 +113,16 @@ function comparableReports(reply: Parameters<typeof answer>[0]) {
   ]);
 }
 
+function reportRecordedWithin(
+  fixture: OwnerLifecycleFixture,
+  response: Parameters<typeof answer>[0],
+  kind: string,
+  window: RequestWindow
+) {
+  const rows = list(body(response).reports).filter(({ report }) => report === kind);
+  return rows.length === 1 && rows.every(({ recorded_at }) => within(fixture, window, recorded_at));
+}
+
 function recordedTimes(response: Parameters<typeof answer>[0], kind: string) {
   return list(body(response).reports)
     .filter(({ report }) => report === kind)
@@ -91,10 +135,9 @@ const reports = ownerCase(
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: display and storage observations share an ordered clock, and each returns its own verdict.
   async (fixture, query) => {
     const ctx = await arrangeReports(fixture, query);
-    const { grant, id, acceptedAt, recorded, ownerRecorded, sent, sentAt, firstReturned, ownerSent } = ctx;
+    const { grant, id, acceptance, delivery, recorded, ownerRecorded, sent, sentAt, firstReturned, ownerSent } = ctx;
+    // The client reports its receipt as of the first return and its completion as of the moment it reports it.
     const receivedAt = sentAt;
-    const redeliveryAt = sentAt + DAY;
-    const completionAt = redeliveryAt + 2 * MINUTE;
     const { grantId } = grant;
     const before = ownerRow(ownerRecorded, grantId);
     const delivered = ownerRow(ownerSent, grantId);
@@ -120,9 +163,9 @@ const reports = ownerCase(
       validViews
     );
     const correctTimes =
-      matchesClock(fixture, object(body(recorded).instruction).accepted_at, acceptedAt) &&
+      within(fixture, acceptance, object(body(recorded).instruction).accepted_at) &&
       body(recorded).firstReturnedAt === undefined &&
-      matchesClock(fixture, body(firstReturned).firstReturnedAt, sentAt) &&
+      within(fixture, delivery, body(firstReturned).firstReturnedAt) &&
       sameInstruction(object(body(recorded).instruction), instruction(sent, grantId)) &&
       sameInstruction(object(body(firstReturned).instruction), instruction(sent, grantId));
     const storedTimes = observed(
@@ -152,24 +195,18 @@ const reports = ownerCase(
           )
         : missingReceipt();
     const token = id ? await recover(fixture, grant) : undefined;
-    await fixture.advanceTo(redeliveryAt);
-    const redelivery = await query(grant);
-    const undatedRedelivery = await fixture.ownerHistory.view("erasure");
 
     const early = {
       "7-1652-0": storedTimes,
       "AS-43c": stageNoDate,
-      "C4-4": observed(
-        before.deletionDate === undefined &&
-          delivered.deletionDate === undefined &&
-          ownerRow(undatedRedelivery, grantId).grantId === grantId &&
-          ownerRow(undatedRedelivery, grantId).deletionDate === undefined &&
-          accepted(redelivery, grantId) &&
-          sameInstruction(instruction(sent, grantId), instruction(redelivery, grantId)),
-        "An instruction redelivered the next day still has no receipt-based deletion date before the client reports",
-        [ownerRecorded, sent, ownerSent, redelivery, undatedRedelivery],
-        validViews && decodedAnswer(redelivery) && decodedOwner(undatedRedelivery)
-      ),
+      // The next-day redelivery needs a day of real waiting, which no ordinary request can arrange (Ruling A).
+      "C4-4": {
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "statement-under-ruling-A",
+          "Whether an instruction redelivered a day after acceptance still shows no receipt-based deletion date needs a day of real waiting; the product statement for it is carried under Ruling A."
+        ),
+      },
       "D5-3": deliveredStage,
     };
     if (!(id && token)) {
@@ -183,56 +220,68 @@ const reports = ownerCase(
       };
     }
 
-    await fixture.advanceTo(completionAt);
-    const received = await query(grant, reportFields(id, "received", receivedAt), token);
-    const completed = await query(grant, reportFields(id, "completed", completionAt), token);
-    const initial = await fixture.ownerHistory.instruction(grantId);
-    const ownerDone = await fixture.ownerHistory.view("erasure");
+    await pauseReal(fixture);
+    const receiptWindow = await timed(fixture, () => query(grant, reportFields(id, "received", receivedAt), token));
+    const { value: received } = receiptWindow;
+    await pauseReal(fixture);
+    const completionAt = fixture.now();
+    const completionWindow = await timed(fixture, () => query(grant, reportFields(id, "completed", completionAt), token));
+    const { value: completed } = completionWindow;
+    const initial = await decidingRun(() => fixture.ownerHistory.instruction(grantId));
+    const ownerDone = await decidingRun(() => fixture.ownerHistory.view("erasure"));
 
-    await fixture.advanceTo(completionAt + MINUTE);
-    const repeats = await Promise.all([
-      query(grant, reportFields(id, "received", completionAt + MINUTE), token),
-      query(grant, reportFields(id, "received", completionAt), token),
-      query(grant, reportFields(id, "completed", completionAt + MINUTE), token),
-      query(grant, reportFields(id, "completed", completionAt), token),
-    ]);
-    const repeated = await fixture.ownerHistory.instruction(grantId);
-    const ownerRepeated = await fixture.ownerHistory.view("erasure");
+    await pauseReal(fixture);
+    const repeatAt = fixture.now();
+    const repeats = await decidingRun(() =>
+      Promise.all([
+        query(grant, reportFields(id, "received", repeatAt), token),
+        query(grant, reportFields(id, "received", receivedAt), token),
+        query(grant, reportFields(id, "completed", repeatAt), token),
+        query(grant, reportFields(id, "completed", completionAt), token),
+      ])
+    );
+    const repeated = await decidingRun(() => fixture.ownerHistory.instruction(grantId));
+    const ownerRepeated = await decidingRun(() => fixture.ownerHistory.view("erasure"));
 
     // A separate authenticated client choice gives an earlier receipt time than either
     // acceptance or first return. A deadline taken from either server event is detectable.
     const earlierReceipt = await issue(fixture);
     const chosenAt = fixture.now();
-    await fixture.advanceTo(chosenAt + MINUTE);
-    const conveyed = await query(earlierReceipt, { pdpp_disposition: "delete", reported_at: iso(chosenAt) });
-    const conveyedView = await fixture.ownerHistory.view("erasure");
+    await pauseReal(fixture);
+    const conveyed = await decidingRun(() =>
+      query(earlierReceipt, { pdpp_disposition: "delete", reported_at: iso(chosenAt) })
+    );
+    const conveyedView = await decidingRun(() => fixture.ownerHistory.view("erasure"));
 
     const exception = await arrangeReports(fixture, query);
     const exceptionToken = exception.id ? await recover(fixture, exception.grant) : undefined;
     let exceptionLeg: AssertionOutcome;
     if (exception.id && exceptionToken) {
-      await fixture.advanceTo(exception.sentAt + MINUTE);
-      const retained = await query(
-        exception.grant,
-        {
-          ...reportFields(exception.id, "retained", exception.sentAt),
-          retained_until: "event: audit closes",
-          retention_basis: "tax obligation",
-          retention_scope: "invoices",
-        },
-        exceptionToken
+      await pauseReal(fixture);
+      const retainedWindow = await timed(fixture, () =>
+        query(
+          exception.grant,
+          {
+            ...reportFields(exception.id as string, "retained", exception.sentAt),
+            retained_until: "event: audit closes",
+            retention_basis: "tax obligation",
+            retention_scope: "invoices",
+          },
+          exceptionToken
+        )
       );
-      const withException = await fixture.ownerHistory.instruction(exception.grant.grantId);
+      const { value: retained } = retainedWindow;
+      const withException = await decidingRun(() => fixture.ownerHistory.instruction(exception.grant.grantId));
       const exceptions = list(body(withException).reports);
       const [entry] = exceptions;
       exceptionLeg = observed(
         accepted(retained, exception.grant.grantId) &&
-          matchesClock(fixture, object(body(withException).instruction).accepted_at, exception.acceptedAt) &&
-          matchesClock(fixture, body(withException).firstReturnedAt, exception.sentAt) &&
+          within(fixture, exception.acceptance, object(body(withException).instruction).accepted_at) &&
+          within(fixture, exception.delivery, body(withException).firstReturnedAt) &&
           exceptions.length === 1 &&
           entry?.report === "retained" &&
           time(entry.reported_at) === exception.sentAt &&
-          matchesClock(fixture, entry.recorded_at, exception.sentAt + MINUTE) &&
+          within(fixture, retainedWindow, entry.recorded_at) &&
           entry.retained_until === "event: audit closes" &&
           entry.retention_basis === "tax obligation" &&
           entry.retention_scope === "invoices",
@@ -290,7 +339,8 @@ const reports = ownerCase(
         exceptionLeg,
         observed(
           firstReports &&
-            list(body(initial).reports).every(({ recorded_at }) => matchesClock(fixture, recorded_at, completionAt)),
+            reportRecordedWithin(fixture, initial, "received", receiptWindow) &&
+            reportRecordedWithin(fixture, initial, "completed", completionWindow),
           "The receipt and completion keep their separate reported and recording times",
           historyResponses,
           decodedHistory
@@ -403,7 +453,7 @@ const retained = ownerCase(
   async (fixture, query) => {
     const arranged = await arrangeReports(fixture, query).catch((error: unknown) => {
       if (error instanceof CaseStop && error.outcome.reason.code === INSTRUCTION_READBACK) {
-        return undefined;
+        return;
       }
       throw error;
     });
@@ -535,7 +585,7 @@ async function storedInstruction(fixture: OwnerHistoryFixture, grantId: string) 
     return await fixture.ownerHistory.instruction(grantId);
   } catch (error) {
     if (error instanceof CaseStop && error.outcome.reason.code === INSTRUCTION_READBACK) {
-      return undefined;
+      return;
     }
     throw error;
   }
@@ -583,116 +633,23 @@ const conveyed = ownerCase(
   }
 );
 
+/**
+ * Core 1808 is a SHOULD, and judging it means writing with a recovery credential just before a deletion bound that is
+ * 30 days after the first receipt. No ordinary request can arrange that wait, and a recovery credential that expires
+ * earlier is advisory, so the case ends Not run rather than moving a clock.
+ */
 const recoveryWriteLifetime = ownerCase(
   "recovery-writes-remain-valid-through-the-deletion-bound",
   ["7.L1808-1"],
-  async (fixture, query) => {
-    const early = await issue(fixture, { clientAuthentication: "public" });
-    const late = await issue(fixture, { clientAuthentication: "public" });
-    const fallback = await issue(fixture, { clientAuthentication: "public" });
-    needOwnerEvidence(
-      early.clientId === late.clientId && early.clientId === fallback.clientId,
-      reason.fixture("three-grants-for-one-public-client", "Three distinct grants for the same public client")
-    );
-    const ends = await Promise.all([early, late, fallback].map((grant) => recordedEnding(fixture, grant, "delete")));
-    const issuedAt = fixture.now();
-    const [approval, fallbackApproval] = await Promise.all([
-      capturedRecovery(fixture, early.clientId, [early.grantId, late.grantId]),
-      capturedRecovery(fixture, fallback.clientId, [fallback.grantId]),
-    ]);
-    const { token } = approval;
-    const { token: fallbackToken } = fallbackApproval;
-    needOwnerEvidence(
-      token !== fallbackToken,
-      reason.fixture(
-        "distinct-recovery-credentials",
-        "Distinct recovery credentials for the receipt and issuance controls"
-      )
-    );
-
-    const acknowledgedReport = (reply: Parameters<typeof answer>[0], grantId: string) =>
-      reply.status === 200 &&
-      answer(reply, grantId).held_data === "erase" &&
-      answer(reply, grantId).error === undefined;
-    const delivery = async (grant: typeof early, credential: string) => {
-      const reply = await query(grant, {}, credential);
-      const id = instruction(reply, grant.grantId).instruction_id;
-      needOwnerEvidence(
-        reply.evidence && acknowledgedReport(reply, grant.grantId) && typeof id === "string" && id,
-        reason.fixture(
-          "first-authenticated-erasure-instruction",
-          "The first authenticated lifecycle answer carrying the erasure instruction"
-        )
-      );
-      return { reply, id: id as string, at: fixture.now() };
-    };
-    const unreported = await delivery(fallback, fallbackToken);
-    await fixture.advanceTo(issuedAt + DAY);
-    const first = await delivery(early, token);
-    const firstReceipt = await query(early, reportFields(first.id, "received", first.at), token);
-    await fixture.advanceTo(issuedAt + 2 * DAY);
-    const last = await delivery(late, token);
-    const lastReceipt = await query(late, reportFields(last.id, "received", last.at), token);
-
-    await fixture.advanceTo(issuedAt + 30 * DAY - 1);
-    const fallbackHistory = await fixture.ownerHistory.instruction(fallback.grantId);
-    needOwnerEvidence(
-      fallbackHistory.status === 200 &&
-        Array.isArray(body(fallbackHistory).reports) &&
-        recordedTimes(fallbackHistory, "received").length === 0,
-      reason.fixture(
-        "stored-instruction-with-no-receipt",
-        "A stored instruction with no recorded receipt before the issuance-based deadline"
-      )
-    );
-    const fallbackWrite = await query(fallback, reportFields(unreported.id, "received", unreported.at), fallbackToken);
-    await fixture.advanceTo(first.at + 30 * DAY - 1);
-    const earlyWrite = await query(early, reportFields(first.id, "completed", fixture.now()), token);
-    await fixture.advanceTo(last.at + 30 * DAY - 1);
-    const lateWrite = await query(late, reportFields(last.id, "completed", fixture.now()), token);
-
-    const history = await Promise.all([early, late].map(({ grantId }) => fixture.ownerHistory.instruction(grantId)));
-    const [earlyHistory, lateHistory] = history;
-    const writes = [
-      [fallbackWrite, fallback],
-      [earlyWrite, early],
-      [lateWrite, late],
-    ] as const;
-    const receiptReplies = [firstReceipt, lastReceipt];
-    needOwnerEvidence(
-      [...receiptReplies, ...writes.map(([reply]) => reply)].every(noSeparateClientAuthentication),
-      reason.fixture(
-        "captured-recovery-authenticated-writes",
-        "Public-client writes authenticated by the recovery credential"
-      )
-    );
-    return {
-      "7.L1808-1": observed(
-        acknowledgedReport(firstReceipt, early.grantId) &&
-          acknowledgedReport(lastReceipt, late.grantId) &&
-          !!earlyHistory &&
-          isDeepStrictEqual(recordedTimes(earlyHistory, "received"), [first.at]) &&
-          !!lateHistory &&
-          isDeepStrictEqual(recordedTimes(lateHistory, "received"), [last.at]) &&
-          writes.every(([reply, grant]) => acknowledgedReport(reply, grant.grantId)),
-        "An issued recovery credential accepts reports just before each of two staggered 30-day receipt deadlines, and a separate credential can write just before its 30-day issuance deadline while no receipt is recorded",
-        [
-          ...ends,
-          approval.capture,
-          fallbackApproval.capture,
-          unreported.reply,
-          first.reply,
-          last.reply,
-          ...receiptReplies,
-          ...writes.map(([reply]) => reply),
-          fallbackHistory,
-          ...history,
-        ],
-        [...receiptReplies, ...writes.map(([reply]) => reply)].every(decodedAnswer) &&
-          history.every((reply) => reply.status === 200 && Array.isArray(body(reply).reports))
+  async () => ({
+    "7.L1808-1": {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "deletion-bound-wait",
+        "A SHOULD (Core 1808) whose judgement needs a real 30-day wait for the deletion bound; no clock is moved."
       ),
-    };
-  }
+    },
+  })
 );
 
 export const OWNER_REPORT_CASES = [reports, retained, conveyed, recoveryWriteLifetime];
