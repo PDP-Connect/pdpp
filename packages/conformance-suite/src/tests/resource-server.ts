@@ -17,10 +17,10 @@
 
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { BlobFixture, SeededStream, TargetAdapter } from "../harness/adapter.ts";
+import type { BlobFixture, GrantRequest, SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { stopOutcomeOf } from "../harness/case-stop.ts";
 import { REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
-import type { PdppResponse } from "../harness/http.ts";
+import type { PdppBytesResponse, PdppResponse } from "../harness/http.ts";
 import {
   errorBody,
   isNonDecision,
@@ -525,6 +525,163 @@ async function confirmExclusion(
   return undefined;
 }
 
+/** The top-level field of a record's data whose value is a reference to `blobId`, if exactly one is. */
+function fieldReferencing(data: unknown, blobId: string): string | undefined {
+  const entries = Object.entries(object(data) ?? {}).filter(([, value]) => object(value)?.blob_id === blobId);
+  return entries.length === 1 ? entries[0]?.[0] : undefined;
+}
+
+/** Why the projection control could not be shown; named in the not-run reason so a reader sees which step stopped. */
+interface ControlMissing {
+  readonly missing: string;
+}
+
+/**
+ * The projection control: the owner's own read of the grant's streams shows which record and which field reference
+ * the excluded blob; a grant that differs from the narrowed request only by adding that field must then read the
+ * reference on the narrowed grant's instance and be served the blob. Only then is the narrowed grant's 404
+ * attributable to its projection, and not to a blob the target does not hold. The owner read is not matched on
+ * instance_id: an owner sees stored instance ids and a client its pairwise handle (Core AS item 29), so the reference
+ * must be unique across the owner's whole read, and the same-instance binding is made on the two client reads. Every
+ * answer comes from the target's ordinary routes in this run.
+ */
+async function locateExcludedReference(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  excluded: NonNullable<BlobFixture["projectionExcluded"]>,
+  evidence: Evidence[]
+): Promise<
+  { readonly stream: GrantRequest["streams"][number]; readonly field: string; readonly id: unknown } | ControlMissing
+> {
+  const owner = await adapter.ownerToken().catch(() => null);
+  if (!owner) {
+    return { missing: "no owner token to read which field references the excluded blob" };
+  }
+  const found: { readonly stream: GrantRequest["streams"][number]; readonly field: string; readonly id: unknown }[] =
+    [];
+  for (const granted of excluded.grantRequest.streams.filter(({ view }) => view === undefined)) {
+    // biome-ignore lint/performance/noAwaitInLoops: one owner read per granted stream keeps the evidence attributable.
+    const listed = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(granted.name)}/records`), {
+      token: owner,
+      ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
+    });
+    evidence.push(listed.evidence);
+    for (const record of listed.status === 200 ? (asList(listed.json)?.data ?? []) : []) {
+      const field = fieldReferencing(record.data, excluded.blobId);
+      if (field) {
+        found.push({ stream: granted, field, id: record.id });
+      }
+    }
+  }
+  const [only] = found;
+  if (found.length !== 1 || !only) {
+    return {
+      missing: `the owner's read shows ${found.length} records referencing the excluded blob, not one`,
+    };
+  }
+  return only.stream.fields.includes(only.field)
+    ? {
+        missing: "the owner's read shows the excluded blob referenced through a field the narrowed grant already holds",
+      }
+    : only;
+}
+
+/** Whether a grant that adds only `field` to the narrowed stream reads the referencing record and is served the blob. */
+async function controlServesExcluded(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  excluded: NonNullable<BlobFixture["projectionExcluded"]>,
+  located: Exclude<Awaited<ReturnType<typeof locateExcludedReference>>, ControlMissing>,
+  instanceId: string,
+  evidence: Evidence[]
+): Promise<PdppBytesResponse | ControlMissing> {
+  const narrowed = excluded.grantRequest;
+  const control = await adapter.issueGrant({
+    ...narrowed,
+    streams: narrowed.streams.map((granted) =>
+      granted === located.stream ? { ...granted, fields: [...granted.fields, located.field] } : granted
+    ),
+  });
+  if (!control) {
+    return { missing: "the target did not issue the control grant that adds only the referencing field" };
+  }
+  const listed = await requestCore(
+    adapter.baseUrl,
+    path(`/streams/${encodeURIComponent(located.stream.name)}/records`),
+    {
+      token: control.accessToken,
+    }
+  );
+  evidence.push(listed.evidence);
+  const readable = (listed.status === 200 ? (asList(listed.json)?.data ?? []) : []).some(
+    (record) =>
+      record.id === located.id &&
+      record.instance_id === instanceId &&
+      fieldReferencing(record.data, excluded.blobId) === located.field
+  );
+  if (!readable) {
+    return {
+      missing: `the control grant's read (HTTP ${listed.status}) did not show the referencing record and field`,
+    };
+  }
+  const fetched = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(excluded.blobId)}`), {
+    token: control.accessToken,
+    query: { instance_id: instanceId },
+  });
+  evidence.push(fetched.evidence);
+  return fetched;
+}
+
+async function observeProjectionBlobControl(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  excluded: NonNullable<BlobFixture["projectionExcluded"]>,
+  instanceId: string,
+  evidence: Evidence[],
+  priorHandoff: SignedBlobShape | undefined
+): Promise<{ readonly signedShape?: SignedBlobShape } | ControlMissing> {
+  const located = await locateExcludedReference(adapter, path, excluded, evidence);
+  const fetched =
+    "missing" in located
+      ? located
+      : await controlServesExcluded(adapter, path, excluded, located, instanceId, evidence);
+  if ("missing" in fetched || fetched.status === 200) {
+    return "missing" in fetched ? fetched : {};
+  }
+  const unserved = { missing: `the control grant's blob fetch answered HTTP ${fetched.status}, not the blob` };
+  if (fetched.status !== 302 || redirectHeaderFailure(fetched.evidence, fetched.headers)) {
+    return unserved;
+  }
+  const signedShape = signedBlobShape(fetched.headers.get("location"), excluded.blobId);
+  return signedShape && (signedShape.namesFixtureBlob || matchesSignedHandoff(fetched, priorHandoff, excluded.blobId))
+    ? { signedShape }
+    : unserved;
+}
+
+/** For the projection case, the control that attributes the narrowed refusal; undefined when the refusal stands. */
+async function projectionControlVerdict(
+  { adapter, path }: Pick<CaseContext, "adapter" | "path">,
+  excluded: NonNullable<BlobFixture["projectionExcluded"]>,
+  response: PdppResponse,
+  instanceId: string,
+  evidence: Evidence[],
+  priorHandoff: SignedBlobShape | undefined
+): Promise<CaseVerdict | undefined> {
+  const witness = await observeProjectionBlobControl(adapter, path, excluded, instanceId, evidence, priorHandoff);
+  if ("missing" in witness) {
+    return notRun(
+      reason.fixture(
+        "same-instance-projection-blob-control",
+        `The excluded blob was not shown obtainable on this target by a grant that differs only by the field the owner's read shows referencing it: ${witness.missing}.`
+      ),
+      evidence
+    );
+  }
+  return matchesSignedHandoff(response, witness.signedShape, excluded.blobId)
+    ? fail("The first narrowed response granted access through a signed handoff.", evidence)
+    : undefined;
+}
+
 /**
  * Shared body of the two excluded-reference blob cases. The same grant first
  * fetches `fixture.blobId` with independently expected bytes; it must then be
@@ -588,7 +745,34 @@ async function excludedReferenceCase(
   if (isNonDecision(response.status)) {
     return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
   }
-  return response.status === 404 && errorBody(response)?.code === "blob_not_found"
+  return await refusalVerdict({ adapter, path }, key, excluded, response, instanceId, evidence, positive.signedShape);
+}
+
+/** Judges a non-overbroad reply to the excluded fetch: the Core refusal passes, attributed by the projection control. */
+async function refusalVerdict(
+  { adapter, path }: Pick<CaseContext, "adapter" | "path">,
+  key: "projectionExcluded" | "windowExcluded",
+  excluded: NonNullable<BlobFixture["projectionExcluded"] | BlobFixture["windowExcluded"]>,
+  response: PdppResponse,
+  instanceId: string,
+  evidence: Evidence[],
+  priorHandoff: SignedBlobShape | undefined
+): Promise<CaseVerdict> {
+  const refused = response.status === 404 && errorBody(response)?.code === "blob_not_found";
+  if (key === "projectionExcluded" && (refused || response.status === 302)) {
+    const controlled = await projectionControlVerdict(
+      { adapter, path },
+      excluded as NonNullable<BlobFixture["projectionExcluded"]>,
+      response,
+      instanceId,
+      evidence,
+      priorHandoff
+    );
+    if (controlled) {
+      return controlled;
+    }
+  }
+  return refused
     ? pass(evidence)
     : fail(
         `A blob whose reference the grant's ${key === "projectionExcluded" ? "projection" : "window"} excludes must return 404 blob_not_found, got ${response.status} ${errorBody(response)?.code ?? ""}.`,
