@@ -6,6 +6,7 @@
 // AS issued to an ordinary client request, and the list the RS served under it. Nothing here forges a grant, edits an
 // introspection answer, moves a clock or reads a store.
 
+import { randomUUID } from "node:crypto";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { evidenceOf, isNonDecision, requestCore } from "../harness/http.ts";
@@ -13,6 +14,7 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
+import { declaration, hasDecision } from "./declaration-admission.ts";
 import { dataOf, decodedListReply, grantOf, object } from "./resource-family-kit.ts";
 
 type TimeType = "date" | "date-time";
@@ -173,4 +175,64 @@ export async function localApprovedConstraints(adapter: Pick<TargetAdapter, "fam
     }
   }
   return pass(evidence);
+}
+
+const FLOOR_PROBES = [
+  ["a schema listing a required field twice", ["id", "id", "title"]],
+  ["a schema listing a non-string required entry", ["id", 7]],
+] as const;
+
+/**
+ * Core 2010 (RS-30), on a co-located target. The only ordinary way a StreamGrant can carry a malformed
+ * `required_fields` is for the AS to freeze one from a malformed declaration. The case publishes such a declaration
+ * on the target's admission route (after a valid baseline), and the verdict never rests on the AS's refusal: the
+ * record is unconditional, and a refusal is the AS's duty, not the RS's. A refusal is recorded and the case stays
+ * not-run (needs suite peer AS). An acceptance still gives the kit no ordinary control that issues a grant for that
+ * declaration, so that is not-run too. Only a grant that really issued with a malformed floor could be judged on the
+ * RS read, and no ordinary route reaches one here.
+ */
+export async function localMalformedFloor(
+  adapter: Pick<TargetAdapter, "submitDeclarationDocument">
+): Promise<CaseVerdict> {
+  const submit = adapter.submitDeclarationDocument?.bind(adapter);
+  if (!submit) {
+    return notRun(
+      reason.control(
+        "submitDeclarationDocument",
+        "Requires an admission surface that submits the exact Core declaration document."
+      )
+    );
+  }
+  const baseline = await submit(declaration(randomUUID()));
+  if (!hasDecision(baseline) || !baseline.accepted) {
+    return inconclusive(
+      "The valid baseline declaration was not accepted, so a probe's refusal cannot be attributed to it."
+    );
+  }
+  const refusals: string[] = [];
+  for (const [description, required] of FLOOR_PROBES) {
+    const document = declaration(randomUUID());
+    const [books, ...others] = document.streams as { schema: Record<string, unknown> }[];
+    const probe = { ...document, streams: [{ ...books, schema: { ...books?.schema, required } }, ...others] };
+    // biome-ignore lint/performance/noAwaitInLoops: Admission is serial within one authority and source.
+    const outcome = await submit(probe);
+    if (!hasDecision(outcome)) {
+      return inconclusive(`No admission decision was observed for ${description}.`);
+    }
+    if (outcome.accepted) {
+      return notRun(
+        reason.control(
+          "resources.grant",
+          `The AS accepted a declaration with ${description}, but no ordinary control issues a client grant for that declaration, so the RS read of a malformed required_fields cannot be arranged.`
+        )
+      );
+    }
+    refusals.push(`${description}: HTTP ${outcome.status}${outcome.errorCode ? ` (${outcome.errorCode})` : ""}`);
+  }
+  return notRun(
+    reason.productAnswered(
+      "submitDeclarationDocument",
+      `Needs suite peer AS: the AS refused every declaration that could freeze a malformed required_fields (${refusals.join("; ")}), so no grant carries one for the RS to read. RS-30 is unconditional and the AS refusal is not the RS duty.`
+    )
+  );
 }

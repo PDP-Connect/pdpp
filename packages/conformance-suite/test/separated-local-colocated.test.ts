@@ -125,3 +125,60 @@ test("a target that does not declare co-location keeps the separated gate", asyn
   const result = await runCase(caseOf("separated-date-window-uses-introspected-constraint"), makeContext(adapter, []));
   assert.notEqual(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
+
+const MALFORMED = "separated-malformed-required-fields-fail-closed";
+
+test(`${MALFORMED}: a co-located AS that refuses the malformed declaration reads not-run, naming the missing peer`, async (t) => {
+  const peer = await startResourceStandIn();
+  t.after(peer.close);
+  const adapter = withMembers({
+    families: { resources: peer },
+    applicability: { topology: { state: "co-located", evidence: [MANIFEST] } },
+    submitDeclarationDocument: (document: Record<string, unknown>) => {
+      const streams = document.streams as { schema: { required?: unknown[] } }[];
+      const required = streams[0]?.schema.required ?? [];
+      const bad = new Set(required).size !== required.length || required.some((name) => typeof name !== "string");
+      return Promise.resolve(
+        bad
+          ? { accepted: false, status: 400, errorCode: "invalid_declaration", decisionSource: "decoded-admission" }
+          : { accepted: true, status: 200, decisionSource: "decoded-admission" }
+      );
+    },
+  });
+  const result = await runCase(caseOf(MALFORMED), makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  assert.match(legacyDetail(result), /suite peer AS/u);
+});
+
+test(`${MALFORMED}: a co-located AS that accepts the malformed declaration cannot be judged on the RS read`, async (t) => {
+  const peer = await startResourceStandIn();
+  t.after(peer.close);
+  const adapter = withMembers({
+    families: { resources: peer },
+    applicability: { topology: { state: "co-located", evidence: [MANIFEST] } },
+    submitDeclarationDocument: () =>
+      Promise.resolve({ accepted: true, status: 200, decisionSource: "decoded-admission" }),
+  });
+  const result = await runCase(caseOf(MALFORMED), makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  assert.match(legacyDetail(result), /no ordinary control issues a client grant/u);
+});
+
+test(`${MALFORMED}: a refused baseline decides nothing`, async (t) => {
+  const peer = await startResourceStandIn();
+  t.after(peer.close);
+  const adapter = withMembers({
+    families: { resources: peer },
+    applicability: { topology: { state: "co-located", evidence: [MANIFEST] } },
+    submitDeclarationDocument: () =>
+      Promise.resolve({
+        accepted: false,
+        status: 400,
+        errorCode: "invalid_declaration",
+        decisionSource: "decoded-admission",
+      }),
+  });
+  const result = await runCase(caseOf(MALFORMED), makeContext(adapter, []));
+  assert.notEqual(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  assert.notEqual(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+});

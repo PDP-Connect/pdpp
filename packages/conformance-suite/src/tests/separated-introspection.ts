@@ -26,7 +26,7 @@ import type { CoreCondition } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { normalizeGrant } from "./authorization-server.ts";
 import { object, rows } from "./record-wire.ts";
-import { localApprovedConstraints, localTimeWindow } from "./separated-local.ts";
+import { localApprovedConstraints, localMalformedFloor, localTimeWindow } from "./separated-local.ts";
 
 type Json = Record<string, unknown>;
 const DATA_ACCESS = "https://pdpp.dev/data-access";
@@ -487,7 +487,8 @@ function capturedRead(
   slug: string,
   assertion: string,
   check: (evidence: FrozenReadEvidence, stream: Json) => CaseVerdict,
-  cite?: CoreCondition
+  cite?: CoreCondition,
+  local?: (adapter: TargetAdapter) => Promise<CaseVerdict>
 ): ConformanceCase {
   return separatedCase(
     scope,
@@ -504,7 +505,8 @@ function capturedRead(
             )
           );
     },
-    cite
+    cite,
+    local
   );
 }
 
@@ -1030,7 +1032,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
     { requirementId: "RS-30" },
     "separated-malformed-required-fields-fail-closed",
     "The separated RS refuses missing, malformed, duplicate, non-string or ungranted required_fields in a locally captured context.",
-    schemaFaults
+    schemaFaults,
+    undefined,
+    localMalformedFloor
   ),
   capturedRead(
     { requirementId: "RS-24" },
