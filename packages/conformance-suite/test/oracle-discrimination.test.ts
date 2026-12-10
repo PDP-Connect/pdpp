@@ -521,6 +521,39 @@ it("RS-14 accepts equivalent metadata with a reordered required array", async ()
   }
 });
 
+it("RS-14 compares views and relationships by the members Core names, in any order, and fails a misstated one", async () => {
+  const adapter = new SelfTestAdapter();
+  const { streams } = await adapter.setup();
+  try {
+    const withExpected = (
+      change: (expected: NonNullable<(typeof streams)[number]["expectedOwnerMetadata"]>) => object
+    ) =>
+      streams.map((s) =>
+        s.expectedOwnerMetadata
+          ? { ...s, expectedOwnerMetadata: { ...s.expectedOwnerMetadata, ...change(s.expectedOwnerMetadata) } }
+          : s
+      );
+    const named = (entry: unknown) => (entry as { id?: string; name?: string }).id ?? (entry as { name?: string }).name;
+    // Each declared entry is stated by id; members the declaration does not name, and entry order, are not Core's.
+    const subset = withExpected((expected) => ({
+      views: [...(expected.views ?? [])].reverse().map((view) => ({ id: named(view) })),
+      relationships: [...(expected.relationships ?? [])].reverse().map((relation) => ({ id: named(relation) })),
+    }));
+    const lenient = await runCase(caseById("RS-14/owner-metadata-full-current-document"), makeContext(adapter, subset));
+    assert.equal(legacyOutcomeName(lenient.outcome), "pass", legacyDetail(lenient));
+    const misstated = withExpected((expected) => ({
+      views: (expected.views ?? []).map((view) => ({ ...(view as object), fields: ["never_exposed_field"] })),
+    }));
+    const failed = await runCase(
+      caseById("RS-14/owner-metadata-full-current-document"),
+      makeContext(adapter, misstated)
+    );
+    assert.equal(legacyOutcomeName(failed.outcome), "fail", legacyDetail(failed));
+  } finally {
+    await adapter.teardown();
+  }
+});
+
 it("RS-14 judges the stream that declares query power, not the first multi-field stream", async () => {
   const adapter = new SelfTestAdapter();
   const { streams } = await adapter.setup();

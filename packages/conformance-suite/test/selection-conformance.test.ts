@@ -1315,6 +1315,20 @@ it("discriminates consent defects on one observed surface at a time", async () =
   }
 });
 
+it("AS-45 expiry compares the surfaces to the expiry the product issued, not to a configured one", async () => {
+  const caseUnderTest = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("grant-carries-reviewed-expiry")
+  );
+  assert.ok(caseUnderTest);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  adapter.selectionFixture = async () => ({
+    ...fixture(),
+    recipientAuthority: { id: "urn:fixture:terms:catalogue", version: "revision-2", expiresAt: "2031-06-01T00:00:00Z" },
+  });
+  const result = await runCase(caseUnderTest, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
 // ---- Observed forbidden issuance wins over an earlier or lesser "not verified".
 
 const resolutionCase = (suffix: string) => {

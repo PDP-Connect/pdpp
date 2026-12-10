@@ -1216,12 +1216,8 @@ export const SELECTION_RESOLUTION_CASES = [
   selectionCase(
     "AS-45",
     "grant-carries-reviewed-expiry",
-    "The configured expiry appears on final owner review and survives into the approval artifact, revision, retained consent, and issued grant.",
+    "The expiry the product issued on the grant appears on final owner review and in the approval artifact, revision and retained consent.",
     async (fixture) => {
-      const expected = fixture.recipientAuthority?.expiresAt;
-      if (!expected) {
-        return notRun(reason.control("clock", "Requires an independently configured expiry."));
-      }
       const result = await narrowingControl(fixture);
       if ("verdict" in result) {
         return result.verdict;
@@ -1229,26 +1225,35 @@ export const SELECTION_RESOLUTION_CASES = [
       const grant = grantFrom(result.decision);
       if (!(result.review && grant)) {
         return notRun(
-          reason.fixture(
-            "review-and-configured-expiry",
-            "Requires final review and the issued grant for the configured expiry."
-          )
+          reason.fixture("review-and-issued-grant", "Requires final review and the issued grant to compare expiries.")
         );
       }
-      if (compareConsentTimes(grant.expires_at, expected, "date-time") !== 0) {
-        return fail("The issued grant omitted or changed the configured expiry.");
-      }
       const { shown, artifact, revision } = result.review;
+      const surfaces = [
+        ["final owner review", shown.expiresAt === undefined ? undefined : shown],
+        ["approval artifact", artifact],
+        ["review revision", revision],
+        ["retained consent evidence", result.decision.retained],
+      ] as const;
+      // Core 1280 lets the AS choose the expiry, so the product's own issued expiry is the reference. Core 1282 owes the
+      // grant whatever expiry the review carries, and the review whatever expiry the grant carries.
+      const issued = grant.expires_at;
+      if (typeof issued !== "string") {
+        const shownOnly = surfaces.find(([, terms]) => typeof terms?.expiresAt === "string");
+        return shownOnly
+          ? fail(`The ${shownOnly[0]} carried an expiry that the issued grant omitted.`)
+          : notRun(
+              reason.fixture(
+                "issued-grant-expiry",
+                "The issued grant carries no expiry and no surface shows one, so no specified expiry was observed."
+              )
+            );
+      }
       return (
         checkCapturedTerms(
-          [
-            ["final owner review", shown.expiresAt === undefined ? undefined : shown],
-            ["approval artifact", artifact],
-            ["review revision", revision],
-            ["retained consent evidence", result.decision.retained],
-          ],
-          (terms) => compareConsentTimes(terms.expiresAt, expected, "date-time") === 0,
-          "the configured expiry"
+          surfaces,
+          (terms) => compareConsentTimes(terms.expiresAt, issued, "date-time") === 0,
+          "the grant's issued expiry"
         ) ?? pass(decisive(result.decision.outcome))
       );
     }
