@@ -109,7 +109,7 @@ function validDocument(documentUrl: string, redirectUri: string): string {
 
 const REDIRECT_URI = "http://127.0.0.1/conformance-url-hosted-callback";
 
-/** The verdict on a valid document served over HTTPS: accepted is a pass, refused solely for lack of registration is a fail (Core 1023). */
+/** A captured HTTPS identity admission can pass; refusal solely for lack of registration fails (Core 1023). */
 function validIdentityVerdict(hosted: UrlHostedClientDocument, outcome: UrlHostedClientOutcome): CaseVerdict {
   const evidence = outcomeEvidence(outcome);
 
@@ -122,11 +122,13 @@ function validIdentityVerdict(hosted: UrlHostedClientDocument, outcome: UrlHoste
       evidence
     );
   }
+  const { status } = outcome;
+  const redirect = status !== undefined && [301, 302, 303, 307, 308].includes(status);
   if (
     outcome.policyDenied ||
-    outcome.status === undefined ||
-    outcome.status >= 500 ||
-    isNonDecision(outcome.status)
+    status === undefined ||
+    status >= 500 ||
+    (isNonDecision(status) && !(outcome.accepted && redirect))
   ) {
     return inconclusive(
       "An identity decision independent of authorization policy or a transport failure.",
@@ -134,6 +136,14 @@ function validIdentityVerdict(hosted: UrlHostedClientDocument, outcome: UrlHoste
     );
   }
   if (outcome.accepted) {
+    if (
+      outcome.request === undefined ||
+      !evidence.some(({ response }) => response.status === status) ||
+      (!redirect && (status < 200 || status >= 300)) ||
+      outcome.errorCode
+    ) {
+      return inconclusive("A captured AS exchange with an identity admission response.", evidence);
+    }
     return pass(evidence);
   }
   return outcome.errorCode === "unregistered_client"
