@@ -589,7 +589,10 @@ function resolvedFacts(
   );
   const client = root?.client as { client_id?: unknown } | undefined;
   const clientId = typeof client?.client_id === "string" ? [client.client_id] : [];
-  const purpose = typeof root?.purpose_code === "string" ? [root.purpose_code] : [];
+  // Core 1411: the artifact states the exact purpose_code and any purpose_description.
+  const purpose = [root?.purpose_code, root?.purpose_description].filter(
+    (value): value is string => typeof value === "string" && value.trim().length > 0
+  );
   const instanceIds = stringsAt(grantStream?.instance_ids);
   const resources = stringsAt(grantStream?.resources);
 
@@ -957,6 +960,17 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       );
       if (lifecycle) {
         return lifecycle;
+      }
+      // Without the grant this authorization issued, the AS-chosen facts have no value to compare, and a member-name
+      // search would pass an artifact that states the name but not the value.
+      if (resolvedGrant === undefined) {
+        return notRun(
+          reason.fixture(
+            "staged.approve.rawGrant",
+            "The grant the staged authorization issues when approved, to compare the resolved instance ids, purpose, client and expiry"
+          ),
+          evidence
+        );
       }
       const facts = resolvedFacts(seeded, resolvedGrant);
 

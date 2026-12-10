@@ -167,6 +167,17 @@ function pushedReceipt(transcript: AuthorizationPrivacyTranscript) {
   };
 }
 
+/**
+ * The opaque shape of a pushed request URI: everything up to its last separator, the length of what follows and whether that
+ * tail stays in the unreserved URI characters. Core 1236 lets the values differ, so two URIs of one shape carry no owner state
+ * in their form.
+ */
+function requestUriShape(uri: string) {
+  const cut = Math.max(uri.lastIndexOf(":"), uri.lastIndexOf("/")) + 1;
+  const tail = uri.slice(cut);
+  return { prefix: uri.slice(0, cut), length: tail.length, unreserved: /^[A-Za-z0-9._~-]+$/u.test(tail) };
+}
+
 function missingOwnerInteraction(transcript: AuthorizationPrivacyTranscript) {
   const { error, credential } = clientOutcome(transcript);
   return (
@@ -375,12 +386,12 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       if ([pushed.eligible, pushed.ineligible].some(usedAdapterCorrelation)) {
         return suiteError(PRIVACY_CORRELATION_INPUT);
       }
-      return eligible.issuedUri === ineligible.issuedUri
+      return isDeepStrictEqual(requestUriShape(eligible.issuedUri), requestUriShape(ineligible.issuedUri))
         ? pass()
         : notRun(
             reason.input(
               "review:par-correlation",
-              "Independent evidence the different PAR request URI values are unpredictable and owner-independent."
+              "Independent evidence the PAR request URI values, which differ in form, are unpredictable and owner-independent."
             )
           );
     },

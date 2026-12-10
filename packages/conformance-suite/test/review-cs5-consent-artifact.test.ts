@@ -20,10 +20,12 @@ class Reshaped extends SelfTestAdapter {
   requests: GrantRequest[] = [];
   readonly hideGrant: boolean;
   readonly mutate: Mutate;
-  constructor(mutate: Mutate, hideGrant: boolean) {
+  readonly grantExtra: Record<string, unknown>;
+  constructor(mutate: Mutate, hideGrant: boolean, grantExtra: Record<string, unknown> = {}) {
     super();
     this.mutate = mutate;
     this.hideGrant = hideGrant;
+    this.grantExtra = grantExtra;
   }
   override async stageApproval(request: GrantRequest): Promise<StagedApproval | null> {
     this.requests.push(request);
@@ -43,18 +45,35 @@ class Reshaped extends SelfTestAdapter {
       approvalArtifact: () => Promise.resolve(this.mutate(artifact)),
       approve: async (...args) => {
         const issued = await staged.approve(...args);
-        if (!(issued && this.hideGrant)) {
+        if (!issued) {
           return issued;
         }
         const { rawGrant: _hidden, ...visible } = issued;
-        return visible;
+        if (this.hideGrant) {
+          return visible;
+        }
+        // The grant this authorization issues, in Core's grant shape: the values the artifact must carry.
+        return {
+          ...visible,
+          rawGrant: {
+            grant_id: "g",
+            purpose_code: raw.purpose,
+            client: { client_id: (raw.client as { client_id: string }).client_id },
+            streams: (raw.streams as Record<string, unknown>[]).map(({ name, instance_ids, resources }) => ({
+              name,
+              instance_ids,
+              resources,
+            })),
+            ...this.grantExtra,
+          },
+        };
       },
     };
   }
 }
 
-async function run(mutate: Mutate, hideGrant: boolean) {
-  const adapter = new Reshaped(mutate, hideGrant);
+async function run(mutate: Mutate, hideGrant: boolean, grantExtra: Record<string, unknown> = {}) {
+  const adapter = new Reshaped(mutate, hideGrant, grantExtra);
   const { streams } = await adapter.setup();
   try {
     const found = CONSENT_ARTIFACT_CASES.find((candidate) => candidate.caseId === CASE_ID);
@@ -69,7 +88,7 @@ async function run(mutate: Mutate, hideGrant: boolean) {
 const identity: Mutate = (artifact) => artifact;
 
 describe("AS-15 final approval artifact: empty facts and a dropped until bound are not a pass", () => {
-  it("fails an artifact whose instance ids, purpose and client are present but empty when no grant body is exposed", async () => {
+  it("is Not run, not judged by member names, when approval exposes no grant body", async () => {
     const { result } = await run((artifact) => {
       const streams = (artifact.streams as Record<string, unknown>[]).map((stream) => ({
         ...stream,
@@ -77,7 +96,25 @@ describe("AS-15 final approval artifact: empty facts and a dropped until bound a
       }));
       return { ...artifact, streams, purpose: "", client: {} };
     }, true);
+    assert.equal(result.outcome, "not-run", result.detail ?? "");
+  });
+
+  it("fails an artifact whose instance ids, purpose and client are empty when the grant body is exposed", async () => {
+    const { result } = await run((artifact) => {
+      const streams = (artifact.streams as Record<string, unknown>[]).map((stream) => ({
+        ...stream,
+        instance_ids: [],
+      }));
+      return { ...artifact, streams, purpose: "", client: {} };
+    }, false);
     assert.equal(result.outcome, "fail", result.detail ?? "");
+  });
+
+  it("fails an artifact that states the purpose_code but not the grant's purpose_description (Core 1411)", async () => {
+    const extra = { purpose_description: "Study of loan patterns for the library board" };
+    assert.equal((await run(identity, false, extra)).result.outcome, "fail");
+    const stated = await run((artifact) => ({ ...artifact, purpose_description: extra.purpose_description }), false, extra);
+    assert.equal(stated.result.outcome, "pass", stated.result.detail ?? "");
   });
 
   it("passes the unaltered artifact when the grant body is exposed", async () => {
