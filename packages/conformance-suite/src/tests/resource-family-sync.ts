@@ -3,6 +3,7 @@
 //
 // Sub-area 3: incremental sync, tombstones, session order and continuation tokens.
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -583,7 +584,8 @@ async function rejectReuse(
   what: string,
   request: Parameters<Observation["get"]>[2]
 ) {
-  const response = await seen.get(family, path, request);
+  // The refusal of the reused token is what the verdict rests on; the control reads before it are set-up.
+  const response = await decidingRun(() => seen.get(family, path, request));
   seen.expectResponse(
     response,
     matchesResourceError(response, "invalid_cursor"),

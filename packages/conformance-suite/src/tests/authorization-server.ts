@@ -19,6 +19,7 @@
 // there is no introspection endpoint to call. That makes the duty Not applicable
 // only on a role manifest or verified metadata; a false flag alone leaves it Not verified.
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { GrantRequest, TargetAdapter } from "../harness/adapter.ts";
 import { stop } from "../harness/case-stop.ts";
@@ -726,7 +727,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
         return inconclusive("The first approval did not succeed, so code redemption cannot be isolated.");
       }
 
-      const replayed = await staged.replayLastCode();
+      const replayed = await decidingRun(() => staged.replayLastCode?.() ?? Promise.resolve(undefined));
       if (!replayed) {
         return inconclusive(
           "The replay attempt did not reach the token endpoint intelligibly (transport failure), so it cannot be distinguished from a correct refusal."
@@ -1010,7 +1011,10 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
       if (!stream) {
         return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
-      const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
+      // The artifact under test comes out of this issuance, so its exchanges are the ones the verdict rests on.
+      const grant = await decidingRun(() =>
+        adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] })
+      );
       if (!grant) {
         return notRun(reason.control("issueGrant", "The target issued no grant, so there is no artifact to validate."));
       }

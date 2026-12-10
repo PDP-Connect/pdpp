@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { capturedExchanges, evidenceOf, isNonDecision } from "../harness/http.ts";
@@ -252,7 +253,8 @@ const recoveryResult = lifecycleCase(
       );
     }
     const scope = [first.grantId, second.grantId];
-    const result = await fixture.recover(first.clientId, scope);
+    const { recover } = fixture;
+    const result = await decidingRun(() => recover(first.clientId, scope));
     if (result.status !== 200) {
       return fail("The AS refused recovery for the owner-approved grants.");
     }

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { stopOutcomeOf } from "../harness/case-stop.ts";
@@ -20,6 +21,7 @@ import {
   beforeEnding,
   isShortGrant,
   issueShortGrant,
+  tokenOutlivesGrant,
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
@@ -218,7 +220,7 @@ const expiry = (advanceElection: boolean) =>
         return issued;
       }
       const { grant, deadline } = issued;
-      if (grant.tokenExpiresAt < deadline || (await fixture.read(grant.accessToken)) !== 200) {
+      if (!tokenOutlivesGrant(grant.tokenExpiresAt, deadline) || (await fixture.read(grant.accessToken)) !== 200) {
         return notRun(reason.fixture("successful-pre-expiry-read", "No working read before grant expiry."));
       }
       if (advanceElection && !(await fixture.ownerErase(grant.grantId, "at-end")).acknowledged) {
@@ -375,9 +377,8 @@ const recoveryTokenIsNotReadAuthority = lifecycleCase(
     if (typeof token !== "string" || !token) {
       return inconclusive("Recovery issued no credential to present at the resource server.");
     }
-    const { value: status, exchanges: refusal } = await recorded(
-      fixture,
-      async () => (await fixture.read?.(token)) ?? 0
+    const { value: status, exchanges: refusal } = await decidingRun(() =>
+      recorded(fixture, async () => (await fixture.read?.(token)) ?? 0)
     );
     if (status >= 200 && status < 300) {
       return fail("The resource server served a record read to a lifecycle recovery credential.");
@@ -712,7 +713,8 @@ const decommission = lifecycleCase(
         )
       );
     }
-    const review = await fixture.ownerReview("decommission", [unchosen.grantId, erased.grantId]);
+    const { ownerReview } = fixture;
+    const review = await decidingRun(() => ownerReview("decommission", [unchosen.grantId, erased.grantId]));
     const offered = review.grants.find((row) => row.grantId === unchosen.grantId);
     const pending = review.grants.find((row) => row.grantId === erased.grantId);
     if (
@@ -744,7 +746,8 @@ const unknownRelease = lifecycleCase(
         "No normal authorization request and consent fixture."
       );
     }
-    const metadata = object((await request(fixture.metadataUrl, fixture.metadataUrl)).json);
+    // Discovery, the control grant and the refused request together decide this case.
+    const metadata = object((await decidingRun(() => request(fixture.metadataUrl, fixture.metadataUrl))).json);
     const unsupportedPermission = "https://fixture.invalid/processing/independent-release";
     if (
       Array.isArray(metadata.pdpp_processing_permissions_supported) &&
@@ -752,16 +755,19 @@ const unknownRelease = lifecycleCase(
     ) {
       return fail("Discovery advertised the unsupported release permission.");
     }
-    const control = await fixture.authorizeDetails([fixture.ordinaryDetail]);
+    const { authorizeDetails, ordinaryDetail } = fixture;
+    const control = await decidingRun(() => authorizeDetails([ordinaryDetail]));
     if (!grantDecision(control)) {
       return inconclusive("The otherwise identical ordinary authorization did not return a decoded grant decision.");
     }
-    const response = await fixture.authorizeDetails([
-      {
-        ...fixture.ordinaryDetail,
-        processing_permissions: [unsupportedPermission],
-      },
-    ]);
+    const response = await decidingRun(() =>
+      authorizeDetails([
+        {
+          ...ordinaryDetail,
+          processing_permissions: [unsupportedPermission],
+        },
+      ])
+    );
     const body = object(response.body);
     const fellBack = body.access_token !== undefined || body.authorization_details !== undefined;
     const refused = refusedByStatus(response.status) && body.error === "invalid_authorization_details";
@@ -1284,7 +1290,9 @@ const freshRecipient = lifecycleCase(
         reason.fixture("distinct-recipient-grants", "No pair of distinct fresh owner-approved recipient grants.")
       );
     }
-    const before = await fixture.readAsRecipient(a.accessToken, a.clientId);
+    const { readAsRecipient: readOnBehalf } = fixture;
+    // The verdict compares the two recipients' reads, so both are deciding exchanges.
+    const before = await decidingRun(() => readOnBehalf(a.accessToken, a.clientId));
     if (
       before.status !== 200 ||
       before.grantId !== a.grantId ||
@@ -1295,7 +1303,7 @@ const freshRecipient = lifecycleCase(
         reason.fixture("successful-first-recipient-read", "The first recipient's granted read could not be observed.")
       );
     }
-    const fresh = await fixture.readAsRecipient(b.accessToken, b.clientId);
+    const fresh = await decidingRun(() => readOnBehalf(b.accessToken, b.clientId));
     const freshEvidence = [...readExchange(before), ...readExchange(fresh)];
     const independent =
       fresh.status === 200 &&
@@ -1317,7 +1325,7 @@ const freshRecipient = lifecycleCase(
     };
     const { readAsRecipient } = fixture;
     return await completeLifecycleVerdicts(byRecord, async () => {
-      const wrong = await readAsRecipient(a.accessToken, b.clientId);
+      const wrong = await decidingRun(() => readAsRecipient(a.accessToken, b.clientId));
       const wrongCapture = readExchange(wrong);
       const wrongEvidence = [...readExchange(before), ...wrongCapture];
       const transferDecision =

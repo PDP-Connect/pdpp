@@ -26,6 +26,13 @@ export const object = (value: unknown): WireObject =>
 export const iso = (millis: number): string => new Date(millis).toISOString();
 export const time = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : Number.NaN);
 
+/**
+ * Instants for the case that runs on the product's real clock. T0 is the case's own start and HOUR is a short real
+ * span, so the case waits seconds. The product is never moved: advanceTo sleeps until each instant.
+ */
+export const REAL_HOUR = 3_000;
+export const realTimeClock = () => ({ T0: Date.now(), HOUR: REAL_HOUR });
+
 export type LifecycleClient = (
   grant: LifecycleGrantFixture,
   fields?: Readonly<Record<string, string>>,

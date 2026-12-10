@@ -4,6 +4,7 @@
 // Sub-area 2: reads, projections, field disclosure, time bounds, instances and order.
 
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed, stop } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
@@ -1111,10 +1112,12 @@ const topLevelFields = defineCase("fields-are-top-level-names-only", ["8.L2223c"
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
-  const response = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { fields: "id,title.x" },
-  });
+  const response = await decidingRun(() =>
+    seen.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { fields: "id,title.x" },
+    })
+  );
   const refusedAsTopLevel = response.status === 403 && errorOf(response).code === "field_not_granted";
   const refusedAsMalformed = response.status === 400 && errorOf(response).code === "invalid_request";
   if (!(isNonDecision(response.status) || response.status === 200 || refusedAsTopLevel || refusedAsMalformed)) {

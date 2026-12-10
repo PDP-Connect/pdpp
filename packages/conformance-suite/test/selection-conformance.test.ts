@@ -24,6 +24,7 @@ import type {
 import {
   DECLARATION_SELECTION_FIXTURE as DECLARATION,
   SELECTION_FIXTURE as FIXTURE,
+  identityNamesFor,
 } from "../src/harness/selection-fixture.ts";
 import { isUndecidedOutcome } from "../src/report/verdict.ts";
 import { compareConsentTimes } from "../src/source/consent-time.ts";
@@ -391,11 +392,11 @@ function fixture(defect?: string): SelectionFixture {
           },
           coreEnforcedConditions: [],
           requesterLabel:
-            (defect === "inline-wins" ? options?.clientDisplay.name : undefined) ??
+            (defect === "inline-wins" ? options?.clientDisplay?.name : undefined) ??
             names.registration ??
             names.statement ??
             names.binding ??
-            options?.clientDisplay.name ??
+            options?.clientDisplay?.name ??
             CLIENT,
           declarationLabel: { ...label, language: defect === "assume-language" ? "en" : null },
           retention: choice.proposedRetention ?? RETENTION,
@@ -421,7 +422,7 @@ function fixture(defect?: string): SelectionFixture {
                     ),
                   }),
                   ...(defect === "artifact-extra-display" && {
-                    clientDisplay: { ...clientDisplay, tos_uri: options?.clientDisplay.tos_uri },
+                    clientDisplay: { ...clientDisplay, tos_uri: options?.clientDisplay?.tos_uri },
                   }),
                   ...(defect !== "omit-artifact-expiry" && { expiresAt: authority.expiresAt }),
                   ...(defect === "artifact-includes-declined-stream" && { streams: [...streams, optional] }),
@@ -550,9 +551,11 @@ function fixture(defect?: string): SelectionFixture {
     clientId: CLIENT,
     // This fixture's declaration is accepted for every owner, so a request that contradicts it is refused in public.
     declarationAcceptance: { scope: "public", source: "synthetic fixture declaration" },
-    setIdentityNames: async (input) => {
-      names = { ...input };
-      return { ...names };
+    identityClient: async (state) => {
+      // A stand-in has one requester; it takes on the identity of the state asked for.
+      names = identityNamesFor(state, { registration: "Registered client", statement: "Statement client", binding: "Binding client" });
+      trusted = state.trusted;
+      return { id: CLIENT, names, redirectUri: "https://client.conformance.invalid/callback" };
     },
     budgetDateMeaning,
     instantTimeMeaning: "The instant the source recorded the event.",
@@ -579,10 +582,6 @@ function fixture(defect?: string): SelectionFixture {
         ? ["subject-review", "authority-verified", "private-resolution", "approval"]
         : ["authority-verified", "private-resolution", "subject-review", "approval"],
     supportsFixtureStatement: true,
-    setRegistryMembership: async (active) => {
-      trusted = active;
-      return trusted;
-    },
     publicEntry: async (eligible) => ({
       eligibleInstances: eligible ? [INSTANCE] : [],
       inputs: defect === "read-private-capabilities" ? ["public-capabilities", "owner-state"] : ["public-capabilities"],

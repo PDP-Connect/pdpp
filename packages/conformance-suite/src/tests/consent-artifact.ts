@@ -28,6 +28,7 @@
 // why every case here needs `stageApproval` plus `approvalArtifact`, and
 // reports Not verified naming the missing hook when a target has neither.
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
@@ -720,7 +721,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     assertion:
       "Captured OAuth refusals for authenticated owner decline and private ineligibility expose equivalent client-visible outcomes.",
     async run({ adapter }) {
-      const fixture = await adapter.authorizationPrivacyFixture?.();
+      const fixture = await decidingRun(async () => adapter.authorizationPrivacyFixture?.());
       if (!(fixture?.declined && fixture.ineligible)) {
         return notRun(
           reason.control(
@@ -747,7 +748,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     assertion:
       "A successful token response authorizes only the source, stream, and instance chosen during owner review.",
     async run({ adapter }) {
-      const fixture = await adapter.authorizationPrivacyFixture?.();
+      const fixture = await decidingRun(async () => adapter.authorizationPrivacyFixture?.());
       if (!fixture?.successful) {
         return notRun(
           reason.control(

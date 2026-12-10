@@ -39,7 +39,6 @@ export const NOT_VERIFIED_CLEAN = [
   "AS-9/",
   "AS-26/",
   "P4-3/",
-  "S10-revocation-19/",
   "AS-44a/",
   "AS-44b/",
   "AS-44g/",
@@ -92,12 +91,13 @@ const unverifiedInCleanRun = (caseId: string) =>
 const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "AS-20": ["AS-20", "S10-token-security-18"],
   // A refused retired-token query breaks the aggregate duty and its own record (Core 1713).
-  "AS-39": ["AS-39", "7.21-6"],
+  "AS-39": ["AS-39", "7.21-6", "S10-revocation-19"],
   // An access token that survives its revocation also fails the revocation cases that revoke and then introspect.
   "AS-8": ["AS-8", "S10-revocation-20", "S10-revocation-4", "S10-revocation-5"],
   "AS-25": ["AS-25", "P4-2", "P4-6", "P4-8", "P4-9"],
-  "P4-5": ["P4-5"],
-  "P5-2": ["P4-5", "P5-1", "P5-2"],
+  "P4-5": ["P4-5", "S10-revocation-19"],
+  "S10-revocation-19": ["P4-5", "S10-revocation-19"],
+  "P5-2": ["P4-5", "P5-1", "P5-2", "S10-revocation-19"],
   "P5-4": ["P5-4", "S10-revocation-6"],
   "P8-2": ["P8-2"],
   "P8-3": ["P8-3"],
@@ -112,7 +112,7 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   ],
   "S10-revocation-5": ["P5-3", "S10-revocation-5"],
   "S10-revocation-6": ["P5-3", "S10-revocation-6"],
-  "S10-revocation-9": ["AS-40", "P4-5", "P5-1", "S10-revocation-4", "S10-revocation-9"],
+  "S10-revocation-9": ["AS-40", "P4-5", "P5-1", "S10-revocation-19", "S10-revocation-4", "S10-revocation-9"],
   // An advertised revocation endpoint that does not answer fails every revocation exchange.
   "S10-revocation-10": [
     "P4-5",
@@ -260,7 +260,7 @@ const LEFT_OPEN: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "P5-2": ["AS-25/"],
   "P8-3": ["AS-40/"],
   "S10-revocation-9": ["AS-25/"],
-  "S10-revocation-10": ["AS-25/", "AS-40/"],
+  "S10-revocation-10": ["AS-25/", "AS-40/", "S10-revocation-19/"],
 };
 
 /** A fault run may leave a record passing, failing, or unjudged for the reasons the tables above give; nothing else. */

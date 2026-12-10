@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { observeGrantExpiry } from "../harness/authorization-expiry.ts";
+import { decidingRun, keepingCredentialValues, withExchangeLog } from "../harness/case-exchanges.ts";
 import { CaseStop, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS } from "../harness/client-selection.ts";
@@ -19,7 +20,7 @@ import { isNonDecision } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness/shown-value.ts";
-import type { AssertionOutcome } from "../report/result.ts";
+import type { AssertionOutcome, Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
@@ -274,23 +275,151 @@ function callbackError(query: URLSearchParams | undefined): string {
   return query?.get("error") ?? "";
 }
 
-function callbackBoundVerdict(
+/** Values the evidence shows in place of one it did not keep. */
+const UNRECORDED_VALUES = new Set(["[redacted]", "<redacted>", "<not-captured>"]);
+const GRANT_CONTENT_KEYS = new Set([
+  "access_token",
+  "refresh_token",
+  "grant_id",
+  "grant",
+  "streams",
+  "fields",
+  "required_fields",
+  "authorization_details",
+  "instance_ids",
+  "subject_id",
+]);
+const GRANT_ID_SHAPE = /\bgrt_[0-9a-f]{8,}/iu;
+const BEARER_SHAPE = /\bbearer\s+[\w.~+/-]{8,}/iu;
+const BASE64_TEXT = /^[A-Za-z0-9_+/-]{8,}={0,2}$/u;
+const MAX_DECODE_DEPTH = 4;
+const PRINTABLE_TEXT = /^[\x20-\x7e\s]+$/u;
+
+/** Text a callback value decodes to: itself, its JWT segments, its base64 or base64url text, and the strings of any JSON. */
+function decodedForms(value: string, depth = 0, forms: Set<string> = new Set()): Set<string> {
+  if (forms.has(value) || depth > MAX_DECODE_DEPTH) {
+    return forms;
+  }
+  forms.add(value);
+  const parts = value.split(".");
+  if (parts.length > 1) {
+    for (const part of parts) {
+      decodedForms(part, depth + 1, forms);
+    }
+  }
+  if (BASE64_TEXT.test(value)) {
+    const decoded = Buffer.from(value, "base64url").toString("utf8");
+    if (!decoded.includes("\uFFFD") && PRINTABLE_TEXT.test(decoded)) {
+      decodedForms(decoded, depth + 1, forms);
+    }
+  }
+  const trimmed = value.trim();
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const walk = (node: unknown): void => {
+        if (typeof node === "string") {
+          decodedForms(node, depth + 1, forms);
+        } else if (Array.isArray(node)) {
+          node.forEach(walk);
+        } else if (node && typeof node === "object") {
+          for (const [key, member] of Object.entries(node)) {
+            forms.add(`"${key}":`);
+            walk(member);
+          }
+        }
+      };
+      walk(JSON.parse(trimmed));
+    } catch {
+      // Not JSON: the text itself was already checked.
+    }
+  }
+  return forms;
+}
+
+/**
+ * What of a grant's content a callback parameter's value carries, or undefined when it carries none. `known` holds this
+ * run's own grant id, tokens, stream and field names, so a value that embeds one is found whatever the encoding.
+ */
+export function grantContentIn(value: string, known: readonly string[]): string | undefined {
+  for (const form of decodedForms(value)) {
+    const keyed = [...GRANT_CONTENT_KEYS].find((key) => form === `"${key}":`);
+    if (keyed) {
+      return `the member ${keyed}`;
+    }
+    if (GRANT_ID_SHAPE.test(form)) {
+      return "a grant id";
+    }
+    if (BEARER_SHAPE.test(form)) {
+      return "a bearer token";
+    }
+    const own = known.find((secret) => secret.length >= 6 && form.includes(secret));
+    if (own) {
+      return "a value this exchange issued (a grant id, token, stream or field)";
+    }
+  }
+  return undefined;
+}
+
+/**
+ * The query of the callback the owner's browser landed on, read from the exchange the recorder kept for it (the deciding
+ * row the page tool records), or undefined when no kept exchange is a navigation to the registered redirect.
+ */
+function recordedCallbackQuery(rows: readonly Evidence[], registeredRedirect: string): URLSearchParams | undefined {
+  const redirectPath = new URL(registeredRedirect).pathname;
+  for (const row of [...rows].reverse()) {
+    const target = row.wire?.request.target;
+    const parsed = target === undefined ? undefined : URL.parse(target, "https://recorded.invalid");
+    if (parsed?.pathname === redirectPath) {
+      return parsed.searchParams;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * RFC 6749 allows extension parameters on the callback, so one is no fault in itself. AS-3a guards that grant content
+ * does not travel the front channel, so each parameter that is neither known nor registered is judged by its value, read
+ * from the RECORDED callback exchange (`recorded`), not from what the page tool returned: grant content fails the record
+ * naming the parameter, a recorded value without any passes, a missing row or a value the record hides is not run.
+ * `front` only says whether the callback was seen at all.
+ */
+export function callbackBoundVerdict(
   verdict: AssertionOutcome,
   front: URLSearchParams | undefined,
-  registeredRedirect: string
+  registeredRedirect: string,
+  known: readonly string[] = [],
+  recorded: readonly Evidence[] = []
 ): AssertionOutcome {
   if (verdict.outcome !== "pass" || !front) {
     return verdict;
   }
   const registered = new URL(registeredRedirect).searchParams;
-  return [...front.keys()].some((name) => !(KNOWN_OAUTH_CALLBACK_PARAMETERS.has(name) || registered.has(name)))
-    ? {
-        outcome: "not-run" as const,
-        reason: reason.fixture(
-          "callback-binding-observation",
-          "Binding evidence for extra authorization callback parameters"
-        ),
-      }
+  const isExtra = ([name]: [string, string]) => !(KNOWN_OAUTH_CALLBACK_PARAMETERS.has(name) || registered.has(name));
+  if (![...front.entries()].some(isExtra)) {
+    return verdict;
+  }
+  const notRun = (what: string): AssertionOutcome => ({
+    outcome: "not-run" as const,
+    reason: reason.fixture("callback-binding-observation", what),
+  });
+  const row = recordedCallbackQuery(recorded, registeredRedirect);
+  if (!row) {
+    return notRun("A recorded exchange for the callback the browser landed on, with its extra parameters");
+  }
+  const extra = [...row.entries()].filter(isExtra);
+  for (const [name, value] of extra) {
+    const content = UNRECORDED_VALUES.has(value) ? undefined : grantContentIn(value, known);
+    if (content) {
+      return observed(
+        "Authorization callback parameters",
+        false,
+        "",
+        `The authorization callback parameter ${name} carries grant content (${content}) on the front channel.`
+      );
+    }
+  }
+  return extra.some(([, value]) => UNRECORDED_VALUES.has(value))
+    ? notRun("The recorded value of an extra authorization callback parameter")
     : verdict;
 }
 
@@ -1359,12 +1488,26 @@ export const AUTHORIZATION_GRANT_CASES = [
         retention: RETENTION,
       });
       const shown = { name: "Synthetic Reader", policy_uri: "https://client.conformance.invalid/privacy" };
-      const control = await exchangeGrant(family, detail, undefined, family.client, {
-        client_display: JSON.stringify(shown),
+      // The verdict rests on these requests. Each variant's exchanges keep, in the private pack and labelled by variant, the
+      // authorization code, the code verifier sent at the token endpoint and the Account session id (the review route's
+      // path and `session_id`); the code challenge sent at authorize is in the authorize or pushed request as sent.
+      const { value: control, exchanges: controlRows } = await withExchangeLog(() =>
+        keepingCredentialValues("AS-3a:with-proof", () =>
+          decidingRun(() =>
+            exchangeGrant(family, detail, undefined, family.client, {
+              client_display: JSON.stringify(shown),
+            })
+          )
+        )
+      );
+      const [extra, withoutProof, refused] = await keepingCredentialValues("AS-3a:without-proof", async () => {
+        const staged = await decidingRun(() => stage(family, detail));
+        const finished = await decidingRun(() => staged.finish());
+        const redemption = await decidingRun(async () =>
+          finished.code ? await staged.client.redeem(finished.code, "") : undefined
+        );
+        return [staged, finished, redemption] as const;
       });
-      const extra = await stage(family, detail);
-      const withoutProof = await extra.finish();
-      const refused = withoutProof.code && (await extra.client.redeem(withoutProof.code, ""));
       const refusedBody = refused ? record(await refused.json()) : {};
       const leaked =
         !!refused &&
@@ -1436,7 +1579,15 @@ export const AUTHORIZATION_GRANT_CASES = [
               unmetTerms
             )
           );
-      const delivery = callbackBoundVerdict(complete, front, family.client.redirectUri);
+      const issuedSecrets = [
+        text(control.body.access_token),
+        text(control.body.refresh_token),
+        text(control.body.grant_id),
+        text(grant.grant_id),
+        FIXTURE.stream,
+        ...streams.flatMap((row) => fieldsOf(row).filter((name): name is string => typeof name === "string")),
+      ].filter((secret): secret is string => secret !== undefined);
+      const delivery = callbackBoundVerdict(complete, front, family.client.redirectUri, issuedSecrets, controlRows);
       // Each Section 7 shape record is decided by the one issued grant, and only by the rows it names. AS-3a and
       // AS-3b keep the whole exchange's outcome, so no record here changes what they were judged to be.
       const issuedGrant = "Issued grant from the authenticated token exchange";

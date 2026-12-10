@@ -3,6 +3,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { CaseStop } from "../harness/case-stop.ts";
 import { established, isStop, needed, stop } from "../harness/case-stop.ts";
 import type {
@@ -492,6 +493,10 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   "P4-5": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "S10-revocation-10": ["POST revocation endpoint"],
   "S10-revocation-13": ["POST revocation endpoint"],
+  "S10-revocation-19": ["POST revocation endpoint", "POST lifecycle endpoint"],
+  "P4-3": ["POST revocation endpoint", "POST lifecycle endpoint"],
+  "P4-4": ["POST revocation endpoint", "POST lifecycle endpoint"],
+  "S10-revocation-15": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "AS-8": ["Token introspection"],
   "7.18-29": ["Owner erasure confirmation"],
   "AS-9": ["POST token endpoint (authorization code)", "Token introspection"],
@@ -3972,21 +3977,166 @@ const sharedCredentialEnding = defineCase(
   "every-record"
 );
 
+/** Core 1556: the longest time from a client's first authenticated receipt of an instruction to the end of deletion. */
+const DELETION_BOUND_MS = 30 * 24 * 60 * 60 * 1000;
+/** How long before the request the owner's choice was made in the client, so delivery is delayed by this much. */
+const CHOICE_LEAD_MS = 30_000;
+
+/**
+ * One grant ended by a client revocation that conveys `delete`, then the grant's own lifecycle answer and the owner's view
+ * of the instruction's receipt stage. `reportedAt` is the owner's choice time the client reports, or absent.
+ */
+async function conveyedDelete(family: CapturingTokenFamily, as: OAuth, reportedAt?: number) {
+  const first = await issue(family, as);
+  const refresh = needed(first.refresh, reason.fixture("current-refresh-credential", "Current refresh credential"));
+  // The revocation, the grant's own lifecycle answer and the owner's view are the exchanges the verdicts rest on.
+  return decidingRun(async () => {
+    const revoked = await as.revoke(refresh, {
+      pdpp_disposition: "delete",
+      ...(reportedAt !== undefined && { reported_at: new Date(reportedAt).toISOString() }),
+    });
+    const lifecycle = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
+    const view = revoked.status === 200 ? await family.observeOwnerReceiptView?.(first.id) : undefined;
+    return { first, revoked, lifecycle, view };
+  });
+}
+
+/** A conveyed delete the AS acknowledged and the answers read about it; anything else decides the record here. */
+function conveyedDeleteReadable(
+  source: string,
+  run: Awaited<ReturnType<typeof conveyedDelete>>
+): AssertionOutcome | undefined {
+  const { revoked, lifecycle, view } = run;
+  if (revoked.status !== 200) {
+    // Core 2781: an AS that supports revocation records a delete conveyed with current client authentication, and
+    // answers 200 only when it is durable. A decoded refusal is the product's answer; an interruption proves nothing.
+    return isNonDecision(revoked.status) || revoked.status >= 500
+      ? unresolved(source, `A decided revocation answer; observed HTTP ${revoked.status}.`)
+      : observed(
+          source,
+          false,
+          "",
+          `The revocation that conveyed delete with current client authentication was refused with HTTP ${revoked.status}.`
+        );
+  }
+  if (!lifecycle.decoded || !lifecycle.bound) {
+    return unresolved(source, `A decoded lifecycle answer for the grant; observed HTTP ${lifecycle.status}.`);
+  }
+  if (lifecycle.answer?.held_data !== "erase" || !text(object(lifecycle.answer.erasure).accepted_at)) {
+    return observed(
+      source,
+      false,
+      "",
+      "The revocation that conveyed delete was acknowledged with HTTP 200, but the grant's lifecycle answer shows no erasure instruction."
+    );
+  }
+  if (!view) {
+    return unresolved(source, "The owner's view of the grant's erasure instruction with its receipt stage");
+  }
+  return undefined;
+}
+
 const receiptTimeView = defineCase(
   "P4-3",
   "token-family-receipt-time-view",
-  async () =>
-    needsInput(
-      "An owner receipt view showing the receipt time recorded for an erasure instruction and the deletion date it implies"
-    ),
+  async (family) => {
+    const { capture } = family;
+    needed(
+      family.observeOwnerReceiptView,
+      reason.control(
+        "tokens.observeOwnerReceiptView",
+        "The owner's view of an erasure instruction: its latest stage, receipt time and deletion date"
+      )
+    );
+    const as = await oauth(family);
+    // Reported: the client says the owner chose delete a little before the request, so the request arrives later.
+    const chosenAt = Date.now() - CHOICE_LEAD_MS;
+    const reported = await conveyedDelete(family, as, chosenAt);
+    // Omitted: the same request without a reported time.
+    const omitted = await conveyedDelete(family, as);
+
+    const receiptSource = "Owner view after a client delete that reports the owner's choice time";
+    const reportedStop = conveyedDeleteReadable(receiptSource, reported);
+    const shown = reported.view;
+    const accepted = epoch(object(reported.lifecycle.answer?.erasure).accepted_at);
+    const receiptRecord =
+      reportedStop ??
+      observed(
+        receiptSource,
+        shown?.receiptAt === chosenAt &&
+          shown.stage === "receipt-reported" &&
+          (shown.deletionDate === undefined || shown.deletionDate === chosenAt + DELETION_BOUND_MS),
+        `HTTP 200 on the revocation and the lifecycle answer; the owner view shows the reported choice time as the receipt (stage ${shown?.stage}, instruction accepted later at ${accepted}), with ${
+          shown?.deletionDate === undefined ? "no deletion date" : "a deletion date 30 days after it"
+        }.`,
+        `The owner view of the grant whose revocation reported the choice time ${chosenAt} shows stage ${shown?.stage}, receipt ${shown?.receiptAt}, deletion date ${shown?.deletionDate}; the receipt is not the reported time, or the date is not measured from it.`
+      );
+
+    const omittedSource = "Owner view after a client delete that reports no choice time";
+    const omittedStop = conveyedDeleteReadable(omittedSource, omitted);
+    const none = omitted.view;
+    const noReceipt = none?.receiptAt === undefined && none?.stage !== "receipt-reported";
+    const noDate = none?.deletionDate === undefined;
+    const noDateRecord =
+      omittedStop ??
+      observed(
+        omittedSource,
+        noReceipt && noDate,
+        `HTTP 200 on the revocation and the lifecycle answer; the owner view records no receipt (stage ${none?.stage}) and shows no deletion date.`,
+        `The owner view of the grant whose revocation reported no choice time shows stage ${none?.stage}, receipt ${none?.receiptAt}, deletion date ${none?.deletionDate}; the AS derived a receipt or a deletion date from the request's arrival.`
+      );
+    const arrivalRecord =
+      omittedStop ??
+      observed(
+        omittedSource,
+        noReceipt,
+        `HTTP 200 on the revocation and the lifecycle answer; the instruction was accepted on arrival, and the owner view records no first receipt from it (stage ${none?.stage}).`,
+        `The owner view of the grant whose revocation reported no choice time records a first receipt (stage ${none?.stage}, receipt ${none?.receiptAt}) that only the request's arrival could supply.`
+      );
+    return {
+      byRecord: {
+        "P4-3": capture.attach(receiptRecord, "case", PASS_ROUTES["P4-3"]),
+        "P4-4": capture.attach(noDateRecord, "case", PASS_ROUTES["P4-4"]),
+        "S10-revocation-15": capture.attach(arrivalRecord, "case", PASS_ROUTES["S10-revocation-15"]),
+      },
+    };
+  },
   ["P4-4", "S10-revocation-15"],
-  "every-record"
+  "per-record"
 );
 
-const changedRetry = defineCase("S10-revocation-19", "token-family-retry-authorizes-no-new-disposition", async () =>
-  needsInput(
-    "A matching retry, by the client that recorded a revocation, that carries a new scope, disposition or report with the revoked credential"
-  )
+const changedRetry = defineCase(
+  "S10-revocation-19",
+  "token-family-retry-authorizes-no-new-disposition",
+  async (family) => {
+    // Core 2781-2783: a disposition is recorded only under current client authentication (for a public client, its
+    // current refresh token), and a retry with that now-revoked credential MUST NOT authorize a new disposition.
+    const as = await oauth(family);
+    const first = await issue(family, as);
+    const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
+    const recorded = await as.revoke(refresh, { pdpp_disposition: "keep" });
+    established(
+      recorded.status === 200,
+      reason.fixture("acknowledged-keep-revocation", "Acknowledged revocation that recorded keep")
+    );
+    const before = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
+    // The retry presents the same credential with a different disposition; whatever the answer, the lifecycle state decides.
+    await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
+    const after = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
+    return lifecycleCheck(
+      "Lifecycle answer after a retry of a keep revocation that carries delete",
+      after,
+      (answer) =>
+        endedByRevocation(answer) &&
+        answer.held_data !== "erase" &&
+        answer.erasure === undefined &&
+        isDeepStrictEqual(answer.erasure, before.answer?.erasure),
+      "The retry with the same credential created no erasure instruction and left the recorded disposition unchanged.",
+      "The retry with the same credential authorized a new delete disposition after keep was recorded."
+    );
+  },
+  [],
+  undefined
 );
 
 const restoredHistory = defineCase(

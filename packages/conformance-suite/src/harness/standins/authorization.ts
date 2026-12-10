@@ -22,7 +22,7 @@ import type {
 import { AUTHORIZATION_MEMORY_LIMIT } from "../families/authorization.ts";
 import { ProductAnswer } from "../product-answer.ts";
 import type { IdentifierElection, IdentityNames } from "../selection-fixture.ts";
-import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../selection-fixture.ts";
+import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS, identityNamesFor } from "../selection-fixture.ts";
 import { startClientViewResource } from "./authorization-client-view.ts";
 import { createDeclarationRegistry } from "./authorization-declarations.ts";
 import { issueFixtureExpiry, selectFixtureExpiry } from "./authorization-expiry.ts";
@@ -1526,8 +1526,15 @@ export function createAuthorizationStandIn(
         stateReadable = true;
         return true;
       },
-      async setClientIdentityNames(names, trusted) {
-        registeredIdentity = { names: structuredClone(names), trusted };
+      async identityClient(state) {
+        // This stand-in has one registered requester; it takes on the identity of the state asked for.
+        const names = identityNamesFor(state, {
+          binding: "Validated binding",
+          registration: "Local registration",
+          statement: "Validated statement",
+        });
+        registeredIdentity = { names, trusted: state.trusted };
+        return { ...client, names };
       },
       async setDeclarationLabel(label) {
         declarationLabel = label;

@@ -21,7 +21,7 @@ import type {
 import { WIRE_BODY_LIMIT } from "../report/result.ts";
 import { capturedExchangeEvidence } from "./http.ts";
 import type { CapturedExchange } from "./http-evidence-shape.ts";
-import { wireBodyText, wireHeaderValue, wireTarget } from "./wire-redaction.ts";
+import { KEPT_CREDENTIAL_NAMES, wireBodyText, wireHeaderValue, wireTarget } from "./wire-redaction.ts";
 
 /** Per case. Keeps the report reviewable; the first exchanges of a case are the ones that set it up. */
 const MAX_EXCHANGES_PER_CASE = 80;
@@ -35,6 +35,8 @@ interface ExchangeLog {
 }
 
 const logs = new AsyncLocalStorage<ExchangeLog>();
+/** Set inside `keepingCredentialValues`. */
+const keptValues = new AsyncLocalStorage<{ readonly variant: string }>();
 
 function push(log: ExchangeLog | undefined, exchange: Evidence): void {
   for (let at = log; at; at = at.parent) {
@@ -56,16 +58,23 @@ interface ProductExchange {
 }
 
 /** A header value with credentials removed. Only secrets go; every other header is kept as sent. */
-function wireHeaders(headers: Headers | Readonly<Record<string, string>> | undefined): Record<string, string> {
+function wireHeaders(
+  headers: Headers | Readonly<Record<string, string>> | undefined,
+  keep?: ReadonlySet<string>
+): Record<string, string> {
   const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers ?? {});
   return Object.fromEntries(
-    entries.map(([name, value]): [string, string] => [name.toLowerCase(), wireHeaderValue(name, String(value))])
+    entries.map(([name, value]): [string, string] => [name.toLowerCase(), wireHeaderValue(name, String(value), keep)])
   );
 }
 
 /** Body text with credentials removed (see wire-redaction.ts), error codes, grants and declarations kept. */
-function wireBody(text: string, contentType: string | undefined): { text: string; truncated?: true } {
-  const clean = wireBodyText(text, contentType);
+function wireBody(
+  text: string,
+  contentType: string | undefined,
+  keep?: ReadonlySet<string>
+): { text: string; truncated?: true } {
+  const clean = wireBodyText(text, contentType, keep);
   return clean.length > WIRE_BODY_LIMIT
     ? {
         text: `${clean.slice(0, WIRE_BODY_LIMIT)}<truncated ${clean.length - WIRE_BODY_LIMIT} more characters>`,
@@ -74,15 +83,23 @@ function wireBody(text: string, contentType: string | undefined): { text: string
     : { text: clean };
 }
 
-function wireOf(exchange: ProductExchange): RecordedWire {
-  const requestHeaders = wireHeaders(exchange.requestHeaders);
-  const responseHeaders = wireHeaders(exchange.headers);
+function wireOf(exchange: ProductExchange, variant?: string): RecordedWire {
+  const keep = variant === undefined ? undefined : KEPT_CREDENTIAL_NAMES;
+  const requestHeaders = wireHeaders(exchange.requestHeaders, keep);
+  const responseHeaders = wireHeaders(exchange.headers, keep);
   const request =
-    exchange.requestBody === undefined ? undefined : wireBody(exchange.requestBody, requestHeaders["content-type"]);
-  const response = wireBody(typeof exchange.body === "string" ? exchange.body : "", responseHeaders["content-type"]);
+    exchange.requestBody === undefined
+      ? undefined
+      : wireBody(exchange.requestBody, requestHeaders["content-type"], keep);
+  const response = wireBody(
+    typeof exchange.body === "string" ? exchange.body : "",
+    responseHeaders["content-type"],
+    keep
+  );
   return {
+    ...(variant !== undefined && { variant }),
     request: {
-      target: wireTarget(exchange.url),
+      target: wireTarget(exchange.url, keep),
       headers: requestHeaders,
       ...(request && { body: request.text }),
       ...(request?.truncated && { bodyTruncated: true as const }),
@@ -107,7 +124,11 @@ export interface KeptExchange {
 /** Exchanges an observer said the verdict rests on. */
 const decidingRows = new WeakSet<Evidence>();
 
-function recordInto(log: ExchangeLog | undefined, exchange: ProductExchange): KeptExchange | undefined {
+function recordInto(
+  log: ExchangeLog | undefined,
+  exchange: ProductExchange,
+  variant: string | undefined = keptValues.getStore()?.variant
+): KeptExchange | undefined {
   if (!log) {
     return;
   }
@@ -122,7 +143,7 @@ function recordInto(log: ExchangeLog | undefined, exchange: ProductExchange): Ke
     };
     const evidence = capturedExchangeEvidence(captured);
     if (evidence) {
-      const row: Evidence = { ...evidence, wire: wireOf(exchange) };
+      const row: Evidence = { ...evidence, wire: wireOf(exchange, variant) };
       push(log, row);
       return { decides: () => void decidingRows.add(row) };
     }
@@ -143,7 +164,17 @@ export function recordProductExchange(exchange: ProductExchange): KeptExchange |
  */
 export function bindExchangeRecorder(): (exchange: ProductExchange) => KeptExchange | undefined {
   const log = logs.getStore();
-  return (exchange) => recordInto(log, exchange);
+  const variant = keptValues.getStore()?.variant;
+  return (exchange) => recordInto(log, exchange, variant);
+}
+
+/**
+ * Run `run` so that the exchanges made inside it keep, in the private copy, the authorization code, the PKCE code
+ * verifier and the Account session id that `wireOf` otherwise hides by name, and carry `variant` as their label. For a
+ * case whose load-only fault a later run must compare value by value. Credentials by any other name stay hidden.
+ */
+export function keepingCredentialValues<T>(variant: string, run: () => Promise<T>): Promise<T> {
+  return keptValues.run({ variant }, run);
 }
 
 /** Run `run` and return its value with the exchanges made inside it. Exchanges also reach an enclosing log. */
@@ -151,6 +182,34 @@ export async function withExchangeLog<T>(run: () => Promise<T>): Promise<{ excha
   const log: ExchangeLog = { items: [], parent: logs.getStore() };
   const value = await logs.run(log, run);
   return { value, exchanges: log.items };
+}
+
+/**
+ * Run `run` and mark every exchange made inside it as one the verdict rests on, like `decides()` does for an observed
+ * exchange. For a case whose verdict rests on requests it sends itself (a declaration refused, a pushed request
+ * accepted) and cites no `HTTP nnn` in its observations. It names no route: the suite learns nothing about the product's
+ * paths. Outside a case it only runs `run`. The value and any error pass through unchanged.
+ */
+export async function decidingRun<T>(run: () => Promise<T>): Promise<T> {
+  const { exchanges, value } = await withExchangeLogKept(run);
+  for (const row of exchanges) {
+    decidingRows.add(row);
+  }
+  return value;
+}
+
+async function withExchangeLogKept<T>(run: () => Promise<T>): Promise<{ exchanges: Evidence[]; value: T }> {
+  const log: ExchangeLog = { items: [], parent: logs.getStore() };
+  try {
+    const value = await logs.run(log, run);
+    return { value, exchanges: log.items };
+  } catch (error) {
+    // The rows made before a stop or throw still belong to the case; mark them before the error continues.
+    for (const row of log.items) {
+      decidingRows.add(row);
+    }
+    throw error;
+  }
 }
 
 /** Add exchanges a shared observation made earlier to the case now running. */
@@ -385,3 +444,7 @@ export function familyResultWithExchanges(result: AssertionResult, recorded: rea
   const added = kept.filter((exchange) => !own.some((row) => exchangeKey(row) === exchangeKey(exchange)));
   return { ...result, evidence, exchanges: [...own, ...added].slice(0, MAX_EXCHANGES_PER_CASE) };
 }
+
+// A target adapter reads the global `fetch` when it is built, which is before the first case runs. Installing here, as
+// this module loads, makes every `fetch` an adapter holds the recording one. Outside a case it passes straight through.
+installExchangeRecorder();

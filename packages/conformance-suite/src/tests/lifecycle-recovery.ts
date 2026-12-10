@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
+import { isStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import { capturedExchanges, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { HOUR, T0 } from "./held-data.ts";
 import {
   entry,
   lifecycleCase,
@@ -15,12 +16,14 @@ import {
   matches,
   object,
   readExchange,
+  realTimeClock,
   recorded,
+  time,
 } from "./lifecycle-case.ts";
+import { REAL_EXPIRY_CLIENT, recordedWithinRequest } from "./lifecycle-real-expiry.ts";
 
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
 const OWNER = "recovery-fixture-owner";
-const CLIENT = "recovery-fixture-client";
 
 /** No status at all or a service failure: the server decided nothing about the request. */
 const undecided = (status: number) => status === 0 || status >= 500;
@@ -28,17 +31,50 @@ const undecided = (status: number) => status === 0 || status >= 500;
 const detail = (ids: readonly string[]) => ({ type: RECOVERY, grant_ids: ids });
 const sorted = (ids: readonly string[]) => ids.toSorted((a, b) => a.localeCompare(b, "en"));
 
+/**
+ * A second client or owner the fixture cannot provide ends only the shapes that name it. The rest of the case still
+ * judges the constructible shapes. Any other stop (a failed setup step) still ends the case.
+ */
+async function issueIfProvided(
+  fixture: LifecycleFixture,
+  options: Parameters<LifecycleFixture["issue"]>[0]
+): Promise<LifecycleGrantFixture | null | undefined> {
+  try {
+    return await fixture.issue(options);
+  } catch (error) {
+    const stopped = isStop(error) ? stopOutcomeOf(error) : undefined;
+    if (stopped?.outcome === "not-run" && stopped.reason.code.startsWith("control:")) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/** The moments the ending request was sent and answered; the product's recorded ending must lie inside them. */
+interface EndWindow {
+  readonly sentAt: number;
+  readonly receivedAt: number;
+}
+
+/**
+ * Real-time case (see realTimeClock): the ended grant is ended by its owner once the first real hour has passed,
+ * and the kit waits on the product's own clock. Both grants stay on the fixture's client, which the staged recovery
+ * probe requires. The product's clock is never moved.
+ */
 async function liveAndEnded(
   fixture: LifecycleFixture
-): Promise<readonly [LifecycleGrantFixture, LifecycleGrantFixture] | null> {
-  const live = await fixture.issue({ client: CLIENT, ownerId: OWNER });
-  const ended = await fixture.issue({ client: CLIENT, ownerId: OWNER });
+): Promise<readonly [LifecycleGrantFixture, LifecycleGrantFixture, EndWindow] | null> {
+  const clock = realTimeClock();
+  // No client label: the fixture's primary client, the one the staged recovery probe is bound to.
+  const live = await fixture.issue({ ownerId: OWNER });
+  const ended = await fixture.issue({ ownerId: OWNER });
   if (!(live && ended) || live.clientId !== ended.clientId || live.grantId === ended.grantId) {
     return null;
   }
-  await fixture.advanceTo(T0 + HOUR);
+  await fixture.advanceTo(clock.T0 + clock.HOUR);
+  const sentAt = Date.now();
   const action = await fixture.ownerEnd([ended.grantId], { [ended.grantId]: "keep" });
-  return action.acknowledged ? [live, ended] : null;
+  return action.acknowledged ? [live, ended, { sentAt, receivedAt: Date.now() }] : null;
 }
 
 const discovery = lifecycleCase(
@@ -71,18 +107,21 @@ const requestShapes = lifecycleCase(
       );
     }
     const pair = await liveAndEnded(fixture);
-    const otherClient = await fixture.issue({ client: "distinct-fixture-client", ownerId: OWNER });
-    const otherOwner = await fixture.issue({ client: CLIENT, ownerId: "distinct-fixture-owner" });
-    if (!(pair && otherClient && otherOwner)) {
+    if (!pair) {
       return notRun(
         reason.fixture(
           "active-and-ended-grants-with-distinct-parties",
-          "Could not arrange active and ended grants, a distinct client, and a distinct owner."
+          "Could not arrange active and ended grants for the same owner and client."
         )
       );
     }
+    // A distinct client or owner this fixture cannot provide leaves its shape unconstructed. That shape is reported
+    // as unverified (the second owner case), and the other shapes are still judged.
+    // The expiry client is a different client of this server, so its grant is a foreign-client shape.
+    const otherClient = await issueIfProvided(fixture, { client: REAL_EXPIRY_CLIENT, ownerId: OWNER });
+    const otherOwner = await issueIfProvided(fixture, { ownerId: "distinct-fixture-owner" });
     const [live, ended] = pair;
-    const control = await probe.stage(live.clientId, OWNER, [detail([live.grantId, ended.grantId])]);
+    const control = await decidingRun(() => probe.stage(live.clientId, OWNER, [detail([live.grantId, ended.grantId])]));
     if (!(control.approve && control.review)) {
       return undecided(control.status)
         ? inconclusive("The valid recovery request got no decision, so it cannot show what recovery refuses.")
@@ -91,7 +130,7 @@ const requestShapes = lifecycleCase(
     // An observed leak fails the case; a request that got no decision is only left unverified at the end.
     let noDecision = false;
     const staged = [control];
-    const signedOut = await probe.stage(live.clientId, null, [detail([ended.grantId])]);
+    const signedOut = await decidingRun(() => probe.stage(live.clientId, null, [detail([ended.grantId])]));
     staged.push(signedOut);
     if (signedOut.review || signedOut.approve) {
       return fail("The recovery request reached owner review without an authenticated owner.");
@@ -104,13 +143,13 @@ const requestShapes = lifecycleCase(
       [{ type: RECOVERY, grant_ids: live.grantId }],
       [detail([live.grantId]), fixture.ordinaryDetail],
       [{ ...detail([live.grantId]), processing_permissions: ["https://fixture.invalid/processing/unsupported"] }],
-      [detail([live.grantId, otherClient.grantId])],
-      [detail([live.grantId, otherOwner.grantId])],
+      ...(otherClient ? [[detail([live.grantId, otherClient.grantId])]] : []),
+      ...(otherOwner ? [[detail([live.grantId, otherOwner.grantId])]] : []),
       [detail([live.grantId, "unissued-recovery-fixture-id"])],
     ];
     for (const authorizationDetails of invalid) {
       // biome-ignore lint/performance/noAwaitInLoops: Each staged request must get its own response on the same fixture.
-      const denied = await probe.stage(live.clientId, OWNER, authorizationDetails);
+      const denied = await decidingRun(() => probe.stage(live.clientId, OWNER, authorizationDetails));
       staged.push(denied);
       const wire = object(denied.body);
       const named = authorizationDetails
@@ -155,7 +194,7 @@ const reviewBinding = lifecycleCase(
   async (fixture) => {
     const probe = fixture.recoveryProbe;
     const pair = probe && (await liveAndEnded(fixture));
-    if (!(probe && pair) || pair.some(({ issuedGrant }) => issuedGrant === undefined)) {
+    if (!(probe && pair) || [pair[0], pair[1]].some(({ issuedGrant }) => issuedGrant === undefined)) {
       return notRun(
         reason.control(
           "lifecycleDeployment.open.recoveryProbe",
@@ -163,10 +202,10 @@ const reviewBinding = lifecycleCase(
         )
       );
     }
-    const [live] = pair;
-    const ids = pair.map(({ grantId }) => grantId);
+    const [live] = [pair[0], pair[1]];
+    const ids = [pair[0], pair[1]].map(({ grantId }) => grantId);
     const staged = await probe.stage(live.clientId, OWNER, [detail(ids)]);
-    const expected = pair.map(reviewedFacts);
+    const expected = [pair[0], pair[1]].map(reviewedFacts);
     if (
       !staged.approve ||
       staged.review?.grants.length !== expected.length ||
@@ -258,7 +297,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
         reason.fixture("active-and-revoked-same-client-grants", "No active and revoked same-client grants.")
       );
     }
-    const [live, ended] = pair;
+    const [live, ended, endWindow] = pair;
     const spent = await fixture.issue({ client: live.clientId, ownerId: OWNER, accessMode: "single_use" });
     if (!spent || spent.expiresAt <= spent.tokenExpiresAt || !(await canRead(spent.accessToken))) {
       return notRun(
@@ -318,9 +357,15 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       typeof answer.read_state === "string" &&
       typeof answer.held_data === "string" &&
       !matches(answer, readState, "permitted", endedAt);
+    // The product records the ending itself: it must fall within the ending request, and stay the same afterwards.
     const endedResponse = await query(ended, {}, token);
     const endedAnswer = entry(endedResponse, ended);
-    if (contradicts(endedAnswer, "revoked", T0 + HOUR)) {
+    const endedAt = time(endedAnswer.ended_at);
+    const endedInWindow = recordedWithinRequest(endedAt, endWindow.sentAt, endWindow.receivedAt);
+    if (
+      contradicts(endedAnswer, "revoked", endedAt) ||
+      (typeof endedAnswer.read_state === "string" && !endedInWindow)
+    ) {
       return newAuthority();
     }
     const spentResponse = await query(spent, {}, token);
@@ -338,7 +383,11 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       );
     }
     if (
-      !(matches(endedAnswer, "revoked", "permitted", T0 + HOUR) && matches(spentAnswer, "window_closed", "permitted"))
+      !(
+        endedInWindow &&
+        matches(endedAnswer, "revoked", "permitted", endedAt) &&
+        matches(spentAnswer, "window_closed", "permitted")
+      )
     ) {
       return inconclusive(
         "The lifecycle answer for the ended or spent grant after recovery was missing or undecodable, so its state is unknown."

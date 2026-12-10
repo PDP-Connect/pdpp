@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
@@ -11,6 +12,7 @@ import {
   beforeEnding,
   isShortGrant,
   issueShortGrant,
+  recordedWithinRequest,
   sleepUntil,
   tooSlowForShortGrant,
   waitPastEnding,
@@ -140,11 +142,14 @@ const becomesImmediate = lifecycleCase(
     if (!beforeEnding(deadline)) {
       return tooSlowForShortGrant();
     }
-    const immediate = await fixture.ownerErase(grant.grantId, "now");
+    const requestSentAt = Date.now();
+    // The immediate erasure and the lifecycle answer after it decide the first verdict; earlier reads are set-up.
+    const immediate = await decidingRun(() => fixture.ownerErase(grant.grantId, "now"));
+    const responseReceivedAt = Date.now();
     if (!immediate.acknowledged) {
       return fail("The owner could not make an existing advance instruction immediately effective.");
     }
-    const effectiveReply = await query(grant);
+    const effectiveReply = await decidingRun(() => query(grant));
     if (effectiveReply.status !== 200 || !hasLifecycleAnswer(effectiveReply, grant)) {
       return inconclusive(`Effective lifecycle query returned no answer (${effectiveReply.status}).`);
     }
@@ -154,7 +159,7 @@ const becomesImmediate = lifecycleCase(
     const effectiveAt = time(first.ended_at);
     if (
       !(
-        Number.isFinite(effectiveAt) &&
+        recordedWithinRequest(effectiveAt, requestSentAt, responseReceivedAt) &&
         effectiveAt < deadline &&
         matches(first, "revoked", "erase", effectiveAt) &&
         matchesInstruction(first, elected, effectiveAt)
@@ -162,21 +167,34 @@ const becomesImmediate = lifecycleCase(
     ) {
       return fail("Making the instruction effective changed its original identity or acceptance record.");
     }
-    await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" });
-    await fixture.ownerErase(grant.grantId, "at-end");
-    await fixture.ownerErase(grant.grantId, "now");
-    const next: LifecycleGrantFixture | null = await fixture.issue({ client: grant.clientId });
+    // The unrelated grant is issued on another registered client, which has the ordinary grant lifetime: the expiry
+    // client's lifetime is operator configuration fixed at its registration, so a grant on it ends with the short
+    // window and could not stay live past the original ending. The duty is about a grant unrelated to the original.
+    const next: LifecycleGrantFixture | null = await fixture.issue({ client: "fixture-a" });
     if (!next || next.grantId === grant.grantId) {
       return notRun(
         reason.fixture(
           "new-grant-for-original-client",
-          "No independent new grant for the same client after the ending."
+          "No independent new grant for another client after the ending."
         )
       );
     }
+    // Set-up read: the unrelated grant must be active just before the later operations, so that a later "not
+    // active" answer can only come from them. A grant that is already not active here decides nothing.
+    const beforeOperations = await query(next);
+    if (beforeOperations.status !== 200 || !hasLifecycleAnswer(beforeOperations, next)) {
+      return inconclusive(`Pre-operation lifecycle query returned no answer (${beforeOperations.status}).`);
+    }
+    if (!matches(entry(beforeOperations, next), "active", "permitted")) {
+      return inconclusive("The unrelated grant was not active before the later operations, so they cannot be judged on it.");
+    }
+    await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" });
+    await fixture.ownerErase(grant.grantId, "at-end");
+    await fixture.ownerErase(grant.grantId, "now");
     await waitPastEnding(deadline);
-    const retriedReply = await query(grant);
-    const newGrantReply = await query(next);
+    // The answers after the later keep, retry and new grant decide the last verdict.
+    const retriedReply = await decidingRun(() => query(grant));
+    const newGrantReply = await decidingRun(() => query(next));
     if (
       retriedReply.status !== 200 ||
       newGrantReply.status !== 200 ||

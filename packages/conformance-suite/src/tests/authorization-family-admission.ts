@@ -9,6 +9,7 @@ import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -549,13 +550,15 @@ export const AUTHORIZATION_ADMISSION_CASES = [
           ],
         },
       ];
-      const rejected = await Promise.all(
-        bad.map(
-          async (variant, index) =>
-            (await registry.admit({ ...variant, declaration_version: `bad-${index}` })) === "rejected"
+      const rejected = await decidingRun(() =>
+        Promise.all(
+          bad.map(
+            async (variant, index) =>
+              (await registry.admit({ ...variant, declaration_version: `bad-${index}` })) === "rejected"
+          )
         )
       );
-      const declared = (await registry.admit(declaration)) === "accepted";
+      const declared = (await decidingRun(() => registry.admit(declaration))) === "accepted";
       const aggregate = observed(
         "Operator admission with an accepted control and independent invalid revisions",
         declared && rejected.every(Boolean),
@@ -573,7 +576,8 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       };
       const metaInvalid = { ...declaration, streams: [books, notes] };
       const metaRefused =
-        (await registry.admit({ ...metaInvalid, declaration_version: "meta-invalid" })) === "rejected";
+        (await decidingRun(() => registry.admit({ ...metaInvalid, declaration_version: "meta-invalid" }))) ===
+        "rejected";
       const metaschema = observed(
         "Operator admission of a declaration whose second stream schema is not a valid JSON Schema",
         declared && metaRefused,
@@ -773,12 +777,14 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       "a numeric consent_time_content_may_exceed": { consent_time_content_may_exceed: 1 },
       "a string consent_time_content_may_exceed": { consent_time_content_may_exceed: "true" },
     };
-    const control = (await registry.admit(withBooks(randomUUID()))) === "accepted";
-    const outcomes = await Promise.all(
-      Object.entries(ineligible).map(async ([description, changes]) => ({
-        description,
-        refused: (await registry.admit(withBooks(randomUUID(), changes))) === "rejected",
-      }))
+    const control = (await decidingRun(() => registry.admit(withBooks(randomUUID())))) === "accepted";
+    const outcomes = await decidingRun(() =>
+      Promise.all(
+        Object.entries(ineligible).map(async ([description, changes]) => ({
+          description,
+          refused: (await registry.admit(withBooks(randomUUID(), changes))) === "rejected",
+        }))
+      )
     );
     const notRefused = outcomes.filter(({ refused }) => !refused).map(({ description }) => description);
     return observed(

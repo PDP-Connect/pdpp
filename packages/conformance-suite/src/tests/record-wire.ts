@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { BlobFixture } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { isStop, stopEvidence } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, requestCore, requestCoreBytes } from "../harness/http.ts";
@@ -189,7 +190,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     caseId: "RS-30/missing-frozen-field-remains-absent-and-stored-null-remains-null",
     requirementId: "RS-30",
     assertion:
-      "A stored null survives sparse list and detail reads while a required field with no stored value stays absent.",
+      "A stored null survives sparse list and detail reads while a required field with no stored value stays absent. A fixture with no missing-field half is judged on the stored null alone: Core 410 lets a product refuse a row that lacks a declared-required field, so that half does not apply there.",
     async run({ adapter, path }) {
       const fixture = await adapter.sparseProjectionFixture?.();
       if (!fixture) {
@@ -202,21 +203,26 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       }
       const { grant, stream, record, requestedField, requiredFields } = fixture;
       const absent = requiredFields.filter((field) => !Object.hasOwn(record.data, field));
-      if (!absent.length || record.data[requestedField] !== null || requiredFields.includes(requestedField)) {
+      // The missing-field half (`absent`) is judged only when the fixture could store such a row; a product that refuses
+      // rows lacking a required field (Core 410) leaves it empty and the stored-null half decides alone.
+      if (record.data[requestedField] !== null || requiredFields.includes(requestedField)) {
         return notRun(
           reason.fixture(
             "required-optional-field-contrast",
-            "The fixture did not distinguish an unavailable frozen-required field from a granted optional field with stored null."
+            "The fixture did not store a null in a granted optional field."
           )
         );
       }
       const endpoint = path(`/streams/${encodeURIComponent(stream)}/records`);
       const token = grant.accessToken;
       const query = { fields: requestedField };
-      const listed = await requestCore(adapter.baseUrl, endpoint, { token, query: { ...query, limit: "100" } });
-      const detail = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(record.id)}`, {
-        token,
-        query: { ...query, instance_id: record.instanceId },
+      const [listed, detail] = await decidingRun(async () => {
+        const list = await requestCore(adapter.baseUrl, endpoint, { token, query: { ...query, limit: "100" } });
+        const one = await requestCore(adapter.baseUrl, `${endpoint}/${encodeURIComponent(record.id)}`, {
+          token,
+          query: { ...query, instance_id: record.instanceId },
+        });
+        return [list, one] as const;
       });
       const evidence = [listed.evidence, detail.evidence];
       if (isNonDecision(listed.status) || isNonDecision(detail.status)) {
