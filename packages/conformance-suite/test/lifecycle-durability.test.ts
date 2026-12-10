@@ -577,6 +577,20 @@ it("pairwise continuity reports a changed identifier even when the new-pair gran
   assert.equal(legacyOutcomeName(pairwiseResult.outcome), "fail", legacyDetail(pairwiseResult));
 });
 
+it("pairwise continuity is not verified when an earlier pair gets no grant after the restore", async () => {
+  // The earlier pair is read again after the restore; with no grant for it, its identifier was never observed.
+  let calls = 0;
+  const pairwise = withControl("reassign-pairwise-after-restore", (fixture) => ({
+    issue: (options) => {
+      calls += 1;
+      // The sixth call is the first known pair read again after the restore.
+      return calls === 6 ? Promise.resolve(null) : fixture.issue(options);
+    },
+  }));
+  const result = await runCase(recorded("D1-pairwise-identifier-survives-restore"), makeContext(pairwise, []));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
 it("identifier allocation reports a reused grant id even when the later erasure is unacknowledged", async () => {
   // Identifiers: a reused grant id is observed before the post-restore erasure fails to acknowledge.
   let erasures = 0;

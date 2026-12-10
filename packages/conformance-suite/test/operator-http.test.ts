@@ -206,6 +206,7 @@ function fixture(): OperatorHttpFixture {
     freshnessSnapshot: {
       first: {
         ...withFreshness(null),
+        clientRecordScope: FRESHNESS_SCOPE,
         query: { changes_since: "beginning" },
         response: {
           ...withFreshness(null).response,
@@ -222,6 +223,7 @@ function fixture(): OperatorHttpFixture {
       },
       continuation: {
         ...withFreshness(null),
+        clientRecordScope: FRESHNESS_SCOPE,
         query: { cursor: "freshness-continued" },
         response: {
           ...withFreshness(null).response,
@@ -234,7 +236,11 @@ function fixture(): OperatorHttpFixture {
           },
         },
       },
-      newSession: { ...withFreshness("2026-01-01T02:00:00Z"), query: { changes_since: "beginning" } },
+      newSession: {
+        ...withFreshness("2026-01-01T02:00:00Z"),
+        clientRecordScope: FRESHNESS_SCOPE,
+        query: { changes_since: "beginning" },
+      },
     },
     retainedGrant: {
       currentDeclarationRevision: "declaration-v9",
@@ -463,6 +469,26 @@ it("a continuation using newer freshness fails the snapshot", async () => {
   const moved = change(clean);
   assert.equal(legacyOutcomeName(outcomeForRecord(await run(slug, clean), "RS-25d")?.outcome), "pass");
   assert.equal(legacyOutcomeName(outcomeForRecord(await run(slug, moved), "RS-25d")?.outcome), "fail");
+});
+
+it("RS-25 snapshot case is not verified when the new session reads another grant or endpoint", async () => {
+  const clean = fixture();
+  const { freshnessSnapshot } = clean;
+  assert.ok(freshnessSnapshot);
+  const slug = "freshness-snapshot-survives-collection-between-sync-pages";
+  const run = (data: OperatorHttpFixture) => runCase(caseFor(slug), makeContext(adapterWith(data), []));
+  const fault = (change: Partial<typeof freshnessSnapshot.newSession>): OperatorHttpFixture => ({
+    ...clean,
+    freshnessSnapshot: { ...freshnessSnapshot, newSession: { ...freshnessSnapshot.newSession, ...change } },
+  });
+  assert.equal(legacyOutcomeName((await run(clean)).outcome), "pass");
+  const other = await run(fault({ clientRecordScope: { grantId: "another-grant", stream: "items" } }));
+  assert.equal(legacyOutcomeName(other.outcome), "not-verified", legacyDetail(other));
+  const { clientRecordScope: _scope, ...unbound } = freshnessSnapshot.newSession;
+  const unscoped = await run({ ...clean, freshnessSnapshot: { ...freshnessSnapshot, newSession: unbound } });
+  assert.equal(legacyOutcomeName(unscoped.outcome), "not-verified", legacyDetail(unscoped));
+  const moved = await run(fault({ request: { method: "GET", url: "https://rs.example/v1/streams/other/records" } }));
+  assert.equal(legacyOutcomeName(moved.outcome), "not-verified", legacyDetail(moved));
 });
 
 // Exercise clause attribution through the same matrix and report used by a conformance run.

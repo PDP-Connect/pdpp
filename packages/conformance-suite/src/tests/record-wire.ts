@@ -3,12 +3,13 @@
 
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { BlobFixture } from "../harness/adapter.ts";
+import { performControl } from "../controls/perform.ts";
+import type { BlobFixture, TargetAdapter } from "../harness/adapter.ts";
 import { isStop, stopEvidence } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, requestCore, requestCoreBytes } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -592,3 +593,41 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     },
   },
 ];
+
+/**
+ * Lose the stored history the deployment needs for one checkpoint through the `restart` control with
+ * `restoreFrom: "history-loss"` (Core 1817-1828), the operator's path for lost history. The case binds the control to the
+ * fixture's history-removal member; a kit may supply its own binding or tester step. Returns undefined once the history is
+ * lost, otherwise the Not run verdict that names what is missing. It judges nothing.
+ */
+export async function loseHistory(
+  adapter: TargetAdapter,
+  removal: (checkpoint: string) => Promise<boolean>,
+  checkpoint: string,
+  notReady: { readonly name: string; readonly text: string }
+): Promise<CaseVerdict | undefined> {
+  const performed = await performControl(
+    "restart",
+    { action: "restart", deployment: "record-operator", restoreFrom: "history-loss", terminalEvent: checkpoint },
+    {
+      adapter,
+      bindings: {
+        restart: {
+          kind: "binding",
+          run: async () => ({
+            state: (await arrange("lose the original checkpoint's history", () => removal(checkpoint)))
+              ? "ready"
+              : "stopped",
+          }),
+        },
+      },
+    }
+  );
+  if (performed.outcome === "not-run") {
+    return notRun(performed.reason);
+  }
+  if (performed.outcome === "tester-step") {
+    return notRun(reason.control("restart", performed.instructions));
+  }
+  return performed.observation.state === "ready" ? undefined : notRun(reason.fixture(notReady.name, notReady.text));
+}

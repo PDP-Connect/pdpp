@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import type { ResourceReferenceFixture, SparseProjectionFixture } from "../harness/adapter.ts";
+import type { ResourceReferenceFixture, SparseProjectionFixture, TargetAdapter } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { object, rows } from "./record-wire.ts";
+import { loseHistory, object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
 /** A still-unobserved resumed read is not a verdict on its contents (Core 321, 2226, 2599). */
@@ -439,6 +439,7 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     );
   }
   return await checkDependencyHistory(
+    context.adapter,
     sync.removeDependencyHistory,
     list,
     later.checkpoint,
@@ -458,19 +459,26 @@ function referenceReplayVerdict(redelivered: boolean, evidence: readonly Evidenc
 }
 
 async function checkDependencyHistory(
+  adapter: TargetAdapter,
   remove: NonNullable<ResourceReferenceFixture["sync"]>["removeDependencyHistory"],
   list: (query: Record<string, string>) => Promise<PdppResponse>,
   old: string,
   fresh: string,
   evidence: Evidence[]
 ) {
-  if (!(remove && (await arrange("remove the original reference dependency history", () => remove(old))))) {
-    return notRun(
-      reason.fixture(
-        "disposable-reference-target-controls",
-        "Requires independent evidence that the history for the original reference checkpoint is unavailable."
-      )
-    );
+  const lost = remove
+    ? await loseHistory(adapter, remove, old, {
+        name: "disposable-reference-target-controls",
+        text: "Requires independent evidence that the history for the original reference checkpoint is unavailable.",
+      })
+    : notRun(
+        reason.fixture(
+          "disposable-reference-target-controls",
+          "Requires independent evidence that the history for the original reference checkpoint is unavailable."
+        )
+      );
+  if (lost) {
+    return lost;
   }
   const expired = await list({ changes_since: old, limit: "2" });
   const control = await list({ changes_since: fresh, limit: "2" });

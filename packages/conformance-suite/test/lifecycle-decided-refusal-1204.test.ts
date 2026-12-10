@@ -259,3 +259,24 @@ it("a lifecycle write refused with a structured answer after the restore still p
     // The unchanged fixture is in history recovery and returns 503, not a decision about this write.
     ["unmodified", issuance(WRITE), targetWithWriteAnswer((status, text) => ({ status, text })), "not-verified"],
   ]));
+
+// The single-use case reads the product twice after the restore: the first credential's window must stay closed, and the code must not redeem again.
+const SINGLE_USE = "D1a-no-second-code-redemption-or-single-use-window";
+const afterRestoreRead =
+  (status: number): Patch =>
+  (fixture, afterRestore) => ({
+    read: async (token) => (afterRestore() ? status : ((await fixture.read?.(token)) ?? 0)),
+  });
+const singleUseReadRow = (status: number, expected: string) =>
+  [`first-token read ${status}`, issuance(SINGLE_USE), targetWith(afterRestoreRead(status)), expected] as const;
+
+it("a read with the first single-use credential after the restore decides the case", () =>
+  expectOutcomes([
+    singleUseReadRow(200, "fail"),
+    singleUseReadRow(204, "fail"),
+    singleUseReadRow(401, "pass"),
+    singleUseReadRow(403, "pass"),
+    singleUseReadRow(500, "not-verified"),
+    singleUseReadRow(503, "not-verified"),
+    singleUseReadRow(429, "not-verified"),
+  ]));
