@@ -155,8 +155,14 @@ type CurrentSchema =
  * The property names the product serves as the stream's current schema (Core 2100: the owner-token metadata document
  * carries the full current schema). Read in this run from the product's own metadata route.
  */
-async function readCurrentSchema({ adapter, path }: CaseContext, stream: string): Promise<CurrentSchema> {
-  const token = await arrange("read the owner token", () => adapter.ownerToken());
+async function readCurrentSchema(
+  { adapter, path }: CaseContext,
+  fixture: FieldRefusalFixture
+): Promise<CurrentSchema> {
+  const stream = fixture.stream;
+  const token = await arrange("read the owner token", () =>
+    fixture.ownerToken ? fixture.ownerToken() : adapter.ownerToken()
+  );
   if (!token) {
     return {
       verdict: (earlier) =>
@@ -291,7 +297,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
           ? notRun(staged.reason, [control.evidence])
           : notRun(reason.control("declare", staged.instructions), [control.evidence]);
       }
-      const absent = await readCurrentSchema(context, fixture.stream);
+      const absent = await readCurrentSchema(context, fixture);
       const first = await deny();
       // A bad refusal already observed fails before a missing confirmation can limit the verdict.
       const firstFault = denialFault(first, fixture);
@@ -316,7 +322,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
           ? notRun(restaged.reason, [control.evidence, first.evidence])
           : notRun(reason.control("declare", restaged.instructions), [control.evidence, first.evidence]);
       }
-      const present = await readCurrentSchema(context, fixture.stream);
+      const present = await readCurrentSchema(context, fixture);
       const second = await deny();
       const evidence = [control.evidence, first.evidence, absent.evidence, second.evidence];
       const fault = denialFault(second, fixture);
