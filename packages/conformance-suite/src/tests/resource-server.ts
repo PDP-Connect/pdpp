@@ -533,7 +533,7 @@ interface LocatedReference {
   readonly field: string;
   readonly id: string;
   /** The instance id on the owner's read (a stored id, not a client's pairwise handle). */
-  readonly ownerInstance: string | undefined;
+  readonly ownerInstance: string;
   readonly stream: GrantRequest["streams"][number];
 }
 
@@ -544,21 +544,22 @@ function referencesIn(
   listed: readonly Record<string, unknown>[],
   granted: GrantRequest["streams"][number],
   blobId: string
-): LocatedReference[] {
-  return listed.flatMap((record) => {
+): LocatedReference[] | ControlMissing {
+  const found: LocatedReference[] = [];
+  for (const record of listed) {
     const field = fieldReferencing(record.data, blobId);
-    const sameStream = record.stream === undefined || record.stream === granted.name;
-    return field && sameStream && typeof record.id === "string" && record.id
-      ? [
-          {
-            stream: granted,
-            field,
-            id: record.id,
-            ownerInstance: typeof record.instance_id === "string" ? record.instance_id : undefined,
-          },
-        ]
-      : [];
-  });
+    if (!field || (record.stream !== undefined && record.stream !== granted.name)) {
+      continue;
+    }
+    // A referencing row the read cannot name (id) or place (instance_id) leaves uniqueness undecided.
+    if (!(typeof record.id === "string" && record.id && typeof record.instance_id === "string" && record.instance_id)) {
+      return {
+        missing: `the owner's read of ${granted.name} shows a record referencing the excluded blob without an id and instance_id`,
+      };
+    }
+    found.push({ stream: granted, field, id: record.id, ownerInstance: record.instance_id });
+  }
+  return found;
 }
 
 /**
@@ -591,12 +592,11 @@ async function readWholeList(
     if (!(body?.object === "list" && Array.isArray(body.data))) {
       return { missing: `the record list of ${stream} answered HTTP ${listed.status} without a record list` };
     }
-    for (const row of body.data) {
-      const record = object(row);
-      if (record) {
-        seen.push(record);
-      }
+    const records = body.data.map(object);
+    if (records.some((record) => record === undefined)) {
+      return { missing: `the record list of ${stream} held a row that is not a record` };
     }
+    seen.push(...(records as Record<string, unknown>[]));
     const next = nextPage(body, cursor);
     if (next === null) {
       return seen;
@@ -625,7 +625,7 @@ async function ownerBlobBytes(
   adapter: TargetAdapter,
   path: (suffix: string) => string,
   blobId: string,
-  ownerInstance: string | undefined,
+  ownerInstance: string,
   evidence: Evidence[]
 ): Promise<Uint8Array | ControlMissing> {
   const owner = await adapter.ownerToken().catch(() => null);
@@ -635,7 +635,7 @@ async function ownerBlobBytes(
   const fetched = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(blobId)}`), {
     token: owner,
     // Only the blob route's own parameter: ownerReadParams scope record lists, not blob fetches.
-    query: ownerInstance ? { instance_id: ownerInstance } : {},
+    query: { instance_id: ownerInstance },
   }).catch(() => undefined);
   if (!fetched) {
     return { missing: "the owner's fetch of the excluded blob did not return an observable reply" };
@@ -676,7 +676,11 @@ async function locateExcludedReference(
     if (!Array.isArray(listed)) {
       return listed;
     }
-    found.push(...referencesIn(listed, granted, excluded.blobId));
+    const referencing = referencesIn(listed, granted, excluded.blobId);
+    if (!Array.isArray(referencing)) {
+      return referencing;
+    }
+    found.push(...referencing);
   }
   const [only] = found;
   if (found.length !== 1 || !only) {

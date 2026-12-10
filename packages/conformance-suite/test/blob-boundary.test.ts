@@ -44,6 +44,8 @@ type Mode =
   | "owner-no-cursor"
   | "owner-cursor-after-end"
   | "control-page-fails"
+  | "owner-row-not-record"
+  | "owner-reference-unplaced"
   | "control-other-record"
   | "control-other-instance"
   | "control-wrong-bytes";
@@ -136,11 +138,17 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
       return json(200, {
         object: "list",
         has_more: false,
-        data: visible.map((blobId) => ({
-          id: control && mode === "control-other-record" ? `r-other-${blobId}` : `r-${blobId}`,
-          instance_id: instanceFor(token, mode),
-          data: { id: `r-${blobId}`, ...(!target || showReference ? reference(blobId) : {}) },
-        })),
+        data: [
+          ...visible.map((blobId) => ({
+            id: control && mode === "control-other-record" ? `r-other-${blobId}` : `r-${blobId}`,
+            ...(mode === "owner-reference-unplaced" && token === TOKENS.owner
+              ? {}
+              : { instance_id: instanceFor(token, mode) }),
+            data: { id: `r-${blobId}`, ...(!target || showReference ? reference(blobId) : {}) },
+          })),
+          // A row the suite cannot read as a record could hide a second reference.
+          ...(mode === "owner-row-not-record" && token === TOKENS.owner ? ["not-a-record"] : []),
+        ],
       });
     }
     const id = decodeURIComponent(url.pathname.split("/").at(-1) ?? "");
@@ -280,7 +288,13 @@ describe("blob exclusion and range cases", () => {
     }
   });
   it("decides nothing from a record list it could not read to the end", async () => {
-    for (const mode of ["owner-no-cursor", "owner-cursor-after-end", "control-page-fails"] as const) {
+    for (const mode of [
+      "owner-no-cursor",
+      "owner-cursor-after-end",
+      "control-page-fails",
+      "owner-row-not-record",
+      "owner-reference-unplaced",
+    ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
       const result = await run(PROJECTION_CASE, mode);
       assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${mode}: ${legacyDetail(result)}`);
