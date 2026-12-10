@@ -114,6 +114,26 @@ export interface ConsentRenderedImage {
 
 export type ConsentLogoVariant = "unverified-unapproved" | "unverified-approved-proxied" | "verified";
 
+/** What the run's listener on a client's logo host recorded, as kept in a run artifact. Timestamps are ISO-8601. */
+export interface LogoHostLog {
+  /** Path of the run artifact holding the listener's full connection log. */
+  readonly artifact: string;
+  /** Connections the run's own control made to the listener, outside the page window. A working listener counts 1. */
+  readonly controlHits: number;
+  /** When the control connection was made; after `windowStop`. */
+  readonly controlAt: string;
+  /** Connections the listener accepted inside the page window. */
+  readonly hitsInWindow: number;
+  /** The address the listener is bound to, as an https origin. */
+  readonly listenerUrl: string;
+  /** The logo_uri the client submitted. */
+  readonly logoUri: string;
+  readonly pageStart: string;
+  readonly pageStop: string;
+  readonly windowStart: string;
+  readonly windowStop: string;
+}
+
 /** A renderer snapshot of the owner-facing consent page for one client treatment. */
 export interface ConsentLogoRender {
   /** Origin of the client's declared logo_uri, as submitted. */
@@ -125,6 +145,12 @@ export interface ConsentLogoRender {
    * from the product alike. Omitted when the run has no listener on that host, so "no request" was not observed.
    */
   readonly logoHostRequests?: number;
+  /**
+   * The record that makes a zero in `logoHostRequests` evidence of "no request": the listener's bound address against
+   * the client's logo_uri, the log window against the page load, and one connection the run made itself outside the
+   * page window to show the listener is not deaf. Omitted with the count.
+   */
+  readonly logoHostLog?: LogoHostLog;
   /** Monogram text rendered in place of an image, or null. */
   readonly monogram: string | null;
   /** Local approval record for the proxied copy, when this variant has one. */
