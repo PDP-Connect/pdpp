@@ -306,6 +306,12 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * Without it a case cannot ask for a permission the AS accepts, so what the AS issues for one is Not verified.
    */
   readonly processingPermission?: string;
+  /**
+   * Declared by the adapter when the target keeps no owner language preference to set (Core "Display language": the
+   * owner's preference leads the priority list "when one exists"). The owner-preference vector is then not applicable and
+   * the request-language and default vectors are still judged. Absent means the target has one; silence is never this.
+   */
+  readonly ownerLanguagePreference?: "unsupported";
   /** An exact allowed expiry from a control the final owner page actually offers; omit when it offers none. */
   readonly ownerExpiryChoice?: () => string | undefined;
   /** Classify every registration in the disposable issuer, including the private controls. */

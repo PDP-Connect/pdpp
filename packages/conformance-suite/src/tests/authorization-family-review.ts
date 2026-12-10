@@ -1467,8 +1467,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
       { locale: "es-MX fr", language: "en-GB", tag: "en", label: "Fixture library" },
       { locale: "es-MX- en-US", language: undefined, tag: "en", label: "Fixture library" },
     ];
+    // Core "Display language": an owner preference leads the list only "when one exists". A target that declares it keeps
+    // none has no owner-preference vector to judge; the request-language and default vectors are.
+    const applicable = vectors.filter(({ language }) => !(language && family.ownerLanguagePreference === "unsupported"));
     const results = await Promise.all(
-      vectors.map(async (vector) => {
+      applicable.map(async (vector) => {
         const result = await client.direct([selection()], { ui_locales: vector.locale });
         const review = await reviewFrom(family, result, vector.language ? { language: vector.language } : {});
         const expected = { member: "display.name", language: vector.tag, text: vector.label };

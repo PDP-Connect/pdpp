@@ -592,13 +592,7 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
             `The inactive response included ${disclosed.join(", ")}. RFC 7662 Section 2.2 recommends withholding token details.`,
             exchange.evidence
           )
-        : notRun(
-            reason.input(
-              "core-inactive-introspection-withholding",
-              "Core 2434 does not require withholding inactive token details; the RFC recommendation is advisory only."
-            ),
-            exchange.evidence
-          );
+        : pass(exchange.evidence);
     },
   },
 
