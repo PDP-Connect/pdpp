@@ -263,9 +263,20 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
       );
 }
 
-function frozenTerms(grant: Record<string, unknown>) {
-  const { grant_id: _id, issued_at: _issuedAt, ...terms } = grant;
-  return normalizeGrant(terms);
+/**
+ * The grant's terms apart from its identity and issuance time. A deployment that gives every grant a fixed lifetime
+ * stamps `expires_at` from the issuance instant, so two grants issued moments apart carry different instants for the
+ * same term. `expires_at` is therefore left out only when both grants have the same lifetime (`expires_at` minus
+ * `issued_at`); otherwise it stays, so an equal absolute expiry matches and a different lifetime does not.
+ */
+function frozenTerms(grant: Record<string, unknown>, sameLifetime: boolean) {
+  const { grant_id: _id, issued_at: _issuedAt, expires_at: expiresAt, ...terms } = grant;
+  return normalizeGrant(sameLifetime || expiresAt === undefined ? terms : { ...terms, expires_at: expiresAt });
+}
+
+function grantLifetimeMs(grant: Record<string, unknown>): number | undefined {
+  const lifetime = Date.parse(String(grant.expires_at)) - Date.parse(String(grant.issued_at));
+  return Number.isFinite(lifetime) ? lifetime : undefined;
 }
 
 function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttpFixture["recordListTimeWindow"]>) {
@@ -281,8 +292,10 @@ function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttp
   ) {
     return { problem: "the two captures did not carry two distinct, schema-valid issued grants" };
   }
-  const controlTerms = frozenTerms(controlGrant);
-  const narrowedTerms = frozenTerms(narrowedGrant);
+  const lifetime = grantLifetimeMs(controlGrant);
+  const sameLifetime = lifetime !== undefined && lifetime === grantLifetimeMs(narrowedGrant);
+  const controlTerms = frozenTerms(controlGrant, sameLifetime);
+  const narrowedTerms = frozenTerms(narrowedGrant, sameLifetime);
   const [control, extraControl] = controlTerms.streams as readonly Record<string, unknown>[];
   const [narrowed] = narrowedTerms.streams as readonly Record<string, unknown>[];
   const { since, until } = RECORD_LIST_TIME_WINDOW;

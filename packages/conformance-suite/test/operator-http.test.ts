@@ -1063,6 +1063,18 @@ it("judges precise date-time list membership from passive captures on a co-locat
       assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     });
   }
+  for (const [label, grantPatch, outcome] of [
+    ["same lifetime, expiry instant stamped from each issuance", { issued_at: "2026-01-02T00:00:00Z", expires_at: "2027-01-02T00:00:00Z" }, "pass"],
+    ["different lifetime", { issued_at: "2026-01-02T00:00:00Z", expires_at: "2027-01-03T00:00:00Z" }, "not-verified"],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: report each independent grant pair.
+    await t.test(label, async () => {
+      const control = { ...unbounded, grant: { ...unbounded.grant, issued_at: "2026-01-01T00:00:00Z", expires_at: "2027-01-01T00:00:00Z" } };
+      const recordListTimeWindow = { ...capture, unbounded: control, bounded: { ...bounded, grant: { ...bounded.grant, ...grantPatch } } };
+      const result = await runCase(testCase, makeContext(adapterWith({ recordListTimeWindow }, { capabilities }), []));
+      assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
+    });
+  }
   for (const [label, grantPatch] of [
     ["different expiry", { expires_at: "2027-01-01T00:00:00Z" }],
     ["different purpose", { purpose_description: "A different purpose" }],
