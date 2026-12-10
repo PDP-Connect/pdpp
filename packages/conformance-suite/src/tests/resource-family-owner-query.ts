@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed, stop } from "../harness/case-stop.ts";
+import { CaseStop } from "../harness/stop.ts";
 import type { OwnerQueryFixture, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
@@ -201,7 +202,9 @@ class OwnerProbe extends Observation {
 
   control(matches: boolean, label: string, reply: PdppResponse) {
     if (!matches) {
-      throw stop.fixture("positive-control", `A positive control for ${label}`);
+      // The reply that broke the control stays with the stop, so the report shows what the product answered.
+      const refused = stop.fixture("positive-control", `A positive control for ${label}`);
+      throw new CaseStop(refused.outcome, { exchange: reply.evidence });
     }
     this.expect(true, `Observed the positive control for ${label}.`, "", [reply]);
   }
@@ -275,8 +278,12 @@ const mutex: Inspect = async (probe) => {
     "view-only projection",
     viewOnly
   );
+  // The control shows the plain `fields` form works on its own: the selected field is returned and nothing beyond the
+  // selection and the schema floor is. Whether the floor itself is added is another duty (8.L2223e), not this one's.
   probe.control(
-    ownerList(fieldsOnly) && same(keys(fieldsOnly), [...new Set([...required, fields])].sort(compareCodePoints)),
+    ownerList(fieldsOnly) &&
+      keys(fieldsOnly).includes(fields) &&
+      keys(fieldsOnly).every((key) => key === fields || required.includes(key)),
     "fields-only projection",
     fieldsOnly
   );
