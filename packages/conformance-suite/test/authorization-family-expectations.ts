@@ -94,8 +94,6 @@ export const NOT_APPLICABLE_UNDER: Readonly<Record<string, readonly string[]>> =
 // A fault that drops the minimum leaves a below-minimum selection accepted, so the case that watches the
 // refusal of such a selection also sees the wrong decision. Other shared observations are listed below.
 export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
-  // The binding-neutral AS-5a record stays unjudged; AS-5b and AS-5c observe its OAuth refusal (Core 2518).
-  "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
   // The AS-1 fault accepts a lone unknown detail type (eb345be519 made the probe one entry). The detail-metadata case sends
   // the same unknown-type request, so it also sees the wrong decision.

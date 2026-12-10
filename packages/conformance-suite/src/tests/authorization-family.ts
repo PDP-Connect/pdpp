@@ -541,7 +541,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       [selection({ streams: [{ ...plain, fields: [] }] })],
     ],
     {
-      "AS-5a": "Binding-neutral Source validation capture for the request with both and neither selection forms",
+      "AS-5a": [0, 1],
       "AS-5b": [0, 1],
       "AS-5c": [0, 1, 2, 3],
     }
