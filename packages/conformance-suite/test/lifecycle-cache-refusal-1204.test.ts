@@ -123,3 +123,73 @@ it("a served revoked grant fails even when the control grant cannot be read", as
     assert.equal(await outcomeOf(suffix, noLiveControlFrom(denyFrom), defect), "fail", suffix);
   }
 });
+
+// AS-8 decides from the revoked token's own introspection answer. Each wrapper changes one answer of a conforming AS.
+const AS8 = "/signed-token-status-inactive-after-revocation-before-expiry";
+const introspectionTarget = (change: (answer: unknown, token: string, issued: readonly string[]) => unknown) => {
+  const deployment = createLifecycleDeployment();
+  const target = targetWith((read) => read);
+  return {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      open: async (time: number) => {
+        const fixture = await deployment.open(time);
+        if (!fixture?.introspect) {
+          return fixture;
+        }
+        const { introspect } = fixture;
+        const issued: string[] = [];
+        return {
+          ...fixture,
+          issue: async (options: Parameters<typeof fixture.issue>[0]) => {
+            const grant = await fixture.issue(options);
+            if (grant) {
+              issued.push(grant.accessToken);
+            }
+            return grant;
+          },
+          introspect: async (token: string) => change(await introspect(token), token, issued),
+        } as LifecycleFixture;
+      },
+    },
+  } as TargetAdapter;
+};
+const as8 = (target: TargetAdapter) => {
+  const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) => caseId.endsWith(AS8));
+  assert.ok(scenario);
+  return runCase(scenario, makeContext(target, []));
+};
+it("AS-8 passes a conforming AS and fails one that still answers active for the revoked token", async () => {
+  assert.equal(legacyOutcomeName((await as8(introspectionTarget((answer) => answer))).outcome), "pass");
+  // The second answer for the first issued token is the one after revocation; force it active.
+  let seen = 0;
+  const stale = introspectionTarget((answer, token, issued) => {
+    if (token === issued[0]) {
+      seen += 1;
+      return seen >= 2 ? { active: true } : answer;
+    }
+    return answer;
+  });
+  assert.equal(legacyOutcomeName((await as8(stale)).outcome), "fail");
+});
+it("AS-8 decides nothing from an answer without active, or when the control is no longer active", async () => {
+  let seen = 0;
+  const blank = introspectionTarget((answer, token, issued) => {
+    if (token === issued[0]) {
+      seen += 1;
+      return seen >= 2 ? {} : answer;
+    }
+    return answer;
+  });
+  assert.equal(legacyOutcomeName((await as8(blank)).outcome), "not-verified");
+  let controlReads = 0;
+  const expired = introspectionTarget((answer, token, issued) => {
+    if (token === issued[1]) {
+      controlReads += 1;
+      return controlReads >= 2 ? { active: false } : answer;
+    }
+    return answer;
+  });
+  assert.equal(legacyOutcomeName((await as8(expired)).outcome), "not-verified");
+});

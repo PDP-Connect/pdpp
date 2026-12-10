@@ -1341,6 +1341,11 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
       proof: `lifecycle-durability.test.ts: ${defect}`,
     }))
   ),
+  {
+    caseId: "AS-8/signed-token-status-inactive-after-revocation-before-expiry",
+    proof:
+      "lifecycle-cache-refusal-1204.test.ts: AS-8 fails a stand-in whose introspection of the revoked token answers active, and decides nothing from a blank answer or an inactive control",
+  },
   ...PASSIVE_OPERATOR_EVIDENCE_CASES.map(({ caseId }) => ({
     caseId,
     proof:

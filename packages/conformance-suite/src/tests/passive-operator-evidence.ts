@@ -26,7 +26,7 @@ import { evaluateOwnerViewSync, evaluateOwnerViewSyncRestart } from "../harness/
 import type { Evaluation } from "../harness/passive-findings.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, notRun, pass } from "../harness/runner.ts";
-import { evaluateAsSignedTokenStatus, evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
+import { evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
 import { evaluateSyncExpansion } from "../harness/sync-expansion-transcript.ts";
 import { evaluateWithheldRecord } from "../harness/withheld-record-evidence.ts";
 import type { CaseScope, Evidence } from "../report/result.ts";
@@ -188,13 +188,6 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "Recorded Core changes_since lists under client and owner credentials reject expand[] and expand_limit[...] independently with HTTP 400 invalid_request, with working same-credential sync controls.",
     "syncExpansion",
     (records, context) => evaluateSyncExpansion(records, targetStreamsUrl(context))
-  ),
-  passiveCase(
-    { requirementId: "AS-8" },
-    "signed-token-status-inactive-after-revocation-before-expiry",
-    "The AS's own records show a self-contained signed access token active before revocation and inactive after its acknowledged revocation, while the token is unexpired and a same-scope control stays active.",
-    "signedTokenStatus",
-    evaluateAsSignedTokenStatus
   ),
   passiveCase(
     { requirementId: "RS-3" },
