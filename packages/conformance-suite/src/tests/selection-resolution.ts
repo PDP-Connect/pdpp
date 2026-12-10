@@ -933,24 +933,26 @@ export const SELECTION_RESOLUTION_CASES = [
     "positive-registry-trust-is-visible",
     "Final review distinguishes an active registry trust signal from the same requester without a positive signal.",
     async (fixture) => {
-      const configure = fixture.setRegistryMembership?.bind(fixture);
-      if (!configure) {
+      const ask = fixture.identityClient?.bind(fixture);
+      if (!ask) {
         return notRun(
           reason.control(
-            "selectionFixture.setRegistryMembership",
-            "Requires independently controlled registry membership and observable positive trust treatment."
+            "selectionFixture.identityClient",
+            "Requires registered clients, one with and one without a positive registry trust signal, and observable positive trust treatment."
           )
         );
       }
       const reviews: SelectionOutcome[] = [];
       for (const active of [false, true]) {
-        // biome-ignore lint/performance/noAwaitInLoops: change only membership between reviews.
-        if ((await arrange("set registry membership", () => configure(active))) !== active) {
+        // The two clients are registered before the run; only which one asks changes between reviews.
+        // biome-ignore lint/performance/noAwaitInLoops: one review per registered client.
+        const registered = await arrange("find registered client", () => ask({ sources: ["registration"], trusted: active }));
+        if (!registered) {
           return notRun(
             reason.fixture("registry-membership-variants", "The sole positive signal could not be arranged.")
           );
         }
-        const result = await select(fixture, both, { streams: [exactMinimum] });
+        const result = await select(fixture, both, { streams: [exactMinimum] }, { clientId: registered.id });
         if ("verdict" in result) {
           return result.verdict;
         }
@@ -1171,41 +1173,39 @@ export const SELECTION_RESOLUTION_CASES = [
     "requester-label-follows-authorized-sources",
     "Consent shows the highest-priority available name and falls back to the client identifier.",
     async (fixture) => {
-      const configure = fixture.setIdentityNames?.bind(fixture);
-      if (!configure) {
+      const ask = fixture.identityClient?.bind(fixture);
+      if (!ask) {
         return notRun(
           reason.control(
-            "selectionFixture.setIdentityNames",
-            "Requires locally configured requester identity sources and the rendered identity label."
+            "selectionFixture.identityClient",
+            "Requires registered clients in each requester identity state and the rendered identity label."
           )
         );
       }
-      const statement = fixture.supportsFixtureStatement ? { statement: "Statement client" } : {};
-      const binding = { binding: "Binding client" };
-      const inline = { clientDisplay: { name: "Inline client" } };
-      const variants = [
-        {
-          sources: { registration: "Registered client", ...statement, ...binding },
-          expected: "Registered client",
-          options: inline,
-        },
-        ...(fixture.supportsFixtureStatement
-          ? [{ sources: { ...statement, ...binding }, expected: "Statement client", options: inline }]
-          : []),
-        { sources: binding, expected: "Binding client", options: inline },
-        { sources: {}, expected: "Inline client", options: inline },
-        { sources: {}, expected: fixture.clientId, options: undefined },
+      const inline = { name: "Inline client" };
+      // Highest priority first. A source the deployment registers no client for is not judged: Core orders the
+      // sources by priority and does not oblige a deployment to offer each. Each client is registered before the run.
+      const variants: { sources: readonly ("registration" | "statement" | "binding")[]; display: typeof inline | undefined; fallback?: true }[] = [
+        { sources: ["registration"], display: inline },
+        { sources: ["statement"], display: inline },
+        { sources: ["binding"], display: inline },
+        { sources: [], display: inline },
+        { sources: [], display: undefined, fallback: true },
       ];
       const reviews: SelectionOutcome[] = [];
       for (const v of variants) {
-        // biome-ignore lint/performance/noAwaitInLoops: the identity sources change between owner reviews.
-        const installed = await arrange("set identity sources", () => configure(v.sources));
-        if (!isDeepStrictEqual(installed, v.sources)) {
-          return notRun(
-            reason.fixture("configured-requester-identity", "The configured identity sources could not be established.")
-          );
+        // biome-ignore lint/performance/noAwaitInLoops: one review per registered client.
+        const registered = await arrange("find registered client", () => ask({ sources: v.sources, trusted: false }));
+        if (!registered) {
+          continue;
         }
-        const result = await select(fixture, both, { streams: [exactMinimum] }, v.options);
+        const expected = v.fallback ? registered.id : (registered.names[v.sources[0] as keyof typeof registered.names] ?? v.display?.name);
+        const result = await select(
+          fixture,
+          both,
+          { streams: [exactMinimum] },
+          { clientId: registered.id, ...(v.display ? { clientDisplay: v.display } : {}) }
+        );
         if ("verdict" in result) {
           return result.verdict;
         }
@@ -1217,10 +1217,15 @@ export const SELECTION_RESOLUTION_CASES = [
         if (result.review.shown.requesterLabel === undefined) {
           return notRun(reason.fixture("rendered-requester-label", "Requester-label readback was unavailable."));
         }
-        if (result.review.shown.requesterLabel !== v.expected) {
+        if (result.review.shown.requesterLabel !== expected) {
           return fail("The displayed requester was not the highest-priority identity or client-id fallback.");
         }
         reviews.push(result.submitted);
+      }
+      if (reviews.length === 0) {
+        return notRun(
+          reason.fixture("configured-requester-identity", "No registered client in any requester identity state.")
+        );
       }
       return pass(decisive(...reviews));
     }

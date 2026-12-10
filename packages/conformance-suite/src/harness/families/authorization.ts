@@ -12,7 +12,8 @@ import type {
   DeclarationFetchTrace,
   DeclarationLabel,
   IdentifierElection,
-  IdentityNames,
+  IdentityClient,
+  IdentityState,
   SelectionReviewTerms,
 } from "../selection-fixture.ts";
 
@@ -77,13 +78,14 @@ export interface AuthorizationControls extends FamilyControls {
     readonly field: string;
     readonly schema: { readonly type: readonly string[]; readonly format: "date" | "date-time" };
   } | null>;
+  /** The client registered before the run in a requester identity state (see IdentityClient), or null when none. */
+  readonly identityClient?: (state: IdentityState) => Promise<IdentityClient | null>;
   /** Independently supplied identifier selected by the owner for this client, when observable. */
   readonly identifierForElection?: (clientId: string) => Promise<string | null>;
   /** Replace the synthetic persisted state and report whether its reader accepted it. */
   readonly loadAuthorizationState: (state: unknown) => Promise<boolean>;
   /** Changes synthetic eligibility without publishing public capabilities. */
   readonly publishNextDeclaration: () => Promise<{ readonly version: string; readonly addedField: string }>;
-  readonly setClientIdentityNames: (names: IdentityNames, trusted: boolean) => Promise<void>;
   readonly setDeclarationLabel: (text: string) => Promise<void>;
   readonly setEligibility: (eligibility: OwnerEligibility) => Promise<void>;
   readonly setIdentifierElection: (clientId: string, election: IdentifierElection) => Promise<boolean>;

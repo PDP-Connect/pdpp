@@ -352,6 +352,29 @@ export interface IdentityNames {
   readonly statement?: string;
 }
 
+/** A requester identity state a case needs to observe: which authorized name sources the requester has, and whether the
+ * deployment's registry gives it a positive trust signal. */
+export interface IdentityState {
+  readonly sources: readonly (keyof IdentityNames)[];
+  readonly trusted: boolean;
+}
+
+/**
+ * The client a deployment registered, before the run, in an identity state. A case asks for the client in the state it
+ * needs and runs the ordinary request as that client; it never changes a client's registered identity. `names` are the
+ * authorized names the client carries, as the deployment holds them (the case compares what the review shows to them).
+ */
+export interface IdentityClient {
+  readonly id: string;
+  readonly names: IdentityNames;
+  readonly redirectUri: string;
+}
+
+/** The names (and no others) a client in `state` carries, drawn from `names`; a stand-in or target uses it to build one. */
+export function identityNamesFor(state: IdentityState, names: Required<IdentityNames>): IdentityNames {
+  return Object.fromEntries(state.sources.map((source) => [source, names[source]]));
+}
+
 export interface SelectionSubmission {
   readonly choose?: (choice: OwnerSelection) => Promise<OwnerSelectionResult | null>;
   readonly outcome: SelectionOutcome;
@@ -468,12 +491,9 @@ export interface SelectionFixture {
   >;
   /** The ordinary synthetic result delivery, plus one fresh code redeemed without the client's proof. */
   readonly resultDelivery?: () => Promise<ResultDeliveryTrace | null>;
-  /** Set local authorized name sources for this disposable identity. Return independent readback of the validated
-   * inputs; null if the requested combination is unavailable. Do not resolve a remote client document. */
-  readonly setIdentityNames?: (names: IdentityNames) => Promise<IdentityNames | null>;
-  /** Activate or deactivate a preconfigured local registry membership as the sole positive trust signal.
-   * Return its independently read active state; null when the deployment cannot arrange this. */
-  readonly setRegistryMembership?: (active: boolean) => Promise<boolean | null>;
+  /** The client the deployment registered before this run in the given requester identity state, or null when it
+   * registered none in that state. Pass its id as `submit`'s `clientId`; no registered identity is changed. */
+  readonly identityClient?: (state: IdentityState) => Promise<IdentityClient | null>;
   readonly statementDeclaration?: {
     readonly stream: string;
     readonly field: string;
@@ -490,7 +510,7 @@ export interface SelectionFixture {
    */
   readonly submit: (
     details: readonly unknown[],
-    options?: { readonly clientDisplay: Readonly<Record<string, string>> }
+    options?: { readonly clientDisplay?: Readonly<Record<string, string>>; readonly clientId?: string }
   ) => Promise<SelectionSubmission | null>;
   readonly supportsFixtureStatement?: boolean;
   /** Exact declarations installed through the ordinary path, read back independently of the rendered approval. */
