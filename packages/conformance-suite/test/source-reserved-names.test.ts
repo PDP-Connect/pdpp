@@ -73,3 +73,23 @@ test("an observed update time must use source_updated_at; no timestamps is Not a
   assert.equal((await run("id", ["modifiedAt"])).outcome, "not-verified");
   assert.equal((await run("source_updated_at", [])).outcome, "not-applicable");
 });
+
+test("a similarly named field is not an alternative when its stream uses the reserved timestamp", async () => {
+  const run = (streams: readonly (readonly string[])[]) =>
+    runLegacyFamilyCase(registeredCase(), {
+      families: {
+        sourceArtifacts: {
+          kind: "sourceArtifacts",
+          limits: [],
+          declaration: {
+            streams: streams.map((names) => ({
+              schema: { properties: Object.fromEntries(names.map((name) => [name, { type: "string" }])) },
+            })),
+          },
+          platformFieldNames: PLATFORM_FIELDS,
+        },
+      },
+    });
+  assert.equal((await run([["source_created_at", "created_at"]])).outcome, "pass");
+  assert.equal((await run([["source_created_at"], ["created_at"]])).outcome, "fail");
+});
