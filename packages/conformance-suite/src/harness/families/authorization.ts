@@ -216,6 +216,16 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly entryPoints?: readonly string[];
   /** Clients hosted on the synthetic HTTPS origin. No preregistration is performed. */
   readonly hostedClients?: Readonly<Record<"valid" | "invalid" | "policyDenied", AuthorizationFamily["client"]>>;
+  /**
+   * How the suite proves that a client's instance handle is the connection the owner reviewed, where the review names
+   * the owner's own id and the grant the client's handle. `client` reads a stream's records with the client's token;
+   * `owner` reads the same stream with the owner's token for the reviewed source. Both are plain Resource Server
+   * reads; the suite compares the records they return.
+   */
+  readonly instanceRecords?: {
+    readonly client: (token: string, stream: string) => Promise<Response>;
+    readonly owner: (stream: string) => Promise<Response>;
+  };
   /** Authenticated RS observation or its co-located equivalent. */
   readonly introspect?: (token: string) => Promise<unknown>;
   readonly metadataUrl: string;
