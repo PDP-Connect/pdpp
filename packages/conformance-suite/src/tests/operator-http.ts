@@ -1718,7 +1718,9 @@ export const OPERATOR_HTTP_CASES = [
         confirmed(read) &&
         isDeepStrictEqual(recordEnvelope(read)?.data, retainedGrant.rows)
         ? pass([...readEvidence(read)])
-        : fail("The HTTP contract or new declaration version changed enforcement of the recognized retained grant.");
+        : fail("The HTTP contract or new declaration version changed enforcement of the recognized retained grant.", [
+            ...readEvidence(read),
+          ]);
     }
   ),
 ] as const;
