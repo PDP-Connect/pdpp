@@ -144,6 +144,17 @@ const identity = defineCase("producer-rejects-mismatched-record-identity", ["4.6
   return seen.outcome();
 });
 
+const MAX_PAGES = 50;
+
+function bothSeen(
+  collected: readonly Record<string, unknown>[],
+  stream: string,
+  served: string,
+  ids: readonly string[]
+): boolean {
+  return ids.every((id) => collected.some((row) => matchesRow(row, id, stream, served)));
+}
+
 const jsonAndPathKeys = {
   ...defineCase("producer-keys-stay-literal-in-json-and-decode-once-in-paths", ["4.6-7b", "RS-2c"], async (family) => {
     const { instance, path, stream, submit } = producer(family);
@@ -161,7 +172,30 @@ const jsonAndPathKeys = {
     const servedExact = servedHandle(exact, instance);
     const json = new Observation("Canonical record keys in JSON grant scopes and response IDs", true);
     const httpPath = new Observation("HTTP path keys against two distinct stored literal spellings", true);
-    const broad = await json.get(family, path, { token: both.token, headers: HEADERS, query: { limit: LIST_LIMIT } });
+    // Core 2218 pages a list (max 100): follow next_cursor with the same request context until both keys are seen.
+    const broadRows: Record<string, unknown>[] = [];
+    let broad = await json.get(family, path, { token: both.token, headers: HEADERS, query: { limit: LIST_LIMIT } });
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      if (!decodedListReply(broad)) {
+        break;
+      }
+      broadRows.push(...dataOf(broad));
+      const { has_more: hasMore, next_cursor: next } = object(broad.json);
+      if (
+        hasMore !== true ||
+        typeof next !== "string" ||
+        !next ||
+        bothSeen(broadRows, stream, served, [literal, escaped])
+      ) {
+        break;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the previous page.
+      broad = await json.get(family, path, {
+        token: both.token,
+        headers: HEADERS,
+        query: { limit: LIST_LIMIT, cursor: next },
+      });
+    }
     const narrow = await json.get(family, path, { token: exact.token, headers: HEADERS, query: { limit: LIST_LIMIT } });
     const read = (id: string, token: string, handle: string) =>
       httpPath.get(family, `${path}/${encodeURIComponent(id)}`, {
@@ -184,7 +218,7 @@ const jsonAndPathKeys = {
     listDecision(
       json,
       broad,
-      [literal, escaped].every((id) => dataOf(broad).some((row) => matchesRow(row, id, stream, served))),
+      bothSeen(broadRows, stream, served, [literal, escaped]),
       "The broad read decoded or encoded a stored JSON key."
     );
     listDecision(

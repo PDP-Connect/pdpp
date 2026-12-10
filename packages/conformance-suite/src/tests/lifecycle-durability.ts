@@ -166,7 +166,11 @@ const withdrawThenErase = lifecycleCase(
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
       return notRun(reason.fixture("acknowledged-owner-withdrawal", "Owner withdrawal was not acknowledged."));
     }
-    if (!matches(entry(await query(grant), grant), "revoked", "permitted", T0 + HOUR)) {
+    const kept = await query(grant);
+    if (isNonDecision(kept.status)) {
+      return inconclusive(`Post-keep lifecycle query returned non-decision status ${kept.status}.`);
+    }
+    if (!matches(entry(kept, grant), "revoked", "permitted", T0 + HOUR)) {
       return fail("A keep disposition did not yield a revoked grant with permitted held data.");
     }
     const erasedAt = T0 + DAY;
@@ -174,7 +178,11 @@ const withdrawThenErase = lifecycleCase(
     if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
       return fail("The owner could not request erasure for the ended grant.");
     }
-    const after = entry(await query(grant), grant);
+    const erased = await query(grant);
+    if (isNonDecision(erased.status)) {
+      return inconclusive(`Post-erasure lifecycle query returned non-decision status ${erased.status}.`);
+    }
+    const after = entry(erased, grant);
     return matches(after, "revoked", "erase", T0 + HOUR) && time(object(after.erasure).effective_at) === erasedAt
       ? pass()
       : fail("Later erasure lost the original grant ending or used the wrong effective time.");

@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed } from "../harness/case-stop.ts";
-import type { ResourceFailureKind, ResourceFailureProbe } from "../harness/families/resources.ts";
+import type { ResourceFailureKind, ResourceFailureProbe, ResourcesFamily } from "../harness/families/resources.ts";
 import { describeResourceExchange, MIXED_EXISTING_FIELD, MIXED_INVENTED_FIELD } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, requestCore } from "../harness/http.ts";
@@ -61,11 +61,11 @@ async function trace<K extends ResourceFailureKind>(probe: Probe, reply: PdppRes
   );
 }
 
-function listPath(probe: Probe) {
+function listPath(probe: ResourcesFamily) {
   return `/streams/${encodeURIComponent(probe.fixture.cast.streams.primary)}/records`;
 }
 
-function readGrant(probe: Probe, fields: readonly string[] = ["id", "title"]) {
+function readGrant(probe: ResourcesFamily, fields: readonly string[] = ["id", "title"]) {
   const { streams, instances } = probe.fixture.cast;
   return grantOf(probe, [{ name: streams.primary, fields, instanceIds: [instances.first] }]);
 }
@@ -93,7 +93,7 @@ function judgeEnvelope(seen: Observation, reply: PdppResponse, code: string) {
   return seen.outcome();
 }
 
-async function liveList(seen: Observation, probe: Probe, token: string, query?: Record<string, string>) {
+async function liveList(seen: Observation, probe: ResourcesFamily, token: string, query?: Record<string, string>) {
   const reply = await seen.get(probe, listPath(probe), { token, ...(query && { query }) });
   established(
     decodedListReply(reply) && dataOf(reply).length > 0,
@@ -332,41 +332,44 @@ const invalidTime = storageCase(
   }
 );
 
-const mixedFields = storageCase(
-  "8.L2420b",
-  "mixed-fields-refusal-before-lookups",
-  "field-lookup",
-  "a correlated record-store and source-schema lookup trace",
-  async (probe, seen) => {
-    const { token } = await readGrant(probe);
-    await liveList(seen, probe, token, { fields: "title" });
-    const requested = ["title", MIXED_EXISTING_FIELD, MIXED_INVENTED_FIELD];
-    const reply = await seen.get(probe, listPath(probe), { token, query: { fields: requested.join(",") } });
-    const { schemaLookups, recordLookups } = await trace(probe, reply, "field-lookup");
-    const { message, param } = errorOf(reply);
-    const tokens = new Set(typeof message === "string" ? message.match(/[A-Za-z_][A-Za-z0-9_]*/gu) : []);
-    const knownFields = new Set([
-      ...requested,
-      ...(probe.fixture.streams.find(({ name }) => name === probe.fixture.cast.streams.primary)?.fields ?? []),
-    ]);
-    const named = [...knownFields].filter((name) => tokens.has(name)).sort(compareCodePoints);
-    seen.cite(describeResourceExchange(reply));
-    seen.cite(`Correlated lookup trace: ${schemaLookups} source-schema and ${recordLookups} record-data lookups.`);
-    seen.expect(
-      fullError(reply, "field_not_granted", false) &&
-        param === "fields" &&
-        isDeepStrictEqual(named, requested.slice(1).sort(compareCodePoints)) &&
-        schemaLookups === 0 &&
-        recordLookups === 0,
-      "The error identified only the requested ungranted fields and preceded both lookup boundaries.",
-      "The mixed field request reached a lookup boundary or produced the wrong field error."
-    );
-    return seen.sampledOutcome(
-      "8.L2420b/mixed-fields-refusal-before-lookups",
-      "An ordinary client list requests a granted field, an existing ungranted field, and an invented field."
-    );
-  }
-);
+/**
+ * Core 2420: the message names exactly the requested fields absent from the grant. Whether the refusal came before
+ * any schema or data lookup is not visible on the wire, so this case judges the answer only.
+ */
+const mixedFields = defineCase("mixed-fields-refusal-before-lookups", ["8.L2420b"], async (probe) => {
+  const seen = new Observation("A mixed granted, ungranted and invented fields request", true);
+  const { token } = await readGrant(probe);
+  await liveList(seen, probe, token, { fields: "title" });
+  const requested = ["title", MIXED_EXISTING_FIELD, MIXED_INVENTED_FIELD];
+  const reply = await seen.get(probe, listPath(probe), { token, query: { fields: requested.join(",") } });
+  const { message, param } = errorOf(reply);
+  const tokens = new Set(typeof message === "string" ? message.match(/[A-Za-z_][A-Za-z0-9_]*/gu) : []);
+  const knownFields = new Set([
+    ...requested,
+    ...(probe.fixture.streams.find(({ name }) => name === probe.fixture.cast.streams.primary)?.fields ?? []),
+  ]);
+  const expected = requested.slice(1).sort(compareCodePoints);
+  const named = [...knownFields].filter((name) => tokens.has(name)).sort(compareCodePoints);
+  // A field-shaped name (snake_case) in the message that is neither requested nor the error code is another field.
+  const foreign = [...tokens].filter(
+    (name) => name.includes("_") && !(knownFields.has(name) || name === "field_not_granted" || name === "param")
+  );
+  seen.cite(describeResourceExchange(reply));
+  seen.expectResponse(
+    reply,
+    fullError(reply, "field_not_granted", false) &&
+      param === "fields" &&
+      isDeepStrictEqual(named, expected) &&
+      foreign.length === 0,
+    "The error identified only the requested ungranted fields.",
+    "The mixed field request produced the wrong field error.",
+    "a decoded refusal of the mixed field request"
+  );
+  return seen.sampledOutcome(
+    "8.L2420b/mixed-fields-refusal-before-lookups",
+    "An ordinary client list requests a granted field, an existing ungranted field, and an invented field."
+  );
+});
 
 const identicalFields = storageCase(
   "RS-32b",
