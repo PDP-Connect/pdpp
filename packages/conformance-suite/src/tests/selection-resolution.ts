@@ -470,6 +470,13 @@ async function setupControl(fixture: SelectionFixture) {
   return finish(await select(fixture, both, { streams: [fieldMinimum] }));
 }
 
+/**
+ * The inclusion arm's owner choice: only the field the fixture declares removable is unticked. The schema-required floor
+ * (`id`) stays ticked, since Core 1250 lets the owner narrow only down to a stream's schema-required fields, and every
+ * `minimum.fields` member stays too.
+ */
+const inclusionChoice = { ...fieldMinimum, fields: [FIXTURE.floor, FIXTURE.minimum] };
+
 /** The grant a field-only narrowing issues: the stream's requested time window is unchanged. */
 const setupGrant = (grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture) =>
   narrowedGrant(grant, fixture, undefined, DATE_RANGE);
@@ -620,7 +627,9 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
   const exercise = async (fixture: SelectionFixture): Promise<CaseVerdict> => {
     // Only the time-minimum case is about a date narrowing; the others set up with fields alone. The fields-only
     // control is the inclusion arm: its approval and token exchange are the exchanges its verdict rests on.
-    const control = timeSubject ? await narrowingControl(fixture) : await decidingRun(() => setupControl(fixture));
+    const control = timeSubject
+      ? await narrowingControl(fixture)
+      : await decidingRun(async () => finish(await select(fixture, both, { streams: [inclusionChoice] })));
     if ("verdict" in control) {
       return timeSubject ? control.verdict : inclusionSetupVerdict(control.verdict);
     }
@@ -1787,7 +1796,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "A retained stream satisfies its minimum, and an optional stream whose minimum is not met is omitted when the other stream is approved.",
     narrowingSubject(async (fixture) => {
       const payload = detail([optional, mainStream]);
-      const kept = { streams: [optional, fieldMinimum] };
+      const kept = { streams: [optional, inclusionChoice] };
       // The inclusion arm: its approval and token exchange are the exchanges its verdict rests on.
       const control = await decidingRun(async () => finish(await select(fixture, payload, kept)));
       if ("verdict" in control) {
