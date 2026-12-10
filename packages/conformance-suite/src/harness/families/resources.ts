@@ -428,7 +428,8 @@ export interface OwnerBlobScopeFixture {
     readonly token: string;
     readonly identity: OwnerScopeWitness;
     readonly operations: readonly string[];
-    readonly control?: { readonly stream: string; readonly id: string };
+    /** A record this credential reads, and its connection when that is not the blob's: a connection or source scope reads only its own. */
+    readonly control?: { readonly stream: string; readonly id: string; readonly instanceId?: string };
   }[];
 }
 
