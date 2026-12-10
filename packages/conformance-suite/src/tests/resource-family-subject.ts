@@ -39,15 +39,15 @@ function sameSubject(value: unknown, internalId: string): boolean {
 }
 
 /**
- * The RS-to-AS introspection calls the target captured, or none when it does not capture them: a missing capture control
- * only rules out this witness, and the authorization server's own introspection answer can still supply one.
+ * The RS-to-AS introspection calls the target captured, or undefined when it does not capture them. A missing capture
+ * control leaves no witness, so the case reaches the named positive-control need.
  */
 function capturedCalls(family: ResourcesFamily) {
   try {
-    return family.introspection?.calls() ?? [];
+    return family.introspection?.calls();
   } catch (error) {
     if (error instanceof CaseStop && error.outcome.reason.code.startsWith("control:")) {
-      return [];
+      return;
     }
     throw error;
   }
@@ -57,8 +57,17 @@ function capturedCalls(family: ResourcesFamily) {
  * The RS-to-AS introspection calls the target captured since `from` include an authenticated client answer for this
  * grant naming the subject. A call for another grant witnesses nothing about this bearer.
  */
-function capturedWitness(family: ResourcesFamily, from: number, grantId: string, internalId: string): boolean {
-  return capturedCalls(family)
+function capturedWitness(
+  family: ResourcesFamily,
+  from: number | undefined,
+  grantId: string,
+  internalId: string
+): boolean {
+  // Capture unavailable when the case began: no window, so a call made before the case can never count.
+  if (from === undefined) {
+    return false;
+  }
+  return (capturedCalls(family) ?? [])
     .slice(from)
     .some(
       (call) =>
@@ -70,9 +79,9 @@ function capturedWitness(family: ResourcesFamily, from: number, grantId: string,
     );
 }
 
-/** How many RS-to-AS introspection calls the target had captured before a case's reads. */
-export function introspectionMark(family: ResourcesFamily): number {
-  return capturedCalls(family).length;
+/** How many RS-to-AS introspection calls the target had captured before a case's reads; undefined without capture. */
+export function introspectionMark(family: ResourcesFamily): number | undefined {
+  return capturedCalls(family)?.length;
 }
 
 /**
@@ -87,7 +96,7 @@ export function requireSubjectWitness(
   seen: Observation,
   grant: ResourceGrant,
   internalId: string,
-  mark: number
+  mark: number | undefined
 ): void {
   if (seen.failed || seen.undecided) {
     return;
