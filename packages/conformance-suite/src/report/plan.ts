@@ -489,9 +489,16 @@ function legacyRecordVerdict(
     return aggregate;
   }
   const verdict = aggregate.byRecord?.[item.requirement.id] ?? missingRecordVerdict(item, legacy, aggregate);
+  // A per-record verdict is the case's own judgement of one record; the exchanges the case recorded while deciding
+  // belong to the case, so a record that passed on them keeps them when its verdict carries none of its own.
+  const inherited =
+    verdict.outcome === "pass" && !("evidence" in verdict) && aggregate.evidence
+      ? { evidence: aggregate.evidence }
+      : {};
   return {
     caseId: legacy.caseId,
     assertion: legacy.partial?.reason ?? item.requirement.text,
+    ...inherited,
     ...verdict,
   };
 }
