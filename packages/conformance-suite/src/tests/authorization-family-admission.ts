@@ -40,7 +40,7 @@ import {
 import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./authorization-profile-absence.ts";
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { renderedConsentText } from "./consent-artifact.ts";
-import { DATE_RANGE, INSTANT_RANGE } from "./selection-request-shape.ts";
+import { DATE_RANGE, INSTANT_RANGE, ORDINARY_INSTANT_RANGE } from "./selection-request-shape.ts";
 
 const source = { id: "urn:conformance:source:admission", kind: "connector" };
 const declaration = {
@@ -851,8 +851,10 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const timed = (time_range: unknown) => [
       selection({ streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range }] }),
     ];
-    const publiclyInvalid = timed({ since: INSTANT_RANGE.until, until: INSTANT_RANGE.since });
-    const publiclyValid = timed(INSTANT_RANGE);
+    // An ordinary range, one hour wide and aligned to the millisecond, so the valid control does not depend on how a
+    // product treats sub-millisecond digits (AS-27f judges that). The invalid request is the same range reversed.
+    const publiclyInvalid = timed({ since: ORDINARY_INSTANT_RANGE.until, until: ORDINARY_INSTANT_RANGE.since });
+    const publiclyValid = timed(ORDINARY_INSTANT_RANGE);
     const entries = entryPointsOf(client);
     const sendEach = (details: readonly unknown[]) =>
       Promise.all(entries.map((entry) => sendOn(client, entry, details)));

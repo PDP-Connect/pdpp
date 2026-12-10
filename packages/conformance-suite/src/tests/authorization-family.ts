@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseLanguageTag } from "bcp-47";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { StopOutcome } from "../harness/case-stop.ts";
 import { stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
@@ -63,6 +64,13 @@ import { retainedPresetName, retainedViewName } from "./retained-selection-names
 import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
 
 import { LEAP_SECOND_RANGE } from "./selection-resolution.ts";
+
+// One hour wide, with sub-millisecond digits on both bounds: Core 1202 forbids rounding a bound, and Core 1508 compares
+// date-times at their stated precision, so this range is valid and must reach approval with its digits intact.
+const SUB_MILLISECOND_HOUR_RANGE = {
+  since: "2026-01-01T00:00:00.123456789Z",
+  until: "2026-01-01T01:00:00.123456789Z",
+};
 
 const AS_27F_RECORDS = [
   "AS-27f",
@@ -912,7 +920,18 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         // The same two streams without a time bound: the owner's page approving it shows that a refusal below belongs to
         // the bounds. A refusal of this control stays Not run: the page was never shown to work.
         await issue(family, selection({ streams: [plain, instant] }));
-        const issued = await issueBounded(family, selection({ streams: [dated, timestamped] }));
+        // Both requests are valid under Core 1508. The owner's page or the product refusing either is the decisive
+        // observation, so every exchange of these two steps is kept as deciding.
+        const hourWide = await decidingRun(() =>
+          issueBounded(
+            family,
+            selection({ streams: [dated, { ...instant, time_range: SUB_MILLISECOND_HOUR_RANGE }] })
+          )
+        );
+        if ("refusal" in hourWide) {
+          return { byRecord: Object.fromEntries(AS_27F_RECORDS.map((id) => [id, hourWide.refusal])) };
+        }
+        const issued = await decidingRun(() => issueBounded(family, selection({ streams: [dated, timestamped] })));
         if ("refusal" in issued) {
           return { byRecord: Object.fromEntries(AS_27F_RECORDS.map((id) => [id, issued.refusal])) };
         }
@@ -924,7 +943,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           );
         const onDate = constraintOf(FIXTURE.stream);
         const onInstant = constraintOf(FIXTURE.dateTime);
-        const evidence = await exchangeEvidence(response);
+        const evidence = await exchangeEvidence(hourWide.response, response);
         const verdictOf = (matches: boolean, success: string, failure: string) =>
           withExchangeEvidence(
             observed("Time-bounded grants over a date field and a date-time field", matches, success, failure),
@@ -941,7 +960,17 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           [issued.since, issued.until].every(
             (bound) => bound === undefined || (typeof bound === "string" && format.test(bound))
           );
-        const keptExactly = boundsKept(onDate, DATE_RANGE) && boundsKept(onInstant, INSTANT_RANGE);
+        const onHourWide = record(
+          record(
+            Array.isArray(hourWide.grant.streams)
+              ? hourWide.grant.streams.find((row) => record(row).name === FIXTURE.dateTime)
+              : undefined
+          ).time_constraint
+        );
+        const keptExactly =
+          boundsKept(onDate, DATE_RANGE) &&
+          boundsKept(onInstant, INSTANT_RANGE) &&
+          boundsKept(onHourWide, SUB_MILLISECOND_HOUR_RANGE);
         const boundsSuccess =
           "Each issued bound is the bound the client sent, with its zone and fractional digits unchanged.";
         const boundsFailure =

@@ -48,6 +48,11 @@ export const INSTANT_RANGE = {
   since: "2026-01-01T01:00:00.123456789+01:00",
   until: "2026-01-01T00:00:00.123456790Z",
 };
+/** One hour wide, aligned to the millisecond: valid whatever a product does with finer digits. */
+export const ORDINARY_INSTANT_RANGE = {
+  since: "2026-01-01T00:00:00.000Z",
+  until: "2026-01-01T01:00:00.000Z",
+};
 // Both bounds of the request and of its minimum are date-times, so the pair is consistent: only the retained consent_time_field's
 // format (FIXTURE.timeFieldFormat, a date) makes either wrong. The valid control is the date-bounded mainStream.
 const DATE_TIME_RANGE = { since: "2026-01-01T00:00:00Z", until: "2026-02-01T00:00:00Z" };
