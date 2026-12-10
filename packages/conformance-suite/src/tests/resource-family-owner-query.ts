@@ -724,34 +724,32 @@ const invalidExpandError: Inspect = async (probe) => {
   const stream = probe.family.fixture.ownerQuery?.expansion?.stream ?? probe.primary;
   const { document, reply } = await probe.metadata(stream);
   const expansionNames = rows(object(document.query).expand).map((entry) => object(entry).name);
-  const expandable = needed(
-    expansionNames.find((name): name is string => typeof name === "string"),
-    reason.fixture(
-      "advertised-expansion-exercise-positive-control",
-      "An advertised expansion to exercise as a positive control"
-    )
-  );
-  const structural = needed(
-    rows(document.relationships)
-      .map((entry) => object(entry).name)
-      .find((name): name is string => typeof name === "string" && !expansionNames.includes(name)),
-    reason.fixture(
-      "advertised-structural-relation-does-not",
-      "An advertised structural relation that does not appear in query.expand"
-    )
-  );
-  probe.control(true, "a structural relation and a separately advertised expansion", reply);
-  const expanded = await probe.list(stream, { "expand[]": expandable });
+  const expandable = expansionNames.find((name): name is string => typeof name === "string");
+  const relationships = rows(document.relationships)
+    .map((entry) => object(entry).name)
+    .filter((name): name is string => typeof name === "string");
+  const structural = relationships.find((name) => !expansionNames.includes(name));
+  // Without a declared relation every requested relation is undeclared, so the refusal is judged alone.
+  const undeclared = "pdpp_conformance_undeclared_relation";
+  const target = structural ?? undeclared;
   probe.control(
-    ownerList(expanded) && dataOf(expanded).some((row) => Object.hasOwn(object(row.expanded), expandable)),
-    "a working declared expansion on the same stream",
-    expanded
+    !expansionNames.includes(target),
+    structural ? "a structural relation that is not in query.expand" : "a relation name absent from query.expand",
+    reply
   );
-  const refused = await probe.list(stream, { "expand[]": structural });
+  if (expandable !== undefined) {
+    const expanded = await probe.list(stream, { "expand[]": expandable });
+    probe.control(
+      ownerList(expanded) && dataOf(expanded).some((row) => Object.hasOwn(object(row.expanded), expandable)),
+      "a working declared expansion on the same stream",
+      expanded
+    );
+  }
+  const refused = await probe.list(stream, { "expand[]": target });
   probe.refusal(
     refused,
     matchesResourceErrorTable(refused, "invalid_expand"),
-    "HTTP 400 invalid_expand with type invalid_request_error for a non-expandable relation"
+    "HTTP 400 invalid_expand with type invalid_request_error for a relation absent from query.expand"
   );
 };
 

@@ -19,19 +19,20 @@
 import type { PassiveOperatorEvidence } from "../harness/adapter.ts";
 import { evaluateOwnerDetailExpansion } from "../harness/detail-expansion-transcript.ts";
 import { evaluateAsGrantIntegrity, evaluateRsGrantIntegrity } from "../harness/grant-integrity-audit.ts";
-import { requestCore } from "../harness/http.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
+import { isNonDecision, requestCore } from "../harness/http.ts";
 import { evaluateLiveUpstreamScope } from "../harness/live-upstream-scope.ts";
 import { evaluateOwnerDelete } from "../harness/owner-delete-transcript.ts";
 import { evaluateOwnerViewSync, evaluateOwnerViewSyncRestart } from "../harness/owner-view-sync-evidence.ts";
 import { type Evaluation, unobserved } from "../harness/passive-findings.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, notRun, pass } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
 import { evaluateSyncExpansion } from "../harness/sync-expansion-transcript.ts";
 import { evaluateWithheldRecord } from "../harness/withheld-record-evidence.ts";
-import type { CaseScope, Evidence } from "../report/result.ts";
+import type { CaseScope } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { object } from "./record-wire.ts";
+import { object, rows } from "./record-wire.ts";
 
 const SENTENCE_END = /\.$/u;
 
@@ -88,82 +89,51 @@ function targetStreamsUrl(context: CaseContext): URL {
   return new URL(context.path("/streams/"), context.adapter.baseUrl);
 }
 
-/** Owner metadata advertises a name in query.expand and declares its target in relationships. */
-function hasDeclaredExpansion(document: Record<string, unknown>, allowedStreams: ReadonlySet<string>): boolean {
-  const advertised = object(document.query)?.expand;
-  const { relationships } = document;
-  if (!(Array.isArray(advertised) && Array.isArray(relationships))) {
-    return false;
-  }
-  return advertised.some((entry: unknown) => {
-    const name = object(entry)?.name;
-    if (typeof name !== "string" || !name.trim()) {
-      return false;
-    }
-    const declarations = relationships
-      .map((item: unknown) => object(item))
-      .filter((item) => item?.name === name.trim());
-    if (declarations.length !== 1) {
-      return false;
-    }
-    const target = declarations[0]?.stream;
-    return typeof target === "string" && allowedStreams.has(target);
-  });
-}
-
 const clientDetailExpansion = {
   clauseId: "8.13-7",
   caseId: "8.13-7/recorded-client-detail-expansion-refusal",
   assertion:
-    "Core client detail refuses expansion with HTTP 400 invalid_request; this case observes only the owner's advertised relation, not the client reply or declaration lookup order.",
+    "A client-token single-record read that sends expand[] is refused with HTTP 400 invalid_request, whether or not the product declares any expansion. The declared-relation leg and the declaration lookup order are not observed.",
   observation: { kind: "protocol-visible" },
   async run({ adapter, streams, path }) {
-    const names = new Set(streams.map(({ name }) => name).filter((name) => name && name !== "." && name !== ".."));
-    if (names.size === 0) {
-      return notRun(reason.fixture("seeded-streams", "A seeded stream for the ordinary owner metadata read."));
+    const stream = streams[0];
+    if (!stream) {
+      return notRun(reason.fixture("seeded-streams", "A seeded stream for the ordinary client reads."));
     }
-    const owner = await adapter.ownerToken().catch(() => null);
-    if (!owner) {
-      return notRun(reason.fixture("live-owner-expansion-metadata", "An ordinary owner metadata read in this run."));
+    const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
+    if (!grant) {
+      return notRun(reason.control("issueGrant", "The target could not issue a grant for a seeded stream."));
     }
-
-    const evidence: Evidence[] = [];
-    let matchedMetadata = false;
-    for (const name of names) {
-      // biome-ignore lint/performance/noAwaitInLoops: stop at the first usable metadata document and retain only attempted exchanges.
-      const reply = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(name)}`), {
-        token: owner,
-        query: { ...adapter.ownerReadParams },
-      }).catch(() => undefined);
-      if (!reply) {
-        continue;
-      }
-      evidence.push(reply.evidence);
-      const document = reply.status === 200 ? object(reply.json) : undefined;
-      if (document?.object !== "stream_metadata" || document.name !== name) {
-        continue;
-      }
-      matchedMetadata = true;
-      if (hasDeclaredExpansion(document, names)) {
-        // The published relationship does not establish client authorization or the runtime refusal.
-        return notRun(
-          reason.fixture(
-            "same-run-client-detail-evidence",
-            "Independently attributable client detail captures under a verified grant for both the parent and related stream."
-          ),
-          evidence
-        );
-      }
+    const base = path(`/streams/${encodeURIComponent(stream.name)}/records`);
+    const listed = await requestCore(adapter.baseUrl, base, { token: grant.accessToken, query: { limit: "1" } });
+    const first = listed.status === 200 ? rows(listed.json)?.[0] : undefined;
+    const key = first?.key ?? first?.id;
+    if (typeof key !== "string") {
+      return notRun(
+        reason.fixture("client-readable-record", "A record readable under the client grant, to ask for in detail."),
+        [listed.evidence]
+      );
     }
-    return notRun(
-      reason.fixture(
-        "live-owner-expansion-metadata",
-        matchedMetadata
-          ? "A current owner expansion matching an unambiguous relationship to a seeded target stream."
-          : "A readable current owner stream metadata response from the configured resource server."
-      ),
-      evidence
+    const refused = await decidingRun(() =>
+      requestCore(adapter.baseUrl, `${base}/${encodeURIComponent(key)}`, {
+        token: grant.accessToken,
+        query: { "expand[]": "pdpp_conformance_undeclared_relation" },
+      })
     );
+    if (isNonDecision(refused.status)) {
+      return inconclusive(`HTTP ${refused.status} did not decide this resource-server check.`, [
+        listed.evidence,
+        refused.evidence,
+      ]);
+    }
+    const code = object(object(refused.json)?.error)?.code;
+    if (refused.status !== 400 || code !== "invalid_request") {
+      return fail(
+        `Expected HTTP 400 invalid_request for a client-token detail read with expand[], got ${refused.status}${typeof code === "string" ? ` ${code}` : ""}.`,
+        [listed.evidence, refused.evidence]
+      );
+    }
+    return pass([listed.evidence, refused.evidence]);
   },
 } satisfies ConformanceCase;
 
