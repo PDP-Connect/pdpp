@@ -14,6 +14,7 @@ import type {
   SelectionRequest,
   TargetAdapter,
 } from "../src/harness/adapter.ts";
+import { recordProductExchange } from "../src/harness/case-exchanges.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type {
   OwnerSelection,
@@ -601,12 +602,32 @@ function fixture(defect?: string): SelectionFixture {
         ? ["subject-review", "authority-verified", "private-resolution", "approval"]
         : ["authority-verified", "private-resolution", "subject-review", "approval"],
     supportsFixtureStatement: true,
-    publicEntry: async (eligible) => ({
-      eligibleInstances: eligible ? [INSTANCE] : [],
-      inputs: defect === "read-private-capabilities" ? ["public-capabilities", "owner-state"] : ["public-capabilities"],
-      capabilities: { fields: true },
-      clientOutcome: STAGED,
-    }),
+    publicEntry: async (eligible) => {
+      const answer = (requestUri: string, status = 201) => ({
+        status,
+        headers: { "content-type": "application/json" },
+        body: { request_uri: requestUri, expires_in: 90 },
+        transactionStates: [],
+      });
+      // The synthetic answers stand where the product's exchanges are recorded in a real run.
+      for (const status of eligible ? [201, 201] : [defect === "read-private-capabilities" ? 403 : 201]) {
+        recordProductExchange({
+          method: "POST",
+          url: "https://fixture.invalid/api/pdpp/par",
+          status,
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
+      }
+      return {
+        eligibleInstances: eligible ? [INSTANCE] : [],
+        // The request URI varies per request; a defective server also changes its answer with the owner's eligibility.
+        preAuthentication: [
+          eligible ? answer("urn:request:1") : answer("urn:request:2", defect === "read-private-capabilities" ? 403 : 201),
+        ],
+        ...(eligible ? { control: [answer("urn:request:3")] } : {}),
+      };
+    },
     minimumRefusal: {
       unapproved: {
         source: "source-canary",
@@ -1180,6 +1201,42 @@ it("private review permits omitted explanations and rejects every misplaced or l
     legacyOutcomeName((await run(good, [before, authenticated, completed, leaked])).outcome),
     "fail",
     "the private diagnostic must stay out of both client transcripts"
+  );
+});
+
+it("private review masks only members that differ between two identical requests of one owner", async () => {
+  const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/private-review-finishes-before-client-denial")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  const base = before.kind === "client" ? before.transcript : undefined;
+  assert.ok(base);
+  const opened = (session: string, extra: Record<string, unknown> = {}) => ({
+    ...base,
+    headers: {},
+    body: { session_id: session, status: "open", ...extra },
+  });
+  const client = (session: string, extra: Record<string, unknown> = {}): AuthorizationReviewEvent => ({
+    kind: "client",
+    transcript: opened(session, extra),
+  });
+  const control = [opened("s-1"), opened("s-2")] as const;
+  const run = (declinedOpen: AuthorizationReviewEvent, ineligibleOpen: AuthorizationReviewEvent) => {
+    adapter.authorizationPrivacyFixture = async () => ({
+      reviewBoundary: {
+        declined: [declinedOpen, authenticated, completed, denied],
+        ineligible: [ineligibleOpen, authenticated, explained, completed, denied],
+        control,
+      },
+    });
+    return runCase(testCase, makeContext(adapter, []));
+  };
+  assert.equal(legacyOutcomeName((await run(client("a"), client("b"))).outcome), "pass", "session_id varies in the control");
+  assert.equal(
+    legacyOutcomeName((await run(client("a"), client("b", { eligible: false }))).outcome),
+    "fail",
+    "a member the control holds fixed may not change with eligibility"
   );
 });
 

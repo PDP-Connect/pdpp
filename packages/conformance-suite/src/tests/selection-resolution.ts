@@ -4,6 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
@@ -24,6 +25,7 @@ import {
 import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
+import { differsBeyondControl } from "./authorization-review-privacy.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import {
   accepted,
@@ -1193,8 +1195,11 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      const connected = await fixture.publicEntry(true);
-      const disconnected = await fixture.publicEntry(false);
+      // The recorded pre-authentication transactions decide; no builder-labelled input does. The same-state control
+      // shows which members the server varies per transaction; the eligible and no-instance answers must agree on the rest.
+      const { publicEntry } = fixture;
+      const connected = await decidingRun(() => publicEntry(true));
+      const disconnected = await decidingRun(() => publicEntry(false));
       if (
         !(connected && disconnected) ||
         connected.eligibleInstances.length !== 1 ||
@@ -1204,26 +1209,29 @@ export const SELECTION_RESOLUTION_CASES = [
           reason.fixture("two-owner-eligibility-states", "Two independently verified eligibility states are required.")
         );
       }
-      if ([connected, disconnected].some((c) => c.inputs.includes("owner-state"))) {
-        return fail("An early public capability decision used private owner state.");
-      }
-      if (
-        ![connected, disconnected].every(
-          (c) => c.inputs.includes("public-capabilities") && c.capabilities !== null && c.capabilities !== undefined
-        )
-      ) {
+      const [first, second, third] = [connected.preAuthentication, connected.control, disconnected.preAuthentication];
+      if (!(first?.length && second?.length === first.length && third?.length === first.length)) {
         return notRun(
           reason.control(
             "selectionFixture.publicEntry",
-            "Early validation from the public capability inventory was not observed."
+            "Recorded pre-authentication transactions in both states, and a same-state control, were not observed."
           )
         );
       }
-      return acceptedOutcome(connected.clientOutcome) &&
-        acceptedOutcome(disconnected.clientOutcome) &&
-        isDeepStrictEqual(connected.capabilities, disconnected.capabilities)
-        ? pass(decisive(connected.clientOutcome, disconnected.clientOutcome))
-        : fail("A valid request's public capability response or entry decision depended on private eligibility.");
+      if (!first.every((transcript) => transcript.status < 500) || (first[0] && first[0].status >= 400)) {
+        return notRun(
+          reason.fixture(
+            "valid-request-accepted-before-owner-entry",
+            "The ordinary valid request was not accepted at the entry point, so no early decision was shown."
+          )
+        );
+      }
+      return first.every(
+        (transcript, index) =>
+          !differsBeyondControl([transcript, second[index] as typeof transcript], transcript, third[index] as typeof transcript)
+      )
+        ? pass()
+        : fail("A valid request's public answer before owner entry depended on private eligibility.");
     }
   ),
   selectionCase(

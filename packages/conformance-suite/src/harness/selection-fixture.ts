@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { SelectionOutcome } from "./adapter.ts";
+import type { AuthorizationPrivacyTranscript, SelectionOutcome } from "./adapter.ts";
 import type { CapturedRequest } from "./http-evidence-shape.ts";
 import type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./representative-approval.ts";
 
@@ -448,13 +448,19 @@ export interface SelectionFixture {
     readonly capture: () => Promise<{ outcome: SelectionOutcome; descriptions: readonly string[] } | null>;
   };
   /** Replay the same ordinary valid selection to the pre-authentication boundary with the sole eligible
-   * instance connected, then disconnected. Capture each public capability decision and every dependency
-   * consulted to make it. Omit the hook when the validation path cannot be traced. */
+   * instance connected, then with none. Return every client-visible answer before the owner authenticates, raw and
+   * in order (`preAuthentication`); when called with the instance connected, also the same requests made again in the
+   * same state (`control`). The case reads from the two same-state runs which members the server varies per
+   * transaction, and decides on the rest. Values a builder names as "inputs" or "correlation" never decide. Omit the
+   * hook when the entry cannot be replayed. */
   readonly publicEntry?: (eligible: boolean) => Promise<{
     readonly eligibleInstances: readonly string[];
-    readonly inputs: readonly ("public-capabilities" | "owner-state")[];
-    readonly capabilities: unknown;
-    readonly clientOutcome: SelectionOutcome;
+    /** Builder-labelled; ignored by the case. */
+    readonly inputs?: readonly ("public-capabilities" | "owner-state")[];
+    readonly capabilities?: unknown;
+    readonly clientOutcome?: SelectionOutcome;
+    readonly preAuthentication?: readonly AuthorizationPrivacyTranscript[];
+    readonly control?: readonly AuthorizationPrivacyTranscript[];
   } | null>;
   /** Publish selection-v2 with note added to schema.required. Preserve the already staged transaction. */
   readonly publishNextDeclaration?: () => Promise<{
