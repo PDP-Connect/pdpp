@@ -130,6 +130,8 @@ export interface Evidence {
 
 /** One exchange as sent and received, with only credentials removed and bodies cut at `WIRE_BODY_LIMIT`. */
 export interface RecordedWire {
+  /** Set when the case asked the recorder to keep the authorization code, PKCE verifier and session id (private pack only). */
+  readonly variant?: string;
   readonly request: {
     readonly body?: string;
     readonly bodyTruncated?: true;
