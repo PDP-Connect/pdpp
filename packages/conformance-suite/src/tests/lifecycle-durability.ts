@@ -3,7 +3,7 @@
 
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { decidingRun } from "../harness/case-exchanges.ts";
+import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
 import { stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
@@ -441,8 +441,11 @@ const recovery = lifecycleCase(
     if (disabled.status !== 401 || object(disabled.json).error !== "invalid_token") {
       return fail("A disabled lifecycle token was not refused as invalid_token.");
     }
-    const mixed = await recover(grant.clientId, [grant.grantId], { mixed: true });
-    const mixedEvidence = capturedExchanges(mixed);
+    // The mixed request is the deciding exchange: the rows the recorder kept while it ran are D3-4's evidence.
+    const { value: mixed, exchanges: mixedRows } = await withExchangeLog(() =>
+      recover(grant.clientId, [grant.grantId], { mixed: true })
+    );
+    const mixedEvidence = mixedRows.length > 0 ? mixedRows : capturedExchanges(mixed);
     const refused = !served(mixed.status) && object(mixed.body).error === "invalid_authorization_details";
     const mixedDecision = refused
       ? pass(mixedEvidence)
@@ -1407,15 +1410,21 @@ const narrowing = lifecycleCase(
         reason.control("lifecycleDeployment.open.ownerNarrow", "The owner narrowing flow returned no approved grant.")
       );
     }
-    const ended = entry(await query(old), old);
-    if (
-      next.grantId === old.grantId ||
-      !matches(entry(await query(next), next), "active", "permitted") ||
-      !matches(ended, "revoked", "erase", time(ended.ended_at))
-    ) {
-      return fail("Narrowing did not create a new grant or erase the previous grant.");
+    // The previous grant's own lifecycle answer after the narrowing is the deciding exchange for P3-2.
+    const { value: endedReply, exchanges: endedRows } = await withExchangeLog(() => query(old));
+    const ended = entry(endedReply, old);
+    const erased = matches(ended, "revoked", "erase", time(ended.ended_at));
+    const byRecord = {
+      "P3-2": isNonDecision(endedReply.status)
+        ? inconclusive(`The previous grant's lifecycle query returned non-decision status ${endedReply.status}.`)
+        : erased
+          ? pass(endedRows)
+          : fail("The previous grant did not answer erase after the owner narrowed it.", endedRows),
+    };
+    if (next.grantId === old.grantId || !matches(entry(await query(next), next), "active", "permitted") || !erased) {
+      return { ...fail("Narrowing did not create a new grant or erase the previous grant."), byRecord };
     }
-    return pass();
+    return { ...pass(), byRecord };
   }
 );
 
