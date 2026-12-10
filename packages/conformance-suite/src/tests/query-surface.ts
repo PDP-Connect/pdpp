@@ -249,6 +249,18 @@ function markDeliveredRecords(page: ListBody, stream: string, missing: Set<strin
   }
 }
 
+/** The records an independent inventory lists for this stream, and whether every entry is usable. */
+function inventoryFor(grant: IssuedGrant, stream: SeededStream) {
+  const { beginningSyncInventory } = grant;
+  const records = beginningSyncInventory?.stream === stream.name ? beginningSyncInventory.records : [];
+  const missing = new Set(
+    records
+      .filter(({ id, instanceId }) => id && instanceId)
+      .map(({ id, instanceId }) => JSON.stringify([instanceId, id]))
+  );
+  return { records, missing, known: missing.size > 0 && missing.size === records.length };
+}
+
 async function checkStreamBeginningSync(
   { adapter, path }: Parameters<ConformanceCase["run"]>[0],
   { stream, grant }: { stream: SeededStream; grant: IssuedGrant },
@@ -256,14 +268,8 @@ async function checkStreamBeginningSync(
 ): Promise<CaseVerdict> {
   const evidence: Evidence[] = [];
   const incomplete = (detail: string): CaseVerdict => inconclusive(detail, evidence);
-  const { beginningSyncInventory, accessToken: token } = grant;
-  const inventory = beginningSyncInventory?.stream === stream.name ? beginningSyncInventory.records : [];
-  const missing = new Set(
-    inventory
-      .filter(({ id, instanceId }) => id && instanceId)
-      .map(({ id, instanceId }) => JSON.stringify([instanceId, id]))
-  );
-  const inventoryKnown = missing.size > 0 && missing.size === inventory.length;
+  const { accessToken: token } = grant;
+  const { records: inventory, missing, known: inventoryKnown } = inventoryFor(grant, stream);
   if (!inventoryKnown && obligation === "record-enumeration") {
     return incomplete("Requires an independent record inventory for the chosen stream and grant.");
   }
@@ -297,62 +303,77 @@ async function checkCheckpointPlacement(context: Parameters<ConformanceCase["run
   return "need" in first ? notRun(first.need) : checkStreamBeginningSync(context, first, "checkpoint-placement");
 }
 
+/** One stream's beginning session: judged, or listed as not covered because no independent inventory exists for it. */
+type StreamEnumeration = { readonly verdict: CaseVerdict } | { readonly uncovered: true };
+
 async function checkStreamEnumeration(
   context: Parameters<ConformanceCase["run"]>[0],
   stream: SeededStream
-): Promise<CaseVerdict> {
+): Promise<StreamEnumeration> {
   try {
     const grant = await issueStreamGrant(context.adapter, stream);
-    return grant
-      ? await checkStreamBeginningSync(context, { grant, stream }, "record-enumeration")
-      : notRun(reason.control("issueGrant", "The target could not issue a grant for this stream."));
+    if (!grant) {
+      return { verdict: notRun(reason.control("issueGrant", "The target could not issue a grant for this stream.")) };
+    }
+    // Without an independent inventory there is nothing to compare the session with: no read is made, and
+    // the stream is reported as not covered rather than counted.
+    if (!inventoryFor(grant, stream).known) {
+      return { uncovered: true };
+    }
+    return { verdict: await checkStreamBeginningSync(context, { grant, stream }, "record-enumeration") };
   } catch (error) {
     if (isStop(error)) {
-      return stopVerdict(stopOutcomeOf(error), stopEvidence(error));
+      return { verdict: stopVerdict(stopOutcomeOf(error), stopEvidence(error)) };
     }
     throw error;
   }
+}
+
+/**
+ * Core 319: a beginning session returns every visible record. Decide on every stream that has an independent
+ * inventory. A stream without one is named in `uncovered` and never counts as checked. Pass needs at least one
+ * checked stream and no missing record in any; inconclusive when no stream has an inventory.
+ */
+export function joinEnumeration(
+  results: readonly { readonly stream: string; readonly result: StreamEnumeration }[]
+): { readonly verdict: CaseVerdict; readonly uncovered: readonly string[] } {
+  const uncovered = results.filter(({ result }) => "uncovered" in result).map(({ stream }) => stream);
+  const judged = results.flatMap(({ stream, result }) =>
+    "verdict" in result ? [{ stream, verdict: result.verdict }] : []
+  );
+  const evidence = judged.flatMap(({ verdict }) => verdict.evidence ?? []);
+  const failed = judged.find(({ verdict }) => verdict.outcome === "fail");
+  if (failed && failed.verdict.outcome === "fail") {
+    return { verdict: fail(`Stream "${failed.stream}": ${failed.verdict.detail}`, evidence), uncovered };
+  }
+  const undecided = judged.find(({ verdict }) => isUndecidedOutcome(verdict));
+  if (undecided && isUndecidedOutcome(undecided.verdict)) {
+    const detail = `Stream "${undecided.stream}": ${undecided.verdict.reason.text}`;
+    const reasoned = { ...undecided.verdict, reason: { ...undecided.verdict.reason, text: detail }, evidence };
+    return { verdict: reasoned as CaseVerdict, uncovered };
+  }
+  if (!judged.length) {
+    const names = uncovered.map((name) => `"${name}"`).join(", ");
+    return {
+      verdict: inconclusive(
+        `No stream has an independent record inventory, so no beginning session was checked (not covered: ${names}).`
+      ),
+      uncovered,
+    };
+  }
+  return { verdict: pass(evidence), uncovered };
 }
 
 async function checkRecordEnumeration(context: Parameters<ConformanceCase["run"]>[0]): Promise<CaseVerdict> {
   if (!context.streams.length) {
     return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
   }
-  const evidence: Evidence[] = [];
-  let failure: string | undefined;
-  let incomplete: CaseVerdict | undefined;
+  const results: { stream: string; result: StreamEnumeration }[] = [];
   for (const stream of context.streams) {
     // biome-ignore lint/performance/noAwaitInLoops: Each stream gets its own grant and beginning session on the shared fixture.
-    const result = await checkStreamEnumeration(context, stream);
-    evidence.push(...(result.evidence ?? []));
-    if (result.outcome === "fail") {
-      failure ??= `Stream "${stream.name}": ${result.detail}`;
-    } else if (isUndecidedOutcome(result)) {
-      const detail = `Stream "${stream.name}": ${result.reason.text}`;
-      // Keep each verdict tied to its own reason type.
-      switch (result.outcome) {
-        case "inconclusive":
-          incomplete ??= { ...result, reason: { ...result.reason, text: detail } };
-          break;
-        case "not-run":
-          if ("violation" in result) {
-            incomplete ??= { ...result, reason: { ...result.reason, text: detail } };
-          } else {
-            incomplete ??= { ...result, reason: { ...result.reason, text: detail } };
-          }
-          break;
-        case "error":
-          incomplete ??= { ...result, reason: { ...result.reason, text: detail } };
-          break;
-        default:
-          break;
-      }
-    }
+    results.push({ stream: stream.name, result: await checkStreamEnumeration(context, stream) });
   }
-  if (failure) {
-    return fail(failure, evidence);
-  }
-  return incomplete ? { ...incomplete, evidence } : pass(evidence);
+  return joinEnumeration(results).verdict;
 }
 
 /**
