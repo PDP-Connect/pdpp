@@ -27,6 +27,7 @@ import {
   decideSentRefusals,
   deferralOutcome,
   defineAuthorizationCase,
+  citingMetadata,
   discovery,
   entryPointsOf,
   exchangeEvidence,
@@ -1054,6 +1055,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
                 : advertisedObservation,
             "O7-1": releaseObservation,
             ...recoveryRecords,
+            "AS-33": citingMetadata(recoveryRecords["AS-33"], metadata),
             "8.4-1": observed(
               "RFC 8414 metadata",
               advertisesDataAccess,

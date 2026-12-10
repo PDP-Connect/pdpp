@@ -106,6 +106,11 @@ export type { Outcome, RollUp } from "./roll-up.ts";
  * A captured HTTP exchange backing a result where the case observed a wire response.
  */
 export interface Evidence {
+  /**
+   * True on a row the harness added after the verdict was decided (a request the case's setup made, such as a token
+   * exchange). Absent on a row the verdict cited itself. Counting rules must read only the unmarked rows.
+   */
+  readonly appended?: true;
   readonly request: {
     readonly method: string;
     readonly url: string;
@@ -122,6 +127,8 @@ export interface Evidence {
 
 /** A sourced observation safe to include in the report. */
 export interface AssertionEvidence {
+  /** True on an observation the harness added after the verdict was decided; absent on the verdict's own. */
+  readonly appended?: true;
   readonly observation: string;
   readonly source: string;
 }

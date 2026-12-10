@@ -113,6 +113,73 @@ describe("exchanges recorded per case", () => {
   });
 });
 
+describe("rows the harness appended are marked", () => {
+  const rowsOf = (result: { evidence?: unknown }) => (result.evidence ?? []) as readonly Evidence[];
+
+  it("a verdict citing its own exchange keeps it unmarked, and a duplicate is not appended", async () => {
+    const result = await runCase(
+      caseOf(async ({ adapter: target }) => {
+        const own = await fetch(`${target.baseUrl}/v1/streams`);
+        const evidence: Evidence = {
+          request: { method: "GET", url: `${target.baseUrl}/v1/streams`, headers: {} },
+          response: { status: own.status, headers: {}, body: "" },
+        };
+        return pass([evidence]);
+      }),
+      makeContext(adapter(), [])
+    );
+    const rows = rowsOf(result);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.appended, undefined);
+  });
+
+  it("setup exchanges the recorder appends are marked, the verdict's own row is not", async () => {
+    const result = await runCase(
+      caseOf(async ({ adapter: target }) => {
+        await fetch(`${target.baseUrl}/pdpp/v1/token`, { method: "POST", body: "{}" });
+        const evidence: Evidence = {
+          request: { method: "GET", url: "<target>/.well-known/own", headers: {} },
+          response: { status: 200, headers: {}, body: "" },
+        };
+        return pass([evidence]);
+      }),
+      makeContext(adapter(), [])
+    );
+    const rows = rowsOf(result);
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0]?.appended, undefined);
+    assert.equal(rows[1]?.appended, true);
+    assert.equal(rows[1]?.request.method, "POST");
+  });
+
+  it("a case whose only exchange is setup has only marked rows", async () => {
+    const result = await runCase(
+      caseOf(async ({ adapter: target }) => {
+        await fetch(`${target.baseUrl}/pdpp/v1/token`, { method: "POST", body: "{}" });
+        return fail("the deciding request never ran");
+      }),
+      makeContext(adapter(), [])
+    );
+    const rows = rowsOf(result);
+    assert.ok(rows.length > 0);
+    assert.ok(rows.every((row) => row.appended === true));
+  });
+
+  it("a family observation the harness adds is marked; the verdict's own is not", () => {
+    const exchange: Evidence = {
+      request: { method: "GET", url: "<target>/v1/streams", headers: {} },
+      response: { status: 404, headers: {}, body: "" },
+    };
+    const result = familyResultWithExchanges(
+      { caseId: "x@AS-1", outcome: "pass", evidence: [{ source: "s", observation: "Decoded." }] } as AssertionResult,
+      [exchange]
+    );
+    assert.ok(result.outcome === "pass");
+    assert.equal(result.evidence[0]?.appended, undefined);
+    assert.equal(result.evidence[1]?.appended, true);
+  });
+});
+
 describe("family results", () => {
   const exchange: Evidence = {
     request: { method: "GET", url: "<target>/v1/streams", headers: {} },

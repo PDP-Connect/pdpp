@@ -265,11 +265,11 @@ const discovery = deploymentCase(
     }
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     if (metadata.status !== 200) {
-      return inconclusive("RFC 8414 metadata was unavailable or undecodable.");
+      return inconclusive("RFC 8414 metadata was unavailable or undecodable.", [metadata.evidence]);
     }
     return sameUrl(object(metadata.json).revocation_endpoint, fixture.revocationUrl)
       ? pass([metadata.evidence])
-      : fail("The advertised revocation endpoint did not match the supported RFC 7009 endpoint.");
+      : fail("The advertised revocation endpoint did not match the supported RFC 7009 endpoint.", [metadata.evidence]);
   }
 );
 
@@ -282,11 +282,11 @@ const lifecycleDiscovery = deploymentCase(
     const response = await request(fixture.metadataUrl, fixture.metadataUrl);
     const metadata = object(response.json);
     if (response.status !== 200 || !Array.isArray(metadata.authorization_details_types_supported)) {
-      return inconclusive("A decoded OAuth metadata document for the lifecycle discovery duty.");
+      return inconclusive("A decoded OAuth metadata document for the lifecycle discovery duty.", [response.evidence]);
     }
     return lifecycleEndpoint(metadata.pdpp_grant_lifecycle_endpoint)
       ? pass([response.evidence])
-      : fail("Decoded OAuth metadata did not advertise a well-formed lifecycle endpoint.");
+      : fail("Decoded OAuth metadata did not advertise a well-formed lifecycle endpoint.", [response.evidence]);
   }
 );
 
