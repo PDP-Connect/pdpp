@@ -22,6 +22,7 @@
 
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
+import { shownValue } from "../harness/shown-value.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
@@ -132,7 +133,7 @@ function inactiveTokenViolation(response: PdppResponse, cause: "grant_expired" |
   const error = errorBody(response);
   const challenge = response.headers.get("www-authenticate") ?? "";
   if (response.status !== 401 || !BEARER_INVALID_TOKEN.test(challenge)) {
-    return "An inactive token must return HTTP 401 with Bearer error=invalid_token.";
+    return `An inactive token must return HTTP 401 with Bearer error=invalid_token. It returned HTTP ${response.status}, error type ${shownValue(error?.type)}, error code ${shownValue(error?.code)}, and ${BEARER_INVALID_TOKEN.test(challenge) ? "a Bearer invalid_token challenge" : "no Bearer invalid_token challenge"}.`;
   }
   if (error?.type !== "authentication_error" || !["authentication_error", cause].includes(error.code ?? "")) {
     return `Expected authentication_error or ${cause} with type authentication_error, got ${error?.code ?? "no structured error"}.`;
