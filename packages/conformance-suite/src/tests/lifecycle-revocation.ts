@@ -18,6 +18,7 @@ import {
   observedTakeover,
   recorded,
 } from "./lifecycle-case.ts";
+import { endedByAssessment } from "./lifecycle-clock.ts";
 
 async function observeReceipt(
   fixture: LifecycleFixture,
@@ -26,7 +27,9 @@ async function observeReceipt(
 ): Promise<"match" | "conflict" | "missing"> {
   const shown = await fixture.ownerReview?.("erasure", [grant.grantId]);
   const row = shown?.grants.find(({ grantId }) => grantId === grant.grantId);
-  if (!row) {
+  // A row with no stage shows nothing the owner surface decoded for this grant, so an absent receipt or deadline on it
+  // is no observation (undefined would equal undefined).
+  if (!row || row.stage === undefined) {
     return "missing";
   }
   const deadline = expected === undefined ? undefined : expected + DELETE_BOUND;
@@ -67,8 +70,6 @@ const revokeCurrent = (reportReceipt: boolean) =>
         );
       }
       const choseAt = T0 + HOUR;
-      const conveyedAt = T0 + DAY;
-      await fixture.advanceTo(conveyedAt);
       const status = await fixture.revokeToken(grant.refreshToken, "refresh_token", {
         disposition: "delete",
         ...(reportReceipt && { reportedAt: choseAt }),
@@ -76,7 +77,8 @@ const revokeCurrent = (reportReceipt: boolean) =>
       const answer = await query(grant);
       const decoded = entry(answer, grant);
       const hasAnswer = decodedLifecycle(decoded);
-      if (hasAnswer && !matches(decoded, "revoked", "erase", conveyedAt)) {
+      // The ending time is the product's own ended_at, judged against the assessed_at of the same answer.
+      if (hasAnswer && !endedByAssessment(decoded, "revoked", "erase")) {
         return fail("Current family revocation produced an incorrect lifecycle state or clock.");
       }
       const receipt = await observeReceipt(fixture, grant, reportReceipt ? choseAt : undefined);

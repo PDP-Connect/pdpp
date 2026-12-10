@@ -11,8 +11,9 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { DAY, HOUR, T0 } from "./held-data.ts";
+import { DAY, T0 } from "./held-data.ts";
 import type { LifecycleClient, WireObject } from "./lifecycle-case.ts";
+import { endedByAssessment } from "./lifecycle-clock.ts";
 import {
   deploymentCase,
   entry,
@@ -303,11 +304,9 @@ const dispositions = lifecycleCase(
       );
     }
     const verdicts: CaseVerdict[] = [];
-    let revokedAt = T0;
     for (const value of ["keep", "delete", "unknown-choice"] as const) {
       // biome-ignore-start lint/performance/noAwaitInLoops: Each disposition uses a fresh, live public-client family.
-      revokedAt += 2 * HOUR;
-      verdicts.push(await dispositionTrial(fixture, query, value, revokedAt));
+      verdicts.push(await dispositionTrial(fixture, query, value));
       // biome-ignore-end lint/performance/noAwaitInLoops: Each response is observed before the next family is created.
     }
     return (
@@ -321,11 +320,10 @@ const dispositions = lifecycleCase(
 async function dispositionTrial(
   fixture: LifecycleFixture,
   query: LifecycleClient,
-  value: "keep" | "delete" | "unknown-choice",
-  at: number
+  value: "keep" | "delete" | "unknown-choice"
 ): Promise<CaseVerdict> {
   try {
-    const pair = await dispositionPair(fixture, query, at);
+    const pair = await dispositionPair(fixture, query);
     if (!pair) {
       return notRun(
         reason.fixture(
@@ -354,7 +352,6 @@ async function dispositionTrial(
     if (value === "unknown-choice" && response.status === 200) {
       return fail("An unknown disposition was accepted instead of returning invalid_request.");
     }
-    await fixture.advanceTo(at + HOUR);
     let afterResponse: WireObject | undefined;
     let stateExchange: Evidence | undefined;
     try {
@@ -364,7 +361,7 @@ async function dispositionTrial(
     } catch {
       return inconclusive("The post-revocation state query did not produce a decoded decision.");
     }
-    const observedFailure = dispositionFailure(value, response, afterResponse, at);
+    const observedFailure = dispositionFailure(value, response, afterResponse);
     if (observedFailure) {
       return observedFailure;
     }
@@ -383,12 +380,7 @@ async function dispositionTrial(
     if (
       !(
         afterResponse &&
-        matches(
-          afterResponse,
-          dispositionReadState(value),
-          dispositionHeldData(value),
-          value === "unknown-choice" ? undefined : at
-        )
+        dispositionStateMatches(value, afterResponse)
       )
     ) {
       return inconclusive("The disposition state query did not produce the expected decoded result.");
@@ -416,10 +408,8 @@ type RefreshableGrant = LifecycleGrantFixture & { readonly refreshToken: string 
 
 async function dispositionPair(
   fixture: LifecycleFixture,
-  query: LifecycleClient,
-  at: number
+  query: LifecycleClient
 ): Promise<{ readonly grant: RefreshableGrant; readonly control: RefreshableGrant } | undefined> {
-  await fixture.advanceTo(at);
   const grant = await fixture.issue({ refresh: true, clientAuthentication: "public" });
   const control = await fixture.issue({ refresh: true, clientAuthentication: "public" });
   if (!(grant?.refreshToken && control?.refreshToken && grant.grantId !== control.grantId)) {
@@ -447,20 +437,19 @@ function dispositionHeldData(value: "keep" | "delete" | "unknown-choice") {
   return value === "delete" ? "erase" : "permitted";
 }
 
+/** The state a disposition leaves: an unknown choice leaves the grant active with no ending; otherwise the product's own ended_at is judged against its assessed_at. */
+function dispositionStateMatches(value: "keep" | "delete" | "unknown-choice", answer: WireObject): boolean {
+  return value === "unknown-choice"
+    ? matches(answer, dispositionReadState(value), dispositionHeldData(value))
+    : endedByAssessment(answer, dispositionReadState(value), dispositionHeldData(value));
+}
+
 function dispositionFailure(
   value: "keep" | "delete" | "unknown-choice",
   response: Awaited<ReturnType<typeof request>>,
-  after: WireObject | undefined,
-  at: number
+  after: WireObject | undefined
 ): CaseVerdict | undefined {
-  const stateMatches =
-    after &&
-    matches(
-      after,
-      dispositionReadState(value),
-      dispositionHeldData(value),
-      value === "unknown-choice" ? undefined : at
-    );
+  const stateMatches = after && dispositionStateMatches(value, after);
   if (value === "unknown-choice" && response.status === 200) {
     return fail("An unknown disposition was accepted instead of returning invalid_request.");
   }
