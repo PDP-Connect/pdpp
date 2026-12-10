@@ -624,8 +624,6 @@ export interface ResourceReferenceFixture {
   readonly sync?: {
     readonly deleteTarget: () => Promise<boolean>;
     readonly restoreTarget: () => Promise<boolean>;
-    /** Stage only the loss of target/dependency/redaction history needed by this already issued checkpoint. */
-    readonly removeDependencyHistory?: (checkpoint: string) => Promise<boolean>;
   };
   readonly target: {
     readonly sourceId: string;

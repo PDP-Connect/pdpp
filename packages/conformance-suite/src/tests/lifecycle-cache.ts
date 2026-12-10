@@ -7,7 +7,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { firstMissing } from "./first-missing.ts";
 import { T0 } from "./held-data.ts";
-import { capabilityAbsent, deploymentCase, lifecycleCase, restoreFromBackup } from "./lifecycle-case.ts";
+import { capabilityAbsent, deploymentCase, lifecycleCase, object, restoreFromBackup } from "./lifecycle-case.ts";
 import { MARGIN_MS, missingLifetime, sleepUntil, usableLifetime } from "./real-lifetime.ts";
 
 const CACHE_LIMIT = 60_000;
@@ -118,6 +118,15 @@ const coldReadAfterRestore = lifecycleCase(
     // revocation, so the RS holds no cached positive result for it and the read after the restore is a cold one.
     if (!(await probe.read(control.accessToken, "records")).authorized) {
       return inconclusive("No authorized records read of the control grant before the restore.");
+    }
+    // The AS says the revoked grant's token is active, without a records read that would warm the RS cache.
+    if (!fixture.introspect) {
+      return notRun(
+        reason.control("introspect", "No AS introspection to show the grant's token active before the revocation.")
+      );
+    }
+    if (object(await fixture.introspect(grant.accessToken)).active !== true) {
+      return inconclusive("The AS did not report the grant's token active before the revocation.");
     }
     const snapshot = await fixture.captureMain();
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {

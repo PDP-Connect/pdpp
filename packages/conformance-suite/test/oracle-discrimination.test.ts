@@ -675,7 +675,11 @@ function assertOnlySetupExchanges(result: Awaited<ReturnType<typeof runSingleUse
   const cited = result.evidence ?? [];
   assert.ok(cited.length > 0, "the exchanges the adapter made to set the grant up are cited");
   for (const { request, response } of cited) {
-    assert.equal(new URL(request.url).pathname, "/oauth/token", "no request cites the stand-in's own issuance decision");
+    assert.equal(
+      new URL(request.url).pathname,
+      "/oauth/token",
+      "no request cites the stand-in's own issuance decision"
+    );
     assert.equal(response.status, 200);
     assert.equal(request.headers.authorization, "<redacted>");
   }
@@ -2469,7 +2473,6 @@ describe("staged field refusal and sync visibility", () => {
       const first = { ...fixtureRow({ id: "first" }), id: "first" };
       let exists = true;
       let redactedOnLaterPage = false;
-      let dependencyHistoryIsGone = false;
       const checksHistory = mode === "history-clean" || mode === "silent-history-loss";
       const fixture: ResourceReferenceFixture = {
         referring: { stream, id: recordId, field: "ref" },
@@ -2479,11 +2482,6 @@ describe("staged field refusal and sync visibility", () => {
         sync: {
           deleteTarget: () => {
             exists = false;
-            return Promise.resolve(true);
-          },
-          removeDependencyHistory: (checkpoint) => {
-            assert.equal(checkpoint, "paginated-baseline");
-            dependencyHistoryIsGone = true;
             return Promise.resolve(true);
           },
           restoreTarget: () => {
@@ -2519,11 +2517,6 @@ describe("staged field refusal and sync visibility", () => {
             case "after-restore":
               return terminalPage("fresh-control", []);
             default:
-              if (dependencyHistoryIsGone) {
-                return mode === "silent-history-loss"
-                  ? terminalPage("silently-reset", [])
-                  : reply(410, { error: { code: "cursor_expired" } });
-              }
               assert.equal(exists, true);
               return terminalPage("after-restore", redactedOnLaterPage && mode !== "forgot-redaction" ? [initial] : []);
           }
@@ -2537,7 +2530,8 @@ describe("staged field refusal and sync visibility", () => {
       }
       assert.equal(
         legacyOutcomeName(result.outcome),
-        mode === "clean" || mode === "history-clean" ? "pass" : "fail",
+        // The history case needs a whole-store backup at a chosen moment, so it ends Not run whatever the product does.
+        mode === "clean" ? "pass" : checksHistory ? "not-verified" : "fail",
         `${mode}: ${legacyDetail(result)}`
       );
     }
@@ -2950,7 +2944,6 @@ describe("ordinary disposable Section 4 operator cases", () => {
       instanceId: instance,
       ownerToken,
       history: () => Promise.resolve({ versions, events }),
-      removeHistory: (checkpoint) => Promise.resolve(checkpoints.delete(checkpoint)),
       write: (record) => {
         const { key, data, op } = record;
         if (typeof key !== "string" || !key || key !== data.id) {
@@ -3049,7 +3042,6 @@ describe("ordinary disposable Section 4 operator cases", () => {
     const replacement = "RS-30/mutable-update-omits-removed-optional-field-and-keeps-key";
     const appendDelta = "RS-20/append_only-delta-compares-horizons-in-key-order";
     const mutableDelta = "RS-20/mutable_state-delta-compares-horizons-in-key-order";
-    const history = "4.4-7/unavailable-history-refuses-the-original-checkpoint";
     for (const [caseId, semantics, defect] of [
       [retry, "append_only", "clean"],
       [retry, "append_only", "restamp-retry"],
@@ -3065,8 +3057,6 @@ describe("ordinary disposable Section 4 operator cases", () => {
       [mutableDelta, "mutable_state", "clean"],
       [mutableDelta, "mutable_state", "wrong-delta-order"],
       [mutableDelta, "mutable_state", "require-label-on-delete"],
-      [history, "mutable_state", "clean"],
-      [history, "mutable_state", "silently-reset-history"],
     ] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each variant owns its producer state and loopback reads.
       const result = await writeCase(caseId, semantics, defect);
@@ -3587,5 +3577,14 @@ describe("8.10-12: a client record list's freshness entries carry no staleness v
     } finally {
       await adapter.teardown();
     }
+  });
+});
+
+describe("history-loss cases under the restore ruling", () => {
+  it("4.4-7 ends Not run naming restart.backup and asks for no history edit", async () => {
+    const result = await runWireFixture("4.4-7/unavailable-history-refuses-the-original-checkpoint", () => undefined);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+    assert.match(legacyDetail(result), /restart/u);
+    assert.match(legacyDetail(result), /chosen moment/u);
   });
 });

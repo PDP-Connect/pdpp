@@ -382,15 +382,10 @@ async function operatorVerdict(prefix: string, fault: "clean" | "unavailable" | 
   let sawInvalid = false;
   let removed = false;
   let serial = 0;
-  let lost = "";
   const fixture: RecordOperatorFixture = {
     instanceId: WIRE_INSTANCE,
     ownerToken: "fixture-owner",
     stream: WIRE_STREAM,
-    removeHistory(checkpoint) {
-      lost = checkpoint;
-      return Promise.resolve(true);
-    },
     write(value) {
       if (value.op === "delete") {
         removed = true;
@@ -427,15 +422,9 @@ async function operatorVerdict(prefix: string, fault: "clean" | "unavailable" | 
         return url.pathname.split("/").at(-1) === stored?.key ? row() : undefined;
       }
       const checkpoint = url.searchParams.get("changes_since");
-      if (lost && checkpoint === lost && fault !== "contradiction") {
-        reply(fault === "unavailable" ? 503 : 410, {
-          error: { code: fault === "unavailable" ? "temporarily_unavailable" : "cursor_expired" },
-        });
-        return;
-      }
       serial += 1;
       const data: Record<string, unknown>[] = [];
-      if (stored && (!sawInvalid || prefix === "4.6-6") && !lost) {
+      if (stored && (!sawInvalid || prefix === "4.6-6")) {
         data.push(
           removed && checkpoint !== "beginning"
             ? { object: "record", id: stored.key, instance_id: WIRE_INSTANCE, deleted: true }
@@ -449,7 +438,7 @@ async function operatorVerdict(prefix: string, fault: "clean" | "unavailable" | 
   return result.outcome;
 }
 
-for (const prefix of ["4.6-6", "4.6-12", "4.4-7"]) {
+for (const prefix of ["4.6-6", "4.6-12"]) {
   test(`${prefix}: unavailable readback stays not verified without erasing a decided violation`, async () => {
     assert.equal(await operatorVerdict(prefix, "clean"), "pass");
     assert.equal(legacyOutcomeName(await operatorVerdict(prefix, "unavailable")), "not-verified");
