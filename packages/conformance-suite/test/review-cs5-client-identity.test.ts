@@ -17,7 +17,7 @@ const POSITIVE = "AS-50/valid-url-hosted-client-identity-accepted";
 const NEGATIVE = "AS-50/malformed-url-hosted-client-identity-refused";
 
 const REQ = { method: "GET", url: "https://as.invalid/authorize" };
-const ACCEPT: UrlHostedClientOutcome = { accepted: true, status: 200, documentFetched: true };
+const ACCEPT: UrlHostedClientOutcome = { accepted: true, status: 200, documentFetched: true, request: REQ };
 
 /** Answers the control as the self-test does, and the impostor with `impostor`. */
 class Scripted extends SelfTestAdapter {
@@ -91,6 +91,25 @@ it("a server that never fetches or refuses the valid document is not credited ei
   assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(noFetch, ACCEPT, true))).outcome), "not-verified");
   const serverError = { accepted: false, status: 500, documentFetched: true };
   assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(serverError, ACCEPT, true))).outcome), "not-verified");
+});
+
+it("an admitted HTTPS identity requires a usable AS request and a compatible recorded response", async () => {
+  for (const status of [200, 302, 303]) {
+    const result = await run(POSITIVE, new Scripted({ ...ACCEPT, status }, ACCEPT, true));
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+    assert.equal(result.evidence?.[0]?.response.status, status);
+  }
+  const unproven: UrlHostedClientOutcome[] = [
+    { accepted: true, status: 200, documentFetched: true },
+    { ...ACCEPT, status: 302, request: { ...REQ, url: "adapter admission" } },
+    { ...ACCEPT, status: 400 },
+    { ...ACCEPT, status: 304 },
+    { ...ACCEPT, status: 302, errorCode: "access_denied" },
+  ];
+  for (const outcome of unproven) {
+    const result = await run(POSITIVE, new Scripted(outcome, ACCEPT, true));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  }
 });
 
 it("HTTPS acceptance without a fetch observation leaves the valid identity duty unverified", async () => {

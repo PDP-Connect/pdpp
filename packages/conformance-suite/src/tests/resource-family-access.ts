@@ -167,6 +167,10 @@ const syntaxFirst = fieldOrder("4.7-14a", "explicit-fields-syntax-before-stream"
 const grantBeforeFields = fieldOrder("4.7-14b", "active-grant-before-field-comparison");
 const streamBeforeFields = fieldOrder("4.7-14c", "stream-before-field-comparison");
 
+export function isSettledClientDeleteRefusal(status: number): boolean {
+  return status >= 400 && status < 500 && !isNonDecision(status);
+}
+
 const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Core query endpoints and owner delete", true);
@@ -236,9 +240,9 @@ const endpoints = defineCase("query-endpoints-and-owner-delete", ["RS-1"], async
   });
   seen.expectResponse(
     clientDelete,
-    clientDelete.status >= 400 && clientDelete.status < 500 && matchesResourceError(clientDelete),
-    "The client DELETE returned a typed error refusal.",
-    `The client DELETE returned HTTP ${clientDelete.status} without a typed error refusal.`,
+    isSettledClientDeleteRefusal(clientDelete.status),
+    "The client DELETE returned a refusal status.",
+    `The client DELETE returned HTTP ${clientDelete.status} without a deciding refusal.`,
     "A resource response to the client-token DELETE"
   );
   const { ownerToken } = family;
@@ -2140,7 +2144,15 @@ const streamCountScopes = defineCase("stream-list-counts-match-token-scope", ["8
   return seen.outcome();
 });
 
-// Core 2052: RFC 9728 resource_name supplies a consent surface's human-readable label.
+export function consentResourceNameState(body: Readonly<Record<string, unknown>>): "omitted" | "invalid" | "valid" {
+  if (!Object.hasOwn(body, "resource_name")) {
+    return "omitted";
+  }
+  const name = body.resource_name;
+  return typeof name === "string" && name.trim().length > 0 && !CONTROL_CHARACTER.test(name) ? "valid" : "invalid";
+}
+
+// Core 2052: RFC 9728 recommends resource_name; omission is not a failing requirement.
 const consentResourceName = defineCase("metadata-publishes-consent-resource-name", ["8.L2052a"], async (family) => {
   const seen = new Observation("The consent-facing resource name in RFC 9728 metadata", true);
   const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
@@ -2153,12 +2165,19 @@ const consentResourceName = defineCase("metadata-publishes-consent-resource-name
       )
     );
   }
-  const name = body.resource_name;
-  const hasName = typeof name === "string" && name.trim().length > 0 && !CONTROL_CHARACTER.test(name);
+  const nameState = consentResourceNameState(body);
+  if (nameState === "omitted") {
+    return seen.unobservable(
+      reason.fixture(
+        "consent-resource-name-recommendation",
+        "A consent-facing resource name, recommended by RFC 9728 metadata guidance"
+      )
+    );
+  }
   seen.expect(
-    hasName,
+    nameState === "valid",
     "The resource metadata supplied a nonblank consent-facing name.",
-    "The resource metadata lacked a usable resource_name string.",
+    "The resource metadata published an unusable resource_name value.",
     [metadata]
   );
   return seen.outcome();
