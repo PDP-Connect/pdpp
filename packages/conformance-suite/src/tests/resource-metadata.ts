@@ -107,21 +107,26 @@ function coreRead(response: Awaited<ReturnType<typeof request>>) {
 async function captureClientFreshness({ adapter, path }: CaseContext, stream: string, token: string) {
   const streamPath = path(`/streams/${encodeURIComponent(stream)}`);
   const listing = await requestCore(adapter.baseUrl, path("/streams"), { token });
-  const listingAt = Date.now();
   const metadata = await requestCore(adapter.baseUrl, streamPath, { token });
-  const metadataAt = Date.now();
   const records = await requestCore(adapter.baseUrl, `${streamPath}/records`, { token });
-  const receivedAt = Date.now();
+  // The server's own time, from the Date header of the same response (RFC 9110 5.6.7, whole seconds). The test
+  // machine's clock is never compared with the server's, so skew cannot decide a verdict.
+  const serverSecond = (response: { readonly headers: Headers }) => {
+    const parsed = Date.parse(response.headers.get("date") ?? "");
+    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : undefined;
+  };
   const evidence = [listing.evidence, metadata.evidence, records.evidence];
   const streamItem = listing.status === 200 ? rows(listing.json)?.find((row) => row.name === stream) : undefined;
   const streamMetadata = metadata.status === 200 ? object(metadata.json) : undefined;
   const recordPage = records.status === 200 ? object(records.json) : undefined;
   // A surface that did not decode is a gap in coverage, not a reason to discard what the others showed.
   const samples = [
-    { body: streamItem, receivedAt: listingAt },
-    { body: streamMetadata, receivedAt: metadataAt },
-    { body: recordPage, receivedAt },
-  ].flatMap(({ body, receivedAt: at }) => (body && Object.hasOwn(body, "freshness") ? [{ body, receivedAt: at }] : []));
+    { body: streamItem, serverSecond: serverSecond(listing) },
+    { body: streamMetadata, serverSecond: serverSecond(metadata) },
+    { body: recordPage, serverSecond: serverSecond(records) },
+  ].flatMap(({ body, serverSecond: at }) =>
+    body && Object.hasOwn(body, "freshness") ? [{ body, serverSecond: at }] : []
+  );
   const complete = !!(streamItem && streamMetadata && recordPage);
   return { samples, complete, evidence };
 }
@@ -168,10 +173,10 @@ async function captureClientFreshnessWithMetadata(context: CaseContext) {
           verdict: inconclusive("Requires successful reads of the sampled Core freshness surfaces.", evidence),
         };
   }
-  const samplesWithEntries = samples.flatMap(({ body, receivedAt }) =>
+  const samplesWithEntries = samples.flatMap(({ body, serverSecond }) =>
     Array.isArray(body.freshness)
-      ? body.freshness.map((item: unknown) => ({ entry: object(item), receivedAt }))
-      : [{ entry: undefined, receivedAt }]
+      ? body.freshness.map((item: unknown) => ({ entry: object(item), serverSecond }))
+      : [{ entry: undefined, serverSecond }]
   );
   // Metadata is a prerequisite to grading interval values. A failure-time
   // verdict can still use the captured client responses.
@@ -269,21 +274,38 @@ function freshnessIntervalCase(
         evidence
       );
     }
-    const timestamps = samplesWithEntries.flatMap(({ entry, receivedAt }) => {
+    const timestamps = samplesWithEntries.flatMap(({ entry, serverSecond }) => {
       if (entry?.last_success_at === null) {
         return [];
       }
       const value = wholeUnixSecond(entry?.last_success_at) ?? Number.NaN;
-      return [{ value, receivedAt, aligned: value % granularity === 0, readable: !!entry }];
+      return [{ value, serverSecond, aligned: value % granularity === 0, readable: !!entry }];
     });
     if (check === "alignment" && timestamps.some(({ readable, aligned }) => readable && !aligned)) {
       return fail("Client last_success_at did not identify a boundary at the declared granularity.", evidence);
     }
+    // The Date header truncates the server's second, so the server's time lies in [second, second + 1). An interval is
+    // surely still open only when its end lies past that whole range.
     if (
       check === "closure" &&
-      timestamps.some(({ aligned, value, receivedAt }) => aligned && value + granularity > receivedAt / 1000)
+      timestamps.some(
+        ({ aligned, value, serverSecond }) =>
+          aligned && serverSecond !== undefined && value + granularity > serverSecond + 1
+      )
     ) {
       return fail("Client last_success_at disclosed a freshness interval before the interval ended.", evidence);
+    }
+    if (check === "closure") {
+      // A closed value alone shows nothing: a server that never completed a collection in the open interval has
+      // nothing to withhold. A pass needs a collection that completed inside the current interval, which only the
+      // seed control can arrange (Core 2184-2195). No suite-run binding reaches this case, so it is Not run.
+      return notRun(
+        reason.control(
+          "seed",
+          "A collection completed inside the current freshness interval (seed `collection` and `completedAt`), to see the open interval's value withheld."
+        ),
+        evidence
+      );
     }
     return timestamps.length > 0 && timestamps.every(({ aligned }) => aligned)
       ? pass(evidence)

@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { performControl } from "../controls/perform.ts";
-import type { ControlObservationsV1 } from "../controls/v1.ts";
 import type { SignedBlobDeadline, SignedBlobExpiryFixture, TargetAdapter } from "../harness/adapter.ts";
 import { isNonDecision, requestBytes, requestCoreBytes } from "../harness/http.ts";
 import { judgeSignedLinkExpiry } from "../harness/resource-review-receipts.ts";
@@ -53,6 +51,11 @@ async function readSignature(url: URL, expectedDigest: string) {
   };
 }
 
+/** Real-time waiting. Core 2376 fixes the introspection bound at 60 s; the margin keeps each read clear of the deadline. */
+export const SIGNED_BLOB_TIMING = { introspectionBoundMs: 60_000, marginMs: 2000, maxWaitMs: 600_000 };
+
+const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 function deadlineValue(
   timing: NonNullable<Awaited<ReturnType<SignedBlobExpiryFixture["timing"]>>>,
   kind: SignedBlobDeadline
@@ -65,7 +68,7 @@ function deadlineValue(
   }
   const limits =
     timing.cacheExpiresAt === undefined
-      ? { introspection: timing.introspectionSentAt + 60_000, cache: undefined }
+      ? { introspection: timing.introspectionSentAt + SIGNED_BLOB_TIMING.introspectionBoundMs, cache: undefined }
       : { cache: timing.cacheExpiresAt, introspection: undefined };
   const boundaries = { ...limits, token: timing.tokenExpiresAt, grant: timing.grantExpiresAt };
   const target = boundaries[kind];
@@ -95,26 +98,15 @@ export function storageDeadlineVerdict(
   return [401, 403, 404, 410].includes(observation.status) ? "refused" : "undecided";
 }
 
-/**
- * The fixture's own clock, performed as the clock control. It reports the instant it was set to, or nothing when the
- * fixture refused the advance. The caller reads the clock back independently, so this step only acts.
- */
-async function advanceFixtureClock(
-  fixture: SignedBlobExpiryFixture,
-  untilMs: number | undefined
-): Promise<ControlObservationsV1["clock"]> {
-  if (untilMs === undefined) {
-    return {};
-  }
-  const moved = await arrange("advance the adapter-owned clock to the deadline", () => fixture.advanceClock(untilMs));
-  return moved ? { effectiveTime: String(untilMs) } : {};
-}
-
 async function checkStorageLifetime(
-  adapter: TargetAdapter,
   fixture: SignedBlobExpiryFixture,
   signed: URL,
-  deadline: number,
+  wait: {
+    readonly deadline: number;
+    readonly now: number;
+    readonly redirectedAt: number;
+    readonly kind: SignedBlobDeadline;
+  },
   evidence: Evidence[]
 ) {
   const before = await readSignature(signed, fixture.sha256);
@@ -125,28 +117,22 @@ async function checkStorageLifetime(
       evidence
     );
   }
-  const advanced = await performControl(
-    "clock",
-    { action: "advance", untilMs: deadline },
-    {
-      adapter,
-      bindings: { clock: { kind: "binding", run: (request) => advanceFixtureClock(fixture, request.untilMs) } },
-    }
-  );
-  if (advanced.outcome !== "observed" || advanced.observation.effectiveTime === undefined) {
-    return notRun(
-      reason.control("signedBlobExpiryFixture.advanceClock", "The fixture clock did not reach the selected deadline.")
-    );
+  // Real waiting, no moved clock. The offset to the deadline is relative, so a deployment clock need not be wall time.
+  const { marginMs, maxWaitMs, introspectionBoundMs } = SIGNED_BLOB_TIMING;
+  let until = Date.now() + (wait.deadline - wait.now) + marginMs;
+  if (wait.kind === "introspection") {
+    // Core 2376: the RS sent the introspection request no later than the redirect it answered with.
+    until = Math.max(until, wait.redirectedAt + introspectionBoundMs + marginMs);
   }
-  const atDeadline = await arrange("read back the adapter-owned clock", fixture.timing);
-  if (atDeadline?.now !== deadline) {
+  if (until - Date.now() > maxWaitMs) {
     return notRun(
       reason.control(
         "signedBlobExpiryFixture.timing",
-        "The independent clock readback did not match the selected deadline."
+        `The ${wait.kind} deadline is more than ${maxWaitMs / 1000} s away; needs a settable shorter lifetime.`
       )
     );
   }
+  await sleep(Math.max(0, until - Date.now()));
   const expired = await readSignature(signed, fixture.sha256);
   evidence.push(expired.evidence);
   const decision = storageDeadlineVerdict("deadline", expired);
@@ -252,6 +238,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
     if (response.status !== 302) {
       return fail(`Expected a redirect for the authorized fixture blob, received HTTP ${response.status}.`, evidence);
     }
+    const redirectedAt = Date.now();
     const signed = fixtureUrl(response.headers.get("location"), fixture);
     if (!signed) {
       return notRun(
@@ -271,7 +258,12 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
         )
       );
     }
-    const verdict = await checkStorageLifetime(adapter, fixture, signed, deadline, evidence);
+    const verdict = await checkStorageLifetime(
+      fixture,
+      signed,
+      { deadline, now: timing?.now ?? 0, redirectedAt, kind },
+      evidence
+    );
     return { ...verdict, byRecord: { [record]: verdict } };
   },
 }));
