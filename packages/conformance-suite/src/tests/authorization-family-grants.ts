@@ -151,13 +151,15 @@ function envelopeReview(html: string): AssertionOutcome {
   });
   return reviewWordingOutcome(wording, "the inclusion of envelope identifiers in every disclosed record");
 }
-const OUTSIDE_CONTENT = /(?:outside the selected (?:window|period)|outside (?:these|the selected) bounds)/iu;
+const OUTSIDE_CONTENT =
+  /(?:outside the selected (?:window|period)|outside (?:these|the selected) (?:bounds|dates|days|times|window|period))/iu;
 // A wide net for any wording that could carry the disclosure. A review with none of these says nothing about it in any words.
 const OUTSIDE_CUES =
   /\b(?:outside|beyond|exceed\w*|not limited|other (?:dates?|times?|periods?)|may (?:also )?(?:contain|include|hold))\b/iu;
 const LEAVING_CUES =
   /\b(?:leav\w+|left|exit\w*|drop\w*|fall\w* out|no longer|remov\w+|disappear\w*|stop\w* (?:matching|being))\b/iu;
-const RECORDS_LEAVING = /(?:see records leave|observe records (?:leave|fall outside)|see when records leave)/iu;
+const RECORDS_LEAVING =
+  /(?:see (?:a |the )?records? leave|observe records? (?:leave|fall outside)|see when records? leave)/iu;
 
 /** AS-28a: sampled exact bounds and the declared meaning must all be present. */
 function reviewedBounds(wording: string, source: string): AssertionOutcome {
@@ -2107,8 +2109,14 @@ export const AUTHORIZATION_GRANT_CASES = [
       const sentControl = await sendEach([withResource(canonical)]);
       const sentBad = await Promise.all(badKeys.map((key) => sendEach([withResource(key)])));
       const acceptance = family.declarationAcceptance;
+      // Key 0 is the noncanonical spelling of a valid key: the value grammar is public invalidity (Core 1222), so the AS
+      // refuses it to the client whoever owns the declaration. Keys 1 and 2 are invalid only against the declared primary_key.
+      const spellingOnly = (index: number) => index === 0;
       const dependent = new Map<number, DeferralObservation | undefined>();
       for (const [index, row] of sentBad.entries()) {
+        if (spellingOnly(index)) {
+          continue;
+        }
         dependent.set(
           index,
           acceptance?.scope === "owner"
@@ -2785,6 +2793,11 @@ export const AUTHORIZATION_GRANT_CASES = [
       return { byRecord: { "AS-28a": missing, "AS-28c": missing, "AS-28d": missing } };
     }
     const source = "Final owner review of a time-bounded continuous request";
+    // AS-28c and AS-28d read what the owner is shown: the review's time explanation and the rendered consent page of the
+    // same review. An AS may state either disclosure on the page and not in the review model's explanation.
+    const ownerShown = review.renderedHtml
+      ? `${wording}. ${decodeEntities(renderedConsentText(review.renderedHtml))}`
+      : wording;
     // A matching phrase that is not denied is positive evidence. A matching phrase the review denies is a
     // contrary statement and fails. Core asks for the disclosure, not set words, so other wording that could
     // carry it goes to a human reader; a review with none of the cue words says nothing about it and fails.
@@ -2821,13 +2834,13 @@ export const AUTHORIZATION_GRANT_CASES = [
         "AS-28a": reviewedBounds(wording, source),
         // A matching phrase is positive evidence only. Core asks for the disclosure, not set wording, so other words go to a human reader.
         "AS-28c": disclosureOutcome(
-          wording,
+          ownerShown,
           OUTSIDE_CONTENT,
           OUTSIDE_CUES,
           "matched records can hold content from outside the bounds"
         ),
         "AS-28d": disclosureOutcome(
-          wording,
+          ownerShown,
           RECORDS_LEAVING,
           LEAVING_CUES,
           "the client can see records leave the window"
