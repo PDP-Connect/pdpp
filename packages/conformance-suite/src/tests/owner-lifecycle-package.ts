@@ -192,7 +192,10 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
   };
   const firstReported = Array.isArray(firstBody.grants) || typeof firstBody.complete === "boolean";
   const firstChildrenObserved = hasChildAnswer(pending, a) && hasChildAnswer(recorded, b);
-  const firstObserved = firstReported && firstChildrenObserved;
+  // Core 2667: the AS "does not report the action complete" while a child is pending. A 2xx reply to the package delete reports
+  // it complete, so with both children's lifecycle answers in hand it needs no further body to be judged.
+  const reportedComplete = first.status >= 200 && first.status < 300;
+  const firstObserved = (firstReported || reportedComplete) && firstChildrenObserved;
   const retryObserved =
     retry.status >= 200 &&
     retry.status < 300 &&
