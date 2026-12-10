@@ -110,6 +110,8 @@ const HOUR = 3_600_000;
 const DAY = HOUR * 24;
 /** Longest real wait the stand-in makes for advanceTo; a longer jump moves its clock instead. */
 const REAL_WAIT_LIMIT_MS = 30_000;
+/** A single-use window of a stand-in on real time: short enough to wait out, like a server started with a short token lifetime. */
+const REAL_SINGLE_USE_WINDOW_MS = 3000;
 const iso = (time: number): string => new Date(time).toISOString();
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
 const EVENT_END = /^event:\s*\S/u;
@@ -361,7 +363,7 @@ export function createLifecycleDeployment(
       const authorizedDisconnects = new Set<string>();
       const queryTimes = new Map<string, number>();
       const singleUseTokenDeadline = (grantExpiry: number) =>
-        defect === "single-use-token-ends-with-grant" ? grantExpiry : now + HOUR;
+        defect === "single-use-token-ends-with-grant" ? grantExpiry : now + (wallAligned ? REAL_SINGLE_USE_WINDOW_MS : HOUR);
       let failedChild: { grantId: string; interrupt: boolean } | undefined;
       let childWriteInterruption: Awaited<ReturnType<NonNullable<LifecycleFixture["observeChildWriteInterruption"]>>> =
         null;
@@ -792,6 +794,10 @@ export function createLifecycleDeployment(
             followRealClock();
             if (ahead > 0) {
               await new Promise((resolve) => setTimeout(resolve, ahead));
+              // A timer may fire a millisecond early; the instant has not passed until the wall clock says so.
+              while (Date.now() < time) {
+                await new Promise((resolve) => setTimeout(resolve, 1));
+              }
             }
             syncClock();
             return;
@@ -822,7 +828,10 @@ export function createLifecycleDeployment(
           const tokenExpiresAt =
             accessMode === "single_use"
               ? Math.min(expiresAt, options.tokenExpiresAt ?? shortToken ?? singleUseTokenDeadline(expiresAt))
-              : (options.tokenExpiresAt ?? shortToken ?? base + 40 * DAY);
+              : (options.tokenExpiresAt ??
+                shortToken ??
+                // A short grant (the expiry client's) ends its first token with it, as the real products do.
+                (options.expiresAt !== undefined && options.expiresAt - base < DAY ? expiresAt : base + 40 * DAY));
           const refresh = options.refresh && (accessMode === "continuous" || defect === "single-use-refresh");
           const grant: Grant = {
             grantId: `grant-${n}`,

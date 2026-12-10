@@ -8,6 +8,8 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
+import { endedWithinRequest, startOnRealClock } from "./lifecycle-real-expiry.ts";
 import { entry, iso, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
 
 // A refusal exposes no erasure instruction: the stale state may not promote or infer one.
@@ -209,14 +211,15 @@ const survivesReopen = lifecycleCase(
         )
       );
     }
+    await startOnRealClock(fixture);
     const erased = await fixture.issue({});
     const unaffected = await fixture.issue({});
     if (!(erased && unaffected && matches(entry(await query(unaffected), unaffected), "active", "permitted"))) {
       return notRun(reason.fixture("unaffected-pre-restart-control", "No unaffected positive control before restart."));
     }
-    const acceptedAt = T0 + HOUR;
-    await fixture.advanceTo(acceptedAt);
-    const owner = await fixture.ownerErase(erased.grantId, "now");
+    const sentAt = Date.now();
+    const owner = await decidingRun(() => fixture.ownerErase(erased.grantId, "now"));
+    const receivedAt = Date.now();
     if (!(owner.acknowledged && owner.instruction)) {
       return notRun(
         reason.fixture(
@@ -226,8 +229,7 @@ const survivesReopen = lifecycleCase(
       );
     }
     await fixture.restartFromDurableHistory();
-    await fixture.advanceTo(T0 + 3 * HOUR);
-    const erasedReply = await query(erased);
+    const erasedReply = await decidingRun(() => query(erased));
     const controlReply = await query(unaffected);
     const evidence = [erasedReply.evidence, controlReply.evidence];
     const erasedUnavailable = isNonDecision(erasedReply.status);
@@ -237,7 +239,7 @@ const survivesReopen = lifecycleCase(
       const observed = entry(erasedReply, erased);
       const instruction = object(observed.erasure);
       instructionChanged =
-        !matches(observed, "revoked", "erase", acceptedAt) ||
+        !endedWithinRequest(observed, "revoked", "erase", sentAt, receivedAt) ||
         instruction.instruction_id !== owner.instruction.id ||
         time(instruction.accepted_at) !== owner.instruction.acceptedAt;
     }

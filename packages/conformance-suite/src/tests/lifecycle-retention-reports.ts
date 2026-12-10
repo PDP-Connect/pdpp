@@ -7,10 +7,14 @@ import { reason } from "../report/verdict.ts";
 import { DAY, HOUR } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { entry, iso, lifecycleCase, matches, object, time } from "./lifecycle-case.ts";
-import { clockStateNeeded, endedByAssessment } from "./lifecycle-clock.ts";
+import { endedByAssessment } from "./lifecycle-clock.ts";
+import { sleepUntil } from "./lifecycle-real-expiry.ts";
 
 const BASIS = "Synthetic record-keeping obligation";
 const SCOPE = "Invoices in the synthetic tax audit";
+const SECOND = 1000;
+/** Keeps two report times, which the product states in whole seconds, apart. */
+const REPORT_GAP_MS = 1100;
 const EVENT = "event: synthetic tax audit closes";
 
 interface RetentionFixture {
@@ -108,15 +112,88 @@ const retainedDisplay = lifecycleCase(
   "C9-legal-hold-display-and-correction-history",
   "C9. Owner display distinguishes legal retention from deletion, preserves the chronological correction history, and reports completion separately.",
   "adapter-observed",
-  async (fixture) => {
+  async (fixture, query) => {
     if (!fixture.ownerReview) {
       return notRun(
         reason.control("lifecycleDeployment.open.ownerReview", "No owner lifecycle stages and retained reports probe.")
       );
     }
-    // The correction history is judged by four reports at known, increasing reported_at times, which the case sets by
-    // moving the fixture clock. That is barred, and the product's own clock cannot be waited through four hours.
-    return clockStateNeeded("four report times an hour apart, each not after the target's present");
+    const staged = await arrangeRetention(fixture, query);
+    if (!staged) {
+      return notRun(
+        reason.fixture(
+          "erasure-instruction-and-current-recovery-credential",
+          "No erasure instruction and current recovery credential."
+        )
+      );
+    }
+    const { assessedAt, grant, fields, token } = staged;
+    // Every report time is one the product itself answered (an assessed_at, whole seconds, so never after its
+    // present), taken from the answer to the previous report, after a pause longer than a second so the times differ. Nothing moves
+    // a clock: the stages follow each other in real time.
+    const reportTimes: number[] = [];
+    let latest = assessedAt;
+    const nextReportTime = async () => {
+      await sleepUntil(Date.now() + REPORT_GAP_MS);
+      const reported = Math.floor(latest / SECOND) * SECOND;
+      reportTimes.push(reported);
+      return reported;
+    };
+    const legalEnds = [EVENT, iso(Math.floor(assessedAt / SECOND) * SECOND + 90 * DAY), "unknown"];
+    for (const [index, retainedUntil] of legalEnds.entries()) {
+      // biome-ignore-start lint/performance/noAwaitInLoops: the progression through correction stages is the behavior under test.
+      const reportedAt = await nextReportTime();
+      const accepted = await query(
+        grant,
+        { ...fields, reported_at: iso(reportedAt), retained_until: retainedUntil },
+        token
+      );
+      const answer = entry(accepted, grant);
+      if (!matches(answer, "revoked", "erase", staged.endedAt)) {
+        return fail("A legal retention report was not accepted.");
+      }
+      latest = Number.isFinite(time(answer.assessed_at)) ? time(answer.assessed_at) : latest;
+      const displayed = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
+        (row) => row.grantId === grant.grantId
+      );
+      if (displayed?.stage !== "retained" || displayed.retainedUntil !== retainedUntil) {
+        return fail("Owner display conflated legal retention with completion or changed the reported end.");
+      }
+      if (!displayed.retainedHistory) {
+        return notRun(
+          reason.control(
+            "lifecycleDeployment.open.ownerReview",
+            "No adapter observation of persisted correction history."
+          )
+        );
+      }
+      const expectedHistory = legalEnds.slice(0, index + 1);
+      if (
+        displayed.retainedHistory.length !== expectedHistory.length ||
+        !displayed.retainedHistory.every(
+          (event, position) =>
+            event.retainedUntil === expectedHistory[position] &&
+            event.reportedAt === reportTimes[position] &&
+            event.basis === BASIS &&
+            event.scope === SCOPE
+        )
+      ) {
+        return fail("A retained correction removed or changed an earlier report.");
+      }
+      // biome-ignore-end lint/performance/noAwaitInLoops: observe each stage before the next correction.
+    }
+    const completedAt = await nextReportTime();
+    const completion = await query(
+      grant,
+      { report: "completed", instruction_id: fields.instruction_id, reported_at: iso(completedAt) },
+      token
+    );
+    const completed = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
+      (row) => row.grantId === grant.grantId
+    );
+    return matches(entry(completion, grant), "revoked", "erase", staged.endedAt) && completed?.stage === "completed"
+      ? pass([completion.evidence])
+      : fail("Completion after legal retention was not independently recorded and shown.", [completion.evidence]);
   }
 );
 
