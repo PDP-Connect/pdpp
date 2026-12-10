@@ -2499,6 +2499,7 @@ describe("staged field refusal and sync visibility", () => {
       "stale-reference",
       "ignored-target-only-change",
       "forgot-redaction",
+      "redacted-baseline",
       "history-clean",
       "silent-history-loss",
     ] as const) {
@@ -2553,7 +2554,7 @@ describe("staged field refusal and sync visibility", () => {
             case "beginning":
               return url.searchParams.get("limit") === "1"
                 ? { object: "list", has_more: true, next_cursor: "second", data: [first] }
-                : terminalPage("control-baseline", [first, initial]);
+                : terminalPage("control-baseline", [first, mode === "redacted-baseline" ? hidden : initial]);
             case "control-baseline":
               if (exists) {
                 return terminalPage("unchanged", mode === "redelivers-unchanged" ? [initial] : []);
@@ -2569,7 +2570,7 @@ describe("staged field refusal and sync visibility", () => {
         { resourceReferenceFixture: () => Promise.resolve(fixture) }
       );
       if (!checksHistory) {
-        const replay = mode === "forgot-redaction" ? "fail" : "not-verified";
+        const replay = mode === "forgot-redaction" || mode === "redacted-baseline" ? "fail" : "not-verified";
         const expected = mode === "clean" ? "pass" : replay;
         assert.equal(legacyOutcomeName(outcomeForRecord(result, "RS-23c")?.outcome), expected, mode);
       }
