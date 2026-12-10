@@ -11,12 +11,20 @@
 // body, and swallows its own failures.
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { AssertionEvidence, AssertionResult, Evidence, EvidenceOfCondition } from "../report/result.ts";
+import type {
+  AssertionEvidence,
+  AssertionResult,
+  Evidence,
+  EvidenceOfCondition,
+  RecordedWire,
+} from "../report/result.ts";
+import { WIRE_BODY_LIMIT } from "../report/result.ts";
+import { CREDENTIAL_KEY, redactCredentials } from "./adapter.ts";
 import { capturedExchangeEvidence } from "./http.ts";
 import type { CapturedExchange } from "./http-evidence-shape.ts";
 
 /** Per case. Keeps the report reviewable; the first exchanges of a case are the ones that set it up. */
-const MAX_EXCHANGES_PER_CASE = 25;
+const MAX_EXCHANGES_PER_CASE = 80;
 const MAX_BODY_BYTES = 1024 * 1024;
 const BODY_READ_MS = 5000;
 const HTTP_OBSERVATION = /^HTTP \d{3}\b/u;
@@ -40,9 +48,81 @@ interface ProductExchange {
   readonly body?: unknown;
   readonly headers?: Headers | Readonly<Record<string, string>>;
   readonly method: string;
+  readonly requestBody?: string;
   readonly requestHeaderNames?: readonly string[];
+  readonly requestHeaders?: Headers | Readonly<Record<string, string>>;
   readonly status: number;
   readonly url: string;
+}
+
+const REDACTED = "<redacted>";
+
+/** A header value with credentials removed. Only secrets go; every other header is kept as sent. */
+function wireHeaders(headers: Headers | Readonly<Record<string, string>> | undefined): Record<string, string> {
+  const entries = headers instanceof Headers ? [...headers.entries()] : Object.entries(headers ?? {});
+  return Object.fromEntries(
+    entries.map(([name, value]): [string, string] => [
+      name.toLowerCase(),
+      CREDENTIAL_KEY.test(name) ? REDACTED : redactCredentials(String(value)),
+    ])
+  );
+}
+
+/** Body text with credentials removed (bearer tokens, codes, secrets, passwords), error codes and descriptions kept. */
+function wireBody(text: string, contentType: string | undefined): { text: string; truncated?: true } {
+  let clean: string;
+  if (contentType?.toLowerCase().includes("application/x-www-form-urlencoded")) {
+    const form = new URLSearchParams(text);
+    clean = new URLSearchParams(
+      [...form.entries()].map(([key, value]): [string, string] => [
+        key,
+        CREDENTIAL_KEY.test(key) ? REDACTED : redactCredentials(value),
+      ])
+    ).toString();
+  } else {
+    clean = redactCredentials(text);
+  }
+  return clean.length > WIRE_BODY_LIMIT
+    ? {
+        text: `${clean.slice(0, WIRE_BODY_LIMIT)}<truncated ${clean.length - WIRE_BODY_LIMIT} more characters>`,
+        truncated: true,
+      }
+    : { text: clean };
+}
+
+function targetOf(url: string): string {
+  const parsed = URL.parse(url);
+  if (!parsed) {
+    return REDACTED;
+  }
+  const query = new URLSearchParams(
+    [...parsed.searchParams.entries()].map(([key, value]): [string, string] => [
+      key,
+      CREDENTIAL_KEY.test(key) ? REDACTED : value,
+    ])
+  ).toString();
+  return parsed.pathname + (query ? `?${query}` : "");
+}
+
+function wireOf(exchange: ProductExchange): RecordedWire {
+  const requestHeaders = wireHeaders(exchange.requestHeaders);
+  const responseHeaders = wireHeaders(exchange.headers);
+  const request =
+    exchange.requestBody === undefined ? undefined : wireBody(exchange.requestBody, requestHeaders["content-type"]);
+  const response = wireBody(typeof exchange.body === "string" ? exchange.body : "", responseHeaders["content-type"]);
+  return {
+    request: {
+      target: targetOf(exchange.url),
+      headers: requestHeaders,
+      ...(request && { body: request.text }),
+      ...(request?.truncated && { bodyTruncated: true as const }),
+    },
+    response: {
+      headers: responseHeaders,
+      body: response.text,
+      ...(response.truncated && { bodyTruncated: true as const }),
+    },
+  };
 }
 
 function recordInto(log: ExchangeLog | undefined, exchange: ProductExchange): void {
@@ -60,7 +140,7 @@ function recordInto(log: ExchangeLog | undefined, exchange: ProductExchange): vo
     };
     const evidence = capturedExchangeEvidence(captured);
     if (evidence) {
-      push(log, evidence);
+      push(log, { ...evidence, wire: wireOf(exchange) });
     }
   } catch {
     // A recording fault never changes what a case decides.
@@ -101,16 +181,29 @@ export function replayExchanges(exchanges: readonly Evidence[]): void {
 function requestParts(
   input: Parameters<typeof fetch>[0],
   init: Parameters<typeof fetch>[1]
-): { method: string; names: string[]; url: string } {
+): { body?: string; headers: Headers; method: string; names: string[]; url: string } {
   const isRequest = typeof Request !== "undefined" && input instanceof Request;
   const target = input instanceof URL ? input.href : input;
   const url = typeof target === "string" ? target : target.url;
   const inherited = isRequest ? input.headers : undefined;
   const headers = new Headers(init?.headers ?? inherited);
+  const body = init?.body;
+  let text: string | undefined;
+  if (typeof body === "string") {
+    text = body;
+  } else if (body instanceof URLSearchParams) {
+    text = body.toString();
+  } else if (body instanceof Uint8Array) {
+    text = new TextDecoder().decode(body);
+  } else if (body !== undefined && body !== null) {
+    text = "<body not recorded: not text>";
+  }
   return {
     url,
     method: (init?.method ?? (isRequest ? input.method : "GET")).toUpperCase(),
     names: [...headers.keys()],
+    headers,
+    ...(text !== undefined && { body: text }),
   };
 }
 
@@ -151,6 +244,8 @@ export function installExchangeRecorder(): void {
           method: sent.method,
           url: sent.url,
           requestHeaderNames: sent.names,
+          requestHeaders: sent.headers,
+          ...(sent.body !== undefined && { requestBody: sent.body }),
           status: response.status,
           headers: response.headers,
           body: await boundedBody(response),
@@ -166,7 +261,10 @@ export function installExchangeRecorder(): void {
 const exchangeKey = (evidence: Evidence) =>
   `${evidence.request.method} ${evidence.request.url} ${evidence.response.status}`;
 
-/** Evidence the verdict already holds, then the recorded exchanges it lacks. */
+/**
+ * Evidence the verdict already holds, each row that matches a recorded exchange now carrying that exchange's full
+ * content, then the recorded exchanges it lacks. Rows the verdict cites stay unmarked; the added ones are marked.
+ */
 export function withRecordedExchanges(
   evidence: readonly Evidence[] | undefined,
   recorded: readonly Evidence[]
@@ -174,18 +272,55 @@ export function withRecordedExchanges(
   if (recorded.length === 0) {
     return evidence;
   }
-  const seen = new Set((evidence ?? []).map(exchangeKey));
-  const added = recorded.filter((exchange) => !seen.has(exchangeKey(exchange)) && seen.add(exchangeKey(exchange)));
-  return [...(evidence ?? []), ...added.map((exchange): Evidence => ({ appended: true, ...exchange }))].slice(
+  const unused = [...recorded];
+  const own = (evidence ?? []).map((row) => {
+    const at = unused.findIndex((exchange) => exchangeKey(exchange) === exchangeKey(row));
+    if (at < 0) {
+      return row;
+    }
+    const [match] = unused.splice(at, 1);
+    return row.wire || !match?.wire ? row : { ...row, wire: match.wire };
+  });
+  return [...own, ...unused.map((exchange): Evidence => ({ appended: true, ...exchange }))].slice(
     0,
     MAX_EXCHANGES_PER_CASE
   );
 }
 
+const CITED_STATUS = /\bHTTP (?<status>\d{3})\b/u;
+
+/** The recorded exchanges the verdict's observations cite by status (the last one with that status), else none. */
+function decidingExchanges(
+  observations: readonly AssertionEvidence[],
+  recorded: readonly Evidence[]
+): ReadonlySet<Evidence> {
+  const deciding = new Set<Evidence>();
+  for (const { observation } of observations) {
+    const status = Number(CITED_STATUS.exec(observation)?.groups?.status);
+    if (!status) {
+      continue;
+    }
+    const withStatus = recorded.filter((exchange) => exchange.response.status === status);
+    const named = withStatus.filter(
+      ({ request }) => observation.includes(request.method) && observation.includes(requestPath(request.url))
+    );
+    const pick = named.at(-1) ?? withStatus.at(-1);
+    if (pick) {
+      deciding.add(pick);
+    }
+  }
+  return deciding;
+}
+
+function requestPath(url: string): string {
+  return url.replace(/^[^/]*(?=\/)/u, "").split("?", 1)[0] ?? url;
+}
+
 /**
- * A family result with the case's recorded exchanges: a failure keeps them as its private exchanges, and a pass or
- * failure that cites no HTTP answer in its observations gains one observation per exchange. Other outcomes are
- * unchanged: a stop decides nothing about the product.
+ * A family result with the case's recorded exchanges, for a pass and a failure alike, kept as its private exchanges.
+ * An exchange an observation cites by status is the one the verdict rests on and stays unmarked; the others are marked
+ * as added. A pass or failure that cites no HTTP answer in its observations gains one observation per exchange. Other
+ * outcomes are unchanged: a stop decides nothing about the product.
  */
 export function familyResultWithExchanges(result: AssertionResult, recorded: readonly Evidence[]): AssertionResult {
   if (recorded.length === 0 || (result.outcome !== "pass" && result.outcome !== "fail")) {
@@ -196,12 +331,18 @@ export function familyResultWithExchanges(result: AssertionResult, recorded: rea
     ? []
     : recorded.slice(0, 5).map(({ request, response }) => ({
         appended: true,
-      source: "Exchange recorded with the product while this case ran",
+        source: "Exchange recorded with the product while this case ran",
         observation: `HTTP ${response.status}; ${request.method} ${request.url}`,
       }));
   const evidence: EvidenceOfCondition = [...result.evidence, ...extra];
+  const deciding = decidingExchanges(result.evidence, recorded);
+  const kept = recorded
+    .map((exchange): Evidence => (deciding.has(exchange) ? exchange : { appended: true, ...exchange }))
+    .slice(0, MAX_EXCHANGES_PER_CASE);
   if (result.outcome === "pass") {
-    return { ...result, evidence };
+    return { ...result, evidence, exchanges: kept };
   }
-  return { ...result, evidence, exchanges: withRecordedExchanges(result.exchanges, recorded) ?? [] };
+  const own = result.exchanges ?? [];
+  const added = kept.filter((exchange) => !own.some((row) => exchangeKey(row) === exchangeKey(exchange)));
+  return { ...result, evidence, exchanges: [...own, ...added].slice(0, MAX_EXCHANGES_PER_CASE) };
 }

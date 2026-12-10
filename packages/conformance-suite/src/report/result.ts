@@ -124,7 +124,28 @@ export interface Evidence {
     /** Truncated to keep reports reviewable; see EVIDENCE_BODY_LIMIT. */
     readonly body: string;
   };
+  /** The full exchange the per-case recorder kept, secrets removed. Private pack only; never shown publicly. */
+  readonly wire?: RecordedWire;
 }
+
+/** One exchange as sent and received, with only credentials removed and bodies cut at `WIRE_BODY_LIMIT`. */
+export interface RecordedWire {
+  readonly request: {
+    readonly body?: string;
+    readonly bodyTruncated?: true;
+    readonly headers: Readonly<Record<string, string>>;
+    /** Path and query as sent. */
+    readonly target: string;
+  };
+  readonly response: {
+    readonly body: string;
+    readonly bodyTruncated?: true;
+    readonly headers: Readonly<Record<string, string>>;
+  };
+}
+
+/** Largest request or response body kept per recorded exchange, in characters. */
+export const WIRE_BODY_LIMIT = 8192;
 
 /** A sourced observation safe to include in the report. */
 export interface AssertionEvidence {
@@ -146,7 +167,12 @@ export interface BlockingViolation {
 /** The outcomes a case reaches when it decides: it passed, failed, or its duty does not apply. */
 export type DecidedAssertionOutcome = ObservationProvenance &
   (
-    | ({ readonly outcome: "pass"; readonly evidence: EvidenceOfCondition } & Partial<SampledPass>)
+    | ({
+        readonly outcome: "pass";
+        readonly evidence: EvidenceOfCondition;
+        /** Exchanges the case made, private pack only; never part of an assessment view. */
+        readonly exchanges?: readonly Evidence[];
+      } & Partial<SampledPass>)
     | {
         readonly outcome: "fail";
         readonly detail: string;
@@ -168,7 +194,11 @@ export type StopAssertionOutcome = ObservationProvenance &
         readonly evidence?: readonly AssertionEvidence[];
       }
     | { readonly outcome: "not-run"; readonly reason: Reason<BlockedByCode>; readonly violation: BlockingViolation }
-    | { readonly outcome: "not-run"; readonly reason: Reason<NeedCode>; readonly evidence?: readonly AssertionEvidence[] }
+    | {
+        readonly outcome: "not-run";
+        readonly reason: Reason<NeedCode>;
+        readonly evidence?: readonly AssertionEvidence[];
+      }
     | { readonly outcome: "error"; readonly reason: Reason<ErrorCode> }
   );
 

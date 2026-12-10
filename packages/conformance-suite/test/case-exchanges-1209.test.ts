@@ -195,7 +195,8 @@ describe("family results", () => {
     const gained = familyResultWithExchanges(passing, [exchange]);
     assert.equal(gained.outcome === "pass" && gained.evidence.at(-1)?.observation, "HTTP 404; GET <target>/v1/streams");
     const cited = { ...passing, evidence: [{ source: "s", observation: "HTTP 302; callback" }] } as AssertionResult;
-    assert.deepEqual(familyResultWithExchanges(cited, [exchange]), cited);
+    const kept = familyResultWithExchanges(cited, [exchange]);
+    assert.deepEqual(kept.outcome === "pass" && kept.evidence, cited.outcome === "pass" && cited.evidence);
   });
 
   it("a failure keeps the exchanges as its private exchanges; a stop and a case with none are unchanged", () => {
