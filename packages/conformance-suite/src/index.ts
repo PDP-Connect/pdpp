@@ -44,6 +44,7 @@ export type {
 // family contract, wire-trace evidence, declarations, and the case lists its tests run.
 export { redactCredentials } from "./harness/adapter.ts";
 /** Keep an exchange an adapter observed outside `fetch` (a browser page's request) on the case now running. */
+export type { KeptExchange } from "./harness/case-exchanges.ts";
 export { bindExchangeRecorder, recordProductExchange } from "./harness/case-exchanges.ts";
 // ---- Stopping a case, and passing a product's answer through (NORMS v3 Rules 4 and 5) ----------------------------
 export type { AdapterStepOptions, StopOutcome } from "./harness/case-stop.ts";
