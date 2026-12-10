@@ -1436,6 +1436,13 @@ export interface TargetAdapter {
   foreignSubjectOwnerToken?: () => Promise<string | null>;
 
   /**
+   * Make one more owner-credential request through the product's own owner route, so its exchange is recorded in the
+   * case. A product that mints an owner credential for a source alone, with no way to name a second subject, supplies
+   * it; the owner-context cases then cite that exchange for a second-subject leg that does not apply.
+   */
+  ownerSubjectExchange?: () => Promise<unknown>;
+
+  /**
    * The ids of the records the FOREIGN subject's own store holds in `stream`:
    * an empty array when the target seeded none, null when unknown.
    *

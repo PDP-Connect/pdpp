@@ -188,10 +188,21 @@ export const REFERENCE_SCOPE_CASE = defineCase(
             "A first page captured before deletion with the referring record on a later page."
           )
         );
-        return { read, direct, before, checkpoint: checkpoint as string, cursor: cursor as string, handle };
+        return { read, direct, before, checkpoint: checkpoint as string, cursor: cursor as string, handle, token };
       })
     );
     await write({ kind: "remove", stream: localTarget.stream, id: localTarget.id, instanceId: local.instanceId });
+    // The Core 601 legs concern a target that is gone, so each reader first reads the target directly: only a 404 shows
+    // the deletion took effect for that reader. Without it the leg is not judged.
+    const gone = await settleResourceRequests(
+      arms.map(({ token, handle }) => detail(token, localTarget.stream, localTarget.id, handle))
+    );
+    const deletionConfirmed = gone.every((reply) => matchesResourceError(reply, "not_found"));
+    if (deletionConfirmed) {
+      seen.expect(true, "Each reader's direct read of the deleted local target answered 404 not_found.", "", gone);
+    } else {
+      seen.unresolved("the Core 601 legs: no direct read confirmed the deletion of the local target with a 404");
+    }
     const after = await settleResourceRequests(
       arms.map(async (arm) => ({
         ...arm,
@@ -222,51 +233,53 @@ export const REFERENCE_SCOPE_CASE = defineCase(
       check(direct[1], reference(direct[1]), foreignRedacted, "direct foreign-source");
       check(before, reference(before, armLocal), localResolved, "pre-deletion horizon");
       check(before, reference(before, armForeign), foreignRedacted, "foreign-source sync");
-      const later = pages.pages.find((reply) =>
-        dataOf(reply).some(({ id, instance_id }) => id === armLocal.id && instance_id === handle)
-      );
-      if (later) {
-        check(later, reference(later, armLocal), localRedacted, "later page after the mid-session target deletion");
-      } else {
-        const last = pages.pages.at(-1);
-        // A 410 cursor_expired or a non-decision leaves the remainder unresolved (Core 601); a refusal or a complete
-        // session without the referring record fails.
-        if (
-          last &&
-          (pages.complete || !(isCursorExpired(last) || isNonDecision(last.status) || decodedListReply(last)))
-        ) {
+      if (deletionConfirmed) {
+        const later = pages.pages.find((reply) =>
+          dataOf(reply).some(({ id, instance_id }) => id === armLocal.id && instance_id === handle)
+        );
+        if (later) {
+          check(later, reference(later, armLocal), localRedacted, "later page after the mid-session target deletion");
+        } else {
+          const last = pages.pages.at(-1);
+          // A 410 cursor_expired or a non-decision leaves the remainder unresolved (Core 601); a refusal or a complete
+          // session without the referring record fails.
+          if (
+            last &&
+            (pages.complete || !(isCursorExpired(last) || isNonDecision(last.status) || decodedListReply(last)))
+          ) {
+            seen.expectResponse(
+              last,
+              false,
+              "",
+              "The continuation omitted the still-visible referring record.",
+              "a complete continuation after target deletion"
+            );
+          }
+        }
+        if (!pages.complete) {
+          seen.unresolved("the complete remainder of the opened sync");
+        }
+        const resumedPage = resumed.pages.find((reply) =>
+          dataOf(reply).some(({ id, instance_id }) => id === armLocal.id && instance_id === handle)
+        );
+        const resumedLast = resumed.pages.at(-1);
+        if (resumedPage) {
+          check(resumedPage, reference(resumedPage, armLocal), localRedacted, "next horizon after the deletion");
+        } else if (resumedLast && resumed.state !== "unresolved") {
           seen.expectResponse(
-            last,
+            resumedLast,
             false,
             "",
-            "The continuation omitted the still-visible referring record.",
-            "a complete continuation after target deletion"
+            resumed.state === "complete"
+              ? "The resumed session omitted the still-visible referring record."
+              : "The resumed session was refused.",
+            "the resumed session after target deletion"
+          );
+        } else {
+          seen.unresolved(
+            "the resumed session, which ended in 410 cursor_expired or a non-decision before the referring record"
           );
         }
-      }
-      if (!pages.complete) {
-        seen.unresolved("the complete remainder of the opened sync");
-      }
-      const resumedPage = resumed.pages.find((reply) =>
-        dataOf(reply).some(({ id, instance_id }) => id === armLocal.id && instance_id === handle)
-      );
-      const resumedLast = resumed.pages.at(-1);
-      if (resumedPage) {
-        check(resumedPage, reference(resumedPage, armLocal), localRedacted, "next horizon after the deletion");
-      } else if (resumedLast && resumed.state !== "unresolved") {
-        seen.expectResponse(
-          resumedLast,
-          false,
-          "",
-          resumed.state === "complete"
-            ? "The resumed session omitted the still-visible referring record."
-            : "The resumed session was refused.",
-          "the resumed session after target deletion"
-        );
-      } else {
-        seen.unresolved(
-          "the resumed session, which ended in 410 cursor_expired or a non-decision before the referring record"
-        );
       }
     }
     seen.expect(
