@@ -20,15 +20,18 @@ const ARTIFACT = "AS-15/final-approval-artifact-carries-resolved-terms";
 const DATE = /^\d{4}-\d{2}-\d{2}$/u;
 const FIXTURE_OPTIONS = { supportsProcessingPermission: false } as const;
 
-test("two like single-detail approvals decide grant identity, not independent approval within one companion request", async () => {
+test("two like single-detail approvals decide AS-24a, AS-24b and grant identity; the companion request decides only the -mn records", async () => {
   const { companionAuthorization: _unobserved, ...singleDetailOnly } = createAuthorizationStandIn(
     undefined,
     FIXTURE_OPTIONS
   );
   const rows = await recordsOf(IDENTITY, singleDetailOnly);
   assert.equal(legacyOutcomeName(rows["AS-24c"]?.outcome), "pass", reason(rows["AS-24c"]));
-  assert.equal(legacyOutcomeName(rows["AS-24a"]?.outcome), "not-verified", reason(rows["AS-24a"]));
-  assert.equal(legacyOutcomeName(rows["AS-24b"]?.outcome), "not-verified", reason(rows["AS-24b"]));
+  assert.equal(legacyOutcomeName(rows["AS-24a"]?.outcome), "pass", reason(rows["AS-24a"]));
+  assert.equal(legacyOutcomeName(rows["AS-24b"]?.outcome), "pass", reason(rows["AS-24b"]));
+  // The multi-detail halves need a companion credential (Core 1333): a named not-run, never a pass.
+  assert.equal(legacyOutcomeName(rows["AS-24a-mn"]?.outcome), "not-verified", reason(rows["AS-24a-mn"]));
+  assert.equal(legacyOutcomeName(rows["AS-24b-mn"]?.outcome), "not-verified", reason(rows["AS-24b-mn"]));
 });
 
 test("an issued below-minimum selection fails AS-30c, not review resolution or the ceiling and floor duties", async () => {

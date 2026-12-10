@@ -201,6 +201,12 @@ async function validateControl(
       undefined
     );
   }
+  // Core 1073/1249: a valid request is accepted by POST /authorize with a session (201). That acceptance is the matched
+  // control for the invalid variants even when the owner review is not opened, because the variants are judged by their own
+  // client-visible refusal, not by the review. A case that needs the review's content (verifyReview) still needs it.
+  if (!verifyReview && staged.outcome.status >= 200 && staged.outcome.status < 300) {
+    return undefined;
+  }
   // Every record these cases cite is a refusal duty. A refused valid control shows no refusal that the invalid
   // variant caused, so it decides none of them: the target must let a valid control reach owner review.
   return staged.outcome.status >= 400

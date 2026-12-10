@@ -47,7 +47,7 @@ import {
 import { dataAccessGrant } from "./authorization-server.ts";
 import type { ReviewWording } from "./consent-artifact.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
-import { observeConsentUiLocale } from "./consent-ui-locale.ts";
+import { observeConsentUiLocale, observeEnglishOnlyConsent } from "./consent-ui-locale.ts";
 import {
   requesterGrantLinks,
   requesterLinks,
@@ -1140,19 +1140,26 @@ function directionVerdict(shown: boolean | undefined): AssertionOutcome {
 
 export const AUTHORIZATION_REVIEW_CASES = [
   {
-    ...defineAuthorizationCase(["6.R1057-1", "6.5-4"], "server-access-mode-prose-and-language", async (family) => {
+    ...defineAuthorizationCase(["6.R1057-1", "6.5-4", "6.5-1"], "server-access-mode-prose-and-language", async (family) => {
       const client = await oauth(family);
       const advertised = (await discovery(family)).ui_locales_supported;
       const vectors = [
         { accessMode: "single_use" as const, requested: ["fr"] },
         { accessMode: "continuous" as const, requested: ["eo", "es-MX", "fr"] },
+        // Core 1073: a request whose only requested language is unsupported must still open a session and reach review.
+        { accessMode: "single_use" as const, requested: ["eo"] },
       ];
+      let unsupportedResponse: Response | undefined;
       const reviews = await Promise.all(
         vectors.map(async ({ accessMode, requested }) => {
           const staged = await client.stage([selection({ access_mode: accessMode })], {
             ui_locales: requested.join(" "),
           });
-          return reviewFrom(family, await staged.open());
+          const response = await staged.open();
+          if (requested.join(" ") === "eo") {
+            unsupportedResponse = response;
+          }
+          return reviewFrom(family, response);
         })
       );
       const captured = reviews.map(({ displayedAccessMode }) => displayedAccessMode);
@@ -1176,8 +1183,17 @@ export const AUTHORIZATION_REVIEW_CASES = [
         observeConsentUiLocale(page, vectors[index]?.requested ?? [], advertised)
       );
       const languageMismatch = languages.includes("different");
-      const languageVerdict =
-        languageMismatch || (languages.includes("matched") && !languages.includes("unobserved"))
+      const englishOnly =
+        languages.every((observation) => observation === "unobserved") &&
+        reviews.every((page, index) => observeEnglishOnlyConsent(page, vectors[index]?.requested ?? [], advertised));
+      const languageVerdict = englishOnly
+        ? observed(
+            "Final owner review",
+            false,
+            "",
+            "Consent text is English only; ui_locales is accepted and ignored; metadata omits ui_locales_supported (Core 1083: the AS SHOULD use the same priority list to choose the language of its own consent-surface text)."
+          )
+        : languageMismatch || (languages.includes("matched") && !languages.includes("unobserved"))
           ? observed(
               "Final owner review",
               !languageMismatch,
@@ -1191,7 +1207,19 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 "A captured consent language and visible AS-authored prose for a supported request preference"
               ),
             };
-      return { byRecord: { "6.R1057-1": modeVerdict, "6.5-4": languageVerdict } };
+      // reviewFrom above throws on a refusal before review, which is how an unsupported-language rejection is judged.
+      const unsupportedOpensSession = withExchangeEvidence(
+        observed(
+          "Authorization request with ui_locales=eo",
+          true,
+          "A valid request whose only requested language is unsupported opened an authorization session and reached owner review.",
+          ""
+        ),
+        await exchangeEvidence(unsupportedResponse)
+      );
+      return {
+        byRecord: { "6.R1057-1": modeVerdict, "6.5-4": languageVerdict, "6.5-1": unsupportedOpensSession },
+      };
     }),
     verdict: "per-record" as const,
   },
@@ -1886,7 +1914,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       callbackRejected.status < 400 &&
       redirect &&
       redirect.origin === "https://unregistered.conformance.invalid";
-    const noninteractiveUnproven = !promptMask.stable;
+    const noninteractiveUnproven = !promptMask.stable && (declaresNoninteractive || noninteractive.some(({ interaction }) => interaction));
     const source = "PAR, callback validation and noninteractive authorization";
     const undecided = (lacks: string): AssertionOutcome => ({
       outcome: "inconclusive" as const,
@@ -1898,16 +1926,28 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "The ordinary entries matched.",
       "Protected state changed an ordinary entry exchange."
     );
-    const promptVerdict =
-      (declaresNoninteractive || noninteractive.some(({ interaction }) => interaction)) &&
-      noninteractive.every(({ answered }) => answered)
+    const promptSupported = declaresNoninteractive || noninteractive.some(({ interaction }) => interaction);
+    // Core 1236 binds "every supported entry point"; prompt=none is not required (metadata publishes no
+    // prompt_values_supported). Where the AS does not support a noninteractive mode, POST /authorize is the entry point:
+    // the matched pairs above show the protected owner state does not change what the client sees before the owner
+    // authenticates, and that the owner-dependent outcome is reached only in the authenticated review.
+    const promptVerdict = promptSupported
+      ? noninteractive.every(({ answered }) => answered)
         ? observed(
             source,
             interactionRequired,
             "Supported noninteractive requests deferred to review.",
             "A supported noninteractive request resolved protected owner state or did not defer to review."
           )
-        : undecided("A deciding noninteractive exchange on a binding that supports prompt=none.");
+        : undecided("A deciding noninteractive exchange on a binding that supports prompt=none.")
+      : !noninteractive.every(({ answered }) => answered)
+        ? undecided("A deciding answer from the authorization endpoint to the noninteractive probe (it answered HTTP 429 or 5xx).")
+        : observed(
+          source,
+          matchedEntries,
+          "The authorization endpoint (the supported entry point; no prompt=none is published) answered identically across owner states and deferred owner-dependent resolution to authenticated review.",
+          "Protected owner state changed what the client saw at a supported entry point."
+        );
     const bindingVerdict =
       usedInvalidCallback || rejectedOnServer
         ? observed(

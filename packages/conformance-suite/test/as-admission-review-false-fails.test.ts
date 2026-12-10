@@ -48,9 +48,10 @@ test("optional noninteractive flow and local callback error page do not create A
     }
     return null;
   });
-  assert.equal(result["AS-52a"], "not-verified");
+  // prompt=none is optional (Core 1236 binds every supported entry point); an AS that refuses it is judged on POST /authorize.
+  assert.equal(result["AS-52a"], "pass");
   assert.equal(result["AS-52b"], "pass");
-  assert.equal(result["AS-52c"], "not-verified");
+  assert.equal(result["AS-52c"], "pass");
 });
 
 async function submitted(request: Request) {

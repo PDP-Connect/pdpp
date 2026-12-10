@@ -75,3 +75,26 @@ export function observeConsentUiLocale(
     ? "matched"
     : "different";
 }
+
+/**
+ * Core 1083: an AS SHOULD use the request's `ui_locales` priority list to choose the language of its own consent-surface
+ * text. An AS that publishes no `ui_locales_supported` and renders the review in English for a request whose whole list is
+ * non-English has not used the list. That is a SHOULD departure, not a rejection (Core 1073), so the caller reports it as
+ * a departure and never as a pass.
+ */
+export function observeEnglishOnlyConsent(
+  review: Pick<AuthorizationReview, "displayedAccessMode" | "renderedHtml">,
+  requested: readonly string[],
+  advertised: unknown
+): boolean {
+  if (Array.isArray(advertised) && advertised.length > 0) {
+    return false;
+  }
+  const rendered = screenLanguage(review.renderedHtml);
+  const english = (tag: string | undefined) => tag === "en" || tag?.startsWith("en-") === true;
+  return (
+    english(rendered) &&
+    requested.length > 0 &&
+    requested.every((tag) => !english(languageTag(tag)))
+  );
+}

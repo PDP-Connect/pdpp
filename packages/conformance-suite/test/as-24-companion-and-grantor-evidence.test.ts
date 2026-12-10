@@ -24,14 +24,17 @@ test("one companion review can approve one detail and decline another; separate 
   assert.equal(verdict("AS-24a"), "pass");
   assert.equal(verdict("AS-24b"), "pass");
   assert.equal(verdict("AS-24c"), "pass");
+  assert.equal(verdict("AS-24a-mn"), "pass");
+  assert.equal(verdict("AS-24b-mn"), "pass");
 });
 
 test("an observed companion decline with a code still fails AS-24a independently of AS-24b", async () => {
   const family = createAuthorizationStandIn();
   family.fault("AS-24a");
   const verdict = await caseResults("AS-24a", family);
-  assert.equal(verdict("AS-24a"), "fail");
-  assert.equal(verdict("AS-24b"), "pass");
+  // The ordinary single-detail decline is unchanged; the companion's decline with a code fails the multi-detail record.
+  assert.equal(verdict("AS-24a-mn"), "fail");
+  assert.equal(verdict("AS-24b-mn"), "pass");
   assert.equal(verdict("AS-24c"), "fail");
 });
 
@@ -39,8 +42,8 @@ test("a shared grant identifier fails only the companion grant-independence chec
   const family = createAuthorizationStandIn();
   family.fault("AS-24b");
   const verdict = await caseResults("AS-24a", family);
-  assert.equal(verdict("AS-24a"), "pass");
-  assert.equal(verdict("AS-24b"), "fail");
+  assert.equal(verdict("AS-24a-mn"), "pass");
+  assert.equal(verdict("AS-24b-mn"), "fail");
   assert.equal(verdict("AS-24c"), "pass");
 });
 
@@ -48,8 +51,11 @@ test("missing fixture and indeterminate lifecycle are not passes", async () => {
   const standIn = createAuthorizationStandIn();
   const { companionAuthorization: _absent, ...ordinaryOnly } = standIn;
   const absent = await caseResults("AS-24a", ordinaryOnly);
-  assert.equal(absent("AS-24a"), "not-run");
-  assert.equal(absent("AS-24b"), "not-run");
+  // Core 1333: without a companion credential a request carries one detail, which the ordinary approval and decline decide.
+  assert.equal(absent("AS-24a"), "pass");
+  assert.equal(absent("AS-24b"), "pass");
+  assert.equal(absent("AS-24a-mn"), "not-run");
+  assert.equal(absent("AS-24b-mn"), "not-run");
   const another = createAuthorizationStandIn();
   const companion = another.companionAuthorization;
   assert.ok(companion);
@@ -57,8 +63,8 @@ test("missing fixture and indeterminate lifecycle are not passes", async () => {
     ...another,
     companionAuthorization: { ...companion, read: () => Promise.resolve(null) },
   });
-  assert.equal(incomplete("AS-24a"), "pass");
-  assert.equal(incomplete("AS-24b"), "inconclusive");
+  assert.equal(incomplete("AS-24a-mn"), "pass");
+  assert.equal(incomplete("AS-24b-mn"), "inconclusive");
 });
 
 test("two client sectors and repeated representative approval establish the observed pairwise identifiers", async () => {
