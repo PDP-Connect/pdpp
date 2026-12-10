@@ -1296,21 +1296,36 @@ it("observes the stand-in's original recovery construction independently of peer
   }
 });
 
-// Case level: the real cases against a minimal metadata server.
-async function withMetadata<T>(run: (metadataUrl: string, origin: string) => Promise<T>): Promise<T> {
+// Case level: the real cases against a minimal metadata server. The default document is a product that binds
+// tokens to a key (DPoP) and accepts private_key_jwt client authentication, so every case runs on its records.
+const CAPABLE_METADATA = {
+  dpop_signing_alg_values_supported: ["ES256"],
+  token_endpoint_auth_methods_supported: ["private_key_jwt"],
+};
+
+async function withMetadataFor<T>(
+  document: (origin: string) => Record<string, unknown>,
+  run: (metadataUrl: string, origin: string) => Promise<T>
+): Promise<T> {
+  let origin = "";
   const server = createServer((_req, res) => {
     res.writeHead(200, { "Content-Type": "application/json" });
-    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-    res.end(JSON.stringify({ issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle` }));
+    res.end(JSON.stringify(document(origin)));
   });
   await listenLoopback(server);
-  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   try {
     return await run(`${origin}/.well-known/oauth-authorization-server`, origin);
   } finally {
     await closeLoopback(server);
   }
 }
+
+const withMetadata = <T>(run: (metadataUrl: string, origin: string) => Promise<T>) =>
+  withMetadataFor(
+    (origin) => ({ issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle`, ...CAPABLE_METADATA }),
+    run
+  );
 
 const retarget = (trace: LifecycleWireTrace, origin: string): MutableTrace =>
   JSON.parse(JSON.stringify(trace).replaceAll(ENDPOINT, `${origin}/lifecycle`)) as MutableTrace;
@@ -1545,5 +1560,79 @@ it("rejects a synthetic trace that claims a live source", async () => {
     const target = targetFor(() => trace, metadataUrl, origin);
     const observed = await runCase(scenario, makeContext(target, []));
     assert.equal(observed.observation?.wireTraceSource, "seeded");
+  });
+});
+
+// Applicability from discovery (Core 1713, 1715, 2660). A product that advertises neither DPoP nor a JWT client
+// method is not applicable on the three DPoP and assertion cases, even with no record reader. Each verdict cites
+// the discovery exchange. A product that advertises the capability keeps the case's own outcome.
+const DPOP_CASES = [
+  "AS-39/D2b-observed-dpop-proof-binding-refusals",
+  "AS-39/D2b-observed-dpop-proof-checks-and-jti-replay",
+];
+const ASSERTION_CASE = "AS-39/D2b-observed-assertion-audience-jti-and-replay";
+const CORE_APPLICABILITY_LINE = /Core 1713|Core 1715/u;
+const DISCOVERY_PATH = /\/\.well-known\/oauth-authorization-server$/u;
+const caseNamed = (caseId: string) => {
+  const found = LIFECYCLE_WIRE_OBSERVATION_CASES.find((scenario) => scenario.caseId === caseId);
+  assert.ok(found, caseId);
+  return found;
+};
+const withDocument = <T>(extra: Record<string, unknown>, run: (metadataUrl: string, origin: string) => Promise<T>) =>
+  withMetadataFor(
+    (origin) => ({ issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle`, ...extra }),
+    run
+  );
+
+it("reports the DPoP and assertion cases not applicable when discovery advertises neither, with the discovery exchange", async () => {
+  await withMetadataFor(
+    (origin) => ({
+      issuer: ISSUER,
+      pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle`,
+      token_endpoint_auth_methods_supported: ["none"],
+    }),
+    async (metadataUrl, origin) => {
+      // No record reader at all: applicability must still be decided from discovery, not Not run.
+      const target = targetFor(undefined, metadataUrl, origin);
+      for (const caseId of [...DPOP_CASES, ASSERTION_CASE]) {
+        // biome-ignore lint/performance/noAwaitInLoops: Each case opens and closes its own fixture.
+        const result = await runCase(caseNamed(caseId), makeContext(target, []));
+        assert.equal(result.outcome, "not-applicable", `${caseId}: ${legacyDetail(result)}`);
+        assert.match(result.detail ?? "", CORE_APPLICABILITY_LINE, caseId);
+        assert.equal(result.applicability?.evidence?.[0]?.source, metadataUrl, caseId);
+        // Captured evidence redacts the origin; the discovery path is what identifies the exchange.
+        assert.match(result.evidence?.[0]?.request.url ?? "", DISCOVERY_PATH, caseId);
+        assert.equal(result.evidence?.[0]?.response.status, 200, caseId);
+      }
+    }
+  );
+});
+
+it("keeps the outcome of each case the discovery answer advertises the capability for", async () => {
+  const dpopOnly = { dpop_signing_alg_values_supported: ["ES256"], token_endpoint_auth_methods_supported: ["none"] };
+  await withDocument(dpopOnly, async (metadataUrl, origin) => {
+    const target = targetFor((o) => redigest(retarget(fixtureTrace(), o)), metadataUrl, origin);
+    for (const caseId of DPOP_CASES) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each case opens and closes its own fixture.
+      const result = await runCase(caseNamed(caseId), makeContext(target, []));
+      assert.equal(result.outcome, "pass", `${caseId}: ${legacyDetail(result)}`);
+    }
+    const assertion = await runCase(caseNamed(ASSERTION_CASE), makeContext(target, []));
+    assert.equal(assertion.outcome, "not-applicable", legacyDetail(assertion));
+  });
+
+  const assertionOnly = {
+    dpop_signing_alg_values_supported: [],
+    token_endpoint_auth_methods_supported: ["private_key_jwt"],
+  };
+  await withDocument(assertionOnly, async (metadataUrl, origin) => {
+    const target = targetFor((o) => redigest(retarget(fixtureTrace(), o)), metadataUrl, origin);
+    const assertion = await runCase(caseNamed(ASSERTION_CASE), makeContext(target, []));
+    assert.equal(assertion.outcome, "pass", legacyDetail(assertion));
+    for (const caseId of DPOP_CASES) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each case opens and closes its own fixture.
+      const result = await runCase(caseNamed(caseId), makeContext(target, []));
+      assert.equal(result.outcome, "not-applicable", `${caseId}: ${legacyDetail(result)}`);
+    }
   });
 });
