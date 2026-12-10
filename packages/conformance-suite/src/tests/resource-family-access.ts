@@ -2152,7 +2152,7 @@ export function consentResourceNameState(body: Readonly<Record<string, unknown>>
   return typeof name === "string" && name.trim().length > 0 && !CONTROL_CHARACTER.test(name) ? "valid" : "invalid";
 }
 
-// Core 2052: RFC 9728 recommends resource_name; omission is not a failing requirement.
+// Core 2052: a resource server SHOULD publish resource_name (RFC 9728).
 const consentResourceName = defineCase("metadata-publishes-consent-resource-name", ["8.L2052a"], async (family) => {
   const seen = new Observation("The consent-facing resource name in RFC 9728 metadata", true);
   const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
@@ -2165,19 +2165,15 @@ const consentResourceName = defineCase("metadata-publishes-consent-resource-name
       )
     );
   }
+  // Core 2052 is a SHOULD: an omitted name is the departure the metadata answer itself shows. A failed expectation on this
+  // record folds to a Warning, which never blocks a claim; no fixture is needed to observe it.
   const nameState = consentResourceNameState(body);
-  if (nameState === "omitted") {
-    return seen.unobservable(
-      reason.fixture(
-        "consent-resource-name-recommendation",
-        "A consent-facing resource name, recommended by RFC 9728 metadata guidance"
-      )
-    );
-  }
   seen.expect(
     nameState === "valid",
     "The resource metadata supplied a nonblank consent-facing name.",
-    "The resource metadata published an unusable resource_name value.",
+    nameState === "omitted"
+      ? "The resource metadata omitted the recommended resource_name member."
+      : "The resource metadata published an unusable resource_name value.",
     [metadata]
   );
   return seen.outcome();

@@ -2285,7 +2285,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     caseId: "RS-9/client-token-filter-rejected-whether-or-not-declared",
     requirementId: "RS-9",
     assertion:
-      "An ordinary client token reads a seeded stream without a filter. An undeclared field, an unknown operator, and a declared range filter each return 400 invalid_request on that same read.",
+      "An ordinary client token reads a seeded stream without a filter. An undeclared field, an unknown operator, and a range filter (a declared one when the product declares any) each return 400 invalid_request on that same read.",
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the declaration read, the populated control, and the ordered probes are one oracle.
     async run({ adapter, streams, path }) {
       const populated = streams.filter((candidate) => candidate.recordCount > 0);
@@ -2360,9 +2360,9 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       // These shapes distinguish metadata-sensitive errors from the uniform client-token refusal.
       const keys = [`filter[${absent}]`, `filter[${field}][pdpp_conformance_operator]`];
-      if (range) {
-        keys.push(`filter[${range.field}][${range.operator}]`);
-      }
+      // Core 2234 rejects every client-token range filter whether or not current metadata declares it. A product that
+      // declares none is probed with a standard range operator: the refusal binds the same way.
+      keys.push(`filter[${field}][${range?.operator ?? RANGE_FILTER_OPERATORS[0]}]`);
       for (const key of keys) {
         // biome-ignore lint/performance/noAwaitInLoops: report the first filter shape with an incorrect response.
         const response = await requestCore(adapter.baseUrl, recordsPath, {
@@ -2383,20 +2383,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           );
         }
       }
-      if (range) {
-        return pass(evidence);
-      }
-      // Core 2234 is unconditional (records 8.L2234a and 8.L2234b have no planned trigger), so a product that declares
-      // no range filter does not make the duty not applicable. The declared-filter leg cannot be sent, and a pass on
-      // the undeclared shapes alone would not show that the declared shape is refused.
-      return notRun(
-        reason.fixture(
-          "declared-range-filter",
-          owner
-            ? "A populated seeded stream whose own owner metadata (query.range_filters) declares a range operator on one of its fields; none of the populated seeded streams does."
-            : "An owner token to read the product's own query.range_filters declaration, so the declared-filter leg can be judged."
-        )
-      );
+      return pass(evidence);
     },
   },
   {
