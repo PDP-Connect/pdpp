@@ -11,15 +11,25 @@ const SOURCE = "Captured final requester review";
 const LINKS = ["policy_uri", "tos_uri"] as const;
 const DISPLAY_MISSING =
   /^(?:the )?app (?:did not provide (?:a display name|display metadata)|has not provided display metadata)[.!]?$/iu;
+// The AS may word the absence its own way ("This app gave no name or details"): any sentence that says the requester
+// supplied no name or display metadata states it.
+const DISPLAY_MISSING_MEANING =
+  /\b(?:app|client|requester)\b[^.]*\b(?:gave|provided|supplied|sent|has|had) no (?:name|display (?:name|metadata)|details|metadata)\b/iu;
 const DISPLAY_CLAIMED = /^(?:the )?app provided display metadata[.!]?$/iu;
 const TRUST_UNVERIFIED = /^unverified (?:app|application)[.!]?$/iu;
 const TRUST_VERIFIED = /^verified (?:app|application)[.!]?$/iu;
 
 type Capture = Pick<AuthorizationReview, "renderedHtml" | "shown">;
+// A page built from elements has no line breaks of its own, so each block element ends a line: "Unverified app" is a
+// line of its own however the page is formatted.
+const BLOCK_TAG = /<\/?(?:address|article|aside|blockquote|br|button|dd|details|div|dl|dt|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|section|summary|table|td|th|tr|ul)\b[^>]*>/giu;
 const observedLines = ({ renderedHtml }: Capture): readonly string[] =>
   renderedHtml === undefined
     ? []
-    : renderedConsentText(renderedHtml).split(/\r?\n/u).map((line) => line.trim());
+    : renderedConsentText(renderedHtml.replaceAll(BLOCK_TAG, "\n"))
+        .split(/\r?\n/u)
+        .map((line) => line.replaceAll(/\s+/gu, " ").trim())
+        .filter(Boolean);
 
 const missing = (input: string, want: string): AssertionOutcome => ({
   outcome: "not-run",
@@ -107,7 +117,7 @@ export function requesterGrantLinks(
 /** Unknown prose is not a missing notice: the AS need not use the fixture's wording or language. */
 export function requesterNotice(capture: Capture): AssertionOutcome {
   const lines = observedLines(capture);
-  const confirmed = lines.some((line) => DISPLAY_MISSING.test(line));
+  const confirmed = lines.some((line) => DISPLAY_MISSING.test(line) || DISPLAY_MISSING_MEANING.test(line));
   const contradicted = lines.some((line) => DISPLAY_CLAIMED.test(line));
   if (!confirmed && !contradicted) {
     return missing("no-display-metadata-notice", "An interpretable notice for the requester with no display name.");
@@ -147,7 +157,7 @@ export function requesterMonograms(
     ) {
       return;
     }
-    const text = renderedConsentText(capture.renderedHtml, "monogram").trim();
+    const text = (capture.shown.requesterMonogram ?? renderedConsentText(capture.renderedHtml, "monogram")).trim();
     return text ? { text, name } : undefined;
   });
   if (samples.some((sample) => sample === undefined)) {

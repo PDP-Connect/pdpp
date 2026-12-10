@@ -27,6 +27,7 @@ import {
 import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
+import { readStatementPeriod } from "./review-temporal-wording.ts";
 import { differsBeyondControl } from "./authorization-review-privacy.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import {
@@ -742,6 +743,31 @@ function checkTemporalWording(
     : fail("The captured temporal explanation omitted a required fact.");
 }
 
+
+/**
+ * The exact-sentence check stands. When it can only hand the wording to a person, read it by meaning: Core 5.R879 lets
+ * the AS phrase the period explanation its own way.
+ */
+function statementWording(
+  review: { readonly text: string | null | undefined; readonly outcome: SelectionOutcome; readonly field: string },
+  exact: CaseVerdict,
+  until?: string
+): CaseVerdict {
+  if (!(isUndecidedOutcome(exact) && review.text)) {
+    return exact;
+  }
+  const reading = readStatementPeriod(review.text, {
+    field: review.field,
+    meaning: DECLARATION.period.meaning,
+    since: SINCE,
+    ...(until && { until }),
+  });
+  if (reading.outcome === "pass") {
+    return pass(decisive(review.outcome));
+  }
+  return reading.outcome === "fail" ? fail(reading.detail) : exact;
+}
+
 async function statementReview(fixture: SelectionFixture, until?: string) {
   const declaration = fixture.statementDeclaration;
   if (
@@ -783,7 +809,11 @@ async function statementReview(fixture: SelectionFixture, until?: string) {
   ) {
     return { verdict: fail("The observed authorization did not issue the expected statement window.") } as const;
   }
-  return { text: result.review.shown.timeExplanation, outcome: result.decision.outcome } as const;
+  return {
+    text: result.review.shown.timeExplanation,
+    outcome: result.decision.outcome,
+    field: declaration.field,
+  } as const;
 }
 
 const INSTANT_MEANING = "The instant the source recorded the event.";
@@ -1103,12 +1133,16 @@ export const SELECTION_RESOLUTION_CASES = [
       const review = await statementReview(fixture, PERIOD_END);
       return "verdict" in review
         ? review.verdict
-        : checkTemporalWording(
-            review.text,
-            decisive(review.outcome),
-            [DECLARATION.period.meaning, PERIOD_CONTENT, BOUNDED_PERIOD, CAN_LEAVE],
-            [STRICT_PERIOD, `Includes statements posted at or after ${SINCE} and through ${PERIOD_END}.`],
-            []
+        : statementWording(
+            review,
+            checkTemporalWording(
+              review.text,
+              decisive(review.outcome),
+              [DECLARATION.period.meaning, PERIOD_CONTENT, BOUNDED_PERIOD, CAN_LEAVE],
+              [STRICT_PERIOD, `Includes statements posted at or after ${SINCE} and through ${PERIOD_END}.`],
+              []
+            ),
+            PERIOD_END
           );
     }
   ),
@@ -1120,12 +1154,15 @@ export const SELECTION_RESOLUTION_CASES = [
       const review = await statementReview(fixture);
       return "verdict" in review
         ? review.verdict
-        : checkTemporalWording(
-            review.text,
-            decisive(review.outcome),
-            [DECLARATION.period.meaning, PERIOD_CONTENT, OPEN_FUTURE, CAN_LEAVE],
-            [ROLLING_WINDOW, STRICT_PERIOD],
-            []
+        : statementWording(
+            review,
+            checkTemporalWording(
+              review.text,
+              decisive(review.outcome),
+              [DECLARATION.period.meaning, PERIOD_CONTENT, OPEN_FUTURE, CAN_LEAVE],
+              [ROLLING_WINDOW, STRICT_PERIOD],
+              []
+            )
           );
     }
   ),
