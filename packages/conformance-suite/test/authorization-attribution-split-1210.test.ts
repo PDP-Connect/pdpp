@@ -148,3 +148,17 @@ test("verdictOver names each failed condition with the value seen beside the val
   assert.match((verdict as { detail: string }).detail, /artifact client id: observed "wrong", expected "right"/u);
   assert.doesNotMatch((verdict as { detail: string }).detail, /\ba:/u);
 });
+
+test("claims bound into the artifact in decomposed Unicode form fail only the normalization record, and the detail shows the form", async () => {
+  const found = await judged((review) => ({
+    ...review,
+    artifact: review.artifact && {
+      ...review.artifact,
+      clientClaims: (review.artifact.clientClaims ?? []).map((claim) => claim.normalize("NFD")),
+    },
+  }));
+  assert.equal(found["6.R1053-1"]?.outcome, "fail");
+  assert.match(found["6.R1053-1"]?.detail ?? "", /\\u0301/u);
+  assert.equal(found["AS-7b"]?.outcome, "pass");
+  assert.equal(found["6.R1051-1"]?.outcome, "pass");
+});

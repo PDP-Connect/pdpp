@@ -853,8 +853,13 @@ interface Condition {
   readonly ok: boolean | undefined;
 }
 
+// Non-ASCII is escaped so a difference in Unicode form (composed against decomposed) is visible in the detail.
 const shownValue = (value: unknown): string =>
-  value === undefined ? "absent" : (JSON.stringify(value) ?? String(value)).slice(0, 200);
+  value === undefined
+    ? "absent"
+    : (JSON.stringify(value) ?? String(value))
+        .replaceAll(/[^\u0020-\u007e]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`)
+        .slice(0, 200);
 
 /**
  * A condition on a value the case read: it holds when the value equals the expected one. A value the surface did not
@@ -1234,7 +1239,18 @@ export const AUTHORIZATION_REVIEW_CASES = [
       observed: presentation?.attributedTo,
       expected: `${shown?.requesterLabel ?? "the requester's name"} or ${family.client.id}`,
     };
-    const shownClaims = equals("client claims shown on the final review", shown?.clientClaims, expectedClaims);
+    // Rendering and attribution (Core 1051) judge what the page shows once normalized; the exact normalized form bound into the
+    // artifact (Core 1053) is judged on the artifact alone.
+    const shownClaims = equals(
+      "client claims shown on the final review (compared after Unicode normalization)",
+      shown?.clientClaims?.map((claim) => claim.normalize("NFC")),
+      expectedClaims
+    );
+    const artifactNormalized = equals(
+      "client claims bound into the approval artifact (normalized to NFC)",
+      artifact?.clientClaims,
+      expectedClaims
+    );
     const treatments = equals(
       "four distinct presentation treatments (claim, declaration, field, purpose)",
       approaches,
@@ -1347,7 +1363,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           "The approval artifact bound the client, claims and display."
         ),
         "6.R1053-1": judge(
-          [shownClaims, artifactClaims, artifactAttribution],
+          [artifactNormalized, artifactAttribution],
           "The artifact bound the exact claims attributed to the client."
         ),
         "6.R1053-2": judge([retainedClaims, retainedPresentation], "The retained record preserved the claim binding."),
