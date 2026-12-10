@@ -4,7 +4,7 @@
 // Sub-area 4: blobs, owner self-export and subject privacy.
 
 import { isDeepStrictEqual, MIMEType } from "node:util";
-import { established, isStop, needed, stop } from "../harness/case-stop.ts";
+import { isStop, needed, stop } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
@@ -460,10 +460,6 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "
   const { streams: names } = family.fixture.cast;
   const seen = new Observation("Owner self-export", true);
   const owner = needed(family.ownerToken, reason.control("resources.ownerToken", "Owner token for the store"));
-  established(
-    family.introspection?.ownerSelfExport !== false || undefined,
-    reason.fixture("owner-self-export-surface-deployment", "An owner self-export surface the deployment supports")
-  );
   const known = family.fixture.ownerExportRecords?.[names.primary];
   const witnesses = needed(
     known?.length ? known : undefined,

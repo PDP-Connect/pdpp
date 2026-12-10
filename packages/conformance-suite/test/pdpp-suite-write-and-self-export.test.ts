@@ -9,12 +9,17 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
 
-test("the self-export recommendation is judged by the existing owner-only reads", async () => {
+test("the self-export recommendation follows observed owner reads despite a negative adapter hint", async () => {
   const probe = RESOURCE_CASES.find(({ caseId }) => caseId === "RS-13/owner-reads-records-without-a-grant");
   assert.ok(probe);
   const resource = await startResourceStandIn();
   try {
-    const results = () => runFamilyAssertions(probe, { families: { resources: resource } });
+    assert.ok(resource.introspection);
+    const resources: ResourcesFamily = {
+      ...resource,
+      introspection: { ...resource.introspection, ownerSelfExport: false },
+    };
+    const results = () => runFamilyAssertions(probe, { families: { resources } });
     const clean = (await results()).find(({ caseId }) => caseId.endsWith("@8.L2030b"));
     assert.equal(clean?.outcome, "pass");
     resource.fault("RS-13");
