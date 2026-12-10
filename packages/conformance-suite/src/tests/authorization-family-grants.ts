@@ -3,7 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { observeGrantExpiry } from "../harness/authorization-expiry.ts";
-import { decidingRun, keepingCredentialValues } from "../harness/case-exchanges.ts";
+import { decidingRun, keepingCredentialValues, withExchangeLog } from "../harness/case-exchanges.ts";
 import { CaseStop, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS } from "../harness/client-selection.ts";
@@ -20,7 +20,7 @@ import { isNonDecision } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness/shown-value.ts";
-import type { AssertionOutcome } from "../report/result.ts";
+import type { AssertionOutcome, Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
@@ -361,23 +361,52 @@ export function grantContentIn(value: string, known: readonly string[]): string 
 }
 
 /**
+ * The query of the callback the owner's browser landed on, read from the exchange the recorder kept for it (the deciding
+ * row the page tool records), or undefined when no kept exchange is a navigation to the registered redirect.
+ */
+function recordedCallbackQuery(rows: readonly Evidence[], registeredRedirect: string): URLSearchParams | undefined {
+  const redirectPath = new URL(registeredRedirect).pathname;
+  for (const row of [...rows].reverse()) {
+    const target = row.wire?.request.target;
+    const parsed = target === undefined ? undefined : URL.parse(target, "https://recorded.invalid");
+    if (parsed?.pathname === redirectPath) {
+      return parsed.searchParams;
+    }
+  }
+  return undefined;
+}
+
+/**
  * RFC 6749 allows extension parameters on the callback, so one is no fault in itself. AS-3a guards that grant content
- * does not travel the front channel, so each parameter that is neither known nor registered is judged by its value:
- * grant content fails the record naming the parameter, a recorded value without any passes, an unrecorded value is not run.
+ * does not travel the front channel, so each parameter that is neither known nor registered is judged by its value, read
+ * from the RECORDED callback exchange (`recorded`), not from what the page tool returned: grant content fails the record
+ * naming the parameter, a recorded value without any passes, a missing row or a value the record hides is not run.
+ * `front` only says whether the callback was seen at all.
  */
 export function callbackBoundVerdict(
   verdict: AssertionOutcome,
   front: URLSearchParams | undefined,
   registeredRedirect: string,
-  known: readonly string[] = []
+  known: readonly string[] = [],
+  recorded: readonly Evidence[] = []
 ): AssertionOutcome {
   if (verdict.outcome !== "pass" || !front) {
     return verdict;
   }
   const registered = new URL(registeredRedirect).searchParams;
-  const extra = [...front.entries()].filter(
-    ([name]) => !(KNOWN_OAUTH_CALLBACK_PARAMETERS.has(name) || registered.has(name))
-  );
+  const isExtra = ([name]: [string, string]) => !(KNOWN_OAUTH_CALLBACK_PARAMETERS.has(name) || registered.has(name));
+  if (![...front.entries()].some(isExtra)) {
+    return verdict;
+  }
+  const notRun = (what: string): AssertionOutcome => ({
+    outcome: "not-run" as const,
+    reason: reason.fixture("callback-binding-observation", what),
+  });
+  const row = recordedCallbackQuery(recorded, registeredRedirect);
+  if (!row) {
+    return notRun("A recorded exchange for the callback the browser landed on, with its extra parameters");
+  }
+  const extra = [...row.entries()].filter(isExtra);
   for (const [name, value] of extra) {
     const content = UNRECORDED_VALUES.has(value) ? undefined : grantContentIn(value, known);
     if (content) {
@@ -390,13 +419,7 @@ export function callbackBoundVerdict(
     }
   }
   return extra.some(([, value]) => UNRECORDED_VALUES.has(value))
-    ? {
-        outcome: "not-run" as const,
-        reason: reason.fixture(
-          "callback-binding-observation",
-          "The recorded value of an extra authorization callback parameter"
-        ),
-      }
+    ? notRun("The recorded value of an extra authorization callback parameter")
     : verdict;
 }
 
@@ -1468,11 +1491,13 @@ export const AUTHORIZATION_GRANT_CASES = [
       // The verdict rests on these requests. Each variant's exchanges keep, in the private pack and labelled by variant, the
       // authorization code, the code verifier sent at the token endpoint and the Account session id (the review route's
       // path and `session_id`); the code challenge sent at authorize is in the authorize or pushed request as sent.
-      const control = await keepingCredentialValues("AS-3a:with-proof", () =>
-        decidingRun(() =>
-          exchangeGrant(family, detail, undefined, family.client, {
-            client_display: JSON.stringify(shown),
-          })
+      const { value: control, exchanges: controlRows } = await withExchangeLog(() =>
+        keepingCredentialValues("AS-3a:with-proof", () =>
+          decidingRun(() =>
+            exchangeGrant(family, detail, undefined, family.client, {
+              client_display: JSON.stringify(shown),
+            })
+          )
         )
       );
       const [extra, withoutProof, refused] = await keepingCredentialValues("AS-3a:without-proof", async () => {
@@ -1562,7 +1587,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         FIXTURE.stream,
         ...streams.flatMap((row) => fieldsOf(row).filter((name): name is string => typeof name === "string")),
       ].filter((secret): secret is string => secret !== undefined);
-      const delivery = callbackBoundVerdict(complete, front, family.client.redirectUri, issuedSecrets);
+      const delivery = callbackBoundVerdict(complete, front, family.client.redirectUri, issuedSecrets, controlRows);
       // Each Section 7 shape record is decided by the one issued grant, and only by the rows it names. AS-3a and
       // AS-3b keep the whole exchange's outcome, so no record here changes what they were judged to be.
       const issuedGrant = "Issued grant from the authenticated token exchange";

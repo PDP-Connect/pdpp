@@ -25,8 +25,12 @@ const SECRET_NAME = new RegExp(
   "iu"
 );
 
-/** Names a scoped recording (`keepingCredentialValues`) keeps in the private copy: the values a repro of a load-only fault needs. */
-export const KEPT_CREDENTIAL_NAMES: ReadonlySet<string> = new Set(["code", "code_verifier", "session_id"]);
+/**
+ * Names a scoped recording (`keepingCredentialValues`) keeps in the private copy: the values a repro of a load-only fault
+ * needs, and the callback `handoff` a verdict judges by value. A kept name is also exempt from the shape rule (a signed
+ * handoff is JWT-shaped). The public report never reads the wire copy, and its own pass hides these again.
+ */
+export const KEPT_CREDENTIAL_NAMES: ReadonlySet<string> = new Set(["code", "code_verifier", "session_id", "handoff"]);
 const KEEP_NONE: ReadonlySet<string> = new Set();
 
 /** Whether a header, form field, query parameter or JSON member of this name carries a credential. */
@@ -38,12 +42,32 @@ const ASSIGNMENT = /(?<lead>[?&#;\s"'])(?<name>[\w-]+)=(?<value>[^&#\s"']*)/gu;
 
 /** A string with credential shapes removed, and `name=value` pairs (a callback URL's `code=`) whose name is a credential. */
 function cleanString(value: string, keep: ReadonlySet<string> = KEEP_NONE): string {
-  const shapes = redactCredentialShapes(value);
-  return shapes.includes("=")
+  // A kept `name=value` pair leaves the shape pass untouched: set it aside, run the pass, put it back.
+  const aside: string[] = [];
+  const guarded =
+    keep.size === 0
+      ? value
+      : value.replace(ASSIGNMENT, (whole, lead: string, name: string, kept: string) => {
+          if (!keep.has(name.toLowerCase())) {
+            return whole;
+          }
+          aside.push(kept);
+          return `${lead}${name}=\uE000${aside.length - 1}\uE000`;
+        });
+  const shapes = redactCredentialShapes(guarded);
+  const cleaned = shapes.includes("=")
     ? shapes.replace(ASSIGNMENT, (whole, lead: string, name: string) =>
         wireCredentialName(name, keep) ? `${lead}${name}=${JSON_REDACTED}` : whole
       )
     : shapes;
+  return aside.length === 0
+    ? cleaned
+    : cleaned.replace(/\uE000(?<at>\d+)\uE000/gu, (_, at: string) => aside[Number(at)] ?? "");
+}
+
+/** The value of a named member: a kept name keeps it as sent, any other goes through `cleanString`. */
+function memberString(name: string, value: string, keep: ReadonlySet<string>): string {
+  return keep.has(name.toLowerCase()) ? value : cleanString(value, keep);
 }
 
 /** A header value: the whole value goes for a credential header, credential shapes go from any other. */
@@ -60,7 +84,7 @@ export function wireTarget(url: string, keep: ReadonlySet<string> = KEEP_NONE): 
   const query = new URLSearchParams(
     [...parsed.searchParams.entries()].map(([key, value]): [string, string] => [
       key,
-      wireCredentialName(key, keep) ? WIRE_REDACTED : cleanString(value, keep),
+      wireCredentialName(key, keep) ? WIRE_REDACTED : memberString(key, value, keep),
     ])
   ).toString();
   return parsed.pathname + (query ? `?${query}` : "");
@@ -68,7 +92,7 @@ export function wireTarget(url: string, keep: ReadonlySet<string> = KEEP_NONE): 
 
 function visit(value: unknown, parentKey: string, keep: ReadonlySet<string>): unknown {
   if (typeof value === "string") {
-    return cleanString(value, keep);
+    return memberString(parentKey, value, keep);
   }
   if (Array.isArray(value)) {
     return value.map((member) => visit(member, parentKey, keep));
@@ -95,7 +119,7 @@ export function wireBodyText(
     return new URLSearchParams(
       [...new URLSearchParams(text).entries()].map(([key, value]): [string, string] => [
         key,
-        wireCredentialName(key, keep) ? WIRE_REDACTED : cleanString(value, keep),
+        wireCredentialName(key, keep) ? WIRE_REDACTED : memberString(key, value, keep),
       ])
     ).toString();
   }
