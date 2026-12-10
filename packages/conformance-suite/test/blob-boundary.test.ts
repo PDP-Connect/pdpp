@@ -229,7 +229,8 @@ describe("blob exclusion and range cases", () => {
         mode === "range-without-header" ? "fail" : "not-verified"
       );
     }
-    assert.equal(legacyOutcomeName((await run(RANGE_CASE, "range-ignored")).outcome), "not-verified");
+    // A 200 without Accept-Ranges: bytes means the target never claims range support; Core 2370 owes the header only "if range requests are supported".
+    assert.equal(legacyOutcomeName((await run(RANGE_CASE, "range-ignored")).outcome), "pass");
     assert.equal(legacyOutcomeName((await run(RANGE_CASE, "clean", false)).outcome), "not-verified");
   });
 });
