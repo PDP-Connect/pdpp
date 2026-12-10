@@ -11,8 +11,8 @@ import type { PdppResponse } from "../harness/http.ts";
 import { judgeScopedFreshness, withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import type { CoreCondition } from "../requirements/catalog.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { parseRfc3339Instant } from "../source/consent-time.ts";
 import {
   dataOf,
@@ -135,19 +135,41 @@ const INSTANCE_RECORDS: readonly [string, ...string[]] = [
   "8.L2184a",
   "8.10-8",
 ];
-const GRANULARITY_RECORDS: readonly [string, ...string[]] = ["8.L2195a", "8.10-5", "8.10-6", "8.L2195d", "8.L2195e", "8.L2195f", "8.L2048a", "RS-16b", "8.L2187a"];
+const GRANULARITY_RECORDS: readonly [string, ...string[]] = [
+  "8.L2195a",
+  "8.10-5",
+  "8.10-6",
+  "8.L2195d",
+  "8.L2195e",
+  "8.L2195f",
+  "8.L2048a",
+  "RS-16b",
+  "8.L2187a",
+];
 const SNAPSHOT_RECORDS: readonly [string, ...string[]] = ["8.L2197a", "8.L2197b"];
 
-/** The same not-applicable verdict for every record a case cites: none of their duties arise without freshness. */
-const forEachRecord = (records: readonly string[], outcome: AssertionOutcome) => ({
-  byRecord: Object.fromEntries(records.map((id) => [id, outcome])),
-});
+/** The not-run verdict a duty keeps when freshness absence does not excuse it. */
+const NEEDS_FRESHNESS = reason.fixture("client-response-carries-freshness", "A client response that carries freshness");
 
-const FRESHNESS_OPTIONAL: CoreCondition = {
-  coreLine: 2175,
-  condition: "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
-};
-
+/**
+ * Each record is excused by its own planned Core condition, so a record whose trigger is the attaching of freshness
+ * (Core 2175, 2040) takes the not-applicable verdict. A record that holds without freshness stays not run.
+ */
+function whenFreshnessAbsent(
+  records: readonly string[],
+  absent: Extract<AssertionOutcome, { outcome: "not-applicable" }>
+) {
+  return {
+    byRecord: Object.fromEntries(
+      records.map((id) => {
+        const { trigger } = requirementRecord(id);
+        return trigger.kind !== "unconditional" && trigger.condition.includes("freshness")
+          ? [id, { ...absent, condition: { coreLine: trigger.coreLine, condition: trigger.condition } }]
+          : [id, { outcome: "not-run" as const, reason: NEEDS_FRESHNESS }];
+      })
+    ),
+  };
+}
 /**
  * When every client response read decoded and none carries a freshness member, the optional array is absent: Core 2175
  * makes attaching it a MAY, so the duties on its entries do not arise. A response that did not decode shows nothing, so
@@ -158,20 +180,21 @@ function freshnessNotAttached(
   records: readonly string[],
   stream: string,
   reads: readonly (readonly [string, PdppResponse])[]
-): ReturnType<typeof forEachRecord> {
+): ReturnType<typeof whenFreshnessAbsent> {
   const [listing] = reads;
-  const listed = listing ? rows(object(listing[1].json).data).map(object).some(({ name }) => name === stream) : false;
+  const listed = listing
+    ? rows(object(listing[1].json).data)
+        .map(object)
+        .some(({ name }) => name === stream)
+    : false;
   const decoded = listed && reads.every(([, response]) => response.status === 200);
   if (!decoded) {
     // `unobservable` stops the case when nothing failed; with a failure already seen, that failure decides it.
-    return forEachRecord(
-      records,
-      fetched.unobservable(reason.fixture("client-response-carries-freshness", "A client response that carries freshness"))
-    );
+    return fetched.unobservable(NEEDS_FRESHNESS) as never;
   }
-  return forEachRecord(records, {
+  return whenFreshnessAbsent(records, {
     outcome: "not-applicable",
-    condition: FRESHNESS_OPTIONAL,
+    condition: { coreLine: 2175, condition: "" },
     evidence: [
       {
         source: "Client stream listing, stream metadata and records page",
@@ -208,10 +231,13 @@ function successTimes(entries: readonly unknown[]) {
 }
 
 /** The scope comparison needs a value on both reads; null is a valid published value. */
-export function compareObservedSuccessTimes(later: readonly unknown[], earlier: readonly unknown[]): boolean | undefined {
+export function compareObservedSuccessTimes(
+  later: readonly unknown[],
+  earlier: readonly unknown[]
+): boolean | undefined {
   const after = successTimes(later);
   const before = successTimes(earlier);
-  if (!after.some(({ value }) => value !== undefined) || !before.some(({ value }) => value !== undefined)) {
+  if (!(after.some(({ value }) => value !== undefined) && before.some(({ value }) => value !== undefined))) {
     return undefined;
   }
   return isDeepStrictEqual(after, before);
@@ -316,17 +342,16 @@ async function ownerFreshness(family: ResourcesFamily): Promise<{
 // One grant over two instances, read on the listing, the stream metadata and a records page: what each freshness
 // array names (8.L2179a-d), what a client entry may carry (8.L2185a, 8.L2193a), and the owner's view beside it.
 const instancesCase: FamilyCase<"resources"> = {
-  ...defineCase(
-    "freshness-lists-each-authorized-instance-once",
-    INSTANCE_RECORDS,
-    async (family) => {
-      const { instances, streams: names } = family.fixture.cast;
-      const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
-      const authorized = stored.includes(instances.second) ? [instances.first, instances.second] : [instances.first];
-      // The server may not issue fan-in (Core 1184, 1398). On that named refusal each instance is read under its own
-      // grant, which lists that instance alone, and the record is decided by every instance's reads.
-      const issuedFor = await grantsOf(family, [{ name: names.primary, fields: ["id", "title"], instanceIds: authorized }]);
-      const observe = async (grant: ResourceGrant, covered: readonly string[]) => {
+  ...defineCase("freshness-lists-each-authorized-instance-once", INSTANCE_RECORDS, async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
+    const authorized = stored.includes(instances.second) ? [instances.first, instances.second] : [instances.first];
+    // The server may not issue fan-in (Core 1184, 1398). On that named refusal each instance is read under its own
+    // grant, which lists that instance alone, and the record is decided by every instance's reads.
+    const issuedFor = await grantsOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: authorized },
+    ]);
+    const observe = async (grant: ResourceGrant, covered: readonly string[]) => {
       const { token } = grant;
       const authorized = covered;
       const authorizedHandles = authorized.map((instance) => servedHandle(grant, instance));
@@ -456,25 +481,27 @@ const instancesCase: FamilyCase<"resources"> = {
           "8.10-10": owned.failure,
         },
       };
-      };
-      const parts: Awaited<ReturnType<typeof observe>>[] = [];
-      for (const { grant, selections } of issuedFor.issued) {
-        // biome-ignore lint/performance/noAwaitInLoops: each grant's reads are captured in order.
-        parts.push(await observe(grant, selections[0]?.instanceIds ?? authorized));
-      }
-      const [only] = parts;
-      if (parts.length === 1 && only) {
-        return only;
-      }
-      const decided = parts.map((part) => part.byRecord);
-      const keys = Object.keys(decided[0] ?? {});
-      return {
-        byRecord: Object.fromEntries(
-          keys.map((key) => [key, joinOutcomes(decided.map((record) => (record as Record<string, AssertionOutcome>)[key] as AssertionOutcome))])
-        ),
-      };
+    };
+    const parts: Awaited<ReturnType<typeof observe>>[] = [];
+    for (const { grant, selections } of issuedFor.issued) {
+      // biome-ignore lint/performance/noAwaitInLoops: each grant's reads are captured in order.
+      parts.push(await observe(grant, selections[0]?.instanceIds ?? authorized));
     }
-  ),
+    const [only] = parts;
+    if (parts.length === 1 && only) {
+      return only;
+    }
+    const decided = parts.map((part) => part.byRecord);
+    const keys = Object.keys(decided[0] ?? {});
+    return {
+      byRecord: Object.fromEntries(
+        keys.map((key) => [
+          key,
+          joinOutcomes(decided.map((record) => (record as Record<string, AssertionOutcome>)[key] as AssertionOutcome)),
+        ])
+      ),
+    };
+  }),
   verdict: "per-record",
 };
 
@@ -715,9 +742,9 @@ const snapshotCase: FamilyCase<"resources"> = {
     if (decoded(first) && firstFreshness === undefined) {
       // Core 2175: the resource server MAY attach freshness to a record-list response, and Core 2197 binds the
       // session's pages only to a snapshot it took. A decoded first page without the array has none to repeat.
-      return forEachRecord(SNAPSHOT_RECORDS, {
+      return whenFreshnessAbsent(SNAPSHOT_RECORDS, {
         outcome: "not-applicable",
-        condition: FRESHNESS_OPTIONAL,
+        condition: { coreLine: 2175, condition: "" },
         evidence: [
           {
             source: "The first page of a client sync session",
