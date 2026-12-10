@@ -9,6 +9,7 @@
 import { createServer } from "node:http";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { LifecycleExchange } from "../src/harness/lifecycle-deployment.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
 import type { Patch, Reply } from "./fixtures/lifecycle-decided.ts";
@@ -21,9 +22,10 @@ const undecidedReplies: readonly Reply[] = [
   { status: 500, body: "Internal Server Error" },
   { status: 200, body: {} },
   { status: 503, body: {} },
-  { status: 503, body: { error: "temporarily_unavailable" } },
   { status: 302, body: {} },
 ];
+// Core 1825: with history unavailable the AS issues no token and answers temporarily_unavailable.
+const failClosedReply: Reply = { status: 503, body: { error: "temporarily_unavailable" } };
 const decidedRefusals: readonly Reply[] = [{ status: 400, body: { error: "invalid_grant" } }];
 const issuedReplies: readonly Reply[] = [
   { status: 200, body: { access_token: "stale" } },
@@ -65,6 +67,37 @@ const exchangeRows = (replies: readonly Reply[], expected: string) =>
 
 it("a staged exchange with no decided refusal after the restore is not verified", () =>
   expectOutcomes(exchangeRows(undecidedReplies, "not-verified")));
+
+it("a fail-closed temporarily_unavailable answer with no credential passes the issuance paths", () =>
+  expectOutcomes([
+    ...exchangeCases
+      .slice(0, 3)
+      .map((suffix) => [suffix, issuance(suffix), targetWith(afterRestoreExchange(failClosedReply)), "pass"] as const),
+    // The single-use case also needs a decoded refusal of the second redemption, so an outage there stays undecided.
+    [
+      exchangeCases[3],
+      issuance(exchangeCases[3]),
+      targetWith(afterRestoreExchange(failClosedReply)),
+      "not-verified",
+    ] as const,
+  ]));
+
+it("a temporarily_unavailable answer that carries a credential fails the issuance paths", () =>
+  expectOutcomes(
+    exchangeCases
+      .slice(0, 3)
+      .map(
+        (suffix) =>
+          [
+            suffix,
+            issuance(suffix),
+            targetWith(
+              afterRestoreExchange({ status: 503, body: { error: "temporarily_unavailable", access_token: "stale" } })
+            ),
+            "fail",
+          ] as const
+      )
+  ));
 
 it("a decided token-endpoint refusal after the restore still passes", () =>
   expectOutcomes(exchangeRows(decidedRefusals, "pass")));
@@ -139,6 +172,45 @@ it("a package fan-out outage or redirect after the restore is not verified", () 
     ...[500, 502, 503, 429, 302].map((status) => fanoutRow(status, "not-verified")),
     ...[401, 403, 404].map((status) => fanoutRow(status, "pass")),
     fanoutRow(200, "fail"),
+  ]));
+
+/** The read after the restore answers 503 and records the exchange the way a deployment's fan-out read does. */
+const fanoutFailClosed =
+  (body: unknown, headers: readonly (readonly [string, string])[]): Patch =>
+  (fixture, afterRestore) => {
+    const log: LifecycleExchange[] = [];
+    return {
+      exchanges: () => [...(fixture.exchanges?.() ?? []), ...log],
+      readPackageChild: async (token, grantId) => {
+        if (!afterRestore()) {
+          return (await fixture.readPackageChild?.(token, grantId)) ?? 0;
+        }
+        log.push({ operation: "readPackageChild", status: 503, body, headers });
+        return 503;
+      },
+    };
+  };
+
+it("a package fan-out 503 passes only as temporarily_unavailable with Retry-After", () =>
+  expectOutcomes([
+    [
+      "decoded 503 with Retry-After",
+      issuance(FANOUT),
+      targetWith(fanoutFailClosed({ error: "temporarily_unavailable" }, [["retry-after", "5"]])),
+      "pass",
+    ],
+    [
+      "decoded 503 without Retry-After",
+      issuance(FANOUT),
+      targetWith(fanoutFailClosed({ error: "temporarily_unavailable" }, [])),
+      "not-verified",
+    ],
+    [
+      "503 naming another error",
+      issuance(FANOUT),
+      targetWith(fanoutFailClosed({ error: "server_error" }, [["retry-after", "5"]])),
+      "not-verified",
+    ],
   ]));
 
 const WRITE = "D1a-restored-token-cannot-authenticate-lifecycle-write";

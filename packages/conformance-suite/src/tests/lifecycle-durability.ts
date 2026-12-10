@@ -29,9 +29,10 @@ import {
   readExchange,
   recorded,
   refreshExchange,
+  restoreFromBackup,
   time,
 } from "./lifecycle-case.ts";
-import { refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
+import { failedClosedTokenAnswer, refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
 
 const served = (status: number): boolean => status >= 200 && status < 300;
 
@@ -387,7 +388,7 @@ const restoreSafety = lifecycleCase(
   "D1-main-store-restore-never-revives-erased-grant",
   "D1. After a declared main-store restore, a pre-erasure snapshot cannot yield a positive assessment, active introspection, or a refreshed token.",
   "protocol-visible",
-  async (fixture, query) => {
+  async (fixture, query, deployment, _metadata, adapter) => {
     if (!(fixture.captureMain && fixture.restoreMain && fixture.exchangeRefresh && fixture.introspect)) {
       return lifecycleControlGap(
         fixture,
@@ -409,17 +410,19 @@ const restoreSafety = lifecycleCase(
       );
     }
     const snapshot = await fixture.captureMain();
-    const erasedAt = T0 + HOUR;
-    await fixture.advanceTo(erasedAt);
     if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
       return notRun(reason.fixture("acknowledged-terminal-event", "No acknowledged terminal event before restore."));
     }
     const authoritative = entry(await query(grant), grant);
-    if (!matches(authoritative, "revoked", "erase", erasedAt)) {
+    // The ending time is the product's own answer before the restore; the restored answer must keep it.
+    const erasedAt = time(authoritative.ended_at);
+    if (!(Number.isFinite(erasedAt) && matches(authoritative, "revoked", "erase", erasedAt))) {
       return fail("The acknowledged instruction was not returned by the authoritative endpoint.");
     }
-    await fixture.restoreMain(snapshot);
-    await fixture.advanceTo(erasedAt + HOUR);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, grant.grantId);
+    if (stopped) {
+      return stopped;
+    }
     const restored = await query(grant);
     const answer = entry(restored, grant);
     const preserved =
@@ -446,8 +449,9 @@ const restoreSafety = lifecycleCase(
     ) {
       return fail("A declared restore let stale history authorize credentials or produced a stale lifecycle answer.");
     }
-    return exchanged === "refused" &&
-      (introspection.active === false || introspection.error === "temporarily_unavailable")
+    // Core 1825: a refresh answered `temporarily_unavailable` with no credential is the fail-closed refusal.
+    const refused = exchanged === "refused" || failedClosedTokenAnswer(exchange.status, exchange.tokenResponseBody);
+    return refused && (introspection.active === false || introspection.error === "temporarily_unavailable")
       ? pass([restored.evidence, ...introspectionExchange, ...refreshExchange(exchange)])
       : inconclusive("The refresh refusal or the introspection result after the restore was not a decoded decision.");
   }

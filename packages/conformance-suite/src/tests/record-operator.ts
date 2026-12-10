@@ -17,7 +17,7 @@ import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
-import { loseHistory, object, rows } from "./record-wire.ts";
+import { object, rows } from "./record-wire.ts";
 
 const FIRST_EMISSION = "2026-01-03T00:00:00Z";
 const RETRY_EMISSION = "2026-01-04T00:00:00Z";
@@ -718,72 +718,14 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
     clauseId: "4.4-7",
     observation: { kind: "adapter-observed" },
     assertion: "Losing the state needed for a previously usable horizon returns 410 cursor_expired.",
-    async run(context) {
-      const arranged = await openEmptyOperator(context, "mutable_state");
-      const removeHistory = arranged?.fixture.removeHistory;
-      if (!(arranged && removeHistory)) {
-        return notRun(
-          reason.control("clock", "Requires an independent control that removes the original horizon's stored history.")
-        );
-      }
-      const {
-        fixture,
-        read: { sync },
-      } = arranged;
-      const write = sample(fixture.stream, "original");
-      if ((await arrange("insert the history fixture control", () => fixture.write(write))) !== "accepted") {
-        return notRun(
-          reason.productAnswered("recordOperatorFixture.write", "The fixture could not seed the original horizon.")
-        );
-      }
-      const initial = await sync("beginning");
-      const baseline = terminal(initial);
-      if (!baseline?.records.some((row) => row.id === write.key)) {
-        return inconclusive("The original independently arranged record in a readable owner horizon.", [
-          initial.evidence,
-        ]);
-      }
-      if ((await fixture.write(deletion(write, "original"))) !== "accepted") {
-        return notRun(
-          reason.productAnswered(
-            "recordOperatorFixture.write",
-            "The fixture did not commit the original record's deletion."
+    run: () =>
+      Promise.resolve(
+        notRun(
+          reason.control(
+            "restart",
+            "A whole-store backup taken before the checkpoint needs restart.backup at a chosen moment; the deployment offers no such control. Partial history loss is not allowed under the restore ruling."
           )
-        );
-      }
-      const before = await sync(baseline.checkpoint);
-      const retained = terminal(before);
-      const evidence = [initial.evidence, before.evidence];
-      if (!retained?.records.some((row) => row.id === write.key && row.deleted === true)) {
-        return inconclusive(
-          "A working original checkpoint that yields the known removal before history loss.",
-          evidence
-        );
-      }
-      const lost = await loseHistory(context.adapter, removeHistory, baseline.checkpoint, {
-        name: "disposable-history-control",
-        text: "The deployment could not establish loss of the history needed to determine visibility.",
-      });
-      if (lost) {
-        return lost;
-      }
-      const refused = await sync(baseline.checkpoint);
-      const fresh = await sync(retained.checkpoint);
-      evidence.push(refused.evidence, fresh.evidence);
-      // The exact 410 is the required outcome here, not an allowed gap. Fail a decided old-horizon
-      // reply even if the independent fresh control is unavailable; don't grade a transient response.
-      if (unavailableOperatorRead(refused) && !isCursorExpired(refused)) {
-        return inconclusive(
-          "A protocol decision for the old checkpoint after independently observed history loss.",
-          evidence
-        );
-      }
-      if (refused.status !== 410 || errorBody(refused)?.code !== "cursor_expired") {
-        return fail("The original checkpoint did not return 410 cursor_expired after observed history loss.", evidence);
-      }
-      return terminal(fresh)
-        ? pass(evidence)
-        : inconclusive("A working fresh checkpoint to distinguish history loss from a general outage.", evidence);
-    },
+        )
+      ),
   },
 ];

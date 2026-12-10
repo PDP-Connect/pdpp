@@ -37,8 +37,6 @@ export interface RecordOperatorFixture {
   ) => Promise<(IssuedGrant & { readonly clientInstanceId: string }) | null>;
   readonly ownerQuery?: Readonly<Record<string, string>>;
   readonly ownerToken: string;
-  /** Remove the old horizon's record history through a controlled fixture operation without changing the token or grant. */
-  readonly removeHistory?: (checkpoint: string) => Promise<boolean>;
   readonly stream: string;
   /** Real producer operation. Translate only the observed decision using the write profile's documented semantics. */
   readonly write: (record: FixtureRecordWrite) => Promise<"accepted" | "duplicate" | "conflict" | "rejected">;

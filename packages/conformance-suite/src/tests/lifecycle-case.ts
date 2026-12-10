@@ -40,8 +40,9 @@ export type LifecycleScenario = (
 
 /**
  * Restore the deployment from the backup taken before `terminalEvent`, as the operator would: the `restart` control
- * with `restoreFrom: "backup"` (Core 1817-1828, D1, D1a). The case binds the control to the fixture's declared
- * backup and restore members; a kit that supplies its own `restart` binding or tester step needs no such members.
+ * with `restoreFrom: "backup"` and the backup id the fixture's capture returned (Core 1817-1828, D1, D1a). The
+ * deployment's declared `restart` (fixture.controls) runs first; the fixture's restoreMain is only the fallback for a
+ * kit that declares none. Each call is recorded as a controlCall.
  * Returns undefined once the deployment is restarted from that backup, otherwise the Not run verdict that names what
  * is missing. It judges nothing: the case reads the product's answers after the restart.
  */
@@ -55,9 +56,11 @@ export async function restoreFromBackup(
   const { restoreMain } = fixture;
   const performed = await performControl(
     "restart",
-    { action: "restart", deployment: deployment.adapterId, restoreFrom: "backup", terminalEvent },
+    { action: "restart", deployment: deployment.adapterId, restoreFrom: "backup", terminalEvent, backup },
     {
       adapter,
+      // The deployment's declared restart runs first. The fixture's restoreMain is the fallback for kits that declare none.
+      declared: fixture.controls,
       bindings: restoreMain
         ? {
             restart: {
