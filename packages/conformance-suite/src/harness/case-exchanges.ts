@@ -413,3 +413,7 @@ export function familyResultWithExchanges(result: AssertionResult, recorded: rea
   const added = kept.filter((exchange) => !own.some((row) => exchangeKey(row) === exchangeKey(exchange)));
   return { ...result, evidence, exchanges: [...own, ...added].slice(0, MAX_EXCHANGES_PER_CASE) };
 }
+
+// A target adapter reads the global `fetch` when it is built, which is before the first case runs. Installing here, as
+// this module loads, makes every `fetch` an adapter holds the recording one. Outside a case it passes straight through.
+installExchangeRecorder();
