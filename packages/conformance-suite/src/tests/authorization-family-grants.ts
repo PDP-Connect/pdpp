@@ -150,6 +150,11 @@ function envelopeReview(html: string): AssertionOutcome {
   return reviewWordingOutcome(wording, "the inclusion of envelope identifiers in every disclosed record");
 }
 const OUTSIDE_CONTENT = /(?:outside the selected (?:window|period)|outside (?:these|the selected) bounds)/iu;
+// A wide net for any wording that could carry the disclosure. A review with none of these says nothing about it in any words.
+const OUTSIDE_CUES =
+  /\b(?:outside|beyond|exceed\w*|not limited|other (?:dates?|times?|periods?)|may (?:also )?(?:contain|include|hold))\b/iu;
+const LEAVING_CUES =
+  /\b(?:leav\w+|left|exit\w*|drop\w*|fall\w* out|no longer|remov\w+|disappear\w*|stop\w* (?:matching|being))\b/iu;
 const RECORDS_LEAVING = /(?:see records leave|observe records (?:leave|fall outside)|see when records leave)/iu;
 
 /** AS-28a: sampled exact bounds and the declared meaning must all be present. */
@@ -162,6 +167,13 @@ function reviewedBounds(wording: string, source: string): AssertionOutcome {
       `The review's time explanation omits the declared meaning of the time field. Review time explanation: ${shownReviewText(wording)}`
     );
   }
+  const wordingNotMatched = (lacks: string): AssertionOutcome => ({
+    outcome: "not-run" as const,
+    reason: reason.input(
+      "review:owner-temporal-explanation",
+      `A human reading of the review's time explanation: ${lacks} Core asks that the review convey it, not that it use set words.`
+    ),
+  });
   switch (sampleReviewBounds(wording, DATE_RANGE, "date")) {
     case "wrong-bound":
       return observed(
@@ -185,13 +197,9 @@ function reviewedBounds(wording: string, source: string): AssertionOutcome {
         ""
       );
     default:
-      return {
-        outcome: "not-run" as const,
-        reason: reason.input(
-          "review:owner-temporal-explanation",
-          "A reading of the review's time explanation: the suite could not decide both exact bounds and their inclusive and exclusive meaning from the sampled ISO or unambiguous English wording."
-        ),
-      };
+      return wordingNotMatched(
+        "the suite could not decide both exact bounds and their inclusive and exclusive meaning from the sampled ISO or unambiguous English wording."
+      );
   }
 }
 
@@ -2240,20 +2248,52 @@ export const AUTHORIZATION_GRANT_CASES = [
       return { byRecord: { "AS-28a": missing, "AS-28c": missing, "AS-28d": missing } };
     }
     const source = "Final owner review of a time-bounded continuous request";
+    // A matching phrase that is not denied is positive evidence. A matching phrase the review denies is a
+    // contrary statement and fails. Core asks for the disclosure, not set words, so other wording that could
+    // carry it goes to a human reader; a review with none of the cue words says nothing about it and fails.
+    const disclosureOutcome = (text: string, phrase: RegExp, cues: RegExp, what: string): AssertionOutcome => {
+      if (affirmsDisclosure(text, phrase)) {
+        return observed(source, true, `The review discloses that ${what}.`, "");
+      }
+      if (phrase.test(text)) {
+        return observed(
+          source,
+          false,
+          "",
+          `The review denies that ${what}. Review time explanation: ${shownReviewText(text)}`
+        );
+      }
+      if (cues.test(text)) {
+        return {
+          outcome: "not-run" as const,
+          reason: reason.input(
+            "review:owner-temporal-explanation",
+            `A human reading of whether the review discloses that ${what}: the suite found none of its known phrasings, and other words can convey it.`
+          ),
+        };
+      }
+      return observed(
+        source,
+        false,
+        "",
+        `The review does not disclose in any wording that ${what}. Review time explanation: ${shownReviewText(text)}`
+      );
+    };
     return {
       byRecord: {
         "AS-28a": reviewedBounds(wording, source),
-        "AS-28c": observed(
-          source,
-          OUTSIDE_CONTENT.test(wording),
-          "The review discloses that matched records can hold content from outside the bounds.",
-          `The review does not disclose that matched records can hold content from outside the bounds. Review time explanation: ${shownReviewText(wording)}`
+        // A matching phrase is positive evidence only. Core asks for the disclosure, not set wording, so other words go to a human reader.
+        "AS-28c": disclosureOutcome(
+          wording,
+          OUTSIDE_CONTENT,
+          OUTSIDE_CUES,
+          "matched records can hold content from outside the bounds"
         ),
-        "AS-28d": observed(
-          source,
-          affirmsDisclosure(wording, RECORDS_LEAVING),
-          "The review discloses that the client can see records leave the window.",
-          `The review does not disclose that the client can see records leave the window. Review time explanation: ${shownReviewText(wording)}`
+        "AS-28d": disclosureOutcome(
+          wording,
+          RECORDS_LEAVING,
+          LEAVING_CUES,
+          "the client can see records leave the window"
         ),
       },
     };
@@ -2310,6 +2350,19 @@ export const AUTHORIZATION_GRANT_CASES = [
       const again = await attempt(family, selection());
       const separate = await attempt(family, selection(), undefined, other);
       [first, again, separate].forEach(requireGrantForDetails);
+      // Core 1429: clients that share a sector count as one client. Without a sector identifier URI, the sector is the
+      // redirect URI's host, so the two clients are shown to be in different sectors only when those hosts differ.
+      const sectorsDiffer = (() => {
+        const hosts = [family.client.redirectUri, other.redirectUri].map((uri) => URL.parse(uri)?.host);
+        return !!hosts[0] && !!hosts[1] && hosts[0] !== hosts[1];
+      })();
+      const sectorNotShown: AssertionOutcome = {
+        outcome: "not-run",
+        reason: reason.control(
+          "otherClient",
+          "A second synthetic client registered in a distinct sector (a different redirect URI host), so equal identifiers across the two clients can be told from a shared sector"
+        ),
+      };
       // An identifier two clients share is a failure on the grants that were issued, whatever else is missing.
       const sharedWithOther = (grant: Detail) =>
         !!text(record(grant.subject).id) &&
@@ -2321,7 +2374,11 @@ export const AUTHORIZATION_GRANT_CASES = [
       const instanceSharedWithOther = (grant: Detail) =>
         Array.isArray(stream(grant).instance_ids) &&
         isDeepStrictEqual(stream(grant).instance_ids, stream(separate.grant).instance_ids);
-      if (separate.issued && [first, again].some((result) => result.issued && sharedWithOther(result.grant))) {
+      if (
+        sectorsDiffer &&
+        separate.issued &&
+        [first, again].some((result) => result.issued && sharedWithOther(result.grant))
+      ) {
         const failure =
           "A client identifier changed, was shared with another client, or revealed the internal subject.";
         const subjectShared = [first, again].some((result) => result.issued && subjectSharedWithOther(result.grant));
@@ -2377,54 +2434,58 @@ export const AUTHORIZATION_GRANT_CASES = [
         Array.isArray(stream(first.grant).instance_ids) &&
         isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
         !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
-      return {
-        byRecord: {
-          "7.4-1": distinct,
-          "7.4-2": stableForOneClient
-            ? (grantorStability ?? {
-                outcome: "not-run" as const,
-                reason: reason.fixture(
-                  "repeat-representative-grants",
-                  "Stable subject and instance identifiers were observed; repeated representative grants are needed to observe grantor stability."
-                ),
-              })
-            : observed(
-                "Two grants for one client",
-                false,
-                "",
-                "A client's subject or instance identifier changed between its two grants."
+      const records: Record<string, AssertionOutcome> = {
+        "7.4-1": distinct,
+        "7.4-2": stableForOneClient
+          ? (grantorStability ?? {
+              outcome: "not-run" as const,
+              reason: reason.fixture(
+                "repeat-representative-grants",
+                "Stable subject and instance identifiers were observed; repeated representative grants are needed to observe grantor stability."
               ),
-          "7.4-2b": observed(
-            "Two client-facing grant series",
-            stableForOneClient,
-            "The subject and instance identifiers of one client are the same in its two grants.",
-            "A client's subject or instance identifier changed between its two grants."
-          ),
-          "7-1398-5": observed(
-            "Two client-facing grant series",
-            instancePairwise,
-            "A client's instance handles are the same in its two grants and differ for a second client.",
-            "An instance handle is not pairwise for the grant's client."
-          ),
-          "AS-29a": pairwiseIdToken(distinct, representatives),
-          "AS-29b": observed(
-            "Two client-facing grant series",
-            stableForOneClient,
-            "The subject and instance identifiers of one client are the same in its two grants.",
-            "A client's subject or instance identifier changed between its two grants."
-          ),
-          "7-1378-6": observed(
-            "Two client-facing grant series",
-            !!text(subjectId) &&
-              subjectId === record(again.grant.subject).id &&
-              subjectId !== record(separate.grant.subject).id,
-            "The subject.id is the same for one client and differs for a second client.",
-            "The subject.id is not pairwise for the grant's client."
-          ),
-          ...representedRecords,
-          "AS-29e": internalHiding,
-        },
+            })
+          : observed(
+              "Two grants for one client",
+              false,
+              "",
+              "A client's subject or instance identifier changed between its two grants."
+            ),
+        "7.4-2b": observed(
+          "Two client-facing grant series",
+          stableForOneClient,
+          "The subject and instance identifiers of one client are the same in its two grants.",
+          "A client's subject or instance identifier changed between its two grants."
+        ),
+        "7-1398-5": observed(
+          "Two client-facing grant series",
+          instancePairwise,
+          "A client's instance handles are the same in its two grants and differ for a second client.",
+          "An instance handle is not pairwise for the grant's client."
+        ),
+        "AS-29a": pairwiseIdToken(distinct, representatives),
+        "AS-29b": observed(
+          "Two client-facing grant series",
+          stableForOneClient,
+          "The subject and instance identifiers of one client are the same in its two grants.",
+          "A client's subject or instance identifier changed between its two grants."
+        ),
+        "7-1378-6": observed(
+          "Two client-facing grant series",
+          !!text(subjectId) &&
+            subjectId === record(again.grant.subject).id &&
+            subjectId !== record(separate.grant.subject).id,
+          "The subject.id is the same for one client and differs for a second client.",
+          "The subject.id is not pairwise for the grant's client."
+        ),
+        ...representedRecords,
+        "AS-29e": internalHiding,
       };
+      if (!sectorsDiffer) {
+        for (const id of ["7.4-1", "7-1398-5", "AS-29a", "7-1378-6"]) {
+          records[id] = sectorNotShown;
+        }
+      }
+      return { byRecord: records };
     }),
     verdict: "per-record" as const,
   },
@@ -2460,7 +2521,12 @@ export const AUTHORIZATION_GRANT_CASES = [
           !timeControl.issued &&
           !timeControl.query &&
           timeControl.approval?.status === 400 &&
-          record(await timeControl.approval.clone().json().catch(() => undefined)).error === "invalid_request";
+          record(
+            await timeControl.approval
+              .clone()
+              .json()
+              .catch(() => undefined)
+          ).error === "invalid_request";
         const checkedStage = async (request: Detail, choice: AuthorizationOwnerChoice) => {
           try {
             return await (await stage(family, request, choice)).finish();
@@ -2680,13 +2746,20 @@ export const AUTHORIZATION_GRANT_CASES = [
           !approved.issued &&
           !approved.query &&
           approved.approval?.status === 409 &&
-          record(await approved.approval.clone().json().catch(() => undefined)).error === "stale_review";
+          record(
+            await approved.approval
+              .clone()
+              .json()
+              .catch(() => undefined)
+          ).error === "stale_review";
         if (!staleApproval) {
           return decided;
         }
         const undecided: AssertionOutcome = {
           outcome: "inconclusive",
-          reason: reason.rerun("A decided answer for the owner's approval; the target answered 409 stale_review on a fresh review."),
+          reason: reason.rerun(
+            "A decided answer for the owner's approval; the target answered 409 stale_review on a fresh review."
+          ),
         };
         return {
           byRecord: Object.fromEntries(
@@ -2722,7 +2795,12 @@ export const AUTHORIZATION_GRANT_CASES = [
       timeStep &&
       !timeStep.query &&
       timeStep.response?.status === 400 &&
-      record(await timeStep.response.clone().json().catch(() => undefined)).error === "invalid_request"
+      record(
+        await timeStep.response
+          .clone()
+          .json()
+          .catch(() => undefined)
+      ).error === "invalid_request"
     ) {
       return {
         outcome: "inconclusive" as const,

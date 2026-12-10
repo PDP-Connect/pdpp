@@ -489,14 +489,13 @@ function resolutionFor(read: RsRead, expectActive: boolean, { as, rs }: Records)
         Math.abs(answer.at - firstCheck.startedAt) <= CROSS_LOG_TOLERANCE_MS
       );
     });
-    if (correlatedLookups.length > 1) {
-      return "the AS recorded more than one lookup for this separated request";
-    }
     const corroborated = correlatedLookups.some(
       (answer) => answer.active === expectActive && Math.abs(answer.at - firstCheck.startedAt) <= CROSS_LOG_TOLERANCE_MS
     );
-    if (firstCheck.mechanism !== "introspection" || !corroborated) {
-      return "a separated RS must show an introspection call that the AS's own log also records";
+    // Core 2018 allows introspection or a local equivalent, and caps no lookup count. Only a claimed introspection
+    // that the AS's own log never saw is a contradiction.
+    if (firstCheck.mechanism === "introspection" && !corroborated) {
+      return "the RS recorded an introspection call that the AS's own log does not record";
     }
   }
   return undefined;

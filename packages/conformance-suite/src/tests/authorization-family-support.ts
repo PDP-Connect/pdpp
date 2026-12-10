@@ -1941,8 +1941,12 @@ export async function observeDeferral(
   }
   const failed = pairs.flatMap((each) => (each.state.kind === "fail" ? [{ ...each, detail: each.state.detail }] : []));
   if (failed.length > 0) {
+    // The same probe definition can be sent as a separate exchange on each entry point.
+    const findings = failed.map(({ detail }) => detail).join(" ");
+    const detail =
+      failed.length > 1 ? `Separate exchanges for ${label} on different entry points. ${findings}` : findings;
     return {
-      deferral: { outcome: "fail", detail: failed.map(({ detail }) => detail).join(" ") },
+      deferral: { outcome: "fail", detail },
       responses: failed.flatMap(({ responses }) => responses),
     };
   }
@@ -2076,9 +2080,34 @@ export function judgeRefusals(
     if (acceptance === undefined) {
       parts.push({ outcome: "not-run" as const, reason: reason.input("declaration-acceptance", ACCEPTANCE_INPUT) });
     } else if (acceptance.scope === "public") {
-      parts.push(
-        withAcceptanceScope(refusalOutcome(decisions, declared, source, acceptanceDuty, controlDuty), acceptance)
-      );
+      // A declaration-dependent request whose review the suite observed is judged by that review; one it did not observe is
+      // judged as the public refusal the label names. A record that takes public evidence only is not decided by a request
+      // the AS accepted into review without an observed deferral.
+      const wasAccepted = acceptedProbes(decisions);
+      const observedDeferrals = declared.filter((index) => dependent.get(index) !== undefined);
+      const unobserved = declared.filter((index) => dependent.get(index) === undefined);
+      const undecidedPublicly = publicOnly ? unobserved.filter((index) => wasAccepted[index]) : [];
+      const unobservedRefusals = unobserved.filter((index) => !undecidedPublicly.includes(index));
+      if (undecidedPublicly.length > 0) {
+        parts.push({ outcome: "not-run" as const, reason: reason.fixture("public-capability-probe", NO_PUBLIC_PROBE) });
+      }
+      if (unobservedRefusals.length > 0) {
+        parts.push(
+          withAcceptanceScope(
+            refusalOutcome(decisions, unobservedRefusals, source, acceptanceDuty, controlDuty),
+            acceptance
+          )
+        );
+      }
+      if (observedDeferrals.length > 0) {
+        parts.push(
+          deferralOutcome(
+            observedDeferrals.flatMap((index) => dependent.get(index)?.deferral ?? []),
+            source,
+            acceptance
+          )
+        );
+      }
     } else if (publicOnly) {
       parts.push({ outcome: "not-run" as const, reason: reason.fixture("public-capability-probe", NO_PUBLIC_PROBE) });
     } else {
@@ -2092,6 +2121,11 @@ export function judgeRefusals(
     }
   }
   return combineOutcomes(parts);
+}
+
+/** Which probes of a decided request set the AS accepted into review instead of refusing in public. */
+export function acceptedProbes(decisions: RefusalDecisions): readonly boolean[] {
+  return (decisions.publicAnswers ? summarizePublicAnswers(decisions.publicAnswers) : decisions).probesAccepted;
 }
 
 /** A declaration-dependent invalid request (by position) and the valid control that differs from it only by that dependence. */
@@ -2179,6 +2213,29 @@ export function shapeCase(
         return matched === undefined ? undefined : (sentControls[matched.control] ?? []);
       })
     );
+    // The adapter's "public" label only chooses what to ask. A declaration-dependent request the AS refused in public is
+    // judged as a public refusal; one it accepted into review is judged by what its review shows, as under per-owner acceptance.
+    if (acceptance?.scope === "public") {
+      const accepted = acceptedProbes(decisions);
+      for (const { probe, control, capability } of declarationDependent) {
+        if (accepted[probe]) {
+          dependent.set(
+            probe,
+            // biome-ignore lint/performance/noAwaitInLoops: Each review is its own owner transaction on the same target.
+            await observeDeferral(
+              family,
+              sentInvalid[probe] ?? [],
+              sentControls[control] ?? [],
+              `Request ${probe + 1}`,
+              capability && {
+                name: capability.name,
+                witnesses: capability.witnesses.flatMap((index) => sentControls[index] ?? []),
+              }
+            )
+          );
+        }
+      }
+    }
     if (!bindings) {
       return withExchangeEvidence(
         judgeRefusals(

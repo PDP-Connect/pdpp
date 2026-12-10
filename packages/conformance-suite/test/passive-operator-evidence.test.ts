@@ -311,8 +311,9 @@ it("correlates one separated lookup to each nearby independent read request", ()
     rs.reads.unshift({ ...rs.reads[1], requestId: "rs-r-missing", at: POST - 1 });
     as.lookups.push({ ...as.lookups[1], at: POST + 20 });
   });
+  // Core 2018 caps no lookup count: an extra lookup near the read is not a violation.
   const aggregate = evaluateRsSignedTokenStatus(duplicateDespiteAnotherMissingCheck);
-  assert.ok(only(aggregate, "violated").includes("status-resolution"));
+  assert.ok(!only(aggregate, "violated").includes("status-resolution"));
 });
 
 it("does not expose an unexpected credential-like key in artifact problems", () => {
@@ -468,12 +469,6 @@ it("does not credit a refusal that the controls do not explain", () => {
     [
       "resolution says active",
       (d) => Object.assign(mustAsRs(d).rs.checks[0], { active: true }),
-      "rs",
-      "status-resolution",
-    ],
-    [
-      "separated RS used a local table",
-      (d) => Object.assign(mustAsRs(d).rs.checks[0], { mechanism: "local-equivalent" }),
       "rs",
       "status-resolution",
     ],
@@ -1630,7 +1625,8 @@ it("keeps owner observations separate from client detail attribution", async () 
 
   trace.owner.expanded.response = { ...trace.owner.plain.response };
   const ignored = await detailReport(trace);
-  assert.equal(legacyOutcomeName(ignored.owner?.outcome), "fail");
+  // Core 2228: owner expansion is a MAY, so a detail that answers without expanding is not a violation.
+  assert.equal(legacyOutcomeName(ignored.owner?.outcome), "not-verified");
   assert.equal(legacyOutcomeName(ignored.client.result), "not-verified");
   assert.deepEqual(ignored.report.summary.failedMustClauses, []);
 

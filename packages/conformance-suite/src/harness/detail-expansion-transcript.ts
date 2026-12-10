@@ -269,12 +269,18 @@ function compareDetail(transcript: DetailExpansionTranscript, kind: CredentialKi
   if (relatedRecords.invalidInstance) {
     return violated(facet, "The owner detail included a related child from a different instance.");
   }
-  return expanded.status === 200 && row && relatedRecords.records.some((r) => sameRecord(r, child))
-    ? verified(facet, "The owner detail returned the same parent and related record as the ordinary list.")
-    : violated(
-        facet,
-        `Expected the owner detail to return the parent and observed related record. Recorded HTTP ${expanded.status}.`
-      );
+  if (expanded.status === 200 && row && relatedRecords.records.some((r) => sameRecord(r, child))) {
+    return verified(facet, "The owner detail returned the same parent and related record as the ordinary list.");
+  }
+  // Core 2228: owner expansion is a MAY. A product that answers without expanding (or refuses the optional
+  // parameter) shows nothing wrong; only a contradicting related record is a violation, judged above.
+  if (expanded.status === 200 && row && relatedRecords.records.length > 0) {
+    return violated(facet, "The owner detail returned related records that are not the observed related record.");
+  }
+  return unobserved(
+    facet,
+    `The product did not expand the relation (HTTP ${expanded.status}); owner expansion is optional, so nothing is concluded.`
+  );
 }
 
 export function evaluateClientDetailExpansion(transcript: DetailExpansionTranscript, streamsUrl: URL): Evaluation {
