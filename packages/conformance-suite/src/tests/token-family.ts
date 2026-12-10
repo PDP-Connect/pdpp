@@ -3434,6 +3434,21 @@ const existingErasureClocks = defineCase(
       await as.lifecycle(granted.id, credential, { pdpp_disposition: "delete" }),
       granted.id
     );
+    // The client's first delete ended the grant, and Core Section 7 (Writes) lets a write need a current token. When the
+    // AS refuses the repeat for lack of current authentication, no write that Core requires the AS to accept was made.
+    if (second.bound && second.answer?.error === "current_authentication_required") {
+      return {
+        byRecord: {
+          "7-1746-3": family.capture.attach(
+            unresolved(
+              "Repeated delete after an effective instruction",
+              "A repeated delete the public client's token still authenticates; the AS ended that token with the first delete"
+            ),
+            "lifecycle"
+          ),
+        },
+      };
+    }
     const decision = answerDecision(second, (answer) => {
       const next = object(answer.erasure);
       return (
