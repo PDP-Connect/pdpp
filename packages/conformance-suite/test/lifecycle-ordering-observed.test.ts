@@ -32,6 +32,35 @@ it("passes the ordinary run of every ordering case", async () => {
   }
 });
 
+it("a temporary post-reopen lifecycle reply does not prove lost durable history", async () => {
+  const probe = scenario("acknowledged-instruction-survives-disposable-service-reopen");
+  for (const [unavailableRead, status] of [[1, 503], [2, 429]] as const) {
+    let reopened = false;
+    let reads = 0;
+    const target = lifecycleTarget((fixture) => {
+      const { restartFromDurableHistory } = fixture;
+      assert.ok(restartFromDurableHistory);
+      return {
+        async restartFromDurableHistory(...args) {
+          const receipt = await restartFromDurableHistory(...args);
+          reopened = true;
+          return receipt;
+        },
+      };
+    });
+    // biome-ignore lint/performance/noAwaitInLoops: each run owns its post-reopen reply override.
+    const result = await runWithWireEdit(probe, target, ({ method }) => {
+      if (!reopened || method !== "POST" || reads >= 2) return Promise.resolve(null);
+      reads += 1;
+      if (reads !== unavailableRead) return Promise.resolve(null);
+      const error = status === 503 ? "temporarily_unavailable" : "rate_limit_exceeded";
+      return Promise.resolve(json(status, { error }, { "Retry-After": "60" }));
+    });
+    assert.equal(reads, 2);
+    assert.equal(result.outcome, "inconclusive", result.detail ?? "");
+  }
+});
+
 for (const [label, reply] of [
   ["a bare 500", () => json(500, "")],
   ["a 503 with an empty body", () => json(503, "")],
