@@ -68,7 +68,6 @@ for (const id of NAMES) {
                   name: "database-only",
                   declaredBy: "test",
                   history: refuse,
-                  reestablish: refuse,
                   restore: refuse,
                   snapshot: refuse,
                 },

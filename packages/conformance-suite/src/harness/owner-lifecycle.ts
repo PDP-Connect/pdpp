@@ -142,6 +142,8 @@ export const DATABASE_ONLY_RESTORE = "database-only" as const;
  */
 export interface DatabaseOnlyStep {
   readonly action: "snapshot" | "restore";
+  /** The run-scoped copy this step made (snapshot) or put back (restore). */
+  readonly backup: string;
   readonly bootAnswer: PdppResponse;
   readonly digests: Readonly<Record<string, string>>;
   readonly startedAt: number;
@@ -160,10 +162,8 @@ export interface DatabaseOnlyRestore {
   readonly declaredBy: string;
   /** The owner's history read: GET /owner/lifecycle/history. */
   history: () => Promise<PdppResponse>;
-  /** The owner's re-establishment of the history, ending every grant that was still active. */
-  reestablish: () => Promise<PdppResponse>;
-  /** Put the snapshot back over the live database, leaving the anchor untouched, and start the server. */
-  restore: () => Promise<DatabaseOnlyStep>;
+  /** Put a copy (the latest when none is named) back over the live database, leaving the anchor untouched, and start the server. */
+  restore: (backup?: string) => Promise<DatabaseOnlyStep>;
   /** Stop, copy the database to a run-scoped backup, start. */
   snapshot: () => Promise<DatabaseOnlyStep>;
 }

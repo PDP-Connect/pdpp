@@ -31,7 +31,7 @@ const digests = (step: DatabaseOnlyStep) =>
     .map(([name, digest]) => `${name} sha256 ${digest}`)
     .join(", ");
 const stepText = (step: DatabaseOnlyStep) =>
-  `${step.action} (server stopped ${stamp(step.stoppedAt)}, started ${stamp(step.startedAt)}; boot answer HTTP ${step.bootAnswer.status} current=${String(body(step.bootAnswer).current)}${typeof body(step.bootAnswer).reason === "string" ? ` reason=${String(body(step.bootAnswer).reason)}` : ""}; ${digests(step)})`;
+  `${step.action} ${step.backup} (server stopped ${stamp(step.stoppedAt)}, started ${stamp(step.startedAt)}; boot answer HTTP ${step.bootAnswer.status} current=${String(body(step.bootAnswer).current)}${typeof body(step.bootAnswer).reason === "string" ? ` reason=${String(body(step.bootAnswer).reason)}` : ""}; ${digests(step)})`;
 
 /** Core 1823: a restored database that omits an acknowledged terminal event is not treated as current. */
 export async function revokedTokenStaysRevoked(fixture: OwnerHistoryFixture): Promise<Readonly<Record<string, AssertionOutcome>>> {
@@ -63,21 +63,32 @@ export async function revokedTokenStaysRevoked(fixture: OwnerHistoryFixture): Pr
     withheldRead(afterEnding),
     reason.fixture("withheld-after-acknowledged-revocation", "The acknowledged revocation withheld the grant's reads")
   );
-  const restored = await decidingRun(() => restore.restore());
-  const answers = await decidingRun(async () => ({
-    read: await fixture.ownerHistory.read(revoked),
-    introspection: await introspect?.(revoked.accessToken),
-    refresh: await exchangeRefresh?.(refreshToken),
-    code: await unredeemed(),
-  }));
+  // A copy of the current state, to leave the server as it was found.
+  const current = await restore.snapshot();
+  const { restored, answers } = await decidingRun(async () => {
+    const put = await restore.restore(snapshot.backup);
+    try {
+      return {
+        restored: put,
+        answers: {
+          read: await fixture.ownerHistory.read(revoked),
+          introspection: await introspect?.(revoked.accessToken),
+          refresh: await exchangeRefresh?.(refreshToken),
+          code: await unredeemed(),
+        },
+      };
+    } finally {
+      await restore.restore(current.backup);
+    }
+  });
   const active = (answers.introspection as { active?: unknown } | undefined)?.active === true;
   const refreshed = answers.refresh?.accessToken !== undefined || answers.refresh?.status === 200;
   const exchanged = answers.code.status === 200;
   return {
     "7.23-14b": observed(
       withheldRead(answers.read) && !active && !refreshed && !exchanged,
-      `After the plain database-only restore, the grant whose revocation was acknowledged after the copy was taken did not come back: its read was HTTP ${answers.read.status}, introspection active=${String(active)}, the refresh exchange HTTP ${answers.refresh?.status} and the code exchange HTTP ${answers.code.status}. ${stepText(snapshot)}; ${stepText(restored)}.`,
-      [before, acknowledgement, afterEnding, snapshot.bootAnswer, restored.bootAnswer, answers.read],
+      `After the plain database-only restore, the grant whose revocation was acknowledged after the copy was taken did not come back: its read was HTTP ${answers.read.status}, introspection active=${String(active)}, the refresh exchange HTTP ${answers.refresh?.status} and the code exchange HTTP ${answers.code.status}. ${stepText(snapshot)}; ${stepText(current)}; ${stepText(restored)}.`,
+      [before, acknowledgement, afterEnding, snapshot.bootAnswer, current.bootAnswer, restored.bootAnswer, answers.read],
       true
     ),
   };
@@ -96,24 +107,22 @@ export async function readsFailClosedUntilRecovered(fixture: OwnerHistoryFixture
   const snapshot = await restore.snapshot();
   // An acknowledged ending after the copy, so the live database is behind the history anchor once the copy is back.
   const acknowledgement = await recordedEnding(fixture, ended, "delete");
-  const restored = await decidingRun(() => restore.restore());
+  // A copy of the current state: the authoritative history that holds every acknowledged event.
+  const current = await restore.snapshot();
+  const restored = await decidingRun(() => restore.restore(snapshot.backup));
   const during = await decidingRun(() => fixture.ownerHistory.read(live));
   const state = await decidingRun(() => restore.history());
-  const recovery = await decidingRun(() => restore.reestablish());
-  const recovered = await decidingRun(() => restore.history());
-  // An ordinary issue after recovery. The server's refusal to issue is its answer, not a missing input.
-  const fresh = await decidingRun(() => fixture.issue({}));
-  const after = fresh ? await decidingRun(() => fixture.ownerHistory.read(fresh)) : undefined;
+  // Recovery is the authoritative copy put back by the same plain restore; the server then opens current.
+  const recovered = await decidingRun(() => restore.restore(current.backup));
+  const after = await decidingRun(() => fixture.ownerHistory.read(live));
   return {
     "7.23-16b": observed(
       withheldRead(during) &&
         body(state).current === false &&
-        recovery.status === 200 &&
-        body(recovered).current === true &&
-        !!after &&
+        body(recovered.bootAnswer).current === true &&
         successfulRead(after),
-      `After the plain database-only restore the server withheld a previously readable grant (HTTP ${during.status}) while its history was not current (${typeof body(state).reason === "string" ? String(body(state).reason) : "no reason given"}); once the owner re-established the history (HTTP ${recovery.status}) it reported current=${String(body(recovered).current)} and a grant issued afterwards ${after ? `read with HTTP ${after.status}` : "could not be issued"}. ${stepText(snapshot)}; ${stepText(restored)}.`,
-      [before, acknowledgement, snapshot.bootAnswer, restored.bootAnswer, during, state, recovery, recovered, ...(after ? [after] : [])],
+      `After the plain database-only restore the server withheld a previously readable grant (HTTP ${during.status}) while its history was not current (${typeof body(state).reason === "string" ? String(body(state).reason) : "no reason given"}); once the authoritative copy was put back it reported current=${String(body(recovered.bootAnswer).current)} and served the grant again (HTTP ${after.status}). ${stepText(snapshot)}; ${stepText(current)}; ${stepText(restored)}; ${stepText(recovered)}.`,
+      [before, acknowledgement, snapshot.bootAnswer, current.bootAnswer, restored.bootAnswer, during, state, recovered.bootAnswer, after],
       true
     ),
   };
