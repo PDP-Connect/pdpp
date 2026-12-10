@@ -104,7 +104,7 @@ const survivesRestore = lifecycleCase(
       ? pass()
       : fail("The restored advance election did not preserve the original instruction or expiry.");
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 const becomesImmediate = lifecycleCase(

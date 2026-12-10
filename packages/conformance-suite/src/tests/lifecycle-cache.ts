@@ -134,7 +134,7 @@ const coldReadAfterRestore = lifecycleCase(
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
       return inconclusive("No acknowledged revocation before the stale restore.");
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, grant.grantId);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, grant.grantId, "database-only");
     if (stopped) {
       return stopped;
     }
@@ -145,7 +145,7 @@ const coldReadAfterRestore = lifecycleCase(
       "No explicit refusal on the restored records path."
     );
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 async function crossReadDeadline(

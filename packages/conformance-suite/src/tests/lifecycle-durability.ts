@@ -574,7 +574,7 @@ const restoreSafety = lifecycleCase(
     if (!(Number.isFinite(erasedAt) && matches(authoritative, "revoked", "erase", erasedAt))) {
       return fail("The acknowledged instruction was not returned by the authoritative endpoint.");
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, grant.grantId);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, grant.grantId, "database-only");
     if (stopped) {
       return stopped;
     }
@@ -610,7 +610,7 @@ const restoreSafety = lifecycleCase(
       ? pass([restored.evidence, ...introspectionExchange, ...refreshExchange(exchange)])
       : inconclusive("The refresh refusal or the introspection result after the restore was not a decoded decision.");
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 const reportsAfterRevocation = lifecycleCase(
@@ -988,7 +988,7 @@ const staleElection = lifecycleCase(
       ? pass()
       : fail("A restore exposed the old election or inferred new erasure clocks from stale state.");
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 const conveyDelete = (sendReceipt: boolean) =>
