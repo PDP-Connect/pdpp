@@ -165,9 +165,14 @@ type ReviewObservation =
       readonly retention: unknown;
     };
 
-async function observedReview(fixture: SelectionFixture, variant: Variant): Promise<ReviewObservation> {
+async function observedReview(
+  fixture: SelectionFixture,
+  variant: Variant,
+  /** The owner approves the review as presented: for a case that judges the wording and not the owner's narrowing. */
+  asPresented = false
+): Promise<ReviewObservation> {
   const payload = variant === "with-retention" ? both : detail(both.streams, { retention: undefined });
-  const result = await select(fixture, payload, { streams: [exactMinimum] });
+  const result = await select(fixture, payload, asPresented ? undefined : { streams: [exactMinimum] });
   if ("verdict" in result) {
     return { verdict: result.verdict };
   }
@@ -326,7 +331,7 @@ function preventionCase(): ConformanceCase {
       if (!template) {
         return notRun(reason.control("selectionFixture.disclosureTemplate", MISSING));
       }
-      const observed = await observedReview(fixture, "with-retention");
+      const observed = await observedReview(fixture, "with-retention", true);
       if ("verdict" in observed) {
         return observed.verdict;
       }

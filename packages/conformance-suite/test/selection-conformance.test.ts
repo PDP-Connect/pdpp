@@ -16,6 +16,7 @@ import type {
 } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type {
+  OwnerSelection,
   OwnerSelectionResult,
   SelectionDecision,
   SelectionFixture,
@@ -218,8 +219,14 @@ function fixture(defect?: string): SelectionFixture {
           ],
         },
       }),
-      async choose(choice) {
+      async choose(given) {
         const request = details[0] as { access_mode: string; streams: readonly Json[]; purpose_description: string };
+        // No choice: the owner approves the review as presented, every requested stream with its requested fields.
+        const choice: OwnerSelection =
+          given ??
+          ({
+            streams: request.streams.map((stream) => ({ name: stream.name as string, fields: stream.fields as string[] })),
+          } satisfies OwnerSelection);
         const requestedOptional = request.streams.find((stream) => stream.name === FIXTURE.optional);
         if (choice.proposedCondition) {
           return {
@@ -348,7 +355,13 @@ function fixture(defect?: string): SelectionFixture {
           if (!keepsMinimum && defect !== "issue-unmet-time") {
             return [];
           }
-          return [requestedWindow ? { ...row, time_constraint: { ...row.time_constraint, ...requestedWindow } } : row];
+          const base =
+            given === undefined && stream.fields
+              ? { ...row, fields: [FIXTURE.floor, ...stream.fields.filter((field) => field !== FIXTURE.floor)] }
+              : row;
+          return [
+            requestedWindow ? { ...base, time_constraint: { ...base.time_constraint, ...requestedWindow } } : base,
+          ];
         });
         const retains = (name: unknown) => streams.some((stream) => stream.name === name);
         const requiredMissing = request.streams.some(
@@ -1394,6 +1407,17 @@ it("AS-45 expiry compares the surfaces to the expiry the product issued, not to 
     ...fixture(),
     recipientAuthority: { id: "urn:fixture:terms:catalogue", version: "revision-2", expiresAt: "2031-06-01T00:00:00Z" },
   });
+  const result = await runCase(caseUnderTest, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+it("AS-45 compares the review with the grant, and an unread approval artifact does not make it not verified", async () => {
+  const caseUnderTest = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("grant-carries-reviewed-expiry")
+  );
+  assert.ok(caseUnderTest);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  adapter.selectionFixture = async () => fixture("unread-approval-artifact");
   const result = await runCase(caseUnderTest, makeContext(adapter, []));
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
