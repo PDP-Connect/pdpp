@@ -10,6 +10,7 @@ import { assertionId, familyPlanItems, runFamilyAssertions } from "../src/harnes
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
 import {
@@ -738,6 +739,54 @@ test("AS-27f fails a grant whose date field carries the date-time type", async (
   };
   const results = await runLegacyFamilyAssertions(TIME_TYPE, { families: { authorization } });
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@AS-27f"))?.outcome, "fail");
+});
+
+/** The owner's page opens the time-free control, then answers `answer` for the request with Core-valid time bounds. */
+function pageRefusing(answer: () => Promise<never>) {
+  const stand = createAuthorizationStandIn();
+  const { review } = stand;
+  assert.ok(review);
+  let opened = 0;
+  return {
+    ...stand,
+    review: async (...args: Parameters<typeof review>) => {
+      opened += 1;
+      return opened === 1 ? review(...args) : answer();
+    },
+  };
+}
+
+test("AS-27f scores an owner page that refuses a Core-valid time-bounded request as a fail, not Not run", async () => {
+  for (const status of [400, 403]) {
+    const authorization = pageRefusing(() => {
+      throw new ProductAnswer("authorization.review", { status, body: { error: "invalid_request" } });
+    });
+    const results = await runLegacyFamilyAssertions(TIME_TYPE, { families: { authorization } });
+    assert.equal(results.length > 0, true);
+    for (const result of results) {
+      assert.equal(result.outcome, "fail", `${result.caseId} (HTTP ${status})`);
+    }
+  }
+});
+
+test("AS-27f leaves a page answer that decides nothing, and a refused time-free control, undecided", async () => {
+  const unavailable = pageRefusing(() => {
+    throw new ProductAnswer("authorization.review", { status: 503 });
+  });
+  for (const result of await runLegacyFamilyAssertions(TIME_TYPE, { families: { authorization: unavailable } })) {
+    assert.notEqual(result.outcome, "fail", result.caseId);
+    assert.notEqual(result.outcome, "pass", result.caseId);
+  }
+  const stand = createAuthorizationStandIn();
+  const controlRefused = {
+    ...stand,
+    review: async () => {
+      throw new ProductAnswer("authorization.review", { status: 400, body: { error: "invalid_request" } });
+    },
+  };
+  for (const result of await runLegacyFamilyAssertions(TIME_TYPE, { families: { authorization: controlRefused } })) {
+    assert.notEqual(result.outcome, "fail", result.caseId);
+  }
 });
 
 test("AS-51c is Not verified without a control that declares a stream with no required field, naming it", async () => {
