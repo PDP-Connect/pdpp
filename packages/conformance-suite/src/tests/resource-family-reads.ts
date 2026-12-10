@@ -849,6 +849,17 @@ const noReturnedRecords = (response: PdppResponse): boolean => {
   return data === undefined || (Array.isArray(data) && data.length === 0);
 };
 
+/** Error-detail duties only score the actual refusal whose meaning Core specifies. */
+export function mixedFieldRefusalDetails(response: PdppResponse, named: readonly string[]) {
+  if (response.status !== 403 || !matchesResourceError(response, "field_not_granted")) {
+    return undefined;
+  }
+  return {
+    param: errorOf(response).param === "fields",
+    message: sameSet(named, ["body", "created_at"]),
+  };
+}
+
 // One exchange, three observations: the whole-read refusal decides RS-31a, 8.L2223a and 4.7-16; the
 // error's `param` and its named fields decide 4.7-17a and 4.7-17b, and are judged on their own.
 const mixedFields: FamilyCase<"resources"> = {
@@ -882,25 +893,34 @@ const mixedFields: FamilyCase<"resources"> = {
             : ['"', "'", "`"].some((quote) => text.includes(`${quote}${field}${quote}`)))
       );
       const named = [...new Set(fieldTokens.filter((field) => requested.includes(field)).concat(extraNames))];
+      const details = mixedFieldRefusalDetails(response, named);
       refusal.expectResponse(
         response,
-        matchesResourceError(response, "field_not_granted") && noReturnedRecords(response),
+        details !== undefined && noReturnedRecords(response),
         "The whole read was refused as field_not_granted with no records.",
         "The mixed request did not yield 403 field_not_granted with no records.",
         "A protocol decision for the response resource-server reply"
       );
-      param.expect(
-        error.param === "fields",
-        "The error's param was fields.",
-        "The error's param was not fields.",
-        response.json === undefined ? [] : [response]
-      );
-      message.expect(
-        sameSet(named, ["body", "created_at"]),
-        "The error named exactly the ungranted fields.",
-        "The error message did not name exactly body and created_at.",
-        response.json === undefined ? [] : [response]
-      );
+      const detailControl = "A decoded 403 field_not_granted refusal for the mixed fields request";
+      if (details === undefined) {
+        param.unresolved(detailControl);
+        message.unresolved(detailControl);
+      } else {
+        param.expectResponse(
+          response,
+          details.param,
+          "The error's param was fields.",
+          "The error's param was not fields.",
+          detailControl
+        );
+        message.expectResponse(
+          response,
+          details.message,
+          "The error named exactly the ungranted fields.",
+          "The error message did not name exactly body and created_at.",
+          detailControl
+        );
+      }
       return {
         byRecord: {
           "RS-31a": refusal.outcome(),
