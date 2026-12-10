@@ -32,6 +32,17 @@ import { joinOutcomes } from "./resource-family-kit.ts";
 export { iso, object, time } from "./lifecycle-case.ts";
 export const DAY = 86_400_000;
 export const MINUTE = 60_000;
+
+/**
+ * A short real pause that separates two recorded times without moving any clock. At most 2 s. Unit tests replace `wait`
+ * to model the passing time on their stand-in.
+ */
+export const REAL_PAUSE = {
+  ms: 1100,
+  wait: (ms: number, _fixture: OwnerLifecycleFixture): Promise<void> =>
+    new Promise((resolve) => setTimeout(resolve, ms)),
+};
+export const pauseReal = (fixture: OwnerLifecycleFixture): Promise<void> => REAL_PAUSE.wait(REAL_PAUSE.ms, fixture);
 export const list = (raw: unknown) => (Array.isArray(raw) ? raw.map(object) : []);
 /**
  * What a captured owner answer decoded to. The raw body stays on `reply.json` and the wire capture

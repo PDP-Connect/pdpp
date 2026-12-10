@@ -7,6 +7,7 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
+import { REAL_PAUSE } from "../src/tests/owner-lifecycle-kit.ts";
 import { OWNER_PACKAGE_CASES } from "../src/tests/owner-lifecycle-package.ts";
 
 const packageMutations: readonly (readonly [LifecycleDefect, readonly string[]])[] = [
@@ -25,14 +26,13 @@ for (const [fault, fails] of packageMutations) {
       let now = Date.UTC(2027, 0, 1);
       const fixture = await createLifecycleDeployment(defect).open(now);
       assert.ok(fixture);
-      return {
-        ...fixture,
-        now: () => now,
-        advanceTo: async (time: number) => {
-          await fixture.advanceTo(time);
-          now = time;
-        },
+      const advanceTo = async (time: number) => {
+        await fixture.advanceTo(time);
+        now = time;
       };
+      // The case pauses in real time. This stand-in keeps its own clock, so the pause moves it by the pause length.
+      REAL_PAUSE.wait = async (ms) => advanceTo(now + ms);
+      return { ...fixture, now: () => now, advanceTo };
     };
     for (const scenario of OWNER_PACKAGE_CASES) {
       const run = (defect?: LifecycleDefect) =>

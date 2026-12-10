@@ -12,6 +12,7 @@ import { SOURCE_ARTIFACT_CASES } from "../src/source/family.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CLIENT_CASES } from "../src/tests/client.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { ELAPSED_PAUSE } from "../src/tests/resource-family-cursor-privacy.ts";
 import { object } from "../src/tests/resource-family-kit.ts";
 import { RECORD_READ_CASES } from "../src/tests/resource-family-record-reads.ts";
 import { lacking } from "./fixtures/lacking.ts";
@@ -22,6 +23,9 @@ import {
   runLegacyFamilyAssertions,
   runLegacyFamilyCase,
 } from "./legacy-outcome-kit.ts";
+
+// The cursor case pauses in real time between samples. The unit run shortens it.
+ELAPSED_PAUSE.ms = 20;
 
 const OPTIONAL_SHAPES = ["5.4-1", "5.R875-2", "5.8-1"] as const;
 const CURSOR_CASE = "RS-21c/opaque-cursors-dont-signal-hidden-changes";
