@@ -72,9 +72,9 @@ test("AS-8 passes the Core MUST and separately reports the RFC advisory from the
   );
 });
 
-test("the RFC recommendation never supplies a Core pass or replaces revocation evidence", async () => {
+test("the RFC recommendation judges the bare inactive answer apart from the Core revocation duty and never replaces its evidence", async () => {
   const scenarios = [
-    [response({ active: false }), ["pass", "not-verified"], undefined],
+    [response({ active: false }), ["pass", "pass"], undefined],
     [response({ active: true }), ["fail", "not-verified"], "No inactive introspection response after revocation."],
     // The recommendation reports the observation the Core MUST was left without, in that observation's own words.
     [

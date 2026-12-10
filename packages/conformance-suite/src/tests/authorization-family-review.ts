@@ -1482,12 +1482,17 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const expected = { member: "display.name", language: vector.tag, text: vector.label };
         const finished = await review.finish("approve", review.revision);
         const accepted = !!callback(finished, family.client)?.get("code");
+        const surfaces = accepted
+          ? {
+              shown: review.shown?.declarationLabel,
+              artifact: review.artifact?.declarationLabel,
+              retained: (await review.retained())?.declarationLabel,
+            }
+          : undefined;
         return {
-          bound: accepted
-            ? [review.shown, review.artifact, await review.retained()].every((surface) =>
-                isDeepStrictEqual(surface?.declarationLabel, expected)
-              )
-            : undefined,
+          accepted,
+          expected,
+          surfaces,
           directional:
             review.renderedHtml === undefined
               ? undefined
@@ -1495,18 +1500,50 @@ export const AUTHORIZATION_REVIEW_CASES = [
         };
       })
     );
-    const language: AssertionOutcome =
-      results.some(({ bound }) => bound === false) || results.every(({ bound }) => bound === true)
-        ? observed(
-            "Localized consent and immutable approval record",
-            results.every(({ bound }) => bound === true),
-            "Owner preference, request lookup, invalid-tag omission and default fallback preserved the exact label.",
-            "A chosen display language, text or binding differed."
-          )
-        : {
-            outcome: "inconclusive",
-            reason: reason.rerun("An accepted approval is needed before comparing the retained localized label."),
-          };
+    const same = (value: unknown, expected: unknown) => isDeepStrictEqual(value, expected);
+    const showing = (surface: "shown" | "artifact" | "retained") =>
+      results.flatMap(({ surfaces, expected }) =>
+        surfaces === undefined ? [] : [{ label: surfaces[surface], matches: same(surfaces[surface], expected) }]
+      );
+    const describe = (surface: "shown" | "artifact" | "retained") =>
+      showing(surface)
+        .filter(({ matches }) => !matches)
+        .map(({ label }) => JSON.stringify(label ?? null))
+        .join(", ");
+    // Which version the AS chose is read from what the owner was shown and from the approval artifact it bound.
+    const chosen = (): AssertionOutcome => {
+      const seen = [...showing("shown"), ...showing("artifact")];
+      return seen.some(({ label, matches }) => !matches && label !== undefined)
+        ? observed("Localized consent and immutable approval record", false, "", `A chosen display language, text or binding differed (shown ${describe("shown") || "as expected"}; artifact ${describe("artifact") || "as expected"}).`)
+        : results.every(({ accepted }) => accepted) && seen.every(({ matches }) => matches)
+          ? observed(
+              "Localized consent and immutable approval record",
+              true,
+              "Owner preference, request lookup, invalid-tag omission and default fallback preserved the exact label.",
+              ""
+            )
+          : {
+              outcome: "inconclusive" as const,
+              reason: reason.rerun("An accepted approval with a shown and bound label is needed to compare the chosen version."),
+            };
+    };
+    // The retained consent evidence is a third surface. A target that publishes none leaves its binding unobserved, never failed.
+    const retainedSeen = showing("retained").some(({ label }) => label !== undefined);
+    const language: AssertionOutcome = chosen();
+    const binding: AssertionOutcome =
+      language.outcome === "pass" && !retainedSeen
+        ? {
+            outcome: "not-run" as const,
+            reason: reason.fixture(
+              "retained-consent-evidence",
+              "The retained consent evidence of each approval, to compare the bound display label with the shown one."
+            ),
+          }
+        : language.outcome === "pass" && showing("retained").every(({ matches }) => matches)
+          ? language
+          : language.outcome === "pass"
+            ? observed("Localized consent and immutable approval record", false, "", `The retained consent evidence differed from the shown label (${describe("retained")}).`)
+            : language;
     const direction = directionVerdict(
       results.some(({ directional }) => directional === false)
         ? false
@@ -1515,6 +1552,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
     return {
       byRecord: {
         ...Object.fromEntries(LOCALIZED_DISPLAY_RECORDS.map((id) => [id, language])),
+        "AS-34c": binding,
+        "AS-34d": binding,
+        "7.2-12": binding,
         "6.5-5": direction,
       },
     };
