@@ -12,7 +12,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { IssuedGrant, TargetAdapter } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, requestCore } from "../harness/http.ts";
+import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -132,8 +132,11 @@ function leakedFields(list: Walk, field: Walk["first"], keep: readonly string[],
   return [...new Set([...outside, ...(outsideData ? [omitted] : [])])].sort(byText);
 }
 
-/** A decoded answer to a read: a list, or a structured 4xx refusal. A 5xx, redirect or undecodable body decided nothing. */
+/** A decoded list or structured client refusal, excluding transient replies. */
 function decided(read: PdppResponse): boolean {
+  if (isNonDecision(read.status)) {
+    return false;
+  }
   if (read.status === 200) {
     return servedFields(read.json) !== undefined;
   }
@@ -283,15 +286,15 @@ export const CLIENT_CLAIMS_ENFORCEMENT_CASES: readonly ConformanceCase[] = [
       if (difference) {
         return fail(difference, evidence);
       }
+      if (!(decided(control.omitted) && decided(withClaims.omitted))) {
+        return inconclusive(
+          `A read naming the field '${omitted}', which the grant leaves out, was not answered with a list or a structured refusal (${asked(control.omitted)} and ${asked(withClaims.omitted)}), so no refusal of that field was observed.`
+        );
+      }
       if (asked(withClaims.omitted) !== asked(control.omitted)) {
         return fail(
           `A read naming the field '${omitted}', which the grant leaves out and a client claim names, ended ${asked(withClaims.omitted)} (status and served fields); the grant without claims ended ${asked(control.omitted)}.`,
           evidence
-        );
-      }
-      if (!(decided(control.omitted) && decided(withClaims.omitted))) {
-        return inconclusive(
-          `A read naming the field '${omitted}', which the grant leaves out, was not answered with a list or a structured refusal (${asked(control.omitted)} and ${asked(withClaims.omitted)}), so no refusal of that field was observed.`
         );
       }
       if (!populatedControl(control.list)) {

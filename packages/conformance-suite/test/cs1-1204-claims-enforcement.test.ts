@@ -115,6 +115,15 @@ it("a redirect on the field read for both grants is Not verified, not a match", 
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
+it("throttled or timed-out field reads do not decide the comparison", async (t) => {
+  const throttle = { status: 429, body: { error: { type: "resource_error", code: "rate_limit_exceeded" } } };
+  const timeout = { status: 408, body: { error: { type: "resource_error", code: "request_timeout" } } };
+  const both = await outcome(t, (_grant, field) => (field ? throttle : NARROW));
+  const one = await outcome(t, (grant, field) => (field ? (grant === "plain" ? REFUSED : timeout) : NARROW));
+  assert.equal(legacyOutcomeName(both.outcome), "not-verified", legacyDetail(both));
+  assert.equal(legacyOutcomeName(one.outcome), "not-verified", legacyDetail(one));
+});
+
 it("narrow lists and a structured refusal of the omitted field for both grants pass", async (t) => {
   const result = await outcome(t, (_grant, fieldsRead) => (fieldsRead ? REFUSED : NARROW));
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
