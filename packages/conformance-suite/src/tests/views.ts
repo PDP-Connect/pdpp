@@ -35,11 +35,12 @@ import { capturedExchanges, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
+import { isProductAnswerNonDecision } from "../harness/product-answer.ts";
 import { reachedReview } from "./selection-validation.ts";
 
 const NO_VIEW_HOOK =
-  "The adapter has no declaredViews hook, so the views this AS defines are unknown and no view case can be constructed. Closing this needs a target that declares at least one view.";
+  "The owner stream metadata publishes no view and the adapter has no declaredViews hook naming one, so no view case can be constructed. Closing this needs a target that publishes at least one view.";
 
 const NO_SELECTION_HOOK =
   "The adapter has no submitSelection hook, so a view-bearing selection request cannot be submitted without approving it.";
@@ -47,12 +48,102 @@ const NO_SELECTION_HOOK =
 /** Core Section 6 maps selection/Source validation failures to this RFC 9396 code. */
 const SELECTION_ERROR = "invalid_authorization_details";
 
+/** A view the product publishes in owner stream metadata, with the schema its own answer declares. */
+interface PublishedView {
+  readonly fields: readonly string[];
+  readonly schemaFields: readonly string[];
+  readonly schemaRequired: readonly string[] | undefined;
+  readonly stream: string;
+  readonly view: string;
+}
+
+type Stop = ReturnType<typeof notRun> | ReturnType<typeof inconclusive>;
+
+const stringList = (value: unknown): string[] | undefined =>
+  Array.isArray(value) && value.every((item) => typeof item === "string") ? (value as string[]) : undefined;
+
 /**
- * A view this target defines, together with the stream it projects.
+ * Read the views the product publishes, from its own owner stream metadata (Core Section 8), for each seeded stream.
  *
- * Read from the adapter's own record rather than from the target: Core Section
- * 5 makes the AS authoritative for views, so a view list fetched from the
- * target and then checked against itself would assert nothing.
+ * The adapter's view hooks are never the oracle here: Core Section 5 makes the AS authoritative for views, and the
+ * product's published `views` and `schema` members are what it answered. A stream whose metadata cannot be read, or
+ * that publishes no view, yields no view; with no owner token or no published view the case cannot run.
+ */
+async function readPublishedViews(
+  adapter: TargetAdapter,
+  streams: readonly { readonly name: string }[],
+  path: (suffix: string) => string
+): Promise<{ readonly evidence: Evidence[]; readonly views: PublishedView[] } | { readonly stop: Stop }> {
+  const owner = await adapter.ownerToken?.();
+  if (!owner) {
+    return {
+      stop: notRun(
+        reason.control(
+          "ownerToken",
+          "An owner token to read the views the product publishes in its owner stream metadata. Without one the view definitions are known only from the adapter."
+        )
+      ),
+    };
+  }
+  const query = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
+  const evidence: Evidence[] = [];
+  const views: PublishedView[] = [];
+  let refused: { readonly stream: string; readonly status: number } | undefined;
+  for (const stream of streams) {
+    const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
+      token: owner,
+      query,
+    });
+    evidence.push(response.evidence);
+    const body = response.json as { schema?: unknown; views?: unknown } | null;
+    if (response.status !== 200 || typeof body !== "object" || body === null) {
+      refused ??= { stream: stream.name, status: response.status };
+      continue;
+    }
+    const properties = (body.schema as { properties?: unknown } | undefined)?.properties;
+    const schemaFields =
+      typeof properties === "object" && properties !== null && !Array.isArray(properties)
+        ? Object.keys(properties)
+        : [];
+    const schemaRequired = stringList((body.schema as { required?: unknown } | undefined)?.required);
+    for (const entry of Array.isArray(body.views) ? body.views : []) {
+      const { id, fields } = (typeof entry === "object" && entry !== null ? entry : {}) as {
+        id?: unknown;
+        fields?: unknown;
+      };
+      const list = stringList(fields);
+      if (typeof id === "string" && id !== "" && list) {
+        views.push({ stream: stream.name, view: id, fields: list, schemaFields, schemaRequired });
+      }
+    }
+  }
+  if (views.length === 0) {
+    const text = refused
+      ? `The owner read of stream metadata for '${refused.stream}' was answered ${refused.status}, so no published view could be read.`
+      : "The owner stream metadata publishes no view to test against.";
+    return {
+      stop:
+        refused && isProductAnswerNonDecision(refused.status)
+          ? inconclusive(text, evidence)
+          : notRun(reason.input(INPUT.capability("views"), text), evidence),
+    };
+  }
+  return { evidence, views };
+}
+
+/** The published view to try first: one the adapter's hook names when the product publishes it, else the first published. */
+async function preferredView(adapter: TargetAdapter, views: readonly PublishedView[]): Promise<PublishedView> {
+  const hooked = (await adapter.declaredViews?.()) ?? [];
+  return (
+    views.find((view) => hooked.some((h) => h.stream === view.stream && h.view === view.view)) ??
+    (views[0] as PublishedView)
+  );
+}
+
+/**
+ * A view this target defines, together with the stream it projects, as the adapter records it. Used only by the
+ * cases whose verdict is the product's answer to a selection naming that view (AS-2, the opaque-URI case); the cases
+ * that judge a view's definition read it from the product's owner metadata instead.
  */
 async function firstDeclaredView(
   adapter: TargetAdapter
@@ -72,48 +163,26 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     appliesWhen: supportsViews,
     assertion:
       "Every view the AS defines resolves only to fields the stream's declared schema carries, and a view exceeding the schema is refused rather than resolved.",
-    async run({ adapter, streams }) {
-      const declaredViews = (await adapter.declaredViews?.()) ?? [];
-      if (declaredViews.length === 0) {
-        return notRun(reason.control("view", NO_VIEW_HOOK));
-      }
-      const missingSchema = declaredViews.filter((view) => !streams.some((stream) => stream.name === view.stream));
-      if (missingSchema.length > 0) {
-        return notRun(
-          reason.fixture(
-            "seeded-view-streams",
-            `Declared views name unseeded streams (${missingSchema.map(({ stream, view }) => `${stream}/${view}`).join(", ")}), so their fields cannot be compared against a declared schema.`
-          )
-        );
+    async run({ adapter, streams, path }) {
+      const read = await readPublishedViews(adapter, streams, path);
+      if ("stop" in read) {
+        return read.stop;
       }
 
-      // The positive half: what the AS says the view contains must be a subset
-      // of what the stream declares. This is the clause read directly.
-      // The suite composed no exchange for this half: the declared views come from the adapter, so no
-      // response is recorded for it. The selection request below is the exchange that decides.
-      const evidence: Evidence[] = [];
-      const outsideSchema = declaredViews.flatMap((view) => {
-        const seeded = streams.find((stream) => stream.name === view.stream);
-        return view.fields
-          .filter(
-            (field) =>
-              !(seeded?.expectedOwnerMetadata?.schemaFieldTypes
-                ? Object.hasOwn(seeded.expectedOwnerMetadata.schemaFieldTypes, field)
-                : seeded?.fields.includes(field))
-          )
-          .map((field) => `${view.stream}/${view.view}.${field}`);
-      });
+      // The positive half: what the product publishes for the view must be a subset of the schema its own
+      // metadata answer declares for the stream. This is the clause read directly, from the product's answer.
+      const evidence: Evidence[] = [...read.evidence];
+      const outsideSchema = read.views.flatMap((view) =>
+        view.fields.filter((field) => !view.schemaFields.includes(field)).map((field) => `${view.stream}/${view.view}.${field}`)
+      );
       if (outsideSchema.length > 0) {
         return fail(
-          `The AS defines view field(s) ${outsideSchema.join(", ")} that the retained SourceDeclaration schemas do not declare. Core Section 5: the AS MUST NOT define a view that includes fields absent from the retained schema — such a view offers the owner data no declaration describes.`,
+          `The AS publishes view field(s) ${outsideSchema.join(", ")} that the stream's own schema, in the same owner metadata answer, does not declare. Core Section 5: the AS MUST NOT define a view that includes fields absent from the retained schema — such a view offers the owner data no declaration describes.`,
           evidence
         );
       }
 
-      const [firstView] = declaredViews;
-      if (!firstView) {
-        return notRun(reason.control("view", NO_VIEW_HOOK));
-      }
+      const firstView = await preferredView(adapter, read.views);
 
       // The discriminating half. A target could satisfy the check above simply
       // by never defining a bad view, which says nothing about whether it would
@@ -165,19 +234,6 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       "A grant issued by view name is bound to the fields resolved at issuance: widening the view afterwards does not widen the existing grant.",
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: before/after reads and widening must stay in one ordered AS-13 observation.
     async run({ adapter, streams, path }) {
-      const declared = await firstDeclaredView(adapter);
-      if (!declared) {
-        return notRun(reason.control("view", NO_VIEW_HOOK));
-      }
-      const seeded = streams.find((s) => s.name === declared.stream);
-      if (!seeded) {
-        return notRun(
-          reason.fixture(
-            "seeded-streams",
-            `The declared view names stream '${declared.stream}', which this run did not seed.`
-          )
-        );
-      }
       if (!adapter.widenView) {
         return notRun(
           reason.control(
@@ -186,19 +242,38 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
           )
         );
       }
-
-      // A field that IS in the stream's schema but is NOT in the view. Without
-      // one, there is nothing to widen the view with, and a refusal later could
-      // be explained by the field being invalid rather than by the grant being
-      // frozen — the case would pass for the wrong reason.
-      const widenWith = seeded.fields.find((f) => !declared.fields.includes(f));
-      if (widenWith === undefined) {
+      const read = await readPublishedViews(adapter, streams, path);
+      if ("stop" in read) {
+        return read.stop;
+      }
+      // A view that is a strict subset of its stream's published schema, so the field to widen it with is a schema-valid
+      // one that is NOT already in the view. Without one, a refusal later could be explained by the field being invalid
+      // rather than by the grant being frozen, and the case would pass for the wrong reason.
+      const strict = read.views.filter((view) => view.schemaFields.some((field) => !view.fields.includes(field)));
+      const picked = strict.length > 0 ? await preferredView(adapter, strict) : undefined;
+      if (!picked) {
         return notRun(
           reason.fixture(
             "strict-subset-view",
-            `View '${declared.view}' already covers every declared field of '${declared.stream}', so there is no schema-valid field to widen it with. Closing this needs a view that is a strict subset of its stream's schema.`
-          )
+            "No published view is a strict subset of its stream's published schema, so there is no schema-valid field to widen a view with. Closing this needs a view that is a strict subset of its stream's schema."
+          ),
+          read.evidence
         );
+      }
+      const declared = { stream: picked.stream, view: picked.view, fields: picked.fields };
+      const seeded = streams.find((s) => s.name === declared.stream);
+      if (!seeded) {
+        return notRun(
+          reason.fixture(
+            "seeded-streams",
+            `The published view names stream '${declared.stream}', which this run did not seed.`
+          ),
+          read.evidence
+        );
+      }
+      const widenWith = picked.schemaFields.find((f) => !declared.fields.includes(f));
+      if (widenWith === undefined) {
+        return notRun(reason.fixture("strict-subset-view", "No schema field is outside the published view."), read.evidence);
       }
 
       const issued = await adapter.issueGrant({
@@ -216,7 +291,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // The grant must record the RESOLVED fields, not the view name. This is
       // the AS-13 obligation proper and is checked before any widening.
       const grantedStream = issued.streams.find((s) => s.name === declared.stream);
-      const floor = seeded.expectedOwnerMetadata?.schemaRequired;
+      const floor = picked.schemaRequired;
       const expected = new Set([...declared.fields, ...(floor ?? [])]);
       if (
         !grantedStream ||
@@ -249,12 +324,20 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
           )
         );
       }
-      if (!widened.includes(widenWith)) {
+      // That the view evolved is the product's own answer, not the hook's return value: the owner stream metadata read
+      // again must now publish the view with the added field. Anything else leaves the case with nothing to act on.
+      const reread = await readPublishedViews(adapter, [{ name: declared.stream }], path);
+      const evolved =
+        "views" in reread
+          ? reread.views.find((view) => view.stream === declared.stream && view.view === declared.view)
+          : undefined;
+      if (!evolved?.fields.includes(widenWith)) {
         return notRun(
           reason.control(
             "widenView",
-            `The widenView hook did not add '${widenWith}' to view '${declared.view}', so the view never actually evolved and the case would assert nothing.`
-          )
+            `The owner stream metadata, read again after the widenView hook ran, does not publish '${widenWith}' in view '${declared.view}', so the product does not show the view evolved and the case would assert nothing.`
+          ),
+          "views" in reread ? reread.evidence : read.evidence
         );
       }
       const after = await requestCore(adapter.baseUrl, recordsPath, { token: issued.accessToken });

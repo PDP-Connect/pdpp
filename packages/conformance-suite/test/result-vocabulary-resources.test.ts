@@ -8,8 +8,6 @@ import type { CaseContext } from "../src/harness/runner.ts";
 import { RECORD_WIRE_CASES } from "../src/tests/record-wire.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
 
-const SEEDED_VIEW = /fixture\/summary/u;
-
 function noDiagnosticWire(): never {
   throw new Error("This diagnostic case must stop before a request is prepared.");
 }
@@ -24,17 +22,17 @@ function diagnosticContext(adapter: Partial<TargetAdapter>, streams: readonly Se
   };
 }
 
-test("result-vocabulary-review-fixes: an unseeded declared view names the missing fixture", async () => {
+test("result-vocabulary-review-fixes: view definitions are read from the product, so no owner token names the control", async () => {
   const item = VIEW_CASES.find(({ caseId }) => caseId === "AS-12/view-within-declared-schema");
   assert.ok(item);
   const verdict = await item.run(
     diagnosticContext({
       declaredViews: async () => [{ fields: ["title"], stream: "fixture", view: "summary" }],
+      ownerToken: async () => null,
     })
   );
   assert.ok(verdict.outcome === "not-run");
-  assert.equal(verdict.reason.code, "fixture:seeded-view-streams");
-  assert.match(verdict.reason.text, SEEDED_VIEW);
+  assert.equal(verdict.reason.code, "control:ownerToken");
 });
 
 test("an inert evidence setup that supplies no grant names the adapter control", async () => {

@@ -112,12 +112,35 @@ test("AS-52 does not pass a prompt=none 500 that carries a login_required Locati
   assert.deepEqual(found, { "AS-52a": "not-verified", "AS-52b": "pass", "AS-52c": "not-verified" });
 });
 
-test("AS-49 accepts a declaration label preserved through numeric character references", async () => {
+// One text per sink, as the case sends them: the declaration label, requester name, purpose and client claim.
+const AS49_SINKS = [
+  "Fiction &#38; &#x3c;history&#62;",
+  "Reader &#38; &#x3c;Club&#62;",
+  "Purpose &#38; &#x3c;description&#62;",
+  "A promise &#38; &#x3c;note&#62;",
+] as const;
+
+test("AS-49 accepts every sink preserved through numeric character references", async () => {
   const probe = caseNamed("/authorization-family-inert-declaration-review-text");
   const result = await runLegacyFamilyCase(probe, {
-    families: { authorization: withHtml("<p>Fiction &#38; &#x3c;history&#62;</p>") },
+    families: { authorization: withHtml(AS49_SINKS.map((text) => `<p>${text}</p>`).join("")) },
   });
   assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+test("AS-49 fails when a client claim reaches the page unescaped though the declaration label is escaped", async () => {
+  const probe = caseNamed("/authorization-family-inert-declaration-review-text");
+  const page = [...AS49_SINKS.slice(0, 3).map((text) => `<p>${text}</p>`), "<p>A promise & <note></p>"].join("");
+  const result = await runLegacyFamilyCase(probe, { families: { authorization: withHtml(page) } });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("AS-49 fails when the declaration label is lost from the page", async () => {
+  const probe = caseNamed("/authorization-family-inert-declaration-review-text");
+  const result = await runLegacyFamilyCase(probe, {
+    families: { authorization: withHtml(AS49_SINKS.slice(1).map((text) => `<p>${text}</p>`).join("")) },
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
 test("AS-56 permits an explicit statement that the duty does not technically prevent onward disclosure", async () => {
@@ -246,8 +269,8 @@ test("AS-34b judges the chosen language separately from the direction of its ren
 });
 
 for (const [name, html] of [
-  ["hidden subtree", "<div hidden><p>Fiction &#38; &#x3c;history&#62;</p></div>"],
-  ["unclosed script", "<script>Fiction &#38; &#x3c;history&#62;"],
+  ["hidden subtree", `<div hidden>${AS49_SINKS.map((text) => `<p>${text}</p>`).join("")}</div>`],
+  ["unclosed script", `<script>${AS49_SINKS.join(" ")}`],
 ]) {
   test(`AS-49 cannot credit an inert declaration label in a ${name}`, async () => {
     const probe = caseNamed("/authorization-family-inert-declaration-review-text");

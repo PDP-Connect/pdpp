@@ -934,24 +934,40 @@ export const AUTHORIZATION_ADMISSION_CASES = [
 
   defineAuthorizationCase(["AS-49"], "inert-declaration-review-text", async (family) => {
     const client = await oauth(family);
-    const inert = "Fiction & <history>";
+    // One text per sink, so the escaped form of each must appear on its own; copies of one text could all come from a
+    // single sink. Core AS-49 names every declaration display value and every client-authored value.
+    const sinks = {
+      label: "Fiction & <history>",
+      name: "Reader & <Club>",
+      purpose: "Purpose & <description>",
+      claim: "A promise & <note>",
+    } as const;
     const setLabel = requiredObservation(
       family.controls?.setDeclarationLabel,
       reason.control("controls.setDeclarationLabel", "Synthetic declaration display control")
     );
-    await setLabel(inert);
-    const review = await reviewFrom(family, await client.direct([selection()]));
+    await setLabel(sinks.label);
+    const review = await reviewFrom(
+      family,
+      await client.direct(
+        [selection({ purpose_description: sinks.purpose, client_claims: { commitments: [sinks.claim] } })],
+        { client_display: JSON.stringify({ name: sinks.name }) }
+      )
+    );
     const html = requiredObservation(
       review.renderedHtml,
       reason.fixture("rendered-owner-review", "Captured declaration label sink")
     );
+    // The verdict rests on the product's rendered page alone, never on a projection the adapter built of it. A text
+    // that reached the page as raw markup breaks the duty in whichever sink carried it. The declaration label is the
+    // value this case controls, so it must also be visible as text; a client-authored sink the review does not show
+    // has nothing to render unsafely, and whether it is shown is another duty's check.
+    const visible = renderedConsentText(html);
     return observed(
-      "HTML declaration display sink",
-      review.shown?.declarationLabel?.text === inert &&
-        !html.includes(inert) &&
-        renderedConsentText(html).includes(inert),
-      "Literal declaration display text survives the HTML context as data.",
-      "The declaration label was not preserved as literal rendered text."
+      "HTML sinks for the declaration label, requester name, purpose and client claim",
+      Object.values(sinks).every((value) => !html.includes(value)) && visible.includes(sinks.label),
+      "No exercised sink reached the page as raw markup, and the declaration label survived as visible text.",
+      "An exercised sink interpreted untrusted text as markup, or the declaration label was lost."
     );
   }),
 

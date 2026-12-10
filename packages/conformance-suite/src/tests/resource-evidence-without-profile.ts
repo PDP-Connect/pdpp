@@ -25,8 +25,6 @@ export function evidenceConditionAbsent(
   };
 }
 
-const INVENTORY_SHA256 = /^[0-9a-f]{64}$/u;
-
 const absent = (row: Readonly<Record<string, unknown>>) =>
   !Object.hasOwn(row, "evidence") || (Array.isArray(row.evidence) && row.evidence.length === 0);
 
@@ -78,7 +76,6 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
   if (!absent(row)) {
     throw stop.fixture("declared", declared);
   }
-  const inventory = family.fixture.evidenceTypeInventory;
   const missingItem: AssertionOutcome = {
     outcome: "not-run",
     reason: reason.fixture(
@@ -86,25 +83,16 @@ export async function withoutEvidenceProfile(family: ResourcesFamily, caseId: st
       "An independently prepared evidence item and positive verification control for this duty; the sampled record delivered no item."
     ),
   };
-  const conditional = (id: Parameters<typeof evidenceConditionAbsent>[0]): AssertionOutcome =>
-    inventory && inventory.types.length === 0 && inventory.source.trim() && INVENTORY_SHA256.test(inventory.sha256)
-      ? evidenceConditionAbsent(
-          id,
-          "Core 4.7 line 466: the independently read inventory contains no implemented evidence type.",
-          [
-            {
-              source: inventory.source,
-              observation: `Complete empty evidence-type inventory (SHA-256 ${inventory.sha256}).`,
-            },
-          ]
-        )
-      : {
-          outcome: "not-run",
-          reason: reason.fixture(
-            "independently-observed-evidence-type-inventory",
-            "An independently observed evidence-type inventory or a positive item that exercises this Core condition."
-          ),
-        };
+  // Core 4.7 line 466 makes these duties conditional on the product implementing an evidence type. No HTTP answer
+  // states which types it implements, and the adapter's own inventory (a label and a hash) is a claim, not an answer,
+  // so it never decides "not applicable". The sampled record's absent evidence member shows nothing about the rest.
+  const conditional = (_id: Parameters<typeof evidenceConditionAbsent>[0]): AssertionOutcome => ({
+    outcome: "not-run",
+    reason: reason.fixture(
+      "evidence-type-inventory-over-http",
+      "A product answer that shows which evidence types it implements, or a positive item that exercises this Core condition. Core defines no HTTP surface that publishes the set, so an inventory the adapter supplies does not decide it."
+    ),
+  });
   return {
     byRecord: {
       "4.7-8a": conditional("4.7-8a"),
