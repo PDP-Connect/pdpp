@@ -54,18 +54,6 @@ export interface ScopedFreshnessReceipt {
   readonly whileOpen: CapturedFreshness;
 }
 
-export interface PreLookupReceipt {
-  /** Instrumentation detected a lookup in a separate, ordinary authorized positive control. */
-  readonly control: { readonly status: number; readonly lookupCount: number };
-  readonly provenance: ReviewProvenance;
-  /** Existing capture of the deciding request; no URI, filter, tenant, or payload travels in a receipt. */
-  readonly rejection: {
-    readonly status: number;
-    readonly code?: "invalid_request" | "other";
-    readonly lookupCount: number;
-  };
-}
-
 export interface MetadataRevisionReceipt {
   /** Canonical fingerprints of the frozen projection only, excluding permitted freshness/availability. */
   readonly before: { readonly status: number; readonly fingerprint: string };
@@ -77,7 +65,6 @@ export interface MetadataRevisionReceipt {
 export interface ResourceReviewReceipts {
   readonly freshness?: ScopedFreshnessReceipt;
   readonly metadataRevision?: MetadataRevisionReceipt;
-  readonly preLookup?: PreLookupReceipt;
   readonly signedLinkExpiry?: Partial<Readonly<Record<SignedLinkBound, SignedLinkExpiryReceipt>>>;
 }
 
@@ -234,39 +221,6 @@ export function judgeScopedFreshness(receipt: ScopedFreshnessReceipt | undefined
     }
   }
   return { "8.L2187a": outside, "8.L2195d": closedInterval };
-}
-
-/** Core 2234: consuming a passive trace must never construct the input that produced it. */
-export function judgePreLookup(receipt: PreLookupReceipt | undefined): AssertionOutcome {
-  const need =
-    "Observation of 8.L2234a: a correlated early-rejection trace plus a separate authorized read showing the lookup recorder works";
-  const missing = () => gap(receipt, "preLookup", "pre-lookup", need);
-  if (receipt?.provenance !== "independent-authorized-capture") {
-    return missing();
-  }
-  const { control, rejection } = receipt;
-  if (
-    control?.status !== 200 ||
-    !epoch(control.lookupCount) ||
-    control.lookupCount < 1 ||
-    !rejection ||
-    !epoch(rejection.lookupCount)
-  ) {
-    return missing();
-  }
-  if (rejection.status === 200) {
-    return observed(false, "The deciding response accepted a client filter instead of rejecting it.");
-  }
-  if (rejection.status !== 400 || rejection.code === undefined) {
-    return missing();
-  }
-  if (rejection.lookupCount > 0) {
-    return observed(false, "The rejection trace consulted current serving metadata before refusing.");
-  }
-  if (rejection.code !== "invalid_request") {
-    return observed(false, "The decoded rejection did not report invalid_request.");
-  }
-  return observed(true, "The deciding invalid_request rejection occurred before any current serving-metadata lookup.");
 }
 
 const fingerprint = /^[a-f0-9]{64}$/u;

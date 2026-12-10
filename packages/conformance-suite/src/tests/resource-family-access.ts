@@ -17,7 +17,6 @@ import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
-import { judgePreLookup } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -497,6 +496,31 @@ const predicate = defineCase(
         "A resource response to the client predicate"
       );
     }
+    // Core 2234: the refusal comes before the declaration is consulted. A filter on a field absent from the declaration
+    // that draws anything but invalid_request (unknown_field) shows the declaration was read first. A matching refusal
+    // proves no order, so the record stays with the target's statement (TARGET_INPUTS) and only a failure is decided here.
+    const beforeDeclaration = new Observation("Client filters on a field absent from the declaration", true);
+    if (matched) {
+      beforeDeclaration.adopt(scope, control);
+    } else {
+      beforeDeclaration.unresolved(
+        "A readable matched unfiltered control under the same grant, with the known fixture record"
+      );
+    }
+    for (const query of [
+      { "filter[pdpp_fixture_missing_field]": "x" },
+      { "filter[pdpp_fixture_missing_field][gte]": "x" },
+    ]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
+      const response = await beforeDeclaration.get(family, path, { token, query: { limit: "100", ...query } });
+      beforeDeclaration.expectResponse(
+        response,
+        matchesResourceError(response, "invalid_request"),
+        `${Object.keys(query)[0]} was rejected with invalid_request, as for a declared field.`,
+        `${Object.keys(query)[0]} returned HTTP ${response.status} ${errorOf(response).code ?? ""}; Core requires 400 invalid_request before the declaration is consulted.`,
+        "A resource response to the filter on an undeclared field"
+      );
+    }
     const caseId = "RS-5b/client-request-predicates-rejected";
     const refusal = seen.sampledOutcome(
       caseId,
@@ -510,7 +534,7 @@ const predicate = defineCase(
       byRecord: {
         "RS-5b": combined,
         "8.L1967a": combined,
-        "8.L2234a": judgePreLookup(family.reviewReceipts?.preLookup),
+        "8.L2234a": beforeDeclaration.outcome(),
         "8.L2234b": refusal,
         "8.L2221a": refusal,
       },

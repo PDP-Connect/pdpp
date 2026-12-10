@@ -216,23 +216,11 @@ test("the freshness receipt distinguishes an early publication and an outside-sc
   );
 });
 
-test("an early-rejection trace and a frozen-projection receipt are judged only when independently correlated (Core 2234, 2110)", async () => {
+test("a frozen-projection receipt is judged only when independently correlated (Core 2110)", async () => {
   const modulePath = "../src/harness/resource-review-receipts.ts";
-  const { judgePreLookup, judgeMetadataRevision } = (await import(modulePath)) as {
-    judgePreLookup: (receipt?: unknown) => Verdict;
+  const { judgeMetadataRevision } = (await import(modulePath)) as {
     judgeMetadataRevision: (receipt?: unknown) => Verdict;
   };
-  const trace = {
-    provenance: "independent-authorized-capture",
-    control: { status: 200, lookupCount: 1 },
-    rejection: { status: 400, code: "invalid_request", lookupCount: 0 },
-  };
-  assert.equal(judgePreLookup(trace).outcome, "pass");
-  assert.equal(judgePreLookup().outcome, "not-run");
-  assert.equal(judgePreLookup({ ...trace, control: { status: 200, lookupCount: 0 } }).outcome, "not-run");
-  assert.equal(judgePreLookup({ ...trace, rejection: { ...trace.rejection, lookupCount: 2 } }).outcome, "fail");
-  assert.equal(judgePreLookup({ ...trace, rejection: { status: 200, lookupCount: 0 } }).outcome, "fail");
-  assert.equal(judgePreLookup({ ...trace, rejection: { status: 429, lookupCount: 0 } }).outcome, "not-run");
   const fingerprint = (digit: string) => ({ status: 200, fingerprint: digit.repeat(64) });
   const revision = {
     provenance: "independent-authorized-capture",

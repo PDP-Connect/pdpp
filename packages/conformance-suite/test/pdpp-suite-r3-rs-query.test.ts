@@ -82,3 +82,13 @@ test("the page-size fault for 8.L2218a leaves the clamp records passing", async 
   assert.equal(faulted.get("8.L2218b")?.outcome, "pass", JSON.stringify(faulted.get("8.L2218b")));
   assert.equal(faulted.get("8.L2232c")?.outcome, "pass", JSON.stringify(faulted.get("8.L2232c")));
 });
+
+// Core 2234: the wire shows a declaration-first product only by an unknown_field answer. The registry keeps a passing
+// wire read Not run for the target's statement (TARGET_INPUTS), so only the failure is decided here.
+test("8.L2234a shows no violation on the clean stand-in and fails when the declaration answers first", async () => {
+  const testCase = caseOf("RS-5b/client-request-predicates-rejected");
+  const clean = await perRecord(testCase);
+  assert.equal(clean.get("8.L2234a")?.outcome, "pass", JSON.stringify(clean.get("8.L2234a")));
+  const faulted = await perRecord(testCase, "RS-9a" as ResourceFault);
+  assert.equal(faulted.get("8.L2234a")?.outcome, "fail", JSON.stringify(faulted.get("8.L2234a")));
+});
