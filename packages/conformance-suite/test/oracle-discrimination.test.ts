@@ -160,7 +160,7 @@ async function runAgainst(
       // Since fb46e7e86e a request the AS accepts is judged by what owner review does with it (Core 1200 lets the AS
       // refuse there), so a violating target needs a review to drive. The stand-in's review approves what its request
       // path accepted: the defect accepts the time_range, so approval issues a grant; a clean target never gets here.
-      adapter.selectionFixture = async () =>
+      (adapter as TargetAdapter).selectionFixture = async () =>
         ({
           submit: async (details: readonly unknown[]) => {
             const stream = (details[0] as { streams?: { name: string; fields: string[] }[] }).streams?.[0];
