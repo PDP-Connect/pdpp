@@ -209,6 +209,14 @@ export interface TokenLifecycleControls extends FamilyControls {
   disableLifecycleToken: (token: string) => Promise<void>;
   /** Arrange an owner ending for a synthetic grant. */
   endGrant: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
+  /**
+   * Arrange one owner action that ends several grants of one client, and return the owner action's own answer
+   * unchanged: the status and the decoded body, which carries the result recorded for each grant (Core 1827).
+   */
+  endGrants?: (
+    grantIds: readonly string[],
+    disposition: "keep" | "delete"
+  ) => Promise<{ readonly status: number; readonly body: unknown }>;
 }
 
 /** What the owner decides when approving a token case's authorization request. */

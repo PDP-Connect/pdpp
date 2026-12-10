@@ -4367,9 +4367,33 @@ const eventRecording = defineCase("AS-44b", "token-family-events-recorded-before
   )
 );
 
-const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", async () =>
-  needsInput("An owner action that ends several grants at once, with the result recorded for each grant")
-);
+const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", async (family) => {
+  const endMany = needed(
+    family.controls?.endGrants,
+    reason.control("tokens.controls.endGrants", "Owner action that ends several grants of one client")
+  );
+  const as = await oauth(family);
+  const first = await issue(family, as);
+  const second = await issue(family, as);
+  const wanted = [first.id, second.id];
+  const answer = await arrange("Owner action ending two grants of one client", () => endMany(wanted, "keep"));
+  const result = object(object(answer.body).result);
+  const listed = rows(result.grants).map(object);
+  if (!(Array.isArray(result.grants) && typeof result.complete === "boolean")) {
+    return unresolved("Owner action answer", "A decoded result with a complete flag and a result for each grant");
+  }
+  const states = wanted.map((id) => listed.find((row) => row.grant_id === id)?.state);
+  const everyIdentified = states.every((state) => state === "recorded" || state === "pending");
+  const allRecorded = states.every((state) => state === "recorded");
+  // A partial result names each grant as recorded or pending and is never complete while one is pending (Core 1827).
+  const holds = everyIdentified && result.complete === allRecorded && (answer.status !== 200 || allRecorded);
+  return observed(
+    "Owner action ending several grants",
+    holds,
+    "The owner action's result identified each requested grant as recorded or pending and reported complete only when every grant was recorded.",
+    "The owner action's result left a requested grant unidentified, or reported the action complete while a grant was not recorded."
+  );
+});
 
 const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async (family) =>
   capturedTokenDigestStorage((await family.capturedLifecycleDuties?.())?.storage)
