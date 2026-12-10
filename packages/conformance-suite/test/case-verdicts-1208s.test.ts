@@ -47,7 +47,6 @@ import { legacyDetail, legacyOutcomeName, runLegacyFamilyAssertions } from "./le
 import type { LegacyAssertionResult } from "./legacy-view.ts";
 import { legacyOutcome, legacyUndecided } from "./legacy-view.ts";
 
-const PATTERN_1 = /accepted invalid request 8 \(of 8\)/u;
 const PATTERN_2 = /retained consent evidence.*\(target\)/u;
 const PATTERN_3 = /rendered final owner review.*\(target\)/u;
 const PATTERN_4 = /time explanation of the final owner review.*\(target\)/u;
@@ -149,7 +148,13 @@ test("an accepted invalid request fails only the records its probe decides, what
     issuing((details) => untimedControl(details) || untimedProbe(details))
   );
   assert.equal(outcome(results["6.11-14"]), "fail", missing(results["6.11-14"]));
-  assert.match(JSON.stringify(results["6.11-14"]), PATTERN_1);
+  const detail = JSON.stringify(results["6.11-14"]);
+  assert.match(detail, /Separate exchanges for Request 8 on different entry points\./u);
+  assert.match(detail, /Request 8 was answered on the pushed authorization request with an authorization code/u);
+  assert.match(
+    detail,
+    /Request 8 was refused on the authorization request with a client-visible invalid_authorization_details/u
+  );
   for (const id of ["AS-27b", "6.11-16", "6.11-17", "6.R1202-1"]) {
     assert.equal(outcome(results[id]), "pass", `${id}: ${missing(results[id])}`);
   }

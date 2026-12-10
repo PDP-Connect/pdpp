@@ -1941,8 +1941,12 @@ export async function observeDeferral(
   }
   const failed = pairs.flatMap((each) => (each.state.kind === "fail" ? [{ ...each, detail: each.state.detail }] : []));
   if (failed.length > 0) {
+    // The same probe definition can be sent as a separate exchange on each entry point.
+    const findings = failed.map(({ detail }) => detail).join(" ");
+    const detail =
+      failed.length > 1 ? `Separate exchanges for ${label} on different entry points. ${findings}` : findings;
     return {
-      deferral: { outcome: "fail", detail: failed.map(({ detail }) => detail).join(" ") },
+      deferral: { outcome: "fail", detail },
       responses: failed.flatMap(({ responses }) => responses),
     };
   }
