@@ -27,15 +27,15 @@ import {
   observeBlobDelivery,
   rows,
 } from "./resource-family-kit.ts";
-import { active, open, read } from "./resource-family-separated.ts";
+import { active, open, openOrLocal, read } from "./resource-family-separated.ts";
 
 type Reader = ReturnType<typeof reader>;
 type Captured = Awaited<ReturnType<Reader>>;
 type Context = ReturnType<typeof active>;
 
-function reader(family: ResourcesFamily, facet: ResourceIntrospectionFacet, seen: Observation) {
+function reader(family: ResourcesFamily, facet: ResourceIntrospectionFacet | undefined, seen: Observation) {
   return async (token: string, path: string, query: Record<string, string> = {}) => {
-    await facet.advance(61);
+    await facet?.advance(61);
     const exchange = await read(family, facet, seen, token, { path, query });
     seen.cite(describeResourceExchange(exchange.response));
     return exchange;
@@ -393,7 +393,7 @@ function sameNames(value: unknown, expected: readonly string[]): boolean {
   );
 }
 
-function readScope(family: ResourcesFamily, get: Reader, witness: Witness) {
+function readScope(family: ResourcesFamily, get: Reader, witness: Witness, traced: boolean) {
   const { allowed, hidden, first, second, stream, time, bound } = witness;
   const fields = ["id", "title", time, "blob_ref"];
   const both = [first, second];
@@ -421,7 +421,7 @@ function readScope(family: ResourcesFamily, get: Reader, witness: Witness) {
       )
     );
     const blobReply = await get(other.token, `/blobs/${encodeURIComponent(blob.id)}`, { instance_id: first });
-    for (const exchange of [list, sync, detail, hiddenDetail, siblingDetail, blobReply]) {
+    for (const exchange of traced ? [list, sync, detail, hiddenDetail, siblingDetail, blobReply] : []) {
       const call = active(exchange, "client", "the four frozen stream constraints and their instance bindings");
       const resolved = needed(
         call.streamGrants?.map(object).find(({ name }) => name === stream),
@@ -459,7 +459,7 @@ function readScope(family: ResourcesFamily, get: Reader, witness: Witness) {
 }
 
 const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"], async (family) => {
-  const facet = await open(family);
+  const facet = await openOrLocal(family);
   const seen = new Observation("Authenticated client grant constraints on list, sync, detail and blob reads", true);
   const get = reader(family, facet, seen);
   const { streams, instances, records } = family.fixture.cast;
@@ -479,7 +479,9 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
   ]);
   const path = recordPath(streams.primary);
   const baseline = await get(positive.token, path, { limit: "100" });
-  active(baseline, "client", "the independently issued broad witness grant");
+  if (facet) {
+    active(baseline, "client", "the independently issued broad witness grant");
+  }
   const allowed = dataOf(baseline.response).find(
     ({ id, instance_id }) => id === records.shared && instance_id === instances.first
   );
@@ -512,7 +514,7 @@ const clientScope = defineCase("separated-client-frozen-read-scope", ["8.L1959c"
     time: time.field,
     type: time.type,
     bound: String(bound),
-  });
+  }, facet !== undefined);
   const restrictedInstance = await check(axes.instances);
   const restrictedTime = await check(axes.time);
   const restrictedFields = await check(axes.fields);

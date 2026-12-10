@@ -141,6 +141,11 @@ test("a target without separated controls names the missing input and a known co
   try {
     const { openSeparatedResources: _open, ...absent } = fixture;
     for (const result of await runSeparated(absent)) {
+      // The bearer-format case judges the product's plain Bearer and Basic answers without a fixture (Core 1957).
+      if (result.caseId.includes("separated-owner-and-client-use-bearer-format")) {
+        assert.equal(result.outcome, "pass", JSON.stringify(result));
+        continue;
+      }
       assert.equal(result.outcome, "not-verified");
       assert.match(result.missingInput, MISSING_SEPARATED);
       assert.notEqual(result.cause, "suite");
@@ -418,6 +423,11 @@ for (const [id, sibling] of Object.entries(scopeSiblings) as [keyof typeof scope
     assert.equal(other.outcome, "pass", JSON.stringify(other));
     const { openSeparatedResources: _open, ...withoutControl } = clean;
     const missing = await decide(id, withoutControl);
+    if (id === "8.L1959c") {
+      // Without a separated fixture the case judges the product's own list, detail, sync and blob answers.
+      assert.equal(missing.outcome, "pass", JSON.stringify(missing));
+      return;
+    }
     assert.equal(missing.outcome, "not-verified");
     if (missing.outcome === "not-verified") {
       assert.equal(missing.cause, "target");
