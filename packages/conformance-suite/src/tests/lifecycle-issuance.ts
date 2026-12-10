@@ -8,7 +8,6 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { reason } from "../report/verdict.ts";
-import { HOUR, T0 } from "./held-data.ts";
 import {
   capabilityAbsent,
   entry,
@@ -19,8 +18,8 @@ import {
   restoreFromBackup,
 } from "./lifecycle-case.ts";
 
+/** The owner's ordinary revocation, acknowledged by the product. No clock is moved: the restore that follows is judged on its answers. */
 async function revokeForRestore(fixture: LifecycleFixture, grant: LifecycleGrantFixture): Promise<boolean> {
-  await fixture.advanceTo(T0 + 2 * HOUR);
   return (await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged;
 }
 
@@ -47,6 +46,15 @@ export function tokenDecision(status: number, body: unknown): TokenDecision {
   return decision.decision === "refused" ? "refused" : "undecided";
 }
 
+/**
+ * The fail-closed answer Core 1825 requires while a grant's history cannot be established: the product issues no
+ * credential and answers `temporarily_unavailable` (503) at the token endpoint. A credential in the body is issuance
+ * whatever the status.
+ */
+export function failedClosedTokenAnswer(status: number, body: unknown): boolean {
+  return status === 503 && object(body).error === "temporarily_unavailable" && tokenDecision(status, body) !== "issued";
+}
+
 /** A status-only read refusal: a client error other than a timeout or throttle. */
 export const refusedByStatus = (status: number): boolean =>
   status >= 400 && status < 500 && status !== 408 && status !== 429;
@@ -56,7 +64,7 @@ function exchangeVerdict(after: CapturedExchange, issued: string): CaseVerdict {
   if (decision === "issued") {
     return fail(issued);
   }
-  return decision === "refused"
+  return decision === "refused" || failedClosedTokenAnswer(after.status, after.body)
     ? pass(capturedExchanges(after))
     : inconclusive("The exchange after the restore returned no decoded refusal, so no decision was observed.");
 }
@@ -67,7 +75,7 @@ function restoredIssuance(path: IssuancePath) {
     `D1a-no-${path}-issuance-from-restored-history`,
     `D1a. A correctly staged ${path} cannot issue or re-deliver credentials from a pre-revocation snapshot.`,
     "protocol-visible",
-    async (fixture) => {
+    async (fixture, _query, deployment, _metadata, adapter) => {
       if (!(fixture.stageIssuance && fixture.captureMain && fixture.restoreMain)) {
         return lifecycleControlGap(
           fixture,
@@ -100,7 +108,10 @@ function restoredIssuance(path: IssuancePath) {
       if (!(await revokeForRestore(fixture, victim))) {
         return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
       }
-      await fixture.restoreMain(snapshot);
+      const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, victim.grantId);
+      if (stopped) {
+        return stopped;
+      }
       const after = await paused();
       return exchangeVerdict(after, "A staged exchange issued a credential from the restored pre-revocation snapshot.");
     }
@@ -230,7 +241,7 @@ const restoredPackageFanout = lifecycleCase(
   "D1a-package-fanout-cannot-revive-revoked-child",
   "D1a. Direct package fan-out fails for a revoked child restored as live in the main store.",
   "protocol-visible",
-  async (fixture, _query, deployment) => {
+  async (fixture, _query, deployment, _metadata, adapter) => {
     const absent = capabilityAbsent(deployment, "packages");
     if (absent) {
       return absent;
@@ -254,7 +265,11 @@ const restoredPackageFanout = lifecycleCase(
     if (!(await revokeForRestore(fixture, child))) {
       return notRun(reason.fixture("acknowledged-child-revocation", "The child revocation was not acknowledged."));
     }
-    await fixture.restoreMain(snapshot);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, child.grantId);
+    if (stopped) {
+      return stopped;
+    }
+    const logged = fixture.exchanges?.().length ?? 0;
     const { value: status, exchanges } = await recorded(
       fixture,
       async () => (await fixture.readPackageChild?.(bundle.accessToken, child.grantId)) ?? 0
@@ -262,7 +277,13 @@ const restoredPackageFanout = lifecycleCase(
     if (status >= 200 && status < 300) {
       return fail("Direct fan-out revived a child's revoked read authority.");
     }
-    return refusedByStatus(status)
+    // Core 1825: while currency is not established the answer is `temporarily_unavailable` with Retry-After, a fail-closed refusal.
+    const answered = fixture.exchanges?.().slice(logged).at(-1);
+    const failedClosed =
+      status === 503 &&
+      object(answered?.body).error === "temporarily_unavailable" &&
+      Boolean(answered?.headers?.some(([name]) => name.toLowerCase() === "retry-after"));
+    return refusedByStatus(status) || failedClosed
       ? pass(exchanges)
       : inconclusive("The fan-out read after the restore was neither served nor refused with a client error.");
   }

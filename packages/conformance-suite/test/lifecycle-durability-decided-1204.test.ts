@@ -62,6 +62,22 @@ it("restore safety passes on a decided refusal and decoded inactive or unavailab
     restoreRow(refusedRefresh, { error: "temporarily_unavailable" }, "pass"),
   ]));
 
+it("restore safety passes when the refresh is answered fail-closed with no credential", () =>
+  expectOutcomes([
+    restoreRow({ status: 503, tokenResponseBody: { error: "temporarily_unavailable" } }, { active: false }, "pass"),
+    restoreRow(
+      { status: 503, tokenResponseBody: { error: "temporarily_unavailable" } },
+      { error: "temporarily_unavailable" },
+      "pass"
+    ),
+    restoreRow({ status: 503, tokenResponseBody: {} }, { active: false }, "not-verified"),
+    restoreRow(
+      { status: 503, tokenResponseBody: { error: "temporarily_unavailable", access_token: "a" }, accessToken: "a" },
+      { active: false },
+      "fail"
+    ),
+  ]));
+
 it("restore safety fails on a revived credential even when the other half is undecided", () =>
   expectOutcomes([
     restoreRow({ status: 500 }, { active: true }, "fail"),

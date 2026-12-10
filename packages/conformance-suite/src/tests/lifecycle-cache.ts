@@ -7,7 +7,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { firstMissing } from "./first-missing.ts";
 import { T0 } from "./held-data.ts";
-import { capabilityAbsent, deploymentCase, lifecycleCase } from "./lifecycle-case.ts";
+import { capabilityAbsent, deploymentCase, lifecycleCase, restoreFromBackup } from "./lifecycle-case.ts";
 
 const CACHE_LIMIT = 60_000;
 
@@ -92,9 +92,9 @@ const originalBound = (earlierReadDeadline: boolean) =>
 const coldReadAfterRestore = lifecycleCase(
   "RS-3",
   "D1-restored-records-refuse-revoked-grant-after-cache-bound",
-  "A records read after restore cannot use a revoked grant beyond the original propagation bound.",
+  "A records read after restore cannot use a revoked grant: no read was made under it before the revocation, so no cached result can authorize it.",
   "protocol-visible",
-  async (fixture) => {
+  async (fixture, _query, deployment, _metadata, adapter) => {
     const probe = fixture.introspectionProbe;
     if (!(probe && fixture.captureMain && fixture.restoreMain)) {
       return notRun(
@@ -108,31 +108,28 @@ const coldReadAfterRestore = lifecycleCase(
         )
       );
     }
-    const until = T0 + 10 * CACHE_LIMIT;
-    const grant = await fixture.issue({ expiresAt: until, tokenExpiresAt: until });
-    if (!grant || Math.min(grant.expiresAt, grant.tokenExpiresAt) <= T0 + 2 * CACHE_LIMIT) {
-      return notRun(
-        reason.fixture(
-          "grant-lasting-beyond-cache-and-restore",
-          "No grant lasting past the restore and original cache window."
-        )
-      );
+    const grant = await fixture.issue({});
+    const control = await fixture.issue({});
+    if (!(grant && control)) {
+      return notRun(reason.fixture("revocable-grant-and-control", "No grant to revoke and unaffected control grant."));
+    }
+    // The control shows the records path serves a live grant. The revoked grant is never read before its
+    // revocation, so the RS holds no cached positive result for it and the read after the restore is a cold one.
+    if (!(await probe.read(control.accessToken, "records")).authorized) {
+      return inconclusive("No authorized records read of the control grant before the restore.");
     }
     const snapshot = await fixture.captureMain();
-    await fixture.restoreMain(snapshot);
-    if (!(await probe.read(grant.accessToken, "records")).authorized) {
-      return inconclusive("No authorized records read from an intact restore.");
-    }
-    await fixture.advanceTo(T0 + 1);
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
       return inconclusive("No acknowledged revocation before the stale restore.");
     }
-    await fixture.advanceTo(T0 + 2 * CACHE_LIMIT);
-    await fixture.restoreMain(snapshot);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, grant.grantId);
+    if (stopped) {
+      return stopped;
+    }
     const read = await probe.read(grant.accessToken, "records");
     return revokedGrantVerdict(
       read,
-      "The RS served records under the revoked grant beyond the original cache bound.",
+      "The RS served records under the revoked grant after the restore.",
       "No explicit refusal on the restored records path."
     );
   }
