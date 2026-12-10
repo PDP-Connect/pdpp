@@ -6,6 +6,7 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { notRun } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { matches, time } from "./lifecycle-case.ts";
+import { longestRealWaitSeconds } from "./real-lifetime.ts";
 
 /**
  * Real, short grant lifetimes for the cases that watch a grant end. The suite asks the ordinary issuance
@@ -128,5 +129,9 @@ export function endedWithinRequest(
  */
 export const startOnRealClock = (fixture: LifecycleFixture): Promise<void> => fixture.advanceTo(Date.now());
 
-/** The longest real wait a case makes for one ending (Ruling A: a declared lifetime of 30 minutes or less). */
-export const LONGEST_CASE_WAIT_MS = 30 * 60_000;
+/**
+ * The longest real wait a case makes for one ending (Ruling A: a declared lifetime of 30 minutes or less). A run that
+ * sets PDPP_CONFORMANCE_MAX_REAL_WAIT_SECONDS above that raises it to the same setting.
+ */
+export const longestCaseWaitMs = (env: Readonly<Record<string, string | undefined>> = process.env): number =>
+  Math.max(30 * 60_000, longestRealWaitSeconds(env) * 1000);
