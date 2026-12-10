@@ -2500,13 +2500,6 @@ const bindingsKept = defineCase(
   "AS-44i",
   "token-family-ended-grant-bindings-kept-while-erasure-is-owed",
   async (family) => {
-    established(
-      family.client.authentication === "confidential",
-      reason.fixture(
-        "registered-confidential-client-tokenless-query",
-        "Registered confidential client for a tokenless query"
-      )
-    );
     const end = needed(
       family.controls?.endGrant,
       reason.control("tokens.controls.endGrant", "Synthetic owner revocation control")
@@ -2517,15 +2510,18 @@ const bindingsKept = defineCase(
     );
     const as = await oauth(family);
     const granted = await issue(family, as);
+    // Core 1713: a public client authenticates its lifecycle query with a token the AS issued for the grant, even one
+    // that has since expired or been revoked. A confidential client authenticates itself and sends none.
+    const queryToken = family.client.authentication === "confidential" ? undefined : granted.token;
     await end(granted.id, "delete");
-    const before = assessment(await as.lifecycle(granted.id), granted.id);
+    const before = assessment(await as.lifecycle(granted.id, queryToken), granted.id);
     const endedAt = epoch(before.ended_at);
     established(
       before.read_state === "revoked" && text(object(before.erasure).instruction_id) !== undefined,
       reason.fixture("ended-grant-recorded-erasure-instruction", "An ended grant with a recorded erasure instruction")
     );
     await advance(endedAt + 400 * DAY);
-    const after = lifecycleObservation(await as.lifecycle(granted.id), granted.id);
+    const after = lifecycleObservation(await as.lifecycle(granted.id, queryToken), granted.id);
     const { capture } = family;
     if (!after.decoded) {
       const missing = unresolved(
