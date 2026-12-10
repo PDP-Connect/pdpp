@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { stop } from "../src/harness/case-stop.ts";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { OwnerEndingScope, OwnerLifecycleFixture } from "../src/harness/owner-lifecycle.ts";
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
@@ -234,6 +235,40 @@ test("a partial ending-interface inventory cannot pass the every-interface claus
   });
   assert.equal(outcomes["AS-41a"]?.outcome, "not-verified");
   assert.ok(outcomes["AS-41a"].missingInput.includes("inventory"));
+});
+
+test("a deployment that serves no ending-interface inventory is judged on the interfaces it exercised", async () => {
+  const outcomes = await runWithOwnerFixture("AS-41a", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history);
+    const { endingInventory: _served, ...captures } = history.captures ?? {};
+    return { ...fixture, ownerHistory: { ...history, captures } };
+  });
+  assert.equal(outcomes["AS-41a"]?.outcome, "pass");
+});
+
+test("a deployment that cannot wait out a single-use window still gets its affected-set verdict", async () => {
+  const outcomes = await runWithOwnerFixture("P1-1", (fixture) => ({
+    ...fixture,
+    advanceTo: () => Promise.reject(stop.control("lifecycleDeployment.open.advanceTo", "real clock")),
+  }));
+  assert.equal(outcomes["P1-1"]?.outcome, "pass");
+  assert.equal(outcomes["7.15-11"]?.outcome, "not-verified");
+});
+
+test("a deployment with no stored-instruction readback gets the client-receipt verdict from the owner display", async () => {
+  const outcomes = await runWithOwnerFixture("D5-5", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history);
+    return {
+      ...fixture,
+      ownerHistory: {
+        ...history,
+        instruction: () => Promise.reject(stop.control("tokens.openOwnerLifecycle.ownerHistory.instruction", "no ledger")),
+      },
+    };
+  });
+  assert.equal(outcomes["D5-5"]?.outcome, "pass");
 });
 
 test("failure to end the third grant cannot hide the earlier two-grant owner review", async () => {
