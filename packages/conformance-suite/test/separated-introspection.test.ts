@@ -574,6 +574,59 @@ it("the sparse read case names a missing later capture and an observed changed g
   assert.match(legacyDetail(changed), DIFFERENT_GRANT);
 });
 
+it("a client response leaf cannot carry the independently captured internal subject inside readable text", async () => {
+  const verdict = await runCase(
+    caseBySlug(NO_RECORDS),
+    makeContext(
+      adapterWith(frozenWith((frozen) => ({
+        ...frozen,
+        control: read(CONTROL, { ...POSITIVE, label: `Fixture label ${OWNER}` }, ["title"]),
+      }))),
+      []
+    )
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
+});
+
+it("separated declaration-floor checks leave unobserved active client context unverified", async () => {
+  const verdict = await runCase(
+    caseBySlug("separated-context-keeps-floor-after-declaration-change"),
+    makeContext(adapterWith(frozenWith((frozen) => {
+      assert.ok(frozen.afterDeclarationChange);
+      return {
+        ...frozen,
+        afterDeclarationChange: { ...frozen.afterDeclarationChange, introspection: { status: 503, body: {} } },
+      };
+    })), [])
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", legacyDetail(verdict));
+});
+
+it("separated owner and temporal checks leave non-deciding captures unverified", async () => {
+  const baseline = fixture();
+  const owner = baseline.owner;
+  const date = baseline.timeRead?.date;
+  assert.ok(owner && date);
+
+  const ownerResult = await runCase(
+    caseBySlug("separated-owner-context-is-grantless-and-unique"),
+    makeContext(adapterWith({ ...baseline, owner: { ...owner, introspection: { status: 429, body: {} } } }), [])
+  );
+  assert.equal(legacyOutcomeName(ownerResult.outcome), "not-verified", legacyDetail(ownerResult));
+
+  const timeResult = await runCase(
+    caseBySlug("separated-context-includes-exact-approved-time-type-and-bounds"),
+    makeContext(adapterWith({
+      ...baseline,
+      timeRead: {
+        ...baseline.timeRead,
+        date: { ...date, constrained: { ...date.constrained, introspection: { status: 503, body: {} } } },
+      },
+    }), [])
+  );
+  assert.equal(legacyOutcomeName(timeResult.outcome), "not-verified", legacyDetail(timeResult));
+});
+
 it("an internal subject in a refused client read fails instead of being dropped as a missing control", async () => {
   const result = await runCase(
     caseBySlug(NO_RECORDS),
