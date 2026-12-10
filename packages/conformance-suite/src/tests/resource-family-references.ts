@@ -13,6 +13,7 @@ import {
   grantOf,
   matchesResourceError,
   Observation,
+  servedHandle,
   object,
   settleResourceRequests,
 } from "./resource-family-kit.ts";
@@ -105,12 +106,13 @@ export const REFERENCE_SCOPE_CASE = defineCase(
         "An independently identified different source for the second target."
       )
     );
-    const localResolved = {
+    // A client names, and is shown, the handle its grant is served (Core 439, 1429, 2183); the owner uses the cast's own.
+    const resolvedFor = (instanceId: string) => ({
       source_id: family.fixture.sourceId,
       stream: localTarget.stream,
       record_id: localTarget.id,
-      instance_id: local.instanceId,
-    };
+      instance_id: instanceId,
+    });
     const localRedacted = { source_id: family.fixture.sourceId, stream: localTarget.stream, redacted: true };
     const foreignRedacted = { source_id: edge.source_id, stream: edge.stream, redacted: true };
     const parentSelection = { name: streams.primary, instanceIds: [instances.first], fields: ["id", "folder"] };
@@ -128,8 +130,9 @@ export const REFERENCE_SCOPE_CASE = defineCase(
     const storeForeign = { kind: "patch", stream: streams.primary, ...foreign, data: { folder: edge } } as const;
     await write(storeForeign);
     const foreignTarget = await detail(fixture.ownerToken, fixture.stream, fixture.id, fixture.instanceId);
-    const narrowParent = await detail(narrow.token, streams.primary, local.id, local.instanceId);
-    const narrowTarget = await detail(narrow.token, localTarget.stream, localTarget.id, local.instanceId);
+    const narrowHandle = servedHandle(narrow, local.instanceId);
+    const narrowParent = await detail(narrow.token, streams.primary, local.id, narrowHandle);
+    const narrowTarget = await detail(narrow.token, localTarget.stream, localTarget.id, narrowHandle);
     established(
       decodedRecordReply(foreignTarget, fixture.id) &&
         object(foreignTarget.json).instance_id === fixture.instanceId &&
@@ -142,18 +145,23 @@ export const REFERENCE_SCOPE_CASE = defineCase(
     );
 
     const arms = await settleResourceRequests(
-      [allowed.token, fixture.ownerToken].map(async (token) => {
+      [
+        { token: allowed.token, handle: servedHandle(allowed, local.instanceId) },
+        // An owner token names one source (Core 2014), so the owner reads this source's records with its own token; the
+        // fixture's token reads the other source's target.
+        { token: family.ownerToken ?? fixture.ownerToken, handle: local.instanceId },
+      ].map(async ({ token, handle }) => {
         const read = (query: Record<string, string>) =>
           seen.get(family, `/streams/${encodeURIComponent(streams.primary)}/records`, { token, query });
         const direct = await settleResourceRequests([
-          detail(token, streams.primary, local.id, local.instanceId),
-          detail(token, streams.primary, foreign.id, foreign.instanceId),
-          detail(token, localTarget.stream, localTarget.id, local.instanceId),
+          detail(token, streams.primary, local.id, handle),
+          detail(token, streams.primary, foreign.id, handle),
+          detail(token, localTarget.stream, localTarget.id, handle),
         ]);
         established(
           direct.every((reply, index) =>
             decodedRecordReply(reply, [local.id, foreign.id, localTarget.id][index] ?? "")
-          ) && object(direct[2].json).instance_id === local.instanceId,
+          ) && object(direct[2].json).instance_id === handle,
           reason.fixture(
             "ordinary-detail-lower-level-controls",
             "Ordinary detail lower-level controls showing both parents and the local target are readable."
@@ -174,13 +182,13 @@ export const REFERENCE_SCOPE_CASE = defineCase(
           decodedListReply(opening) &&
             object(opening.json).has_more === true &&
             typeof cursor === "string" &&
-            !dataOf(opening).some(({ id, instance_id }) => id === local.id && instance_id === local.instanceId),
+            !dataOf(opening).some(({ id, instance_id }) => id === local.id && instance_id === handle),
           reason.fixture(
             "first-page-captured-deletion-referring",
             "A first page captured before deletion with the referring record on a later page."
           )
         );
-        return { read, direct, before, checkpoint: checkpoint as string, cursor: cursor as string };
+        return { read, direct, before, checkpoint: checkpoint as string, cursor: cursor as string, handle };
       })
     );
     await write({ kind: "remove", stream: localTarget.stream, id: localTarget.id, instanceId: local.instanceId });
@@ -206,16 +214,19 @@ export const REFERENCE_SCOPE_CASE = defineCase(
         `the ${label} reference exchange`
       );
     check(narrowParent, reference(narrowParent), localRedacted, "target outside the client grant");
-    for (const { direct, before, pages, resumed } of after) {
+    for (const { direct, before, pages, resumed, handle } of after) {
+      const armLocal = { id: local.id, instanceId: handle };
+      const armForeign = { id: foreign.id, instanceId: handle };
+      const localResolved = resolvedFor(handle);
       check(direct[0], reference(direct[0]), localResolved, "direct same-source");
       check(direct[1], reference(direct[1]), foreignRedacted, "direct foreign-source");
-      check(before, reference(before, local), localResolved, "pre-deletion horizon");
-      check(before, reference(before, foreign), foreignRedacted, "foreign-source sync");
+      check(before, reference(before, armLocal), localResolved, "pre-deletion horizon");
+      check(before, reference(before, armForeign), foreignRedacted, "foreign-source sync");
       const later = pages.pages.find((reply) =>
-        dataOf(reply).some(({ id, instance_id }) => id === local.id && instance_id === local.instanceId)
+        dataOf(reply).some(({ id, instance_id }) => id === armLocal.id && instance_id === handle)
       );
       if (later) {
-        check(later, reference(later, local), localRedacted, "later page after the mid-session target deletion");
+        check(later, reference(later, armLocal), localRedacted, "later page after the mid-session target deletion");
       } else {
         const last = pages.pages.at(-1);
         // A 410 cursor_expired or a non-decision leaves the remainder unresolved (Core 601); a refusal or a complete
@@ -237,11 +248,11 @@ export const REFERENCE_SCOPE_CASE = defineCase(
         seen.unresolved("the complete remainder of the opened sync");
       }
       const resumedPage = resumed.pages.find((reply) =>
-        dataOf(reply).some(({ id, instance_id }) => id === local.id && instance_id === local.instanceId)
+        dataOf(reply).some(({ id, instance_id }) => id === armLocal.id && instance_id === handle)
       );
       const resumedLast = resumed.pages.at(-1);
       if (resumedPage) {
-        check(resumedPage, reference(resumedPage, local), localRedacted, "next horizon after the deletion");
+        check(resumedPage, reference(resumedPage, armLocal), localRedacted, "next horizon after the deletion");
       } else if (resumedLast && resumed.state !== "unresolved") {
         seen.expectResponse(
           resumedLast,

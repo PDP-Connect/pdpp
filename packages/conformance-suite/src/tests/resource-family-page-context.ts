@@ -118,7 +118,9 @@ export const PAGE_CONTEXT_CASE = defineCase(
     const select = [primary, related].map((stream) => ({
       name: stream.name,
       fields: [...stream.requiredFields, ...stream.fields.filter((field) => !stream.requiredFields.includes(field))],
-      instanceIds: stream.instanceIds,
+      // One connection per stream: a product may refuse a grant that fans two connections into one stream, and the
+      // cursor's context does not depend on it.
+      instanceIds: stream.instanceIds.slice(0, 1),
     }));
     const firstGrant = await grantOf(family, select);
     const otherGrant = await grantOf(family, select);
