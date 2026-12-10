@@ -17,7 +17,7 @@ import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { givenSelection } from "./client-observation.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
-import { deploymentCase, lifecycleControlGap, lifecycleProvenance, object } from "./lifecycle-case.ts";
+import { deploymentCase, lifecycleControlGap, lifecycleProvenance, object, recorded } from "./lifecycle-case.ts";
 
 const DPOP_ALGORITHMS = "dpop_signing_alg_values_supported";
 const CLIENT_AUTH_METHODS = "token_endpoint_auth_methods_supported";
@@ -218,6 +218,82 @@ async function observeDisabledToken(fixture: LifecycleFixture): Promise<CaseVerd
   return { ...pass(exchanges), observation: { kind: "protocol-visible", provenanceNote: LIVE_PROBE_NOTE } };
 }
 
+/**
+ * The active D3b path: a token is disabled and refused (the owner's disable control), then an approved recovery is
+ * requested through the deployment's ordinary recovery route. The recovery reply must carry no refresh token and no
+ * data-access detail, its token must authenticate a lifecycle request, and it must not read (Core 1716, 1718).
+ */
+async function observeRecovery(fixture: LifecycleFixture): Promise<CaseVerdict> {
+  const { disableToken, recover } = fixture;
+  if (!(disableToken && recover)) {
+    return lifecycleControlGap(fixture, ["disableToken", "recover"], "No control disables a token and recovers.");
+  }
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  const { pdpp_grant_lifecycle_endpoint: published } = object(metadata.json);
+  if (metadata.status !== 200 || typeof published !== "string") {
+    return inconclusive("RFC 8414 metadata did not publish the lifecycle endpoint.");
+  }
+  const endpoint = new URL(published, fixture.metadataUrl).href;
+  const grant = await fixture.issue({ client: "fixture-a" });
+  if (!grant) {
+    return notRun(reason.fixture("issued-grant", "An ordinary grant issued by the deployment."));
+  }
+  const query = (token: string) =>
+    request(fixture.metadataUrl, endpoint, {
+      method: "POST",
+      headers: { "Content-Type": FORM },
+      body: new URLSearchParams({ grant_id: grant.grantId, token }).toString(),
+    });
+  await disableToken(grant.accessToken);
+  const refused = await query(grant.accessToken);
+  const exchanges: Evidence[] = [refused.evidence];
+  if (refused.status >= 500 || isNonDecision(refused.status)) {
+    return inconclusive(`The disabled-token query gave no decision (HTTP ${refused.status}).`, exchanges);
+  }
+  if (refused.status !== 401) {
+    return fail(
+      `The disabled token was answered HTTP ${refused.status}, so recovery after a refusal could not be shown; Core 1716 requires 401 invalid_token.`,
+      exchanges
+    );
+  }
+  const { value: recovery, exchanges: recoveryExchanges } = await recorded(fixture, () =>
+    recover(grant.clientId, [grant.grantId]).catch(() => undefined)
+  );
+  exchanges.push(...recoveryExchanges);
+  const body = object(recovery?.body);
+  const token = body.access_token;
+  if (recovery?.status !== 200 || typeof token !== "string") {
+    return recovery && !isNonDecision(recovery.status) && recovery.status < 500
+      ? fail(`The approved recovery was answered HTTP ${recovery.status} and yielded no credential.`, exchanges)
+      : inconclusive("The approved recovery request got no decision.", exchanges);
+  }
+  const details = Array.isArray(body.authorization_details) ? body.authorization_details.map(object) : [];
+  if (
+    body.refresh_token !== undefined ||
+    details.some((detail) => detail.type === DATA_ACCESS || AUTHORITY_FIELDS.some((f) => Object.hasOwn(detail, f)))
+  ) {
+    return fail("The recovery reply carried a refresh token or a data-access authorization detail.", exchanges);
+  }
+  const authenticated = await query(token);
+  exchanges.push(authenticated.evidence);
+  if (authenticated.status >= 500 || isNonDecision(authenticated.status)) {
+    return inconclusive(`The recovery-token query gave no decision (HTTP ${authenticated.status}).`, exchanges);
+  }
+  if (authenticated.status !== 200) {
+    return fail(
+      `The recovery token did not authenticate a lifecycle request (HTTP ${authenticated.status}).`,
+      exchanges
+    );
+  }
+  if (fixture.readObservation) {
+    const read = await fixture.readObservation(token);
+    if (read.decodedDecision && read.status === 200) {
+      return fail("The recovery token read data; recovery must confer no read authority.", exchanges);
+    }
+  }
+  return { ...pass(exchanges), observation: { kind: "protocol-visible", provenanceNote: LIVE_PROBE_NOTE } };
+}
+
 /** A pass from live requests describes the deployment that answered them, not records the operator supplied. */
 const LIVE_PROBE_NOTE = "This Pass describes the answers the deployment gave to the requests the suite sent, as cited.";
 
@@ -225,6 +301,7 @@ const LIVE_PROBE_NOTE = "This Pass describes the answers the deployment gave to 
 const ACTIVE_PROBES: Partial<Record<WireGroup, (fixture: LifecycleFixture) => Promise<CaseVerdict>>> = {
   "invalid-request": observeInvalidRequests,
   "disabled-token": observeDisabledToken,
+  recovery: observeRecovery,
 };
 
 const wireCase = (
@@ -485,7 +562,8 @@ export const LIFECYCLE_WIRE_OBSERVATION_CASES = [
     "AS-47",
     "D3b-observed-recovery-grants-lifecycle-access-only",
     "D3b. After a client's token was disabled and refused, an approved recovery confers no data grant, refresh token or read authority, and its token authenticates a lifecycle request.",
-    "recovery"
+    "recovery",
+    "protocol-visible"
   ),
   wireCase(
     "AS-44",

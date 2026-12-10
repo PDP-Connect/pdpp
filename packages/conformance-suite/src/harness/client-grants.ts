@@ -815,7 +815,7 @@ export function createFixtureGrants(
     return (
       (confidential && !faultEnabled("AS-25")) ||
       current(credential, key, now) ||
-      (faultEnabled("P4-5") && credential.kind === "refresh")
+      ((faultEnabled("P4-5") || faultEnabled("S10-revocation-19")) && credential.kind === "refresh")
     );
   }
 

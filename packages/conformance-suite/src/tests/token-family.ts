@@ -492,6 +492,7 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   "P4-5": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "S10-revocation-10": ["POST revocation endpoint"],
   "S10-revocation-13": ["POST revocation endpoint"],
+  "S10-revocation-19": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "AS-8": ["Token introspection"],
   "7.18-29": ["Owner erasure confirmation"],
   "AS-9": ["POST token endpoint (authorization code)", "Token introspection"],
@@ -3983,10 +3984,38 @@ const receiptTimeView = defineCase(
   "every-record"
 );
 
-const changedRetry = defineCase("S10-revocation-19", "token-family-retry-authorizes-no-new-disposition", async () =>
-  needsInput(
-    "A matching retry, by the client that recorded a revocation, that carries a new scope, disposition or report with the revoked credential"
-  )
+const changedRetry = defineCase(
+  "S10-revocation-19",
+  "token-family-retry-authorizes-no-new-disposition",
+  async (family) => {
+    // Core 2781-2783: a disposition is recorded only under current client authentication (for a public client, its
+    // current refresh token), and a retry with that now-revoked credential MUST NOT authorize a new disposition.
+    const as = await oauth(family);
+    const first = await issue(family, as);
+    const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
+    const recorded = await as.revoke(refresh, { pdpp_disposition: "keep" });
+    established(
+      recorded.status === 200,
+      reason.fixture("acknowledged-keep-revocation", "Acknowledged revocation that recorded keep")
+    );
+    const before = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
+    // The retry presents the same credential with a different disposition; whatever the answer, the lifecycle state decides.
+    await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
+    const after = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
+    return lifecycleCheck(
+      "Lifecycle answer after a retry of a keep revocation that carries delete",
+      after,
+      (answer) =>
+        endedByRevocation(answer) &&
+        answer.held_data !== "erase" &&
+        answer.erasure === undefined &&
+        isDeepStrictEqual(answer.erasure, before.answer?.erasure),
+      "The retry with the same credential created no erasure instruction and left the recorded disposition unchanged.",
+      "The retry with the same credential authorized a new delete disposition after keep was recorded."
+    );
+  },
+  [],
+  undefined
 );
 
 const restoredHistory = defineCase(
