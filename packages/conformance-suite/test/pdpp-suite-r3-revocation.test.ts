@@ -15,6 +15,8 @@ import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { LEGACY_RECORD_CASES } from "../src/tests/case-judgements.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { peerClock, sharedRealTimeRun } from "./real-time-case.ts";
+import { cites } from "./token-family-expectations.ts";
 
 /** Records that were suite gaps on the parent commit and are now judged, by an observed exchange or a named input. */
 const CLOSED: readonly string[] = [
@@ -135,18 +137,26 @@ test("every closed record is cited by a registered family case, or judged by a n
 for (const fault of NEW_TOKEN_FAULTS) {
   test(`the ${fault} fault flips a token-family case to Fail`, async () => {
     const perCase = await Promise.all(
-      TOKEN_LIFECYCLE_CASES.map(async (testCase) => {
-        const registration = CONFIDENTIAL.has(testCase.requirements[0]?.id ?? "")
-          ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
-          : undefined;
-        const peer = await startClientFixture(undefined, registration, undefined, undefined, { clock: () => now });
-        try {
-          peer.tokenLifecycle.fault(fault);
-          return await runFamilyAssertions(testCase, { families: { tokens: peer.tokenLifecycle } });
-        } finally {
-          await peer.close();
-        }
-      })
+      TOKEN_LIFECYCLE_CASES.map((testCase) =>
+        sharedRealTimeRun(testCase, fault, cites(testCase, fault), async (injected) => {
+          const registration = CONFIDENTIAL.has(testCase.requirements[0]?.id ?? "")
+            ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
+            : undefined;
+          const peer = await startClientFixture(
+            undefined,
+            registration,
+            undefined,
+            undefined,
+            peerClock(testCase, now)
+          );
+          try {
+            peer.tokenLifecycle.fault(injected);
+            return await runFamilyAssertions(testCase, { families: { tokens: peer.tokenLifecycle } });
+          } finally {
+            await peer.close();
+          }
+        })
+      )
     );
     const failed = perCase
       .flat()

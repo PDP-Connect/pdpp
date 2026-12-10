@@ -40,6 +40,7 @@ import {
   processingInventory,
   successfulAuthority,
 } from "./owner-processing-kit.ts";
+import { answeredGrantEnding, requestedGrantEndingMs, waitPastEnding } from "./real-grant-expiry.ts";
 
 // The live processing-capture leg uses the same typed presence check.
 const need = needOwnerEvidence;
@@ -212,6 +213,10 @@ const erasure = ownerCase("processing-issuance-refused-for-erased-acquisition", 
   return { "AS-42f": outcome };
 });
 
+/**
+ * Reads before and after the ending the product answered for the grant. The wait is real time: nothing moves a clock.
+ * `expiresAt` is the ending in the product's issuance answer when it was captured, else the fixture's record of it.
+ */
 async function expiryReads(fixture: OwnerHistoryFixture, query: Query, grant: Awaited<ReturnType<typeof issue>>) {
   const positive = await fixture.ownerHistory.read(grant);
   needOwnerEvidence(
@@ -219,7 +224,7 @@ async function expiryReads(fixture: OwnerHistoryFixture, query: Query, grant: Aw
     reason.fixture("record-disclosed-before-expiry", "A disclosed record before grant expiry")
   );
   const recovery = await recover(fixture, grant);
-  await fixture.advanceTo(grant.expiresAt);
+  await waitPastEnding(answeredEnding(grant));
   const expired = await query(grant, {}, recovery);
   const negative = await fixture.ownerHistory.read(grant);
   return {
@@ -231,15 +236,18 @@ async function expiryReads(fixture: OwnerHistoryFixture, query: Query, grant: Aw
   };
 }
 
+function answeredEnding(grant: Awaited<ReturnType<typeof issue>>): number {
+  const [detail] = grant.issuanceCapture ? list(body(grant.issuanceCapture).authorization_details) : [];
+  const captured = object(object(detail).grant).expires_at;
+  return answeredGrantEnding(captured ?? grant.expiresAt);
+}
+
 const expiry = ownerCase("reads-and-processing-end-at-expiry", ["P6-1"], async (fixture, query) => {
   const { permissions } = await processingInventory(fixture);
-  const expiresAt = fixture.now() + EXPIRY_INTERVAL;
+  const expiresAt = requestedGrantEndingMs();
   if (permissions.length === 0) {
     const grant = await issue(fixture, { expiresAt });
-    needOwnerEvidence(
-      grant.expiresAt === expiresAt,
-      reason.fixture("ordinary-grant-with-requested-expiry", "An issued ordinary grant with the requested expiry")
-    );
+    answeredEnding(grant);
     const read = await expiryReads(fixture, query, grant);
     const ordinary = observed(
       read.matches,
@@ -254,14 +262,15 @@ const expiry = ownerCase("reads-and-processing-end-at-expiry", ["P6-1"], async (
   }
   return {
     "P6-1": await assessProfiles(fixture, permissions, async (profile) => {
-      const processingExpiry = fixture.now() + EXPIRY_INTERVAL;
+      const processingExpiry = requestedGrantEndingMs();
       const { grant, binding } = await arrangeProcessing(fixture, profile, processingExpiry);
       const authority = await processingAuthority(profile, binding, fixture);
       const { credential, claims } = successfulAuthority(authority);
+      const ending = answeredEnding(grant);
       const read = await expiryReads(fixture, query, grant);
-      const stillValid = await profile.verifier.verify(credential, profile.publicKey, binding, fixture.now());
+      const stillValid = await profile.verifier.verify(credential, profile.publicKey, binding, Date.now());
       return observed(
-        read.matches && claims.expiresAt <= processingExpiry && stillValid === null,
+        read.matches && claims.expiresAt <= ending && stillValid === null,
         "Ordinary reads and previously issued processing authority both end at the grant expiry.",
         [authority.reply, read.positive, read.expired, read.negative],
         read.decoded
