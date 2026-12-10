@@ -359,6 +359,22 @@ export interface SelectionDecision {
   readonly retained?: SelectionReviewTerms;
 }
 
+/**
+ * A narrowing control the owner's page shows ticked and locked, so the owner cannot remove the field: the outcome
+ * `locked, required`, with the saved page it was read on (null when the run keeps no pages).
+ */
+export interface LockedOwnerControl {
+  readonly field: string;
+  readonly outcome: "locked, required";
+  readonly page: string | null;
+  readonly stream: string;
+}
+
+/** What an owner choice returns when the case asked for locked controls as an outcome: no review exists to approve. */
+export interface LockedOwnerChoice {
+  readonly locked: readonly LockedOwnerControl[];
+}
+
 export type OwnerSelectionResult =
   | { readonly refusal: SelectionDecision }
   | {
@@ -412,6 +428,12 @@ export interface SelectionSubmission {
    * review exactly as presented, the ordinary owner path that needs no optional narrowing (Core 1250 MAY).
    */
   readonly choose?: (choice?: OwnerSelection) => Promise<OwnerSelectionResult | null>;
+  /**
+   * `choose`, except that a choice which would have to untick a control the page shows ticked and locked is answered with
+   * those controls (`locked`) instead of stopping the case as a control the page does not offer. Omit when the surface
+   * never locks a control; the case then uses `choose`.
+   */
+  readonly chooseOrLocked?: (choice?: OwnerSelection) => Promise<OwnerSelectionResult | LockedOwnerChoice | null>;
   readonly outcome: SelectionOutcome;
   /** The request actually observed at submission, when captured. Never include request header values. */
   readonly sent?: CapturedRequest;
