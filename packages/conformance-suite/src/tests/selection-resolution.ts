@@ -353,10 +353,14 @@ function checkCapturedTerms(
     : undefined;
 }
 
+/**
+ * The default compares a row's instance_ids with the stored fixture id: a case that asserts instance exactness stays
+ * strict. A case whose duty is not the instance (the grant's handle is only a control) passes `oneInstanceHandle`.
+ */
 function exactRow(
   value: unknown,
   fixture: SelectionFixture,
-  matchesInstanceIds: (ids: unknown) => boolean = oneInstanceHandle,
+  matchesInstanceIds: (ids: unknown) => boolean = (ids) => exactStrings(ids, [fixture.instanceId]),
   time: { readonly since: string; readonly until: string } = MINIMUM_RANGE,
   fields: readonly string[] = [FIXTURE.floor, FIXTURE.minimum]
 ): boolean {
@@ -378,7 +382,7 @@ function exactRow(
 function narrowedGrant(
   grant: ReturnType<typeof grantFrom>,
   fixture: SelectionFixture,
-  matchesInstanceIds: (value: unknown) => boolean = oneInstanceHandle,
+  matchesInstanceIds: (value: unknown) => boolean = (ids) => exactStrings(ids, [fixture.instanceId]),
   time: { readonly since: string; readonly until: string } = MINIMUM_RANGE,
   fields?: readonly string[]
 ): boolean {
@@ -457,6 +461,21 @@ export function handleMapsToFixtureInstance(
 ): boolean {
   const mapped = observedOwnerInstance(grant, fixture.clientId, bindings, stream);
   return mapped === undefined || mapped === fixture.instanceId;
+}
+
+/**
+ * Strict instance matching for a grant whose duty includes the instance: the row names the stored fixture id, or names a
+ * client handle that an independent binding for this same grant maps to the fixture instance. A handle no binding covers
+ * does not match.
+ */
+function instanceBoundTo(
+  grant: ReturnType<typeof grantFrom>,
+  fixture: SelectionFixture,
+  bindings: readonly SelectionInstanceBinding[] | undefined
+): (ids: unknown) => boolean {
+  return (ids) =>
+    exactStrings(ids, [fixture.instanceId]) ||
+    (soleInstanceHandle(ids) !== undefined && observedOwnerInstance(grant, fixture.clientId, bindings) === fixture.instanceId);
 }
 
 /** Judge the optional fallback from the captured client result plus an independent same-grant mapping. */
@@ -690,9 +709,21 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
       );
     }
     // The inclusion arm is not about which instance the owner selected, so its grant carries one client-facing handle.
+    const controlGrant = grantFrom(control.decision);
+    const strictInstance = timeSubject ? instanceBoundTo(controlGrant, fixture, control.decision.instanceBindings) : undefined;
     const expectedGrant = timeSubject
-      ? narrowedGrant(grantFrom(control.decision), fixture)
-      : narrowedGrant(grantFrom(control.decision), fixture, oneInstanceHandle, DATE_RANGE);
+      ? narrowedGrant(controlGrant, fixture, strictInstance)
+      : narrowedGrant(controlGrant, fixture, oneInstanceHandle, DATE_RANGE);
+    if (!expectedGrant && timeSubject && narrowedGrant(controlGrant, fixture, oneInstanceHandle)) {
+      // Only the instance differs: the grant holds a client handle that no independent binding ties to the fixture instance.
+      return notRun(
+        reason.input(
+          "selectionFixture.instanceBindings",
+          "no independent instance binding: the grant holds a client instance handle and nothing independent maps it to the fixture instance, so instance exactness cannot be judged."
+        ),
+        decisive(control.decision.outcome)
+      );
+    }
     if (!expectedGrant) {
       return !timeSubject && narrowingNotCarried(control.decision.outcome)
         ? narrowingSubjectNotRun(decisive(control.decision.outcome))

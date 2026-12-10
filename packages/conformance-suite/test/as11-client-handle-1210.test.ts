@@ -12,7 +12,7 @@ import {
   type SelectionFixture,
   type SelectionInstanceBinding,
 } from "../src/harness/selection-fixture.ts";
-import { DATA_ACCESS, PURPOSE_CODE, RETENTION } from "../src/tests/selection-request-shape.ts";
+import { DATA_ACCESS, MINIMUM_RANGE, PURPOSE_CODE, RETENTION } from "../src/tests/selection-request-shape.ts";
 import { SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts";
 
 const caseUnderTest = SELECTION_RESOLUTION_CASES.find(
@@ -131,4 +131,76 @@ test("a review for a noncanonical spelling that issues a grant fails", async () 
     Promise.resolve(index === 3 ? reviewed(issued([canonical], [binding])) : submissionRefusal)
   );
   assert.equal(verdict.outcome, "fail");
+});
+
+// Strict mode: a case that asserts instance exactness keeps the stored-id default.
+const strictCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId.endsWith("unmet-required-time-minimum-denies"));
+assert.ok(strictCase);
+
+function strictRun(held: string, bindings?: readonly SelectionInstanceBinding[]) {
+  const mainRow = {
+    name: FIXTURE.stream,
+    fields: [FIXTURE.floor, FIXTURE.minimum],
+    required_fields: [FIXTURE.floor],
+    instance_ids: [held],
+    time_constraint: { field: FIXTURE.timeField, type: "date", ...MINIMUM_RANGE },
+  };
+  const control: SelectionDecision = {
+    ...(bindings && { instanceBindings: bindings }),
+    outcome: {
+      status: 200,
+      body: {
+        authorization_details: [
+          {
+            type: DATA_ACCESS,
+            grant: {
+              grant_id: grantId,
+              source: { id: FIXTURE.source },
+              source_declaration: { version: FIXTURE.revision },
+              streams: [mainRow],
+              purpose_code: PURPOSE_CODE,
+              client: { client_id: clientId },
+              retention: RETENTION,
+              access_mode: "continuous",
+            },
+          },
+        ],
+      },
+    },
+  };
+  const fixture: SelectionFixture = {
+    clientId,
+    instanceId: stored,
+    submit: () =>
+      Promise.resolve({
+        outcome: { status: 200 },
+        choose: () => Promise.resolve({ review: { shown: {}, approve: () => Promise.resolve(control) } }),
+      }),
+  };
+  return strictCase?.run({ adapter: { selectionFixture: () => Promise.resolve(fixture) } } as CaseContext);
+}
+
+const mainBinding: SelectionInstanceBinding = { ...binding, stream: FIXTURE.stream };
+
+test("strict case: a pairwise handle with no independent binding is not run, never a pass", async () => {
+  const verdict = await strictRun(handle);
+  assert.equal(verdict?.outcome, "not-run");
+  if (verdict?.outcome === "not-run") {
+    assert.match(verdict.reason.text, /no independent instance binding/u);
+  }
+});
+
+test("strict case: a handle that a binding maps to another instance does not satisfy the control", async () => {
+  const verdict = await strictRun(handle, [{ ...mainBinding, ownerInstanceId: "another-instance" }]);
+  assert.notEqual(verdict?.outcome, "pass");
+});
+
+test("strict case: the stored id, or a handle an independent binding maps to it, satisfies the control", async () => {
+  for (const verdict of [await strictRun(stored), await strictRun(handle, [mainBinding])]) {
+    // The scripted case goes on past the control; only the control's own answers are in question here.
+    assert.notEqual(verdict?.outcome, "not-run");
+    if (verdict?.outcome === "fail") {
+      assert.doesNotMatch(verdict.detail, /did not issue the expected grant/u);
+    }
+  }
 });
