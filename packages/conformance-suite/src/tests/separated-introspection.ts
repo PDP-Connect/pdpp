@@ -825,6 +825,14 @@ export const SEPARATED_INTROSPECTION_CASES = [
       if (!grantless) {
         return failure;
       }
+      // Core line 2014: an owner token's context includes `pdpp_instance_bindings`. An answer with no such member
+      // cannot be resolved by a separated RS, whatever the owner's sources are.
+      if (!Array.isArray(context.pdpp_instance_bindings)) {
+        return fail(
+          "The owner context carried no pdpp_instance_bindings member (Core line 2014).",
+          capturedExchanges(introspection)
+        );
+      }
       if (new Set(bindings.map(({ source_id }) => source_id)).size < 2) {
         return notRun(
           reason.fixture(

@@ -473,6 +473,25 @@ it("an owner context that carries client grant authority fails even when only on
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
+it("an owner context with no pdpp_instance_bindings member fails (Core line 2014)", async () => {
+  const testCase = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/separated-owner-context-is-grantless-and-unique")
+  );
+  assert.ok(testCase);
+  const baseline = fixture();
+  assert.ok(baseline.owner);
+  const bare = {
+    ...baseline,
+    owner: {
+      ...baseline.owner,
+      bindings: [],
+      introspection: { status: 200, body: { active: true, pdpp_token_kind: "owner", subject_id: OWNER } },
+    },
+  };
+  const result = await runCase(testCase, makeContext(adapterWith(bare), []));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+});
+
 const DID_NOT_SUPPLY = /did not supply/u;
 const DIFFERENT_GRANT = /different grant or instance bindings/u;
 
