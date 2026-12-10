@@ -145,7 +145,7 @@ export function withoutFailureExchanges<T extends AssertionResult>(assertion: T)
 }
 
 export function privateFailureAssertion(assertion: AssertionResult): AssertionResult {
-  if (assertion.outcome !== "fail" && assertion.outcome !== "pass") {
+  if (assertion.outcome !== "fail" && assertion.outcome !== "pass" && assertion.outcome !== "not-run") {
     return withoutFailureExchanges(assertion);
   }
   const exchanges = redactFailureExchanges(assertion.exchanges);

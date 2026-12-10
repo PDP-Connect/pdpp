@@ -467,11 +467,25 @@ function requestPath(url: string): string {
 /**
  * A family result with the case's recorded exchanges, for a pass and a failure alike, kept as its private exchanges.
  * An exchange an observation cites by status is the one the verdict rests on and stays unmarked; the others are marked
- * as added. A pass or failure that cites no HTTP answer in its observations gains one observation per exchange. Other
- * outcomes are unchanged: a stop decides nothing about the product.
+ * as added. A pass or failure that cites no HTTP answer in its observations gains one observation per exchange. A
+ * not-run result keeps every exchange it made (none marked deciding unless a `decidingRun` made it) and no new
+ * observation; other outcomes are unchanged: a stop decides nothing about the product.
  */
 export function familyResultWithExchanges(result: AssertionResult, recorded: readonly Evidence[]): AssertionResult {
-  if (recorded.length === 0 || (result.outcome !== "pass" && result.outcome !== "fail")) {
+  if (recorded.length === 0) {
+    return result;
+  }
+  if (result.outcome === "not-run") {
+    // A stop decides nothing about the product, but the exchanges it made stay so its reason can be audited.
+    // Nothing the stop cited is marked deciding here; only rows a `decidingRun` marked stay unmarked.
+    return {
+      ...result,
+      exchanges: capKeepingDeciding(
+        recorded.map((exchange): Evidence => (decidingRows.has(exchange) ? exchange : { appended: true, ...exchange }))
+      ),
+    };
+  }
+  if (result.outcome !== "pass" && result.outcome !== "fail") {
     return result;
   }
   const cited = result.evidence.some(({ observation }) => HTTP_OBSERVATION.test(observation));
