@@ -368,12 +368,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
   "8.L1995a/token-family-introspection-response-members": {
-    "8.L2002a":
-      "the per-stream instance bindings are returned only to the resource server that authenticates to introspection, and AS-18b forbids returning them to a client; the suite introspects as a client, so the entries this duty names are not in the response it reads",
-    "8.L2002b":
-      "the owner-token instance bindings are returned only to the resource server that authenticates to introspection, and AS-18b forbids returning them to a client; the suite introspects as a client, so the entries this duty names are not in the response it reads",
-    "8.L2006a":
-      "the complete enforcement context includes pdpp_instance_bindings, which only the authenticated resource server receives; the client-facing response the suite reads must not carry them, so the completeness of the resource-server response is not observed",
     "AS-18a":
       "for a separated AS and RS the bindings come back in the resource server's authenticated introspection response; the suite has no authenticated resource-server introspection call, so that response is not observed",
   },

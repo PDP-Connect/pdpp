@@ -74,7 +74,6 @@ describe("target inputs", () => {
       "7-1477-1",
       "AS-2b",
       "AS-5a",
-      "8.L2002a",
       "8.L2002b",
       "8.L2006a",
       "AS-18a",

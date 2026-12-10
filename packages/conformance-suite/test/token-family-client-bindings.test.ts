@@ -75,7 +75,10 @@ for (const [label, answer] of [
 
 test("AS-18b passes on a decoded 200 introspection answer to the client that carries no bindings", async () => {
   const result = await as18b((family) => ({
-    introspectAsClient: async (token) => ({ status: 200, body: await family.introspect(token) }),
+    introspectAsClient: async (token) => {
+      const { pdpp_instance_bindings: _rsOnly, ...body } = (await family.introspect(token)) as Record<string, unknown>;
+      return { status: 200, body };
+    },
   }));
   assert.equal(result.outcome, "pass", JSON.stringify(result));
 });

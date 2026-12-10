@@ -968,7 +968,11 @@ export function createFixtureGrants(
     return faultEnabled("8.L2028a") ? [element, element] : [element];
   }
 
-  function introspect(token: string) {
+  /**
+   * The answer to one introspection call. The resource server's channel carries one binding for each stream and handle
+   * in the grant (Core 2002); the client's own call never does (AS-18b), unless that fault is seeded.
+   */
+  function introspect(token: string, asClient = false) {
     const { credential } = accessDecision(token);
     if (!credential) {
       return revokedStillActive(token) ?? { active: false };
@@ -987,7 +991,22 @@ export function createFixtureGrants(
       ...(Number.isFinite(credential.expires) && !omitExpiry ? { exp: Math.floor(credential.expires / 1000) } : {}),
       authorization_details: clientAuthorizationDetails(grant),
       // AS-18b: the AS must never return instance bindings to a client; this fault does.
-      ...(faultEnabled("AS-18b") ? { pdpp_instance_bindings: [] } : {}),
+      ...(asClient
+        ? faultEnabled("AS-18b")
+          ? { pdpp_instance_bindings: [] }
+          : {}
+        : faultEnabled("8.L2002a")
+          ? {}
+          : {
+              pdpp_instance_bindings: grant.streams.flatMap((stream) =>
+                (stream.instance_ids ?? []).map((handle) => ({
+                  source_id: grant.source.id,
+                  stream: stream.name,
+                  instance_id: handle,
+                  rs_instance: handle,
+                }))
+              ),
+            }),
     };
   }
 

@@ -1460,7 +1460,7 @@ async function startFixture(
     observeTokenIssuedAt: (token) => Promise.resolve(observedTokenIssuance.get(tokenKey(token))),
     // The stand-in's introspection takes no caller credential, so a client asking gets the same answer.
     introspectAsClient: (token) =>
-      Promise.resolve({ status: 200, body: structuredClone(authorize.grants.introspect(token)) }),
+      Promise.resolve({ status: 200, body: structuredClone(authorize.grants.introspect(token, true)) }),
     observeOwnerErasureConfirmation: (grantId) => Promise.resolve(authorize.grants.ownerErasureConfirmation(grantId)),
     read: (token) =>
       fetch(`${url}${queryBase}/streams`, { headers: { Authorization: `Bearer ${token}`, "PDPP-Version": "0.1" } }),

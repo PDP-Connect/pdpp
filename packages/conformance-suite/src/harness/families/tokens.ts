@@ -421,6 +421,7 @@ export type TokenLifecycleFault =
   | "8.L1998a"
   | "8.L2001a"
   | "8.L2028a"
+  | "8.L2002a"
   | "AS-18b"
   | "S10-token-security-3"
   | "P4-5"
@@ -482,6 +483,7 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "8.L1998a",
   "8.L2001a",
   "8.L2028a",
+  "8.L2002a",
   "AS-18b",
   "S10-token-security-3",
   "P4-5",
