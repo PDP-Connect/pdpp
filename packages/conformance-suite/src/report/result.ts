@@ -192,11 +192,19 @@ export type StopAssertionOutcome = ObservationProvenance &
         readonly reason: Reason<RerunCode>;
         readonly evidence?: readonly AssertionEvidence[];
       }
-    | { readonly outcome: "not-run"; readonly reason: Reason<BlockedByCode>; readonly violation: BlockingViolation }
+    | {
+        readonly outcome: "not-run";
+        readonly reason: Reason<BlockedByCode>;
+        readonly violation: BlockingViolation;
+        /** Every exchange the case made before it stopped, private pack only, so the reason can be audited. */
+        readonly exchanges?: readonly Evidence[];
+      }
     | {
         readonly outcome: "not-run";
         readonly reason: Reason<NeedCode>;
         readonly evidence?: readonly AssertionEvidence[];
+        /** Every exchange the case made before it stopped, private pack only, so the reason can be audited. */
+        readonly exchanges?: readonly Evidence[];
       }
     | { readonly outcome: "error"; readonly reason: Reason<ErrorCode> }
   );

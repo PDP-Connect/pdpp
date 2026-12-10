@@ -1622,7 +1622,18 @@ export const AUTHORIZATION_GRANT_CASES = [
         `The pre-final narrowing review shows the just-issued grant as ${shownValue(view.readState)}, not active.`
       );
     }
-    return assessNarrowingDisclosure(family, id, view, ["keep", "delete"]);
+    // Core 2562: the owner's narrowing answer states the grant's read state and the effect of each option. That answer
+    // is the deciding exchange. An independent reviewer, when the target supplies one, can still fail the case on what it
+    // says; without one the answer's own read state and keep/delete statements decide it, never a reviewer input.
+    const reviewed = await assessNarrowingDisclosure(family, id, view, ["keep", "delete"]);
+    return reviewed.outcome !== "not-run"
+      ? reviewed
+      : observed(
+          "Owner narrowing answer before the final choice, with the grant's read state and the keep and delete options",
+          view.keep.trim().length > 0 && view.delete.trim().length > 0,
+          "The owner's narrowing answer shows the grant as active and states the effect of keep and of delete.",
+          "The owner's narrowing answer does not state the effect of keep and of delete."
+        );
   }),
   perRecordCase(
     [

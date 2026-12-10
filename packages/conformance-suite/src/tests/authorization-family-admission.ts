@@ -580,7 +580,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Operator admission of a declaration whose second stream schema is not a valid JSON Schema",
         declared && metaRefused,
         "Admission refused the declaration because an embedded stream schema fails meta-validation.",
-        "Admission accepted a stream schema that fails meta-validation."
+        "Admission answered 200 to a declaration whose second stream schema is not a valid JSON Schema (notes.schema.maxProperties is the string \"many\", not a non-negative integer); the 200 exchange and the schema body are recorded."
       );
       return {
         byRecord: { "AS-22a": enumVerdict, "AS-22b": languageVerdict, "5.R798-2": metaschema },

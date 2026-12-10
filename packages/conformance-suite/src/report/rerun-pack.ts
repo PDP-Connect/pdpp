@@ -341,6 +341,11 @@ export function privateFamilyResults(family: readonly FamilyCaseResults[]): read
         const { exchanges, ...rest } = projected;
         return { ...rest, evidence: [...projected.evidence, ...exchanges] } as unknown as AssertionResult;
       }
+      if (projected.outcome === "not-run" && projected.exchanges?.length) {
+        const { exchanges, ...rest } = projected;
+        const own = "evidence" in projected ? (projected.evidence ?? []) : [];
+        return { ...rest, evidence: [...own, ...exchanges] } as unknown as AssertionResult;
+      }
       return projected;
     }),
   }));
