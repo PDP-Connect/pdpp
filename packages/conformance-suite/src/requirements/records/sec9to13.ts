@@ -276,7 +276,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 916,
+      condition: "The authorization server is authoritative for views used in consent UI and issued grants",
+    },
     text: "Resolves view names to field lists at issuance time; stores resolved `fields` and `required_fields` in the `StreamGrant`.",
   },
   {
