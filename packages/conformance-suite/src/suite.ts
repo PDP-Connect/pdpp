@@ -515,6 +515,8 @@ const OBSERVABLE_ABSENCE: ReadonlySet<GuidedItem> = new Set<GuidedItem>([
   "freshness",
   "signed-blob-redirect",
   "separated-topology",
+  // The authorization-server metadata answers whether any processing permission is advertised (Core 1144).
+  "processing-permissions",
 ]);
 
 /** The worksheet capability that holds this record back, when only the worksheet could show it absent. */
