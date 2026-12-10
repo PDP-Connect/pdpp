@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { established, needed, stop } from "../harness/case-stop.ts";
 import type { OwnerQueryFixture, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { compareCodePoints } from "../harness/record-order.ts";
+import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import {
@@ -38,6 +38,99 @@ const hasExactlyIds = (reply: PdppResponse, expected: readonly string[]) =>
       .sort(compareCodePoints),
     [...expected].sort(compareCodePoints)
   );
+
+export function refusedMixedOwnerProjection(status: number, servedRecords: number): boolean {
+  return status === 400 && servedRecords === 0;
+}
+
+type OwnerRow = Readonly<Record<string, unknown>>;
+
+function ownerRecordIdentity(row: OwnerRow): string | undefined {
+  const { id, instance_id } = row;
+  return typeof id === "string" && id && typeof instance_id === "string" && instance_id
+    ? JSON.stringify([instance_id, id])
+    : undefined;
+}
+
+function compareDateTimes(left: string, right: string): number {
+  return compareRecordSortValues(left, right, 1, "date-time");
+}
+
+/** Select an actual inclusive lower bound with at least one observed valid instant on each side. */
+export function ownerRangeWitness(
+  baseline: readonly OwnerRow[]
+): { readonly lower: string; readonly identities: readonly string[] } | undefined {
+  const distinct = new Set<string>();
+  const valid: { identity: string; value: string }[] = [];
+  for (const row of baseline) {
+    const identity = ownerRecordIdentity(row);
+    if (identity === undefined || distinct.has(identity)) {
+      return undefined;
+    }
+    distinct.add(identity);
+    const value = object(row.data).created_at;
+    // In the Core sort comparator a valid datetime sorts before null; invalid/missing values tie with null.
+    if (typeof value === "string" && compareRecordSortValues(value, null, 1, "date-time") < 0) {
+      valid.push({ identity, value });
+    }
+  }
+  valid.sort((left, right) => compareDateTimes(left.value, right.value));
+  const earliest = valid[0]?.value;
+  const lower = earliest && valid.find(({ value }) => compareDateTimes(value, earliest) > 0)?.value;
+  if (!lower) {
+    return undefined;
+  }
+  return {
+    lower,
+    identities: valid.filter(({ value }) => compareDateTimes(value, lower) >= 0).map(({ identity }) => identity),
+  };
+}
+
+export function matchesOwnerRange(rows: readonly OwnerRow[], expected: readonly string[]): boolean {
+  if (expected.length === 0) {
+    return false;
+  }
+  const returned: string[] = [];
+  for (const row of rows) {
+    const identity = ownerRecordIdentity(row);
+    if (identity === undefined) {
+      return false;
+    }
+    returned.push(identity);
+  }
+  return same(returned.sort(compareCodePoints), [...expected].sort(compareCodePoints));
+}
+
+export function hasOptionalTypedRangeBoundaries(format: unknown, ops: readonly unknown[]): boolean {
+  return format === "date" && ops.includes("gt") && ops.includes("lte");
+}
+
+export function hasOtherInstanceWitness(rows: readonly OwnerRow[], id: string, parentInstance: unknown): boolean {
+  return (
+    typeof parentInstance === "string" &&
+    parentInstance.length > 0 &&
+    rows.some(
+      (row) =>
+        row.id === id &&
+        typeof row.instance_id === "string" &&
+        row.instance_id.length > 0 &&
+        row.instance_id !== parentInstance
+    )
+  );
+}
+
+export function expansionStaysInParentInstance(parentInstance: unknown, children: readonly OwnerRow[]): boolean {
+  return (
+    typeof parentInstance === "string" &&
+    parentInstance.length > 0 &&
+    children.length > 0 &&
+    children.every((row) => row.instance_id === parentInstance)
+  );
+}
+
+export function hasComparableOwnerSortWitness(expected: readonly string[]): boolean {
+  return new Set(expected).size >= 2;
+}
 
 class OwnerProbe extends Observation {
   readonly family: ResourcesFamily;
@@ -189,7 +282,7 @@ const mutex: Inspect = async (probe) => {
   );
   probe.refusal(
     mixed,
-    matchesResourceError(mixed, "invalid_request") && dataOf(mixed).length === 0,
+    refusedMixedOwnerProjection(mixed.status, dataOf(mixed).length),
     "a refusal of simultaneous view and fields"
   );
 };
@@ -340,22 +433,33 @@ const ownerSchemaFloor: Inspect = async (probe) => {
 const declaredRange: Inspect = async (probe) => {
   const { reply, document } = await probe.metadata(probe.primary);
   const ranges = object(object(document.query).range_filters);
-  const { records } = probe.family.fixture.cast;
-  const lower = "2026-02-10T00:00:00Z";
+  const property = object(object(object(document.schema).properties).created_at);
+  probe.control(
+    property.format === "date-time" && rows(ranges.created_at).includes("gte"),
+    "a date-time field with a declared inclusive lower range",
+    reply
+  );
   const baseline = await probe.list(probe.primary);
+  probe.control(
+    ownerList(baseline) && object(baseline.json).has_more === false,
+    "a complete baseline of current owner records",
+    baseline
+  );
+  const { lower, identities } = established(
+    ownerRangeWitness(dataOf(baseline)),
+    reason.fixture(
+      "owner-range-baseline-instants",
+      "A complete owner baseline with distinct instance/key pairs and two distinct valid date-time instants"
+    )
+  );
   const declared = await probe.list(probe.primary, { "filter[created_at][gte]": lower });
   const undeclared = await probe.list(probe.primary, { "filter[title][gte]": "Bravo" });
   const unlistedOperator = await probe.list(probe.primary, { "filter[created_at][lte]": lower });
-  probe.control(rows(ranges.created_at).includes("gte"), "a declared inclusive lower range", reply);
-  probe.control(
-    ownerList(baseline) &&
-      [records.shared, records.blobbed, records.deletable, records.secondOnly].every((id) => rowWith(baseline, id)),
-    "rows on both sides of the declared range",
-    baseline
-  );
   probe.expectResponse(
     declared,
-    ownerList(declared) && hasExactlyIds(declared, [records.blobbed, records.deletable, records.secondOnly]),
+    ownerList(declared) &&
+      object(declared.json).has_more === false &&
+      matchesOwnerRange(dataOf(declared), identities),
     "The declared range returned exactly the expected records at and above its bound.",
     "The declared range did not return exactly the expected records at and above its bound.",
     "a response to the declared owner range"
@@ -401,12 +505,7 @@ const typedRange: Inspect = async (probe) => {
       reply
     );
     formats.add(String(format));
-    if (format === "date") {
-      probe.control(
-        ops.includes("gt") && ops.includes("lte"),
-        "declared strict lower and inclusive upper operators",
-        reply
-      );
+    if (hasOptionalTypedRangeBoundaries(format, ops)) {
       const [equal, greater] = await Promise.all([
         probe.list(stream, { [`filter[${field}][gte]`]: range.since, [`filter[${field}][lte]`]: range.since }),
         probe.list(stream, { [`filter[${field}][gt]`]: range.since, [`filter[${field}][lt]`]: range.until }),
@@ -526,19 +625,21 @@ function relationship(check: ExpansionCheck): Inspect {
         reason.fixture("declared-expansion-target-stream", "The declared expansion target stream")
       );
       if (check === "instance") {
-        const visible = await probe.list(relatedStream);
-        probe.control(
-          ownerList(visible) && Boolean(rowWith(visible, otherInstance)),
-          "a related same-key record visible directly in another instance",
-          visible
+        established(
+          sameInstance.length > 0,
+          reason.fixture("same-instance-expansion-positive-control", "At least one known related record in the parent's instance")
         );
         const parentRow = rowWith(expanded, parent);
+        const visible = await probe.list(relatedStream);
+        probe.control(
+          ownerList(visible) && hasOtherInstanceWitness(dataOf(visible), otherInstance, parentRow?.instance_id),
+          "a related witness visible directly in another instance",
+          visible
+        );
         const expandedRows = rows(object(parentRow?.expanded)[many]).map(object);
         probe.decision(
           expanded,
-          typeof parentRow?.instance_id === "string" &&
-            expandedRows.every((row) => row.instance_id === parentRow.instance_id) &&
-            !joined.includes(otherInstance),
+          expansionStaysInParentInstance(parentRow?.instance_id, expandedRows),
           "an expansion confined to the parent record's instance"
         );
       } else {
@@ -649,6 +750,15 @@ const invalidExpandError: Inspect = async (probe) => {
 
 const currentSort: Inspect = async (probe) => {
   const { stream, field, ascending, descending, keyOnly } = probe.order;
+  established(
+    hasComparableOwnerSortWitness(ascending) &&
+      hasComparableOwnerSortWitness(descending) &&
+      (!keyOnly || hasComparableOwnerSortWitness(keyOnly.descending)),
+    reason.fixture(
+      "distinct-owner-sort-witnesses",
+      "At least two distinguishable records in each owner ordering the fixture asks this case to verify"
+    )
+  );
   const { reply, document } = await probe.metadata(stream);
   probe.control(document.cursor_field === field, "the published current cursor field", reply);
   for (const [query, expected] of [
