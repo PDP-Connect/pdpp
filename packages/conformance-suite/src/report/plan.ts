@@ -383,7 +383,13 @@ function legacyOutcome(item: AssertionPlanItem, result: AssertionResult): Assert
     const text = legacy.gapNote ?? legacy.partial.reason;
     // A statement is supplied by its author; a distinct observation needs another suite case.
     return legacy.partial.scope === "statement"
-      ? { ...base, outcome: "not-run", reason: reason.input(INPUT.statementList, text) }
+      ? {
+          ...base,
+          outcome: "not-run",
+          reason: reason.input(INPUT.statementList, text),
+          evidence: result.evidence,
+          observedPass: true,
+        }
       : { ...base, outcome: "error", reason: reason.suiteError(text) };
   }
   return result;
