@@ -225,6 +225,16 @@ export interface OwnerErasureConfirmation {
   readonly remoteDeletionUnproven: boolean;
 }
 
+/** What the owner's own view of one grant's erasure instruction shows of its receipt stage; read-only. */
+export interface OwnerReceiptView {
+  /** The deletion date the owner is shown, as epoch milliseconds; absent when the view shows none. */
+  readonly deletionDate?: number;
+  /** The receipt time the owner is shown as reported by the client, as epoch milliseconds; absent when none is shown. */
+  readonly receiptAt?: number;
+  /** The latest stage the owner is shown: requested, sent, receipt-reported, retained or completed. */
+  readonly stage: string;
+}
+
 /** Shape-only facts from already captured ordinary issuer observations. Never supply a bearer or raw claim. */
 export interface CapturedIntrospectionState {
   readonly active?: boolean;
@@ -326,6 +336,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   /** Identify the issued grant from a deployment's extra token response fields for setup only. */
   readonly legacyGrantIdForSetup?: (body: Readonly<Record<string, unknown>>) => string | undefined;
   readonly metadataUrl: string;
+  /** Read the receipt stage, receipt time and deletion date the owner is shown for a grant's erasure instruction. Null when the owner's view carries no entry for the grant. */
+  readonly observeOwnerReceiptView?: (grantId: string) => Promise<OwnerReceiptView | null>;
   /** Capture the owner's displayed confirmation for the selected synthetic grant after an owner delete. */
   readonly observeOwnerErasureConfirmation?: (grantId: string) => Promise<OwnerErasureConfirmation | null>;
   /** Timestamp captured at issuance for this exact access token, on the issuer's clock, not derived from its grant. */

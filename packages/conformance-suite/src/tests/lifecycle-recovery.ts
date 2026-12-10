@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { isStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import { capturedExchanges, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
@@ -120,7 +121,7 @@ const requestShapes = lifecycleCase(
     const otherClient = await issueIfProvided(fixture, { client: REAL_EXPIRY_CLIENT, ownerId: OWNER });
     const otherOwner = await issueIfProvided(fixture, { ownerId: "distinct-fixture-owner" });
     const [live, ended] = pair;
-    const control = await probe.stage(live.clientId, OWNER, [detail([live.grantId, ended.grantId])]);
+    const control = await decidingRun(() => probe.stage(live.clientId, OWNER, [detail([live.grantId, ended.grantId])]));
     if (!(control.approve && control.review)) {
       return undecided(control.status)
         ? inconclusive("The valid recovery request got no decision, so it cannot show what recovery refuses.")
@@ -129,7 +130,7 @@ const requestShapes = lifecycleCase(
     // An observed leak fails the case; a request that got no decision is only left unverified at the end.
     let noDecision = false;
     const staged = [control];
-    const signedOut = await probe.stage(live.clientId, null, [detail([ended.grantId])]);
+    const signedOut = await decidingRun(() => probe.stage(live.clientId, null, [detail([ended.grantId])]));
     staged.push(signedOut);
     if (signedOut.review || signedOut.approve) {
       return fail("The recovery request reached owner review without an authenticated owner.");
@@ -148,7 +149,7 @@ const requestShapes = lifecycleCase(
     ];
     for (const authorizationDetails of invalid) {
       // biome-ignore lint/performance/noAwaitInLoops: Each staged request must get its own response on the same fixture.
-      const denied = await probe.stage(live.clientId, OWNER, authorizationDetails);
+      const denied = await decidingRun(() => probe.stage(live.clientId, OWNER, authorizationDetails));
       staged.push(denied);
       const wire = object(denied.body);
       const named = authorizationDetails
@@ -361,7 +362,10 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
     const endedAnswer = entry(endedResponse, ended);
     const endedAt = time(endedAnswer.ended_at);
     const endedInWindow = recordedWithinRequest(endedAt, endWindow.sentAt, endWindow.receivedAt);
-    if (contradicts(endedAnswer, "revoked", endedAt) || (typeof endedAnswer.read_state === "string" && !endedInWindow)) {
+    if (
+      contradicts(endedAnswer, "revoked", endedAt) ||
+      (typeof endedAnswer.read_state === "string" && !endedInWindow)
+    ) {
       return newAuthority();
     }
     const spentResponse = await query(spent, {}, token);
