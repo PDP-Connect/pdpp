@@ -597,6 +597,20 @@ class SingleUseSelfTestAdapter extends SelfTestAdapter {
   }
 }
 
+/**
+ * The stand-in decides the issuance in its own process, so the only exchanges the case cites are the ones its adapter
+ * made to set the grant up (the owner's token exchange), each as a status and a route shape with no values.
+ */
+function assertOnlySetupExchanges(result: Awaited<ReturnType<typeof runSingleUseCase>>) {
+  const cited = result.evidence ?? [];
+  assert.ok(cited.length > 0, "the exchanges the adapter made to set the grant up are cited");
+  for (const { request, response } of cited) {
+    assert.equal(new URL(request.url).pathname, "/oauth/token", "no request cites the stand-in's own issuance decision");
+    assert.equal(response.status, 200);
+    assert.equal(request.headers.authorization, "<redacted>");
+  }
+}
+
 async function runSingleUseCase(adapter: TargetAdapter) {
   const { streams } = await adapter.setup();
   try {
@@ -617,14 +631,14 @@ describe("AS-10 observes the issuance decision for the same consumed grant", () 
   it("passes on a refusal from the synthetic target's actual issuance path", async () => {
     const result = await runSingleUseCase(new SingleUseSelfTestAdapter());
     assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
-    assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
+    assertOnlySetupExchanges(result);
   });
 
   it("fails when the same issuance path issues another token", async () => {
     const adapter = new SingleUseSelfTestAdapter(new Set(["reissue-consumed-single-use-grant"]));
     const result = await runSingleUseCase(adapter);
     assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
-    assert.deepEqual(result.evidence ?? [], [], "the stand-in decided this in its own process, so no request is cited");
+    assertOnlySetupExchanges(result);
     assert.doesNotMatch(JSON.stringify(result), SYNTHETIC_TOKEN_PATTERN);
   });
 
@@ -2595,7 +2609,9 @@ describe("signed fixture URL lifetime", () => {
       assert.equal(legacyOutcomeName(good.outcome), "pass", legacyDetail(good));
       assert.deepEqual(
         good.evidence?.map((item) => item.response.status),
-        [302, 200, 403, 200]
+        // The case's own four exchanges, then the two storage answers the run recorder kept again under its own
+        // redaction of the same signed requests (its URL form differs, so the verdict's copies do not match them).
+        [302, 200, 403, 200, 200, 403]
       );
       assert.ok(
         good.evidence?.every((item) => !(item.request.url.includes("signature") || "location" in item.response.headers))
