@@ -39,18 +39,35 @@ type Mode =
   | "consent-redirect"
   | "login-redirect"
   | "direct-then-redirect"
-  | "owner-paged"
-  | "control-paged"
-  | "owner-no-cursor"
-  | "owner-cursor-after-end"
-  | "owner-empty-cursor-after-end"
-  | "control-page-fails"
-  | "owner-row-not-record"
-  | "owner-reference-unplaced"
   | "control-other-record"
   | "control-other-instance"
   | "control-wrong-bytes"
-  | `${"owner" | "control"}-${ReferenceFault}`;
+  | `${Reader}-${"paged" | "paged-null-end" | ListFault | ReferenceFault}`;
+
+/** The two reads that must each place the excluded reference: the owner's and the same-instance control grant's. */
+type Reader = "owner" | "control";
+const READERS: readonly Reader[] = ["owner", "control"];
+
+/** A record list the suite cannot read to a clean end, or a row it cannot read as a placed record. */
+type ListFault =
+  | "no-cursor"
+  | "cursor-after-end"
+  | "empty-cursor-after-end"
+  | "page-fails"
+  | "cursor-cycle"
+  | "repeated-page"
+  | "row-not-record"
+  | "reference-unplaced";
+const LIST_FAULTS: readonly ListFault[] = [
+  "no-cursor",
+  "cursor-after-end",
+  "empty-cursor-after-end",
+  "page-fails",
+  "cursor-cycle",
+  "repeated-page",
+  "row-not-record",
+  "reference-unplaced",
+];
 
 /** A referencing row the suite cannot place as the one record, field and stream that holds the excluded blob. */
 type ReferenceFault = "second-reference" | "multi-field-reference" | "wrong-stream-reference";
@@ -87,6 +104,19 @@ function reference(blobId: string) {
   return { blob_ref: { blob_id: blobId, mime_type: MIME, size_bytes: BYTES.get(blobId)?.length } };
 }
 
+function readerOf(token: string): Reader | undefined {
+  if (token === TOKENS.owner) {
+    return "owner";
+  }
+  return token === TOKENS.projectionControl ? "control" : undefined;
+}
+
+/** Whether `mode` puts `fault` on the reads made with `token`. */
+function faulted(token: string, mode: Mode, fault: string): boolean {
+  const reader = readerOf(token);
+  return reader !== undefined && mode === `${reader}-${fault}`;
+}
+
 /**
  * The projection-target list as the given token reads it. In the paged modes the referencing record sits on page two, so
  * an enumeration that stops at page one misses it. In the broken modes the referencing record is on page one and the
@@ -96,27 +126,33 @@ function listPage(
   token: string,
   mode: Mode,
   cursor: string | null,
-  rows: readonly unknown[]
+  rows: readonly unknown[],
+  visit: number
 ): readonly [number, Record<string, unknown>] {
-  const whole = [200, { object: "list", has_more: false, data: rows }] as const;
-  const owner = token === TOKENS.owner;
-  const control = token === TOKENS.projectionControl;
-  if ((owner && mode === "owner-paged") || (control && mode === "control-paged")) {
-    return cursor === "page-2" ? whole : [200, { object: "list", has_more: true, next_cursor: "page-2", data: [] }];
+  const page = (data: readonly unknown[], more: boolean, next?: string | null) =>
+    [200, { object: "list", has_more: more, ...(next !== undefined && { next_cursor: next }), data }] as const;
+  const is = (fault: string) => faulted(token, mode, fault);
+  if (is("paged") || is("paged-null-end")) {
+    return cursor === "page-2" ? page(rows, false, is("paged") ? undefined : null) : page([], true, "page-2");
   }
-  if (owner && mode === "owner-no-cursor") {
-    return [200, { object: "list", has_more: true, data: rows }];
+  if (is("no-cursor")) {
+    return page(rows, true);
   }
-  if (owner && (mode === "owner-cursor-after-end" || mode === "owner-empty-cursor-after-end")) {
-    const next = mode === "owner-cursor-after-end" ? "page-2" : "";
-    return [200, { object: "list", has_more: false, next_cursor: next, data: rows }];
+  if (is("cursor-after-end") || is("empty-cursor-after-end")) {
+    return page(rows, false, is("cursor-after-end") ? "page-2" : "");
   }
-  if (control && mode === "control-page-fails") {
-    return cursor === "page-2"
-      ? [500, { error: { code: "internal_error" } }]
-      : [200, { object: "list", has_more: true, next_cursor: "page-2", data: rows }];
+  if (is("page-fails")) {
+    return cursor === "page-2" ? [500, { error: { code: "internal_error" } }] : page(rows, true, "page-2");
   }
-  return whole;
+  if (is("cursor-cycle")) {
+    // A, then B, then A again, which then claims the end: a revisited cursor may have skipped a page.
+    const next = { "": "A", A: visit === 0 ? "B" : undefined, B: "A" }[cursor ?? ""];
+    return cursor === null ? page(rows, true, next) : page([], next !== undefined, next);
+  }
+  if (is("repeated-page")) {
+    return cursor === null ? page(rows, true, "page-2") : page(rows, false);
+  }
+  return page(rows, false);
 }
 
 /** An owner sees the stored instance id; a client sees its pairwise handle (Core AS item 29). */
@@ -128,6 +164,7 @@ function instanceFor(token: string, mode: Mode): string {
 }
 
 async function run(caseId: string, mode: Mode, withBytes = true) {
+  const visits = new Map<string, number>();
   const inner = new SelfTestAdapter();
   const { streams } = await inner.setup();
   const server = createServer((request, response) => {
@@ -149,14 +186,11 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
         (mode === "fixture-references-excluded" && token !== TOKENS.main);
       const visible = target ? [PROJECTION] : [CONTROL];
       const control = token === TOKENS.projectionControl;
-      const fault = (name: ReferenceFault) =>
-        target && ((control && mode === `control-${name}`) || (token === TOKENS.owner && mode === `owner-${name}`));
+      const fault = (name: ReferenceFault | ListFault) => target && faulted(token, mode, name);
       const rows = [
         ...visible.map((blobId) => ({
           id: control && mode === "control-other-record" ? `r-other-${blobId}` : `r-${blobId}`,
-          ...(mode === "owner-reference-unplaced" && token === TOKENS.owner
-            ? {}
-            : { instance_id: instanceFor(token, mode) }),
+          ...(fault("reference-unplaced") ? {} : { instance_id: instanceFor(token, mode) }),
           ...(fault("wrong-stream-reference") && { stream: "another-stream" }),
           data: {
             id: `r-${blobId}`,
@@ -174,10 +208,14 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
             ]
           : []),
         // A row the suite cannot read as a record could hide a second reference.
-        ...(mode === "owner-row-not-record" && token === TOKENS.owner ? ["not-a-record"] : []),
+        ...(fault("row-not-record") ? ["not-a-record"] : []),
       ];
+      const cursor = url.searchParams.get("cursor");
+      const visitKey = `${token} ${cursor}`;
+      const visit = visits.get(visitKey) ?? 0;
+      visits.set(visitKey, visit + 1);
       const [status, body] = target
-        ? listPage(token, mode, url.searchParams.get("cursor"), rows)
+        ? listPage(token, mode, cursor, rows, visit)
         : [200, { object: "list", has_more: false, data: rows }];
       return json(status, body);
     }
@@ -310,25 +348,22 @@ describe("blob exclusion and range cases", () => {
     const result = await run(PROJECTION_CASE, "projection-control-refused");
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
-  it("follows the owner's and the control's record lists past their first page", async () => {
-    for (const mode of ["owner-paged", "control-paged"] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
-      const result = await run(PROJECTION_CASE, mode);
-      assert.equal(legacyOutcomeName(result.outcome), "pass", `${mode}: ${legacyDetail(result)}`);
+  it("follows the owner's and the control's record lists past their first page to an absent or null cursor", async () => {
+    for (const reader of READERS) {
+      for (const end of ["paged", "paged-null-end"] as const) {
+        // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+        const result = await run(PROJECTION_CASE, `${reader}-${end}`);
+        assert.equal(legacyOutcomeName(result.outcome), "pass", `${reader}-${end}: ${legacyDetail(result)}`);
+      }
     }
   });
-  it("decides nothing from a record list it could not read to the end", async () => {
-    for (const mode of [
-      "owner-no-cursor",
-      "owner-cursor-after-end",
-      "owner-empty-cursor-after-end",
-      "control-page-fails",
-      "owner-row-not-record",
-      "owner-reference-unplaced",
-    ] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
-      const result = await run(PROJECTION_CASE, mode);
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${mode}: ${legacyDetail(result)}`);
+  it("decides nothing from a record list it could not read to the end or a row it cannot place", async () => {
+    for (const reader of READERS) {
+      for (const fault of LIST_FAULTS) {
+        // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+        const result = await run(PROJECTION_CASE, `${reader}-${fault}`);
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${reader}-${fault}: ${legacyDetail(result)}`);
+      }
     }
   });
   it("does not credit a projection denial when the control shows another record, another instance or other bytes", async () => {
@@ -339,7 +374,7 @@ describe("blob exclusion and range cases", () => {
     }
   });
   it("does not credit a projection denial unless each read places the reference in one record, field and stream", async () => {
-    for (const reader of ["owner", "control"] as const) {
+    for (const reader of READERS) {
       for (const fault of REFERENCE_FAULTS) {
         // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
         const result = await run(PROJECTION_CASE, `${reader}-${fault}`);

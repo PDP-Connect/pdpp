@@ -575,8 +575,8 @@ function referencesIn(
 /**
  * Every row of one ordinary record list, following next_cursor while has_more is true. It ends only on has_more false
  * with no next_cursor. An unavailable page, a page that is not a record list, a has_more that is not a boolean, a
- * cursor with has_more false, a promised page with no new cursor or more than LIST_PAGE_CAP pages is an incomplete
- * enumeration, so no uniqueness or absence is decided from it.
+ * cursor with has_more false, a promised page with no cursor or a cursor already followed, a record the list already
+ * gave, or more than LIST_PAGE_CAP pages is an incomplete enumeration, so no uniqueness or absence is decided from it.
  */
 async function readWholeList(
   adapter: TargetAdapter,
@@ -587,6 +587,8 @@ async function readWholeList(
   evidence: Evidence[]
 ): Promise<Record<string, unknown>[] | ControlMissing> {
   const seen: Record<string, unknown>[] = [];
+  const followed = new Set<string>();
+  const rowKeys = new Set<string>();
   let cursor: string | undefined;
   for (let page = 0; page < LIST_PAGE_CAP; page += 1) {
     // biome-ignore lint/performance/noAwaitInLoops: each page needs the previous page's cursor.
@@ -606,8 +608,11 @@ async function readWholeList(
     if (records.some((record) => record === undefined || object(record.data) === undefined)) {
       return { missing: `the record list of ${stream} held a row that is not a record with data` };
     }
+    if (repeatsRow(records as Record<string, unknown>[], rowKeys)) {
+      return { missing: `the record list of ${stream} gave the same record twice, so a page may have been skipped` };
+    }
     seen.push(...(records as Record<string, unknown>[]));
-    const next = nextPage(body, cursor);
+    const next = nextPage(body, followed);
     if (next === null) {
       return seen;
     }
@@ -616,18 +621,34 @@ async function readWholeList(
         missing: `the record list of ${stream} gave has_more ${JSON.stringify(body.has_more)} with next_cursor ${JSON.stringify(body.next_cursor)}, not a complete enumeration`,
       };
     }
+    followed.add(next);
     cursor = next;
   }
   return { missing: `the record list of ${stream} ran past ${LIST_PAGE_CAP} pages` };
 }
 
-/** null at the list's end (has_more false, no cursor), the next new cursor, or undefined for any other page shape. */
-function nextPage(body: Record<string, unknown>, cursor: string | undefined): string | null | undefined {
+/** Whether a page repeats a record (same id and instance) already read; each new key is added to `keys`. */
+function repeatsRow(records: readonly Record<string, unknown>[], keys: Set<string>): boolean {
+  for (const record of records) {
+    if (typeof record.id !== "string") {
+      continue;
+    }
+    const key = JSON.stringify([record.id, record.instance_id]);
+    if (keys.has(key)) {
+      return true;
+    }
+    keys.add(key);
+  }
+  return false;
+}
+
+/** null at the list's end (has_more false, no cursor), a cursor not yet followed, or undefined for any other page shape. */
+function nextPage(body: Record<string, unknown>, followed: ReadonlySet<string>): string | null | undefined {
   const next = body.next_cursor;
   if (body.has_more === false) {
     return next === undefined || next === null ? null : undefined;
   }
-  return body.has_more === true && typeof next === "string" && next !== "" && next !== cursor ? next : undefined;
+  return body.has_more === true && typeof next === "string" && next !== "" && !followed.has(next) ? next : undefined;
 }
 
 /** The owner's own fetch of the blob: the byte witness for a control grant's 200. */
