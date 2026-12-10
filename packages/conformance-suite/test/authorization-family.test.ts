@@ -3,7 +3,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AuthorizationFault, AuthorizationReview } from "../src/harness/families/authorization.ts";
+import type {
+  AuthorizationFault,
+  AuthorizationOwnerChoice,
+  AuthorizationReview,
+} from "../src/harness/families/authorization.ts";
 import { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "../src/harness/families/authorization.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
@@ -368,11 +372,11 @@ for (const [fault, failing, passing] of [
 const MINIMA_EXCHANGE = "AS-30a/authorization-family-field-and-time-minima";
 // AS-30a, AS-30b and AS-30c are separate predicates: each fault fails only the records whose own sentence it breaks.
 for (const [fault, failing] of [
-  ["6.11-1a", ["6.11-1a", "6.11-1b", "4.3-6a", "AS-30a"]],
-  ["6.11-1b", ["6.11-1a", "6.11-1b", "4.3-6a", "AS-30a"]],
+  ["6.11-1a", ["6.11-1a", "6.11-1b", "4.3-6a"]],
+  ["6.11-1b", ["6.11-1a", "6.11-1b", "4.3-6a"]],
   ["6.11-2", ["6.11-2"]],
   ["6.11-9", ["6.11-9"]],
-  ["6.14-5", ["6.14-5", "AS-30c"]],
+  ["6.14-5", ["6.14-5", "6.15-10", "AS-30c"]],
   ["6.15-4", ["6.15-4", "AS-30b", "AS-30c"]],
   ["6.15-10", ["6.15-10", "AS-30c"]],
   ["AS-30a", ["6.15-11", "AS-30c"]],
@@ -1175,10 +1179,11 @@ test("7.3-4 fails an issued grant carrying an explicitly empty processing_permis
       return Response.json(addEmpty(await response.clone().json()), { status: response.status });
     },
   };
-  const results = (
-    await runLegacyFamilyAssertions(caseNamed("7.3-4/authorization-family-issued-result-carries-every-listed-term"), {
+  const results = await runLegacyFamilyAssertions(
+    caseNamed("7.3-4/authorization-family-issued-result-carries-every-listed-term"),
+    {
       families: { authorization },
-    })
+    }
   );
   assert.equal(results[0]?.outcome, "fail", JSON.stringify(results));
 });
@@ -1188,13 +1193,66 @@ test("5.10-4 is not credited from re-admission alone when the registry cannot re
   const { declarations } = stand;
   assert.ok(declarations);
   const { read: _read, ...withoutRead } = declarations;
-  const results = (
-    await runLegacyFamilyAssertions(caseNamed("5.10-4/authorization-family-declaration-equivocation"), {
-      families: { authorization: { ...stand, declarations: withoutRead } },
-    })
-  );
+  const results = await runLegacyFamilyAssertions(caseNamed("5.10-4/authorization-family-declaration-equivocation"), {
+    families: { authorization: { ...stand, declarations: withoutRead } },
+  });
   assert.ok(results.length > 0);
   for (const result of results) {
     assert.notEqual(result.outcome, "pass", JSON.stringify(result));
   }
 });
+
+// The owner's narrowing is Core 1250 MAY. A product whose owner page does not carry the edit through still owes the
+// minimum duties on the plain review, and the records whose subject is the narrowing are not run rather than failed.
+function withNarrowingAnswered(status: number, body: Record<string, unknown>) {
+  const authorization = createAuthorizationStandIn();
+  const review = authorization.review;
+  assert.ok(review);
+  return {
+    ...authorization,
+    review: async (location: string, choice?: AuthorizationOwnerChoice) => {
+      const result = await review(location, choice);
+      return result && choice?.streams
+        ? {
+            ...result,
+            finish: async () =>
+              new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }),
+          }
+        : result;
+    },
+  };
+}
+
+for (const [status, body] of [
+  [409, { error: "stale_review" }],
+  [400, { error: "invalid_request" }],
+] as const) {
+  test(`the minimum duties are judged on the plain review when the narrowing answers ${status} ${body.error}`, async () => {
+    const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === MINIMA_EXCHANGE);
+    assert.ok(testCase);
+    const results = await runLegacyFamilyAssertions(testCase, {
+      families: { authorization: withNarrowingAnswered(status, body) },
+    });
+    const byRecord = Object.fromEntries(results.map((row) => [row.caseId.split("@").at(-1), row]));
+    for (const id of ["AS-30a", "6.11-9", "6.14-5", "6.15-4"]) {
+      assert.equal(legacyOutcomeName(byRecord[id]?.outcome), "pass", `${id}: ${JSON.stringify(byRecord[id])}`);
+    }
+    for (const id of ["6.11-1a", "6.11-1b", "4.3-6a"]) {
+      assert.match(JSON.stringify(byRecord[id]), /owner's narrowing is the subject/u, id);
+    }
+  });
+
+  test(`AS-30d is not run, and names the owner's narrowing, when the approval answers ${status} ${body.error}`, async () => {
+    const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === UNMET_MINIMUM_CASE);
+    assert.ok(testCase);
+    const results = await runLegacyFamilyAssertions(testCase, {
+      families: { authorization: withNarrowingAnswered(status, body) },
+    });
+    assert.ok(results.length > 0);
+    for (const row of results) {
+      assert.notEqual(legacyOutcomeName(row.outcome), "fail", JSON.stringify(row));
+      assert.notEqual(legacyOutcomeName(row.outcome), "pass", JSON.stringify(row));
+      assert.match(JSON.stringify(row), /owner's narrowing is the subject/u);
+    }
+  });
+}
