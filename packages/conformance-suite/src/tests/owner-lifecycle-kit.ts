@@ -13,7 +13,7 @@ import {
   requestHeaderOnWire,
   requestUrlOnWire,
 } from "../harness/http.ts";
-import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { DeploymentLifetimes, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type {
   OwnerHistoryFixture,
   OwnerLifecycleFixture,
@@ -617,7 +617,8 @@ export async function recover(fixture: OwnerLifecycleFixture, grant: LifecycleGr
 export function ownerCase(
   slug: string,
   records: readonly [string, ...string[]],
-  run: (fixture: OwnerHistoryFixture, query: Query) => Promise<Readonly<Record<string, AssertionOutcome>>>
+  run: (fixture: OwnerHistoryFixture, query: Query) => Promise<Readonly<Record<string, AssertionOutcome>>>,
+  lifetimes?: DeploymentLifetimes
 ): FamilyCase<"tokens"> {
   return ownerFixtureCase(slug, records, (fixture, query) => {
     const ownerHistory = needOwnerEvidence(
@@ -628,13 +629,14 @@ export function ownerCase(
       )
     );
     return run({ ...fixture, ownerHistory: bindOwnerCapture(ownerHistory) }, query);
-  });
+  }, lifetimes);
 }
 
 export function ownerFixtureCase(
   slug: string,
   records: readonly [string, ...string[]],
-  run: (fixture: OwnerLifecycleFixture, query: Query) => Promise<Readonly<Record<string, AssertionOutcome>>>
+  run: (fixture: OwnerLifecycleFixture, query: Query) => Promise<Readonly<Record<string, AssertionOutcome>>>,
+  lifetimes?: DeploymentLifetimes
 ): FamilyCase<"tokens"> {
   return {
     caseId: `${records[0]}/${slug}`,
@@ -653,7 +655,7 @@ export function ownerFixtureCase(
           )
         )
       );
-      const fixture = await open();
+      const fixture = await (lifetimes ? open({ lifetimes }) : open());
       try {
         return { byRecord: await run(fixture, await lifecycle(fixture)) };
       } finally {

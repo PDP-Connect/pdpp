@@ -156,6 +156,9 @@ const needsClosedWindow = {
   ),
 } as const;
 
+/** The access-token lifetime the owner-disconnect case asks its deployment to start with. */
+const OWNER_CHOICES_TOKEN_SECONDS = 120;
+
 const ownerChoices = ownerCase(
   "owner-disconnect-shows-complete-affected-set",
   ["P1-1", "7.15-11", "7.15-12", "AS-41b"],
@@ -320,7 +323,11 @@ const ownerChoices = ownerCase(
       decodedOwner(extendedReview)
     );
     return { ...coreReview, "AS-41b": filedUnderMust(completeRoster, choicesOffered) };
-  }
+  },
+  // The single-use window closes when its access token ends, so this case asks the deployment to start with a short
+  // access-token lifetime and waits it out on the real clock. Two minutes leaves the case its reads before the end
+  // and the minute it keeps after it.
+  { accessTokenSeconds: OWNER_CHOICES_TOKEN_SECONDS }
 );
 
 /**

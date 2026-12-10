@@ -4,7 +4,7 @@
 import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts";
 import { reason } from "../../report/verdict.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
-import type { CapturedOwnerDeleteNotice, LifecycleFixture } from "../lifecycle-deployment.ts";
+import type { CapturedOwnerDeleteNotice, DeploymentLifetimes, LifecycleFixture } from "../lifecycle-deployment.ts";
 import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 
 export type TokenRoute =
@@ -368,8 +368,13 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly observeOwnerErasureConfirmation?: (grantId: string) => Promise<OwnerErasureConfirmation | null>;
   /** Timestamp captured at issuance for this exact access token, on the issuer's clock, not derived from its grant. */
   readonly observeTokenIssuedAt?: (accessToken: string) => Promise<number | undefined>;
-  /** Open real owner actions, OAuth grants and independently captured history in a disposable namespace. */
-  readonly openOwnerLifecycle?: () => Promise<OwnerLifecycleFixture>;
+  /**
+   * Open real owner actions, OAuth grants and independently captured history in a disposable namespace. A case that
+   * must wait out a product lifetime asks for a short one (`lifetimes`): the deployment is started with that setting in
+   * its own configuration, the case waits on the real clock, and nothing moves. A deployment that cannot start with it
+   * ignores the request, and the case then waits on its ordinary lifetime.
+   */
+  readonly openOwnerLifecycle?: (options?: { readonly lifetimes?: DeploymentLifetimes }) => Promise<OwnerLifecycleFixture>;
   /** Open an extended access profile fixture without requiring owner display or history readback. */
   readonly openPackageLifecycle?: () => Promise<LifecycleFixture & { readonly now: () => number }>;
   /** A synthetic selection the adapter can arrange through normal OAuth. */
