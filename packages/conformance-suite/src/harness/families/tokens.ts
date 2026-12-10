@@ -20,7 +20,8 @@ export type TokenRoute =
   | "RS ordinary read"
   | "Token introspection"
   | "Owner approval callback"
-  | "Owner erasure confirmation";
+  | "Owner erasure confirmation"
+  | "Owner action ending grants";
 
 interface Capture {
   readonly decoded: boolean;
@@ -75,6 +76,17 @@ export class TokenFamilyCapture {
       observation:
         `Redirect endpoint matched=${matchesRedirect}; ` +
         `state matched=${hasExpectedState}; code=${present(hasCode)}.`,
+    });
+  }
+
+  /** The owner action's own answer: only whether it decoded to a result with a per-grant list. */
+  ownerEnding(status: number, body: unknown): void {
+    const result = fields(fields(body)?.result);
+    const listed = Array.isArray(result?.grants) ? result.grants.length : undefined;
+    this.exchanges.push({
+      route: "Owner action ending grants",
+      decoded: listed !== undefined && typeof result?.complete === "boolean",
+      observation: `HTTP ${status}; result complete=${String(result?.complete)}; grants listed=${String(listed)}.`,
     });
   }
 
@@ -209,6 +221,14 @@ export interface TokenLifecycleControls extends FamilyControls {
   disableLifecycleToken: (token: string) => Promise<void>;
   /** Arrange an owner ending for a synthetic grant. */
   endGrant: (grantId: string, disposition: "keep" | "delete") => Promise<void>;
+  /**
+   * Arrange one owner action that ends several grants of one client, and return the owner action's own answer
+   * unchanged: the status and the decoded body, which carries the result recorded for each grant (Core 1827).
+   */
+  endGrants?: (
+    grantIds: readonly string[],
+    disposition: "keep" | "delete"
+  ) => Promise<{ readonly status: number; readonly body: unknown }>;
 }
 
 /** What the owner decides when approving a token case's authorization request. */

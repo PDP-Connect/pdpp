@@ -20,6 +20,8 @@
 // that), so the case polls until the ceiling rather than sleeping for a fixed
 // interval and hoping.
 
+import type { GrantRequest, TargetAdapter } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -143,6 +145,61 @@ function inactiveTokenViolation(response: PdppResponse, cause: "grant_expired" |
 
 function revokedGrantOutcome(verdict: CaseVerdict): CaseVerdict {
   return { ...verdict, byRecord: { "8.L2425a": verdict, "RS-19-revoked": verdict } };
+}
+
+type StagedGrant = NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["stageApproval"]>>>>;
+
+/** The status the owner's grant list shows for a grant just issued under `request`, read in the same case. */
+async function listedStatus(
+  adapter: TargetAdapter,
+  request: GrantRequest
+): Promise<{ readonly status: unknown } | CaseVerdict> {
+  const staged: StagedGrant | null = (await adapter.stageApproval?.(request)) ?? null;
+  if (!staged?.storedGrant) {
+    return notRun(
+      reason.control("storedGrant", "The adapter cannot read the owner's grant list row for a grant it issued.")
+    );
+  }
+  const issued = await staged.approve(staged.reviewRevision);
+  if (!issued) {
+    return notRun(reason.fixture("issued-grant", "The target did not issue the grant that the list read needs."));
+  }
+  const row = await decidingRun(() => staged.storedGrant?.(issued.grantId) ?? Promise.resolve(null));
+  if (!row) {
+    return inconclusive("The owner's grant list did not show the grant that was just issued.");
+  }
+  return { status: (row.rawGrant as { status?: unknown } | undefined)?.status };
+}
+
+/**
+ * AS-10 measured on the owner's grant list: an ordinary grant reads active (the list does not call everything
+ * consumed), and a single_use grant reads consumed once its first token has been issued.
+ */
+async function ownerListShowsConsumed(
+  adapter: TargetAdapter,
+  stream: { readonly name: string; readonly fields: string[] }
+): Promise<CaseVerdict> {
+  const control = await listedStatus(adapter, { streams: [stream] });
+  if ("status" in control === false) {
+    return control as CaseVerdict;
+  }
+  if (control.status !== "active") {
+    return inconclusive(
+      `The owner's grant list showed ${shownValue(control.status)}, not active, for an ordinary grant, so a consumed reading would not isolate consumption.`
+    );
+  }
+  const single = await listedStatus(adapter, { streams: [stream], accessMode: "single_use" });
+  if ("status" in single === false) {
+    return single as CaseVerdict;
+  }
+  if (single.status === "consumed") {
+    return pass();
+  }
+  return single.status === "active"
+    ? fail(
+        "The owner's grant list still showed a single_use grant as active after its first access token was issued. Core says the grant cannot issue another token."
+      )
+    : inconclusive(`The owner's grant list showed ${shownValue(single.status)} for the redeemed single_use grant.`);
 }
 
 export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
@@ -292,12 +349,9 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
         return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."));
       }
       if (!adapter.reissueAgainstConsumedGrant) {
-        return notRun(
-          reason.control(
-            "reissueAgainstConsumedGrant",
-            "The adapter has no reissueAgainstConsumedGrant hook for the same consumed grant."
-          )
-        );
+        // Core 1483: the grant cannot issue again. Where the AS has no way to aim issuance at the consumed grant, the
+        // owner's grant list is the surface that shows it. The reissue refusal is then a signed statement, not this case.
+        return ownerListShowsConsumed(adapter, { name: stream.name, fields: [...stream.fields] });
       }
       const first = await adapter.issueGrant({
         streams: [{ name: stream.name, fields: [...stream.fields] }],

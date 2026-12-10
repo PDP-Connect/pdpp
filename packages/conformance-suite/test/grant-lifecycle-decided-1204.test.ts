@@ -363,3 +363,35 @@ describe("AS-10 counts only a client-error refusal of the consumed grant", () =>
     }
   });
 });
+
+describe("AS-10 measured on the owner's grant list when the AS has no way to aim issuance at the consumed grant", () => {
+  async function listed(singleUseStatus: string, controlStatus = "active") {
+    const { adapter, close } = await rig(conforming);
+    const { reissueAgainstConsumedGrant: _hook, ...withoutReissue } = adapter;
+    const patched: TargetAdapter = {
+      ...withoutReissue,
+      stageApproval: (request) => {
+        const status = request.accessMode === "single_use" ? singleUseStatus : controlStatus;
+        return Promise.resolve({
+          handle: "h",
+          approve: () => Promise.resolve({ grantId: "g", accessToken: "t", streams: [] }),
+          storedGrant: async () => {
+            await fetch(`${adapter.baseUrl}/grants`);
+            return { rawGrant: { grant_id: "g", status } };
+          },
+        });
+      },
+    };
+    try {
+      return await runCase(caseOf("AS-10/single-use-grant-consumed"), makeContext(patched, [STREAM]));
+    } finally {
+      await close();
+    }
+  }
+
+  it("consumed passes, active after the first token fails, and a control that is not active decides nothing", async () => {
+    assert.equal(legacyOutcomeName((await listed("consumed")).outcome), "pass");
+    assert.equal(legacyOutcomeName((await listed("active")).outcome), "fail");
+    assert.notEqual(legacyOutcomeName((await listed("consumed", "consumed")).outcome), "pass");
+  });
+});
