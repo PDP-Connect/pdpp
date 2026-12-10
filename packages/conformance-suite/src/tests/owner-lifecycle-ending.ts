@@ -515,7 +515,7 @@ const afterEnding = ownerCase(
       windowObserved = false;
     }
     if (windowObserved) {
-      const before = await query(deleted);
+      const before = await decidingRun(() => query(deleted));
       needOwnerEvidence(
         status(before, deleted.grantId, "window_closed", "permitted"),
         reason.fixture("consumed-single-use-grant-with-held-data", "A consumed single-use grant with held data")
@@ -529,9 +529,9 @@ const afterEnding = ownerCase(
     );
     const [a, b] = await decidingRun(() => Promise.all([query(kept), query(deleted)]));
     const sentAt = fixture.now();
-    await fixture.ownerErase(kept.grantId, "now");
+    await decidingRun(() => fixture.ownerErase(kept.grantId, "now"));
     const erasureWindow = { sentAt, receivedAt: fixture.now() };
-    const later = await query(kept);
+    const later = await decidingRun(() => query(kept));
     return {
       "P1-3": observed(
         action.status === 200 &&
@@ -539,7 +539,7 @@ const afterEnding = ownerCase(
           status(b, deleted.grantId, "revoked", "erase"),
         windowObserved
           ? "A mixed disconnect revokes both grants with each chosen held-data disposition"
-          : "A mixed disconnect revokes a continuous grant and a single-use grant that its read consumed, each with its chosen held-data disposition (the single-use window had not closed)",
+          : "A mixed disconnect revokes a continuous grant and a consumed single-use grant with their chosen dispositions. Single-use window: not run (window not waited out).",
         [action, a, b],
         available(action) && decodedAnswer(a) && decodedAnswer(b)
       ),

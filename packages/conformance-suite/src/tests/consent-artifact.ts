@@ -834,7 +834,8 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
     assertion:
       "The final consent label follows owner preference, ordered lookup of parseable tags, and declaration default fallback.",
     async run({ adapter }) {
-      if (!adapter.renderLocalizedConsent) {
+      const renderLocalizedConsent = adapter.renderLocalizedConsent?.bind(adapter);
+      if (!renderLocalizedConsent) {
         return notRun(
           reason.control(
             "renderLocalizedConsent",
@@ -856,7 +857,7 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       let ownerPrecedenceUnverified = false;
       for (const scenario of scenarios) {
         // biome-ignore lint/performance/noAwaitInLoops: owner language is target state which the adapter changes between renders.
-        const review = await adapter.renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences });
+        const review = await decidingRun(() => renderLocalizedConsent({ ...LOCALIZED_LABEL, ...scenario.preferences }));
         // Core 5 (Display language): the owner's own preference leads the list "when one exists". When the adapter
         // says it cannot set one, the product's effective owner preference is unknown, so whatever label it
         // rendered is not judged (any language may be a conforming answer). The isolated request-language and
@@ -865,8 +866,8 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           ownerPrecedenceUnverified = true;
           continue;
         }
-        // The rendered label is read from the adapter's own consent surface, which no request returns,
-        // so these verdicts cite no request.
+        // The observed language comes from the final consent surface. Keep this scenario's actual
+        // request exchanges as deciding evidence, including those for a malformed locale preference.
         if (!(review && matchesDisplayLabel(review.rendered, scenario.language))) {
           return fail(
             `With ${scenario.label}, expected exactly the ${scenario.language} declaration label on final review.`
