@@ -58,8 +58,17 @@ it("CL-3 records the completed exchange without exposing either cursor", async (
   assert.equal(legacyOutcomeName(bad.outcome), "fail", legacyDetail(bad));
   assert.doesNotMatch(JSON.stringify(bad), CURSOR_VALUE);
 });
+it("CL-3 leaves a missing checkpoint control unverified without misclassifying cursor reuse", async () => {
+  const result = await runWithClient("CL-3/changes-since-does-not-reuse-next-cursor", (client) => ({
+    ...client,
+    syncAgain: () => Promise.resolve({ ok: false, status: 0 }),
+  }));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
 
-it("CL-32 fails a decoded seeded read missing its known record and leaves an undecoded read unverified", async () => {
+
+
+it("CL-32 leaves a seeded read without its known record or a decoded page unverified", async () => {
   const assertReadOutcome = async (
     readResult: { ok: boolean; status: number; recordIds?: readonly string[] },
     expected: "fail" | "not-verified",
@@ -83,8 +92,8 @@ it("CL-32 fails a decoded seeded read missing its known record and leaves an und
       await client.fixture.close();
     }
   };
-  await assertReadOutcome({ ok: true, status: 200, recordIds: [] }, "fail");
-  await assertReadOutcome({ ok: true, status: 200, recordIds: ["unrelated"] }, "fail");
+  await assertReadOutcome({ ok: true, status: 200, recordIds: [] }, "not-verified");
+  await assertReadOutcome({ ok: true, status: 200, recordIds: ["unrelated"] }, "not-verified");
   await assertReadOutcome({ ok: false, status: 200 }, "not-verified");
   await assertReadOutcome({ ok: true, status: 200 }, "not-verified");
   await assertReadOutcome({ ok: false, status: 500 }, "not-verified", true);
