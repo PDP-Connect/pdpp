@@ -9,7 +9,7 @@ import { openStandInOwnerLifecycle } from "../src/harness/standins/owner-lifecyc
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { OWNER_ENDING_CASES, stopTimeWithinBound } from "../src/tests/owner-lifecycle-ending.ts";
-import { OWNER_PROCESSING_CASES } from "../src/tests/owner-processing-lifecycle.ts";
+import { endedProcessingIssuanceDecision, OWNER_PROCESSING_CASES } from "../src/tests/owner-processing-lifecycle.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 import "./real-time-case.ts";
 
@@ -165,4 +165,12 @@ test("AS-43a accepts any displayed stop time up to the profile's bound and refus
   assert.equal(stopTimeWithinBound("2026-01-01T01:00:00.001Z", bound), false);
   assert.equal(stopTimeWithinBound(undefined, bound), false);
   assert.equal(stopTimeWithinBound("not a time", bound), false);
+});
+
+test("an ended grant earns no proof from a transient or unclassified processing reply", () => {
+  assert.equal(endedProcessingIssuanceDecision(false, 429, true, false), "unverified");
+  assert.equal(endedProcessingIssuanceDecision(false, 503, false, false), "unverified");
+  assert.equal(endedProcessingIssuanceDecision(true, 200, false, false), "unverified");
+  assert.equal(endedProcessingIssuanceDecision(true, 403, true, false), "refused");
+  assert.equal(endedProcessingIssuanceDecision(true, 200, false, true), "issued");
 });
