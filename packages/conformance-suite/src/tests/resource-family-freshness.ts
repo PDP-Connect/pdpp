@@ -11,6 +11,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { judgeScopedFreshness, withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import type { CoreCondition } from "../requirements/catalog.ts";
 import { reason } from "../report/verdict.ts";
 import { parseRfc3339Instant } from "../source/consent-time.ts";
 import {
@@ -120,6 +121,42 @@ function expectIntervalEnded(
 const floorTo = (seconds: number, granularity: number) => Math.floor(seconds / granularity) * granularity;
 const freshnessOf = (response: PdppResponse) => (response.status === 200 ? object(response.json).freshness : undefined);
 const byName = (a: string, b: string) => Number(a > b) - Number(a < b);
+
+const FRESHNESS_OPTIONAL: CoreCondition = {
+  coreLine: 2175,
+  condition: "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
+};
+
+/**
+ * When every client response read decoded and none carries a freshness member, the optional array is absent: Core 2175
+ * makes attaching it a MAY, so the duties on its entries do not arise. A response that did not decode shows nothing, so
+ * the case keeps its fixture need.
+ */
+function freshnessNotAttached(
+  fetched: Observation,
+  stream: string,
+  reads: readonly (readonly [string, PdppResponse])[]
+): AssertionOutcome {
+  const [listing] = reads;
+  const listed = listing ? rows(object(listing[1].json).data).map(object).some(({ name }) => name === stream) : false;
+  const decoded = listed && reads.every(([, response]) => response.status === 200);
+  if (!decoded) {
+    return fetched.unobservable(
+      reason.fixture("client-response-carries-freshness", "A client response that carries freshness")
+    );
+  }
+  return {
+    outcome: "not-applicable",
+    condition: FRESHNESS_OPTIONAL,
+    evidence: [
+      {
+        source: "Client stream listing, stream metadata and records page",
+        observation: `${reads.map(([label]) => label).join(", ")} returned 200 and none carries a \`freshness\` member.`,
+      },
+    ],
+    exchanges: reads.map(([, response]) => response.evidence),
+  };
+}
 
 /** The surfaces whose freshness is an array, with their entries. */
 const arraysOf = (carried: readonly Carried[]): readonly Listed[] =>
@@ -290,9 +327,11 @@ const instancesCase: FamilyCase<"resources"> = {
         ["the records page", page],
       ]);
       if (carried.length === 0) {
-        return fetched.unobservable(
-          reason.fixture("client-response-carries-freshness", "A client response that carries freshness")
-        );
+        return freshnessNotAttached(fetched, names.primary, [
+          ["the stream listing", listing],
+          ["the stream metadata", metadata],
+          ["the records page", page],
+        ]);
       }
       const responses = carried.map(({ response }) => response);
       const listed = arraysOf(carried);
@@ -461,9 +500,11 @@ const granularityCase: FamilyCase<"resources"> = {
         ["the records page", before],
       ]);
       if (carried.length === 0) {
-        return fetched.unobservable(
-          reason.fixture("client-response-carries-freshness", "A client response that carries freshness")
-        );
+        return freshnessNotAttached(fetched, names.primary, [
+          ["the stream listing", listing],
+          ["the stream metadata", metadata],
+          ["the records page", before],
+        ]);
       }
       const listed = arraysOf(carried);
       const onPage = listed.filter(({ response }) => response === before);
@@ -665,9 +706,17 @@ const snapshotCase: FamilyCase<"resources"> = {
     if (decoded(first) && firstFreshness === undefined) {
       // Core 2175: the resource server MAY attach freshness to a record-list response, and Core 2197 binds the
       // session's pages only to a snapshot it took. A decoded first page without the array has none to repeat.
-      return fetched.unobservable(
-        reason.fixture("client-response-carries-freshness", "A client response that carries freshness")
-      );
+      return {
+        outcome: "not-applicable",
+        condition: FRESHNESS_OPTIONAL,
+        evidence: [
+          {
+            source: "The first page of a client sync session",
+            observation: "The first sync page returned 200 with a data array and no `freshness` member.",
+          },
+        ],
+        exchanges: [first.evidence],
+      };
     }
     const opened = judge("The first page of a sync session", fetched, [first]);
     if (decoded(first) && firstFreshness !== undefined) {
