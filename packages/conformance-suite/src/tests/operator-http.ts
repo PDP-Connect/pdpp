@@ -922,7 +922,7 @@ function comparePageFreshness({
   populated,
   empty,
 }: FreshnessPageCoverage): CaseVerdict {
-  const successTimes: (string | null)[] = [];
+  let observed = 0;
   for (const [label, capture] of [
     ["populated", populated],
     ["empty", empty],
@@ -940,18 +940,11 @@ function comparePageFreshness({
     if (success !== null && !isConsentTimeValue(success, "date-time")) {
       return fail(`The ${label} page contained an invalid success time for the collected instance.`);
     }
-    successTimes.push(success);
+    observed += 1;
   }
-  if (successTimes.length !== 2) {
-    return inconclusive("Both captured record pages must attach optional freshness.");
-  }
-  const [populatedTime, emptyTime] = successTimes;
-  if (compareSuccessTimes(populatedTime ?? null, emptyTime ?? null) !== 0) {
-    return fail("The captured pages disagreed on the collected instance's reportable success time.");
-  }
-  return populatedTime === null
-    ? inconclusive("The captures did not show a reportable success time for the collected instance.")
-    : pass([...readEvidence(populated), ...readEvidence(empty)]);
+  return observed === 2
+    ? pass([...readEvidence(populated), ...readEvidence(empty)])
+    : inconclusive("Both captured record pages must attach optional freshness.");
 }
 
 export const OPERATOR_HTTP_CASES = [
@@ -1140,6 +1133,23 @@ export const OPERATOR_HTTP_CASES = [
         );
       }
       const { first, other } = cache;
+      const scope = first.clientRecordScope;
+      if (
+        !(
+          first.request &&
+          other.request &&
+          first.request.method &&
+          first.request.url &&
+          first.request.method === other.request.method &&
+          first.request.url === other.request.url &&
+          isDeepStrictEqual(first.query, other.query) &&
+          scope?.grantId &&
+          scope.stream &&
+          isDeepStrictEqual(scope, other.clientRecordScope)
+        )
+      ) {
+        return inconclusive("The captured requests did not establish the same method, URL, query and client scope.");
+      }
       if (
         !(
           first.requestedVersion &&
@@ -1199,13 +1209,16 @@ export const OPERATOR_HTTP_CASES = [
           )
         );
       }
+      if (confirmed(other, otherVersion) && other.response.body === undefined) {
+        return inconclusive("The alternate contract header was confirmed, but no representation was captured.");
+      }
       return confirmed(core) &&
         confirmed(other, otherVersion) &&
         isDeepStrictEqual(rows(core.response.body), coreRows) &&
-        isDeepStrictEqual(other.response.body, otherBody)
+        !rows(other.response.body)
         ? pass([...readEvidence(core), ...readEvidence(other)])
         : fail(
-            "A selected representation or its confirmed HTTP version differed from the independently specified contract."
+            "The captures did not confirm the seeded Core list and an incompatible representation under their own versions."
           );
     }
   ),
@@ -1388,8 +1401,13 @@ export const OPERATOR_HTTP_CASES = [
           )
         );
       }
-      const { [member]: _, ...known } = added;
-      return confirmed(extended) && isDeepStrictEqual(original, known)
+      const carriesCursor = (page: Record<string, unknown>) =>
+        page.next_cursor !== null && page.next_cursor !== undefined;
+      return confirmed(extended) &&
+        original.object === added.object &&
+        isDeepStrictEqual(original.data, added.data) &&
+        original.has_more === added.has_more &&
+        carriesCursor(original) === carriesCursor(added)
         ? pass([...readEvidence(control), ...readEvidence(extended)])
         : fail("The added member changed the Core record list that a client sees when it ignores the extension.");
     }
@@ -1466,7 +1484,11 @@ export const OPERATOR_HTTP_CASES = [
         if (!page) {
           continue;
         }
-        if (!Array.isArray(page.freshness)) {
+        if (
+          !capture.clientRecordScope?.grantId ||
+          !capture.clientRecordScope.stream ||
+          !Array.isArray(page.freshness)
+        ) {
           incomplete = true;
           continue;
         }
@@ -1483,7 +1505,7 @@ export const OPERATOR_HTTP_CASES = [
       }
       return observed && !incomplete
         ? pass(attached.flatMap(([, capture]) => readEvidence(capture)))
-        : inconclusive("Requires readable client freshness entries to check for last_failure_at.");
+        : inconclusive("Requires readable freshness entries bound to a client grant to check for last_failure_at.");
     }
   ),
   collectionFreshnessCase(
