@@ -540,7 +540,7 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       if (outcome.status >= 300 && outcome.status < 400 && outcome.errorCode === undefined) {
         return inconclusive("The view+fields request redirected without a decoded refusal decision.", evidence);
       }
-      if (outcome.status < 200 || outcome.status >= 500) {
+      if (outcome.status < 200 || outcome.status >= 500 || isProductAnswerNonDecision(outcome.status)) {
         return inconclusive(
           `The view+fields request returned HTTP ${outcome.status}, which is not a decision.`,
           evidence

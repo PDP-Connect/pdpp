@@ -131,6 +131,12 @@ describe("AS-2 view and fields treats authorization redirects as decisions", () 
     assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
+  it("does not treat a rate limit or request timeout as a view-and-fields decision", async () => {
+    for (const status of [408, 429]) {
+      const result = await run([acceptedPar, { status }]);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    }
+  });
   it("does not fail a redirect with no authorization outcome", async () => {
     const result = await run([acceptedPar, { status: 302 }]);
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
