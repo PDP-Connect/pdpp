@@ -37,7 +37,6 @@ import {
   stopVerdict,
   warning,
 } from "../harness/runner.ts";
-import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { reachedReview } from "./selection-validation.ts";
@@ -74,7 +73,7 @@ interface IntrospectionBody {
  * untested against a perfectly conforming server. Guessing a path is testing our
  * own convention, which is the same defect the query-base assumption was.
  */
-async function discoverIntrospectionEndpoint(asBaseUrl: string): Promise<string | null> {
+export async function discoverIntrospectionEndpoint(asBaseUrl: string): Promise<string | null> {
   const metadata = await fetchAsMetadata(asBaseUrl);
   if (metadata?.status !== 200) {
     return null;

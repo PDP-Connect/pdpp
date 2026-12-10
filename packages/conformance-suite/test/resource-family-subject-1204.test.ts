@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
@@ -159,6 +160,68 @@ test("the internal subject identifier in a different letter case is still a disc
     },
     async (family) => {
       const result = await runFamilyCase(SUBJECT_CASE, { families: { resources: family } });
+      assert.equal(result.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+// ---- positive control: the product shows the resource server holds the identifier
+
+const NO_WITNESS = /product-shows-rs-holds-subject-identifier/u;
+
+const PRIVACY_CASES = RESOURCE_CASES.filter(
+  ({ caseId }) =>
+    caseId.endsWith("/internal-subject-id-absent-from-record-reads-and-refusals") ||
+    caseId.endsWith("/subject-id-never-reaches-a-client")
+);
+
+/** The same family with no owner bearer and its captured introspection calls rewritten, so only `subject` can witness. */
+function witnessing(family: ResourcesFamily, subject: string | undefined): ResourcesFamily {
+  const { ownerToken: _owner, introspection, ...rest } = family;
+  assert.ok(introspection);
+  return {
+    ...rest,
+    introspection: {
+      ...introspection,
+      calls: () =>
+        introspection.calls().map((call) => {
+          const { context, ...shape } = call;
+          return context === undefined || subject === undefined
+            ? shape
+            : { ...shape, context: { ...context, subject } };
+        }),
+    },
+  };
+}
+
+test("the privacy cases pass only after the RS is shown to hold the identifier", async () => {
+  assert.equal(PRIVACY_CASES.length, 2);
+  await behind({}, async (family) => {
+    for (const found of PRIVACY_CASES) {
+      // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
+      const clean = await runFamilyCase(found, { families: { resources: family } });
+      assert.equal(clean.outcome, "pass", `${found.caseId}: ${JSON.stringify(clean)}`);
+      for (const subject of [undefined, "someone-else"]) {
+        // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
+        const result = await runFamilyCase(found, { families: { resources: witnessing(family, subject) } });
+        assert.equal(result.outcome, "not-run", `${found.caseId} ${subject}: ${JSON.stringify(result)}`);
+        assert.match(JSON.stringify(result), NO_WITNESS);
+      }
+    }
+  });
+});
+
+test("a disclosure fails without the positive control", async () => {
+  assert.ok(SUBJECT_CASE);
+  await behind(
+    {
+      edit: (exchange, answer) =>
+        RECORD_READ.test(exchange.url.pathname) && answer.status === 200
+          ? json(answer, { ...parsed(answer), meta: { subject_id: "subject-of-the-owner" } })
+          : answer,
+    },
+    async (family) => {
+      const result = await runFamilyCase(SUBJECT_CASE, { families: { resources: witnessing(family, undefined) } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
     }
   );
