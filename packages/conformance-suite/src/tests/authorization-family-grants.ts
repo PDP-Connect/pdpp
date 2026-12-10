@@ -2199,9 +2199,11 @@ export const AUTHORIZATION_GRANT_CASES = [
               source: `An unauthenticated request for the source's declaration was answered HTTP ${publicAnswer.response?.status} and carried its primary_key, so the declaration is publicly obtainable and the type and arity checks do not depend on owner-only state`,
             }
           : declared;
-      // Key 0 is the noncanonical spelling of a valid key: the value grammar is public invalidity (Core 1222), so the AS
-      // refuses it to the client whoever owns the declaration. Keys 1 and 2 are invalid only against the declared primary_key.
-      const spellingOnly = (index: number) => index === 0;
+      // Key 0 is the noncanonical spelling of a valid key, and key 1 a key with a number component: Core 402 makes every key
+      // component a non-empty string for every declaration, so both are public invalidity (Core 1222) and the AS refuses
+      // them to the client whoever owns the declaration. Key 2 has one component: its arity is invalid only against the
+      // declared primary_key (Core 1190), so it follows the deferral to owner review.
+      const spellingOnly = (index: number) => index === 0 || index === 1;
       const dependent = new Map<number, DeferralObservation | undefined>();
       for (const [index, row] of sentBad.entries()) {
         if (spellingOnly(index)) {

@@ -61,7 +61,7 @@ import { renderedConsentText } from "./consent-artifact.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { isErrorCode } from "./public-refusal-answer.ts";
 import { retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
-import { DATE_RANGE, INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
+import { DATE_RANGE, INSTANT_RANGE, ORDINARY_INSTANT_RANGE, PURPOSE_DESCRIPTION } from "./selection-request-shape.ts";
 
 import { LEAP_SECOND_RANGE } from "./selection-resolution.ts";
 
@@ -808,7 +808,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     // then the time_range's own doing, not the stream's.
     [
       timed(DATE_RANGE),
-      timed(INSTANT_RANGE, instant),
+      // One hour wide and aligned to the millisecond: Vana's owner page collapses a one-nanosecond window to an empty one, so
+      // the valid control uses a window the page can offer (the one-nanosecond window stays as probe 2's wrong-type bound).
+      timed(ORDINARY_INSTANT_RANGE, instant),
       timed(LEAP_SECOND_RANGE, instant),
       [selection({ streams: [timeless] })],
     ],
@@ -819,7 +821,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       timed({ since: DATE_RANGE.until, until: DATE_RANGE.since }),
       timed(DATE_RANGE, instant),
       timed({ since: "2026-01-01T25:00:00Z" }, instant),
-      timed({ since: INSTANT_RANGE.until, until: INSTANT_RANGE.since }, instant),
+      timed({ since: ORDINARY_INSTANT_RANGE.until, until: ORDINARY_INSTANT_RANGE.since }, instant),
       timed(DATE_RANGE, timeless),
     ],
     {
