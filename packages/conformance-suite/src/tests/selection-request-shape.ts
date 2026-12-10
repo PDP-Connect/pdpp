@@ -165,7 +165,7 @@ function noOwnerReviewRoute(attempt: NonNullable<Attempt>): boolean {
   return attempt.choose === undefined;
 }
 
-interface ShapeVariation {
+export interface ShapeVariation {
   /**
    * Only the source declaration makes this request invalid, so Core defers it to owner review when acceptance is per owner.
    * `control` is the valid request that differs from it only by that dependence.
@@ -254,7 +254,7 @@ async function observeVariation(fixture: SelectionFixture, { withChange }: Shape
 }
 
 /** The owner selection that approves the streams a variant requested, as far as the request names them. */
-function selectionOf(change: readonly unknown[]): OwnerSelection {
+export function selectionOf(change: readonly unknown[]): OwnerSelection {
   const streams = change.flatMap((entry) => {
     const rows = (entry as { streams?: unknown }).streams;
     return Array.isArray(rows) ? rows : [];
@@ -278,7 +278,7 @@ function selectionOf(change: readonly unknown[]): OwnerSelection {
 const FIXTURE_ENTRY = "the selection fixture's own request path";
 
 /** Owner authentication or an ordinary refusal is never privacy-equivalence evidence by itself. */
-function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVariation): CaseVerdict {
+export function reviewOutcome(decision: SelectionDecision | null, variation: ShapeVariation): CaseVerdict {
   if (!decision) {
     return inconclusive(`The owner's decision on ${variation.label} was not observed.`);
   }
