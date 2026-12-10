@@ -36,6 +36,7 @@ import {
   object,
   observeLeg,
   resourceDecision,
+  servedHandle,
 } from "./resource-family-kit.ts";
 import { kindDecision, lifetimeDecision } from "./resource-family-local-validation.ts";
 import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
@@ -480,10 +481,17 @@ const bearer = defineCase("separated-owner-and-client-use-bearer-format", ["8.L2
   const probe = (kind: "owner" | "client") => {
     const seen = phase(`RFC 6750 bearer format for the ${kind} token`);
     return observeLeg(seen, async () => {
-      const token = kind === "owner" ? ownerToken(family, facet) : (await recordGrant(family)).token;
+      const grant = kind === "owner" ? undefined : await recordGrant(family);
+      const token = grant ? grant.token : ownerToken(family, facet);
+      // Core 2183: a client token names the grant's handle for the instance; an owner token names the owner's.
+      const instance = grant ? servedHandle(grant, family.fixture.cast.instances.first) : undefined;
       await facet?.advance(MAX_AGE + 1);
-      const valid = await read(family, facet, seen, token);
-      const other = await read(family, facet, seen, token, { basic: true, requireTrace: false });
+      const valid = await read(family, facet, seen, token, instance ? { instance } : {});
+      const other = await read(family, facet, seen, token, {
+        basic: true,
+        requireTrace: false,
+        ...(instance && { instance }),
+      });
       if (facet) {
         active(valid, kind, `the active ${kind} context for the Bearer request`);
       }
