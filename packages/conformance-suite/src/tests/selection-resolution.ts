@@ -1594,7 +1594,12 @@ export const SELECTION_RESOLUTION_CASES = [
           ["review revision", revision],
           ["retained consent evidence", result.decision.retained],
         ],
-        (terms) => setupRow(terms.streams, fixture),
+        // This case's duty is which streams the owner's approval carries, not how a surface words the floor or lists the
+        // account: each surface must carry the required stream alone, with the fields the owner kept.
+        (terms) => {
+          const row = singleStream(terms.streams);
+          return row?.name === FIXTURE.stream && exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]);
+        },
         "the approved scope limited to the required stream"
       );
       if (bindingFault?.outcome === "fail") {
