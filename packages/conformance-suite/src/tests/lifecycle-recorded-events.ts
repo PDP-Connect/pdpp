@@ -253,17 +253,21 @@ const pairwiseContinuity = lifecycleCase(
         ? pass([...issuedExchange(earlier), ...issuedExchange(again)])
         : fail("The same owner and client received a different pairwise identifier after the restore.");
     }
+    // A fail-closed 503 issues no handle to compare. The server's answer and the history read beside it are the
+    // recorded rows that show why this leg was not observed.
+    let observed: readonly Evidence[] = [];
     if (!again && fixture.issueAttempt) {
-      // Record what the server answered and the history read beside it: a fail-closed 503 issues no handle to compare.
       const { issueAttempt } = fixture;
       const attempt = await decidingRun(() => issueAttempt());
-      await failedClosedAfterRestore(fixture, attempt.status, attempt.body);
+      const closed = await failedClosedAfterRestore(fixture, attempt.status, attempt.body);
+      observed = [...capturedExchanges(attempt), ...closed.evidence];
     }
     return notRun(
       reason.fixture(
         "post-restore-grant-for-existing-pair",
         "No grant for the earlier pair after the restore, so its pairwise identifier was not observed."
-      )
+      ),
+      observed
     );
   },
   { restores: "database-only" }
