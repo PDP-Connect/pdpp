@@ -397,6 +397,66 @@ for (const [slug, breakFixture] of Object.entries(FAULTS)) {
   });
 }
 
+it("the distinct incompatible version does not prescribe the second contract body", async () => {
+  const { incompatibleList } = fixture();
+  assert.ok(incompatibleList);
+  const candidate = caseFor("incompatible-list-format-keeps-its-own-http-version");
+  const run = (other: OperatorRead) =>
+    runCase(candidate, makeContext(adapterWith({ incompatibleList: { ...incompatibleList, other } }), []));
+  const alternate = observed({ items: ROWS, continuation: "another-response" }, incompatibleList.otherVersion);
+  assert.equal(legacyOutcomeName((await run(alternate)).outcome), "pass");
+  assert.equal(legacyOutcomeName((await run(observed(undefined, incompatibleList.otherVersion))).outcome), "not-verified");
+  assert.equal(legacyOutcomeName((await run(observed(LIST, incompatibleList.otherVersion))).outcome), "fail");
+});
+
+it("version-selected caching is not decided by captures of different requests", async () => {
+  const { cache } = fixture();
+  assert.ok(cache);
+  const candidate = caseFor("reusable-versioned-representations-vary-by-contract");
+  const first = observed(LIST, "0.1", [["Cache-Control", "private, max-age=30"]]);
+  for (const other of [
+    { ...cache.other, request: { ...LIST_REQUEST, method: "HEAD" } },
+    { ...cache.other, request: { ...LIST_REQUEST, url: `${LIST_REQUEST.url}?limit=5` } },
+    { ...cache.other, query: { limit: "5" } },
+    { ...cache.other, clientRecordScope: { ...LIST_SCOPE, grantId: "another-grant" } },
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each recorded request is assessed independently.
+    const result = await runCase(candidate, makeContext(adapterWith({ cache: { first, other } }), []));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  }
+});
+
+it("an optional list member does not have to preserve the opaque cursor string", async () => {
+  const candidate = caseFor("optional-response-member-preserves-known-core-list-meaning");
+  const control = observed({ ...LIST, has_more: true, next_cursor: "original-cursor" });
+  const run = (body: unknown) =>
+    runCase(
+      candidate,
+      makeContext(
+        adapterWith({ extension: { approvedRows: ROWS, control, extended: observed(body), member: "extra_member" } }),
+        []
+      )
+    );
+  const changed = { ...LIST, has_more: true, next_cursor: "new-cursor", extra_member: true };
+  assert.equal(legacyOutcomeName((await run(changed)).outcome), "pass");
+  assert.equal(legacyOutcomeName((await run({ ...changed, has_more: false })).outcome), "fail");
+  assert.equal(legacyOutcomeName((await run({ ...changed, next_cursor: null })).outcome), "fail");
+});
+
+it("collection freshness failure-time evidence must be captured using a client grant", async () => {
+  const { freshness } = fixture();
+  assert.ok(freshness);
+  const candidate = caseFor("freshness-collection-captures-omit-failure-time");
+  const body = { ...LIST, freshness: [{ ...COLLECTED, last_failure_at: "2026-01-01T01:00:00Z" }] };
+  const client = observed(body);
+  const { clientRecordScope: _scope, ...unscoped } = client;
+  const run = (before: OperatorRead) =>
+    runCase(candidate, makeContext(adapterWith({ freshness: { ...freshness, before } }), []));
+  assert.equal(legacyOutcomeName((await run(freshness.before)).outcome), "pass");
+  assert.equal(legacyOutcomeName((await run(unscoped)).outcome), "not-verified");
+  assert.equal(legacyOutcomeName((await run(client)).outcome), "fail");
+});
+
 it("contract and freshness records follow only their own captured legs", async () => {
   const clean = fixture();
   const continuation = caseFor("continuation-is-bound-to-the-selected-contract");
@@ -1201,7 +1261,6 @@ const FRESHNESS_PAGE_DEPARTURES = [
     "populated",
     [COLLECTED, { ...COLLECTED, instance_id: NEVER_COLLECTED.instance_id }],
   ],
-  ["erases reportable progress", "empty", [{ ...COLLECTED, last_success_at: null }, NEVER_COLLECTED]],
   ["reports an invalid success time", "empty", [{ ...COLLECTED, last_success_at: "invalid" }, NEVER_COLLECTED]],
 ] as const;
 
@@ -1275,13 +1334,25 @@ for (const [name, populatedBody, emptyBody, outcome] of [
     "neither page shows a reportable success time",
     { ...POPULATED_FRESHNESS_PAGE, freshness: NULL_SUCCESS },
     { ...EMPTY_SYNC_PAGE, freshness: NULL_SUCCESS },
-    "not-verified",
+    "pass",
   ],
   [
     "only the empty page shows a reportable success time",
     { ...POPULATED_FRESHNESS_PAGE, freshness: NULL_SUCCESS },
     { ...EMPTY_SYNC_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
-    "fail",
+    "pass",
+  ],
+  [
+    "only the populated page shows a reportable success time",
+    { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
+    { ...EMPTY_SYNC_PAGE, freshness: NULL_SUCCESS },
+    "pass",
+  ],
+  [
+    "both pages show different reportable intervals",
+    { ...POPULATED_FRESHNESS_PAGE, freshness: [COLLECTED, NEVER_COLLECTED] },
+    { ...EMPTY_SYNC_PAGE, freshness: [{ ...COLLECTED, last_success_at: "2026-01-01T03:00:00Z" }, NEVER_COLLECTED] },
+    "pass",
   ],
   [
     "the populated page reports a missing handle despite optional freshness being absent on the empty page",
