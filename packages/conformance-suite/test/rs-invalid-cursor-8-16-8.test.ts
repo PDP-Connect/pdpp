@@ -100,3 +100,22 @@ test("the fault's failure names the filter leg and no other", async () => {
   assert.match(text, /a page cursor under an owner filter/u);
   assert.doesNotMatch(text, /malformed|another grant|another stream|other fields/u);
 });
+
+test("a server that refuses the optional owner exact filter is judged on the legs it offers", async () => {
+  const peer = await startResourceStandIn();
+  const front = await through(peer, {
+    request: (url) =>
+      [...url.searchParams.keys()].some((key) => key.startsWith("filter["))
+        ? new Response(JSON.stringify({ error: { type: "invalid_request_error", code: "invalid_request" } }), {
+            status: 400,
+          })
+        : undefined,
+  });
+  try {
+    const result = await collapsedFamilyCase(theCase(), { families: { resources: front.family } });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+  } finally {
+    await front.close();
+    await peer.close();
+  }
+});
