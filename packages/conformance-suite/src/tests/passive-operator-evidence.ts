@@ -65,7 +65,8 @@ function passiveCase<S extends Section>(
   slug: string,
   assertion: string,
   section: S,
-  evaluate: (evidence: NonNullable<PassiveOperatorEvidence[S]>, context: CaseContext) => Evaluation
+  evaluate: (evidence: NonNullable<PassiveOperatorEvidence[S]>, context: CaseContext) => Evaluation,
+  variant?: string
 ): ConformanceCase {
   return {
     ...scope,
@@ -74,7 +75,7 @@ function passiveCase<S extends Section>(
     observation: { kind: "adapter-observed" },
     async run(context: CaseContext) {
       const { adapter } = context;
-      const evidence = await arrange("passiveOperatorEvidence", async () => adapter.passiveOperatorEvidence?.(section));
+      const evidence = await arrange("passiveOperatorEvidence", async () => adapter.passiveOperatorEvidence?.(section, variant));
       const records = evidence?.[section];
       return records
         ? evidenceVerdict(evaluate(records as NonNullable<PassiveOperatorEvidence[S]>, context))
@@ -230,7 +231,8 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     ({ deleted }, context) =>
       deleted
         ? evaluateWithheldRecord(deleted, "deleted", targetStreamsUrl(context))
-        : { problems: ["Missing deletion trial"], findings: [] }
+        : { problems: ["Missing deletion trial"], findings: [] },
+    "deleted"
   ),
   passiveCase(
     { requirementId: "RS-7" },
@@ -240,7 +242,8 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     ({ reinserted }, context) =>
       reinserted
         ? evaluateWithheldRecord(reinserted, "reinserted", targetStreamsUrl(context))
-        : { problems: ["Missing reinsertion trial"], findings: [] }
+        : { problems: ["Missing reinsertion trial"], findings: [] },
+    "reinserted"
   ),
   passiveCase(
     { clauseId: "3.0-1" },
