@@ -1237,28 +1237,27 @@ const narrowing = lifecycleCase(
         )
       );
     }
+    // The original grant's ended_at is read from the product's own answer; no clock is moved and no time is asserted.
+    // That the new grant is no broader than requested is judged by the family case that reads the issued grant.
     const old = await fixture.issue({ fields: wider });
-    if (
-      !old?.fields ||
-      wider.some((field) => !old.fields?.includes(field)) ||
-      !matches(entry(await query(old), old), "active", "permitted")
-    ) {
+    if (!(old && matches(entry(await query(old), old), "active", "permitted"))) {
       return notRun(
         reason.fixture("live-wider-grant", "The original wider grant was not issued or readable in lifecycle.")
       );
     }
-    const endedAt = T0 + 2 * HOUR;
-    await fixture.advanceTo(endedAt);
     const next = await fixture.ownerNarrow(old.grantId, narrower, "delete");
+    if (!next) {
+      return notRun(
+        reason.control("lifecycleDeployment.open.ownerNarrow", "The owner narrowing flow returned no approved grant.")
+      );
+    }
+    const ended = entry(await query(old), old);
     if (
-      !next?.fields ||
-      next.fields.length !== narrower.length ||
-      narrower.some((field) => !next.fields?.includes(field)) ||
       next.grantId === old.grantId ||
       !matches(entry(await query(next), next), "active", "permitted") ||
-      !matches(entry(await query(old), old), "revoked", "erase", endedAt)
+      !matches(ended, "revoked", "erase", time(ended.ended_at))
     ) {
-      return fail("Narrowing did not create a new scoped grant or erase the previous grant.");
+      return fail("Narrowing did not create a new grant or erase the previous grant.");
     }
     return pass();
   }

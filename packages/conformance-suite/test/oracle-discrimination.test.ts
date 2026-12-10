@@ -26,7 +26,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import { describe, it, mock } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import type {
   BlobFixture,
   FieldReadEvent,
@@ -72,7 +72,7 @@ import { RECORD_WIRE_CASES } from "../src/tests/record-wire.ts";
 import { RESOURCE_METADATA_CASES } from "../src/tests/resource-metadata.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 import { SELECTION_VALIDATION_CASES } from "../src/tests/selection-validation.ts";
-import { SIGNED_BLOB_EXPIRY_CASES } from "../src/tests/signed-blob-expiry.ts";
+import { SIGNED_BLOB_EXPIRY_CASES, SIGNED_BLOB_TIMING } from "../src/tests/signed-blob-expiry.ts";
 import { VIEW_URI_RESOURCE_SERVER_CASES } from "../src/tests/view-uri-opacity.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
@@ -2060,7 +2060,8 @@ describe("Core record evidence, references and freshness wire controls", () => {
     const previous = new Date(currentInterval - hour).toISOString();
     const sample = { instance_id: instance, last_success_at: previous };
     for (const [granularity, entry, expected] of [
-      [3600, sample, "pass"],
+      // A closed interval value alone is no evidence the open interval's value is withheld, so it is Not run.
+      [3600, sample, "not-verified"],
       [undefined, sample, "not-verified"],
       [3600, { ...sample, last_success_at: null }, "not-verified"],
       [3600, { ...sample, last_success_at: new Date(currentInterval - hour + 30_000).toISOString() }, "not-verified"],
@@ -2553,11 +2554,18 @@ describe("signed fixture URL lifetime", () => {
       };
     }
   > = {
-    cache: { limit: 50_000, observed: { cacheExpiresAt: 50_000, tokenExpiresAt: 90_000 } },
-    introspection: { limit: 61_000, observed: { tokenExpiresAt: 90_000 } },
-    token: { limit: 30_000, observed: { cacheExpiresAt: 50_000, tokenExpiresAt: 30_000 } },
-    grant: { limit: 35_000, observed: { cacheExpiresAt: 50_000, tokenExpiresAt: 45_000, grantExpiresAt: 35_000 } },
+    // Offsets in ms from the start of one run. Real time passes: the suite waits past the deadline plus a margin.
+    cache: { limit: 500, observed: { cacheExpiresAt: 500, tokenExpiresAt: 9000 } },
+    introspection: { limit: 600, observed: { tokenExpiresAt: 9000 } },
+    token: { limit: 500, observed: { cacheExpiresAt: 2000, tokenExpiresAt: 500 } },
+    grant: { limit: 500, observed: { cacheExpiresAt: 2000, tokenExpiresAt: 1500, grantExpiresAt: 500 } },
   };
+  const saved = { ...SIGNED_BLOB_TIMING };
+  beforeEach(() => {
+    SIGNED_BLOB_TIMING.introspectionBoundMs = 600;
+    SIGNED_BLOB_TIMING.marginMs = 150;
+  });
+  afterEach(() => Object.assign(SIGNED_BLOB_TIMING, saved));
   type Mode =
     | "correct"
     | "early-denial"
@@ -2567,15 +2575,14 @@ describe("signed fixture URL lifetime", () => {
     | "outside-fixture"
     | "unsigned"
     | "rate-limited"
-    | "temporarily-unavailable"
-    | "clock-refused"
-    | "readback-mismatch";
+    | "temporarily-unavailable";
   const STORAGE_PATH = "/signed-fixture";
 
   async function runExpiryCase(kind: SignedBlobDeadline, mode: Mode) {
     const bytes = Buffer.from("fixture attachment");
     const key = randomBytes(32);
-    let now = 20_000;
+    const start = Date.now();
+    const now = () => Date.now();
     let storageRequests = 0;
     const sign = (until: number, nonce: string) => createHmac("sha256", key).update(`${nonce}:${until}`).digest("hex");
     const authority = createServer((incoming, response) => {
@@ -2591,11 +2598,11 @@ describe("signed fixture URL lifetime", () => {
         nonce &&
         Number.isSafeInteger(expires) &&
         signature === sign(expires, nonce) &&
-        now < expires;
+        now() < expires;
       if (
         mode === "ambiguous-deadline" &&
         nonce === "original" &&
-        now >= expires &&
+        now() >= expires &&
         signature === sign(expires, nonce)
       ) {
         response.writeHead(200).end("storage intermediary response, not fixture bytes");
@@ -2623,18 +2630,18 @@ describe("signed fixture URL lifetime", () => {
         authorityOrigin: origin,
         authorityPath: STORAGE_PATH,
         sha256: createHash("sha256").update(bytes).digest("hex"),
-        timing: () => Promise.resolve({ now, introspectionSentAt: 1000, ...bound.observed }),
-        advanceClock: (time) => {
-          if (mode === "clock-refused") {
-            return Promise.resolve(false);
-          }
-          now = mode === "readback-mismatch" ? time + 1 : time;
-          return Promise.resolve(true);
-        },
+        // The interface still names the member; the case no longer calls it, and a call here would be a regression.
+        advanceClock: () => Promise.reject(new Error("the case must not move a clock")),
+        timing: () =>
+          Promise.resolve({
+            now: now(),
+            introspectionSentAt: start,
+            ...Object.fromEntries(Object.entries(bound.observed).map(([name, offset]) => [name, start + offset])),
+          }),
         controlUrl: () =>
           mode === "late-control-down"
             ? Promise.reject(new Error("control minting is unavailable"))
-            : Promise.resolve(mint(now + 1000, "independent-control")),
+            : Promise.resolve(mint(now() + 5000, "independent-control")),
       };
       const result = await runWireFixture(
         `RS-18/loopback-signed-url-expires-by-${kind}-deadline`,
@@ -2647,10 +2654,10 @@ describe("signed fixture URL lifetime", () => {
           if (mode === "temporarily-unavailable") {
             return reply(503, { error: { code: "temporarily_unavailable" } });
           }
-          const lateExpiry = kind === "introspection" ? now + 60_000 : bound.limit + 1000;
-          let expiry = mode === "late" || mode === "late-control-down" ? lateExpiry : bound.limit;
+          const lateExpiry = start + bound.limit + 2000;
+          let expiry = mode === "late" || mode === "late-control-down" ? lateExpiry : start + bound.limit;
           if (mode === "early-denial") {
-            expiry = now - 1;
+            expiry = now() - 1;
           }
           const location =
             mode === "outside-fixture"
@@ -2670,30 +2677,36 @@ describe("signed fixture URL lifetime", () => {
   }
 
   it("observes every binding deadline through a real signed loopback storage response", async () => {
+    // Each run waits in real time; runs stay sequential because captured exchanges are shared across concurrent runs.
     for (const kind of ["cache", "introspection", "token", "grant"] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: isolate each controlled clock and signing authority.
-      const good = await runExpiryCase(kind, "correct");
-      assert.equal(legacyOutcomeName(good.outcome), "pass", legacyDetail(good));
-      assert.deepEqual(
-        good.evidence?.map((item) => item.response.status),
-        // The case's own four exchanges, then the two storage answers the run recorder kept again under its own
-        // redaction of the same signed requests (its URL form differs, so the verdict's copies do not match them).
-        [302, 200, 403, 200, 200, 403]
-      );
-      assert.ok(
-        good.evidence?.every((item) => !(item.request.url.includes("signature") || "location" in item.response.headers))
-      );
-      const late = await runExpiryCase(kind, "late");
-      assert.equal(legacyOutcomeName(late.outcome), "fail", legacyDetail(late));
-      const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
-      assert.equal(legacyOutcomeName(outcomeForRecord(good, record)?.outcome), "pass");
-      assert.equal(legacyOutcomeName(outcomeForRecord(late, record)?.outcome), "fail");
-      const sibling = record === "RS-18c" ? "token" : "cache";
-      const unchanged = await runExpiryCase(sibling, "correct");
-      assert.equal(
-        legacyOutcomeName(outcomeForRecord(unchanged, sibling === "token" ? "RS-18d" : "RS-18c")?.outcome),
-        "pass"
-      );
+      {
+        const good = await runExpiryCase(kind, "correct");
+        assert.equal(legacyOutcomeName(good.outcome), "pass", legacyDetail(good));
+        assert.deepEqual(
+          // The exchange log may add redacted copies of the storage reads after the four the case cites.
+          good.evidence?.slice(0, 4).map((item) => item.response.status),
+          [302, 200, 403, 200]
+        );
+        assert.ok(
+          good.evidence?.every(
+            (item) => !(item.request.url.includes("signature") || "location" in item.response.headers)
+          )
+        );
+        const late = await runExpiryCase(kind, "late");
+        assert.equal(legacyOutcomeName(late.outcome), "fail", legacyDetail(late));
+        const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
+        assert.equal(legacyOutcomeName(outcomeForRecord(good, record)?.outcome), "pass");
+        assert.equal(legacyOutcomeName(outcomeForRecord(late, record)?.outcome), "fail");
+        // One sibling check per record family keeps the added wall time down.
+        if (kind === "cache" || kind === "token") {
+          const sibling = record === "RS-18c" ? "token" : "cache";
+          const unchanged = await runExpiryCase(sibling, "correct");
+          assert.equal(
+            legacyOutcomeName(outcomeForRecord(unchanged, sibling === "token" ? "RS-18d" : "RS-18c")?.outcome),
+            "pass"
+          );
+        }
+      }
     }
     const down = await runExpiryCase("cache", "late-control-down");
     assert.equal(legacyOutcomeName(down.outcome), "fail", legacyDetail(down));
@@ -2709,15 +2722,13 @@ describe("signed fixture URL lifetime", () => {
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 
-  it("names the control it lacks when the clock refuses the advance or reads back a different instant", async () => {
+  it("names the lifetime it needs instead of waiting past the cap, and never moves a clock", async () => {
+    SIGNED_BLOB_TIMING.maxWaitMs = 100;
     for (const kind of ["cache", "introspection", "token", "grant"] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: isolate each controlled clock and signing authority.
-      const refused = await runExpiryCase(kind, "clock-refused");
-      assert.equal(refused.outcome, "not-run", kind);
-      assert.equal(refused.reason?.code, "control:signedBlobExpiryFixture.advanceClock", kind);
-      const skewed = await runExpiryCase(kind, "readback-mismatch");
-      assert.equal(skewed.outcome, "not-run", kind);
-      assert.equal(skewed.reason?.code, "control:signedBlobExpiryFixture.timing", kind);
+      // biome-ignore lint/performance/noAwaitInLoops: isolate each signing authority.
+      const result = await runExpiryCase(kind, "correct");
+      assert.equal(result.outcome, "not-run", kind);
+      assert.equal(result.reason?.code, "control:signedBlobExpiryFixture.timing", kind);
     }
   });
 
