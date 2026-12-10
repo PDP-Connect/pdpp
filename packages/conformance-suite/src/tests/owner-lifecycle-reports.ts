@@ -720,8 +720,8 @@ const recoveryWriteLifetime = ownerCase(
       return { "7.L1808-1": missingReceipt() };
     }
     const issuedAt = fixture.now();
-    const { capture, token } = await capturedRecovery(fixture, grant.clientId, [grant.grantId]);
-    const write = await query(grant, reportFields(id, "received", sentAt), token);
+    const { capture, token } = await decidingRun(() => capturedRecovery(fixture, grant.clientId, [grant.grantId]));
+    const write = await decidingRun(() => query(grant, reportFields(id, "received", sentAt), token));
     const expiresIn = body(capture).expires_in;
     const declared = expiresIn === undefined ? undefined : Number(expiresIn);
     const boundAt = sentAt + 30 * DAY;

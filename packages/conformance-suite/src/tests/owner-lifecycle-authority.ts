@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
@@ -141,7 +142,7 @@ async function quotaWithoutControl(input: {
   let aLimited: PdppResponse | undefined;
   for (let sent = 0; sent < QUOTA_PROBE_LIMIT && !aLimited; sent++) {
     // biome-ignore lint/performance/noAwaitInLoops: each query is sent after the previous answer.
-    const reply = await query(a);
+    const reply = await decidingRun(() => query(a));
     if (reply.status === 429) {
       aLimited = reply;
     } else {
@@ -156,10 +157,10 @@ async function quotaWithoutControl(input: {
       `An observed HTTP 429 declaring a positive lifecycle retry interval within ${QUOTA_PROBE_LIMIT} queries of one grant`
     )
   );
-  const bAdmitted = await query(b);
-  const anotherAAdmitted = await query(anotherA);
-  const anotherBAdmitted = await query(anotherB);
-  const bLimited = aLimited ? await query(b) : undefined;
+  const bAdmitted = await decidingRun(() => query(b));
+  const anotherAAdmitted = await decidingRun(() => query(anotherA));
+  const anotherBAdmitted = await decidingRun(() => query(anotherB));
+  const bLimited = aLimited ? await decidingRun(() => query(b)) : undefined;
   needOwnerEvidence(
     fixture.now() < start + interval,
     reason.fixture(
