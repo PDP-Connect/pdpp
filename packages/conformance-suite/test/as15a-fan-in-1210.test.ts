@@ -1,0 +1,74 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// AS-15a / 7.2-6 (Core 1411): omitted instance_ids are resolved to exact eligible handles, or the owner is asked to
+// choose, before the final approval surface is shown. An owner review that answers 400 unsupported_instance_fan_in to
+// a request that omits them refused that required step: it fails both records, and decides nothing else.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import type { LegacyAssertionResult } from "./legacy-view.ts";
+
+const EXACT = "AS-15a/authorization-family-exact-review-and-stale-approval";
+
+function standIn() {
+  return createAuthorizationStandIn(undefined, { policyExpiry: true, offersOwnerExpiry: false });
+}
+
+function refusingReview(status: number, error: string): AuthorizationFamily {
+  const base = standIn();
+  return {
+    ...base,
+    review: async () => {
+      throw new ProductAnswer("authorization.review", { status, body: { error } });
+    },
+  };
+}
+
+async function judged(family: AuthorizationFamily): Promise<Record<string, LegacyAssertionResult>> {
+  const testCase = AUTHORIZATION_CASES.find((candidate) => candidate.caseId === EXACT);
+  assert.ok(testCase);
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization: family } });
+  return Object.fromEntries(results.map((result) => [result.caseId.split("@").at(-1) ?? result.caseId, result]));
+}
+
+test("AS-15a: a 400 unsupported_instance_fan_in at owner review fails AS-15a and 7.2-6 and nothing else", async () => {
+  const found = await judged(refusingReview(400, "unsupported_instance_fan_in"));
+  assert.equal(found["AS-15a"]?.outcome, "fail");
+  assert.equal(found["7.2-6"]?.outcome, "fail");
+  for (const id of ["AS-15b", "AS-15c", "6.16-11", "7.2-8", "7.2-15", "7.2-17"]) {
+    assert.equal(found[id]?.outcome, "not-verified", id);
+  }
+});
+
+test("AS-15a: another 400 at owner review, or the code with another status, does not fail 7.2-6", async () => {
+  for (const [status, error] of [
+    [400, "access_denied"],
+    [400, "invalid_request"],
+    [403, "unsupported_instance_fan_in"],
+  ] as const) {
+    const found = await judged(refusingReview(status, error));
+    assert.notEqual(found["7.2-6"]?.outcome, "fail", `${status} ${error}`);
+    assert.notEqual(found["AS-15a"]?.outcome, "fail", `${status} ${error}`);
+  }
+});
+
+test("AS-15a: a product that resolves its single eligible instance still passes AS-15a and 7.2-6", async () => {
+  const found = await judged(standIn());
+  assert.equal(found["AS-15a"]?.outcome, "pass");
+  assert.equal(found["7.2-6"]?.outcome, "pass");
+});
+
+test("AS-15a: a product that asks for a choice among several instances is not failed (it shows no terms yet, so the case is Not verified, as before)", async () => {
+  const family = standIn();
+  await family.controls?.setSecondInstance?.();
+  const found = await judged(family);
+  for (const id of ["AS-15a", "7.2-6"]) {
+    assert.notEqual(found[id]?.outcome, "fail", id);
+  }
+});
