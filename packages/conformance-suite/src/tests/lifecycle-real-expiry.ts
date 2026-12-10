@@ -87,3 +87,21 @@ export const tooSlowForShortGrant = (): CaseVerdict =>
 
 /** Wait on the real clock until `marginMs` past the ending. */
 export const waitPastEnding = (deadline: number): Promise<void> => sleepUntil(deadline + realExpiry.marginMs);
+
+/**
+ * The product states an access token's ending in whole seconds: the token's `exp` is a NumericDate, an integer. A
+ * token issued with a grant that ends at a millisecond instant therefore ends up to one second before its grant. This
+ * is the only slack the suite allows, and it applies only to a bound that came from such an integer-second wire value.
+ * Every other comparison stays exact.
+ */
+export const WIRE_SECOND_SLACK_MS = 1000;
+
+export const tokenOutlivesGrant = (tokenExpiresAt: number, grantEnding: number): boolean =>
+  tokenExpiresAt + WIRE_SECOND_SLACK_MS >= grantEnding;
+
+/**
+ * True when a product-recorded instant lies inside the window of the request that produced it: from the moment the
+ * request was sent to the moment its response was received. Both ends are inclusive, and no slack is allowed.
+ */
+export const recordedWithinRequest = (recorded: number, sentAt: number, receivedAt: number): boolean =>
+  Number.isFinite(recorded) && recorded >= sentAt && recorded <= receivedAt;
