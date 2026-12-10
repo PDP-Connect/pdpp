@@ -468,7 +468,7 @@ const restoreSafety = lifecycleCase(
 const reportsAfterRevocation = lifecycleCase(
   "AS-43",
   "D5-deletion-date-only-after-authenticated-receipt",
-  "D5. A revoked token can receive an instruction but cannot report receipt or completion. Owner display dates deletion from a recovery-authenticated receipt.",
+  "D5. A revoked token can receive an instruction but cannot report receipt or completion. If shown, the deletion date is based on a recovery-authenticated receipt.",
   "adapter-observed",
   async (fixture, query) => {
     const { ownerReview, recover } = fixture;
@@ -538,7 +538,7 @@ const reportsAfterRevocation = lifecycleCase(
       const after = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
       return after?.stage === "completed" &&
         after.receipt === receiptAt &&
-        after.deletionDate === receiptAt + DELETE_BOUND
+        (after.deletionDate === undefined || after.deletionDate === receiptAt + DELETE_BOUND)
         ? pass()
         : fail("Owner display did not reflect the recovery-authenticated event times.");
     });
@@ -1373,16 +1373,24 @@ const distinctWithdrawal = lifecycleCase(
     await fixture.advanceTo(endedAt);
     const ids = [continuous.grantId, single.grantId];
     const ending = await fixture.ownerEnd(ids, { [continuous.grantId]: "keep", [single.grantId]: "delete" });
-    if (
-      !(
-        ending.acknowledged &&
-        matches(entry(await query(continuous), continuous), "revoked", "permitted", endedAt) &&
-        matches(entry(await query(single), single), "revoked", "erase", endedAt)
-      )
-    ) {
-      return fail("Owner withdrawal failed to preserve the separate choices for the continuous and consumed grants.");
+    const failure = "Owner withdrawal failed to preserve the separate choices for the continuous and consumed grants.";
+    if (!ending.acknowledged) {
+      return fail(failure);
     }
-    return pass();
+    const kept = await query(continuous);
+    const erased = await query(single);
+    const evidence = [kept.evidence, erased.evidence];
+    const keptUnavailable = isNonDecision(kept.status);
+    const erasedUnavailable = isNonDecision(erased.status);
+    if (
+      (!keptUnavailable && !matches(entry(kept, continuous), "revoked", "permitted", endedAt)) ||
+      (!erasedUnavailable && !matches(entry(erased, single), "revoked", "erase", endedAt))
+    ) {
+      return fail(failure, evidence);
+    }
+    return keptUnavailable || erasedUnavailable
+      ? inconclusive("No deciding lifecycle response for one or both withdrawn grants.", evidence)
+      : pass(evidence);
   }
 );
 

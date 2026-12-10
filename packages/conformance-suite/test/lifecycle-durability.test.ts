@@ -22,6 +22,7 @@ import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts
 import { realExpiry } from "../src/tests/lifecycle-real-expiry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
+import { json, lifecycleTarget, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyOutcome } from "./legacy-view.ts";
 
@@ -120,6 +121,70 @@ for (const scenario of [
     assert.doesNotMatch(legacyDetail(defective), CASE_THREW);
   });
 }
+
+it("P1 does not treat a temporarily unavailable disposition read as a failed disposition", async () => {
+  const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/P1-withdrawal-records-each-owner-disposition")
+  );
+  assert.ok(scenario);
+  for (const [missingRead, status] of [[1, 503], [2, 429]] as const) {
+    let withdrawalAcknowledged = false;
+    let reads = 0;
+    const target = lifecycleTarget((fixture) => ({
+      async ownerEnd(...args) {
+        const ended = await fixture.ownerEnd(...args);
+        withdrawalAcknowledged = ended.acknowledged;
+        return ended;
+      },
+    }));
+    // biome-ignore lint/performance/noAwaitInLoops: Each run owns the wire reply override.
+    const result = await runWithWireEdit(scenario, target, ({ method }) => {
+      if (!withdrawalAcknowledged || method !== "POST" || reads >= 2) {
+        return Promise.resolve(null);
+      }
+      reads += 1;
+      return Promise.resolve(
+        reads === missingRead
+          ? json(status, { error: status === 429 ? "rate_limit_exceeded" : "temporarily_unavailable" }, { "Retry-After": "60" })
+          : null
+      );
+    });
+    assert.equal(reads, 2);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  }
+});
+
+it("D5 permits omission of the deletion date, but a displayed date still needs the receipt boundary", async () => {
+  const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/D5-deletion-date-only-after-authenticated-receipt")
+  );
+  assert.ok(scenario);
+  for (const [omitDate, expected] of [[true, "pass"], [false, "fail"]] as const) {
+    let edited = false;
+    const target = lifecycleTarget((fixture) => {
+      const { ownerReview } = fixture;
+      assert.ok(ownerReview);
+      return {
+        async ownerReview(...args) {
+          const review = await ownerReview(...args);
+          return {
+            ...review,
+            grants: review.grants.map((row) => {
+              if (row.stage !== "completed" || typeof row.receipt !== "number") return row;
+              edited = true;
+              const { deletionDate: _deadline, ...withoutDate } = row;
+              return omitDate ? withoutDate : { ...withoutDate, deletionDate: row.receipt };
+            }),
+          };
+        },
+      };
+    });
+    // biome-ignore lint/performance/noAwaitInLoops: Each run uses an independent owner display.
+    const result = await runCase(scenario, makeContext(target, []));
+    assert.equal(edited, true);
+    assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
+  }
+});
 
 it("P4 without a receipt date does not pass on an owner view that decoded nothing for the grant", async () => {
   const scenario = LIFECYCLE_REVOCATION_CASES.find(({ caseId }) =>
