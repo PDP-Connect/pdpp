@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed, stop } from "../harness/case-stop.ts";
+import { CaseStop } from "../harness/stop.ts";
 import type { OwnerQueryFixture, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
@@ -108,7 +109,9 @@ class OwnerProbe extends Observation {
 
   control(matches: boolean, label: string, reply: PdppResponse) {
     if (!matches) {
-      throw stop.fixture("positive-control", `A positive control for ${label}`);
+      // The reply that broke the control stays with the stop, so the report shows what the product answered.
+      const refused = stop.fixture("positive-control", `A positive control for ${label}`);
+      throw new CaseStop(refused.outcome, { exchange: reply.evidence });
     }
     this.expect(true, `Observed the positive control for ${label}.`, "", [reply]);
   }
