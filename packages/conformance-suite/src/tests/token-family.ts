@@ -2844,13 +2844,6 @@ const requestErrors = defineCase(
   "7-1739-0",
   "token-family-request-level-error-responses",
   async (family) => {
-    established(
-      family.client.authentication === "confidential",
-      reason.fixture(
-        "registered-confidential-client-wrong-secret",
-        "Registered confidential client for a wrong-secret probe"
-      )
-    );
     const disable = needed(
       family.controls?.disableLifecycleToken,
       reason.control("tokens.controls.disableLifecycleToken", "Synthetic disable control for a lifecycle token")
@@ -2859,9 +2852,14 @@ const requestErrors = defineCase(
     const { capture } = family;
     const granted = await issue(family, as);
     const malformed = await as.lifecycleForm([]);
+    // A public client has no secret to get wrong. The failed-authentication leg then asks with a client id the AS does not
+    // know; it is judged only when the AS answers that as failed client authentication (401 invalid_client).
+    const confidential = family.client.authentication === "confidential";
+    const probeClientId = confidential ? family.client.id : "conformance-unknown-client";
     const wrongSecret = await as.lifecycleForm([["grant_id", granted.id]], {
-      Authorization: `Basic ${Buffer.from(`${encodeURIComponent(family.client.id)}:${encodeURIComponent("synthetic wrong secret")}`).toString("base64")}`,
+      Authorization: `Basic ${Buffer.from(`${encodeURIComponent(probeClientId)}:${encodeURIComponent("synthetic wrong secret")}`).toString("base64")}`,
     });
+    const authLegApplies = confidential || (wrongSecret.status === 401 && object(wrongSecret.json).error === "invalid_client");
     await disable(granted.token);
     const disabled = await as.lifecycleForm([
       ["grant_id", granted.id],
@@ -2888,7 +2886,21 @@ const requestErrors = defineCase(
           "lifecycle"
         ),
         "7-1739-1": capture.attach(
-          judgement(
+          !authLegApplies
+            ? {
+                outcome: "not-applicable",
+                condition: {
+                  coreLine: 1739,
+                  condition: "failed client authentication (the AS registers confidential clients)",
+                },
+                evidence: [
+                  {
+                    source: "Lifecycle request with client credentials for an unknown client",
+                    observation: `The public-client fixture has no secret to get wrong; the AS answered HTTP ${wrongSecret.status} to an unknown client id, not as failed client authentication.`,
+                  },
+                ],
+              }
+            : judgement(
             "Malformed request and failed client authentication",
             decide(errorCode(malformed, 400, "invalid_request"), errorCode(wrongSecret, 401, "invalid_client")),
             "A malformed request got 400 invalid_request, and failed client authentication got 401 invalid_client.",
@@ -3389,18 +3401,28 @@ const existingErasureClocks = defineCase(
   "7-1746-3",
   "token-family-repeated-delete-keeps-erasure-clocks",
   async (family) => {
-    established(
-      family.client.authentication === "confidential",
-      reason.fixture("confidential-client-ended-grant-s", "A confidential client for an ended grant's write")
-    );
-    const end = needed(
-      family.controls?.endGrant,
-      reason.control("tokens.controls.endGrant", "Owner control to issue an effective erasure instruction")
-    );
+    const confidential = family.client.authentication === "confidential";
+    const end = confidential
+      ? needed(
+          family.controls?.endGrant,
+          reason.control("tokens.controls.endGrant", "Owner control to issue an effective erasure instruction")
+        )
+      : undefined;
     const as = await oauth(family);
     const granted = await issue(family, as);
-    await end(granted.id, "delete");
-    const first = lifecycleObservation(await as.lifecycle(granted.id), granted.id);
+    // A public client's write is authenticated by its token, which must still be current (Core Section 7, Writes). The
+    // public client therefore issues the first delete itself, so it still holds a current credential for the repeat.
+    const credential = confidential ? undefined : granted.token;
+    if (end) {
+      await end(granted.id, "delete");
+    }
+    const written = end
+      ? undefined
+      : lifecycleObservation(await as.lifecycle(granted.id, credential, { pdpp_disposition: "delete" }), granted.id);
+    const first =
+      written && instructionIdOf(written) !== undefined
+        ? written
+        : lifecycleObservation(await as.lifecycle(granted.id, credential), granted.id);
     const before = object(first.answer?.erasure);
     const id = text(before.instruction_id);
     const accepted = epoch(before.accepted_at);
@@ -3416,9 +3438,24 @@ const existingErasureClocks = defineCase(
     // A short real pause, so an instruction recorded again by the repeat would carry a later time than the first.
     await new Promise<void>((resolve) => setTimeout(resolve, repeatPause.ms));
     const second = lifecycleObservation(
-      await as.lifecycle(granted.id, undefined, { pdpp_disposition: "delete" }),
+      await as.lifecycle(granted.id, credential, { pdpp_disposition: "delete" }),
       granted.id
     );
+    // The client's first delete ended the grant, and Core Section 7 (Writes) lets a write need a current token. When the
+    // AS refuses the repeat for lack of current authentication, no write that Core requires the AS to accept was made.
+    if (second.bound && second.answer?.error === "current_authentication_required") {
+      return {
+        byRecord: {
+          "7-1746-3": family.capture.attach(
+            unresolved(
+              "Repeated delete after an effective instruction",
+              "A repeated delete the public client's token still authenticates; the AS ended that token with the first delete"
+            ),
+            "lifecycle"
+          ),
+        },
+      };
+    }
     const decision = answerDecision(second, (answer) => {
       const next = object(answer.erasure);
       return (
