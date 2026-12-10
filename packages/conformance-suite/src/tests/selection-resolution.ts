@@ -655,10 +655,14 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
         decisive(control.decision.outcome)
       );
     }
-    if (!(timeSubject ? narrowedGrant(grantFrom(control.decision), fixture) : setupGrant(grantFrom(control.decision), fixture))) {
+    // The inclusion arm is not about which instance the owner selected, so its grant carries one client-facing handle.
+    const expectedGrant = timeSubject
+      ? narrowedGrant(grantFrom(control.decision), fixture)
+      : narrowedGrant(grantFrom(control.decision), fixture, oneInstanceHandle, DATE_RANGE);
+    if (!expectedGrant) {
       return !timeSubject && narrowingNotCarried(control.decision.outcome)
         ? narrowingSubjectNotRun(decisive(control.decision.outcome))
-        : fail("The matched authorization meeting the minimum did not issue the expected grant.");
+        : fail("The matched authorization meeting the minimum did not issue the expected grant.", decisive(control.decision.outcome));
     }
     const arm = timeSubject ? await select(fixture, both, choice) : await selectOrLocked(fixture, both, choice);
     if ("locked" in arm) {
