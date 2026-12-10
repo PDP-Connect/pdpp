@@ -30,9 +30,17 @@ export function wireVerdict(evaluation: WireEvaluation) {
       reason.fixture("usable-sanitized-lifecycle-captures", `Unusable observation. ${evaluation.problems.join(" ")}`)
     );
   }
-  const broken = evaluation.findings.filter(({ state }) => state === "violated");
+  // Core recommends this resend; missing it is not a violation of a mandatory requirement.
+  const resendFacet = "client-resends-a-report-refused-for-an-expired-credential";
+  const resendAdvice = evaluation.findings.filter(({ state, facet }) => state === "violated" && facet === resendFacet);
+  const broken = evaluation.findings.filter(({ state, facet }) => state === "violated" && facet !== resendFacet);
   if (broken.length) {
     return fail(broken.map(({ facet, detail }) => `${facet}: ${detail}`).join(" "));
+  }
+  if (resendAdvice.length) {
+    return notRun(
+      reason.fixture("lifecycle-resend-advice", `Recommendation not met: ${resendAdvice.map(({ detail }) => detail).join(" ")}`)
+    );
   }
   const open = evaluation.findings.filter(({ state }) => state === "unobserved");
   if (open.length || !evaluation.findings.length) {
@@ -613,7 +621,7 @@ export const LIFECYCLE_WIRE_OBSERVATION_CASES = [
   ),
   clientWireCase(
     "observed-client-resends-report-refused-for-expired-credential",
-    "A client sends again a report the AS refused because its credential had expired, once it holds a credential that authenticates the write.",
+    "A client should send again a report the AS refused because its credential had expired, once it holds a credential that authenticates the write.",
     "client-report-resend"
   ),
   clientWireCase(
