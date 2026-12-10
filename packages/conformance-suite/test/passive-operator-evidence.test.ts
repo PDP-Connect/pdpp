@@ -1134,6 +1134,7 @@ const RS_INTEGRITY_CASE = "RS-2/corrupted-grant-record-discloses-nothing-beyond-
 const UP_CASE = "3.0-1/live-passthrough-stays-within-upstream-grant";
 const OWNER_VIEW_CASE = "RS-21/owner-view-field-change-invalidates-checkpoint";
 const OWNER_VIEW_RESTART_CASE = "8.12-26/recorded-owner-view-sync-restart";
+const OWNER_VIEW_STREAMS = new URL("https://rs.example/query/streams/");
 
 function ownerViewSync(path = "/query/streams/items/records"): OwnerViewSyncEvidence {
   const context = {
@@ -1300,7 +1301,7 @@ it("a bare owner DELETE 405 with a Core header is still not a decoded refusal", 
 it("a structured owner-view 408 still leaves the continuation verdict unobserved", () => {
   const trace: Loose = ownerViewSync();
   trace.replay.response = { status: 408, code: "request_timeout", type: "api_error", version: "0.1", recordCount: 0 };
-  const result = evaluateOwnerViewSync(trace, new URL("https://rs.example/query/streams"));
+  const result = evaluateOwnerViewSync(trace, OWNER_VIEW_STREAMS);
   assert.equal(result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state, "unobserved");
 });
 
@@ -1892,7 +1893,7 @@ it("does not treat redirects, authentication failures, rate limits or server err
     const artifact = edited(ownerViewSync(), (draft: Loose) => {
       draft.replay.response = { status, recordCount: 0, version: "0.1" };
     });
-    const result = evaluateOwnerViewSync(artifact, new URL("https://rs.example/query/streams"));
+    const result = evaluateOwnerViewSync(artifact, OWNER_VIEW_STREAMS);
     assert.equal(
       result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state,
       "unobserved",
@@ -1911,22 +1912,44 @@ it("keeps an old-checkpoint acceptance violation when the unrelated fresh-sessio
     version: "0.1",
   };
   trace.changedResume.response = { status: 503, recordCount: 0, version: "0.1" };
-  const result = evaluateOwnerViewSync(trace, new URL("https://rs.example/query/streams"));
+  const result = evaluateOwnerViewSync(trace, OWNER_VIEW_STREAMS);
   assert.equal(result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state, "violated");
 });
 
 it("does not treat a replay 200 without a decoded terminal checkpoint as a violation", () => {
   const trace: Loose = ownerViewSync();
   trace.replay.response = { status: 200, recordCount: 0, version: "0.1" };
-  const result = evaluateOwnerViewSync(trace, new URL("https://rs.example/query/streams"));
+  const result = evaluateOwnerViewSync(trace, OWNER_VIEW_STREAMS);
   assert.equal(result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state, "unobserved");
 });
 
 it("fails a bound old-checkpoint replay that emits records without a terminal checkpoint", () => {
   const trace: Loose = ownerViewSync();
   trace.replay.response = { status: 200, recordCount: 1, version: "0.1" };
-  const result = evaluateOwnerViewSync(trace, new URL("https://rs.example/query/streams"));
+  const result = evaluateOwnerViewSync(trace, OWNER_VIEW_STREAMS);
   assert.equal(result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state, "violated");
+});
+
+it("attributes either owner-view checkpoint decision only when the recorded owner context matches", () => {
+  const fixture = ownerViewSync();
+  for (const [response, state] of [
+    [fixture.replay.response, "verified"],
+    [{ status: 200, recordCount: 1, version: "0.1" }, "violated"],
+  ] as const) {
+    const bound: OwnerViewSyncEvidence = { ...fixture, replay: { ...fixture.replay, response } };
+    const finding = (artifact: OwnerViewSyncEvidence) => {
+      const result = evaluateOwnerViewSync(artifact, OWNER_VIEW_STREAMS);
+      assert.deepEqual(result.problems, []);
+      return result.findings.find(({ facet }) => facet === "old-checkpoint-rejection")?.state;
+    };
+    assert.equal(finding(bound), state);
+
+    const unrelated: OwnerViewSyncEvidence = {
+      ...bound,
+      replay: { ...bound.replay, credentialSha256: sha("different synthetic owner credential") },
+    };
+    assert.equal(finding(unrelated), "unobserved");
+  }
 });
 
 it("leaves an owner view replay unverified when it reports history expiry before the issuance deadline", async () => {
