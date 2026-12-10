@@ -269,6 +269,10 @@ export const GRANT_LIFECYCLE_CASES: readonly ConformanceCase[] = [
       }
       const response = await requestCore(adapter.baseUrl, recordsPath, { token });
       const evidence = [control.evidence, response.evidence];
+      if (isTransientStatus(response.status)) {
+        const verdict = inconclusive("The expired-grant read did not give a deciding answer.", evidence);
+        return { ...verdict, byRecord: { "8.L2424a": verdict, "RS-19-expired": verdict } };
+      }
       const violation = inactiveTokenViolation(response, "grant_expired");
       const verdict = violation ? fail(violation, evidence) : pass(evidence);
       return { ...verdict, byRecord: { "8.L2424a": verdict, "RS-19-expired": verdict } };

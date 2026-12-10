@@ -162,6 +162,12 @@ const EXPIRED_CASE = "RS-19/expired-grant-refused";
 const BLANK: Served = { status: 200, json: {} };
 
 describe("RS-19 positive controls are decoded record lists", () => {
+  it("does not decide the expired-token duty on a temporary endpoint answer", async () => {
+    const result = await run(EXPIRED_CASE, (read) =>
+      read.role === "expired" ? { status: 429, json: { error: { code: "too_many_requests" } } } : conforming(read)
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+  });
   it("the conforming server passes", async () => {
     assert.equal(legacyOutcomeName((await run(REVOKED_CASE, conforming)).outcome), "pass");
     assert.equal(legacyOutcomeName((await run(EXPIRED_CASE, conforming)).outcome), "pass");
