@@ -167,7 +167,12 @@ export async function select(
       };
 }
 
-export async function finish(observed: Awaited<ReturnType<typeof select>>) {
+/**
+ * Approve the staged review. When the owner page the target served refused to let the owner approve, neither a grant nor
+ * a denial happened. A case whose Core line requires the AS to accept this request (`acceptRequired`) fails by that
+ * observation, labelled for review; any other case stays inconclusive, since it needs a grant or a denial.
+ */
+export async function finish(observed: Awaited<ReturnType<typeof select>>, options?: { acceptRequired?: boolean }) {
   if ("verdict" in observed) {
     return observed;
   }
@@ -175,6 +180,18 @@ export async function finish(observed: Awaited<ReturnType<typeof select>>) {
     return { decision: observed.refusal, review: undefined };
   }
   const decision = await observed.review.approve();
+  const page = decision?.outcome.ownerPageRefusal;
+  if (page) {
+    return {
+      verdict: options?.acceptRequired
+        ? fail(
+            `fail, under review: product page disables Approve for a Core-valid request. The owner page served at ${page.url} refused approval: ${page.reason}`
+          )
+        : inconclusive(
+            `The owner page served at ${page.url} refused approval (${page.reason}); neither a grant nor a denial happened.`
+          ),
+    };
+  }
   return decision
     ? { decision, review: observed.review }
     : { verdict: inconclusive("Approval returned no observed client result.") };
@@ -502,7 +519,9 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
   }
   const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.floor, FIXTURE.instantField] };
   const request = detail([{ ...stream, time_range: INSTANT_RANGE }], { access_mode: "single_use" });
-  const result = await finish(await select(fixture, request, { streams: [{ ...stream, timeRange: INSTANT_RANGE }] }));
+  const result = await finish(await select(fixture, request, { streams: [{ ...stream, timeRange: INSTANT_RANGE }] }), {
+    acceptRequired: true,
+  });
   if ("verdict" in result) {
     return result.verdict;
   }
@@ -1772,7 +1791,9 @@ export const SELECTION_RESOLUTION_CASES = [
     "The issued date-time constraint retains both submitted bounds unchanged, including offsets and fractional precision.",
     async (fixture) => {
       const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.minimum], time_range: INSTANT_RANGE };
-      const result = await finish(await select(fixture, detail([stream]), { streams: [{ name: FIXTURE.dateTime }] }));
+      const result = await finish(await select(fixture, detail([stream]), { streams: [{ name: FIXTURE.dateTime }] }), {
+        acceptRequired: true,
+      });
       if ("verdict" in result) {
         return result.verdict;
       }
@@ -1794,7 +1815,9 @@ export const SELECTION_RESOLUTION_CASES = [
     async (fixture) => {
       const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.minimum] };
       const request = (since: string) => detail([{ ...stream, time_range: { ...LEAP_SECOND_RANGE, since } }]);
-      const result = await finish(await select(fixture, request(LEAP_SECOND_RANGE.since), { streams: [stream] }));
+      const result = await finish(await select(fixture, request(LEAP_SECOND_RANGE.since), { streams: [stream] }), {
+        acceptRequired: true,
+      });
       if ("verdict" in result) {
         return result.verdict;
       }
