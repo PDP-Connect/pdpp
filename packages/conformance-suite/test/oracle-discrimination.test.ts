@@ -156,6 +156,30 @@ async function runAgainst(
     REVOCATION_TIMING.ceilingMs = 1500;
   }
   try {
+    if (caseId === "AS-2/time-range-without-consent-time-field-refused") {
+      // Since fb46e7e86e a request the AS accepts is judged by what owner review does with it (Core 1200 lets the AS
+      // refuse there), so a violating target needs a review to drive. The stand-in's review approves what its request
+      // path accepted: the defect accepts the time_range, so approval issues a grant; a clean target never gets here.
+      adapter.selectionFixture = async () =>
+        ({
+          submit: async (details: readonly unknown[]) => {
+            const stream = (details[0] as { streams?: { name: string; fields: string[] }[] }).streams?.[0];
+            const outcome = await adapter.submitSelection({
+              streams: stream ? [{ name: stream.name, fields: stream.fields }] : [],
+              timeRange: { since: "2026-01-01T00:00:00Z" },
+            });
+            return {
+              outcome,
+              choose: async () => ({
+                review: {
+                  shown: {},
+                  approve: async () => ({ outcome: { status: 200, body: { authorization_details: [{}] } } }),
+                },
+              }),
+            };
+          },
+        }) as never;
+    }
     // This synthetic declaration explicitly supports field-by-field selection.
     const declaredStreams =
       caseId === "AS-2/declared-field-accepted"

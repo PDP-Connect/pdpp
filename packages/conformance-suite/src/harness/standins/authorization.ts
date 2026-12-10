@@ -691,6 +691,11 @@ export function createAuthorizationStandIn(
     ) {
       return;
     }
+    // The AS-1 fault accepts an unknown detail type. The probe is one entry since eb345be519 (it was an unknown entry
+    // beside a valid one), so the fault accepts that lone entry too.
+    if (fault === "AS-1" && detail.type !== DATA_ACCESS && detail.type !== RECOVERY) {
+      return detail;
+    }
     if (detail.type === RECOVERY) {
       const ids = detail.grant_ids;
       if (
