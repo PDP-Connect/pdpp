@@ -386,6 +386,7 @@ export type TokenLifecycleFault =
   | "AS-18b"
   | "S10-token-security-3"
   | "P4-5"
+  | "S10-revocation-19"
   | "P5-2"
   | "P5-4"
   | "P8-2"
@@ -446,6 +447,7 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "AS-18b",
   "S10-token-security-3",
   "P4-5",
+  "S10-revocation-19",
   "P5-2",
   "P5-4",
   "P8-2",
