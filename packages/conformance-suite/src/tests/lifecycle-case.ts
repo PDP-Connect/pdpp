@@ -25,6 +25,15 @@ export const object = (value: unknown): WireObject =>
 export const iso = (millis: number): string => new Date(millis).toISOString();
 export const time = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : Number.NaN);
 
+/**
+ * Instants for the cases that run on the product's real clock. T0 is the case's own start; HOUR and DAY are short
+ * real spans with the same ordering as the virtual clock in held-data.ts, so a whole case waits under two minutes.
+ * The product is never moved: the kit configures the grant's real lifetime and advanceTo sleeps until each instant.
+ */
+export const REAL_HOUR = 3_000;
+export const REAL_DAY = 12_000;
+export const realTimeClock = () => ({ T0: Date.now(), HOUR: REAL_HOUR, DAY: REAL_DAY });
+
 export type LifecycleClient = (
   grant: LifecycleGrantFixture,
   fields?: Readonly<Record<string, string>>,

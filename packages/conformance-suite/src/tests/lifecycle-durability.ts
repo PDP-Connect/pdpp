@@ -27,6 +27,7 @@ import {
   object,
   REVOCATION_PROPAGATION,
   readExchange,
+  realTimeClock,
   recorded,
   refreshExchange,
   time,
@@ -205,11 +206,15 @@ const expiry = (advanceElection: boolean) =>
           reason.control("lifecycleDeployment.open.read", "No normal read endpoint for a before and after control.")
         );
       }
-      const deadline = T0 + DAY;
-      const grant = await fixture.issue({ expiresAt: deadline, tokenExpiresAt: deadline });
+      const { T0, HOUR, DAY } = realTimeClock();
+      // Real-time case: the kit configures the grant's real lifetime to end at the requested instant; the observed
+      // ending is the deadline. The access token is the product's fixed one-hour token, which outlives the grant.
+      const requested = T0 + DAY;
+      const grant = await fixture.issue({ expiresAt: requested });
+      const deadline = grant?.expiresAt ?? requested;
       if (
         !grant ||
-        grant.expiresAt !== deadline ||
+        deadline < requested ||
         grant.tokenExpiresAt < deadline ||
         (await fixture.read(grant.accessToken)) !== 200
       ) {
@@ -1486,9 +1491,12 @@ const heldDataAtExpiry = (elected: boolean) =>
       : "An expired grant with no election answers expired and permitted.",
     "protocol-visible",
     async (fixture, query) => {
-      const deadline = T0 + DAY;
-      const grant = await fixture.issue({ expiresAt: deadline, tokenExpiresAt: deadline });
-      if (!grant || grant.expiresAt !== deadline || !matches(entry(await query(grant), grant), "active", "permitted")) {
+      const { T0, HOUR, DAY } = realTimeClock();
+      // Real-time case: the deadline is the grant's observed ending (see expiry above); no token deadline is requested.
+      const requested = T0 + DAY;
+      const grant = await fixture.issue({ expiresAt: requested });
+      const deadline = grant?.expiresAt ?? requested;
+      if (!grant || deadline < requested || !matches(entry(await query(grant), grant), "active", "permitted")) {
         return notRun(
           reason.fixture("active-grant-with-controlled-expiry", "No observable active grant with a controlled expiry.")
         );

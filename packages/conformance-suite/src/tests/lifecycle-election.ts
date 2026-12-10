@@ -7,7 +7,7 @@ import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecyc
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
-import { entry, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
+import { entry, lifecycleCase, lifecycleControlGap, matches, object, realTimeClock, time } from "./lifecycle-case.ts";
 
 function hasLifecycleAnswer(response: PdppResponse, grant: LifecycleGrantFixture): boolean {
   const answer = entry(response, grant);
@@ -35,6 +35,16 @@ async function elect(fixture: LifecycleFixture) {
   const expiresAt = T0 + 5 * DAY;
   const grant = await fixture.issue({ expiresAt, tokenExpiresAt: expiresAt });
   if (!grant || grant.expiresAt !== expiresAt) {
+    return null;
+  }
+  const election = await fixture.ownerErase(grant.grantId, "at-end");
+  return { grant, election };
+}
+
+/** The real-clock variant of elect: the grant ends at the requested instant; the observed ending is the reference. */
+async function electOnRealClock(fixture: LifecycleFixture, expiresAt: number) {
+  const grant = await fixture.issue({ expiresAt });
+  if (!grant || grant.expiresAt < expiresAt) {
     return null;
   }
   const election = await fixture.ownerErase(grant.grantId, "at-end");
@@ -101,7 +111,9 @@ const becomesImmediate = lifecycleCase(
   "Immediate erasure activates the same advance election and later keep, delay, retry or fresh authorization cannot undo it.",
   "protocol-visible",
   async (fixture, query) => {
-    const setup = await elect(fixture);
+    // Real-time case (see realTimeClock): the instants below are short real spans starting at this case's start.
+    const { T0, HOUR, DAY } = realTimeClock();
+    const setup = await electOnRealClock(fixture, T0 + 5 * DAY);
     if (!(setup?.election.acknowledged && setup.election.instruction)) {
       return notRun(
         reason.fixture(
