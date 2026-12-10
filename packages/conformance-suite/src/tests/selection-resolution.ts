@@ -1445,12 +1445,28 @@ export const SELECTION_RESOLUTION_CASES = [
     "empty-stream-permission-minimum",
     "On an independently observed empty stream, owner narrowing to the exact field and date minima still issues the approved grant.",
     async (fixture) => {
-      if ((await arrange("countItems", async () => fixture.countItems?.())) !== 0) {
+      // The stream is the fixture's date-time stream, which the deployment declares and holds no records in for this owner.
+      // The owner's own read must show it empty before the request; a stream the suite assumed empty decides nothing.
+      if ((await arrange("countRecords", async () => fixture.countRecords?.(FIXTURE.dateTime))) !== 0) {
         return notRun(
-          reason.control("seed", "Requires an independent owner read observing zero records before authorization.")
+          reason.control(
+            "seed",
+            `Requires an independent owner read observing zero records in ${FIXTURE.dateTime} before authorization.`
+          )
         );
       }
-      const result = await narrowingControl(fixture);
+      const stream = {
+        name: FIXTURE.dateTime,
+        fields: [FIXTURE.minimum],
+        time_range: INSTANT_MINIMUM_CEILING,
+        minimum: { fields: [FIXTURE.minimum], time_range: instantMinimum },
+        necessity: "required",
+      };
+      const result = await finish(
+        await select(fixture, detail([stream]), {
+          streams: [{ name: stream.name, fields: stream.minimum.fields, timeRange: instantMinimum }],
+        })
+      );
       if ("verdict" in result) {
         return result.verdict;
       }
@@ -1462,7 +1478,10 @@ export const SELECTION_RESOLUTION_CASES = [
       if (grant === undefined && outcome.errorCode === undefined && isNonDecision(outcome.status)) {
         return inconclusive(`The empty-stream authorization returned HTTP ${outcome.status}, which is not a decision.`);
       }
-      return grant !== undefined && exactRow(grant.streams, fixture)
+      const row = singleStream(grant?.streams);
+      return row?.name === stream.name &&
+        exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]) &&
+        isDeepStrictEqual(row.time_constraint, { field: FIXTURE.instantField, type: "date-time", ...instantMinimum })
         ? pass(decisive(outcome))
         : fail(
             "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records."
