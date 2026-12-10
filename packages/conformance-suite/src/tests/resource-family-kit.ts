@@ -157,6 +157,11 @@ export class Observation {
     return this.problems.length > 0;
   }
 
+  /** Whether a leg already went unanswered, so the outcome is at best inconclusive. */
+  get undecided(): boolean {
+    return this.unresolvedLegs.length > 0;
+  }
+
   /**
    * The case cannot go on for want of a control, an input or a fixture. A failure already observed still decides it;
    * with none, the case is Not run for that need. A missing input never hides what was seen.

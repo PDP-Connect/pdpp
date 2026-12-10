@@ -26,7 +26,7 @@ import {
   observeLeg,
   servedHandle,
 } from "./resource-family-kit.ts";
-import { observeSubjectPrivacy } from "./resource-family-subject.ts";
+import { introspectionMark, observeSubjectPrivacy, requireSubjectWitness } from "./resource-family-subject.ts";
 
 /**
  * Runs a case body and lets a failure it already observed win over an input the body then found missing: a
@@ -500,6 +500,7 @@ const selfExport = defineCase("owner-reads-records-without-a-grant", ["RS-13", "
 const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"], (family) => {
   const { instances, records, streams: names } = family.fixture.cast;
   const seen = new Observation("Client reads", true);
+  const mark = introspectionMark(family);
   return observing(seen, async () => {
     const grant = await grantOf(family, [
       { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
@@ -530,6 +531,10 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
       query: instanceQuery(family, handle),
     });
     clean("not-found error", absent);
+    if (seen.undecided) {
+      // An unanswered read stays inconclusive; the shape guards below would turn it into a missing fixture.
+      return;
+    }
     if (streams.status !== 200 || !dataOf(streams).some((row) => row.name === names.primary)) {
       throw stop.fixture(
         "decoded-stream-listing-names-listing",
@@ -560,6 +565,7 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
         `A decoded not-found refusal for ${records.absent} (the read returned ${absent.status})`
       );
     }
+    requireSubjectWitness(family, seen, grant, internalId, mark);
   });
 });
 

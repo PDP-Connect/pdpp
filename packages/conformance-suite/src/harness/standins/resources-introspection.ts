@@ -602,10 +602,9 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       ...(boundary.authenticated === undefined ? {} : { authenticated: boundary.authenticated }),
       ...(boundary.matched === undefined ? {} : { tokenMatched: boundary.matched }),
       ...(json === undefined ? {} : { floorProblems: floorProblems(object(json)) }),
-      ...(separate && {
-        receivedAt,
-        context: capturedContext(object(json), Object.keys(extensions.get(token) ?? {})),
-      }),
+      ...(separate && { receivedAt }),
+      // The decoded answer, for local comparisons only: the subject-identifier cases need it in either topology.
+      context: capturedContext(object(json), Object.keys(extensions.get(token) ?? {})),
       inbound,
       ...(heldAnswer && { heldAnswer }),
       // The configured endpoint without its query: a token sent in the query is never recorded.
