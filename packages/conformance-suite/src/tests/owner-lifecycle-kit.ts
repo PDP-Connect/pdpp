@@ -174,7 +174,7 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
     return snapshot;
   }
   const inventory = captures?.endingInventory;
-  const { introspect, openDirectReads } = history;
+  const { introspect, openDirectReads, historyCurrency } = history;
   return {
     ...history,
     ...(captures && {
@@ -239,6 +239,9 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
             }
           ),
       };
+    }),
+    ...(historyCurrency && {
+      historyCurrency: () => captured(historyCurrency(), endpoints?.historyCurrency, "GET", "owner history currency"),
     }),
     read: (grant) =>
       captured(history.read(grant), endpoints?.read, "GET", "ordinary protected read", { bearer: grant.accessToken }),

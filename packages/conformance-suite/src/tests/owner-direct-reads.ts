@@ -209,7 +209,46 @@ const ordered = ownerCase("direct-reads-use-acknowledged-terminal-events", ["7.2
   };
 });
 
+/** A missing or malformed current status cannot be treated as a current history. */
+export function reportedHistoryCurrency(reply: Pick<PdppResponse, "status" | "json">): boolean | undefined {
+  const value = object(reply.json).current;
+  return reply.status === 200 && typeof value === "boolean" ? value : undefined;
+}
+
+async function currentOnOrdinaryRead(fixture: OwnerHistoryFixture) {
+  const readCurrency = needOwnerEvidence(
+    fixture.ownerHistory.historyCurrency,
+    reason.control("ownerHistory.historyCurrency", "An independently captured owner response stating whether history is current")
+  );
+  const beforeCurrency = await decidingRun(() => readCurrency());
+  const ended = await decidingRun(() => issue(fixture));
+  const live = await decidingRun(() => issue(fixture));
+  const before = await decidingRun(() => fixture.ownerHistory.read(ended));
+  needOwnerEvidence(allowed(before), reason.fixture("readable-grant-before-ending", "An ordinary direct read succeeds before the ending"));
+  const acknowledgement = await decidingRun(() => recordedEnding(fixture, ended, "delete"));
+  const endedRead = await decidingRun(() => fixture.ownerHistory.read(ended));
+  const currentRead = await decidingRun(() => fixture.ownerHistory.read(live));
+  const afterCurrency = await decidingRun(() => readCurrency());
+  const history = [beforeCurrency, afterCurrency].map(reportedHistoryCurrency);
+  needOwnerEvidence(
+    ![beforeCurrency, afterCurrency].some(unboundCapture) && history.every(value => value !== undefined),
+    reason.fixture("observed-current-history", "Bound owner history responses with explicit current values before and after")
+  );
+  const endedIsDenied = refusedRead(endedRead) && typeof object(body(endedRead).error).code === "string";
+  return {
+    "7.23-9": observed(
+      history.every(value => value === true) && endedIsDenied && allowed(currentRead),
+      "The owner history was current on both sides of the acknowledged ending. The direct read refused the ended grant and served the still-current grant.",
+      [beforeCurrency, before, acknowledgement, endedRead, currentRead, afterCurrency],
+      decided(endedRead) && decided(currentRead)
+    ),
+  };
+}
+
 const current = ownerCase("direct-authorization-establishes-current-history", ["7.23-9"], async (fixture) => {
+  if (!fixture.ownerHistory.openDirectReads) {
+    return await currentOnOrdinaryRead(fixture);
+  }
   const history = await open(fixture);
   const ended = await issue(fixture);
   const live = await issue(fixture);

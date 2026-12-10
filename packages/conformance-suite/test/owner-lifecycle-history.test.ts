@@ -8,13 +8,21 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { OwnerEndingScope, OwnerLifecycleFixture } from "../src/harness/owner-lifecycle.ts";
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
-import { OWNER_DIRECT_READ_CASES } from "../src/tests/owner-direct-reads.ts";
+import { OWNER_DIRECT_READ_CASES, reportedHistoryCurrency } from "../src/tests/owner-direct-reads.ts";
 import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "../src/tests/owner-lifecycle-authority.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructions.ts";
 import { REAL_PAUSE } from "../src/tests/owner-lifecycle-kit.ts";
 import { OWNER_REPORT_CASES } from "../src/tests/owner-lifecycle-reports.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+test("ordinary history evidence distinguishes current, non-current, and unknown answers", () => {
+  assert.equal(reportedHistoryCurrency({ status: 200, json: { current: true } }), true);
+  assert.equal(reportedHistoryCurrency({ status: 200, json: { current: false } }), false);
+  assert.equal(reportedHistoryCurrency({ status: 200, json: { current: "true" } }), undefined);
+  assert.equal(reportedHistoryCurrency({ status: 200, json: {} }), undefined);
+  assert.equal(reportedHistoryCurrency({ status: 503, json: { current: true } }), undefined);
+});
+
 
 const cases = [
   ...OWNER_ENDING_CASES,
