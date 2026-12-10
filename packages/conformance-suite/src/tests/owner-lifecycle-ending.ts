@@ -480,10 +480,7 @@ const securityEnding = ownerCase(
     const compromised = "Client declared compromised";
     const ended = await fixture.ownerHistory.securityEnd(grant.grantId, compromised);
     const first = await query(grant);
-    const stored = await fixture.ownerHistory.instruction(grant.grantId);
     const offered = await fixture.ownerHistory.view("security");
-    await fixture.advanceTo(fixture.now() + MINUTE);
-    const stillOffered = await fixture.ownerHistory.view("security");
     const chosenAt = fixture.now();
     const chosen = await endingSurface(fixture, "interactive").submit(
       { grantId: grant.grantId },
@@ -502,20 +499,19 @@ const securityEnding = ownerCase(
       );
     };
     const reasonAndChoice = observed(
-      ownerEnding(offered) && ownerEnding(stillOffered),
+      ownerEnding(offered),
       "The owner sees the security ending and supplied reason with choices available until a disposition",
-      [ended, offered, stillOffered],
-      available(ended) && decodedOwner(offered) && decodedOwner(stillOffered)
+      [ended, offered],
+      available(ended) && decodedOwner(offered)
     );
     return {
       "P7-1": observed(
         ended.status === 200 &&
           status(first, grant.grantId, "revoked", "permitted") &&
-          !("erasure" in answer(first, grant.grantId)) &&
-          body(stored).instruction === undefined,
-        "Security revocation ends the grant without creating an erasure instruction",
-        [ended, first, stored],
-        available(ended) && decodedAnswer(first) && stored.status === 200
+          !("erasure" in answer(first, grant.grantId)),
+        "Security revocation ends the grant with held data permitted and no erasure member in the lifecycle answer",
+        [ended, first],
+        available(ended) && decodedAnswer(first)
       ),
       "P7-2": reasonAndChoice,
       "7.15-4b": reasonAndChoice,

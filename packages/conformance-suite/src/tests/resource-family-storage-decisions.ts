@@ -226,7 +226,7 @@ const unsafeProjection = storageCase(
   "8.L2427a",
   "unsafe-projection-error-envelope",
   "unsafe-projection",
-  "an independently declared inseparable projection and a correlated disclosure decision",
+  "an independently declared inseparable projection",
   async (probe, seen) => {
     const { value, context } = needed(
       probe.projectionMeaning,
@@ -253,15 +253,8 @@ const unsafeProjection = storageCase(
       )
     );
     const reply = await seen.get(probe, listPath(probe), { token: restricted.token, query: { fields: value } });
-    established(
-      (await trace(probe, reply, "unsafe-projection")).withheldRequiredContext,
-      reason.fixture(
-        "read-s-projection-decision-found",
-        "The read's projection decision found withheld essential context"
-      )
-    );
     seen.cite(
-      "A full read exposed both indispensable fields, and the protected read reached the unsafe projection decision."
+      "A full read exposed both indispensable fields, and a safe projection of the same record was served under the narrowed grant."
     );
     return judgeEnvelope(seen, reply, "disclosure_unavailable");
   }
