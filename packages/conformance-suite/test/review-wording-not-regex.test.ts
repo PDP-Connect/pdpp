@@ -169,6 +169,32 @@ test("unrecognized processor wording is left for review without changing functio
   }
 });
 
+test("technical prevention is judged only for the independent-recipient duty, not explicit disclaimers", async () => {
+  const results = await observe(
+    PROCESSORS,
+    editRows((row) => {
+      if (row.facet === "independent-recipient-restriction") {
+        return [row, { ...row, text: "Nothing technically prevents the app from sharing data." }];
+      }
+      if (row.facet === "processor-acting-for-client") {
+        return [row, { ...row, text: "The local dialog technically prevents double submission." }];
+      }
+      return [row];
+    })
+  );
+  assert.equal(resultFor(results, "AS-56c").outcome, "pass");
+
+  const contradicted = await observe(
+    PROCESSORS,
+    editRows((row) =>
+      row.facet === "independent-recipient-restriction"
+        ? [{ ...row, text: "This restriction technically prevents onward disclosure." }]
+        : [row]
+    )
+  );
+  assert.equal(resultFor(contradicted, "AS-56c").outcome, "fail");
+});
+
 test("unrecognized envelope wording is not an established omission", async () => {
   const rawText = "A compact identity accompanies conveyed entries throughout.";
   const results = await observe("AS-31a/authorization-family-", (review) => ({
