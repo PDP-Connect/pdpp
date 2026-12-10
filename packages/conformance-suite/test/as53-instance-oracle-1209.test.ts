@@ -34,7 +34,7 @@ const binding: SelectionInstanceBinding = {
 };
 const main = {
   name: FIXTURE.stream,
-  fields: [FIXTURE.floor, FIXTURE.minimum],
+  fields: [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable],
   required_fields: [FIXTURE.floor],
   instance_ids: [alias],
   time_constraint: { field: FIXTURE.timeField, type: "date", ...DATE_RANGE },
@@ -144,13 +144,10 @@ test("an extra stream, extra instance, changed grant term, or missing required r
   assert.deepEqual(results.map(({ outcome }) => outcome), ["fail", "fail", "fail", "fail"]);
 });
 
-test("the owner keeps the ineligible optional stream selected, so its absence is the AS's decision", async () => {
+test("the owner approves each review as presented, so the optional stream's absence is the AS's decision", async () => {
   const choices: unknown[] = [];
   const verdict = await run(issued([main], [binding]), refused, choices);
   assert.equal(verdict.outcome, "pass");
-  const names = (choice: unknown) =>
-    ((choice as { streams: { name: string }[] }).streams ?? []).map(({ name }) => name);
-  // choices[0] is the matched control; the refusal and the optional fallback both keep both streams.
-  assert.deepEqual(names(choices[1]), [FIXTURE.stream, FIXTURE.optional]);
-  assert.deepEqual(names(choices[2]), [FIXTURE.stream, FIXTURE.optional]);
+  // choices[0] is the matched control; the refusal and the optional fallback are approved as presented too.
+  assert.deepEqual(choices, [undefined, undefined, undefined]);
 });

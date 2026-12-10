@@ -370,7 +370,7 @@ function optionalIneligibleGrantVerdict(
   refusedRequired: SelectionOutcome
 ): CaseVerdict {
   const grant = grantFrom(decision);
-  if (!narrowedGrant(grant, fixture, (value) => soleInstanceHandle(value) !== undefined, DATE_RANGE)) {
+  if (!narrowedGrant(grant, fixture, oneInstanceHandle, DATE_RANGE, PLAIN_FIELDS)) {
     return fail("The optional result granted an ineligible stream or changed the approved disclosure.");
   }
   const observed = observedOwnerInstance(grant, fixture.clientId, decision.instanceBindings);
@@ -2073,11 +2073,11 @@ export const SELECTION_RESOLUTION_CASES = [
     "required-ineligible-stream-denies-and-optional-is-unapproved",
     "An eligible optional stream can be issued. Once ineligible, its required detail is denied and a successful optional result omits it.",
     async (fixture) => {
-      // The owner keeps both streams with the request's own time window: the claim is about eligibility, so no date
-      // narrowing is set up (the owner page of this kind of target offers a date-time control for a date field).
-      const keepBoth = { streams: [fieldMinimum, optional] };
+      // The owner approves each review as presented, with no narrowing: Core 1250 only lets an AS offer narrowing (MAY),
+      // and this record's subject is eligibility, not narrowing. Vana's owner page cannot carry a narrowing edit through
+      // to an approval (a date window is refused, any other edit answers stale_review), so a narrowed control never runs.
       const mustKeepBoth = detail([required, { ...optional, necessity: "required" }]);
-      const control = await finish(await select(fixture, mustKeepBoth, keepBoth));
+      const control = await finish(await select(fixture, mustKeepBoth, undefined));
       if ("verdict" in control) {
         return control.verdict;
       }
@@ -2100,7 +2100,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const arm = async (handle: string): Promise<CaseVerdict> => {
         const ineligible = { ...optional, instance_ids: [handle] };
         const after = await finish(
-          await select(fixture, detail([required, { ...ineligible, necessity: "required" }]), keepBoth)
+          await select(fixture, detail([required, { ...ineligible, necessity: "required" }]), undefined)
         );
         if ("verdict" in after) {
           return after.verdict;
@@ -2110,7 +2110,7 @@ export const SELECTION_RESOLUTION_CASES = [
         }
         // The owner keeps the ineligible optional stream selected, so its absence from the grant is the AS's own
         // decision to treat it as unapproved, not the owner's omission.
-        const optionalResult = await finish(await select(fixture, detail([required, ineligible]), keepBoth));
+        const optionalResult = await finish(await select(fixture, detail([required, ineligible]), undefined));
         if ("verdict" in optionalResult) {
           return optionalResult.verdict;
         }
