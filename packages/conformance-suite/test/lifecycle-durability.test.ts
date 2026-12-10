@@ -35,7 +35,6 @@ const CLOCK_BARRED = [
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
 const RETENTION_STATEMENT = /statement of the complete grant scope/u;
 const ORDERING_STATEMENT = /statement of the transaction ordering/u;
-const POSITIVE_LIFETIME = /cache lifetime of 600000 ms/u;
 const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
 
 const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
@@ -64,6 +63,13 @@ const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
 // Retiring a token, restoring acknowledged history, and returning a lifecycle
 // result are distinct boundaries. The fixture returns actual protocol replies
 // over loopback while each defect changes one target behavior.
+// These three wait in real time for a short product lifetime; test/real-lifetime-cases.test.ts and
+// test/token-lifecycle-real-time.test.ts run them against a stand-in started with that lifetime.
+const WAITS_IN_REAL_TIME = [
+  "/first-single-use-read-window-closes-at-expiry",
+  "/D1a-positive-cache-expires-by-sixty-seconds",
+  "/D1a-positive-cache-never-outlives-token-exp",
+];
 for (const scenario of [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
@@ -76,7 +82,7 @@ for (const scenario of [
   ...LIFECYCLE_ORDERING_CASES,
   ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
   ...LIFECYCLE_RECORDED_EVENT_CASES,
-]) {
+].filter(({ caseId }) => !WAITS_IN_REAL_TIME.some((suffix) => caseId.endsWith(suffix)))) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
     if ((CLOCK_BARRED as readonly string[]).includes(scenario.caseId)) {
       const barred = await runCase(scenario, makeContext(createTarget(), []));
@@ -238,19 +244,8 @@ it("partial-multi-grant recovery accepts a committed but unacknowledged delete a
   assert.ok(legacyDetail(replaced).includes("retry changed a recorded result"), legacyDetail(replaced));
 });
 
-it("fails a cache that reports a lifetime over 60 seconds even when its reads still stop in time", async () => {
-  const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) =>
-    caseId.endsWith("/D1a-positive-cache-expires-by-sixty-seconds")
-  );
-  assert.ok(scenario);
-  const result = await runCase(scenario, makeContext(createTarget("report-cache-lifetime-over-sixty-seconds"), []));
-  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
-  assert.match(legacyDetail(result), POSITIVE_LIFETIME);
-});
-
 it("accepts the grant deadline as the first-token deadline and fresh consent for a linked control on upgrade", async () => {
   for (const [suffix, variant] of [
-    ["first-single-use-read-window-closes-at-expiry", "single-use-token-ends-with-grant"],
     ["upgrade-requires-fresh-consent-for-unlinked-family", "require-fresh-consent-for-all-families"],
   ] as const) {
     const scenario = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.endsWith(suffix));

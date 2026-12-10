@@ -19,12 +19,7 @@ type Read = Awaited<ReturnType<LifecycleIntrospectionProbe["read"]>>;
 /** Decide what a read returns. `subject` is the first issued token; `controlReads` counts the earlier reads of any other token. */
 type Override = (read: Read, who: { readonly subject: boolean; readonly controlReads: number }) => Read;
 
-/** A probe for an RS that keeps no positive cache: the cache observation is absent, not zero. */
-function withoutCached({ cached: _cached, ...rest }: LifecycleIntrospectionProbe): LifecycleIntrospectionProbe {
-  return rest;
-}
-
-function targetWith(override: Override, defect?: LifecycleDefect, declaresNoCache = false): TargetAdapter {
+function targetWith(override: Override, defect?: LifecycleDefect): TargetAdapter {
   const deployment = createLifecycleDeployment(defect);
   return {
     baseUrl: "https://fixture.invalid",
@@ -43,9 +38,6 @@ function targetWith(override: Override, defect?: LifecycleDefect, declaresNoCach
     },
     lifecycleDeployment: {
       ...deployment,
-      ...(declaresNoCache
-        ? { capabilities: { "introspection-cache": { supported: false, source: "unit test: the RS keeps no cache" } } }
-        : {}),
       open: async (time) => {
         const fixture = await deployment.open(time);
         if (!fixture?.introspectionProbe) {
@@ -53,7 +45,7 @@ function targetWith(override: Override, defect?: LifecycleDefect, declaresNoCach
         }
         const issued: string[] = [];
         let controlReads = 0;
-        const probe = declaresNoCache ? withoutCached(fixture.introspectionProbe) : fixture.introspectionProbe;
+        const probe = fixture.introspectionProbe;
         const wrapped: LifecycleFixture = {
           ...fixture,
           issue: async (options) => {
@@ -97,8 +89,6 @@ const CASES = [
   "D1a-restored-cache-keeps-original-lifetime",
   "D1a-restored-cache-honors-original-read-deadline",
   "D1-restored-records-refuse-revoked-grant-after-cache-bound",
-  "D1a-positive-cache-expires-by-sixty-seconds",
-  "D1a-positive-cache-never-outlives-token-exp",
   "D1a-late-positive-introspection-cannot-authorize-records",
   "D1a-clock-rollback-keeps-original-cache-lifetime",
 ] as const;
@@ -127,42 +117,9 @@ const noLiveControlFrom =
     subject || controlReads < firstDenied ? read : { ...read, authorized: false, status: 403 };
 it("a served revoked grant fails even when the control grant cannot be read", async () => {
   for (const [suffix, defect, denyFrom] of [
-    ["D1a-positive-cache-expires-by-sixty-seconds", "serve-cache-past-sixty-seconds", 0],
-    ["D1a-positive-cache-never-outlives-token-exp", "cache-ignores-token-exp", 0],
     ["D1a-clock-rollback-keeps-original-cache-lifetime", "clock-rollback-extends-cache", 1],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: Each case opens and closes a separate test service.
     assert.equal(await outcomeOf(suffix, noLiveControlFrom(denyFrom), defect), "fail", suffix);
   }
-});
-
-// With no cache declared, the warm read is the first subject read; every later subject read is after the window.
-const afterWindow = (served: boolean): Override => {
-  let subjectReads = 0;
-  return (read, { subject }) => {
-    if (!subject) {
-      return read;
-    }
-    subjectReads += 1;
-    if (subjectReads === 1) {
-      return read;
-    }
-    return served ? { ...read, authorized: true, status: 200 } : { ...read, authorized: false, status: 401 };
-  };
-};
-const sixtySecondsWithoutCache = (override: Override) => {
-  const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) =>
-    caseId.endsWith("/D1a-positive-cache-expires-by-sixty-seconds")
-  );
-  assert.ok(scenario);
-  return runCase(scenario, makeContext(targetWith(override, undefined, true), []));
-};
-it("D1a sixty-seconds is decided by the read after the window when the RS declares no introspection cache", async () => {
-  const result = await sixtySecondsWithoutCache(afterWindow(false));
-  assert.equal(legacyOutcomeName(result.outcome), "pass");
-  assert.notEqual(result.reason?.code, "input:capability:introspection-cache");
-});
-it("D1a sixty-seconds is decided by the read after the window when the RS declares no introspection cache and serves the revoked grant after the window", async () => {
-  const result = await sixtySecondsWithoutCache(afterWindow(true));
-  assert.equal(legacyOutcomeName(result.outcome), "fail");
 });
