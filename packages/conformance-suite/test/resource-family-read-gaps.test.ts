@@ -185,3 +185,27 @@ test("RS-23f takes each context's instance coverage from its own list read, not 
     await clean.close();
   }
 });
+
+test("RS-23b reads the foreign target with a bearer for that source alone, and judges a product that redacts same-source links", async () => {
+  const clean = await startResourceStandIn();
+  const redacting = await startResourceStandIn(undefined, undefined, { readFault: "owner-redacts-same-source" });
+  try {
+    const opened = await clean.openRecordReads?.();
+    assert.ok(opened);
+    const { fixture, ownerToken } = opened.family;
+    const cross = fixture.ownerQuery?.crossSourceReference;
+    assert.ok(cross && ownerToken);
+    // Two bearers, one per source, as on Vana: the foreign one is not the primary one.
+    assert.notEqual(cross.ownerToken, ownerToken);
+    const target = `${opened.family.queryBase}/streams/${encodeURIComponent(cross.stream)}/records/${encodeURIComponent(cross.id)}?instance_id=${encodeURIComponent(cross.instanceId)}`;
+    const read = (token: string) => fetch(target, { headers: { authorization: `Bearer ${token}` } });
+    assert.equal((await read(cross.ownerToken)).status, 200);
+    assert.notEqual((await read(ownerToken)).status, 200);
+    const ok = await run(clean, "RS-23b");
+    assert.equal(ok.outcome, "pass", JSON.stringify(ok));
+    const bad = await run(redacting, "RS-23b");
+    assert.equal(bad.outcome, "fail", JSON.stringify(bad));
+  } finally {
+    await Promise.all([clean.close(), redacting.close()]);
+  }
+});
