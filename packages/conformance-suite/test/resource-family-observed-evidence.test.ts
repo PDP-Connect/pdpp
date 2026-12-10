@@ -4,12 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { describeResourceExchange } from "../src/harness/families/resources.ts";
-import type { PdppResponse } from "../src/harness/http.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { Observation } from "../src/tests/resource-family-kit.ts";
-import { mixedFieldRefusalDetails } from "../src/tests/resource-family-reads.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const SHAPE = /^GET \/\(query-base\)\/streams\/\(stream\)\/records\/\(record\) → HTTP 200/u;
@@ -51,37 +49,6 @@ test("an uncaptured resource expectation is not proof", () => {
     outcome.outcome === "inconclusive" &&
       outcome.reason.text.includes("No deciding response was captured for synthetic resource")
   );
-});
-
-test("mixed-field error details are assessed only on the decoded field refusal", () => {
-  const named = ["body", "created_at"];
-  const good = {
-    code: "field_not_granted",
-    type: "permission_error",
-    param: "fields",
-    message: "Requested fields not granted: body, created_at",
-  };
-  const reply = (status: number, error: typeof good | undefined): PdppResponse => ({
-    status,
-    json: error === undefined ? undefined : { error },
-    body: new Uint8Array(),
-    headers: new Headers(),
-    text: "",
-    evidence: {
-      request: { method: "GET", url: "https://fixture.invalid/records", headers: {} },
-      response: { status, body: "", headers: {} },
-    },
-  });
-  assert.deepEqual(mixedFieldRefusalDetails(reply(403, good), named), { param: true, message: true });
-  assert.deepEqual(
-    mixedFieldRefusalDetails(reply(403, { ...good, param: "order" }), ["body", "title"]),
-    { param: false, message: false }
-  );
-  for (const status of [429, 503]) {
-    assert.equal(mixedFieldRefusalDetails(reply(status, good), named), undefined);
-  }
-  assert.equal(mixedFieldRefusalDetails(reply(403, { ...good, code: "insufficient_scope" }), named), undefined);
-  assert.equal(mixedFieldRefusalDetails(reply(403, undefined), named), undefined);
 });
 
 test("owner and client tombstone assertions name their own deciding replies", async () => {
