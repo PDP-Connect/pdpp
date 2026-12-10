@@ -675,6 +675,13 @@ function bindingMismatch(status: ReturnType<typeof tokenObservation>, id: string
   );
 }
 
+function grantDetailNames(body: Record<string, unknown>, id: string): boolean {
+  return rows(body.authorization_details).some((value) => {
+    const detail = object(value);
+    return detail.type === "https://pdpp.dev/data-access" && text(object(detail.grant).grant_id) === id;
+  });
+}
+
 const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async (family) => {
   const as = await oauth(family);
   const first = await issue(family, as);
@@ -705,10 +712,31 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
   ) {
     return unresolved(source, "Two distinguishable grants and decoded active bindings for both issued tokens");
   }
-  // Core item 9 binds each client token to one grant. Without a companion credential binding it also rejects more than one
-  // Core data-access detail. Both tokens above are bound; what remains is the companion evidence and the multi-detail answer.
-  const companion = (await family.capturedIntrospectionLifecycle?.())?.companion;
+  // Core item 9 binds each client token to one grant. Both tokens above are bound; what remains is the multi-detail
+  // answer. A refusal as invalid_authorization_details is what Core requires without a companion credential binding,
+  // and nothing in Core requires a target that has one to accept the request, so the refusal decides on its own. An
+  // answer that is not that refusal is judged against the companion inventory.
   const boundEvidence = "Each observed token was bound to its own grant";
+  // A token whose introspection names no decoded data-access grant of its own cannot be shown bound by a refusal.
+  if (!pairs.every(({ status, id }) => grantDetailNames(status.body, id))) {
+    return unresolved(boundEvidence, "A decoded data-access grant detail naming each issued token's own grant");
+  }
+  const answer = await as.firstAnswer([family.ordinaryDetail, family.ordinaryDetail]).catch(() => undefined);
+  if (!answer || isNonDecision(answer.status)) {
+    return unresolved(
+      "A request with two Core data-access details",
+      "A decoded answer to a request with more than one data-access detail"
+    );
+  }
+  if (answer.error === "invalid_authorization_details") {
+    return observed(
+      "A request with two Core data-access details",
+      true,
+      "Both tokens were bound to their own grant, and two data-access details were refused as invalid_authorization_details.",
+      ""
+    );
+  }
+  const companion = (await family.capturedIntrospectionLifecycle?.())?.companion;
   if (companion?.kind === "declared" && companion.coveredGrants > 1) {
     // A companion binding covers several grants, so the one-grant duty and the multi-detail refusal do not apply to it.
     return observed(
@@ -722,21 +750,6 @@ const binding = defineCase("AS-9", "token-family-one-grant-token-binding", async
     return unresolved(
       boundEvidence,
       "An independently observed binding inventory declaring no companion binding, so a multi-detail refusal is owed"
-    );
-  }
-  const answer = await as.firstAnswer([family.ordinaryDetail, family.ordinaryDetail]).catch(() => undefined);
-  if (!answer || isNonDecision(answer.status)) {
-    return unresolved(
-      "A request with two Core data-access details",
-      "A decoded answer to a request with more than one data-access detail"
-    );
-  }
-  if (answer.error === "invalid_authorization_details") {
-    return observed(
-      "A request with two Core data-access details, with no companion binding",
-      true,
-      "Both tokens were bound to their own grant, and two data-access details were refused as invalid_authorization_details.",
-      ""
     );
   }
   if (answer.error === undefined) {
