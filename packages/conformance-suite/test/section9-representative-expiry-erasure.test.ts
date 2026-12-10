@@ -433,6 +433,7 @@ async function withTokenAdapter<T>(behavior: TokenBehavior, use: (adapter: Parti
 }
 
 const EXP = Math.floor((T0 + HOUR) / 1000);
+const IAT = EXP - 3600;
 const expiration = byId(CONTINUOUS_TOKEN_RECOMMENDATION_CASES, "continuous-access-token-has-a-finite-expiration");
 const family = byId(CONTINUOUS_TOKEN_RECOMMENDATION_CASES, "continuous-grant-token-is-issued-from-a-refresh-family");
 const outcomeOf = (conformanceCase: ConformanceCase, behavior: TokenBehavior) =>
@@ -450,13 +451,13 @@ test("AS-35: finite expiry from the token response or active introspection passe
   assert.equal(
     await outcomeOf(expiration, {
       first: grantWithoutRefresh({ tokenResponseBody: { access_token: "access-1" } }),
-      introspection: () => ({ active: true, exp: EXP }),
+      introspection: () => ({ active: true, exp: EXP, iat: IAT }),
     }),
     "pass"
   );
   assert.equal(
     await outcomeOf(expiration, {
-      introspection: (token) => ({ active: true, exp: token === "access-2" ? EXP : EXP }),
+      introspection: () => ({ active: true, exp: EXP, iat: IAT }),
       successor: { status: 200, accessToken: "access-2", tokenResponseBody: { expires_in: 3600 } },
     }),
     "pass"
@@ -495,17 +496,25 @@ test("AS-35: no expiration field to read, or no continuous exchange, leaves the 
   assert.equal(await outcomeOf(family, { first: null }), "not-verified");
 });
 
-test("AS-35: an expiry in the past is not a finite expiration", async () => {
-  const past = Math.floor(T0 / 1000) - 100;
+test("AS-35: an expiry the product's own answer places at or before its issuance is not a finite expiration", async () => {
   const bare = grant({ tokenResponseBody: { access_token: "access-1" } });
-  assert.equal(
-    await outcomeOf(expiration, { first: bare, introspection: () => ({ active: true, exp: past }) }),
-    "advisory"
-  );
-  assert.equal(
-    await outcomeOf(expiration, { first: bare, introspection: () => ({ active: true, exp: Math.floor(T0 / 1000) }) }),
-    "advisory"
-  );
+  for (const exp of [IAT - 100, IAT]) {
+    assert.equal(
+      await outcomeOf(expiration, { first: bare, introspection: () => ({ active: true, exp, iat: IAT }) }),
+      "advisory"
+    );
+  }
+});
+
+test("AS-35: an introspection exp with no iat is not compared against any fixture clock", async () => {
+  const bare = grant({ tokenResponseBody: { access_token: "access-1" } });
+  // A far-future exp and a long-past exp alike: with no issuance time in the answer, nothing was observed.
+  for (const exp of [EXP, Math.floor(T0 / 1000) - 100]) {
+    assert.equal(
+      await outcomeOf(expiration, { first: bare, introspection: () => ({ active: true, exp }) }),
+      "not-verified"
+    );
+  }
 });
 
 test("AS-35: a token response with no expires_in and no introspection shows nothing to judge", async () => {

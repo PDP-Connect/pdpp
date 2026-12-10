@@ -25,6 +25,13 @@ import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyOutcome } from "./legacy-view.ts";
 
 const CASE_THREW = /Case threw/u;
+
+// These cases reach their state only by moving the target's clock, which the suite may not do. They are not run
+// (control:clock), so the stand-in's moved clock can neither pass them nor prove a defect caught.
+const CLOCK_BARRED = [
+  "AS-39/D2-expired-token-and-indistinguishable-grant-errors",
+  "AS-42/C9-legal-hold-display-and-correction-history",
+] as const;
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
 const RETENTION_STATEMENT = /statement of the complete grant scope/u;
 const ORDERING_STATEMENT = /statement of the transaction ordering/u;
@@ -71,6 +78,12 @@ for (const scenario of [
   ...LIFECYCLE_RECORDED_EVENT_CASES,
 ]) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
+    if ((CLOCK_BARRED as readonly string[]).includes(scenario.caseId)) {
+      const barred = await runCase(scenario, makeContext(createTarget(), []));
+      assert.equal(barred.outcome, "not-run", legacyDetail(barred));
+      assert.equal(barred.reason?.code, "control:clock", legacyDetail(barred));
+      return;
+    }
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
     assert.ok(proof, "missing targeted defect");
     const normal = await runCase(scenario, makeContext(createTarget(), []));
@@ -89,6 +102,36 @@ for (const scenario of [
     assert.doesNotMatch(legacyDetail(defective), CASE_THREW);
   });
 }
+
+it("P4 without a receipt date does not pass on an owner view that decoded nothing for the grant", async () => {
+  const scenario = LIFECYCLE_REVOCATION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/P4-family-delete-without-owner-receipt-date")
+  );
+  assert.ok(scenario);
+  const base = createTarget();
+  const { lifecycleDeployment } = base;
+  assert.ok(lifecycleDeployment);
+  const target = {
+    ...base,
+    lifecycleDeployment: {
+      ...lifecycleDeployment,
+      async open(...args: Parameters<typeof lifecycleDeployment.open>) {
+        const fixture = await lifecycleDeployment.open(...args);
+        assert.ok(fixture?.ownerReview);
+        const { ownerReview } = fixture;
+        return {
+          ...fixture,
+          // A row with no stage, receipt or deadline: undefined would otherwise equal undefined.
+          ownerReview: async (...review: Parameters<typeof ownerReview>) => ({
+            grants: (await ownerReview(...review)).grants.map(({ grantId }) => ({ grantId, choices: [] })),
+          }),
+        };
+      },
+    },
+  } as TargetAdapter;
+  const result = await runCase(scenario, makeContext(target, []));
+  assert.notEqual(result.outcome, "pass", legacyDetail(result));
+});
 
 it("held-data lifecycle records cite their own observed answer and isolate each fault", async () => {
   const records = [
