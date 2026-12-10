@@ -669,6 +669,11 @@ function canonicalStreamRows(rows: readonly (object & { readonly name?: unknown 
     .sort((left, right) => String(left.name).localeCompare(String(right.name)));
 }
 
+/** Each stream's name and sorted field list, in name order. */
+function streamFieldRows(rows: readonly (object & { readonly name?: unknown })[] | undefined) {
+  return canonicalStreamRows(rows)?.map((row) => ({ name: row.name, fields: record(row).fields }));
+}
+
 /** Names where reviewed stream rows and granted stream rows differ: a key on one side only, or a key with other content. */
 function streamRowsDifference(
   review: readonly Record<string, unknown>[] | undefined,
@@ -2378,12 +2383,15 @@ export const AUTHORIZATION_GRANT_CASES = [
       "the later grant carries the field the later declaration added":
         Array.isArray(currentFields) && currentFields.includes(next.addedField),
       "the grant after refresh equals the old grant": isDeepStrictEqual(oldGrant, refreshed),
-      // Field and handle lists are sets: the review and the grant may list them in different orders.
-      [`the pending review's streams equal the old grant's streams (${streamRowsDifference(canonicalStreamRows(oldReview.shown?.streams), canonicalStreamRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined))})`]:
-        isDeepStrictEqual(
-          canonicalStreamRows(oldReview.shown?.streams),
-          canonicalStreamRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined)
-        ),
+      // The grant resolves the request (a sort field, the required floor, handle form), so rows are not equal as a whole.
+      // What a later declaration could change is which streams and fields the owner saw, and these must match.
+      [`the pending review's streams and fields equal the old grant's (${streamRowsDifference(
+        streamFieldRows(oldReview.shown?.streams),
+        streamFieldRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined)
+      )})`]: isDeepStrictEqual(
+        streamFieldRows(oldReview.shown?.streams),
+        streamFieldRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined)
+      ),
     };
     const unmet = failedChecks(checks);
     const verdict = observed(
