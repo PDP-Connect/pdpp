@@ -16,6 +16,13 @@ import { time } from "./lifecycle-case.ts";
  */
 export const realExpiry = { lifetimeMs: 20_000, marginMs: 2000 };
 
+/**
+ * The client the kit registers with a short grant lifetime (about 20 real seconds, conformance vana-target.sh). The
+ * ordinary client's grants last a year, and a product may answer a short request on it with the year, so the short
+ * grant is issued on this client. Its observed ending, not the requested one, is the deadline.
+ */
+export const REAL_EXPIRY_CLIENT = "lifecycle_expiry";
+
 /** The longest short lifetime a case may ask for: the request, not the product, chooses this ending. */
 const LONGEST_REQUEST_MS = 600_000;
 
@@ -38,7 +45,11 @@ export async function issueShortGrant(
   options: Omit<Parameters<LifecycleFixture["issue"]>[0], "expiresAt"> = {}
 ): Promise<ShortGrant | CaseVerdict> {
   const requestedAt = Date.now();
-  const grant = await fixture.issue({ ...options, expiresAt: requestedAt + realExpiry.lifetimeMs });
+  const grant = await fixture.issue({
+    client: REAL_EXPIRY_CLIENT,
+    ...options,
+    expiresAt: requestedAt + realExpiry.lifetimeMs,
+  });
   if (!grant) {
     return notRun(reason.fixture("short-lived-grant", "No grant with a short real expiry was issued."));
   }
