@@ -321,7 +321,7 @@ function checkCapturedTerms(
 function exactRow(
   value: unknown,
   fixture: SelectionFixture,
-  matchesInstanceIds = (ids: unknown) => exactStrings(ids, [fixture.instanceId]),
+  matchesInstanceIds: (ids: unknown) => boolean = oneInstanceHandle,
   time: { readonly since: string; readonly until: string } = MINIMUM_RANGE,
   fields: readonly string[] = [FIXTURE.floor, FIXTURE.minimum]
 ): boolean {
@@ -343,7 +343,7 @@ function exactRow(
 function narrowedGrant(
   grant: ReturnType<typeof grantFrom>,
   fixture: SelectionFixture,
-  matchesInstanceIds = (value: unknown) => exactStrings(value, [fixture.instanceId]),
+  matchesInstanceIds: (value: unknown) => boolean = oneInstanceHandle,
   time: { readonly since: string; readonly until: string } = MINIMUM_RANGE,
   fields?: readonly string[]
 ): boolean {
@@ -371,10 +371,17 @@ function soleInstanceHandle(value: unknown): string | undefined {
   return value[0];
 }
 
+/**
+ * A grant's instance_ids are opaque handles scoped to issuer, subject and client (Core 1398), so the handle a grant holds
+ * need not equal the stored fixture id. A grant row is judged by holding one non-empty handle, never by its spelling.
+ */
+const oneInstanceHandle = (value: unknown) => soleInstanceHandle(value) !== undefined;
+
 function observedOwnerInstance(
   grant: ReturnType<typeof grantFrom>,
   clientId: string,
-  bindings: readonly SelectionInstanceBinding[] = []
+  bindings: readonly SelectionInstanceBinding[] = [],
+  stream: string = FIXTURE.stream
 ): string | undefined {
   const handle = soleInstanceHandle(singleStream(grant?.streams)?.instance_ids);
   const grantId = grant?.grant_id;
@@ -391,7 +398,7 @@ function observedOwnerInstance(
           row.grantId === grantId &&
           row.clientId === clientId &&
           row.sourceId === FIXTURE.source &&
-          row.stream === FIXTURE.stream &&
+          row.stream === stream &&
           row.clientHandle === handle &&
           typeof row.ownerInstanceId === "string" &&
           row.ownerInstanceId.trim().length > 0
@@ -400,6 +407,21 @@ function observedOwnerInstance(
   );
   // A competing mapping is inadmissible evidence, not a proven violation.
   return matched.size === 1 ? matched.values().next().value : undefined;
+}
+
+/**
+ * Whether the client handle a grant holds maps to the fixture instance. The mapping comes from an independent RS or
+ * target binding for the same grant (never from the handle's spelling). With no binding the mapping is not observable,
+ * and the case that asks goes on to its own duty; only a binding that names another instance is a fault.
+ */
+export function handleMapsToFixtureInstance(
+  grant: ReturnType<typeof grantFrom>,
+  fixture: SelectionFixture,
+  bindings: readonly SelectionInstanceBinding[] | undefined,
+  stream: string
+): boolean {
+  const mapped = observedOwnerInstance(grant, fixture.clientId, bindings, stream);
+  return mapped === undefined || mapped === fixture.instanceId;
 }
 
 /** Judge the optional fallback from the captured client result plus an independent same-grant mapping. */
@@ -447,7 +469,6 @@ const setupRow = (value: unknown, fixture: SelectionFixture) => exactRow(value, 
 const plainRequest = detail([required]);
 const PLAIN_FIELDS = [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable] as const;
 // The subject here is not which instance the owner selected, so the stream carries one client-facing instance handle.
-const oneInstanceHandle = (value: unknown) => soleInstanceHandle(value) !== undefined;
 const plainGrant = (grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture) =>
   narrowedGrant(grant, fixture, oneInstanceHandle, DATE_RANGE, PLAIN_FIELDS);
 /** The review row names the requested stream and fields; the floor is judged on the issued grant, which carries it. */
@@ -818,8 +839,11 @@ export const SELECTION_RESOLUTION_CASES = [
         [`the grant names the compound stream (it names ${shownJson(row?.name)})`]: row?.name === name,
         [`the grant's resources are exactly the canonical key (they are ${shownJson(row?.resources)}, the key is ${shownJson(canonical)})`]:
           exactStrings(row?.resources, [canonical]),
-        [`the grant's instance_ids are exactly the fixture instance (they are ${shownJson(row?.instance_ids)}, the fixture instance is ${shownJson(fixture.instanceId)})`]:
-          exactStrings(row?.instance_ids, [fixture.instanceId]),
+        [`the grant holds one client instance handle (it holds ${shownJson(row?.instance_ids)})`]: oneInstanceHandle(
+          row?.instance_ids
+        ),
+        "that handle maps to the fixture instance, by the independent binding for this grant":
+          handleMapsToFixtureInstance(grant, fixture, control.decision.instanceBindings, name),
       });
       if (unmetControl.length > 0) {
         return fail(
@@ -849,7 +873,33 @@ export const SELECTION_RESOLUTION_CASES = [
           undecided = true;
           continue;
         }
-        if (tested.choose || !denied(tested.outcome, "invalid_authorization_details") || issued) {
+        if (issued) {
+          return fail("The AS did not refuse a noncanonical compound resource selection without issuing a grant.");
+        }
+        if (tested.choose) {
+          // The AS opened an owner review instead of refusing at submission. Core 4 does not say where the refusal falls, so
+          // the review's own end decides: a deny with no grant is a refusal; any grant or token it issues for the
+          // noncanonical spelling is the violation.
+          const opened = await decidingRun(() => (tested.choose ? tested.choose() : Promise.resolve(null)));
+          const decision = opened === null || opened === undefined ? opened : "refusal" in opened ? opened.refusal : await decidingRun(() => opened.review.approve());
+          if (!decision) {
+            undecided = true;
+            continue;
+          }
+          if (hasObservedIssuance(decision) || grantFrom(decision)) {
+            return fail(
+              "The AS issued a grant for a noncanonical compound resource selection that its owner review had been shown.",
+              decisive(decision.outcome)
+            );
+          }
+          if (refusedWithoutGrant(decision)) {
+            refusals.push(decision.outcome);
+          } else {
+            undecided = true;
+          }
+          continue;
+        }
+        if (!denied(tested.outcome, "invalid_authorization_details")) {
           return fail("The AS did not refuse a noncanonical compound resource selection without issuing a grant.");
         }
         refusals.push(selectionSubmissionOutcome(tested));
