@@ -67,7 +67,13 @@ for (const [record, fault, sibling] of [
     peer.tokenLifecycle.ownerLifecycleFault(fault);
     const failed = await run(record);
     for (const result of failed) {
-      assert.equal(result.outcome, "fail", JSON.stringify(result));
+      // AS-41b is a Core statement: its departure is filed under the MUST that carries it (7.15-2, Core 1566).
+      if (record === "AS-41b") {
+        assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+        assert.equal("blockedBy" in result && result.blockedBy, "7.15-2", JSON.stringify(result));
+      } else {
+        assert.equal(result.outcome, "fail", JSON.stringify(result));
+      }
     }
     for (const result of await run(sibling)) {
       assert.equal(result.outcome, "pass", JSON.stringify(result));

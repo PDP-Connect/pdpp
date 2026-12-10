@@ -140,6 +140,14 @@ const mutations: readonly {
   { fault: "read-with-unknown-history", fails: ["7.23-16b"] },
 ];
 
+// The MUST record under which AS-41b files its departure: 7.15-10 when a choice is preselected, else 7.15-2.
+const FILED_UNDER: Partial<Record<OwnerLifecycleFault, string>> = {
+  "preselect-disposition": "7.15-10",
+  "omit-single-use": "7.15-2",
+  "apply-one-choice-to-all": "7.15-2",
+  "immediate-keeps-active": "7.15-2",
+};
+
 for (const { fault, fails, unverified = [] } of mutations) {
   test(`${fault} gives every owner lifecycle record its own expected outcome`, async (t) => {
     const peer = await startClientFixture();
@@ -149,9 +157,18 @@ for (const { fault, fails, unverified = [] } of mutations) {
     for (const scenario of cases) {
       // biome-ignore lint/performance/noAwaitInLoops: a seeded fault is shared, but each case has its own namespace.
       const results = await runLegacyFamilyAssertions(scenario, { families: { tokens: peer.tokenLifecycle } });
-      outcomes.push(...scenario.requirements.map(({ id }, index) => [id, results[index]?.outcome] as const));
+      outcomes.push(
+        ...scenario.requirements.map(({ id }, index) => {
+          const result = results[index];
+          // A departure from a Core statement is filed under the MUST that carries it, not left as a suite error.
+          return [id, result && "blockedBy" in result ? `filed-under:${result.blockedBy}` : result?.outcome] as const;
+        })
+      );
     }
     function expected(id: string) {
+      if (id === "AS-41b" && fails.includes(id)) {
+        return `filed-under:${FILED_UNDER[fault]}`;
+      }
       if (fails.includes(id)) {
         return "fail";
       }
@@ -225,7 +242,8 @@ test("failure to end the third grant cannot hide the earlier two-grant owner rev
     ownerEnd: () => Promise.resolve({ acknowledged: false, status: 500 }),
   }));
   assert.equal(outcomes["P1-1"]?.outcome, "pass");
-  assert.equal(outcomes["AS-41b"]?.outcome, "fail");
+  assert.equal(outcomes["AS-41b"]?.outcome, "not-verified");
+  assert.equal(outcomes["AS-41b"].blockedBy, "7.15-2");
 });
 
 test("a failed erasure setup cannot hide the already observed decommission roster", async () => {
@@ -384,4 +402,39 @@ test("inactive recovery introspection must actually submit the issued recovery t
   });
   assert.equal(outcomes["7.22-9b"]?.outcome, "not-verified");
   assert.ok(outcomes["7.22-9b"].missingInput.includes("matching inactive introspection"));
+});
+
+// A product may review at one endpoint and take the owner's action at another (Vana: GET .../grants/affected, POST .../grants/end).
+function splitEndpoints(declareSubmitEndpoint: boolean) {
+  return (fixture: OwnerLifecycleFixture): OwnerLifecycleFixture => {
+    const history = fixture.ownerHistory;
+    const programmatic = history?.endingSurfaces.find(({ kind }) => kind === "programmatic");
+    assert.ok(history && programmatic?.endpoint);
+    return {
+      ...fixture,
+      ownerHistory: {
+        ...history,
+        endingSurfaces: history.endingSurfaces.map((surface) =>
+          surface.kind === "interactive"
+            ? {
+                ...surface,
+                submit: programmatic.submit,
+                ...(declareSubmitEndpoint && { submitEndpoint: programmatic.endpoint }),
+              }
+            : surface
+        ),
+      },
+    };
+  };
+}
+
+test("an owner acknowledgement posted to its own endpoint is bound when submitEndpoint names it", async () => {
+  const outcomes = await runWithOwnerFixture("7.L1808-1", splitEndpoints(true));
+  assert.equal(outcomes["7.L1808-1"]?.outcome, "pass", JSON.stringify(outcomes["7.L1808-1"]));
+});
+
+test("an acknowledgement posted away from every declared endpoint is still unbound", async () => {
+  const outcomes = await runWithOwnerFixture("7.L1808-1", splitEndpoints(false));
+  assert.equal(outcomes["7.L1808-1"]?.outcome, "not-verified");
+  assert.ok(outcomes["7.L1808-1"].missingInput.includes("matching capture of the owner's acknowledgement"));
 });

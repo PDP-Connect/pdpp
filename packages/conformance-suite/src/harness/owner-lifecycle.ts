@@ -77,6 +77,8 @@ export interface OwnerLifecycleRow {
 
 export interface OwnerEndingSurface {
   readonly endpoint?: string;
+  /** Endpoint the submit action is sent to when it differs from the review endpoint. Defaults to `endpoint`. */
+  readonly submitEndpoint?: string;
   /** Identity and endpoint matching { interfaces: [{ id, kind }] } in the deployed inventory. */
   readonly id?: string;
   readonly kind: "interactive" | "programmatic";

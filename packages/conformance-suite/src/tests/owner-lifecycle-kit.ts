@@ -229,9 +229,15 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
             captured(review(scope), surface.endpoint, "GET", "owner ending review", { decodable: true }),
         }),
         submit: (scope, choices) =>
-          captured(surface.submit(scope, choices), surface.endpoint, "POST", "owner ending action", {
-            decodable: true,
-          }),
+          captured(
+            surface.submit(scope, choices),
+            surface.submitEndpoint ?? surface.endpoint,
+            "POST",
+            "owner ending action",
+            {
+              decodable: true,
+            }
+          ),
       };
     }),
     read: (grant) =>
