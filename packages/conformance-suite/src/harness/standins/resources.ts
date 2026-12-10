@@ -139,6 +139,7 @@ export async function startResourceStandIn(
       | "discard-unexpired-horizon"
       | "owner-blob-ignores-read-operation"
       | "owner-resolves-cross-source"
+      | "owner-redacts-same-source"
       | "checkpoint-equality-follows-store-revision";
     readonly failureFault?: ResourceFailureFault;
     /** Refuse an issued client grant's reads of the stream listing with HTTP 429 once it has made this many. */
@@ -232,6 +233,7 @@ export async function startResourceStandIn(
       prematureHistoryLoss: faults.readFault === "discard-unexpired-horizon",
       blobIgnoresReadOperation: faults.readFault === "owner-blob-ignores-read-operation",
       resolveCrossSource: faults.readFault === "owner-resolves-cross-source",
+      redactSameSource: faults.readFault === "owner-redacts-same-source",
     },
     syncHistory
   );

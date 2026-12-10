@@ -272,6 +272,7 @@ export function ownerReads(
     readonly prematureHistoryLoss?: boolean;
     readonly blobIgnoresReadOperation?: boolean;
     readonly resolveCrossSource?: boolean;
+    readonly redactSameSource?: boolean;
   } = {},
   history?: import("../fixture-sync-history.ts").FixtureSyncHistory
 ) {
@@ -299,11 +300,13 @@ export function ownerReads(
         candidate.sourceId === folder.source_id &&
         (cursorFaults.resolveCrossSource || candidate.sourceId === row.sourceId) &&
         candidate.instance_id === row.instance_id &&
-        boundInstance(candidate, scope)
+        !cursorFaults.redactSameSource &&
+        // The cross-source fault resolves the link although the reader's bearer names only this source.
+        (cursorFaults.resolveCrossSource || boundInstance(candidate, scope))
     );
     if (typeof folder.stream === "string") {
       data.folder = reference
-        ? { ...folder, instance_id: boundInstance(reference, scope)?.instance_id }
+        ? { ...folder, instance_id: boundInstance(reference, scope)?.instance_id ?? reference.instance_id }
         : { source_id: folder.source_id, stream: folder.stream, redacted: true };
     }
     return { row, reference, wire: { object: "record", stream: row.stream, id: row.id, instance_id: instance, data } };
