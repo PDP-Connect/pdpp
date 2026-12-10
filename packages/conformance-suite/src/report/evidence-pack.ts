@@ -82,15 +82,52 @@ function coverPublicText(value: string): string {
   return `${prefix}Bearer error="${challenge[2]}"${description}`;
 }
 
+/**
+ * The objects of every recorded wire copy under `value`. The recorder removed their credentials by name when it kept
+ * them (wire-redaction.ts); the broad text scrub below would turn a grant's `authorization_details` or a `purpose_code`
+ * inside a body into "[redacted]" and cut the JSON, so the private pack leaves their strings as recorded.
+ */
+function recordedWireHolders(value: unknown, found = new Set<object>()): Set<object> {
+  if (value === null || typeof value !== "object") {
+    return found;
+  }
+  for (const [key, member] of Object.entries(value)) {
+    if (key === "wire") {
+      addWireHolders(member, found);
+    } else {
+      recordedWireHolders(member, found);
+    }
+  }
+  return found;
+}
+
+function addWireHolders(wire: unknown, found: Set<object>): void {
+  for (const side of [(wire as WireSides | null)?.request, (wire as WireSides | null)?.response]) {
+    if (side && typeof side === "object") {
+      found.add(side);
+      found.add(side.headers ?? {});
+    }
+  }
+}
+
+interface WireSides {
+  readonly request?: { readonly headers?: object };
+  readonly response?: { readonly headers?: object };
+}
+
 function safeJson(value: object, view: "public" | "private" = "private"): string {
   const cover = view === "public" ? coverPublicText : coverText;
+  const recorded = view === "private" ? recordedWireHolders(value) : new Set<object>();
   return `${JSON.stringify(
     value,
-    (key, member: unknown) => {
+    function (this: unknown, key, member: unknown) {
       if (CREDENTIAL_FIELD.test(key) || (view === "public" && PUBLIC_CREDENTIAL_FIELD.test(key))) {
         return "[redacted]";
       }
-      return typeof member === "string" ? cover(member) : member;
+      if (typeof member !== "string") {
+        return member;
+      }
+      return recorded.has(this as object) ? member : cover(member);
     },
     2
   )}\n`;

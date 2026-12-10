@@ -5,6 +5,9 @@
 // declaration version, an error word), and kept no body for a request sent as a Request object. Only credentials go.
 
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, describe, it } from "node:test";
@@ -12,6 +15,7 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
 import { makeContext, pass, runCase } from "../src/harness/runner.ts";
 import { wireBodyText, wireCredentialName, wireTarget } from "../src/harness/wire-redaction.ts";
+import { writeEvidencePack } from "../src/report/evidence-pack.ts";
 import type { Evidence } from "../src/report/result.ts";
 
 const GRANT = [{ type: "https://pdpp.org/data-access", source_declaration: { id: "s1", version: "selection-v1" } }];
@@ -164,5 +168,50 @@ describe("the private wire copy keeps values and hides credentials", () => {
       return pass();
     });
     assert.ok(!(row?.response.body ?? "").includes("at-secret"));
+  });
+});
+
+describe("the private evidence pack keeps the recorded wire copy as recorded", () => {
+  const body = JSON.stringify({
+    access_token: "[redacted]",
+    authorization_details: [{ type: "data-access", grant: { source_declaration: { version: "selection-v1" } } }],
+    purpose_code: "recommendation",
+  });
+  const row = {
+    request: { method: "POST", url: "<target-origin>/x", headers: {} },
+    response: { status: 200, headers: {}, body: "{}" },
+    wire: {
+      request: { target: "/pdpp/v1/token?code_challenge=ch", headers: {}, body: "grant_type=authorization_code" },
+      response: { headers: { "content-type": "application/json" }, body },
+    },
+  };
+  it("writes the grant terms into private results and leaves them out of the public views", () => {
+    const parent = mkdtempSync(join(tmpdir(), "pdpp-wire-pack-"));
+    try {
+      const dir = join(parent, "pack");
+      writeEvidencePack(
+        dir,
+        {
+          mode: "full-suite",
+          configurationSha256: "c".repeat(64),
+          suite: { name: "PDPP", version: "t", sha256: "a".repeat(64) },
+          spec: { sha256: "b".repeat(64), version: "t" },
+          run: { startedAt: "2026-01-01T12:00:00Z", finishedAt: "2026-01-01T12:01:00Z" },
+          target: { id: "t", version: "1", roles: ["resource-server"] },
+        },
+        { report: {}, markdown: "# r\n", assessment: {}, requirements: {} },
+        { results: { rows: [row] }, assessment: {}, exchanges: {} }
+      );
+      const kept = readFileSync(join(dir, "private", "results.json"), "utf8");
+      const { rows } = JSON.parse(kept) as { rows: { wire: { response: { body: string } } }[] };
+      const answer = JSON.parse(rows[0]?.wire.response.body ?? "") as Record<string, unknown>;
+      assert.equal(JSON.stringify(answer.authorization_details).includes("selection-v1"), true);
+      assert.equal(answer.purpose_code, "recommendation");
+      for (const file of ["report.json", "report.md", "assessment.json", "requirements.json"]) {
+        assert.ok(!readFileSync(join(dir, "public", file), "utf8").includes("selection-v1"));
+      }
+    } finally {
+      rmSync(parent, { recursive: true, force: true });
+    }
   });
 });
