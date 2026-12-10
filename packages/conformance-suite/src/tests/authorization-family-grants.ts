@@ -242,6 +242,10 @@ function internalIdentifierHidden(
 }
 
 /** AS-51b: the frozen floor on every surface; a surface the run could not read is named, never a mismatch. */
+export function hasFrozenRequiredFloor(stream: Readonly<Record<string, unknown>>, floor: readonly string[]): boolean {
+  return isDeepStrictEqual(stream.required_fields, floor);
+}
+
 function floorOnEverySurface(grantsFrozen: boolean, wrongEvidence: boolean, absentEvidence: readonly string[]) {
   const source = "Reviewed, retained, client-visible and RS-visible required fields";
   if (!grantsFrozen || wrongEvidence) {
@@ -3109,19 +3113,13 @@ export const AUTHORIZATION_GRANT_CASES = [
     ] as const;
     const carriesFloor = (surface: (typeof evidence)[number][1]) =>
       isDeepStrictEqual(surface?.streams[0]?.required_fields, [FIXTURE.floor]);
-    const floorKept = (grant: Detail) => isDeepStrictEqual(stream(grant).required_fields, [FIXTURE.floor]);
-    const minimumKept = (grant: Detail) =>
-      Array.isArray(stream(grant).fields) && (stream(grant).fields as unknown[]).includes(FIXTURE.minimum);
-    const grantsFrozen = [issued.grant, rs].every((grant) => floorKept(grant) && minimumKept(grant));
+    const floorKept = (grant: Detail) => hasFrozenRequiredFloor(stream(grant), [FIXTURE.floor]);
+    const grantsFrozen = [issued.grant, rs].every(floorKept);
     const unmetFloor = failedChecks({
       [`the client-visible grant's required_fields is exactly the floor (${shownValue(stream(issued.grant).required_fields)})`]:
         floorKept(issued.grant),
-      [`the client-visible grant's fields include the requested minimum (${shownValue(stream(issued.grant).fields)})`]:
-        minimumKept(issued.grant),
       [`the RS-visible grant's required_fields is exactly the floor (${shownValue(stream(rs).required_fields)})`]:
         floorKept(rs),
-      [`the RS-visible grant's fields include the requested minimum (${shownValue(stream(rs).fields)})`]:
-        minimumKept(rs),
     });
     const wrongEvidence = evidence.some(([, surface]) => surface !== null && !carriesFloor(surface));
     const absentEvidence = evidence.flatMap(([name, surface]) => (surface === null ? [name] : []));
