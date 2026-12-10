@@ -67,6 +67,7 @@ describe("target inputs", () => {
     // Core 2658 covers held-data assertions only, so it is not cited for lookup order, collection timing or introspection.
     const observed = [
       "RS-9a-lookup-order",
+      "8.L2234a",
       "8.L2259a",
       "8.L2334c",
       "8.L2184a",

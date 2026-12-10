@@ -32,6 +32,12 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       "The resource server's statement of the order in which it refuses a client filter and reads the declaration; the refusals on the wire are the same whether the lookup came first or after, so only an unknown_field answer shows a violation."
     ),
   },
+  "RS-9a/filter-rejected-before-declaration": {
+    "RS-9a-lookup-order": reason.input(
+      INPUT.statementList,
+      "The resource server's statement of the order in which it refuses a client filter and reads the declaration; the refusals on the wire (an undeclared and a declared field, exact and range) are the same whether the lookup came first or after, so only a declaration-first answer shows a violation."
+    ),
+  },
   "AS-2a/authorization-family-public-capabilities": {
     "AS-2c": reason.fixture(
       "private-capability",
@@ -164,7 +170,6 @@ export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, s
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": {
     "7-1477-1": `A control that changes the deployment's configuration between the persisted-state load and the read. ${NO_MEMBER}.`,
   },
-  "RS-9a/filter-rejected-before-declaration": { "RS-9a-lookup-order": LOOKUP_TRACE },
   "RS-10/unknown-parameters-and-shapes-rejected": { "8.L2259a": LOOKUP_TRACE, "8.L2334c": LOOKUP_TRACE },
   "RS-15a/client-stream-metadata-is-a-grant-projection": {
     "RS-15b": DECLARATION_CHANGE,
