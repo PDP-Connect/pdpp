@@ -50,8 +50,6 @@ const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
 const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   // Core 2515: PAR admission does not correlate resolution and issuance to the same retained declaration.
   "AS-2a/authorization-family-public-capabilities": ["AS-2b", "AS-2c", "AS-2d"],
-  // Core 2518: the OAuth mapping alone does not identify the binding-neutral Source verdict.
-  "AS-5a/authorization-family-one-selection-form": ["AS-5a"],
   // Core 1477: a MUST NOT about rebuilding facts from current configuration; the stand-in's configuration does not change between load and read.
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ["7-1477-1"],
   // Core 1403: the fixture holds one eligible instance, so no request pairs resources with several handles (AS-11b, 7-1403-5).
@@ -161,7 +159,7 @@ test("every authorization case passes clean and contributes to the scoped report
 });
 
 for (const pushedRequests of [true, false]) {
-  test(`the selection-form fault is observed only at its judged OAuth duties (PAR: ${pushedRequests})`, async () => {
+  test(`the selection-form fault fails every record that reads the OAuth refusal (PAR: ${pushedRequests})`, async () => {
     const testCase = AUTHORIZATION_CASES.find(
       ({ caseId }) => caseId === "AS-5a/authorization-family-one-selection-form"
     );
@@ -170,7 +168,7 @@ for (const pushedRequests of [true, false]) {
     authorization.fault("AS-5a");
     const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
     const outcomes = Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
-    assert.deepEqual(outcomes, { "AS-5a": "not-verified", "AS-5b": "fail", "AS-5c": "fail" });
+    assert.deepEqual(outcomes, { "AS-5a": "fail", "AS-5b": "fail", "AS-5c": "fail" });
   });
 }
 

@@ -155,9 +155,6 @@ export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, s
   "AS-2a/authorization-family-public-capabilities": {
     "AS-2b": `Adapter evidence of the retained SourceDeclaration snapshot that the resolution and the grant each used, to show they are the same snapshot (Core 2515). ${NO_MEMBER}.`,
   },
-  "AS-5a/authorization-family-one-selection-form": {
-    "AS-5a": `The binding-neutral Source validation verdict for a request with both selection forms and for one with neither (Core 2518); the OAuth mapping alone does not identify the Source verdict. ${NO_MEMBER}.`,
-  },
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": {
     "7-1477-1": `A control that changes the deployment's configuration between the persisted-state load and the read. ${NO_MEMBER}.`,
   },
