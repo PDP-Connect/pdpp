@@ -109,8 +109,8 @@ export const OWNER_BLOB_SCOPE_CASE = defineCase(
                       restricted.operations.includes("record")
                     )
                   : scope.authorized.identity[axis] !== restricted.identity[axis];
-              // A connection belongs to one source, so a credential for another source is for another connection too.
-              return changed === (axis === dimension || (dimension === "source" && axis === "connection"));
+              // A connection belongs to one source, so a credential for another source may name another connection too.
+              return (dimension === "source" && axis === "connection") || changed === (axis === dimension);
             }),
           reason.fixture("owner-blob-credential-changing-only", `An owner blob credential changing only ${dimension}.`)
         );
