@@ -72,7 +72,7 @@ export const AUTHORIZATION_PUSHED_REQUEST_CASES: readonly FamilyCase<"authorizat
         ],
       };
     }
-    const metadata = await discovery(family);
+    const metadata = await decidingRun(() => discovery(family));
     if (typeof metadata.pushed_authorization_request_endpoint !== "string") {
       return observed(
         "RFC 8414 metadata",

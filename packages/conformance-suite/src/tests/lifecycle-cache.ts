@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { HeldPositiveIntrospection, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
@@ -531,14 +532,14 @@ const revokedTokenInactive = deploymentCase(
     if (!ended.value.acknowledged) {
       return inconclusive("No acknowledged revocation of the grant.");
     }
-    const after = object(await introspect(grant.accessToken));
+    const after = object(await decidingRun(() => introspect(grant.accessToken)));
     if (after.active === true) {
       return fail("Introspection still answered active: true for a token whose grant the owner had revoked.");
     }
     if (after.active !== false) {
       return inconclusive("Introspection after revocation carried no decoded active member.");
     }
-    return object(await introspect(control.accessToken)).active === true
+    return object(await decidingRun(() => introspect(control.accessToken))).active === true
       ? pass(ended.exchanges)
       : inconclusive("The same-scope control was no longer active, so expiry may have ended the revoked token.");
   }
