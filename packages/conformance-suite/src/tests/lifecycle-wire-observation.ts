@@ -51,12 +51,14 @@ export function wireVerdict(evaluation: WireEvaluation) {
 const malformedLifecycleRequests = (now: number) => {
   const grant = "conf-malformed-grant";
   const write = { report: "received", instruction_id: "conf-malformed-instruction", reported_at: iso(now - 60_000) };
-  const repeated = new URLSearchParams();
+  // Core 1709 fixes one grant only for a write. A confidential client MAY repeat grant_id on a query (Core table),
+  // so a repeated query is not a malformed request and is not probed here.
+  const repeated = new URLSearchParams(write);
   repeated.append("grant_id", grant);
   repeated.append("grant_id", grant);
   return [
     { shape: "a write with no grant_id", body: new URLSearchParams(write).toString() },
-    { shape: "grant_id repeated", body: repeated.toString() },
+    { shape: "a write that repeats grant_id", body: repeated.toString() },
     {
       shape: "an unknown token_type_hint",
       body: new URLSearchParams({ grant_id: grant, token_type_hint: "conf-unknown-hint" }).toString(),
