@@ -32,6 +32,33 @@ interface ListBody {
   next_cursor?: string;
 }
 
+/** Classify interrupted replies without substituting another request for the observed exchange. */
+export function multiInstanceNonDecision(
+  status: number | undefined,
+  subject: string,
+  evidence: Evidence[]
+): CaseVerdict | undefined {
+  if (status === undefined || !isNonDecision(status)) {
+    return undefined;
+  }
+  const answer = status === 0 ? "no HTTP response" : `HTTP ${status}`;
+  return inconclusive(`${subject} returned ${answer}, so this decision was not observed.`, evidence);
+}
+
+type ListFreshnessObservation =
+  | { readonly kind: "unreadable" }
+  | { readonly kind: "absent" }
+  | { readonly kind: "present"; readonly value: unknown };
+
+/** Only an actual decoded list can witness the absence of its optional freshness member. */
+export function observeListFreshness(json: unknown): ListFreshnessObservation {
+  const body = object(json);
+  if (body?.object !== "list" || !Array.isArray(body.data)) {
+    return { kind: "unreadable" };
+  }
+  return Object.hasOwn(body, "freshness") ? { kind: "present", value: body.freshness } : { kind: "absent" };
+}
+
 /** Generous bound on pages walked; the 140-record fixture needs at most 5 at limit=30. */
 const MAX_PAGES = 100;
 
@@ -270,6 +297,14 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       }
       const omitted = await requestCore(adapter.baseUrl, endpoint, { token, query });
       const evidence = [explicit.evidence, omitted.evidence];
+      const interruption = multiInstanceNonDecision(
+        omitted.status,
+        "The owner detail read without an instance selector",
+        evidence
+      );
+      if (interruption) {
+        return interruption;
+      }
       return readsSeededRecord(omitted, fixture, expectedFields)
         ? pass(evidence)
         : fail(
@@ -332,6 +367,10 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       const uncovered = `${instanceId}-outside-grant`;
       const probe = await requestCore(adapter.baseUrl, endpoint, { token, query: { instance_id: uncovered } });
       const evidence = [control.evidence, probe.evidence];
+      const interruption = multiInstanceNonDecision(probe.status, "The uncovered-instance detail read", evidence);
+      if (interruption) {
+        return interruption;
+      }
       if (probe.status !== 404 || errorBody(probe)?.code !== "not_found") {
         return fail(
           `A detail read naming instance ${uncovered}, which the grant does not list, returned ${probe.status} instead of 404 not_found.`,
@@ -371,8 +410,11 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      const freshness = (list.json as { freshness?: unknown } | undefined)?.freshness;
-      if (freshness === undefined) {
+      const observed = observeListFreshness(list.json);
+      if (observed.kind === "unreadable") {
+        return inconclusive("The 200 client response was not a decoded record-list envelope.", evidence);
+      }
+      if (observed.kind === "absent") {
         // Core 2604 conditions the freshness duties on "When it attaches `freshness`"; Core 2175 makes attaching a MAY.
         return notApplicable(
           "The record list attaches no freshness. Core makes freshness optional, so there is no entry to inspect.",
@@ -388,6 +430,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
+      const freshness = observed.value;
       if (!Array.isArray(freshness)) {
         return fail("The record list's freshness member is not an array of entries.", evidence);
       }
@@ -465,6 +508,14 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       }
       const omitted = await requestCore(adapter.baseUrl, endpoint, { token });
       const evidence = [explicit.evidence, omitted.evidence];
+      const interruption = multiInstanceNonDecision(
+        omitted.status,
+        "The client detail read without an instance selector",
+        evidence
+      );
+      if (interruption) {
+        return interruption;
+      }
       return readsSeededRecord(omitted, fixture, expectedFields)
         ? pass(evidence)
         : fail(
@@ -912,6 +963,14 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       }
       const result = await walk(run, fixture, { limit: "100", changes_since: "beginning" });
       if (result.stoppedAt?.reason === "status") {
+        const interruption = multiInstanceNonDecision(
+          result.stoppedAt.status,
+          "A page of the multi-instance changes_since walk",
+          result.evidence
+        );
+        if (interruption) {
+          return interruption;
+        }
         return fail(
           `changes_since on a grant listing ${fixture.instanceIds.length} instances of a mutable_state stream returned ${result.stoppedAt.status}. Section 9 RS item 7 obliges changes_since for every stream, with no exemption for multi-instance grants.`,
           result.evidence
