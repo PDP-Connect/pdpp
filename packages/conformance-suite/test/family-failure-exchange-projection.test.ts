@@ -133,14 +133,14 @@ test("only private pack files keep a case's already observed Fail exchange", () 
     }
     const savedExchanges = readFileSync(join(pack, "private", "exchanges.json"), "utf8");
     assert.ok(!savedExchanges.includes(MARKER));
-    const saved = JSON.parse(savedExchanges)["family:fixture-failure"].failures[0];
+    const [saved] = JSON.parse(savedExchanges)["family:fixture-failure"].failures;
     assert.equal(saved.assertion, failing.caseId);
     assert.equal(saved.exchanges[0].request.url, HIDDEN_URL);
     assert.equal(saved.exchanges[0].request.headers.authorization, "[redacted]");
     assert.equal(saved.exchanges[0].response.status, 400);
     const body = JSON.parse(saved.exchanges[0].response.body);
-    // The unmodified pack writer redacts nested code-shaped text in a serialized body.
-    assert.equal(body.error.code, "[redacted]");
+    // A protocol error word under error.code is the answer under test, so the pack writer keeps it.
+    assert.equal(body.error.code, "invalid_request");
     assert.equal(body.has_more, false);
     const savedResults = readFileSync(join(pack, "private", "results.json"), "utf8");
     assert.ok(!savedResults.includes(MARKER));

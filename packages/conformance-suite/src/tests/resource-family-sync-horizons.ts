@@ -14,7 +14,8 @@ import {
   decodedListReply,
   defineCase,
   expiredGap,
-  grantOf,
+  type GrantFor,
+  grantsOf,
   Observation,
   object,
   resourceDecision,
@@ -211,7 +212,10 @@ async function judgeHorizonAttempt(family: ResourcesFamily, read: ReadAttempt) {
     family.controls?.write,
     reason.control("resources.controls.write", "Write control for the synthetic sync fixture")
   );
-  const grant = await grantOf(family, [{ name: streams.primary, fields: ["id", "title"], instanceIds }]);
+  // The server may not issue fan-in (Core 1184, 1398). Every leg but the interleaved keys of two instances reads
+  // the first instance alone, so on that named refusal the case reads under the first instance's own grant.
+  const issuedFor = await grantsOf(family, [{ name: streams.primary, fields: ["id", "title"], instanceIds }]);
+  const grant = (issuedFor.issued[0] as GrantFor).grant;
   const { token } = grant;
   // Writes name the owner's instances; the client's rows carry the handles its grant is served (Core 2183).
   const served = { first: servedHandle(grant, instances.first), second: servedHandle(grant, instances.second) };
@@ -226,7 +230,7 @@ async function judgeHorizonAttempt(family: ResourcesFamily, read: ReadAttempt) {
           const observation = ownObservation(observations, id);
           if (incomplete) {
             observation.unresolved(incomplete);
-          } else if (id === "8.L2245e" && !secondStored) {
+          } else if (id === "8.L2245e" && (!secondStored || issuedFor.fanInRefused)) {
             observation.unresolved("A second authorized instance with interleaved keys");
           }
           return [id, observation.outcome()];

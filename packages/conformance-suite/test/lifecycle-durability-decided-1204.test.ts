@@ -12,6 +12,7 @@ import { it } from "node:test";
 import type { LifecycleExchange } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
+import { REVOCATION_PROPAGATION } from "../src/tests/lifecycle-case.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import type { Patch } from "./fixtures/lifecycle-decided.ts";
@@ -226,16 +227,19 @@ it("a read after grant expiry answered by an outage is not a refusal", () =>
 
 // --- P2: a withdrawn package child ---
 const SIBLING = "P2-package-sibling-remains-readable";
-/** Replace the third package read, the withdrawn child's. */
+// Core 2785 lets a read succeed for 60 seconds after revocation, so the case waits past that and reads again. The unit
+// run shortens the wait; the stand-in's answers do not depend on it.
+REVOCATION_PROPAGATION.waitMs = 20;
+/** Replace the withdrawn child's read (the third). A served answer stays served on later reads when `persistent`. */
 const childRead =
-  (status: number): Patch =>
+  (status: number, persistent = true): Patch =>
   (fixture) => {
     let calls = 0;
     return {
       readPackageChild: async (token, grantId) => {
         calls += 1;
         const real = (await fixture.readPackageChild?.(token, grantId)) ?? 0;
-        return calls === 3 ? status : real;
+        return calls === 3 || (persistent && status === 200 && calls > 3) ? status : real;
       },
     };
   };
@@ -245,6 +249,8 @@ it("a withdrawn package child's read answered by an outage is not a refusal", ()
     row(SIBLING, "503", childRead(503), "not-verified"),
     row(SIBLING, "403", childRead(403), "pass"),
     row(SIBLING, "200", childRead(200), "fail"),
+    // Served once inside the 60-second window, then refused after the wait: Core allows it.
+    row(SIBLING, "200 then refused", childRead(200, false), "pass"),
   ]));
 
 // --- D4: history loss ---
@@ -374,60 +380,11 @@ function editLifecycle(t: TestContext, edit: EditLifecycle) {
   });
 }
 
-it("D2 distinguishes expired-token authentication, error handling and category leakage", async (t) => {
-  let fault = "write";
-  let denied = 0;
-  editLifecycle(t, (response, body, form) => {
-    const answer = body.grants?.[0];
-    if (fault === "write" && form.has("pdpp_disposition") && answer) {
-      return jsonReply(response, { grants: [{ grant_id: answer.grant_id }] });
-    }
-    if (answer?.error === "invalid_grant") {
-      denied += 1;
-      if (fault === "error") {
-        return jsonReply(response, { grants: [{ ...answer, error: "invalid_request" }] });
-      }
-      if (fault === "field" && denied === 1) {
-        return jsonReply(response, { ...body, classified: true } as LifecycleBody);
-      }
-    }
-    return response;
-  });
-  const scenario = "D2-expired-token-and-indistinguishable-grant-errors";
-  const write = await lifecycleRecord(scenario);
-  assert.equal(legacyOutcomeName(outcomeForRecord(write, "D2-1")?.outcome), "fail");
-  assert.equal(legacyOutcomeName(outcomeForRecord(write, "D2-2")?.outcome), "pass");
-  assert.equal(legacyOutcomeName(outcomeForRecord(write, "D2-3")?.outcome), "pass");
-  fault = "error";
-  const error = await lifecycleRecord(scenario);
-  assert.equal(legacyOutcomeName(outcomeForRecord(error, "D2-1")?.outcome), "pass");
-  assert.equal(legacyOutcomeName(outcomeForRecord(error, "D2-2")?.outcome), "fail");
-  assert.equal(legacyOutcomeName(outcomeForRecord(error, "D2-3")?.outcome), "pass");
-  fault = "field";
-  denied = 0;
-  const discriminator = await lifecycleRecord(scenario);
-  assert.equal(legacyOutcomeName(outcomeForRecord(discriminator, "D2-3")?.outcome), "fail");
-  assert.equal(legacyOutcomeName(outcomeForRecord(discriminator, "D2-1")?.outcome), "pass");
-});
-
-it("a later exchange failure keeps a previously observed lifecycle record failure", async (t) => {
-  let denied = 0;
-  editLifecycle(t, (reply, body) => {
-    const answer = body.grants?.[0];
-    if (answer?.error !== "invalid_grant") {
-      return reply;
-    }
-    denied += 1;
-    if (denied > 1) {
-      throw new Error("synthetic exchange interruption");
-    }
-    return jsonReply(reply, { grants: [{ ...answer, error: "invalid_request" }] });
-  });
+it("D2 needs a token past its own expiry, so it is not run rather than passed on a moved clock", async () => {
   const result = await lifecycleRecord("D2-expired-token-and-indistinguishable-grant-errors");
-  assert.equal(legacyOutcomeName(result.outcome), "fail");
-  assert.equal(legacyOutcomeName(outcomeForRecord(result, "D2-1")?.outcome), "pass");
-  assert.equal(legacyOutcomeName(outcomeForRecord(result, "D2-2")?.outcome), "fail");
-  assert.equal(legacyOutcomeName(outcomeForRecord(result, "D2-3")?.outcome), "not-verified");
+  assert.equal(result.outcome, "not-run");
+  assert.equal(result.reason?.code, "control:clock");
+  assert.match(result.reason?.text ?? "", /past its own expiry/u);
 });
 
 it("D5 instruction delivery and temporary history loss are reported independently", async (t) => {

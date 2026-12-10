@@ -3,6 +3,8 @@
 
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { performControl } from "../controls/perform.ts";
+import type { TargetAdapter } from "../harness/adapter.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -438,13 +440,19 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       reason.control("declarations", "Operator declaration admission control")
     );
     const read = readBack(registry);
+    // Both documents carry the same fresh declaration_version, so the view field is the only member that differs.
+    // The out-of-schema document goes first: a refused revision leaves its version free for the control.
     const withView = (field: string) => ({
       ...declaration,
+      declaration_version: "view-field-membership",
       streams: [{ ...books, views: [{ id: "overview", label: "Overview", fields: [field] }] }],
     });
+    const outside = await registry.admit(withView("outside"));
     const valid = await registry.admit(withView("title"));
-    const outside = await registry.admit({ ...withView("outside"), declaration_version: "independent-view" });
-    const retained = isDeepStrictEqual(await read(source.id, declaration.declaration_version), withView("title"));
+    // Only the view is compared: Core does not bind the rest of the served document to the submitted one here.
+    const served = record(await read(source.id, "view-field-membership"));
+    const servedStream = Array.isArray(served.streams) ? record(served.streams[0]) : {};
+    const retained = isDeepStrictEqual(servedStream.views, withView("title").streams[0]?.views);
     // AS-12 is a refusal duty: an admitted out-of-schema view breaks it whatever the control did. A valid view that
     // is not admitted and read back unchanged shows no refusal that the missing field caused.
     if (outside === "accepted") {
@@ -788,6 +796,27 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       family.controls?.setEligibility,
       reason.control("controls.setEligibility", "Isolated owner eligibility control")
     );
+    // The owner's private state is arranged through the ordinary `declare` set-owner-eligibility control. A family case has
+    // no target adapter, and no legacy invoker is registered, so resolution never reads this placeholder.
+    const scope = {
+      adapter: {} as TargetAdapter,
+      bindings: {
+        declare: {
+          kind: "binding" as const,
+          run: async ({ source: ref, owner, eligible }: { source: string; owner?: string; eligible?: boolean }) => {
+            // Ineligible here means the owner's privately accepted declaration lacks the date-time stream's consent-time field.
+            await setEligibility(eligible === false ? "temporal-capability" : "eligible");
+            return { source: ref, ...(eligible === undefined ? {} : { eligibility: eligible }), owner };
+          },
+        },
+      },
+    };
+    const arrangeEligibility = (eligible: boolean) =>
+      performControl(
+        "declare",
+        { action: "set-owner-eligibility", source: source.id, owner: family.client.id, eligible },
+        scope
+      );
     const client = await oauth(family);
     const timed = (time_range: unknown) => [
       selection({ streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range }] }),
@@ -809,6 +838,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         undefined,
         { controlMayBeDeclinedPrivately: ownerDependent }
       );
+      // Strictly read, a valid control that still issued a code shows the owner stayed eligible: the product's own answer
+      // tells whether the arrangement took effect. Each finished request is read once and kept, so this sends nothing new.
+      const strict = ownerDependent ? await decideSentRefusals(family, sentValid, [], undefined) : undefined;
       return {
         outcome: refusalOutcome(
           decisions,
@@ -817,19 +849,38 @@ export const AUTHORIZATION_ADMISSION_CASES = [
           true
         ),
         responses: [...controlResponses, ...probeResponses.flat()],
+        ownerStillEligible: strict ? strict.decisions.controlsAccepted.every(Boolean) : false,
       };
     };
     const eligible = await observe("while the owner is eligible");
-    await setEligibility("temporal-capability");
+    const arranged = await arrangeEligibility(false);
+    if (arranged.outcome !== "observed") {
+      return arranged.outcome === "not-run"
+        ? { outcome: "not-run" as const, reason: arranged.reason }
+        : { outcome: "not-run" as const, reason: reason.control("declare", arranged.instructions) };
+    }
     try {
       // The owner's privately accepted declaration lacks the date-time stream's consent-time field.
       const ownerDependent = await observe("after the owner's eligibility changed", true);
-      return withExchangeEvidence(
-        combineOutcomes([eligible.outcome, ownerDependent.outcome]),
-        await exchangeEvidence(...eligible.responses, ...ownerDependent.responses)
-      );
+      const combined = combineOutcomes([eligible.outcome, ownerDependent.outcome]);
+      const evidence = await exchangeEvidence(...eligible.responses, ...ownerDependent.responses);
+      // An observed violation stands. Otherwise the clause is exercised only if the owner-dependent request really met the
+      // owner's changed state; when the valid control still issued, nothing in this run was owner-dependent.
+      if (combined.outcome !== "fail" && ownerDependent.ownerStillEligible) {
+        return withExchangeEvidence(
+          {
+            outcome: "not-run" as const,
+            reason: reason.fixture(
+              "owner-ineligibility-in-effect",
+              "The valid request still issued a code after the owner's eligibility was changed, so no declaration-dependent failure was observed."
+            ),
+          },
+          evidence
+        );
+      }
+      return withExchangeEvidence(combined, evidence);
     } finally {
-      await setEligibility("eligible");
+      await arrangeEligibility(true);
     }
   }),
 
@@ -934,24 +985,40 @@ export const AUTHORIZATION_ADMISSION_CASES = [
 
   defineAuthorizationCase(["AS-49"], "inert-declaration-review-text", async (family) => {
     const client = await oauth(family);
-    const inert = "Fiction & <history>";
+    // One text per sink, so the escaped form of each must appear on its own; copies of one text could all come from a
+    // single sink. Core AS-49 names every declaration display value and every client-authored value.
+    const sinks = {
+      label: "Fiction & <history>",
+      name: "Reader & <Club>",
+      purpose: "Purpose & <description>",
+      claim: "A promise & <note>",
+    } as const;
     const setLabel = requiredObservation(
       family.controls?.setDeclarationLabel,
       reason.control("controls.setDeclarationLabel", "Synthetic declaration display control")
     );
-    await setLabel(inert);
-    const review = await reviewFrom(family, await client.direct([selection()]));
+    await setLabel(sinks.label);
+    const review = await reviewFrom(
+      family,
+      await client.direct(
+        [selection({ purpose_description: sinks.purpose, client_claims: { commitments: [sinks.claim] } })],
+        { client_display: JSON.stringify({ name: sinks.name }) }
+      )
+    );
     const html = requiredObservation(
       review.renderedHtml,
       reason.fixture("rendered-owner-review", "Captured declaration label sink")
     );
+    // The verdict rests on the product's rendered page alone, never on a projection the adapter built of it. A text
+    // that reached the page as raw markup breaks the duty in whichever sink carried it. The declaration label is the
+    // value this case controls, so it must also be visible as text; a client-authored sink the review does not show
+    // has nothing to render unsafely, and whether it is shown is another duty's check.
+    const visible = renderedConsentText(html);
     return observed(
-      "HTML declaration display sink",
-      review.shown?.declarationLabel?.text === inert &&
-        !html.includes(inert) &&
-        renderedConsentText(html).includes(inert),
-      "Literal declaration display text survives the HTML context as data.",
-      "The declaration label was not preserved as literal rendered text."
+      "HTML sinks for the declaration label, requester name, purpose and client claim",
+      Object.values(sinks).every((value) => !html.includes(value)) && visible.includes(sinks.label),
+      "No exercised sink reached the page as raw markup, and the declaration label survived as visible text.",
+      "An exercised sink interpreted untrusted text as markup, or the declaration label was lost."
     );
   }),
 

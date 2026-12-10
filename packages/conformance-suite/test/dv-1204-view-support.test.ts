@@ -9,7 +9,9 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { createServer } from "node:http";
 import type { SeededStream, SelectionOutcome, TargetAdapter } from "../src/harness/adapter.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { VIEW_CASES } from "../src/tests/views.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -22,21 +24,48 @@ function caseNamed<T extends { readonly caseId: string }>(cases: readonly T[], i
   return found;
 }
 
-function viewAdapter(
-  outcome: SelectionOutcome,
-  views = [{ stream: "items", view: "summary", fields: ["id"] }]
-): TargetAdapter {
+type View = { stream: string; view: string; fields: string[] };
+
+/** A loopback target whose owner stream metadata publishes `views` over a schema of `schema`. */
+async function withViews<T>(views: readonly View[], schema: readonly string[], body: (baseUrl: string) => Promise<T>) {
+  const server = createServer((request, response) => {
+    const stream = request.url?.split("?")[0]?.split("/streams/")[1];
+    response.writeHead(200, { "content-type": "application/json", "pdpp-version": "0.1" });
+    response.end(
+      JSON.stringify({
+        object: "stream_metadata",
+        name: stream,
+        schema: { properties: Object.fromEntries(schema.map((field) => [field, {}])) },
+        views: views.filter((v) => v.stream === stream).map((v) => ({ id: v.view, fields: v.fields })),
+      })
+    );
+  });
+  const { port } = await listenLoopback(server);
+  try {
+    return await body(`http://127.0.0.1:${port}`);
+  } finally {
+    await closeLoopback(server);
+  }
+}
+
+function viewAdapter(outcome: SelectionOutcome, views: readonly View[], baseUrl: string): TargetAdapter {
   return {
-    baseUrl: "http://127.0.0.1:1",
+    baseUrl,
     capabilities: { views: true },
+    ownerToken: () => Promise.resolve("owner"),
     declaredViews: () => Promise.resolve(views),
     submitSelection: () => Promise.resolve(outcome),
   } as unknown as TargetAdapter;
 }
 
+const SUMMARY: View[] = [{ stream: "items", view: "summary", fields: ["id"] }];
+
 describe("AS-12 selected-view support judges the authorization outcome", () => {
   const viewCase = caseNamed(VIEW_CASES, "AS-12/view-within-declared-schema");
-  const run = (outcome: SelectionOutcome) => runCase(viewCase, makeContext(viewAdapter(outcome), [STREAM]));
+  const run = (outcome: SelectionOutcome) =>
+    withViews(SUMMARY, ["id", "title"], (baseUrl) =>
+      runCase(viewCase, makeContext(viewAdapter(outcome, SUMMARY, baseUrl), [STREAM]))
+    );
   it("a 302 carrying invalid_authorization_details fails", async () => {
     const result = await run({ status: 302, errorCode: "invalid_authorization_details" });
     assert.equal(legacyOutcomeName(result.outcome), "fail");
@@ -50,13 +79,36 @@ describe("AS-12 selected-view support judges the authorization outcome", () => {
     assert.equal(legacyOutcomeName(result.outcome), "pass");
   });
 
-  it("fails when a later declared view includes a field outside its stream schema", async () => {
-    const adapter = viewAdapter({ status: 200 }, [
-      { stream: "items", view: "summary", fields: ["id"] },
-      { stream: "items", view: "extended", fields: ["private"] },
-    ]);
-    const result = await runCase(viewCase, makeContext(adapter, [STREAM]));
+  it("fails when a later published view includes a field outside its stream schema", async () => {
+    const views = [...SUMMARY, { stream: "items", view: "extended", fields: ["private"] }];
+    const result = await withViews(views, ["id", "title"], (baseUrl) =>
+      runCase(viewCase, makeContext(viewAdapter({ status: 200 }, views, baseUrl), [STREAM]))
+    );
     assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  });
+
+  it("does not fail on a view only the adapter's hook claims is outside the schema", async () => {
+    const hooked = [{ stream: "items", view: "summary", fields: ["private"] }];
+    const result = await withViews(SUMMARY, ["id", "title"], (baseUrl) =>
+      runCase(viewCase, makeContext(viewAdapter({ status: 200 }, hooked, baseUrl), [STREAM]))
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  });
+
+  it("is not run when the product publishes no view, whatever the hook declares", async () => {
+    const result = await withViews([], ["id", "title"], (baseUrl) =>
+      runCase(viewCase, makeContext(viewAdapter({ status: 200 }, SUMMARY, baseUrl), [STREAM]))
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  });
+
+  it("is not run without an owner token to read the published views", async () => {
+    const result = await withViews(SUMMARY, ["id", "title"], (baseUrl) => {
+      const adapter = viewAdapter({ status: 200 }, SUMMARY, baseUrl);
+      adapter.ownerToken = () => Promise.resolve(null);
+      return runCase(viewCase, makeContext(adapter, [STREAM]));
+    });
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });
 
@@ -65,7 +117,7 @@ describe("AS-2 view and fields treats authorization redirects as decisions", () 
   const acceptedPar = { status: 201, body: { request_uri: "urn:request:review" } };
   const run = (outcomes: readonly SelectionOutcome[]) => {
     let index = 0;
-    const adapter = viewAdapter({ status: 200 });
+    const adapter = viewAdapter({ status: 200 }, SUMMARY, "http://127.0.0.1:1");
     adapter.submitSelection = () => {
       const outcome = outcomes[index] ?? { status: 0 };
       index += 1;

@@ -26,6 +26,7 @@ import type { SeededStream, TargetAdapter } from "../src/harness/adapter.ts";
 import { requestUrlOnWire } from "../src/harness/http.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
+import { joinEnumeration } from "../src/tests/query-surface.ts";
 import { assessClause } from "../src/report/requirements.ts";
 import { clauseById } from "../src/requirements/matrix.ts";
 import { DEFAULT_FIXTURES, SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
@@ -313,10 +314,12 @@ for (const [order, missing, omitInventory, expected] of [
   [["a", "b"], "b", null, "fail"],
   [["b", "a"], "b", null, "fail"],
   [["a", "b"], null, null, "pass"],
-  [["a", "b"], null, "b", "not-verified"],
+  [["a", "b"], null, "b", "pass"],
+  [["b", "a"], null, "b", "pass"],
   [["b", "a"], "a", "b", "fail"],
+  [["a", "b"], null, "ab", "not-verified"],
 ] as const) {
-  it(`RS-7 checks all seeded streams (${order.join(",")}; missing=${missing}; unknown=${omitInventory})`, async (t) => {
+  it(`RS-7 judges every inventoried stream and never counts an uninventoried one (${order.join(",")}; missing=${missing}; unknown=${omitInventory})`, async (t) => {
     const streams: SeededStream[] = order.map((name) => ({
       name,
       fields: ["id"],
@@ -397,7 +400,7 @@ for (const [order, missing, omitInventory, expected] of [
         return Promise.resolve({
           accessToken: `grant-${name}`,
           grantId: `id-${name}`,
-          ...(omitInventory !== name && { beginningSyncInventory: { stream: name, records: [record] } }),
+          ...(!omitInventory?.includes(name) && { beginningSyncInventory: { stream: name, records: [record] } }),
           streams: [{ name, fields: ["id"] }],
         });
       },
@@ -410,17 +413,20 @@ for (const [order, missing, omitInventory, expected] of [
     assert.deepEqual(grants, [...order]);
     assert.deepEqual(
       reads,
-      order.filter((name) => name !== omitInventory)
+      order.filter((name) => !omitInventory?.includes(name))
     );
     assert.deepEqual(
-      result.evidence?.map((item) => new URL(requestUrlOnWire(item) ?? "").pathname),
+      (result.evidence ?? []).map((item) => new URL(requestUrlOnWire(item) ?? "").pathname),
       reads.map((name) => `/v1/streams/${name}/records`)
     );
     if (expected === "fail") {
       assert.ok(legacyDetail(result).includes(`Stream "${missing}":`), legacyDetail(result));
     }
     if (expected === "not-verified") {
-      assert.ok(legacyDetail(result).includes(`Stream "${omitInventory}":`), legacyDetail(result));
+      // No stream has an inventory: nothing was read, and each stream is named as not covered.
+      for (const name of omitInventory ?? "") {
+        assert.ok(legacyDetail(result).includes(`"${name}"`), legacyDetail(result));
+      }
     }
     const clause = clauseById("4.4-17");
     assert.ok(clause);
@@ -444,3 +450,36 @@ for (const [order, missing, omitInventory, expected] of [
     }
   });
 }
+
+describe("RS-7 joins per-stream beginning sessions (Core 319)", () => {
+  const passed = { verdict: { outcome: "pass" as const } };
+  const missing = { verdict: { outcome: "fail" as const, detail: "1 of 1 known records missing" } };
+  const uncovered = { uncovered: true as const };
+
+  it("passes on the inventoried streams and names the stream it did not cover", () => {
+    const joined = joinEnumeration([
+      { stream: "a", result: passed },
+      { stream: "b", result: uncovered },
+    ]);
+    assert.equal(joined.verdict.outcome, "pass");
+    assert.deepEqual(joined.uncovered, ["b"]);
+  });
+
+  it("fails on a missing record in an inventoried stream, whatever the other streams are", () => {
+    const joined = joinEnumeration([
+      { stream: "a", result: uncovered },
+      { stream: "b", result: missing },
+    ]);
+    assert.equal(joined.verdict.outcome, "fail");
+    assert.deepEqual(joined.uncovered, ["a"]);
+  });
+
+  it("is inconclusive, naming each stream, when no stream has an inventory", () => {
+    const joined = joinEnumeration([
+      { stream: "a", result: uncovered },
+      { stream: "b", result: uncovered },
+    ]);
+    assert.equal(joined.verdict.outcome, "inconclusive");
+    assert.deepEqual(joined.uncovered, ["a", "b"]);
+  });
+});

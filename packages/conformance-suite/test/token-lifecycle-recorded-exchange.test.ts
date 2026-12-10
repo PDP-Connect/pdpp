@@ -48,6 +48,9 @@ test("the revocation discovery pass carries the metadata exchange that decided i
 
   const seeded = await exercise(id, { revocation_endpoint: "https://as.example/other" });
   assert.equal(seeded.outcome, "fail");
+  assert.equal("evidence" in seeded ? seeded.evidence?.length : 0, 1);
+  assert.equal("evidence" in seeded ? seeded.evidence?.[0]?.response.status : 0, 200);
+  assert.equal("evidence" in seeded ? seeded.evidence?.[0]?.appended : true, undefined);
 });
 
 test("the lifecycle discovery pass carries the metadata exchange that decided it, and a missing endpoint still fails", async () => {
@@ -60,4 +63,7 @@ test("the lifecycle discovery pass carries the metadata exchange that decided it
 
   const seeded = await exercise(id, types);
   assert.equal(seeded.outcome, "fail");
+  assert.equal("evidence" in seeded ? seeded.evidence?.length : 0, 1);
+  assert.equal("evidence" in seeded ? seeded.evidence?.[0]?.response.status : 0, 200);
+  assert.equal("evidence" in seeded ? seeded.evidence?.[0]?.appended : true, undefined);
 });

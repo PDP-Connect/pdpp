@@ -6,10 +6,12 @@
 
 import type { SeededStream, SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
+import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
+import { DATE_RANGE, detail } from "./selection-request-shape.ts";
 
 const NO_HOOK =
   "The adapter has no submitSelection hook, so selection-time validation cannot be observed. Closing this needs an adapter that can submit a selection request without approving it.";
@@ -40,6 +42,66 @@ function privateSelectionChecks(adapter: TargetAdapter): CaseVerdict | undefined
       },
     ],
   });
+}
+
+/** What the owner's review answered for a time_range on the fixture stream without a consent_time_field. */
+async function rejectedInReview(
+  adapter: TargetAdapter,
+  evidence: ReturnType<typeof capturedExchanges>
+): Promise<CaseVerdict> {
+  const fixture = await adapter.selectionFixture?.();
+  if (!fixture) {
+    return notRun(
+      reason.control(
+        "selectionFixture",
+        "The request was staged, not refused, so only the owner's review can show whether the AS rejects time_range on a stream without a consent_time_field. That needs a selectionFixture that can drive the review."
+      )
+    );
+  }
+  const stream = { name: FIXTURE.optional, fields: [FIXTURE.floor] };
+  const staged = await fixture.submit([detail([{ ...stream, time_range: DATE_RANGE }])]);
+  if (!staged) {
+    return inconclusive(
+      "No target observation for the time_range request on the stream without a consent_time_field.",
+      evidence
+    );
+  }
+  const shown = [...evidence, ...capturedExchanges(staged.outcome)];
+  if (isNonDecision(staged.outcome.status)) {
+    return inconclusive(`The request returned HTTP ${staged.outcome.status}, which is not a decision.`, shown);
+  }
+  let outcome: SelectionOutcome = staged.outcome;
+  let ownerPageRefused = false;
+  if (staged.choose) {
+    const opened = await staged.choose({ streams: [stream] });
+    if (!opened) {
+      return notRun(
+        reason.input("capability:owner-narrowing", "The fixture's consent surface did not take this owner choice.")
+      );
+    }
+    const decision = "refusal" in opened ? opened.refusal : await opened.review.approve();
+    if (!decision) {
+      return inconclusive("Approval returned no observed client result.", shown);
+    }
+    ({ outcome } = decision);
+    ownerPageRefused = outcome.ownerPageRefusal !== undefined;
+    shown.push(...capturedExchanges(outcome));
+  }
+  const body =
+    typeof outcome.body === "object" && outcome.body !== null ? (outcome.body as Record<string, unknown>) : {};
+  if (body.authorization_details !== undefined || body.access_token !== undefined) {
+    return fail(
+      "A selection requesting time_range on a stream that declares no consent_time_field was approved and issued authority. Core Section 5: the AS MUST reject it, at request time or in owner review.",
+      shown
+    );
+  }
+  if (ownerPageRefused || (isRefused(outcome) && !isNonDecision(outcome.status))) {
+    return pass(shown);
+  }
+  return inconclusive(
+    `The review ended with HTTP ${outcome.status}, which neither rejects nor issues the request.`,
+    shown
+  );
 }
 
 /** Core Section 6 maps selection validation failures to this RFC 9396 code. */
@@ -923,10 +985,10 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
         return inconclusive("The selection response did not decode as an acceptance or refusal.", evidence);
       }
       if (isAccepted(outcome)) {
-        return fail(
-          `A selection requesting time_range on stream '${incapable.name}', which declares no consent_time_field, was accepted (${outcome.status}). Core Section 5: the AS MUST reject grants that request time_range on a stream without a consent_time_field, and the absence of that field is the normative signal that the stream does not support time-range filtering. Accepting means the consent window is evaluated against a field the declaration never nominated — the owner sees a temporal limit that nothing enforces.`,
-          evidence
-        );
+        // Core 1200 requires the rejection but not its stage, and 1218 only lets the AS validate before owner sign-in. A staged
+        // acceptance is judged by what the owner's review finally does with the request: the same time_range on the fixture's
+        // stream that declares no consent_time_field must never end in a grant.
+        return rejectedInReview(adapter, evidence);
       }
       if (outcome.errorCode !== SELECTION_ERROR) {
         return fail(

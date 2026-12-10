@@ -16,7 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { MultiInstanceFixture, TargetAdapter } from "../harness/adapter.ts";
 import { hasFrozenSingleInstance, returnedGrantStreams } from "../harness/grant-readback.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, requestCore } from "../harness/http.ts";
+import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, arrange as prerequisite } from "../harness/runner.ts";
@@ -68,7 +68,7 @@ async function arrange(adapter: TargetAdapter): Promise<MultiInstanceFixture | C
       )
     );
   }
-  if (fixture.instanceIds.length < 2 || fixture.records.length <= 100) {
+  if ((fixture.instanceIds.length < 2 && !fixture.fanInRefused) || fixture.records.length <= 100) {
     return notRun(
       reason.fixture(
         "multi-instance-grant",
@@ -793,6 +793,36 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
           reason.fixture("multi-instance-grant", "Requires two fixture handles in Unicode code-point order.")
         );
       }
+      if (fixture.perInstance) {
+        // The server does not issue fan-in (Core 1184, 1398), so the cross-instance tie-break is not arranged. Each
+        // instance's own grant still lists exact instants in order and breaks equal instants by canonical key.
+        const evidence: Evidence[] = [];
+        const alone = [
+          [recordIdentity(first, "\uE000"), recordIdentity(first, "\u{10000}")],
+          [recordIdentity(second, "z"), recordIdentity(second, "a")],
+        ];
+        for (const [slot, own] of fixture.perInstance.entries()) {
+          // biome-ignore lint/performance/noAwaitInLoops: two walks, kept sequential so evidence stays ordered.
+          const result = await walk(run, { grant: own.grant, stream: fixture.stream }, { limit: "4", order: "asc" });
+          evidence.push(...result.evidence);
+          if (result.stoppedAt?.reason === "status") {
+            return fail(`A page of the walk returned ${result.stoppedAt.status}.`, evidence);
+          }
+          const stuck = nonTerminating({ ...result, evidence });
+          if (stuck) {
+            return stuck;
+          }
+          const expectedAlone = alone[slot] ?? [];
+          const seenAlone = result.pages.flatMap((page) => page.ids);
+          if (result.stoppedAt) {
+            return inconclusive(NO_NEXT_CURSOR_SKIP);
+          }
+          if (seenAlone.length !== expectedAlone.length || seenAlone.some((id, index) => id !== expectedAlone[index])) {
+            return fail("The list did not order exact instants with the canonical-key tie breaker.", evidence);
+          }
+        }
+        return pass(evidence);
+      }
       const result = await walk(run, fixture, { limit: "4", order: "asc" });
       if (result.stoppedAt?.reason === "status") {
         return fail(`A page of the walk returned ${result.stoppedAt.status}.`, result.evidence);
@@ -837,15 +867,20 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       }
       const result = await walk(run, fixture, { limit: "30", order: "asc" });
       if (result.stoppedAt?.reason === "status") {
-        return fail(`A page of the walk returned ${result.stoppedAt.status}.`, result.evidence);
+        const { status } = result.stoppedAt;
+        return status !== undefined && isNonDecision(status)
+          ? inconclusive(`A page of the walk returned HTTP ${status}, so the walk was not observed.`, result.evidence)
+          : fail(`A page of the walk returned ${status}.`, result.evidence);
       }
       const stuck = nonTerminating(result);
       if (stuck) {
         return stuck;
       }
       if (result.stoppedAt) {
-        return fail(
-          `Page ${result.stoppedAt.page + 1} reported has_more: true with no next_cursor, so a client cannot continue past it although ${fixture.records.length} records span the grant's instances.`,
+        // Core states the has_more and next_cursor link only by example and by the client's follow rule (line 323);
+        // no server MUST names it, so a page without a cursor leaves the walk unobserved, not failed.
+        return inconclusive(
+          `Page ${result.stoppedAt.page + 1} reported has_more: true with no next_cursor, so the walk cannot continue; Core states no server duty for that pair, so this is left to review.`,
           result.evidence
         );
       }

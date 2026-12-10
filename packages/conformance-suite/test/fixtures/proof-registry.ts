@@ -330,20 +330,9 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   // ---- The final approval artifact (clauses 7.2-2, 6.3-2, 7.2-4) ----
   //
   // Clause 6.3-2 has two halves and a server can fail either alone, so the
-  // oracle is paired with a defect for each. `mutate-bound-client-claims`
-  // paraphrases the claims (violating "bound exactly");
-  // `drop-client-claim-attribution` keeps them verbatim but unattributed, which
-  // is the subtler failure: the text survives, and what is lost is the signal
-  // that these are the client's unverifiable promises rather than enforced
-  // terms. Both were confirmed to fail this case and no other.
-  {
-    caseId: "AS-15/rendered-client-claims-bound-with-attribution",
-    defect: "mutate-bound-client-claims",
-  },
-  {
-    caseId: "AS-15/rendered-client-claims-bound-with-attribution",
-    defect: "drop-client-claim-attribution",
-  },
+  // oracle is proved by a bespoke row (f35-consent-review-model.test.ts): the
+  // synthetic format never shows the claims rendered, so Core 1411 leaves its
+  // mismatches unjudged and only the consent review model can fail them.
   // Clause 7.2-4. The oracle searches the grant by claim CONTENT at any depth
   // rather than for a `client_claims` key, so a server that leaked the claims
   // under another name or nested in a stream row is caught too.
@@ -875,6 +864,11 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  * server. `proof` names where the failing run lives.
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
+  {
+    caseId: "AS-15/rendered-client-claims-bound-with-attribution",
+    proof:
+      "f35-consent-review-model.test.ts: edited commitments or claims attributed to another name in the rendered review",
+  },
   {
     caseId: "AS-50/valid-url-hosted-client-identity-accepted",
     proof: "review-cs5-client-identity.test.ts: refusal solely for lack of registration after a valid HTTPS fetch",

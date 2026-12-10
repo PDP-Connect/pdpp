@@ -25,10 +25,16 @@ import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyOutcome } from "./legacy-view.ts";
 
 const CASE_THREW = /Case threw/u;
+
+// These cases reach their state only by moving the target's clock, which the suite may not do. They are not run
+// (control:clock), so the stand-in's moved clock can neither pass them nor prove a defect caught.
+const CLOCK_BARRED = [
+  "AS-39/D2-expired-token-and-indistinguishable-grant-errors",
+  "AS-42/C9-legal-hold-display-and-correction-history",
+] as const;
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
 const RETENTION_STATEMENT = /statement of the complete grant scope/u;
 const ORDERING_STATEMENT = /statement of the transaction ordering/u;
-const POSITIVE_LIFETIME = /cache lifetime of 600000 ms/u;
 const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
 
 const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
@@ -57,6 +63,13 @@ const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
 // Retiring a token, restoring acknowledged history, and returning a lifecycle
 // result are distinct boundaries. The fixture returns actual protocol replies
 // over loopback while each defect changes one target behavior.
+// These three wait in real time for a short product lifetime; test/real-lifetime-cases.test.ts and
+// test/token-lifecycle-real-time.test.ts run them against a stand-in started with that lifetime.
+const WAITS_IN_REAL_TIME = [
+  "/first-single-use-read-window-closes-at-expiry",
+  "/D1a-positive-cache-expires-by-sixty-seconds",
+  "/D1a-positive-cache-never-outlives-token-exp",
+];
 for (const scenario of [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
@@ -69,8 +82,14 @@ for (const scenario of [
   ...LIFECYCLE_ORDERING_CASES,
   ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
   ...LIFECYCLE_RECORDED_EVENT_CASES,
-]) {
+].filter(({ caseId }) => !WAITS_IN_REAL_TIME.some((suffix) => caseId.endsWith(suffix)))) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
+    if ((CLOCK_BARRED as readonly string[]).includes(scenario.caseId)) {
+      const barred = await runCase(scenario, makeContext(createTarget(), []));
+      assert.equal(barred.outcome, "not-run", legacyDetail(barred));
+      assert.equal(barred.reason?.code, "control:clock", legacyDetail(barred));
+      return;
+    }
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
     assert.ok(proof, "missing targeted defect");
     const normal = await runCase(scenario, makeContext(createTarget(), []));
@@ -79,16 +98,46 @@ for (const scenario of [
     assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
     assert.ok(normal.observation?.deployment?.failureDomains.length);
     const defective = await runCase(scenario, makeContext(createTarget(proof[1]), []));
-    const localExpiryIsIndependentOfRfcExp =
+    const expiryAnswerOmitted =
       scenario.caseId.endsWith("/first-single-use-token-has-bounded-expiry") && proof[1] === "omit-single-use-expiry";
     assert.equal(
       legacyOutcomeName(defective.outcome),
-      localExpiryIsIndependentOfRfcExp ? "pass" : "fail",
+      expiryAnswerOmitted ? "not-verified" : "fail",
       legacyDetail(defective)
     );
     assert.doesNotMatch(legacyDetail(defective), CASE_THREW);
   });
 }
+
+it("P4 without a receipt date does not pass on an owner view that decoded nothing for the grant", async () => {
+  const scenario = LIFECYCLE_REVOCATION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/P4-family-delete-without-owner-receipt-date")
+  );
+  assert.ok(scenario);
+  const base = createTarget();
+  const { lifecycleDeployment } = base;
+  assert.ok(lifecycleDeployment);
+  const target = {
+    ...base,
+    lifecycleDeployment: {
+      ...lifecycleDeployment,
+      async open(...args: Parameters<typeof lifecycleDeployment.open>) {
+        const fixture = await lifecycleDeployment.open(...args);
+        assert.ok(fixture?.ownerReview);
+        const { ownerReview } = fixture;
+        return {
+          ...fixture,
+          // A row with no stage, receipt or deadline: undefined would otherwise equal undefined.
+          ownerReview: async (...review: Parameters<typeof ownerReview>) => ({
+            grants: (await ownerReview(...review)).grants.map(({ grantId }) => ({ grantId, choices: [] })),
+          }),
+        };
+      },
+    },
+  } as TargetAdapter;
+  const result = await runCase(scenario, makeContext(target, []));
+  assert.notEqual(result.outcome, "pass", legacyDetail(result));
+});
 
 it("held-data lifecycle records cite their own observed answer and isolate each fault", async () => {
   const records = [
@@ -195,19 +244,8 @@ it("partial-multi-grant recovery accepts a committed but unacknowledged delete a
   assert.ok(legacyDetail(replaced).includes("retry changed a recorded result"), legacyDetail(replaced));
 });
 
-it("fails a cache that reports a lifetime over 60 seconds even when its reads still stop in time", async () => {
-  const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) =>
-    caseId.endsWith("/D1a-positive-cache-expires-by-sixty-seconds")
-  );
-  assert.ok(scenario);
-  const result = await runCase(scenario, makeContext(createTarget("report-cache-lifetime-over-sixty-seconds"), []));
-  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
-  assert.match(legacyDetail(result), POSITIVE_LIFETIME);
-});
-
 it("accepts the grant deadline as the first-token deadline and fresh consent for a linked control on upgrade", async () => {
   for (const [suffix, variant] of [
-    ["first-single-use-read-window-closes-at-expiry", "single-use-token-ends-with-grant"],
     ["upgrade-requires-fresh-consent-for-unlinked-family", "require-fresh-consent-for-all-families"],
   ] as const) {
     const scenario = TOKEN_LIFECYCLE_CASES.find(({ caseId }) => caseId.endsWith(suffix));
@@ -589,6 +627,20 @@ it("pairwise continuity reports a changed identifier even when the new-pair gran
   }));
   const pairwiseResult = await runCase(recorded("D1-pairwise-identifier-survives-restore"), makeContext(pairwise, []));
   assert.equal(legacyOutcomeName(pairwiseResult.outcome), "fail", legacyDetail(pairwiseResult));
+});
+
+it("pairwise continuity is not verified when an earlier pair gets no grant after the restore", async () => {
+  // The earlier pair is read again after the restore; with no grant for it, its identifier was never observed.
+  let calls = 0;
+  const pairwise = withControl("reassign-pairwise-after-restore", (fixture) => ({
+    issue: (options) => {
+      calls += 1;
+      // The sixth call is the first known pair read again after the restore.
+      return calls === 6 ? Promise.resolve(null) : fixture.issue(options);
+    },
+  }));
+  const result = await runCase(recorded("D1-pairwise-identifier-survives-restore"), makeContext(pairwise, []));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
 it("identifier allocation reports a reused grant id even when the later erasure is unacknowledged", async () => {

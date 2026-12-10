@@ -18,6 +18,7 @@
 // passes vacuously). Both are deployment-specific by design, so they are
 // parameters rather than assumptions.
 
+import type { ControlBindingV1 } from "../controls/v1.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
 import type { ProductionRelease, SubjectPins } from "../report/subject.ts";
@@ -106,6 +107,7 @@ const AUTHORIZATION_VALUE = /\bAuthorization\s*:\s*(?:Basic\s+[A-Za-z0-9+/=]+|Be
 // nested credential assignment in its value or in an embedded callback URL.
 const NAMED_KEY = /(?<![\w-])(?<name>[\w-]+)"?\s*[:=]\s*/gu;
 const VALUE_END = /[\s"',;&}]/u;
+const ERROR_CODE_VALUE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/u;
 
 function namedValueEnd(text: string, start: number): number {
   const quote = text[start];
@@ -139,6 +141,14 @@ function redactNamedValues(text: string): string {
     }
     const start = match.index + match[0].length;
     const end = namedValueEnd(text, start);
+    // A quoted `code` that is a protocol error word (grant_expired) is the answer under test, not a credential.
+    if (
+      match.groups?.name?.toLowerCase() === "code" &&
+      text[start] === '"' &&
+      ERROR_CODE_VALUE.test(text.slice(start + 1, end - 1))
+    ) {
+      continue;
+    }
     if (end > start) {
       pieces.push(text.slice(begin, start), '"[redacted]"');
       begin = end;
@@ -752,6 +762,18 @@ export interface SelectionOutcome {
   /** The RFC 9396 / OAuth error code, when the response carried one. */
   readonly errorCode?: string;
   /**
+   * Set, with status 0, when the owner page the target served for this request refused to let the owner approve
+   * and showed its own reason. Neither a grant nor a denial happened; the page's refusal is the target's answer.
+   * `reason` is the page's own text and `url` the page it served.
+   */
+  readonly ownerPageRefusal?: { readonly reason: string; readonly url: string };
+  /**
+   * Set when the answer was the OAuth redirect binding (RFC 6749 4.1.2): the Location the client was sent to and the
+   * redirect_uri the client registered. The suite reads the error from the Location itself; `errorCode` is only a
+   * convenience copy and is not trusted for a redirect.
+   */
+  readonly redirect?: { readonly location: string; readonly registeredUri: string };
+  /**
    * The adapter's own, independently observed attribution of a refusal, for the
    * one clause (AS item 6) where WHY a request was refused is the whole oracle.
    * `registry-membership` means the target's own signal (a log line, a decision
@@ -1135,6 +1157,12 @@ export interface GrantRequest {
 export interface MultiInstanceFixture {
   /** The stream's declared cursor field, which orders the records. */
   readonly cursorField: string;
+  /**
+   * Set when the server refused a grant that lists several instances for one stream (`unsupported_instance_fan_in`;
+   * Core 1184 and 1398 constrain what fan-in means, not whether a server issues it). The grant then lists one
+   * instance and `records` are that instance's; what only a response spanning instances shows is not arranged.
+   */
+  readonly fanInRefused?: true;
   /** Client grant over `stream`, listing every handle in `instanceIds`. */
   readonly grant: IssuedGrant;
   /** The instance handles the grant lists; at least two. */
@@ -1246,6 +1274,12 @@ export interface TargetAdapter {
    * AS-9 reports Not verified (missing evidence), not `fail`.
    */
   coLocatedIntrospect?: (accessToken: string) => Promise<PdppResponse | InProcessResponse | null>;
+  /**
+   * Bindings this deployment declares for suite control operations (src/controls/v1.ts), such as `restart` or
+   * `declare`. A case reaches them through `performControl`'s `declared` scope. Only operations the deployment
+   * really offers belong here: no test hook, no clock control and no fault injection.
+   */
+  readonly controls?: ControlBindingV1;
   /** Provision a fresh target for one accessor case, including its private credential and application state. */
   readonly createClientTarget?: () => TargetAdapter | Promise<TargetAdapter>;
   /**
@@ -1324,6 +1358,11 @@ export interface TargetAdapter {
   ) => Promise<
     | (Pick<MultiInstanceFixture, "grant" | "sortField" | "stream"> & {
         readonly instanceIds: readonly [string, string];
+        /**
+         * When the server does not issue fan-in: one grant per slot, each listing that slot's instance only, in slot
+         * order. `grant` is then slot 0's.
+         */
+        readonly perInstance?: readonly { readonly grant: IssuedGrant; readonly instanceId: string }[];
       })
     | null
   >;
@@ -1634,12 +1673,6 @@ export interface TargetAdapter {
   readonly roles: readonly Role[];
 
   /**
-   * The seeded source capabilities used in selection probes are public and
-   * independent of any owner's connected sources or accepted declarations.
-   */
-  readonly selectionCapabilitiesArePublic?: true;
-
-  /**
    * The target keeps owner-independent selection checks (undeclared stream, field or preset) private: it validates them
    * only within authenticated owner review and refuses there as `access_denied`, which Core lets it do (1218, 1220, 1228).
    * `source` names where the target states this. The duty to preserve the public binding errors "for those failures"
@@ -1647,6 +1680,12 @@ export interface TargetAdapter {
    * a duty to reject, which the review must still do.
    */
   readonly selectionCapabilitiesArePrivate?: { readonly source: string };
+
+  /**
+   * The seeded source capabilities used in selection probes are public and
+   * independent of any owner's connected sources or accepted declarations.
+   */
+  readonly selectionCapabilitiesArePublic?: true;
 
   /** Prepare a fresh, disposable synthetic OAuth/RAR selection fixture. */
   selectionFixture?: () => Promise<SelectionFixture | null>;

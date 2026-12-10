@@ -12,7 +12,7 @@ import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { RecordResult, SelectedRecord } from "../src/report/record-result.ts";
 import type { AssertionResult, AssessmentReport } from "../src/report/result.ts";
 import { countRecords } from "../src/report/result.ts";
-import { isUndecidedVerdict, reason } from "../src/report/verdict.ts";
+import { foldFailForLevel, isUndecidedVerdict, reason } from "../src/report/verdict.ts";
 import { isAcceptanceDutyRecord } from "../src/requirements/acceptance-duties.ts";
 import type { RequirementRecord } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
@@ -144,6 +144,15 @@ test("a SHOULD departure is a Warning that does not block the claim", () => {
   assert.equal(row.reasons[0]?.code, "should-departure");
   assert.equal(report.exitCode, 0);
 });
+
+// Core 885, 2052 and 856 are SHOULDs: a case that observes the departure must publish a Warning, never a Fail.
+for (const id of ["5.6-13", "8.L2052a", "5.L856-1"]) {
+  test(`${id} is a SHOULD record, so an observed departure folds to a Warning`, () => {
+    const record = CORE_RECORDS.find((candidate) => candidate.id === id);
+    assert.equal(record?.level, "should");
+    assert.equal(foldFailForLevel(record.level, "departure").verdict, "warning");
+  });
+}
 
 test("a failed MAY record cannot Fail: it is the suite's error naming the governing MUST", () => {
   const may = unconditionalOf("may");

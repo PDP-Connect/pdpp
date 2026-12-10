@@ -739,7 +739,22 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS
   const { token } = await grantOf(family, [
     { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
   ]);
-  for (const name of ["filter[no_such_field]", "filter[no_such_field][gte]"]) {
+  // Positive control: the same grant and path serve a populated list without a filter, so a 400 for the filtered request
+  // is the product's answer to the filter and not a refusal of every list request.
+  const control = new Observation("The same granted record list without a filter", true);
+  const ordinary = await control.get(family, `/streams/${names.primary}/records`, { token });
+  if (!decodedListReply(ordinary) || dataOf(ordinary).length === 0) {
+    return control.unobservable(
+      reason.fixture(
+        "populated-list-grant-path-supported",
+        "A populated list for the same grant and path before judging filter rejection"
+      )
+    );
+  }
+  // An undeclared field, then a field the grant covers and the stream declares, in the exact and the range form: Core 2234
+  // rejects each whether or not the declaration would allow it, so a product that supports filters on declared fields
+  // fails on the declared probes.
+  for (const name of ["filter[no_such_field]", "filter[no_such_field][gte]", "filter[title]", "filter[id][gte]"]) {
     // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
     const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { [name]: "x" } });
     seen.expectResponse(
@@ -1239,6 +1254,24 @@ type ClientMetadataObservations = Readonly<
   Record<"read" | "closed" | "frozen" | "cursor" | "capabilities" | "freshness", Observation>
 >;
 
+/** The stream's fields the client metadata case grants in some runs and withholds in others. */
+const METADATA_PROBE_FIELDS = ["id", "title", "created_at"] as const;
+
+/** True when a key or string value anywhere in `value` is one of `names`: a field name leaked in any schema member. */
+function mentionsAny(value: unknown, names: readonly string[]): boolean {
+  if (typeof value === "string") {
+    return names.includes(value);
+  }
+  if (Array.isArray(value)) {
+    return value.some((entry) => mentionsAny(entry, names));
+  }
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    Object.entries(value).some(([key, entry]) => names.includes(key) || mentionsAny(entry, names))
+  );
+}
+
 function observeMetadataMembers(
   { read, closed, frozen, cursor, capabilities, freshness }: ClientMetadataObservations,
   reply: PdppResponse,
@@ -1253,7 +1286,11 @@ function observeMetadataMembers(
   const grantedStream = issuedStream(grant, stream);
   const grantedFields = grantedStream?.fields;
   const hasFieldEvidence = Array.isArray(grantedFields) && grantedFields.every((field) => typeof field === "string");
-  const hasGrantedProjection = hasFieldEvidence && sameSet(properties, grantedFields);
+  // The projection is closed over the whole schema: a withheld field named in required, definitions or any other member
+  // is a leak as much as one named in properties.
+  const withheld = hasFieldEvidence ? METADATA_PROBE_FIELDS.filter((field) => !grantedFields.includes(field)) : [];
+  const hasGrantedProjection =
+    hasFieldEvidence && sameSet(properties, grantedFields) && !mentionsAny(body.schema, withheld);
 
   if (!hasFieldEvidence) {
     closed.unresolved("An independently captured issued stream field set");

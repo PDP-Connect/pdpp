@@ -107,6 +107,8 @@ export interface ControlRequestsV1 {
     readonly restoreFrom?: "backup" | "stale-replica" | "history-loss";
     /** The acknowledged terminal event that the restored state may lack (Core 1817-1828, D1, D1a, D4). */
     readonly terminalEvent?: OpaqueRef;
+    /** The backup to restore, as the deployment's own capture named it. Absent: the deployment's latest backup. */
+    readonly backup?: OpaqueRef;
   };
   peers: {
     readonly action: "bind";

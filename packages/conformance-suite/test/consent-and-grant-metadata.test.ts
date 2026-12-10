@@ -142,3 +142,34 @@ test("an empty pre-registered public client list is the same absence: 6.R1041-1 
   const [result] = await runLegacyFamilyAssertions(scenario, { families: { authorization: stripped } });
   assert.equal(result?.outcome, "not-applicable", JSON.stringify(result));
 });
+
+test("6.R1041-1 passes an entry with an extra non-secret member and still fails one missing a named member", async () => {
+  const scenario = AUTHORIZATION_CASES.find(({ requirements }) =>
+    requirements.some((requirement) => requirement.id === "6.R1041-1")
+  );
+  assert.ok(scenario);
+  const peer = createAuthorizationStandIn();
+  const withEntries = (change: (entry: Record<string, unknown>) => Record<string, unknown>) => ({
+    ...peer,
+    request: async (request: Request) => {
+      const response = await peer.request(request);
+      if (request.url !== peer.metadataUrl) {
+        return response;
+      }
+      const body = (await response.json()) as { pdpp_pre_registered_public_clients: Record<string, unknown>[] };
+      return Response.json(
+        { ...body, pdpp_pre_registered_public_clients: body.pdpp_pre_registered_public_clients.map(change) },
+        { status: response.status }
+      );
+    },
+  });
+  const outcome = async (authorization: ReturnType<typeof withEntries>) => {
+    const results = await runLegacyFamilyAssertions(scenario, { families: { authorization } });
+    return (results.find(({ caseId }) => caseId.endsWith("@6.R1041-1")) ?? results[0])?.outcome;
+  };
+  assert.equal(await outcome(withEntries((entry) => ({ ...entry, logo_uri: "https://client.example/logo.png" }))), "pass");
+  assert.equal(
+    await outcome(withEntries(({ client_name: _name, ...entry }) => entry)),
+    "fail"
+  );
+});

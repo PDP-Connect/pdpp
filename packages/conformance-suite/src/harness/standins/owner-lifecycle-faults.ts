@@ -58,4 +58,5 @@ export type OwnerLifecycleFault =
   | "processing-credential-read"
   | "processing-outage-allows-use"
   | "processing-omit-roster"
-  | "processing-omit-stop-time";
+  | "processing-omit-stop-time"
+  | "owner-answers-in-other-shape";

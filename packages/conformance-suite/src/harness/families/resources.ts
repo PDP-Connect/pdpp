@@ -520,7 +520,6 @@ export interface ResourceSyncHistory {
 }
 
 export type ResourceFailureKind =
-  | "rate-limit"
   | "legacy-authorization"
   | "field-lookup"
   | "unsafe-projection"
@@ -529,7 +528,6 @@ export type ResourceFailureKind =
   | "invalid-stored-time";
 
 export type ResourceFailureTrace =
-  | { readonly kind: "rate-limit"; readonly denied: boolean }
   | { readonly kind: "legacy-authorization"; readonly unsupportedShape: boolean }
   | { readonly kind: "field-lookup"; readonly schemaLookups: number; readonly recordLookups: number }
   | { readonly kind: "unsafe-projection"; readonly withheldRequiredContext: boolean }
@@ -675,9 +673,7 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   }>;
   /**
    * A real target must provide a disposable operator control for the requested failure kind and
-   * a trace correlated with an ordinary read. For rate-limit, isolate one grant with one available
-   * protected read, then reject the next identical read through the actual limiter. The trace must
-   * indicate the triggering decision independently of the HTTP response encoding. Lookup probes
+   * a trace correlated with an ordinary read. Lookup probes
    * capture actual current-schema and record-store accesses. The invalid-time probe observes
    * the operator's diagnostic sink; a present trace with reported=false records a complete capture.
    */

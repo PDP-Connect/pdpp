@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ControlBindingV1 } from "../controls/v1.ts";
 import type { DeploymentObservation } from "../report/result.ts";
 
 import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
@@ -253,7 +254,22 @@ export interface FrozenLifecycleReplica {
   takeOver?: () => Promise<void>;
 }
 
+/**
+ * Short lifetimes the deployment under test was started with, in seconds. A case that crosses one of these waits in
+ * real time. Each member is optional; a case that needs a missing one ends Not run naming it.
+ */
+export interface DeploymentLifetimes {
+  /** Lifetime of an access token the authorization server issues. */
+  readonly accessTokenSeconds?: number;
+  /** Lifetime of a positive introspection result the resource server keeps. */
+  readonly positiveCacheSeconds?: number;
+  /** Retention of a sync checkpoint (cursor). */
+  readonly checkpointRetentionSeconds?: number;
+}
+
 export interface LifecycleFixture {
+  /** The short lifetimes the deployment was started with (see {@link DeploymentLifetimes}). */
+  readonly lifetimes?: DeploymentLifetimes;
   advanceTo: (time: number) => Promise<void>;
   /** Exercise the normal OAuth/RAR authorization request with the exact supplied details. */
   authorizeDetails?: (
@@ -268,6 +284,11 @@ export interface LifecycleFixture {
   close: () => Promise<void>;
   /** Drive the deployment's normal lifecycle-history compaction at the current fixture time. */
   compactLifecycleHistory?: () => Promise<void>;
+  /**
+   * Bindings this disposable deployment declares for suite control operations (src/controls/v1.ts), such as
+   * `restart` with `restoreFrom: "backup"`. A lifecycle case passes them as `performControl`'s `declared` scope.
+   */
+  readonly controls?: ControlBindingV1;
   /** Arm one failure immediately after durable retention and before the normal revocation request completes. */
   crashAfterRetainingRevocation?: () => Promise<void>;
   disableToken?: (token: string) => Promise<void>;

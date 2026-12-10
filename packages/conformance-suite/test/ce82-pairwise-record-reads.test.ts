@@ -16,6 +16,8 @@ const PAIRWISE = "pwi_client-pairwise-handle";
 const CASES = [
   ["RS-20b/unexpired-sync-horizons-and-controlled-history-loss", "openRecordReads"],
   ["RS-25c/client-freshness-opens-only-at-the-declared-boundary", "openCollectionTimeline"],
+  // The bearer-format case reads as the client on the case's own family, so the grant's handle is named there.
+  ["8.L2028b/separated-owner-and-client-use-bearer-format", "grant"],
 ] as const;
 
 async function pairwiseRun(caseId: string, opener: (typeof CASES)[number][1], granted: boolean) {
@@ -25,6 +27,7 @@ async function pairwiseRun(caseId: string, opener: (typeof CASES)[number][1], gr
   const { first } = peer.fixture.cast.instances;
   const origins = new Set<string>([new URL(peer.queryBase).origin]);
   const owners = new Set<string>([peer.ownerToken ?? ""]);
+  const clients = new Set<string>();
   const original = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
@@ -37,6 +40,13 @@ async function pairwiseRun(caseId: string, opener: (typeof CASES)[number][1], gr
       return original(request);
     }
     const url = new URL(request.url);
+    // A pairwise server does not know the owner's spelling to a client token (Core 2183).
+    if (opener === "grant" && granted && clients.has(bearer) && url.searchParams.get("instance_id") === first) {
+      return new Response(JSON.stringify({ error: { type: "not_found_error" } }), {
+        status: 404,
+        headers: { "content-type": "application/json" },
+      });
+    }
     if (url.searchParams.get("instance_id") === PAIRWISE) {
       url.searchParams.set("instance_id", first);
     }
@@ -52,15 +62,16 @@ async function pairwiseRun(caseId: string, opener: (typeof CASES)[number][1], gr
     new Proxy(served, {
       get: (target, key) =>
         key === "grant"
-          ? async (selections: Parameters<ResourcesFamily["grant"]>[0]) => ({
-              ...(await target.grant(selections)),
-              ...(granted ? { handles: { [first]: PAIRWISE } } : {}),
-            })
+          ? async (selections: Parameters<ResourcesFamily["grant"]>[0]) => {
+              const issued = await target.grant(selections);
+              clients.add(`Bearer ${issued.token}`);
+              return { ...issued, ...(granted ? { handles: { [first]: PAIRWISE } } : {}) };
+            }
           : Reflect.get(target, key),
     });
-  const family = new Proxy(peer, {
+  const family = new Proxy(opener === "grant" ? named(peer) : peer, {
     get: (target, key) =>
-      key === opener
+      key === opener && opener !== "grant"
         ? async () => {
             const fixture = await target[opener]?.();
             assert.ok(fixture);
@@ -88,7 +99,10 @@ for (const [caseId, opener] of CASES) {
     assert.equal(result?.outcome, "pass", JSON.stringify(result));
   });
 
-  test(`${record} is not a pass on the owner's spelling when the grant names no handle`, async () => {
+  // A grant that names no handle serves the owner's spelling, so the bearer case rightly passes on it.
+  test(`${record} is not a pass on the owner's spelling when the grant names no handle`, {
+    skip: opener === "grant",
+  }, async () => {
     const result = await pairwiseRun(caseId, opener, false);
     assert.notEqual(result?.outcome, "pass", JSON.stringify(result));
   });

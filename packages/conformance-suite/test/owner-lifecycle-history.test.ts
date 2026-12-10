@@ -60,8 +60,9 @@ const mutations: readonly {
   // A notice the suite cannot read is Not verified; only a contradiction or an observed empty section fails (Core 1652).
   {
     fault: "malformed-owner-review",
-    fails: ["P1-1", "7.15-11", "AS-41b"],
-    unverified: ["7.15-12", "AS-43a"],
+    // A review answer that is not the built-in shape and has no declared decoder is Not run, naming ownerLifecycleView.
+    fails: [],
+    unverified: ["P1-1", "7.15-11", "7.15-12", "AS-41b", "AS-43a"],
   },
   { fault: "preselect-disposition", fails: ["P1-1", "AS-41b", "P7-2", "7.15-4b", "P9-1"] },
   { fault: "omit-single-use", fails: ["P1-1", "7.15-11", "AS-41b"], unverified: ["7.15-12"] },
@@ -70,7 +71,8 @@ const mutations: readonly {
   { fault: "apply-one-choice-to-all", fails: ["7.15-9b", "AS-41a", "P1-2", "P1-3", "AS-41b"], unverified: ["P1-5"] },
   { fault: "ignore-erasure-after-keep", fails: ["P1-5"] },
   { fault: "hide-security-reason", fails: ["7.15-4b", "P7-2"] },
-  { fault: "security-ending-erases", fails: ["P7-1", "P7-2", "7.15-4b", "P7-3"] },
+  // P7-3 no longer fails here: it decided from a clock moved between the ending and the choice, which the case no longer does.
+  { fault: "security-ending-erases", fails: ["P7-1", "P7-2", "7.15-4b"] },
   { fault: "ignore-security-delete", fails: ["P7-3"] },
   { fault: "omit-decommission-grant", fails: ["P9-1", "P9-2"] },
   { fault: "omit-decommission-warning", fails: ["P9-2"] },
@@ -288,17 +290,21 @@ test("an observed empty processing advertisement is enough for the not-applicabl
   assert.ok(outcome.evidence.some(({ source }) => source === "Core 1144 and 2660"));
 });
 
-test("stored instruction evidence must identify the grant whose history was requested", async () => {
+test("P7-1 decides from the lifecycle answer and never reads the stored instruction", async () => {
   const outcomes = await runWithOwnerFixture("P7-1", (fixture) => {
     const history = fixture.ownerHistory;
     assert.ok(history);
     return {
       ...fixture,
-      ownerHistory: { ...history, instruction: () => history.instruction("unrelated-synthetic-grant") },
+      ownerHistory: {
+        ...history,
+        instruction: () => {
+          throw new Error("P7-1 must not read the stored instruction");
+        },
+      },
     };
   });
-  assert.equal(outcomes["P7-1"]?.outcome, "not-verified");
-  assert.ok(outcomes["P7-1"].missingInput.includes("stored instruction history"));
+  assert.equal(outcomes["P7-1"]?.outcome, "pass");
 });
 
 test("owner keep terms require the actual issued grant as their independent comparison", async () => {

@@ -6,6 +6,7 @@ import { established, needed } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { isCursorExpired } from "../harness/http.ts";
 import type { FixtureRecordWrite } from "../harness/record-operator-fixture.ts";
 import { reason } from "../report/verdict.ts";
 import {
@@ -13,6 +14,7 @@ import {
   decodedListReply,
   defineCase,
   errorOf,
+  expiredGap,
   grantOf,
   joinOutcomes,
   Observation,
@@ -144,6 +146,17 @@ const identity = defineCase("producer-rejects-mismatched-record-identity", ["4.6
   return seen.outcome();
 });
 
+const MAX_PAGES = 50;
+
+function bothSeen(
+  collected: readonly Record<string, unknown>[],
+  stream: string,
+  served: string,
+  ids: readonly string[]
+): boolean {
+  return ids.every((id) => collected.some((row) => matchesRow(row, id, stream, served)));
+}
+
 const jsonAndPathKeys = {
   ...defineCase("producer-keys-stay-literal-in-json-and-decode-once-in-paths", ["4.6-7b", "RS-2c"], async (family) => {
     const { instance, path, stream, submit } = producer(family);
@@ -161,7 +174,30 @@ const jsonAndPathKeys = {
     const servedExact = servedHandle(exact, instance);
     const json = new Observation("Canonical record keys in JSON grant scopes and response IDs", true);
     const httpPath = new Observation("HTTP path keys against two distinct stored literal spellings", true);
-    const broad = await json.get(family, path, { token: both.token, headers: HEADERS, query: { limit: LIST_LIMIT } });
+    // Core 2218 pages a list (max 100): follow next_cursor with the same request context until both keys are seen.
+    const broadRows: Record<string, unknown>[] = [];
+    let broad = await json.get(family, path, { token: both.token, headers: HEADERS, query: { limit: LIST_LIMIT } });
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      if (!decodedListReply(broad)) {
+        break;
+      }
+      broadRows.push(...dataOf(broad));
+      const { has_more: hasMore, next_cursor: next } = object(broad.json);
+      if (
+        hasMore !== true ||
+        typeof next !== "string" ||
+        !next ||
+        bothSeen(broadRows, stream, served, [literal, escaped])
+      ) {
+        break;
+      }
+      // biome-ignore lint/performance/noAwaitInLoops: each page's cursor comes from the previous page.
+      broad = await json.get(family, path, {
+        token: both.token,
+        headers: HEADERS,
+        query: { limit: LIST_LIMIT, cursor: next },
+      });
+    }
     const narrow = await json.get(family, path, { token: exact.token, headers: HEADERS, query: { limit: LIST_LIMIT } });
     const read = (id: string, token: string, handle: string) =>
       httpPath.get(family, `${path}/${encodeURIComponent(id)}`, {
@@ -184,7 +220,7 @@ const jsonAndPathKeys = {
     listDecision(
       json,
       broad,
-      [literal, escaped].every((id) => dataOf(broad).some((row) => matchesRow(row, id, stream, served))),
+      bothSeen(broadRows, stream, served, [literal, escaped]),
       "The broad read decoded or encoded a stored JSON key."
     );
     listDecision(
@@ -231,8 +267,10 @@ const exactInstantOrder = defineCase("producer-time-offsets-sort-by-instant", ["
   const second = "producer-instant-a";
   const earlierOffset = "2026-03-01T10:00:00+03:00";
   const laterOffset = "2026-03-01T08:00:00Z";
-  accepted(await submit(sample(first, { created_at: earlierOffset })));
+  // The later instant arrives first, and its key and string form also sort first, so the expected list (earlier instant
+  // first) differs from arrival order, key order and string order: only a sort by instant produces it.
   accepted(await submit(sample(second, { created_at: laterOffset })));
+  accepted(await submit(sample(first, { created_at: earlierOffset })));
   const grant = await grantOf(family, [
     { name: stream, fields: ["id", "created_at"], instanceIds: [instance], resources: [first, second] },
   ]);
@@ -295,6 +333,11 @@ const hiddenChangeOrder = defineCase("producer-hidden-edits-do-not-order-sync", 
   accepted(await submit(sample(hidden, { body: "changed hidden body" })));
   accepted(await submit(sample(first, { title: "visible first" })));
   const later = await sync(next);
+  if (isCursorExpired(later)) {
+    // Core 321 lets a server expire change history, so a 410 cursor_expired leaves the order unobserved.
+    seen.unresolved(expiredGap("a sync resumed from the baseline checkpoint"));
+    return seen.outcome();
+  }
   const [a, c] = dataOf(later);
   listDecision(
     seen,

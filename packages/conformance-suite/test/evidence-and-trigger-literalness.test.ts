@@ -107,12 +107,9 @@ function read(family: ResourcesFamily) {
   return runFamilyAssertions(PROFILE_EVIDENCE_CASE, { families: { resources: family } });
 }
 
-test("no item and an empty independent inventory establish the Core 466 condition is absent for 4.7-29a", async (t) => {
+test("no item and an empty inventory the adapter supplies leave 4.7-29a Not verified: no product answer states the set", async (t) => {
   const result = await read(fixture(t, { emptyInventory: true }));
-  const row = issue(result, "4.7-29a");
-  assert.ok(row.outcome === "not-applicable");
-  assert.deepEqual(row.condition, { coreLine: 466, condition: "an item that it cannot check" });
-  assert.ok(CORE[465]?.includes(row.condition.condition));
+  assert.equal(legacyOutcomeName(issue(result, "4.7-29a").outcome), "not-verified");
 });
 
 test("no item and no independent inventory leave 4.7-29a Not verified, never a pass or an excuse", async (t) => {

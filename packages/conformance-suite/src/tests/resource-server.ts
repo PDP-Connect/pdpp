@@ -17,10 +17,10 @@
 
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { BlobFixture, SeededStream, TargetAdapter } from "../harness/adapter.ts";
-import { stopOutcomeOf } from "../harness/case-stop.ts";
+import type { BlobFixture, GrantRequest, SeededStream, TargetAdapter } from "../harness/adapter.ts";
+import { isStop, stopEvidence, stopOutcomeOf } from "../harness/case-stop.ts";
 import { REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
-import type { PdppResponse } from "../harness/http.ts";
+import type { PdppBytesResponse, PdppResponse } from "../harness/http.ts";
 import {
   errorBody,
   isNonDecision,
@@ -150,21 +150,6 @@ function hasSeededRecordPage(response: PdppResponse, stream: string): boolean {
 }
 
 const RANGE_FILTER_OPERATORS = ["gte", "gt", "lte", "lt"] as const;
-
-function declaredRangeFilter(streams: readonly SeededStream[]) {
-  for (const stream of streams) {
-    const filters = object(stream.expectedOwnerMetadata?.query?.range_filters);
-    for (const [field, operators] of Object.entries(filters ?? {})) {
-      if (stream.recordCount > 0 && stream.fields.includes(field) && Array.isArray(operators)) {
-        const operator = RANGE_FILTER_OPERATORS.find((candidate) => operators.includes(candidate));
-        if (operator) {
-          return { stream, field, operator };
-        }
-      }
-    }
-  }
-  return null;
-}
 
 /** Parses a Cache-Control header into its lowercased directive names, ignoring directive values. */
 function cacheControlDirectives(header: string | null): ReadonlySet<string> {
@@ -525,6 +510,163 @@ async function confirmExclusion(
   return undefined;
 }
 
+/** The top-level field of a record's data whose value is a reference to `blobId`, if exactly one is. */
+function fieldReferencing(data: unknown, blobId: string): string | undefined {
+  const entries = Object.entries(object(data) ?? {}).filter(([, value]) => object(value)?.blob_id === blobId);
+  return entries.length === 1 ? entries[0]?.[0] : undefined;
+}
+
+/** Why the projection control could not be shown; named in the not-run reason so a reader sees which step stopped. */
+interface ControlMissing {
+  readonly missing: string;
+}
+
+/**
+ * The projection control: the owner's own read of the grant's streams shows which record and which field reference
+ * the excluded blob; a grant that differs from the narrowed request only by adding that field must then read the
+ * reference on the narrowed grant's instance and be served the blob. Only then is the narrowed grant's 404
+ * attributable to its projection, and not to a blob the target does not hold. The owner read is not matched on
+ * instance_id: an owner sees stored instance ids and a client its pairwise handle (Core AS item 29), so the reference
+ * must be unique across the owner's whole read, and the same-instance binding is made on the two client reads. Every
+ * answer comes from the target's ordinary routes in this run.
+ */
+async function locateExcludedReference(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  excluded: NonNullable<BlobFixture["projectionExcluded"]>,
+  evidence: Evidence[]
+): Promise<
+  { readonly stream: GrantRequest["streams"][number]; readonly field: string; readonly id: unknown } | ControlMissing
+> {
+  const owner = await adapter.ownerToken().catch(() => null);
+  if (!owner) {
+    return { missing: "no owner token to read which field references the excluded blob" };
+  }
+  const found: { readonly stream: GrantRequest["streams"][number]; readonly field: string; readonly id: unknown }[] =
+    [];
+  for (const granted of excluded.grantRequest.streams.filter(({ view }) => view === undefined)) {
+    // biome-ignore lint/performance/noAwaitInLoops: one owner read per granted stream keeps the evidence attributable.
+    const listed = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(granted.name)}/records`), {
+      token: owner,
+      ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
+    });
+    evidence.push(listed.evidence);
+    for (const record of listed.status === 200 ? (asList(listed.json)?.data ?? []) : []) {
+      const field = fieldReferencing(record.data, excluded.blobId);
+      if (field) {
+        found.push({ stream: granted, field, id: record.id });
+      }
+    }
+  }
+  const [only] = found;
+  if (found.length !== 1 || !only) {
+    return {
+      missing: `the owner's read shows ${found.length} records referencing the excluded blob, not one`,
+    };
+  }
+  return only.stream.fields.includes(only.field)
+    ? {
+        missing: "the owner's read shows the excluded blob referenced through a field the narrowed grant already holds",
+      }
+    : only;
+}
+
+/** Whether a grant that adds only `field` to the narrowed stream reads the referencing record and is served the blob. */
+async function controlServesExcluded(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  excluded: NonNullable<BlobFixture["projectionExcluded"]>,
+  located: Exclude<Awaited<ReturnType<typeof locateExcludedReference>>, ControlMissing>,
+  instanceId: string,
+  evidence: Evidence[]
+): Promise<PdppBytesResponse | ControlMissing> {
+  const narrowed = excluded.grantRequest;
+  const control = await adapter.issueGrant({
+    ...narrowed,
+    streams: narrowed.streams.map((granted) =>
+      granted === located.stream ? { ...granted, fields: [...granted.fields, located.field] } : granted
+    ),
+  });
+  if (!control) {
+    return { missing: "the target did not issue the control grant that adds only the referencing field" };
+  }
+  const listed = await requestCore(
+    adapter.baseUrl,
+    path(`/streams/${encodeURIComponent(located.stream.name)}/records`),
+    {
+      token: control.accessToken,
+    }
+  );
+  evidence.push(listed.evidence);
+  const readable = (listed.status === 200 ? (asList(listed.json)?.data ?? []) : []).some(
+    (record) =>
+      record.id === located.id &&
+      record.instance_id === instanceId &&
+      fieldReferencing(record.data, excluded.blobId) === located.field
+  );
+  if (!readable) {
+    return {
+      missing: `the control grant's read (HTTP ${listed.status}) did not show the referencing record and field`,
+    };
+  }
+  const fetched = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(excluded.blobId)}`), {
+    token: control.accessToken,
+    query: { instance_id: instanceId },
+  });
+  evidence.push(fetched.evidence);
+  return fetched;
+}
+
+async function observeProjectionBlobControl(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  excluded: NonNullable<BlobFixture["projectionExcluded"]>,
+  instanceId: string,
+  evidence: Evidence[],
+  priorHandoff: SignedBlobShape | undefined
+): Promise<{ readonly signedShape?: SignedBlobShape } | ControlMissing> {
+  const located = await locateExcludedReference(adapter, path, excluded, evidence);
+  const fetched =
+    "missing" in located
+      ? located
+      : await controlServesExcluded(adapter, path, excluded, located, instanceId, evidence);
+  if ("missing" in fetched || fetched.status === 200) {
+    return "missing" in fetched ? fetched : {};
+  }
+  const unserved = { missing: `the control grant's blob fetch answered HTTP ${fetched.status}, not the blob` };
+  if (fetched.status !== 302 || redirectHeaderFailure(fetched.evidence, fetched.headers)) {
+    return unserved;
+  }
+  const signedShape = signedBlobShape(fetched.headers.get("location"), excluded.blobId);
+  return signedShape && (signedShape.namesFixtureBlob || matchesSignedHandoff(fetched, priorHandoff, excluded.blobId))
+    ? { signedShape }
+    : unserved;
+}
+
+/** For the projection case, the control that attributes the narrowed refusal; undefined when the refusal stands. */
+async function projectionControlVerdict(
+  { adapter, path }: Pick<CaseContext, "adapter" | "path">,
+  excluded: NonNullable<BlobFixture["projectionExcluded"]>,
+  response: PdppResponse,
+  instanceId: string,
+  evidence: Evidence[],
+  priorHandoff: SignedBlobShape | undefined
+): Promise<CaseVerdict | undefined> {
+  const witness = await observeProjectionBlobControl(adapter, path, excluded, instanceId, evidence, priorHandoff);
+  if ("missing" in witness) {
+    return notRun(
+      reason.fixture(
+        "same-instance-projection-blob-control",
+        `The excluded blob was not shown obtainable on this target by a grant that differs only by the field the owner's read shows referencing it: ${witness.missing}.`
+      ),
+      evidence
+    );
+  }
+  return matchesSignedHandoff(response, witness.signedShape, excluded.blobId)
+    ? fail("The first narrowed response granted access through a signed handoff.", evidence)
+    : undefined;
+}
+
 /**
  * Shared body of the two excluded-reference blob cases. The same grant first
  * fetches `fixture.blobId` with independently expected bytes; it must then be
@@ -588,7 +730,34 @@ async function excludedReferenceCase(
   if (isNonDecision(response.status)) {
     return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
   }
-  return response.status === 404 && errorBody(response)?.code === "blob_not_found"
+  return await refusalVerdict({ adapter, path }, key, excluded, response, instanceId, evidence, positive.signedShape);
+}
+
+/** Judges a non-overbroad reply to the excluded fetch: the Core refusal passes, attributed by the projection control. */
+async function refusalVerdict(
+  { adapter, path }: Pick<CaseContext, "adapter" | "path">,
+  key: "projectionExcluded" | "windowExcluded",
+  excluded: NonNullable<BlobFixture["projectionExcluded"] | BlobFixture["windowExcluded"]>,
+  response: PdppResponse,
+  instanceId: string,
+  evidence: Evidence[],
+  priorHandoff: SignedBlobShape | undefined
+): Promise<CaseVerdict> {
+  const refused = response.status === 404 && errorBody(response)?.code === "blob_not_found";
+  if (key === "projectionExcluded" && (refused || response.status === 302)) {
+    const controlled = await projectionControlVerdict(
+      { adapter, path },
+      excluded as NonNullable<BlobFixture["projectionExcluded"]>,
+      response,
+      instanceId,
+      evidence,
+      priorHandoff
+    );
+    if (controlled) {
+      return controlled;
+    }
+  }
+  return refused
     ? pass(evidence)
     : fail(
         `A blob whose reference the grant's ${key === "projectionExcluded" ? "projection" : "window"} excludes must return 404 blob_not_found, got ${response.status} ${errorBody(response)?.code ?? ""}.`,
@@ -597,6 +766,96 @@ async function excludedReferenceCase(
 }
 
 /** The direct response advertises byte ranges when the same blob honours a Range request. */
+/**
+ * A live record of the seeded stream as Core serves it: the response envelope names the stream and a non-empty
+ * instance (Core "Response records"), and the record's primary-key data fields equal its canonical id (Core "Record
+ * identity"), so a canned or other-stream row cannot stand in for the owner's own record.
+ */
+function isOwnedLiveRecord(row: Record<string, unknown>, stream: SeededStream): boolean {
+  const data = object(row.data);
+  if (
+    row.object !== "record" ||
+    row.deleted === true ||
+    typeof row.id !== "string" ||
+    row.id.length === 0 ||
+    row.stream !== stream.name ||
+    typeof row.instance_id !== "string" ||
+    row.instance_id.length === 0 ||
+    !data
+  ) {
+    return false;
+  }
+  const key = stream.primaryKey ?? [];
+  if (key.length === 0) {
+    return Object.keys(data).length > 0;
+  }
+  if (key.some((field) => data[field] === undefined || data[field] === null)) {
+    return false;
+  }
+  return key.length > 1 || String(data[key[0] as string]) === row.id;
+}
+
+/** RS-13 after metadata advertises support: one scoped owner read of a seeded stream must return a live record. */
+async function ownerSelfExportVerdict(
+  { adapter, streams, path }: Pick<CaseContext, "adapter" | "streams" | "path">,
+  targetRoute: (route: string) => URL | undefined,
+  evidence: Evidence[]
+): Promise<CaseVerdict> {
+  const stream = streams.find(({ recordCount }) => recordCount >= 1);
+  if (!stream) {
+    return notRun(reason.fixture("seeded-owner-records", "A stream with at least one seeded owner record."), evidence);
+  }
+  const recordsUrl = targetRoute(path(`/streams/${encodeURIComponent(stream.name)}/records`));
+  if (!recordsUrl) {
+    return notRun(
+      reason.fixture("self-export-query-base", "The assessed origin's seeded owner record-list route."),
+      evidence
+    );
+  }
+  const owner = await adapter.ownerToken();
+  if (!owner) {
+    return notRun(
+      reason.control("ownerToken", "A seeded-subject owner token to check the advertised support."),
+      evidence
+    );
+  }
+  let response: PdppResponse;
+  try {
+    response = await requestCore(adapter.baseUrl, recordsUrl.href, {
+      token: owner,
+      ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
+    });
+  } catch (error) {
+    if (isStop(error)) {
+      const stopped = stopOutcomeOf(error);
+      if (stopped.outcome === "inconclusive") {
+        return { outcome: "inconclusive", reason: stopped.reason, evidence: [...evidence, ...stopEvidence(error)] };
+      }
+    }
+    throw error;
+  }
+  evidence.push(response.evidence);
+  if (isNonDecision(response.status)) {
+    return inconclusive(`HTTP ${response.status} did not decide the scoped owner-token record-list read.`, evidence);
+  }
+  if (response.status !== 200) {
+    return fail(
+      `The resource server advertises owner self-export, but the scoped owner-token read returned HTTP ${response.status}.`,
+      evidence
+    );
+  }
+  const page = object(response.json);
+  const records = rows(page);
+  // RS-13 asks only that the owner read its own records; the record object's other fields belong to other checks.
+  if (page?.object !== "list" || !records) {
+    return fail("Advertised owner self-export returned 200 without a Core record-list response.", evidence);
+  }
+  if (!records.some((row) => isOwnedLiveRecord(row, stream))) {
+    return fail("Advertised owner self-export returned no live record for the seeded stream.", evidence);
+  }
+  return pass(evidence);
+}
+
 async function checkRangeAdvertisement({ adapter, path }: CaseContext): Promise<CaseVerdict> {
   const fixture = await adapter.blobFixture?.();
   if (!fixture) {
@@ -751,7 +1010,27 @@ function declaredCapabilityMismatch(
   if (!hasDeclaredCapability(declared)) {
     return false;
   }
-  return !isDeepStrictEqual(exposed, declared);
+  return !coversDeclared(declared, exposed);
+}
+
+/**
+ * Whether `exposed` states everything `declared` does. Core 2593 owes the owner's metadata the current capabilities and
+ * fixes neither their order nor an exact member set, so an array covers when each declared entry has a covering entry
+ * (in any position), an object covers when each declared member is covered, and extra entries or members are allowed.
+ */
+function coversDeclared(declared: unknown, exposed: unknown): boolean {
+  if (Array.isArray(declared)) {
+    return Array.isArray(exposed) && declared.every((entry) => exposed.some((found) => coversDeclared(entry, found)));
+  }
+  if (typeof declared === "object" && declared !== null) {
+    return (
+      typeof exposed === "object" &&
+      exposed !== null &&
+      !Array.isArray(exposed) &&
+      Object.entries(declared).every(([key, value]) => coversDeclared(value, (exposed as Record<string, unknown>)[key]))
+    );
+  }
+  return declared === exposed;
 }
 
 /**
@@ -930,6 +1209,12 @@ async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext):
       )
     );
   }
+  if (isNonDecision(filtered.status)) {
+    return inconclusive(`HTTP ${filtered.status} did not decide this resource-server check.`, [
+      control.evidence,
+      filtered.evidence,
+    ]);
+  }
   const got = (asList(filtered.json)?.data ?? []).map((r) => r.id);
   if (filtered.status !== 200 || !sameMembers(got, expected)) {
     return fail(
@@ -947,7 +1232,20 @@ async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext):
     token: owner,
     query: { ...ownerQuery, [filterKey]: absent },
   });
-  const emptyIds = (asList(empty.json)?.data ?? []).map((r) => r.id);
+  if (isNonDecision(empty.status)) {
+    return inconclusive(`HTTP ${empty.status} did not decide this resource-server check.`, [
+      control.evidence,
+      empty.evidence,
+    ]);
+  }
+  const emptyList = asList(empty.json);
+  if (empty.status === 200 && !(emptyList && Array.isArray(emptyList.data))) {
+    return inconclusive("The absent-value read returned 200 without a list envelope, so its result is unread.", [
+      control.evidence,
+      empty.evidence,
+    ]);
+  }
+  const emptyIds = (emptyList?.data ?? []).map((r) => r.id);
   return empty.status === 200 && emptyIds.length === 0
     ? pass([control.evidence, filtered.evidence, empty.evidence])
     : fail(
@@ -1988,17 +2286,46 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
     requirementId: "RS-9",
     assertion:
       "An ordinary client token reads a seeded stream without a filter. An undeclared field, an unknown operator, and a declared range filter each return 400 invalid_request on that same read.",
+    // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the declaration read, the populated control, and the ordered probes are one oracle.
     async run({ adapter, streams, path }) {
-      const range = declaredRangeFilter(streams);
-      if (!range) {
-        return notRun(
-          reason.fixture(
-            "retained-range-filter-declaration",
-            "Requires a seeded stream with a range filter in the adapter's retained declaration."
-          )
-        );
+      const populated = streams.filter((candidate) => candidate.recordCount > 0);
+      const [first] = populated;
+      if (!first) {
+        return notRun(reason.fixture("populated-stream", "A seeded stream with at least one record is required."));
       }
-      const { stream, field, operator } = range;
+      // The declaration comes from the product's own owner metadata, never from the adapter's retained copy.
+      const owner = adapter.capabilities.ownerTokens ? await adapter.ownerToken() : undefined;
+      const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
+      const evidence: Evidence[] = [];
+      let range: { stream: SeededStream; field: string; operator: string } | undefined;
+      if (owner) {
+        for (const candidate of populated) {
+          // biome-ignore lint/performance/noAwaitInLoops: stop at the first stream whose own metadata declares a range filter.
+          const metadata = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(candidate.name)}`), {
+            token: owner,
+            query: { ...ownerQuery },
+          });
+          evidence.push(metadata.evidence);
+          if (metadata.status !== 200) {
+            continue;
+          }
+          const declared = object(object(object(metadata.json)?.query)?.range_filters);
+          for (const [field, operators] of Object.entries(declared ?? {})) {
+            const operator = Array.isArray(operators)
+              ? RANGE_FILTER_OPERATORS.find((name) => operators.includes(name))
+              : undefined;
+            if (operator && candidate.fields.includes(field)) {
+              range = { stream: candidate, field, operator };
+              break;
+            }
+          }
+          if (range) {
+            break;
+          }
+        }
+      }
+
+      const stream = range?.stream ?? first;
       const grant = await adapter.issueGrant({ streams: [{ name: stream.name, fields: [...stream.fields] }] });
       if (!grant) {
         return notRun(
@@ -2010,14 +2337,19 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!hasSeededRecordPage(control, stream.name)) {
         return inconclusive(`The unfiltered client read did not return a populated record list (${control.status}).`);
       }
-      const value = rows(control.json)
-        ?.map((row) => object(row.data)?.[field])
-        .find((candidate) => typeof candidate === "string" || typeof candidate === "number");
-      if (value === undefined) {
+      evidence.push(control.evidence);
+      const scalar = (name: string) =>
+        rows(control.json)
+          ?.map((row) => object(row.data)?.[name])
+          .find((candidate) => typeof candidate === "string" || typeof candidate === "number");
+      // The unknown-operator probe needs a field with a value; the declared leg needs the declared one.
+      const field = range?.field ?? stream.fields.find((name) => scalar(name) !== undefined);
+      const value = field === undefined ? undefined : scalar(field);
+      if (field === undefined || value === undefined) {
         return notRun(
           reason.fixture(
             "seeded-range-value",
-            `The unfiltered client read gave no scalar value for the declared range field '${field}'.`
+            `The unfiltered client read gave no scalar value for ${range ? `the declared range field '${range.field}'` : "any field of the stream"}.`
           )
         );
       }
@@ -2027,12 +2359,10 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         absent += "_";
       }
       // These shapes distinguish metadata-sensitive errors from the uniform client-token refusal.
-      const keys = [
-        `filter[${absent}]`,
-        `filter[${field}][pdpp_conformance_operator]`,
-        `filter[${field}][${operator}]`,
-      ];
-      const evidence = [control.evidence];
+      const keys = [`filter[${absent}]`, `filter[${field}][pdpp_conformance_operator]`];
+      if (range) {
+        keys.push(`filter[${range.field}][${range.operator}]`);
+      }
       for (const key of keys) {
         // biome-ignore lint/performance/noAwaitInLoops: report the first filter shape with an incorrect response.
         const response = await requestCore(adapter.baseUrl, recordsPath, {
@@ -2053,7 +2383,20 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           );
         }
       }
-      return pass(evidence);
+      if (range) {
+        return pass(evidence);
+      }
+      // Core 2234 is unconditional (records 8.L2234a and 8.L2234b have no planned trigger), so a product that declares
+      // no range filter does not make the duty not applicable. The declared-filter leg cannot be sent, and a pass on
+      // the undeclared shapes alone would not show that the declared shape is refused.
+      return notRun(
+        reason.fixture(
+          "declared-range-filter",
+          owner
+            ? "A populated seeded stream whose own owner metadata (query.range_filters) declares a range operator on one of its fields; none of the populated seeded streams does."
+            : "An owner token to read the product's own query.range_filters declaration, so the declared-filter leg can be judged."
+        )
+      );
     },
   },
   {
@@ -2900,21 +3243,49 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       ) {
         return notRun(reason.fixture("self-export-metadata", "The assessed origin's protected-resource metadata URL."));
       }
-      const metadata = await request(adapter.baseUrl, metadataUrl.href, { redirect: "manual" }).catch(() => undefined);
-      const availableMetadata =
-        metadata?.status === 200 && resolveResponseLink(metadata, "") === metadataUrl.href
-          ? object(metadata.json)
-          : undefined;
-      const supported = availableMetadata?.pdpp_self_export_supported;
-      const evidence = metadata ? [metadata.evidence] : [];
-      if (typeof supported !== "boolean") {
+      const metadata = await request(adapter.baseUrl, metadataUrl.href, { redirect: "manual" });
+      const evidence = [metadata.evidence];
+      if (isNonDecision(metadata.status)) {
+        return inconclusive(`HTTP ${metadata.status} did not decide the protected-resource metadata check.`, evidence);
+      }
+      if (metadata.status !== 200) {
         return notRun(
-          reason.fixture(
-            "self-export-metadata",
-            "A boolean pdpp_self_export_supported from the assessed resource server."
+          reason.productAnswered(
+            "protectedResourceMetadata",
+            `The protected-resource metadata route returned HTTP ${metadata.status}; RS-16 judges publication.`
           ),
           evidence
         );
+      }
+      const availableMetadata = object(metadata.json);
+      const resource = availableMetadata?.resource;
+      // Invert the suite's RFC 9728 route, not the document's self-asserted identity.
+      const assessedResource = new URL(`${metadataUrl.origin}${metadataUrl.pathname.slice(metadataPath.length)}`).href;
+      if (
+        resolveResponseLink(metadata, "") !== metadataUrl.href ||
+        typeof resource !== "string" ||
+        URL.parse(resource)?.href !== assessedResource
+      ) {
+        return notRun(
+          reason.fixture(
+            "self-export-metadata-resource",
+            "Metadata that identifies the assessed resource at its own URL."
+          ),
+          evidence
+        );
+      }
+      if (!(availableMetadata && Object.hasOwn(availableMetadata, "pdpp_self_export_supported"))) {
+        return notRun(
+          reason.productAnswered(
+            "protectedResourceMetadata",
+            "The metadata omitted pdpp_self_export_supported; RS-16 judges required member presence."
+          ),
+          evidence
+        );
+      }
+      const supported = availableMetadata.pdpp_self_export_supported;
+      if (typeof supported !== "boolean") {
+        return fail("Protected-resource metadata must publish pdpp_self_export_supported as a boolean.", evidence);
       }
       if (!supported) {
         return warning(
@@ -2922,61 +3293,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      const [stream] = streams;
-      if (!stream) {
-        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."), evidence);
-      }
-      const recordsUrl = targetRoute(path(`/streams/${encodeURIComponent(stream.name)}/records`));
-      if (!recordsUrl) {
-        return notRun(
-          reason.fixture("self-export-query-base", "The assessed origin's seeded owner record-list route."),
-          evidence
-        );
-      }
-      const owner = await adapter.ownerToken();
-      if (!owner) {
-        return notRun(
-          reason.control("ownerToken", "A seeded-subject owner token to check the advertised support."),
-          evidence
-        );
-      }
-      const response = await requestCore(adapter.baseUrl, recordsUrl.href, {
-        token: owner,
-        ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
-      }).catch((error: unknown) => {
-        if (stopOutcomeOf(error)?.outcome === "inconclusive") {
-          return;
-        }
-        throw error;
-      });
-      if (response) {
-        evidence.push(response.evidence);
-      }
-      if (!response || isNonDecision(response.status)) {
-        return notRun(reason.fixture("self-export-owner-list", "A decisive owner-token record-list reply."), evidence);
-      }
-      if (response.status !== 200) {
-        return fail(
-          `The resource server advertises owner self-export, but the scoped owner-token read returned HTTP ${response.status}.`,
-          evidence
-        );
-      }
-      const page = object(response.json);
-      const records = rows(page);
-      // RS-13 asks only that the owner read its own records; the record object's other fields belong to other checks.
-      if (page?.object !== "list" || !records) {
-        return fail("Advertised owner self-export returned 200 without a Core record-list response.", evidence);
-      }
-      if (!records.some((row) => row.object === "record" && row.deleted !== true && object(row.data))) {
-        return notRun(
-          reason.fixture(
-            "seeded-owner-records",
-            "A nonempty owner record list; this reply did not show a live seeded record."
-          ),
-          evidence
-        );
-      }
-      return pass(evidence);
+      return ownerSelfExportVerdict({ adapter, streams, path }, targetRoute, evidence);
     },
   },
 

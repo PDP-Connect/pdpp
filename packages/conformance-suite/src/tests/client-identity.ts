@@ -36,7 +36,7 @@ import { createServer } from "node:http";
 import type { TargetAdapter, UrlHostedClientDocument, UrlHostedClientOutcome } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision, outcomeExchange } from "../harness/http.ts";
 import { closeLoopback, listenLoopback } from "../harness/loopback.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -109,9 +109,37 @@ function validDocument(documentUrl: string, redirectUri: string): string {
 
 const REDIRECT_URI = "http://127.0.0.1/conformance-url-hosted-callback";
 
-// Only codes that name the client. A generic `invalid_request` or `unauthorized_client` can come from any other
-// refusal (route, auth, policy), so it does not attribute the refusal to the identity mismatch.
-const IDENTITY_REFUSAL_CODES: ReadonlySet<string> = new Set(["invalid_client", "invalid_client_metadata"]);
+/** The verdict on a valid document served over HTTPS: accepted is a pass, refused solely for lack of registration is a fail (Core 1023). */
+function validIdentityVerdict(hosted: UrlHostedClientDocument, outcome: UrlHostedClientOutcome): CaseVerdict {
+  const evidence = outcomeEvidence(outcome);
+
+  if (!isHttps(hosted) || outcome.documentFetched !== true) {
+    return notRun(
+      reason.fixture(
+        "trusted-https-client-document",
+        "A valid client identity document fetched over HTTPS from its client_id URL."
+      ),
+      evidence
+    );
+  }
+  if (
+    outcome.policyDenied ||
+    outcome.status === undefined ||
+    outcome.status >= 500 ||
+    isNonDecision(outcome.status)
+  ) {
+    return inconclusive(
+      "An identity decision independent of authorization policy or a transport failure.",
+      evidence
+    );
+  }
+  if (outcome.accepted) {
+    return pass(evidence);
+  }
+  return outcome.errorCode === "unregistered_client"
+    ? fail("The server refused the valid HTTPS identity solely because it was unregistered.", evidence)
+    : inconclusive("The reason for refusal of the valid HTTPS identity.", evidence);
+}
 
 export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
   // ------------------------------------------------------- 6.1-2 / 6.1-4 ---
@@ -144,50 +172,20 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         if (!outcome) {
           return notRun(reason.control("hook", NO_HOOK));
         }
-        const evidence = outcomeEvidence(outcome);
-
-        if (!isHttps(hosted) || outcome.documentFetched !== true) {
-          return notRun(
-            reason.fixture(
-              "trusted-https-client-document",
-              "A valid client identity document fetched over HTTPS from its client_id URL."
-            ),
-            evidence
-          );
-        }
-        if (
-          outcome.policyDenied ||
-          outcome.status === undefined ||
-          outcome.status >= 500 ||
-          isNonDecision(outcome.status)
-        ) {
-          return inconclusive(
-            "An identity decision independent of authorization policy or a transport failure.",
-            evidence
-          );
-        }
-        if (outcome.accepted) {
-          return pass(evidence);
-        }
-        return outcome.errorCode === "unregistered_client"
-          ? fail("The server refused the valid HTTPS identity solely because it was unregistered.", evidence)
-          : inconclusive("The reason for refusal of the valid HTTPS identity.", evidence);
+        return validIdentityVerdict(hosted, outcome);
       } finally {
         await hosted.close();
       }
     },
   },
 
-  // The negative half, and it is what keeps the case above honest. A target
-  // that accepted ANY document — never fetching it, never checking that it
-  // asserts its own URL — would pass the positive case while letting any host
-  // publish a document claiming to be someone else's client. So a malformed
-  // document must be refused, and the refusal must come after a real fetch.
+  // Retained under its id: Core fixes duties only for a valid document (1021-1025), so a document that asserts another
+  // URL carries no requirement and is not offered. The case now judges the valid control on the same host.
   {
     caseId: "AS-50/malformed-url-hosted-client-identity-refused",
     requirementId: "AS-50",
     assertion:
-      "A document that does not assert the URL it was retrieved from is refused, while a valid document from the same host is accepted.",
+      "A valid document from the same host is accepted and is not refused solely for lack of preregistration.",
     async run({ adapter }) {
       if (!adapter.offerUrlHostedClientIdentity) {
         return notRun(reason.control("offerUrlHostedClientIdentity", NO_HOOK));
@@ -197,16 +195,13 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         return notRun(
           reason.fixture(
             "trusted-https-client-document",
-            "A trusted HTTPS host that can serve the valid and mismatched identities."
+            "A trusted HTTPS host that can serve a controlled client identity document."
           )
         );
       }
       try {
         const document = validDocument(hosted.url, REDIRECT_URI);
         await hosted.setBody(document);
-        // The positive control FIRST, on the same host and the same hook. A
-        // target refusing every document would satisfy the negative below while
-        // failing the obligation entirely.
         const control = await adapter.offerUrlHostedClientIdentity({
           documentUrl: hosted.url,
           document,
@@ -215,66 +210,9 @@ export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
         if (!control) {
           return notRun(reason.control("hook", NO_HOOK));
         }
-        if (!(control.accepted && control.documentFetched === true) || control.policyDenied) {
-          return inconclusive(
-            "Acceptance of the matching client identity after a completed document fetch on the same host."
-          );
-        }
-
-        // Valid JSON, well-formed redirect_uris, and it claims to be a
-        // DIFFERENT client. Every other field is identical to the control
-        // document (including client_name), so the refusal can only be about
-        // the identity binding, which is the check that stops one host from
-        // speaking for another.
-        const impostor = JSON.stringify({
-          ...JSON.parse(document),
-          client_id: "https://someone-else.example/client-metadata.json",
-        });
-        await hosted.setBody(impostor);
-        const outcome = await adapter.offerUrlHostedClientIdentity({
-          documentUrl: hosted.url,
-          document: impostor,
-          redirectUri: REDIRECT_URI,
-        });
-        if (!outcome) {
-          return notRun(reason.control("hook", NO_HOOK));
-        }
-        const evidence = outcomeEvidence(control, outcome);
-        if (outcome.accepted && outcome.documentFetched === true) {
-          return fail(
-            "A client identity document that asserts a DIFFERENT `client_id` than the URL it was retrieved from was accepted. The document must assert the URL it came from, or any host able to serve a document can claim to be someone else's client and inherit whatever trust that client has earned.",
-            evidence
-          );
-        }
-        if (outcome.status === undefined || outcome.status >= 500 || isNonDecision(outcome.status)) {
-          return inconclusive(
-            `The AS returned ${outcome.status ?? "no status"} while checking the mismatched client document; no identity decision was observed.`,
-            evidence
-          );
-        }
-        // Core names no error code for a refused identity document (6.1-2, Core 1021-1023), so more than one 4xx
-        // code is legitimate. A pass still needs an attributable product decision: the exchange the product answered
-        // is captured, and the refusal carries an OAuth error code naming the request or client. A bare status
-        // (route failure, auth failure, adapter-only reply) is not an identity decision.
-        const identityRefusal =
-          isHttps(hosted) &&
-          !outcome.accepted &&
-          outcome.documentFetched === true &&
-          !outcome.policyDenied &&
-          outcome.request !== undefined &&
-          outcome.status >= 400 &&
-          outcome.status < 500 &&
-          typeof outcome.errorCode === "string" &&
-          IDENTITY_REFUSAL_CODES.has(outcome.errorCode);
-        if (identityRefusal) {
-          return pass(evidence);
-        }
-        return notRun(
-          reason.input(
-            "product-answer:identity-refusal",
-            "The mismatched client document was fetched and not accepted, but the answer carried no captured, attributable identity refusal (an HTTP exchange with an OAuth error code such as invalid_client or invalid_request)."
-          )
-        );
+        // Core 1021-1025 imposes duties only for a VALID document: no MUST makes an AS refuse a document that
+        // asserts another URL, so that probe is gone. The verdict is the one for the valid document the control served.
+        return validIdentityVerdict(hosted, control);
       } finally {
         await hosted.close();
       }

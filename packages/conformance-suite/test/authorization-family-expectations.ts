@@ -97,6 +97,9 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The binding-neutral AS-5a record stays unjudged; AS-5b and AS-5c observe its OAuth refusal (Core 2518).
   "AS-5a": ["AS-5a/authorization-family-one-selection-form"],
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // The AS-1 fault accepts a lone unknown detail type (eb345be519 made the probe one entry). The detail-metadata case sends
+  // the same unknown-type request, so it also sees the wrong decision.
+  "AS-1": ["AS-33/authorization-family-detail-metadata"],
   // The AS-31a fault ignores a retention duration of P1M. The grammar case owns that probe (AS-31b, 7.24-2, 7.24-3);
   // the commitments case no longer sends it, so the fault no longer fails that case (Core 7.24).
   "AS-31a": ["7.24-3/authorization-family-retention-duration-is-whole-days"],

@@ -4,15 +4,31 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startClientFixture } from "../src/harness/client-adapter.ts";
+import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
+import { openStandInOwnerLifecycle } from "../src/harness/standins/owner-lifecycle-adapter.ts";
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
-import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
+import { OWNER_ENDING_CASES, stopTimeWithinBound } from "../src/tests/owner-lifecycle-ending.ts";
 import { OWNER_PROCESSING_CASES } from "../src/tests/owner-processing-lifecycle.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+import "./real-time-case.ts";
 
 const MISSING_REGISTRATION = /registered processing profile|published approval/u;
 const UNQUALIFIED_VERIFIER = /independent verifier/u;
 const scenarios = [...OWNER_PROCESSING_CASES, ...OWNER_ENDING_CASES];
+
+/** P6-1 waits for a short grant to end, so its owner fixture runs on the machine's clock. Every other case keeps the held one. */
+const tokensFor = (
+  probe: (typeof scenarios)[number],
+  standIn: TokenLifecycleFamily,
+  fault?: OwnerLifecycleFault
+): TokenLifecycleFamily =>
+  probe.requirements.some(({ id }) => id === "P6-1")
+    ? {
+        ...standIn,
+        openOwnerLifecycle: () => openStandInOwnerLifecycle(startClientFixture, fault, { realClock: true }),
+      }
+    : standIn;
 
 const selected = (caseId: string, record: string) =>
   caseId === record || caseId.endsWith(`@${record}`) || caseId.startsWith(`${record}/`);
@@ -30,20 +46,24 @@ for (const [record, fault, sibling] of [
   test(`${record} detects ${fault} and preserves ${sibling}`, async (t) => {
     const peer = await startClientFixture();
     t.after(peer.close);
+    let injected: OwnerLifecycleFault | undefined = "processing-clean";
     const run = async (id: string) => {
       const cases = scenarios.filter(({ requirements }) => requirements.some((requirement) => requirement.id === id));
       assert.ok(cases.length && cases.every((probe) => FAMILY_CASES.tokens?.includes(probe)));
       const results = await Promise.all(
-        cases.map((probe) => runLegacyFamilyAssertions(probe, { families: { tokens: peer.tokenLifecycle } }))
+        cases.map((probe) =>
+          runLegacyFamilyAssertions(probe, { families: { tokens: tokensFor(probe, peer.tokenLifecycle, injected) } })
+        )
       );
       return results.flat().filter(({ caseId }) => selected(caseId, id));
     };
-    peer.tokenLifecycle.ownerLifecycleFault("processing-clean");
+    peer.tokenLifecycle.ownerLifecycleFault(injected);
     const clean = await run(record);
     assert.ok(clean.length > 0);
     for (const result of clean) {
       assert.equal(result.outcome, "pass", JSON.stringify(result));
     }
+    injected = fault;
     peer.tokenLifecycle.ownerLifecycleFault(fault);
     const failed = await run(record);
     for (const result of failed) {
@@ -61,7 +81,7 @@ test("an empty processing advertisement distinguishes conditional, mixed, and un
   const outcomes = (
     await Promise.all(
       OWNER_PROCESSING_CASES.map((probe) =>
-        runLegacyFamilyAssertions(probe, { families: { tokens: peer.tokenLifecycle } })
+        runLegacyFamilyAssertions(probe, { families: { tokens: tokensFor(probe, peer.tokenLifecycle) } })
       )
     )
   ).flat();
@@ -136,4 +156,13 @@ test("an advertised profile needs actual issuance and a qualified independent ve
     assert.equal(result.cause, "target");
     assert.match(result.missingInput, mode === "accepts-every-vector" ? UNQUALIFIED_VERIFIER : MISSING_REGISTRATION);
   }
+});
+
+test("AS-43a accepts any displayed stop time up to the profile's bound and refuses later or unreadable ones", () => {
+  const bound = "2026-01-01T01:00:00.000Z";
+  assert.equal(stopTimeWithinBound(bound, bound), true);
+  assert.equal(stopTimeWithinBound("2026-01-01T00:30:00.000Z", bound), true);
+  assert.equal(stopTimeWithinBound("2026-01-01T01:00:00.001Z", bound), false);
+  assert.equal(stopTimeWithinBound(undefined, bound), false);
+  assert.equal(stopTimeWithinBound("not a time", bound), false);
 });

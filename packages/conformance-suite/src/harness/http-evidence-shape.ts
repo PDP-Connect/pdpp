@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import { EVIDENCE_BODY_LIMIT } from "../report/result.ts";
 
 const REDACTED = "<redacted>";
@@ -33,6 +34,15 @@ export function captureHeaders(headers: Headers | Record<string, string>): Recor
 // bucket. Its entries still retain presence, boolean values and nested types.
 const FIELDS = new Set([
   "access_token",
+  "declaration_version",
+  "instance_id",
+  "instance_ids",
+  "resources",
+  "since",
+  "source_declaration",
+  "time_constraint",
+  "until",
+  "version",
   "active",
   "authorization_details",
   "authorization_endpoint",
@@ -101,24 +111,75 @@ const ERROR_TYPES = new Set([
   "invalid_request_error",
   "permission_error",
 ]);
+// Members whose text decides cases and holds no credential: a declaration version, an instance handle, a stream or
+// field name, a resource key, a time bound. Their short plain strings are kept; a credential-shaped run is not.
+const PUBLIC_VALUE_KEYS = new Set([
+  "declaration_version",
+  "instance_id",
+  "instance_ids",
+  "resources",
+  "since",
+  "until",
+  "version",
+]);
+const PLAIN_VALUE = /^[\w .:@/+=,%"[\]\\-]{1,96}$/u;
+const SECRET_SHAPE = /(?:^eyJ|[A-Za-z0-9+/_-]{40,}|bearer\s)/iu;
+// A protocol error code outside the closed list is a short lowercase snake_case phrase (grant_expired). A bare
+// word or free text is not kept.
+const ERROR_CODE_WORD = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/u;
 const MAX_SHAPE_NODES = 256;
 const MAX_SHAPE_DEPTH = 12;
 
 function allowedEnum(value: string, key: string, parent: string): boolean {
   if (parent === "error") {
-    return (key === "code" && ERROR_CODES.has(value)) || (key === "type" && ERROR_TYPES.has(value));
+    return (key === "code" && isErrorCodeWord(value)) || (key === "type" && ERROR_TYPES.has(value));
   }
-  return parent === "" && key === "error" && ERROR_CODES.has(value);
+  return parent === "" && key === "error" && isErrorCodeWord(value);
+}
+
+function isErrorCodeWord(value: string): boolean {
+  return ERROR_CODES.has(value) || (value.length <= 64 && ERROR_CODE_WORD.test(value));
+}
+
+const BEARER_OR_JWT = /^eyJ|bearer\s/iu;
+
+/**
+ * An opaque handle (an instance handle too long to show) is named by its length and a short digest, so two of them can
+ * be told apart or found equal without copying either. A bearer or JWT shape gets no fingerprint.
+ */
+export function handleFingerprint(value: string): string | undefined {
+  if (BEARER_OR_JWT.test(value) || value.length > 512) {
+    return;
+  }
+  return `<handle ${value.length} chars sha256:${createHash("sha256").update(value).digest("hex").slice(0, 8)}>`;
+}
+const FINGERPRINT = /^<handle \d+ chars sha256:[0-9a-f]{8}>$/u;
+const HANDLE_KEYS = new Set(["instance_id", "instance_ids"]);
+
+function publicValue(value: string, key: string): boolean {
+  return PUBLIC_VALUE_KEYS.has(key) && PLAIN_VALUE.test(value) && !SECRET_SHAPE.test(value);
+}
+
+function shownString(value: string, key: string): string {
+  if (publicValue(value, key)) {
+    return value;
+  }
+  if (HANDLE_KEYS.has(key)) {
+    return FINGERPRINT.test(value) ? value : (handleFingerprint(value) ?? "<string>");
+  }
+  return "<string>";
 }
 
 interface ShapeContext {
   remaining: number;
 }
 
-function arrayShape(value: unknown[], context: ShapeContext, depth: number): unknown[] {
+function arrayShape(value: unknown[], context: ShapeContext, depth: number, key: string): unknown[] {
   const entries: unknown[] = [];
+  // The members of a list of plain public values keep the list's name, so they are read like the list.
+  const itemKey = PUBLIC_VALUE_KEYS.has(key) ? key : "<item>";
   for (const member of value) {
-    entries.push(visit(member, context, "<item>", "<array>", depth + 1));
+    entries.push(visit(member, context, itemKey, "<array>", depth + 1));
     if (context.remaining <= 0) {
       break;
     }
@@ -151,16 +212,16 @@ function visit(value: unknown, context: ShapeContext, key = "", parent = "", dep
   }
   context.remaining -= 1;
   if (typeof value === "string") {
-    return allowedEnum(value, key, parent) ? value : "<string>";
+    return allowedEnum(value, key, parent) ? value : shownString(value, key);
   }
   if (typeof value === "number") {
-    return "<number>";
+    return key === "version" ? value : "<number>";
   }
   if (value === null || typeof value === "boolean") {
     return value;
   }
   if (Array.isArray(value)) {
-    return arrayShape(value, context, depth);
+    return arrayShape(value, context, depth, key);
   }
   return typeof value === "object" ? objectShape(value, context, key, depth) : "<unknown>";
 }

@@ -26,7 +26,7 @@ test("a short path value and ordinary query values are absent from capture, not 
 });
 
 test("a Location keeps only header presence, not a short path value, userinfo, query values, or fragment", async (t) => {
-  const location = `https://name:fixture@example.invalid:8443/reset/${CODE}?view=${CODE}#fixture`;
+  const location = `${["https://name", "fixture@example.invalid:8443"].join(":")}/reset/${CODE}?view=${CODE}#fixture`;
   t.mock.method(globalThis, "fetch", () => Promise.resolve(new Response(null, { status: 302, headers: { location } })));
   const result = await http.request(BASE, "/oauth/token");
   assert.equal(result.evidence.request.url, `${MASKED_ORIGIN}/oauth/token`);

@@ -46,16 +46,38 @@ const withBindings = async (answer: Promise<unknown>) => ({
   pdpp_instance_bindings: BINDINGS,
 });
 
-test("bindings on the resource server's introspection channel do not fail AS-18b when the client's own call is refused", async () => {
+// An answer that is not a decoded introspection response lacks the member only because nothing was read: it decides
+// nothing, whatever the resource server's channel carries.
+for (const [label, answer] of [
+  ["refused with HTTP 401", { status: 401, body: { error: "invalid_client" } }],
+  ["unavailable with HTTP 503", { status: 503, body: { error: "temporarily_unavailable" } }],
+  ["answered 200 with an undecodable body", { status: 200, body: "<html>bad gateway</html>" }],
+  ["answered 200 with an empty object", { status: 200, body: {} }],
+] as const) {
+  test(`AS-18b and 8.3-18 are Not verified when the client's own introspection call is ${label}`, async () => {
+    const results = await Promise.all(
+      ["AS-18b", "8.3-18"].map(async (record) => ({
+        record,
+        result: await as18b(
+          (family) => ({
+            introspect: (token) => withBindings(family.introspect(token)),
+            introspectAsClient: () => Promise.resolve(answer),
+          }),
+          record
+        ),
+      }))
+    );
+    for (const { record, result } of results) {
+      assert.equal(result.outcome, "not-verified", `${record}: ${JSON.stringify(result)}`);
+    }
+  });
+}
+
+test("AS-18b passes on a decoded 200 introspection answer to the client that carries no bindings", async () => {
   const result = await as18b((family) => ({
-    introspect: (token) => withBindings(family.introspect(token)),
-    introspectAsClient: () => Promise.resolve({ status: 401, body: { error: "invalid_client" } }),
+    introspectAsClient: async (token) => ({ status: 200, body: await family.introspect(token) }),
   }));
   assert.equal(result.outcome, "pass", JSON.stringify(result));
-  assert.ok(
-    result.outcome === "pass" && result.evidence.some(({ observation }) => observation.includes("HTTP 401")),
-    JSON.stringify(result)
-  );
 });
 
 test("AS-18b fails when the client's own introspection call is answered with bindings", async () => {
@@ -73,14 +95,6 @@ test("without a client channel AS-18b is Not verified naming it, even when the R
 
 // Core 2014 repeats Core 2534: 8.3-18 is the same client-facing duty as AS-18b and takes the same observation.
 test("8.3-18 takes the client-channel observation AS-18b takes", async () => {
-  const refused = await as18b(
-    (family) => ({
-      introspect: (token) => withBindings(family.introspect(token)),
-      introspectAsClient: () => Promise.resolve({ status: 401, body: { error: "invalid_client" } }),
-    }),
-    "8.3-18"
-  );
-  assert.equal(refused.outcome, "pass", JSON.stringify(refused));
   const leaked = await as18b(
     (family) => ({
       introspectAsClient: async (token) => ({ status: 200, body: await withBindings(family.introspect(token)) }),
@@ -95,3 +109,14 @@ test("8.3-18 takes the client-channel observation AS-18b takes", async () => {
   assert.equal(unobserved.outcome, "not-verified", JSON.stringify(unobserved));
   assert.match(unobserved.outcome === "not-verified" ? unobserved.missingInput : "", CLIENT_CHANNEL_INPUT);
 });
+
+// The members of an introspection response are judged on a successful answer: a 503 JSON error is not the response.
+for (const status of [429, 503]) {
+  test(`8.L1995a is Not verified, not Fail, when the introspection answer is HTTP ${status} with a JSON error`, async () => {
+    const result = await as18b(
+      () => ({ introspect: () => Promise.resolve({ status, body: { error: "temporarily_unavailable" } }) }),
+      "8.L1995a"
+    );
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  });
+}

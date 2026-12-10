@@ -6,6 +6,7 @@ import { attributeAnswer, attributeProductAnswer, compareSentParameters } from "
 import { CaseStop, established, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, object } from "../harness/client-selection.ts";
+import { capturedExchangeEvidence } from "../harness/http.ts";
 import type {
   AuthorizationFamily,
   AuthorizationFault,
@@ -21,7 +22,7 @@ import {
   SELECTION_FIXTURE as FIXTURE,
   privacyEquivalenceGap,
 } from "../harness/selection-fixture.ts";
-import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import type { NeedCode, Owner, Reason } from "../report/verdict.ts";
 import { INPUT, isUndecidedOutcome, ownerOf, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import type { AcceptanceDuty } from "../requirements/acceptance-duties.ts";
@@ -311,12 +312,43 @@ export function withExchangeEvidence(
 
 export const record = (value: unknown): Detail => object(value) ?? {};
 
+/** The exchange that returned each metadata record `discovery` handed out, so a verdict can cite what it read. */
+const metadataExchanges = new WeakMap<object, Parameters<typeof capturedExchangeEvidence>[0]>();
+
 export async function discovery(family: AuthorizationFamily) {
   const response = await family.request(new Request(family.metadataUrl));
   if (response.status !== 200) {
     throw new ProductAnswer("request", { status: response.status });
   }
-  return record(await response.json());
+  const body: unknown = await response.json();
+  const metadata = record(body);
+  metadataExchanges.set(metadata, {
+    request: { method: "GET", url: family.metadataUrl, headerNames: [] },
+    status: response.status,
+    headers: [...response.headers.entries()],
+    body,
+  });
+  return metadata;
+}
+
+/**
+ * A pass or fail that decided on what `metadata` said, with the metadata exchange it read: an observation line, and for
+ * a failure the exchange itself. Only these two outcomes are changed, and only by adding what they cite.
+ */
+export function citingMetadata(verdict: AssertionOutcome, metadata: Detail): AssertionOutcome {
+  const captured = metadataExchanges.get(metadata);
+  const exchange = capturedExchangeEvidence(captured);
+  if (!exchange || (verdict.outcome !== "pass" && verdict.outcome !== "fail")) {
+    return verdict;
+  }
+  const line = {
+    source: "RFC 8414 metadata",
+    observation: `HTTP ${exchange.response.status}; ${exchange.request.method} ${exchange.request.url}`,
+  };
+  const evidence = [...verdict.evidence, line] as typeof verdict.evidence;
+  return verdict.outcome === "pass"
+    ? { ...verdict, evidence }
+    : { ...verdict, evidence, exchanges: [...(verdict.exchanges ?? []), exchange] };
 }
 
 export async function oauth(

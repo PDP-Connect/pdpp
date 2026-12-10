@@ -46,4 +46,7 @@ it("the discovery pass cites the metadata exchange that decided it, and the seed
 
   const omitted = await runCase(discovery, makeContext(target("omit-recovery-discovery"), []));
   assert.equal(omitted.outcome, "fail", omitted.detail ?? "");
+  assert.equal(omitted.evidence?.length, 1);
+  assert.equal(omitted.evidence?.[0]?.response.status, 200);
+  assert.equal(omitted.evidence?.[0]?.appended, undefined);
 });

@@ -38,7 +38,6 @@ async function outcomes(prefix: string, family: AuthorizationFamily) {
 
 const RS_OBSERVATION = /Authenticated RS grant observation/u;
 const GRANT_EXPIRY = /grant expiry/u;
-const PROCESSING_PERMISSION = /processing permission/u;
 const CLAIMS_CASE = "AS-7a";
 const SIBLINGS = ["AS-7a", "AS-7b", "6.R1053-1", "6.R1053-2", "7.2-9"] as const;
 
@@ -100,9 +99,10 @@ test("a grant issued without its expiry fails 7.3-4", async () => {
   assert.match(JSON.stringify(result), GRANT_EXPIRY);
 });
 
-test("7.3-4 is Not verified, naming the permission input, when the target supports no processing permission", async () => {
+// Core 1093: processing permissions are optional, so an AS that supports none is judged on the other listed terms and on
+// carrying no permission it was not asked for (aa7f01b932). It no longer waits for a permission input.
+test("7.3-4 passes on the other listed terms when the target supports no processing permission", async () => {
   const out = await outcomes(RESULT_CASE, standIn());
   const [result] = Object.values(out);
-  assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
-  assert.match(JSON.stringify(result), PROCESSING_PERMISSION);
+  assert.equal(result?.outcome, "pass", JSON.stringify(result));
 });

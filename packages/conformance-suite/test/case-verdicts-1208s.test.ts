@@ -187,6 +187,36 @@ test("AS-12 is Not verified when the valid view is not admitted, and fails when 
   assert.ok("outcome" in admitsOutside && admitsOutside.outcome === "fail", JSON.stringify(admitsOutside));
 });
 
+test("AS-12 admits the control and the outside view at one declaration_version and judges only the view", async () => {
+  const versions: unknown[] = [];
+  const stored = new Map<string, unknown>();
+  const run = (admitOutside: boolean) =>
+    authorizationCase("AS-12/authorization-family-declared-view-field-membership").run({
+      declarations: {
+        admit: (document: { declaration_version?: unknown }) => {
+          versions.push(document.declaration_version);
+          const outside = JSON.stringify(document).includes('"fields":["outside"]');
+          if (outside && !admitOutside) {
+            return Promise.resolve("rejected" as const);
+          }
+          stored.set(String(document.declaration_version), document);
+          return Promise.resolve("accepted" as const);
+        },
+        // The served document keeps the views and differs elsewhere: Core binds only the view here.
+        read: (_source: string, version: string) => {
+          const document = stored.get(version) as { streams?: unknown[] } | undefined;
+          return Promise.resolve(document === undefined ? undefined : { ...document, extra_member: true });
+        },
+      },
+    } as unknown as Family);
+  const conforming = await run(false);
+  assert.ok("outcome" in conforming && conforming.outcome === "pass", JSON.stringify(conforming));
+  assert.equal(new Set(versions).size, 1);
+  stored.clear();
+  const faulty = await run(true);
+  assert.ok("outcome" in faulty && faulty.outcome === "fail", JSON.stringify(faulty));
+});
+
 /** A legacy selection fixture: the control is refused, and each variant is answered by `variant`. */
 function legacyFixture(variant: () => Awaited<ReturnType<SelectionFixture["submit"]>>): SelectionFixture {
   let first = true;

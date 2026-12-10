@@ -190,7 +190,55 @@ function consentTimeSchema(stream: Record<string, unknown>): Verdict | Record<st
     return "unreadable";
   }
   const schema = Object.hasOwn(properties, field) ? properties[field] : undefined;
-  return isObject(schema) ? schema : "violation";
+  return isObject(schema) ? effectiveSchema(schema, schemaOf(stream) ?? {}, 0) : "violation";
+}
+
+/** Resolves a local `#/...` JSON Pointer inside the stream schema. */
+function localReference(root: Record<string, unknown>, ref: string): Record<string, unknown> | undefined {
+  let node: unknown = root;
+  for (const part of ref.slice(2).split("/")) {
+    const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!isObject(node) || !Object.hasOwn(node, key)) {
+      return undefined;
+    }
+    node = node[key];
+  }
+  return isObject(node) ? node : undefined;
+}
+
+/**
+ * The effective `type`, `format` and named values of a property schema: a local `$ref` (Core 798) and the
+ * `allOf`/`anyOf`/`oneOf` branches are folded in, so a declaration that reaches its type or format indirectly
+ * is judged on what it declares. `type` is a list; `format` is the first one found; named values go to `enum`.
+ */
+function effectiveSchema(
+  schema: Record<string, unknown>,
+  root: Record<string, unknown>,
+  depth: number
+): Record<string, unknown> {
+  const parts: Record<string, unknown>[] = [schema];
+  if (depth < 8) {
+    if (typeof schema.$ref === "string" && schema.$ref.startsWith("#/")) {
+      const target = localReference(root, schema.$ref);
+      if (target !== undefined) {
+        parts.push(effectiveSchema(target, root, depth + 1));
+      }
+    }
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      const branches = schema[key];
+      if (Array.isArray(branches)) {
+        for (const branch of branches) {
+          if (isObject(branch)) {
+            parts.push(effectiveSchema(branch, root, depth + 1));
+          }
+        }
+      }
+    }
+  }
+  const types = parts.flatMap((part) => typesOf(part) ?? []);
+  const format = parts.map((part) => part.format).find((value) => typeof value === "string");
+  const named = parts.flatMap(namedValues);
+  return { ...(types.length > 0 ? { type: [...new Set(types)] } : {}), ...(format === undefined ? {} : { format }), enum: named };
 }
 
 function typesOf(schema: Record<string, unknown>): readonly unknown[] | undefined {
@@ -288,8 +336,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
         return "unreadable";
       }
       const { required } = schema;
-      return stream.primary_key.length === 0 ||
-        stream.primary_key.some((key: unknown) => !(Array.isArray(required) && required.includes(key)))
+      return stream.primary_key.some((key: unknown) => !(Array.isArray(required) && required.includes(key)))
         ? "violation"
         : "ok";
     }),
@@ -298,9 +345,6 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       const properties = propertiesOf(stream);
       if (!Array.isArray(stream.primary_key) || properties === undefined) {
         return "unreadable";
-      }
-      if (stream.primary_key.length === 0) {
-        return "violation";
       }
       const named = [...stream.primary_key, ...(stream.cursor_field === undefined ? [] : [stream.cursor_field])];
       return named.some((key: unknown) => typeof key !== "string" || !Object.hasOwn(properties, key))
@@ -413,7 +457,8 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
   "5.L856-1": (declaration) =>
     eachLanguageMap(declaration, (map) => {
       const keys = new Set(Object.keys(map).map((key) => key.toLowerCase()));
-      return [...keys].every((key) => !key.includes("-") || keys.has(key.split("-")[0] ?? ""));
+      // Private-use ("x-…") and grandfathered ("i-…") tags have no primary language subtag to publish.
+      return [...keys].every((key) => !key.includes("-") || /^[xi]-/u.test(key) || keys.has(key.split("-")[0] ?? ""));
     }),
   "5.R875-1": (declaration) =>
     eachStream(declaration, (stream) => {

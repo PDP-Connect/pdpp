@@ -118,12 +118,35 @@ test("AS-52 does not pass a prompt=none 500 that carries a login_required Locati
   assert.deepEqual(found, { "AS-52a": "not-verified", "AS-52b": "pass", "AS-52c": "not-verified" });
 });
 
-test("AS-49 accepts a declaration label preserved through numeric character references", async () => {
+// One text per sink, as the case sends them: the declaration label, requester name, purpose and client claim.
+const AS49_SINKS = [
+  "Fiction &#38; &#x3c;history&#62;",
+  "Reader &#38; &#x3c;Club&#62;",
+  "Purpose &#38; &#x3c;description&#62;",
+  "A promise &#38; &#x3c;note&#62;",
+] as const;
+
+test("AS-49 accepts every sink preserved through numeric character references", async () => {
   const probe = caseNamed("/authorization-family-inert-declaration-review-text");
   const result = await runLegacyFamilyCase(probe, {
-    families: { authorization: withHtml("<p>Fiction &#38; &#x3c;history&#62;</p>") },
+    families: { authorization: withHtml(AS49_SINKS.map((text) => `<p>${text}</p>`).join("")) },
   });
   assert.equal(result.outcome, "pass", JSON.stringify(result));
+});
+
+test("AS-49 fails when a client claim reaches the page unescaped though the declaration label is escaped", async () => {
+  const probe = caseNamed("/authorization-family-inert-declaration-review-text");
+  const page = [...AS49_SINKS.slice(0, 3).map((text) => `<p>${text}</p>`), "<p>A promise & <note></p>"].join("");
+  const result = await runLegacyFamilyCase(probe, { families: { authorization: withHtml(page) } });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("AS-49 fails when the declaration label is lost from the page", async () => {
+  const probe = caseNamed("/authorization-family-inert-declaration-review-text");
+  const result = await runLegacyFamilyCase(probe, {
+    families: { authorization: withHtml(AS49_SINKS.slice(1).map((text) => `<p>${text}</p>`).join("")) },
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
 test("AS-56 permits an explicit statement that the duty does not technically prevent onward disclosure", async () => {
@@ -167,7 +190,8 @@ test("AS-52 uses the direct owner review as well as PAR when both entry points a
     }
   });
   assert.deepEqual(await recordsOf(authorization), { "AS-52a": "pass", "AS-52b": "pass", "AS-52c": "pass" });
-  assert.equal(direct, 2);
+  // The eligible owner's request is sent twice (the same-owner pair), the other owner's once.
+  assert.equal(direct, 3);
 });
 
 test("localized review recognizes Unicode isolation around the chosen label", async () => {
@@ -214,32 +238,71 @@ test("AS-7d compares the links presented in review against the same issued grant
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-7a"))?.outcome, "pass");
 });
 
-test("the direct family comparison needs independent provenance for a labelled cookie", async () => {
-  const probe = caseNamed("/authorization-family-owner-declaration-failure-is-eligibility");
+/** Stamp each authorization answer with a header of the test's choosing, with the current owner eligibility known. */
+function stamping(stamp: (served: number, eligibility: string) => Record<string, string>): AuthorizationFamily {
   const standIn = createAuthorizationStandIn();
-  const cookies = new WeakMap<Response, { readonly name: string; readonly value: string }>();
   let served = 0;
-  const authorization = {
+  let eligibility = "eligible";
+  return {
     ...standIn,
+    controls: {
+      ...standIn.controls,
+      async setEligibility(next) {
+        eligibility = next;
+        await standIn.controls.setEligibility(next);
+      },
+    },
     async request(request: Request) {
       const response = await standIn.request(request);
       if (!new URL(request.url).searchParams.has("authorization_details")) {
         return response;
       }
       served += 1;
-      const cookie = { name: "review", value: `fixture-transaction-${served}` };
       const headers = new Headers(response.headers);
-      headers.set("set-cookie", `${cookie.name}=${cookie.value}; Secure; HttpOnly`);
-      const captured = new Response(response.body, { status: response.status, headers });
-      cookies.set(captured, cookie);
-      return captured;
-    },
-    authorizationPrivacyCorrelation(response: Response) {
-      const cookie = cookies.get(response);
-      return cookie && { cookie };
+      for (const [name, value] of Object.entries(stamp(served, eligibility))) {
+        headers.set(name, value);
+      }
+      return new Response(response.body, { status: response.status, headers });
     },
   };
-  assert.equal((await runLegacyFamilyCase(probe, { families: { authorization } })).outcome, "not-verified");
+}
+
+test("a cookie the product varies between two requests of the same owner is not owner state, and no adapter label is needed", async () => {
+  const probe = caseNamed("/authorization-family-owner-declaration-failure-is-eligibility");
+  const authorization = stamping((served) => ({ "set-cookie": `review=fixture-transaction-${served}; Secure; HttpOnly` }));
+  assert.equal((await runLegacyFamilyCase(probe, { families: { authorization } })).outcome, "pass");
+  assert.deepEqual(await recordsOf(authorization), { "AS-52a": "pass", "AS-52b": "pass", "AS-52c": "pass" });
+});
+
+test("a member that is equal for one owner's two requests but differs for the other owner fails AS-52 and AS-27d", async () => {
+  const leaking = () => stamping((_served, eligibility) => ({ "x-owner-state": eligibility }));
+  const found = await recordsOf(leaking());
+  assert.equal(found["AS-52a"], "fail");
+  assert.equal(found["AS-52b"], "fail");
+  const probe = caseNamed("/authorization-family-owner-declaration-failure-is-eligibility");
+  assert.equal(
+    (await runLegacyFamilyCase(probe, { families: { authorization: stamping((_s, e) => ({ "x-owner-state": e })) } }))
+      .outcome,
+    "fail"
+  );
+});
+
+test("a same-owner pair the product answers with two statuses decides nothing", async () => {
+  const standIn = createAuthorizationStandIn();
+  let served = 0;
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    async request(request: Request) {
+      const response = await standIn.request(request);
+      if (new URL(request.url).searchParams.has("authorization_details") && ++served === 2) {
+        return new Response(null, { status: 303, headers: response.headers });
+      }
+      return response;
+    },
+  };
+  const found = await recordsOf(authorization);
+  assert.notEqual(found["AS-52a"], "pass");
+  assert.notEqual(found["AS-52a"], "fail");
 });
 
 test("AS-34b judges the chosen language separately from the direction of its rendered text", async () => {
@@ -252,8 +315,8 @@ test("AS-34b judges the chosen language separately from the direction of its ren
 });
 
 for (const [name, html] of [
-  ["hidden subtree", "<div hidden><p>Fiction &#38; &#x3c;history&#62;</p></div>"],
-  ["unclosed script", "<script>Fiction &#38; &#x3c;history&#62;"],
+  ["hidden subtree", `<div hidden>${AS49_SINKS.map((text) => `<p>${text}</p>`).join("")}</div>`],
+  ["unclosed script", `<script>${AS49_SINKS.join(" ")}`],
 ]) {
   test(`AS-49 cannot credit an inert declaration label in a ${name}`, async () => {
     const probe = caseNamed("/authorization-family-inert-declaration-review-text");

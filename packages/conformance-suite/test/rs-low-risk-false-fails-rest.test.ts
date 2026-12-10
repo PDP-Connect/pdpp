@@ -173,6 +173,14 @@ test("the staged same-request field refusal compares stable end-to-end headers, 
     return await runWire(
       staged as NonNullable<typeof staged>,
       (url, _token, reply) => {
+        if (url.pathname.endsWith(`/streams/${stream}`)) {
+          const declared = present ? [allowed, denied[0]] : [allowed];
+          return reply(200, {
+            object: "stream_metadata",
+            name: stream,
+            schema: { properties: Object.fromEntries(declared.map((name) => [name, { type: "string" }])) },
+          });
+        }
         if (url.searchParams.get("fields") === allowed) {
           return reply(200, {
             object: "list",

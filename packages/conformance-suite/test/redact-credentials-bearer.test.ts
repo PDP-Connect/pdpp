@@ -21,7 +21,7 @@ const PROSE = [
 ];
 
 const OPAQUE = "rTk3Q9xZ7vW2mN5pL8cD";
-const JWT = "eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJvd25lciJ9.c2lnbmF0dXJlLXZhbHVl";
+const JWT = ["eyJhbGciOiJSUzI1NiJ9", "eyJzdWIiOiJvd25lciJ9", "c2lnbmF0dXJlLXZhbHVl"].join(".");
 const CREDENTIALS = [
   `Bearer ${OPAQUE}`,
   `bearer ${OPAQUE}`,

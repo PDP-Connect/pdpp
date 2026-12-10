@@ -30,7 +30,6 @@ import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const AS_INTEGER = /as an integer/u;
 const EMITTED_AT = /emitted_at/u;
-const EXPIRED_BY_RETENTION = /410 cursor_expired, which Core allows/u;
 
 type Defect =
   | "clean"
@@ -53,6 +52,9 @@ type Defect =
   | "cursor-missing-later-no-flag"
   | "continuation-expired"
   | "continuation-gone-other-code"
+  | "expired-restart-serves-deleted"
+  | "expired-restart-drops-survivor"
+  | "expired-restart-unavailable"
   | "delete-ignored"
   | "sparse-extra-row"
   | "sparse-baseline-duplicate"
@@ -110,6 +112,7 @@ function validRecord(record: FixtureRecordWrite): boolean {
 
 function simulate(defect: Defect, semantics: FixtureSemantics) {
   const records = new Map<string, Row>();
+  const ghosts = new Map<string, Row>();
   const snapshots = new Map<string, Map<string, Row>>();
   const continuations = new Map<string, Continuation>();
   const sparse: Record<string, unknown> = {
@@ -185,6 +188,13 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
       if (defect === "continuation-expired") {
         return reply(410, { error: { type: "gone_error", code: "cursor_expired", message: "expired" } });
       }
+      if (
+        defect === "expired-restart-serves-deleted" ||
+        defect === "expired-restart-drops-survivor" ||
+        defect === "expired-restart-unavailable"
+      ) {
+        return reply(410, { error: { type: "gone_error", code: "cursor_expired", message: "expired" } });
+      }
       if (defect === "continuation-gone-other-code") {
         return reply(410, { error: { type: "gone_error", code: "resource_gone", message: "gone" } });
       }
@@ -198,9 +208,20 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
       if (!earlier) {
         return reply(410, { error: { code: "cursor_expired" } });
       }
+      if (defect === "expired-restart-unavailable" && from === "beginning" && ghosts.size > 0) {
+        return reply(503, { error: { code: "server_error" } });
+      }
       const noise = { id: "noise", row: NOISE, tomb: false };
-      const items =
+      let items =
         defect === "sync-token-key-noisy" && from !== "beginning" ? [...delta(earlier), noise] : delta(earlier);
+      if (from === "beginning" && defect === "expired-restart-serves-deleted") {
+        items = [...items, ...[...ghosts].map(([id, row]) => ({ id, row, tomb: false }))].sort((l, r) =>
+          r.id.localeCompare(l.id)
+        );
+      }
+      if (from === "beginning" && defect === "expired-restart-drops-survivor" && ghosts.size > 0) {
+        items = items.slice(0, -1);
+      }
       state = { horizon: new Map(records), items, offset: 0, sync: true };
     } else {
       const live = [...records].sort(([a], [b]) => b.localeCompare(a));
@@ -217,7 +238,10 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
         return [{ object: "record", id: item.id, instance_id: INSTANCE, deleted: true, removal: "deleted" }];
       }
       const current = records.get(item.id);
-      const served = defect === "serve-deleted-later" || item.id === "noise" ? item.row : current;
+      const served =
+        defect === "serve-deleted-later" || defect === "expired-restart-serves-deleted" || item.id === "noise"
+          ? item.row
+          : current;
       return served ? [envelope(item.id, served)] : [];
     });
     const [first] = data;
@@ -327,6 +351,7 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
         return Promise.resolve("rejected");
       }
       if (defect !== "delete-ignored") {
+        ghosts.set(key, records.get(key) as Row);
         records.delete(key);
       }
       return Promise.resolve("accepted");
@@ -376,8 +401,13 @@ function simulate(defect: Defect, semantics: FixtureSemantics) {
   return { handle, operator, sparseFixture };
 }
 
+/** Every request URL the last runCaseWith server saw, unredacted. */
+let wireRequests: string[] = [];
+
 async function runCaseWith(caseId: string, defect: Defect, semantics: FixtureSemantics, separated = false) {
   const sim = simulate(defect, semantics);
+  const seen: string[] = [];
+  wireRequests = seen;
   const inner = new SelfTestAdapter();
   const { streams } = await inner.setup();
   const server = createServer((incoming, response) => {
@@ -388,6 +418,7 @@ async function runCaseWith(caseId: string, defect: Defect, semantics: FixtureSem
     const reply = (status: number, payload: unknown) => {
       response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(payload));
     };
+    seen.push(url.search);
     const body = sim.handle(url, incoming.headers.authorization, reply);
     if (!response.headersSent) {
       reply(body === undefined ? 404 : 200, body);
@@ -531,14 +562,35 @@ describe("record continuation cases", () => {
     }
   });
 
-  it("leaves 8.12-17 Not verified when the server expires the session with 410 cursor_expired, and fails any other 410", async () => {
+  it("follows 410 cursor_expired to a fresh beginning session and judges that session; any other 410 fails", async () => {
     for (const semantics of ["append_only", "mutable_state"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each semantics owns a loopback server.
       const expired = await runCaseWith(DELETION(semantics), "continuation-expired", semantics);
-      assert.equal(legacyOutcomeName(expired.outcome), "not-verified", `${semantics}: ${legacyDetail(expired)}`);
-      assert.match(legacyDetail(expired), EXPIRED_BY_RETENTION, semantics);
+      assert.equal(legacyOutcomeName(expired.outcome), "pass", `${semantics}: ${legacyDetail(expired)}`);
+      // The last request is the fresh session: from `beginning`, with no page cursor.
+      const wire = new URLSearchParams(wireRequests.at(-1));
+      assert.equal(wire.get("changes_since"), "beginning", semantics);
+      assert.equal(wire.has("cursor"), false, semantics);
       const other = await runCaseWith(DELETION(semantics), "continuation-gone-other-code", semantics);
       assert.equal(legacyOutcomeName(other.outcome), "fail", `${semantics}: ${legacyDetail(other)}`);
+    }
+  });
+
+  it("fails when the fresh session after cursor_expired serves the deleted record or drops a surviving one", async () => {
+    for (const semantics of ["append_only", "mutable_state"] as const) {
+      for (const defect of ["expired-restart-serves-deleted", "expired-restart-drops-survivor"] as const) {
+        // biome-ignore lint/performance/noAwaitInLoops: each defect owns a loopback server.
+        const result = await runCaseWith(DELETION(semantics), defect, semantics);
+        assert.equal(legacyOutcomeName(result.outcome), "fail", `${semantics} ${defect}: ${legacyDetail(result)}`);
+      }
+    }
+  });
+
+  it("leaves 8.12-17 Not verified when the fresh session after cursor_expired is unavailable", async () => {
+    for (const semantics of ["append_only", "mutable_state"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each semantics owns a loopback server.
+      const result = await runCaseWith(DELETION(semantics), "expired-restart-unavailable", semantics);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${semantics}: ${legacyDetail(result)}`);
     }
   });
 

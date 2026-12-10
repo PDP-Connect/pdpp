@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { TargetAdapter } from "../harness/adapter.ts";
+import { isStop, stop } from "../harness/case-stop.ts";
+import { recordControlCall } from "../harness/control-calls.ts";
+import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import { arrange } from "../harness/runner.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { reason } from "../report/verdict.ts";
@@ -49,10 +52,16 @@ export function legacyInvoker<K extends ControlNameV1>(
 export const LEGACY_CONTROL_INVOKERS_V1: readonly LegacyControlInvokerV1[] = [];
 
 export interface ControlScopeV1 {
-  /** The target. A legacy invoker reads its member from here. */
-  readonly adapter: TargetAdapter;
+  /** The target. A legacy invoker reads its member from here; without it the legacy step is skipped. */
+  readonly adapter?: TargetAdapter;
   /** The bindings for this run. A case may bind an operation to a fixture it has already arranged. */
   readonly bindings?: ControlBindingV1;
+  /**
+   * The bindings the deployment declares: `TargetAdapter.controls`, a lifecycle fixture's `controls`, or a family
+   * context's `controls`. A declared binding is tried before the case's own binding, so a case that passes both
+   * exercises the deployment's real control whenever the deployment binds it.
+   */
+  readonly declared?: ControlBindingV1 | undefined;
   /** The legacy invokers to try. Defaults to LEGACY_CONTROL_INVOKERS_V1. */
   readonly legacy?: readonly LegacyControlInvokerV1[];
 }
@@ -63,7 +72,11 @@ async function legacyObservation<K extends ControlNameV1>(
   scope: ControlScopeV1
 ): Promise<ControlObservationsV1[K] | undefined> {
   const mapping: Readonly<Record<string, AdapterDispositionV1>> = ADAPTER_CONTROL_MAPPING_V1;
-  const adapter = scope.adapter as unknown as Readonly<Record<string, unknown>>;
+  if (!scope.adapter) {
+    return undefined;
+  }
+  const target = scope.adapter;
+  const adapter = target as unknown as Readonly<Record<string, unknown>>;
   for (const invoker of scope.legacy ?? LEGACY_CONTROL_INVOKERS_V1) {
     if (invoker.operation !== operation || mapping[invoker.member] !== operation) {
       continue;
@@ -76,7 +89,7 @@ async function legacyObservation<K extends ControlNameV1>(
       value: ControlRequestsV1[K]
     ) => Promise<ControlObservationsV1[K] | undefined>;
     // biome-ignore lint/performance/noAwaitInLoops: invokers are tried in registration order, and the first that performs the request wins.
-    const observation = await invoke(scope.adapter, request);
+    const observation = await invoke(target, request);
     if (observation !== undefined) {
       return observation;
     }
@@ -86,12 +99,17 @@ async function legacyObservation<K extends ControlNameV1>(
 
 /**
  * Performs one suite-owned control for a case. Resolution order:
- *   1. the binding for the operation acts and observes;
- *   2. otherwise a legacy invoker whose member the mapping names performs it through the existing adapter;
- *   3. otherwise a tester step, when the bindings declare one;
- *   4. otherwise Not run naming the operation.
- * A missing input is Not run naming that input before any step runs. A binding's exception stops the case as an
- * adapter error, as any arrangement does. This function never returns Error or Fail, and it never judges an observation.
+ *   1. the binding the deployment declares for the operation (`scope.declared`) acts and observes;
+ *   2. otherwise the case's own binding for the operation acts and observes;
+ *   3. otherwise a legacy invoker whose member the mapping names performs it through the existing adapter;
+ *   4. otherwise a tester step, the deployment's first and then the case's;
+ *   5. otherwise Not run naming the operation.
+ * A missing input is Not run naming that input before any step runs. Every binding call is kept in the case's control
+ * call log (operation, binding, start, duration and how it ended). A declared binding that throws stops the case as
+ * Inconclusive, its error kept in that log; one that throws NotSupportedError is Not run naming the operation; a
+ * product answer or an observed failure it throws keeps its own meaning. The case's own binding throwing stops the
+ * case as an adapter error, as any arrangement does. This function never returns Error or Fail, and it never judges
+ * an observation.
  */
 export async function performControl<K extends ControlNameV1>(
   operation: K,
@@ -104,21 +122,66 @@ export async function performControl<K extends ControlNameV1>(
     const text = missing.map((input) => missingLineV1({ kind: "input", operation, input })).join("\n");
     return { outcome: "not-run", reason: reason.input(firstMissing, text) };
   }
+  const action = actionOf(request);
+  const declared = scope.declared?.[operation] as ControlBindingV1[K] | undefined;
+  if (declared?.kind === "binding") {
+    const { run } = declared;
+    const observation = await declaredCall(operation, action, () =>
+      recordControlCall({ operation, binding: "deployment", ...(action && { action }) }, () => run(request))
+    );
+    return { outcome: "observed", source: "binding", observation };
+  }
   const binding = scope.bindings?.[operation] as ControlBindingV1[K] | undefined;
   if (binding?.kind === "binding") {
     const { run } = binding;
-    const observation = await arrange(`${operation} binding`, () => run(request));
+    const observation = await arrange(`${operation} binding`, () =>
+      recordControlCall({ operation, binding: "case", ...(action && { action }) }, () => run(request))
+    );
     return { outcome: "observed", source: "binding", observation };
   }
   const legacy = await legacyObservation(operation, request, scope);
   if (legacy !== undefined) {
     return { outcome: "observed", source: "legacy", observation: legacy };
   }
-  if (binding?.kind === "tester-step" && binding.instructions.trim()) {
-    return { outcome: "tester-step", instructions: binding.instructions };
+  for (const step of [declared, binding]) {
+    if (step?.kind === "tester-step" && step.instructions.trim()) {
+      return { outcome: "tester-step", instructions: step.instructions };
+    }
   }
   return {
     outcome: "not-run",
     reason: reason.control(operation, missingLineV1({ kind: "operation", operation })),
   };
+}
+
+const actionOf = (request: unknown): string | undefined => {
+  const action = (request as { readonly action?: unknown } | null)?.action;
+  return typeof action === "string" ? action : undefined;
+};
+
+/**
+ * Call a binding the deployment declares. Its failure is not the product's answer and not the suite's: the case
+ * could not observe what it set out to, so it stops as Inconclusive and the control call log keeps the error.
+ */
+async function declaredCall<T>(operation: string, action: string | undefined, call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (isStop(error) || error instanceof ObservedConformanceFailure) {
+      throw error;
+    }
+    const performing = action ? ` ${action}` : "";
+    if (error instanceof DOMException && error.name === "NotSupportedError") {
+      throw stop.control(
+        operation,
+        `The deployment's ${operation} binding does not support${performing} for this case.`,
+        error
+      );
+    }
+    throw stop.rerun(
+      `The deployment's ${operation} binding threw while performing${performing || " the control"}; the error is kept with the case's control calls.`,
+      undefined,
+      error
+    );
+  }
 }

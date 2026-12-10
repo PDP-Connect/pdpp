@@ -574,3 +574,46 @@ test("5.5-2 still fails a case-insensitive repeat that the parsed declaration sh
   assert.equal((await runWithText("5.5-2", declaration)).outcome, "fail");
   assert.equal((await runWithText("5.5-2", declaration, JSON.stringify(declaration))).outcome, "fail");
 });
+
+test("a consent time field typed through a local $ref, anyOf or allOf with null still passes 5.3-5 and 5.R875-1", async () => {
+  const shapes: readonly ((d: Json) => void)[] = [
+    (d) => {
+      d.streams[0].schema.$defs.stamp = { type: "string", format: "date-time" };
+      d.streams[0].schema.properties.updated_at = { $ref: "#/$defs/stamp" };
+    },
+    (d) => {
+      d.streams[0].schema.properties.updated_at = {
+        anyOf: [{ type: "string", format: "date-time" }, { type: "null" }],
+      };
+    },
+    (d) => {
+      d.streams[0].schema.$defs.stamp = { type: "string", format: "date" };
+      d.streams[0].schema.properties.updated_at = { allOf: [{ $ref: "#/$defs/stamp" }] };
+    },
+  ];
+  for (const edit of shapes) {
+    const declaration = cleanSourceDeclaration();
+    edit(declaration);
+    // biome-ignore lint/performance/noAwaitInLoops: each shape is judged on its own declaration.
+    assert.equal((await runOne("5.R875-1", declaration)).outcome, "pass");
+    assert.equal((await runOne("5.3-5", declaration)).outcome, "pass");
+  }
+});
+
+test("an indirect consent time field that reaches a non-time format or a non-string type still fails", async () => {
+  const shapes: readonly ((d: Json) => void)[] = [
+    (d) => {
+      d.streams[0].schema.$defs.stamp = { type: "string", format: "time" };
+      d.streams[0].schema.properties.updated_at = { $ref: "#/$defs/stamp" };
+    },
+    (d) => {
+      d.streams[0].schema.properties.updated_at = { anyOf: [{ type: "integer" }, { type: "string", format: "date" }] };
+    },
+  ];
+  for (const edit of shapes) {
+    const declaration = cleanSourceDeclaration();
+    edit(declaration);
+    // biome-ignore lint/performance/noAwaitInLoops: each shape is judged on its own declaration.
+    assert.equal((await runOne("5.R875-1", declaration)).outcome, "fail");
+  }
+});

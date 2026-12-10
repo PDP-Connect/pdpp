@@ -6,12 +6,13 @@ import type { ResourceCast, ResourceGrant, ResourcesFamily } from "../harness/fa
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
 import {
   dataOf,
   decodedListReply,
   defineCase,
-  grantOf,
+  grantsOf,
   joinOutcomes,
   Observation,
   object,
@@ -29,9 +30,14 @@ type SortMode = "key" | "date";
 const identityOrder = ([aHandle, aKey]: Identity, [bHandle, bKey]: Identity) =>
   compareCodePoints(aHandle, bHandle) || compareCodePoints(aKey, bKey);
 
-function witness(cast: ResourceCast, order: readonly string[], grant: ResourceGrant): readonly Identity[] | undefined {
+function witness(
+  cast: ResourceCast,
+  order: readonly string[],
+  grant: ResourceGrant,
+  covered: readonly string[] = [cast.instances.first, cast.instances.second]
+): readonly Identity[] | undefined {
   const instances = [cast.instances.first, cast.instances.second];
-  if (new Set(instances.map((instance) => servedHandle(grant, instance))).size !== instances.length) {
+  if (new Set(covered.map((instance) => servedHandle(grant, instance))).size !== covered.length) {
     return undefined;
   }
   const mapped: Identity[] = [];
@@ -42,7 +48,10 @@ function witness(cast: ResourceCast, order: readonly string[], grant: ResourceGr
     if (!instance || matching.length !== 1 || value.length <= instance.length + 1) {
       return undefined;
     }
-    mapped.push([servedHandle(grant, instance), value.slice(instance.length + 1)]);
+    // A grant that lists one instance (the server may not issue fan-in) is judged on that instance's own rows.
+    if (covered.includes(instance)) {
+      mapped.push([servedHandle(grant, instance), value.slice(instance.length + 1)]);
+    }
   }
   return mapped.length && new Set(mapped.map((entry) => JSON.stringify(entry))).size === mapped.length
     ? mapped
@@ -198,10 +207,16 @@ function validDateOrder(
   return groups.flatMap((group) => group.toSorted((a, b) => identityOrder(b, a)));
 }
 
-function dateSamples(family: ResourcesFamily, grant: ResourceGrant, fetched: Observation, response: PdppResponse) {
+function dateSamples(
+  family: ResourcesFamily,
+  grant: ResourceGrant,
+  fetched: Observation,
+  response: PdppResponse,
+  covered?: readonly string[]
+) {
   const { cast } = family.fixture;
   const expected = grantedSort(grant, cast.streams.primary, "date")
-    ? witness(cast, cast.orders.time, grant)
+    ? witness(cast, cast.orders.time, grant, covered)
     : undefined;
   const read = completeRead(response, expected);
   const dates = new Observation("Client list with a frozen date sort field", true);
@@ -275,51 +290,79 @@ export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
       const { instances, streams, orders } = family.fixture.cast;
       const instanceIds = [instances.first, instances.second];
       const path = `/streams/${streams.primary}/records`;
-      const byKey = await grantOf(family, [{ name: streams.primary, fields: ["id", "title"], instanceIds }]);
-      const byDate = await grantOf(family, [
+      // The server may not issue fan-in (Core 1184, 1398). On that named refusal each instance is read under its own
+      // grant: its rows must follow the same key and date order, which the response spanning both instances would
+      // also show; only the interleaving of the two instances in one response is not arranged. Date legs, whose
+      // null and malformed fixtures live in the first instance, are read there.
+      const byKeyFor = await grantsOf(family, [{ name: streams.primary, fields: ["id", "title"], instanceIds }]);
+      const byDateFor = await grantsOf(family, [
         { name: streams.primary, fields: ["id", "title", "created_at"], instanceIds },
       ]);
-      const keyed = new Observation("Default client key order", true);
-      const asc = new Observation("Ascending client key order", true);
-      const desc = new Observation("Descending client key order", true);
-      const dated = new Observation("Frozen client date order", true);
-      const fetched = new Observation("Client list direction reads", true);
-      const request = async (seen: Observation, grant: ResourceGrant, order?: "asc" | "desc") => {
-        const reply = await seen.get(family, path, {
-          token: grant.token,
-          query: { limit: "100", ...(order && { order }) },
-        });
-        fetched.adopt(seen, reply);
-        return reply;
-      };
-      const expected = grantedSort(byKey, streams.primary, "key")
-        ? witness(family.fixture.cast, orders.key, byKey)?.toSorted((a, b) => identityOrder(b, a))
-        : undefined;
-      const defaultReply = await request(keyed, byKey);
-      const ascReply = await request(asc, byKey, "asc");
-      const descReply = await request(desc, byKey, "desc");
-      const defaultList = completeRead(defaultReply, expected);
-      const ascending = completeRead(ascReply, expected);
-      const descending = completeRead(descReply, expected);
-      const fallback = keyJudgement(keyed, defaultReply, defaultList, expected, "default");
-      const direction = directionJudgement(fetched, defaultList, ascending, descending);
-      const allDirections = joinOutcomes([
-        fallback,
-        keyJudgement(asc, ascReply, ascending, expected?.toReversed(), "ascending"),
-        keyJudgement(desc, descReply, descending, expected, "descending"),
-      ]);
-      const date = dateSamples(family, byDate, dated, await request(dated, byDate));
-      return {
-        byRecord: {
+      const judged: Record<string, AssertionOutcome>[] = [];
+      for (const [index, keyed_] of byKeyFor.issued.entries()) {
+        const byKey = keyed_.grant;
+        const covered = keyed_.selections[0]?.instanceIds ?? instanceIds;
+        const dateFor = byDateFor.issued[index];
+        const byDate = dateFor?.grant;
+        const keyed = new Observation("Default client key order", true);
+        const asc = new Observation("Ascending client key order", true);
+        const desc = new Observation("Descending client key order", true);
+        const dated = new Observation("Frozen client date order", true);
+        const fetched = new Observation("Client list direction reads", true);
+        const request = async (seen: Observation, grant: ResourceGrant, order?: "asc" | "desc") => {
+          const reply = await seen.get(family, path, {
+            token: grant.token,
+            query: { limit: "100", ...(order && { order }) },
+          });
+          fetched.adopt(seen, reply);
+          return reply;
+        };
+        const expected = grantedSort(byKey, streams.primary, "key")
+          ? witness(family.fixture.cast, orders.key, byKey, covered)?.toSorted((a, b) => identityOrder(b, a))
+          : undefined;
+        // biome-ignore lint/performance/noAwaitInLoops: each grant's reads are captured in order.
+        const defaultReply = await request(keyed, byKey);
+        const ascReply = await request(asc, byKey, "asc");
+        const descReply = await request(desc, byKey, "desc");
+        const defaultList = completeRead(defaultReply, expected);
+        const ascending = completeRead(ascReply, expected);
+        const descending = completeRead(descReply, expected);
+        const fallback = keyJudgement(keyed, defaultReply, defaultList, expected, "default");
+        const direction = directionJudgement(fetched, defaultList, ascending, descending);
+        const allDirections = joinOutcomes([
+          fallback,
+          keyJudgement(asc, ascReply, ascending, expected?.toReversed(), "ascending"),
+          keyJudgement(desc, descReply, descending, expected, "descending"),
+        ]);
+        const dateLegs = !byDateFor.fanInRefused || covered.includes(instances.first);
+        const date =
+          dateLegs && byDate
+            ? dateSamples(family, byDate, dated, await request(dated, byDate), dateFor?.selections[0]?.instanceIds)
+            : undefined;
+        judged.push({
           "RS-33a": fallback,
           "8.L2245d": allDirections,
           "8.L2220a": direction,
-          "8.L2245b": date.dates,
-          "8.L2245c": date.nulls,
-          "8.L2245h": date.unsortable,
+          ...(date && {
+            "8.L2245b": date.dates,
+            "8.L2245c": date.nulls,
+            "8.L2245h": date.unsortable,
+            "RS-33b": date.dates,
+          }),
           "7-1401-5": fallback,
-          "RS-33b": date.dates,
-        },
+        });
+      }
+      const [only] = judged;
+      if (judged.length === 1 && only) {
+        return { byRecord: only };
+      }
+      return {
+        byRecord: Object.fromEntries(
+          Object.keys(judged[0] ?? {}).map((key) => [
+            key,
+            joinOutcomes(judged.flatMap((record) => (record[key] ? [record[key] as AssertionOutcome] : []))),
+          ])
+        ),
       };
     }
   ),

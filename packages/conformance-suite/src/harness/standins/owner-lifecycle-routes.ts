@@ -153,6 +153,36 @@ export function ownerLifecycleRoutes(
   direct?: DirectReadHistory,
   processingStopBy?: (row: Row) => string | null
 ) {
+  /** Owner-visible answers, optionally in a body shape the suite's built-in shape does not know. */
+  function ownerAnswer(response: ServerResponse, status: number, payload: Record<string, unknown>) {
+    if (!hasFault("owner-answers-in-other-shape")) {
+      oauthJson(response, status, payload);
+      return;
+    }
+    const entry = (row: Record<string, unknown>) => {
+      const { grantId, stage, ...rest } = row;
+      return { id: grantId, rest: { ...rest, ...(stage !== undefined && { phase: stage }) } };
+    };
+    const { grants, complete, grantId, instruction, firstReturnedAt, reports, ...other } = payload;
+    if (Array.isArray(reports)) {
+      oauthJson(response, status, {
+        record: {
+          for: grantId,
+          ...(instruction !== undefined && { instruction }),
+          ...(firstReturnedAt !== undefined && { first_returned: firstReturnedAt }),
+          log: reports,
+        },
+        ...other,
+      });
+      return;
+    }
+    oauthJson(response, status, {
+      ...(complete !== undefined && { done: complete }),
+      data: { items: (grants as Record<string, unknown>[]).map(entry) },
+      ...other,
+    });
+  }
+
   function submit(scope: readonly Row[], body: unknown, response: ServerResponse, route: string) {
     const choices = object(body) ?? {};
     const defaultMissing =
@@ -172,7 +202,7 @@ export function ownerLifecycleRoutes(
       return { grantId: id, stage: recorded ? "recorded" : "pending" };
     });
     const complete = outcomes.every(({ stage }) => stage === "recorded");
-    oauthJson(response, complete || hasFault("accept-pending-write") ? 200 : 503, { complete, grants: outcomes });
+    ownerAnswer(response, complete || hasFault("accept-pending-write") ? 200 : 503, { complete, grants: outcomes });
   }
 
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Dispatch owner observations and authenticated commands at the HTTP boundary.
@@ -223,7 +253,7 @@ export function ownerLifecycleRoutes(
     } else if (method === "GET" && route === "instruction") {
       const [state] = scope;
       const instruction = id ? owner.storedInstruction(id) : undefined;
-      oauthJson(response, 200, {
+      ownerAnswer(response, 200, {
         grantId: id,
         ...(instruction && {
           instruction: hasFault("extra-history-metadata")
@@ -242,7 +272,7 @@ export function ownerLifecycleRoutes(
           (!hasFault("omit-single-use") || grant.access_mode !== "single_use") &&
           !(clientId && hasFault("processing-omit-roster") && grant.processing_permissions?.length)
       );
-      oauthJson(response, 200, {
+      ownerAnswer(response, 200, {
         grants: visible.map((state) => ({
           ...endingRow(state, hasFault),
           ...(selectsDelete && {
@@ -261,7 +291,7 @@ export function ownerLifecycleRoutes(
       if (first && route === "decommission" && hasFault("extra-decommission-grant")) {
         rows.push({ ...first, grantId: "synthetic-extra-grant" });
       }
-      oauthJson(response, 200, { grants: rows });
+      ownerAnswer(response, 200, { grants: rows });
     } else if (method === "POST" && ["ending", "end-at-api"].includes(route)) {
       submit(scope, body, response, route);
     } else if (method === "POST" && route === "erase" && id) {

@@ -33,8 +33,9 @@ export function expectedCleanOutcome(caseId: string): string {
  * A case on this list has no seeded fault, because a named-input case cannot pass.
  */
 export const NOT_VERIFIED_CLEAN = [
-  // The binding case needs a refusal of a multi-detail request without a companion binding; a token positively resolved to
-  // another grant or client is the only Fail, covered by token-family-false-fails.test.ts (Core 2028, 2522).
+  // The binding case needs a refusal of a multi-detail request; a token positively resolved to another grant or client is
+  // the only Fail, covered by token-family-false-fails.test.ts (Core 2028, 2522). The stand-in refuses the request over
+  // PAR, where the case passes (test/token-family.test.ts); without PAR it decodes no answer and the case stays open.
   "AS-9/",
   "AS-26/",
   "P4-3/",
@@ -146,8 +147,9 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "7-1720-0": ["7-1720-0"],
   "7-1720-1": ["7-1720-1"],
   "7-1739-0": ["7-1739-0"],
+  "7.21-5": ["7.21-5"],
   "7-1739-1": ["7-1739-1"],
-  "D3-1": ["D3-1"],
+  "D3-1": ["D3-1", "7.21-15", "7.21-16"],
   "7-1717-0": ["7-1717-0"],
   "D3-2": ["D3-2"],
   "7-1748-6": ["7-1748-6"],

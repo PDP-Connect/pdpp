@@ -61,6 +61,21 @@ const INVALID = { status: 400, errorCode: "invalid_authorization_details", reque
 const REFUSED = {
   outcome: { status: 302, errorCode: "access_denied", body: { error: "access_denied" }, request: DECISION },
 };
+const CALLBACK = "https://client.invalid/callback";
+/** The refusal as the OAuth redirect binding carries it: the Location holds the answer, the status is the redirect's. */
+const redirectRefusal = (query: string) => ({
+  outcome: {
+    status: 302,
+    request: DECISION,
+    redirect: { location: `${CALLBACK}?${query}`, registeredUri: CALLBACK },
+  },
+});
+const REDIRECT_DEFECTS: Record<string, ReturnType<typeof redirectRefusal>> = {
+  "redirect-denied": redirectRefusal("error=access_denied&error_description=declined&state=synthetic-selection-state"),
+  "redirect-no-error": redirectRefusal("state=synthetic-selection-state"),
+  "redirect-other-error": redirectRefusal("error=invalid_request&state=synthetic-selection-state"),
+  "redirect-with-code": redirectRefusal("code=synthetic-code&state=synthetic-selection-state"),
+};
 const STAGED = { status: 201, body: { session_id: "synthetic-review" }, request: PAR };
 const row = {
   name: FIXTURE.stream,
@@ -340,7 +355,7 @@ function fixture(defect?: string): SelectionFixture {
         );
         const refused = streams.length === 0 || requiredMissing;
         if (refused && defect !== "issue-denied-choice") {
-          return { refusal: REFUSED };
+          return { refusal: (defect && REDIRECT_DEFECTS[defect]) || REFUSED };
         }
         const clientDisplay =
           options?.clientDisplay &&
@@ -792,7 +807,10 @@ const DEFECTS: Readonly<Record<string, string>> = {
 // not on a response the target gave.
 const TRACE_ONLY_PASS = "representative-authority-precedes-private-review";
 
-for (const testCase of SELECTION_RESOLUTION_CASES) {
+// AS-22 source kind now runs on the authorization family's live issuance: rd-state-forgin-2-source-kind.test.ts.
+const LIVE_FAMILY_CASES = new Set(["AS-22/issued-grant-records-the-declared-source-kind"]);
+
+for (const testCase of SELECTION_RESOLUTION_CASES.filter(({ caseId }) => !LIVE_FAMILY_CASES.has(caseId))) {
   it(`${testCase.caseId} discriminates a faulty captured decision`, async () => {
     const adapter: TargetAdapter = new SelfTestAdapter();
     const defect = DEFECTS[testCase.caseId.split("/")[1] ?? ""];
@@ -824,6 +842,30 @@ it("a required-stream refusal passes on the access_denied exchange it rests on, 
   adapter.selectionFixture = async () => fixture("issue-denied-choice");
   const faulty = await runCase(testCase, makeContext(adapter, []));
   assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
+});
+
+it("declining every stream passes on a redirect whose Location carries error=access_denied, and fails on any other redirect", async () => {
+  const testCase = resolutionCase("declining-all-optional-streams-denies");
+  const outcomes: Record<string, string> = {};
+  for (const defect of Object.keys(REDIRECT_DEFECTS)) {
+    const adapter: TargetAdapter = new SelfTestAdapter();
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: each redirect shape is its own full transaction.
+    const result = await runCase(testCase, makeContext(adapter, []));
+    outcomes[defect] = legacyOutcomeName(result.outcome);
+    if (defect === "redirect-denied") {
+      assert.deepEqual(
+        result.evidence?.map(({ response }) => [response.status, Object.keys(response.headers)]),
+        [[302, ["location"]]]
+      );
+    }
+  }
+  assert.deepEqual(outcomes, {
+    "redirect-denied": "pass",
+    "redirect-no-error": "fail",
+    "redirect-other-error": "fail",
+    "redirect-with-code": "fail",
+  });
 });
 
 it("an explicit instant minimum rejects a one-nanosecond loss at either end", async () => {
@@ -1155,7 +1197,7 @@ it("privacy equivalence withholds a verdict on adapter-labelled values encoding 
   assert.equal(legacyOutcomeName((await runCase(testCase, makeContext(adapter, []))).outcome), "not-verified");
 });
 
-it("ordinary PAR evidence withholds a verdict when differing URIs are unexplained", async () => {
+it("ordinary PAR evidence passes distinct URIs of one opaque shape and withholds a verdict when their shapes differ", async () => {
   const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) => caseId.includes("/pushed-request-"));
   assert.ok(testCase);
   const capture = (suffix: string) => ({
@@ -1169,7 +1211,13 @@ it("ordinary PAR evidence withholds a verdict when differing URIs are unexplaine
   const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.authorizationPrivacyFixture = async () => ({ pushed: { eligible, ineligible } });
   const clean = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(legacyOutcomeName(clean.outcome), "not-verified", legacyDetail(clean));
+  assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
+
+  // A URI of another length shows a form that depends on the interaction: no verdict from the form alone.
+  const reshaped = capture("a-much-longer-opaque-value");
+  adapter.authorizationPrivacyFixture = async () => ({ pushed: { eligible, ineligible: reshaped } });
+  const unexplained = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(unexplained.outcome), "not-verified", legacyDetail(unexplained));
 
   adapter.authorizationPrivacyFixture = async () => ({
     pushed: { eligible, ineligible: { ...ineligible, body: { ...ineligible.body, owner_can_approve: false } } },
@@ -1335,6 +1383,20 @@ it("discriminates consent defects on one observed surface at a time", async () =
     assert.equal(legacyOutcomeName(result.outcome), expected, `${defect}: ${legacyDetail(result)}`);
     assert.ok(legacyDetail(result).includes(diagnostic), `${defect}: ${legacyDetail(result)}`);
   }
+});
+
+it("AS-45 expiry compares the surfaces to the expiry the product issued, not to a configured one", async () => {
+  const caseUnderTest = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("grant-carries-reviewed-expiry")
+  );
+  assert.ok(caseUnderTest);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  adapter.selectionFixture = async () => ({
+    ...fixture(),
+    recipientAuthority: { id: "urn:fixture:terms:catalogue", version: "revision-2", expiresAt: "2031-06-01T00:00:00Z" },
+  });
+  const result = await runCase(caseUnderTest, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 // ---- Observed forbidden issuance wins over an earlier or lesser "not verified".
@@ -1542,4 +1604,53 @@ for (const error of ["temporarily_unavailable", "server_error"]) {
 it("a redirected invalid request that cannot be followed is Not verified", async () => {
   const result = await redirectedInvalid();
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
+for (const slug of ["date-time-range-shape", "instant-time-range-shape"]) {
+  it(`AS-27/${slug} does not credit a refusal caused by a missing minimum`, async () => {
+    const testCase = SELECTION_REQUEST_SHAPE_CASES.find(({ caseId }) => caseId.endsWith(`/${slug}`));
+    assert.ok(testCase);
+    const adapter: TargetAdapter = new SelfTestAdapter();
+    const normal = fixture();
+    // A product that wrongly requires a minimum: every request without one is refused, valid ones included.
+    adapter.selectionFixture = async () => ({
+      ...normal,
+      submit: async (details, options) => {
+        const [request] = details as readonly { streams: readonly { minimum?: unknown }[] }[];
+        return request?.streams.every((stream) => stream.minimum !== undefined)
+          ? normal.submit(details, options)
+          : { outcome: INVALID };
+      },
+    });
+    const result = await runCase(testCase, makeContext(adapter, []));
+    assert.notEqual(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  });
+}
+
+it("the leap-second case passes when the owner's review refuses :60, and fails when it issues", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/ordinary-bounds-accept-lowercase-and-actual-leap-second")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  const normal = fixture("uppercase-bounds");
+  const deferred = (answer: SelectionOutcome) => ({
+    ...normal,
+    submit: async (details: readonly unknown[], options?: Parameters<typeof normal.submit>[1]) => {
+      const text = JSON.stringify(details);
+      return text.includes("2016-12-31t00:59:60") || text.includes("2017-01-01t00:58:60")
+        ? { outcome: STAGED, choose: async () => ({ refusal: { outcome: answer } }) }
+        : normal.submit(details, options);
+    },
+  });
+  adapter.selectionFixture = async () => deferred(INVALID) as unknown as SelectionFixture;
+  const refused = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(refused.outcome), "pass", legacyDetail(refused));
+  adapter.selectionFixture = async () =>
+    deferred({
+      status: 200,
+      body: { authorization_details: [{ type: "data_access" }] },
+    }) as unknown as SelectionFixture;
+  const issued = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(issued.outcome), "fail", legacyDetail(issued));
 });

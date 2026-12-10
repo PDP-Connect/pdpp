@@ -120,14 +120,17 @@ export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-
     ...(second ? [["another stream", { ...original, path: listPath(second.name) }, cursor] as const] : []),
   ];
   // Exact filters are owner-token reads (Core 2221): a client grant cannot carry one, so the filter leg needs the owner.
+  // An owner exact filter is optional for a target (record-context.ts "owner-exact-filter-opening"): a target that
+  // answers it with a 4xx refusal offers none, so this leg has no filtered context to bind a cursor to and is left out.
+  // Any other answer keeps the leg, and an undecodable one stops the case below.
   const owner = family.ownerToken;
   if (owner) {
     const ownerRead: Context = { path: original.path, query: {}, token: owner };
-    changed.push([
-      "an owner filter",
-      { ...ownerRead, query: { "filter[title]": cast.titles.sharedFirst } },
-      await issuedCursor(read, ownerRead, "the owner's read"),
-    ]);
+    const filtered: Context = { ...ownerRead, query: { "filter[title]": cast.titles.sharedFirst } };
+    const offered = decidedOrRerun(await read(filtered, { limit: "1" }), "an owner exact filter");
+    if (!(offered.status >= 400 && offered.status < 500)) {
+      changed.push(["an owner filter", filtered, await issuedCursor(read, ownerRead, "the owner's read")]);
+    }
   }
   const restarts = await settleResourceRequests(
     changed.map(async ([what, context, issued]) => ({

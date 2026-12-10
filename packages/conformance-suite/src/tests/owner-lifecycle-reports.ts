@@ -451,8 +451,8 @@ const conveyed = ownerCase(
   async (fixture, query) => {
     const withReceipt = await issue(fixture);
     const withoutReceipt = await issue(fixture);
-    const receiptAt = fixture.now();
-    await fixture.advanceTo(receiptAt + MINUTE);
+    // The owner chose a minute before the request, so the reported time is in the past. No clock is moved.
+    const receiptAt = fixture.now() - MINUTE;
     const explicit = await query(withReceipt, { pdpp_disposition: "delete", reported_at: iso(receiptAt) });
     const omitted = await query(withoutReceipt, { pdpp_disposition: "delete" });
     const a = await fixture.ownerHistory.instruction(withReceipt.grantId);

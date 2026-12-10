@@ -8,6 +8,7 @@ import { reason } from "../report/verdict.ts";
 import { firstMissing } from "./first-missing.ts";
 import { T0 } from "./held-data.ts";
 import { capabilityAbsent, deploymentCase, lifecycleCase } from "./lifecycle-case.ts";
+import { MARGIN_MS, missingLifetime, sleepUntil, usableLifetime } from "./real-lifetime.ts";
 
 const CACHE_LIMIT = 60_000;
 
@@ -249,84 +250,99 @@ const lateIntrospection = (surface: "records" | "signed-blob", tokenExpiresFirst
 const sixtySeconds = lifecycleCase(
   "RS-3",
   "D1a-positive-cache-expires-by-sixty-seconds",
-  "D1a. A warm positive introspection result reports at most a 60 second lifetime and cannot authorize a read after it, even once the grant has been revoked.",
+  "D1a. A warm positive introspection result cannot authorize a read after the deployment's cache lifetime, which is at most 60 seconds, even once the grant has been revoked.",
   "protocol-visible",
   async (fixture, _query) => {
     const probe = fixture.introspectionProbe;
     if (!probe) {
       return notRun(reason.control("introspectionProbe", "No introspection probe on the RS read path."));
     }
-    const lateExpiry = T0 + 10 * CACHE_LIMIT;
-    const grant = await fixture.issue({ expiresAt: lateExpiry, tokenExpiresAt: lateExpiry });
-    const control = await fixture.issue({ expiresAt: lateExpiry, tokenExpiresAt: lateExpiry });
-    if (!(grant && control && (await probe.read(grant.accessToken, "records")).authorized)) {
-      return inconclusive("No successful record read to warm the positive cache.");
-    }
-    // A read warms nothing here unless the RS keeps a result; when the probe can report that lifetime, it must be <= 60 s.
-    const cached = probe.cached ? await probe.cached(grant.accessToken) : undefined;
-    if (probe.cached && (!cached || cached.requestedAt !== T0)) {
-      return notRun(
-        reason.fixture(
-          "warmed-cache-with-original-time",
-          "No positively cached introspection with its original request timestamp."
-        )
+    const cacheSeconds = fixture.lifetimes?.positiveCacheSeconds;
+    if (!(usableLifetime(cacheSeconds) && cacheSeconds <= CACHE_LIMIT / 1000)) {
+      return missingLifetime(
+        "positiveCacheSeconds",
+        "the positive introspection cache must end within a few seconds, and within the 60 second Core limit."
       );
     }
-    if (cached && cached.lifetimeMs > CACHE_LIMIT) {
-      return fail(`The RS reports a positive introspection cache lifetime of ${cached.lifetimeMs} ms.`);
+    const tokenSeconds = fixture.lifetimes?.accessTokenSeconds;
+    if (tokenSeconds !== undefined && tokenSeconds * 1000 < cacheSeconds * 1000 + 2 * MARGIN_MS) {
+      return missingLifetime(
+        "accessTokenSeconds",
+        "the access token must outlast the cache lifetime, or an expired token would stand in for an expired cache."
+      );
     }
-    await fixture.advanceTo(T0 + 1);
+    const grant = await fixture.issue({});
+    const control = await fixture.issue({});
+    const warm = grant ? await probe.read(grant.accessToken, "records") : undefined;
+    const warmedAt = Date.now();
+    if (!(grant && control && warm?.authorized)) {
+      return inconclusive("No successful record read to warm the positive cache.");
+    }
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
       return inconclusive("No acknowledged revocation of the warmed grant.");
     }
-    await fixture.advanceTo(T0 + CACHE_LIMIT + 1);
+    await sleepUntil(warmedAt + cacheSeconds * 1000 + MARGIN_MS);
     const [after, sibling] = [
       await probe.read(grant.accessToken, "records"),
       await probe.read(control.accessToken, "records"),
     ];
     if (served(after)) {
-      return fail("A positive introspection result authorized a read more than 60 seconds after it was requested.");
+      return fail(
+        "A positive introspection result authorized a read after the cache lifetime the deployment declared had ended."
+      );
     }
     if (!sibling.authorized) {
       return inconclusive("The unrevoked control grant was not readable at the same time.");
     }
     return decidedRefusal(after)
       ? pass(capturedExchanges(after, sibling))
-      : inconclusive("No explicit refusal of the read after the 60 second window.");
+      : inconclusive("No explicit refusal of the read after the cache lifetime.");
   }
 );
 
 const tokenExpiry = lifecycleCase(
   "RS-3",
   "D1a-positive-cache-never-outlives-token-exp",
-  "D1a. A warm positive introspection result cannot authorize a read after the token's exp, although the grant and the 60 second window remain open.",
+  "D1a. A warm positive introspection result cannot authorize a read after the token's exp, although the grant and the cache window remain open.",
   "protocol-visible",
   async (fixture, _query) => {
     const probe = fixture.introspectionProbe;
     if (!probe) {
       return notRun(reason.control("introspectionProbe", "No introspection probe on the RS read path."));
     }
-    const tokenDeadline = T0 + CACHE_LIMIT / 3;
-    const grant = await fixture.issue({ expiresAt: T0 + 10 * CACHE_LIMIT, tokenExpiresAt: tokenDeadline });
-    const control = await fixture.issue({ expiresAt: T0 + 10 * CACHE_LIMIT, tokenExpiresAt: T0 + 10 * CACHE_LIMIT });
-    if (!(grant && control && (await probe.read(grant.accessToken, "records")).authorized)) {
+    const tokenSeconds = fixture.lifetimes?.accessTokenSeconds;
+    if (!usableLifetime(tokenSeconds)) {
+      return missingLifetime("accessTokenSeconds", "the access token must end within a few seconds of issuance.");
+    }
+    const cacheSeconds = fixture.lifetimes?.positiveCacheSeconds;
+    if (cacheSeconds !== undefined && cacheSeconds * 1000 < tokenSeconds * 1000 + MARGIN_MS) {
+      return missingLifetime(
+        "positiveCacheSeconds",
+        "the cache must outlast the token lifetime, or there is no cached result left to outlive the token."
+      );
+    }
+    const startedAt = Date.now();
+    const grant = await fixture.issue({});
+    const issuedAt = Date.now();
+    if (!(grant && (await probe.read(grant.accessToken, "records")).authorized)) {
       return inconclusive("No successful record read to warm the positive cache before token expiry.");
     }
-    await fixture.advanceTo(tokenDeadline - 1);
     const inside = await probe.read(grant.accessToken, "records");
-    if (!inside.authorized) {
-      return inconclusive("The token was not readable just before its exp.");
+    if (Date.now() > startedAt + tokenSeconds * 1000 - MARGIN_MS || !inside.authorized) {
+      return inconclusive("The token was not readable inside its lifetime, with the margin kept before its exp.");
     }
-    await fixture.advanceTo(tokenDeadline + 1);
+    await sleepUntil(issuedAt + tokenSeconds * 1000 + MARGIN_MS);
+    // The control is issued after the wait so its own short lifetime cannot have ended.
+    const control = await fixture.issue({});
     const [after, sibling] = [
       await probe.read(grant.accessToken, "records"),
-      await probe.read(control.accessToken, "records"),
+      control ? await probe.read(control.accessToken, "records") : undefined,
     ];
     if (served(after)) {
       return fail("A cached positive introspection result authorized a read after the token's exp.");
     }
-    if (!sibling.authorized) {
-      return inconclusive("The control token with a later exp was not readable at the same time.");
+    if (!sibling?.authorized) {
+      return inconclusive("A freshly issued control token was not readable at the same time.");
     }
     return decidedRefusal(after)
       ? pass(capturedExchanges(after, sibling))

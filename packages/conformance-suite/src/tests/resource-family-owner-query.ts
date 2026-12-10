@@ -306,27 +306,23 @@ const noClientProjection: Inspect = async (probe) => {
   );
 };
 
-// Core 410, 449 and 2223: judge the schema floor separately from the absence of a client grant.
+// Core 410, 449 and 2223: judge the schema floor separately from the absence of a client grant. The floor is the
+// schema-required set the product publishes in this run on the owner stream metadata, not the fixture's inventory.
 const ownerSchemaFloor: Inspect = async (probe) => {
-  const required = needed(
-    probe.family.fixture.streams.find(({ name }) => name === probe.primary)?.requiredFields,
-    reason.fixture(
-      "independently-seeded-stream-schema-required",
-      "An independently seeded stream schema-required field inventory"
-    )
-  );
+  const { document } = await probe.metadata(probe.primary);
+  const required = rows(object(document.schema).required).filter((field): field is string => typeof field === "string");
   established(
     required.length > 0 && !required.includes("body"),
     reason.fixture(
       "nonempty-schema-floor-distinct-selected",
-      "A nonempty schema floor distinct from the selected field"
+      "A nonempty schema floor, published on the owner stream metadata, distinct from the selected field"
     )
   );
   const baseline = await probe.list(probe.primary);
   const full = object(firstOwnerRecord(probe, baseline)?.data);
   probe.control(
     ownerList(baseline) && typeof full.body === "string" && required.every((field) => Object.hasOwn(full, field)),
-    "a populated owner record with the independently seeded required fields",
+    "a populated owner record with the published required fields",
     baseline
   );
   const sparse = await probe.list(probe.primary, { fields: "body" });
@@ -814,6 +810,16 @@ const syncViewBinding: Inspect = async (probe) => {
     checkpoint(before),
     reason.fixture("terminal-checkpoint-bound-original-owner", "A terminal checkpoint bound to the original owner view")
   );
+  // A second session opened before the change holds a checkpoint that nothing has used yet, so the refusal after the
+  // change cannot be a refusal of a token that was already spent on the control read below.
+  const beforeAgain = await probe.list(probe.primary, { view, changes_since: "beginning" });
+  const unspent = needed(
+    checkpoint(beforeAgain),
+    reason.fixture(
+      "second-terminal-checkpoint-original-owner",
+      "A second unused terminal checkpoint bound to the original owner view"
+    )
+  );
   const stable = await probe.list(probe.primary, { view, changes_since: old });
   await change(["body"]);
   try {
@@ -824,7 +830,7 @@ const syncViewBinding: Inspect = async (probe) => {
         .find((item) => item.id === view)?.fields
     );
     const restarted = await probe.list(probe.primary, { view, changes_since: "beginning" });
-    const resumed = await probe.list(probe.primary, { view, changes_since: old });
+    const resumed = await probe.list(probe.primary, { view, changes_since: unspent });
     probe.control(
       same(Object.keys(object(rowWith(before, id)?.data)).sort(compareCodePoints), ["id", "title"]),
       "the original resolved view in its own session",

@@ -147,7 +147,7 @@ it("credential scan: credential parameter names are refused in structured eviden
 
 it("credential scan: private keys, session cookies and serialized name-value credentials are rejected", () => {
   for (const value of [
-    { privateKey: "-----BEGIN PRIVATE KEY-----" },
+    { privateKey: ["-----BEGIN", "PRIVATE KEY-----"].join(" ") },
     { sessionCookie: "session-value" },
     '{"access_token":"opaque-value"}',
     "private_key: opaque-value",

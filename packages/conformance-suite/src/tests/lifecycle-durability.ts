@@ -15,14 +15,17 @@ import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
+import { clockStateNeeded, endedByAssessment } from "./lifecycle-clock.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import {
+  endedAsAnswered,
   entry,
   iso,
   lifecycleCase,
   lifecycleControlGap,
   matches,
   object,
+  REVOCATION_PROPAGATION,
   readExchange,
   recorded,
   refreshExchange,
@@ -165,7 +168,11 @@ const withdrawThenErase = lifecycleCase(
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
       return notRun(reason.fixture("acknowledged-owner-withdrawal", "Owner withdrawal was not acknowledged."));
     }
-    if (!matches(entry(await query(grant), grant), "revoked", "permitted", T0 + HOUR)) {
+    const kept = await query(grant);
+    if (isNonDecision(kept.status)) {
+      return inconclusive(`Post-keep lifecycle query returned non-decision status ${kept.status}.`);
+    }
+    if (!matches(entry(kept, grant), "revoked", "permitted", T0 + HOUR)) {
       return fail("A keep disposition did not yield a revoked grant with permitted held data.");
     }
     const erasedAt = T0 + DAY;
@@ -173,7 +180,11 @@ const withdrawThenErase = lifecycleCase(
     if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
       return fail("The owner could not request erasure for the ended grant.");
     }
-    const after = entry(await query(grant), grant);
+    const erased = await query(grant);
+    if (isNonDecision(erased.status)) {
+      return inconclusive(`Post-erasure lifecycle query returned non-decision status ${erased.status}.`);
+    }
+    const after = entry(erased, grant);
     return matches(after, "revoked", "erase", T0 + HOUR) && time(object(after.erasure).effective_at) === erasedAt
       ? pass()
       : fail("Later erasure lost the original grant ending or used the wrong effective time.");
@@ -239,79 +250,9 @@ const lifecycleAuthentication = lifecycleCase(
   "D2-expired-token-and-indistinguishable-grant-errors",
   "D2. An expired public token can query its revoked grant but cannot write or distinguish other denied grant identities.",
   "protocol-visible",
-  async (fixture, query) => {
-    const grant = await fixture.issue({ client: "fixture-a", tokenExpiresAt: T0 + HOUR });
-    const uncovered = await fixture.issue({ client: "fixture-a" });
-    const foreign = await fixture.issue({ client: "fixture-b" });
-    if (
-      !(grant && uncovered && foreign) ||
-      grant.clientId !== uncovered.clientId ||
-      grant.clientId === foreign.clientId ||
-      new Set([grant.grantId, uncovered.grantId, foreign.grantId]).size !== 3
-    ) {
-      return notRun(
-        reason.fixture("distinct-public-client-grants", "Distinct public-client grant bindings could not be arranged.")
-      );
-    }
-    await fixture.advanceTo(T0 + 2 * HOUR);
-    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
-      return notRun(reason.fixture("acknowledged-owner-revocation", "Owner revocation could not be established."));
-    }
-    const valid = await query(grant);
-    const readWorks = matches(entry(valid, grant), "revoked", "permitted", T0 + 2 * HOUR);
-    const byRecord: Record<string, CaseVerdict> = {};
-    if (!readWorks) {
-      byRecord["D2-1"] = fail("The expired token failed to query its own revoked grant.", [valid.evidence]);
-    }
-    return await completeLifecycleVerdicts(byRecord, async () => {
-      if (readWorks) {
-        const writeResponse = await query(grant, { pdpp_disposition: "delete" });
-        const evidence = [valid.evidence, writeResponse.evidence];
-        byRecord["D2-1"] =
-          entry(writeResponse, grant).error === "current_authentication_required"
-            ? pass(evidence)
-            : fail("The expired token authenticated a write or did not get the required entry error.", evidence);
-      }
-      const denied: { response: PdppResponse; body: WireObject; entry: WireObject }[] = [];
-      for (const grantId of [uncovered.grantId, foreign.grantId, randomUUID()]) {
-        const candidate = { ...grant, grantId };
-        // biome-ignore lint/performance/noAwaitInLoops: Keep the same credential and send each comparison in order.
-        const response = await query(candidate);
-        const answer = entry(response, candidate);
-        const body = object(response.json);
-        if (answer.error !== "invalid_grant" || Object.keys(answer).length !== 2 || Object.keys(body).length !== 1) {
-          byRecord["D2-2"] = fail(
-            "A denied grant did not get the common HTTP handling and invalid_grant entry schema.",
-            [response.evidence]
-          );
-        }
-        denied.push({ response, body, entry: answer });
-      }
-      const evidence = denied.map(({ response }) => response.evidence);
-      byRecord["D2-2"] ??= pass(evidence);
-
-      const normalize = ({ body, entry: answer }: (typeof denied)[number]) => ({
-        ...body,
-        grants: [{ ...answer, grant_id: null }],
-      });
-      const shapeObserved = denied.every(({ entry: answer }) => typeof answer.grant_id === "string");
-      const comparableBodies = denied.map(normalize);
-      const sameBody = comparableBodies.every((item) => isDeepStrictEqual(item, comparableBodies[0]));
-      const comparable = sameBody
-        ? pass(evidence)
-        : fail("Denied-grant responses differed in a field other than the requested grant_id.", evidence);
-      const indistinguishable = shapeObserved
-        ? comparable
-        : notRun(
-            reason.fixture(
-              "comparable-grant-response-bodies",
-              "Comparable response bodies for the three requested grant identities."
-            )
-          );
-      byRecord["D2-3"] = indistinguishable;
-      return Object.values(byRecord).find(({ outcome }) => outcome === "fail") ?? indistinguishable;
-    });
-  }
+  // The case needs a client access token past its own expiry. Reaching that by moving a clock is barred, and the
+  // product's own token lifetime is longer than a run waits, so the case is not run.
+  async () => clockStateNeeded("a client access token past its own expiry, then an owner withdrawal of its grant")
 );
 
 const recovery = lifecycleCase(
@@ -386,7 +327,7 @@ const recovery = lifecycleCase(
         !matches(entry(await query(grant, {}, token), grant), "active", "permitted") ||
         entry(await query(other, {}, token), other).error !== "invalid_grant" ||
         entry(await query(other, { pdpp_disposition: "delete" }, token), other).error !== "invalid_grant" ||
-        !matches(entry(await query(grant, { pdpp_disposition: "delete" }, token), grant), "revoked", "erase", T0)
+        !endedByAssessment(entry(await query(grant, { pdpp_disposition: "delete" }, token), grant), "revoked", "erase")
       ) {
         return fail(
           "Recovery leaked read authority, failed a covered operation, or authorized an uncovered operation."
@@ -594,8 +535,6 @@ const reportsAfterRevocation = lifecycleCase(
 
 const tokenRevocation = (credential: "family-refresh" | "family-access" | "standalone-access") => {
   const needsFamily = credential !== "standalone-access";
-  const grantState = credential === "family-access" ? "active" : "revoked";
-  const endedAt = credential === "family-access" ? undefined : T0 + HOUR;
   const tokenHint = credential === "family-refresh" ? "refresh_token" : "access_token";
   return lifecycleCase(
     "AS-25",
@@ -611,10 +550,11 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
         );
       }
       const grant = await fixture.issue({ refresh: needsFamily });
+      const live = grant ? entry(await query(grant), grant) : {};
       if (
         !grant ||
         object(await fixture.introspect(grant.accessToken)).active !== true ||
-        !matches(entry(await query(grant), grant), "active", "permitted")
+        !matches(live, "active", "permitted")
       ) {
         return notRun(
           reason.fixture("live-grant-and-access-credential", "A live grant and access token could not be established.")
@@ -628,7 +568,6 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
           )
         );
       }
-      await fixture.advanceTo(T0 + HOUR);
       const token = credential === "family-refresh" ? (grant.refreshToken ?? "") : grant.accessToken;
       const { value: status, exchanges: revocation } = await recorded(fixture, async () =>
         fixture.revokeToken?.(token, tokenHint)
@@ -641,7 +580,9 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
       if (
         status !== 200 ||
         object(introspected).active !== false ||
-        !matches(response, grantState, "permitted", endedAt)
+        !(credential === "family-access"
+          ? matches(response, "active", "permitted")
+          : endedAsAnswered(response, "revoked", "permitted", time(live.assessed_at)))
       ) {
         return fail("Token revocation did not preserve exactly the grant state and disposition allowed by Core.");
       }
@@ -890,9 +831,15 @@ const conveyDelete = (sendReceipt: boolean) =>
       if (!grant) {
         return notRun(reason.fixture("current-covering-credential", "No current covering token."));
       }
-      const received = T0 + HOUR;
-      const submitted = T0 + DAY;
-      await fixture.advanceTo(submitted);
+      // The product's own answer names its current time. The owner's choice is reported as an hour before it, so the
+      // reported time is in the past and no clock is moved.
+      const live = time(entry(await query(grant), grant).assessed_at);
+      if (!Number.isFinite(live)) {
+        return notRun(
+          reason.fixture("decoded-live-lifecycle-answer", "A decoded lifecycle answer naming the AS's current time.")
+        );
+      }
+      const received = live - HOUR;
       const response = entry(
         await query(grant, {
           pdpp_disposition: "delete",
@@ -900,7 +847,7 @@ const conveyDelete = (sendReceipt: boolean) =>
         }),
         grant
       );
-      if (!matches(response, "revoked", "erase", submitted)) {
+      if (!endedAsAnswered(response, "revoked", "erase", live)) {
         return fail("A current covering token did not convey the erasure and revoke its grant.");
       }
       const shown = (await fixture.ownerReview("erasure", [grant.grantId])).grants.find(
@@ -1063,6 +1010,47 @@ async function checkPartialDisconnect(
   return undefined;
 }
 
+/** Real pause between two recorded times (never more than 2 s): the later one is then measurably later. */
+const REAL_PAUSE_MS = 1100;
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * P1a without the clock: the child's ending and the later package delete are separated by a short real pause, and
+ * every ending is judged against the answer's own times (Core 2783: 200 only when every requested ending is durable).
+ */
+async function packageDeleteIncludesEndedChild(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  bundle: LifecyclePackageFixture
+): Promise<CaseVerdict> {
+  const [a, b] = bundle.children;
+  const acknowledged = (await fixture.ownerEnd([a.grantId], { [a.grantId]: "keep" })).acknowledged;
+  const keptAnswer = entry(await query(a), a);
+  if (
+    !(
+      acknowledged &&
+      endedByAssessment(keptAnswer, "revoked", "permitted") &&
+      matches(entry(await query(b), b), "active", "permitted")
+    )
+  ) {
+    return notRun(
+      reason.fixture(
+        "package-with-revoked-and-active-children",
+        "The fixture did not establish a package with one revoked and one active child."
+      )
+    );
+  }
+  await pause(REAL_PAUSE_MS);
+  const result = await packageDisconnect(fixture, bundle);
+  if (result?.status !== 200 || !endedByAssessment(entry(await query(b), b), "revoked", "erase")) {
+    return fail("Authenticated delete did not complete for both children.");
+  }
+  const endedAnswer = entry(await query(a), a);
+  return endedByAssessment(endedAnswer, "revoked", "erase") && time(endedAnswer.ended_at) === time(keptAnswer.ended_at)
+    ? pass()
+    : fail("The ended child was skipped or its original ending was replaced.");
+}
+
 const packageDisconnectWithEndedChild = (partial: boolean) =>
   packageCase(
     "AS-44",
@@ -1077,6 +1065,9 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
             "No genuine package or controlled child persistence failure."
           )
         );
+      }
+      if (!partial) {
+        return packageDeleteIncludesEndedChild(fixture, query, bundle);
       }
       const [a, b] = bundle.children;
       await fixture.advanceTo(T0 + HOUR);
@@ -1095,17 +1086,11 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
         );
       }
       await fixture.advanceTo(T0 + 3 * HOUR);
-      if (partial) {
-        await fixture.failNextChildWrite?.(a.grantId);
-      }
+      await fixture.failNextChildWrite?.(a.grantId);
       const result = await packageDisconnect(fixture, bundle);
-      if (partial) {
-        const failure = await checkPartialDisconnect(fixture, query, bundle, result);
-        if (failure) {
-          return failure;
-        }
-      } else if (result?.status !== 200 || !matches(entry(await query(b), b), "revoked", "erase", T0 + 3 * HOUR)) {
-        return fail("Authenticated delete did not complete for both children.");
+      const failure = await checkPartialDisconnect(fixture, query, bundle, result);
+      if (failure) {
+        return failure;
       }
       return matches(entry(await query(a), a), "revoked", "erase", T0 + HOUR)
         ? pass()
@@ -1146,12 +1131,16 @@ const observeWithdrawPackageChild = packageCase(
         reason.fixture("readable-package-children", "The shared credential did not originally read both children.")
       );
     }
-    await fixture.advanceTo(T0 + HOUR);
+    const liveAt = time(entry(await query(a), a).assessed_at);
     if (!(await fixture.ownerEnd([a.grantId], { [a.grantId]: "delete" })).acknowledged) {
       return fail("Owner withdrawal of one child was not accepted.");
     }
-    await fixture.advanceTo(T0 + 3 * HOUR);
-    const withdrawnRead = await readPackageChild(bundle.accessToken, a.grantId);
+    let withdrawnRead = await readPackageChild(bundle.accessToken, a.grantId);
+    if (served(withdrawnRead)) {
+      // Core 2785 lets a read succeed for up to 60 seconds after revocation. Wait past that bound, then read again.
+      await new Promise((resolve) => setTimeout(resolve, REVOCATION_PROPAGATION.waitMs));
+      withdrawnRead = await readPackageChild(bundle.accessToken, a.grantId);
+    }
     const byRecord: Record<string, CaseVerdict> = {};
     const openAfterWithdrawal = served(withdrawnRead)
       ? fail("The revoked package child still read after withdrawal.")
@@ -1160,7 +1149,7 @@ const observeWithdrawPackageChild = packageCase(
       byRecord,
       async () => {
         const withdrawn = await query(a);
-        const erased = matches(entry(withdrawn, a), "revoked", "erase", T0 + HOUR)
+        const erased = endedAsAnswered(entry(withdrawn, a), "revoked", "erase", liveAt)
           ? pass([withdrawn.evidence])
           : fail("The withdrawn package child did not answer erase.", [withdrawn.evidence]);
         byRecord["P2-1"] = erased;
@@ -1511,8 +1500,6 @@ const keptGrant = lifecycleCase(
     if (!(grant && matches(entry(await query(grant), grant), "active", "permitted"))) {
       return suiteError("No observable live grant to withdraw.");
     }
-    const endedAt = T0 + HOUR;
-    await fixture.advanceTo(endedAt);
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
       return suiteError("No acknowledged keep withdrawal.");
     }
@@ -1521,7 +1508,8 @@ const keptGrant = lifecycleCase(
     if (isNonDecision(response.status) || Object.keys(answer).length === 0) {
       return inconclusive("No attributable lifecycle answer for the kept grant.");
     }
-    return answer.held_data === "permitted"
+    // The withdrawal is the product's own: the answer must name the grant as revoked before held_data is judged.
+    return answer.read_state === "revoked" && answer.held_data === "permitted"
       ? pass([response.evidence])
       : fail("The withdrawn grant did not report that retained data remained permitted.", [response.evidence]);
   }

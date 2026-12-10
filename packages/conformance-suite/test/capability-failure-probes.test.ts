@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
-import type { ResourcesFamily } from "../src/harness/families/resources.ts";
+import { MIXED_INVENTED_FIELD, type ResourcesFamily } from "../src/harness/families/resources.ts";
+import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { legacyOutcomeName, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
-const OPERATOR_TRACE = /openFailureProbe.*trace/u;
 const records = ["8.L2431a", "8.L2431b"] as const;
 
 function registeredCase(id: string) {
@@ -28,11 +29,10 @@ function decideTyped(id: string, family: ResourcesFamily) {
 }
 
 for (const id of records) {
-  test(`${id}: an ordinary read after genuine quota exhaustion decides only its own duty`, async () => {
-    const clean = await startResourceStandIn();
-    const broken = await startResourceStandIn(undefined, undefined, { failureFault: id });
+  test(`${id}: the HTTP 429 a bounded burst of reads draws decides only its own duty`, async () => {
+    const clean = await startResourceStandIn(undefined, undefined, { readLimit: 3 });
+    const broken = await startResourceStandIn(undefined, undefined, { readLimit: 3, failureFault: id });
     try {
-      assert.equal(typeof clean.openFailureProbe, "function");
       const sibling = id === "8.L2431a" ? "8.L2431b" : "8.L2431a";
       const good = await decide(id, clean);
       assert.equal(good.outcome, "pass", JSON.stringify(good));
@@ -46,27 +46,20 @@ for (const id of records) {
   });
 }
 
-test("missing optional operator control is target-caused Not verified, not a suite gap", async () => {
-  const peer = await startResourceStandIn();
+test("a product that never answers HTTP 429 leaves the rate-limit refusal not exercised, not passed", async () => {
+  const unlimited = await startResourceStandIn();
   try {
-    const { openFailureProbe, ...family } = peer;
-    assert.equal(typeof openFailureProbe, "function");
-    const results = await Promise.all(records.map((id) => decide(id, family)));
-    for (const result of results) {
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-      if (result.outcome === "not-verified") {
-        assert.equal(result.cause, "target");
-        assert.match(result.missingInput, OPERATOR_TRACE);
-      }
+    for (const id of records) {
+      const result = await decideTyped(id, unlimited);
+      assert.equal(result.outcome, "not-run", JSON.stringify(result));
     }
   } finally {
-    await peer.close();
+    await unlimited.close();
   }
 });
 
 const storageSiblings = {
   "8.L2419a": "8.L2432a",
-  "8.L2420b": "RS-32b",
   "RS-32b": "8.L2420b",
   "8.L2427a": "7.10-3",
   "8.L2430a": "8.L2432a",
@@ -96,6 +89,52 @@ for (const [id, sibling] of Object.entries(storageSiblings) as [keyof typeof sto
     }
   });
 }
+
+// Core 2420: the message names exactly the requested ungranted fields. The lookup order is not visible on the wire,
+// so the stand-in's lookup fault and a missing probe control no longer decide this record.
+test("8.L2420b: the refusal message must name exactly the requested ungranted fields", async (t) => {
+  const clean = await startResourceStandIn();
+  t.after(clean.close);
+  const { openFailureProbe: _open, ...withoutControl } = clean;
+  const good = await decide("8.L2420b", withoutControl);
+  assert.equal(good.outcome, "pass", JSON.stringify(good));
+  const { origin, pathname } = new URL(clean.queryBase);
+  const decideWithMessage = async (change: (message: string) => string) => {
+    const proxy = createServer((request, response) => {
+      void (async () => {
+        const upstream = await fetch(`${origin}${request.url}`, {
+          headers: { authorization: request.headers.authorization ?? "" },
+        });
+        const body = (await upstream.json()) as { error?: { code?: string; message?: unknown } };
+        if (body?.error?.code === "field_not_granted" && typeof body.error.message === "string") {
+          body.error.message = change(body.error.message);
+        }
+        response
+          .writeHead(upstream.status, { "Content-Type": "application/json", "PDPP-Version": "0.1" })
+          .end(JSON.stringify(body));
+      })();
+    });
+    await listenLoopback(proxy);
+    try {
+      const address = proxy.address();
+      assert.ok(address && typeof address !== "string");
+      return await decide("8.L2420b", { ...clean, queryBase: `http://127.0.0.1:${address.port}${pathname}` });
+    } finally {
+      await closeLoopback(proxy);
+    }
+  };
+  const named = await decideWithMessage((message) => message);
+  assert.equal(named.outcome, "pass", JSON.stringify(named));
+  for (const [fault, change] of [
+    ["names a granted field", (message: string) => `${message} (title)`],
+    ["names another field", (message: string) => `${message} (other_field)`],
+    ["omits the invented field", (message: string) => message.replaceAll(MIXED_INVENTED_FIELD, "")],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each fault gets its own proxy.
+    const bad = await decideWithMessage(change);
+    assert.equal(bad.outcome, "fail", `${fault}: ${JSON.stringify(bad)}`);
+  }
+});
 
 test("an HTTP 500 without the matching storage fault trace leaves the error envelope unverified", async (t) => {
   const clean = await startResourceStandIn();

@@ -9,6 +9,7 @@ import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import {
+  endedAsAnswered,
   entry,
   firstUnbound,
   lifecycleCase,
@@ -17,7 +18,9 @@ import {
   object,
   observedTakeover,
   recorded,
+  time,
 } from "./lifecycle-case.ts";
+import { endedByAssessment } from "./lifecycle-clock.ts";
 
 async function observeReceipt(
   fixture: LifecycleFixture,
@@ -27,7 +30,9 @@ async function observeReceipt(
 ): Promise<"match" | "conflict" | "missing"> {
   const shown = await fixture.ownerReview?.("erasure", [grant.grantId]);
   const row = shown?.grants.find(({ grantId }) => grantId === grant.grantId);
-  if (!row) {
+  // A row with no stage shows nothing the owner surface decoded for this grant, so an absent receipt or deadline on it
+  // is no observation (undefined would equal undefined).
+  if (!row || row.stage === undefined) {
     return "missing";
   }
   const deadline = expected === undefined ? undefined : expected + DELETE_BOUND;
@@ -71,8 +76,6 @@ const revokeCurrent = (reportReceipt: boolean) =>
         );
       }
       const choseAt = T0 + HOUR;
-      const conveyedAt = T0 + DAY;
-      await fixture.advanceTo(conveyedAt);
       const status = await fixture.revokeToken(grant.refreshToken, "refresh_token", {
         disposition: "delete",
         ...(reportReceipt && { reportedAt: choseAt }),
@@ -80,7 +83,8 @@ const revokeCurrent = (reportReceipt: boolean) =>
       const answer = await query(grant);
       const decoded = entry(answer, grant);
       const hasAnswer = decodedLifecycle(decoded);
-      if (hasAnswer && !matches(decoded, "revoked", "erase", conveyedAt)) {
+      // The ending time is the product's own ended_at, judged against the assessed_at of the same answer.
+      if (hasAnswer && !endedByAssessment(decoded, "revoked", "erase")) {
         return fail("Current family revocation produced an incorrect lifecycle state or clock.");
       }
       const receipt = await observeReceipt(fixture, grant, reportReceipt ? choseAt : undefined, reportReceipt);
@@ -130,8 +134,7 @@ const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
       if (rotated.status !== 200 || !rotated.refreshToken || rotated.refreshToken === grant.refreshToken) {
         return notRun(reason.fixture("rotated-refresh-credential", "No superseded but authentic old refresh token."));
       }
-      const endedAt = T0 + 2 * HOUR;
-      await fixture.advanceTo(endedAt);
+      const live = entry(await query(grant), grant);
       const response = await fixture.revokeToken(grant.refreshToken, "refresh_token", {
         disposition: "delete",
         clientAuthentication,
@@ -139,7 +142,12 @@ const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
       const after = entry(await query(grant), grant);
       if (
         response !== 200 ||
-        !matches(after, "revoked", clientAuthentication === "public" ? "permitted" : "erase", endedAt)
+        !endedAsAnswered(
+          after,
+          "revoked",
+          clientAuthentication === "public" ? "permitted" : "erase",
+          time(live.assessed_at)
+        )
       ) {
         return fail(
           "The AS did not distinguish a historical public token from current confidential client authentication."

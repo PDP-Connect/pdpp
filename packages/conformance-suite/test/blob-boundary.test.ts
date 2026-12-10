@@ -28,6 +28,8 @@ type Mode =
   | "leak-window"
   | "forbidden-instead-of-not-found"
   | "deny-everything"
+  | "projection-control-refused"
+  | "no-owner"
   | "fixture-references-excluded"
   | "range-ignored"
   | "range-without-header"
@@ -47,7 +49,14 @@ const BYTES = new Map([
   [PROJECTION, randomBytes(32)],
   [WINDOW, randomBytes(32)],
 ]);
-const TOKENS = { main: "token-main", projection: "token-projection", window: "token-window" } as const;
+const TOKENS = {
+  main: "token-main",
+  projection: "token-projection",
+  projectionControl: "token-projection-control",
+  owner: "token-owner",
+  window: "token-window",
+} as const;
+const PROJECTION_STREAM = "projection-target";
 
 const RANGE_HEADER = /^bytes=0-(?<last>\d+)$/u;
 const NOT_FOUND = { error: { type: "not_found_error", code: "blob_not_found" } };
@@ -71,17 +80,20 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
       return json(403, { error: { code: "permission_denied" } });
     }
     if (url.pathname.includes("/streams/")) {
-      const visible = [
-        CONTROL,
-        ...(mode === "fixture-references-excluded" && token !== TOKENS.main ? [PROJECTION] : []),
-      ];
+      const target = url.pathname.endsWith(`/streams/${PROJECTION_STREAM}/records`);
+      const showReference =
+        token === TOKENS.projectionControl ||
+        token === TOKENS.owner ||
+        (mode === "fixture-references-excluded" && token !== TOKENS.main);
+      const visible = target ? [PROJECTION] : [CONTROL];
       return json(200, {
         object: "list",
         has_more: false,
         data: visible.map((blobId) => ({
           id: `r-${blobId}`,
-          instance_id: INSTANCE,
-          data: { id: `r-${blobId}`, ...reference(blobId) },
+          // An owner sees the stored instance id; a client sees its pairwise handle (Core AS item 29).
+          instance_id: token === TOKENS.owner ? "stored-instance-id" : INSTANCE,
+          data: { id: `r-${blobId}`, ...(!target || showReference ? reference(blobId) : {}) },
         })),
       });
     }
@@ -102,7 +114,9 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
     const leaks =
       (id === PROJECTION && mode === "leak-projection" && token === TOKENS.projection) ||
       (id === WINDOW && mode === "leak-window" && token === TOKENS.window);
-    const allowed = id === CONTROL || leaks;
+    const authorizedProjection =
+      id === PROJECTION && token === TOKENS.projectionControl && mode !== "projection-control-refused";
+    const allowed = id === CONTROL || leaks || authorizedProjection;
     if (!(bytes && allowed) || url.searchParams.get("instance_id") !== INSTANCE) {
       return mode === "forbidden-instead-of-not-found"
         ? json(403, { error: { code: "forbidden" } })
@@ -129,18 +143,31 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
       grantRequest: request("main"),
       ...(withBytes && { rawBytes: new Uint8Array(BYTES.get(CONTROL) ?? []) }),
       outOfGrantBlobId: PROJECTION,
-      projectionExcluded: { blobId: PROJECTION, grantRequest: request("projection") },
+      projectionExcluded: {
+        blobId: PROJECTION,
+        grantRequest: {
+          streams: [...request("projection").streams, { name: PROJECTION_STREAM, fields: ["id"] }],
+        },
+      },
       windowExcluded: { blobId: WINDOW, grantRequest: request("window") },
     };
     const adapter = Object.create(inner, {
       baseUrl: { value: `http://127.0.0.1:${address.port}` },
       blobFixture: { value: () => Promise.resolve(fixture), configurable: true },
+      ownerToken: { value: () => Promise.resolve(mode === "no-owner" ? null : TOKENS.owner), configurable: true },
       issueGrant: {
-        value: (asked: GrantRequest) =>
-          Promise.resolve({
-            accessToken: TOKENS[asked.streams[0]?.name as keyof typeof TOKENS],
-            grantId: "blob-boundary-grant",
-          } as IssuedGrant),
+        value: (asked: GrantRequest) => {
+          const name = asked.streams[0]?.name as keyof typeof TOKENS;
+          const expanded = asked.streams
+            .find((stream) => stream.name === PROJECTION_STREAM)
+            ?.fields.includes("blob_ref");
+          const accessToken = expanded ? TOKENS.projectionControl : TOKENS[name];
+          const grantId = `fixture-grant-${expanded ? "expanded" : name}`;
+          return Promise.resolve({
+            accessToken,
+            grantId,
+          } as IssuedGrant);
+        },
         configurable: true,
       },
     }) as TargetAdapter;
@@ -179,6 +206,14 @@ describe("blob exclusion and range cases", () => {
     const result = await run(PROJECTION_CASE, "fixture-references-excluded");
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
+  it("does not credit a projection denial when the same-instance control cannot obtain the excluded blob", async () => {
+    const result = await run(PROJECTION_CASE, "projection-control-refused");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  });
+  it("does not credit a projection denial without the owner's read locating the excluded reference", async () => {
+    const result = await run(PROJECTION_CASE, "no-owner");
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  });
 
   it("requires the Accept-Ranges header when a ranged read returns the stored bytes", async () => {
     const clean = await run(RANGE_CASE, "clean");
@@ -194,13 +229,21 @@ describe("blob exclusion and range cases", () => {
         mode === "range-without-header" ? "fail" : "not-verified"
       );
     }
-    assert.equal(legacyOutcomeName((await run(RANGE_CASE, "range-ignored")).outcome), "not-verified");
+    // A 200 without Accept-Ranges: bytes means the target never claims range support; Core 2370 owes the header only "if range requests are supported".
+    assert.equal(legacyOutcomeName((await run(RANGE_CASE, "range-ignored")).outcome), "pass");
     assert.equal(legacyOutcomeName((await run(RANGE_CASE, "clean", false)).outcome), "not-verified");
   });
 });
 
 describe("owner filter narrowing case", () => {
-  type OwnerMode = "clean" | "widens-empty-match" | "ignores-filter" | "rejects-filters";
+  type OwnerMode =
+    | "clean"
+    | "widens-empty-match"
+    | "ignores-filter"
+    | "rejects-filters"
+    | "empty-without-list"
+    | "throttles-filter"
+    | "throttles-empty";
   const OWNER_TOKEN = "owner-narrowing-token";
   const ROWS = [
     { id: "a1", kind: "alpha" },
@@ -223,6 +266,16 @@ describe("owner filter narrowing case", () => {
         return json(400, { error: { code: "invalid_request" } });
       }
       const field = filter?.[0].slice("filter[".length, -1);
+      const matchesNothing = filter && !ROWS.some((row) => row[field as "kind"] === filter[1]);
+      if (filter && mode === "throttles-filter" && !matchesNothing) {
+        return json(429, { error: { code: "rate_limited" } });
+      }
+      if (matchesNothing && mode === "throttles-empty") {
+        return json(503, { error: { code: "temporarily_unavailable" } });
+      }
+      if (matchesNothing && mode === "empty-without-list") {
+        return json(200, {});
+      }
       const matching = ROWS.filter((row) => !filter || mode === "ignores-filter" || row[field as "kind"] === filter[1]);
       const rows = matching.length === 0 && mode === "widens-empty-match" ? ROWS : matching;
       return json(200, {
@@ -261,6 +314,11 @@ describe("owner filter narrowing case", () => {
       assert.equal(legacyOutcomeName(result.outcome), "fail", `${mode}: ${legacyDetail(result)}`);
     }
     assert.equal(legacyOutcomeName((await runOwner("rejects-filters")).outcome), "not-verified");
+    // A throttled read or a 200 with no list decides nothing: Not verified, never a pass or a fail.
+    for (const mode of ["empty-without-list", "throttles-filter", "throttles-empty"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+      assert.equal(legacyOutcomeName((await runOwner(mode)).outcome), "not-verified", mode);
+    }
   });
 });
 

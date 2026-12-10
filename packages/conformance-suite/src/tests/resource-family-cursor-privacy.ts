@@ -21,6 +21,8 @@ import {
 } from "./resource-family-kit.ts";
 
 const SAMPLES = 16;
+/** A real pause between cursor samples, at most 2 s (CLOCK-BRIEF pile none). Unit tests shorten it. */
+export const ELAPSED_PAUSE = { ms: 1100 };
 const BASE64URL_TOKEN = /^[A-Za-z0-9_-]+={0,2}$/u;
 const BASE64_PADDING = /[=]+$/u;
 interface Opaque {
@@ -141,13 +143,6 @@ export const CURSOR_PRIVACY_CASE = defineCase(
   "opaque-cursors-dont-signal-hidden-changes",
   ["RS-21c"],
   async (family) => {
-    const open = needed(
-      family.openSyncHistory,
-      reason.control(
-        "resources.openSyncHistory",
-        "The target supplies no controlled clock for comparing cursor contexts."
-      )
-    );
     const write = needed(
       family.controls?.write,
       reason.control(
@@ -166,7 +161,6 @@ export const CURSOR_PRIVACY_CASE = defineCase(
         "The target supplies no restricted owner scope for the outside-instance comparison."
       )
     );
-    const fixture = await open();
     const { instances, records, streams } = family.fixture.cast;
     const grant = await grantOf(family, [
       {
@@ -268,13 +262,9 @@ export const CURSOR_PRIVACY_CASE = defineCase(
     const hidden = await trial("withheld field edit");
     await attestWrite(instances.second, records.secondOnly, "title", "Edited outside the permitted instance");
     const outside = await trial("excluded instance edit");
-    const before = fixture.now();
-    await fixture.advance(1);
-    established(
-      fixture.now() > before && fixture.retentionSeconds > 2,
-      reason.fixture("controlled-clock-step-does-not", "A controlled clock step that does not expire the baseline.")
-    );
-    const timed = await trial("elapsed clock time");
+    // Real time passes between the trials. No clock is moved, so the products' own clocks decide any time signal.
+    await new Promise((resolve) => setTimeout(resolve, ELAPSED_PAUSE.ms));
+    const timed = await trial("elapsed real time");
 
     const outcomes: AssertionOutcome[] = [];
     const pagePositions = baseline.map((original, index) => ({

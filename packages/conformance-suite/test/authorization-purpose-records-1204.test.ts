@@ -111,6 +111,40 @@ test("a refusal observed wrong still fails AS-6b when the final review cannot be
   assert.equal(wrong["AS-6b"], "fail", JSON.stringify(wrong));
 });
 
+const DESCRIPTION = "Organize the selected synthetic records into a reading list.";
+
+/** The final review page, rewritten, for a run whose terms still name the description. */
+function withPage(page: (original: string) => string) {
+  return reviewing((observed) =>
+    observed?.renderedHtml === undefined ? observed : { ...observed, renderedHtml: page(observed.renderedHtml) }
+  );
+}
+
+for (const [label, hide] of [
+  ["a hidden field", (text: string) => `<input type="hidden" name="d" value="${text}">`],
+  ["a script", (text: string) => `<script>var d = "${text}";</script>`],
+  ["a comment", (text: string) => `<!-- ${text} -->`],
+  ["an element that is not displayed", (text: string) => `<p style="display:none">${text}</p>`],
+] as const) {
+  test(`a page that carries the description only in ${label} does not display it (6.R1091-2)`, async () => {
+    const echoed = await records(
+      withPage((html) => `<main>${hide(DESCRIPTION)}</main>${html.replaceAll(DESCRIPTION, "")}`)
+    );
+    for (const id of ["AS-6b", "6.R1090-5a", "6.R1090-5b", "6.R1091-2"]) {
+      assert.notEqual(echoed[id], "pass", `${id}: ${JSON.stringify(echoed)}`);
+    }
+  });
+}
+
+test("a page that shows the description split across elements still displays it (6.R1091-2)", async () => {
+  const split = await records(
+    withPage((html) =>
+      html.replaceAll(DESCRIPTION, "<b>Organize</b> the selected <i>synthetic records</i>\n into a reading list.")
+    )
+  );
+  assert.equal(split["6.R1091-2"], "pass", JSON.stringify(split));
+});
+
 test("a misrepresented description fails AS-6b without disturbing AS-6a", async () => {
   const altered = await records(
     reviewing((observed) =>

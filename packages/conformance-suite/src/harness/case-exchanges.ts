@@ -176,7 +176,10 @@ export function withRecordedExchanges(
   }
   const seen = new Set((evidence ?? []).map(exchangeKey));
   const added = recorded.filter((exchange) => !seen.has(exchangeKey(exchange)) && seen.add(exchangeKey(exchange)));
-  return [...(evidence ?? []), ...added].slice(0, MAX_EXCHANGES_PER_CASE);
+  return [...(evidence ?? []), ...added.map((exchange): Evidence => ({ appended: true, ...exchange }))].slice(
+    0,
+    MAX_EXCHANGES_PER_CASE
+  );
 }
 
 /**
@@ -192,7 +195,8 @@ export function familyResultWithExchanges(result: AssertionResult, recorded: rea
   const extra: AssertionEvidence[] = cited
     ? []
     : recorded.slice(0, 5).map(({ request, response }) => ({
-        source: "Exchange recorded with the product while this case ran",
+        appended: true,
+      source: "Exchange recorded with the product while this case ran",
         observation: `HTTP ${response.status}; ${request.method} ${request.url}`,
       }));
   const evidence: EvidenceOfCondition = [...result.evidence, ...extra];
