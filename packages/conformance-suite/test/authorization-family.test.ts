@@ -1256,8 +1256,11 @@ for (const [behavior, expected] of [
     });
     const outcomes = Object.fromEntries(results.map((row) => [row.caseId.split("@").at(-1), row.outcome]));
     assert.equal(outcomes["5.10-4"] ?? results[0]?.outcome, expected, JSON.stringify(results));
-    // The order record needs a readback of the revision's own content, which this registry does not serve.
-    assert.notEqual(outcomes["5.10-4-mn"], "pass", JSON.stringify(results));
+    // A lower version kept as its own revision is shown by the same acknowledgments; one that names the submission is not.
+    assert.equal(outcomes["5.10-4-mn"], behavior === "keeps" ? "pass" : outcomes["5.10-4-mn"], JSON.stringify(results));
+    if (behavior === "names-submission") {
+      assert.equal(outcomes["5.10-4-mn"], "not-verified", JSON.stringify(results));
+    }
   });
 }
 

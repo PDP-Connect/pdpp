@@ -91,6 +91,8 @@ async function equivocationFromAcknowledgments(
   const equivocated = { ...declaration, display: { name: "Changed at the same key" } };
   // The same parsed content as `declaration`, in different bytes: the top-level members in reverse order.
   const resent = Object.fromEntries(Object.entries(declaration).reverse());
+  const opaque = { ...equivocated, declaration_version: "r1" };
+  const opaqueResent = Object.fromEntries(Object.entries(opaque).reverse());
   return await decidingRun(async () => {
     const first = await submit(declaration);
     const refused = await submit(equivocated);
@@ -141,8 +143,41 @@ async function equivocationFromAcknowledgments(
         ""
       );
     }
-    // Whether a lower declaration_version is kept as its own revision needs the revision read back, which is not served.
-    const unordered = missing("What the product serves back for an accepted declaration revision");
+    // 'r1' sorts before the retained 'r9'. Admitting it as its own revision, and keeping it, shows declaration_version is
+    // not read as an order. Its retention is shown like the original's: the same content in other bytes names its digest.
+    const lower = decided ? await submit(opaque) : null;
+    const lowerAgain = lower?.accepted ? await submit(opaqueResent) : null;
+    let unordered: AssertionOutcome;
+    if (!(lower && first?.retainedDigest)) {
+      unordered = missing("An operator declaration submission that answers each request with the product's decision, or a readback");
+    } else if (!lower.accepted) {
+      unordered = observed(
+        "Declaration submission of a lower declaration_version",
+        false,
+        "",
+        "A declaration_version that sorts below a retained one was refused, so its ordering was inferred from the version."
+      );
+    } else if (
+      lower.retainedDigest === undefined ||
+      lower.retainedDigest === first.retainedDigest ||
+      !lowerAgain?.accepted ||
+      lowerAgain.retainedDigest !== lower.retainedDigest
+    ) {
+      unordered = {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "retained-revision-named-by-acknowledgment",
+          "An acknowledgment that names the lower revision as its own retained revision, apart from the earlier one"
+        ),
+      };
+    } else {
+      unordered = observed(
+        "Declaration submissions of a lower declaration_version, with the acknowledgment of each",
+        true,
+        "A declaration_version that sorts below a retained one was accepted as its own revision, and a later acceptance of its content, sent as different bytes, was acknowledged with that revision.",
+        ""
+      );
+    }
     return { byRecord: { "5.10-4": equivocation, "5.10-4-mn": unordered } };
   });
 }
