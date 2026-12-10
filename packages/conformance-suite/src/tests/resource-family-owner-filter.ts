@@ -123,17 +123,36 @@ export const OWNER_FILTER_CASE = {
           "The owner read was not narrowed by the separately issued client's frozen scope.",
           "The owner read was narrowed by a client grant's scope."
         );
-        narrows.lacks(
-          reason.fixture(
-            "owner-metadata-publishing-both-range",
-            "Owner metadata publishing both range operators for the fixture field"
-          )
-        );
+        if (operators.length > 0) {
+          narrows.lacks(
+            reason.fixture(
+              "owner-metadata-publishing-both-range",
+              "Owner metadata publishing both range operators for the fixture field"
+            )
+          );
+        }
         return {
           byRecord: {
             "8.L1965a": ownerOnly.outcome(),
             "RS-5a": ownerOnly.outcome(),
-            "8.L1965b": narrows.outcome(),
+            // Core 2241: range filters apply only to fields declared in query.range_filters. An owner read of a stream
+            // that declares none has no range condition to narrow with, so this duty has nothing to observe.
+            "8.L1965b":
+              operators.length > 0
+                ? narrows.outcome()
+                : {
+                    outcome: "not-applicable" as const,
+                    condition: {
+                      coreLine: 2241,
+                      condition: "range filters (`gte`, `gt`, `lte`, `lt`) apply only to fields declared in `query.range_filters`",
+                    },
+                    evidence: [
+                      {
+                        source: `GET ${path} (owner stream metadata)`,
+                        observation: `query.range_filters declares no range operator for the field ${field}.`,
+                      },
+                    ] as const,
+                  },
           },
         };
       }

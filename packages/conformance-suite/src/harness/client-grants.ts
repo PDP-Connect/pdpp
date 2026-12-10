@@ -148,7 +148,13 @@ function validRetentionEnd(end: string, event: string) {
   );
 }
 
-function invalidLifecycleForm(form: URLSearchParams, now: number, confidential: boolean, acceptInvalidEnd: boolean) {
+function invalidLifecycleForm(
+  form: URLSearchParams,
+  now: number,
+  confidential: boolean,
+  acceptInvalidEnd: boolean,
+  acceptBothWrites: boolean
+) {
   const report = form.get("report");
   const disposition = form.get("pdpp_disposition");
   const at = form.get("reported_at");
@@ -172,7 +178,7 @@ function invalidLifecycleForm(form: URLSearchParams, now: number, confidential: 
     ]) ||
     (confidential && form.getAll("token").length > 1) ||
     (hint !== null && hint !== "access_token" && hint !== "refresh_token") ||
-    (disposition !== null && (disposition !== "delete" || report !== null)) ||
+    (disposition !== null && (disposition !== "delete" || (report !== null && !acceptBothWrites))) ||
     (report !== null &&
       !(["received", "completed", "retained"].includes(report) && at && form.get("instruction_id"))) ||
     (report === null && form.has("instruction_id")) ||
@@ -738,7 +744,15 @@ export function createFixtureGrants(
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The endpoint distinguishes request, authentication and persistence failures.
   function lifecycle(form: URLSearchParams, response: ServerResponse, header?: string, registeredClient = client) {
     const now = clock();
-    if (invalidLifecycleForm(form, now, registeredClient.confidential, ownerFault("accept-invalid-retained-end"))) {
+    if (
+      invalidLifecycleForm(
+        form,
+        now,
+        registeredClient.confidential,
+        ownerFault("accept-invalid-retained-end"),
+        faultEnabled("7.21-5")
+      )
+    ) {
       // The seeded fault labels the JSON error reply as text, which RFC 6749 Section 5.2 forbids.
       oauthJson(response, 400, { error: "invalid_request" }, faultEnabled("7-1739-0") ? "text/plain" : undefined);
       return;

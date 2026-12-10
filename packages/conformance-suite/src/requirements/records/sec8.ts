@@ -151,7 +151,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Request filters can only narrow the current owner read and cannot widen it.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2241,
+      condition: "range filters (`gte`, `gt`, `lte`, `lt`) apply only to fields declared in `query.range_filters`",
+    },
   },
   {
     id: "8.L1967a",
