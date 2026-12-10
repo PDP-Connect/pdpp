@@ -492,20 +492,16 @@ async function confirmExclusion(
 ): Promise<CaseVerdict | undefined> {
   for (const stream of excluded.grantRequest.streams) {
     // biome-ignore lint/performance/noAwaitInLoops: one read per granted stream keeps the evidence attributable.
-    const listed = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}/records`), {
-      token,
-    });
-    evidence.push(listed.evidence);
-    const page = asList(listed.json);
-    if (listed.status !== 200 || !page || page.has_more !== false) {
+    const listed = await readWholeList(adapter, path, stream.name, token, {}, evidence);
+    if ("missing" in listed) {
       return notRun(
         reason.fixture(
           "complete-reference-control",
-          "The grant's records could not be read as one complete page to confirm the exclusion."
+          `The grant's records could not be read to a clean end to confirm the exclusion: ${listed.missing}.`
         )
       );
     }
-    if ((page.data ?? []).some((record) => referencesBlob(record.data, excluded.blobId))) {
+    if (listed.some((record) => referencesBlob(record.data, excluded.blobId))) {
       return notRun(
         reason.fixture(
           "excluded-reference-blob",
@@ -605,8 +601,13 @@ async function readWholeList(
       return { missing: `the record list of ${stream} answered HTTP ${listed.status} without a record list` };
     }
     const records = body.data.map(object);
-    if (records.some((record) => record === undefined || object(record.data) === undefined)) {
-      return { missing: `the record list of ${stream} held a row that is not a record with data` };
+    if (
+      records.some(
+        (record) =>
+          record === undefined || typeof record.id !== "string" || record.id === "" || object(record.data) === undefined
+      )
+    ) {
+      return { missing: `the record list of ${stream} held a row that is not a record with an id and data` };
     }
     if (repeatsRow(records as Record<string, unknown>[], rowKeys)) {
       return { missing: `the record list of ${stream} gave the same record twice, so a page may have been skipped` };

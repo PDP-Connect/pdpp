@@ -139,7 +139,8 @@ function listPage(
     return page(rows, true);
   }
   if (is("cursor-after-end") || is("empty-cursor-after-end")) {
-    return page(rows, false, is("cursor-after-end") ? "page-2" : "");
+    // A follow-up of that cursor reaches a clean empty end, so only the has_more false rule can withhold credit.
+    return cursor === "page-2" ? page([], false) : page(rows, false, is("cursor-after-end") ? "page-2" : "");
   }
   if (is("page-fails")) {
     return cursor === "page-2" ? [500, { error: { code: "internal_error" } }] : page(rows, true, "page-2");
@@ -187,13 +188,16 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
       const visible = target ? [PROJECTION] : [CONTROL];
       const control = token === TOKENS.projectionControl;
       const fault = (name: ReferenceFault | ListFault) => target && faulted(token, mode, name);
+      // Another record in both the row and its data, so only comparing the control's record with the owner's withholds credit.
+      const recordId = (blobId: string) =>
+        control && mode === "control-other-record" ? `r-other-${blobId}` : `r-${blobId}`;
       const rows = [
         ...visible.map((blobId) => ({
-          id: control && mode === "control-other-record" ? `r-other-${blobId}` : `r-${blobId}`,
+          id: recordId(blobId),
           ...(fault("reference-unplaced") ? {} : { instance_id: instanceFor(token, mode) }),
           ...(fault("wrong-stream-reference") && { stream: "another-stream" }),
           data: {
-            id: `r-${blobId}`,
+            id: recordId(blobId),
             ...(!target || showReference ? reference(blobId) : {}),
             ...(fault("multi-field-reference") && { blob_copy: reference(blobId).blob_ref }),
           },
