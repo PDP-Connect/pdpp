@@ -14,6 +14,7 @@ import type {
   OwnerEligibility,
 } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import type {
   DisclosureFacet,
   DisclosureStatement,
@@ -117,6 +118,10 @@ function containsInertReviewProbe(visible: string, value: string): boolean {
 
 const instantDetail = selection({
   streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range: INSTANT_RANGE }],
+});
+/** A time_range on a stream whose declaration has no consent_time_field. */
+const untimedDetail = selection({
+  streams: [{ name: FIXTURE.optional, fields: [FIXTURE.minimum], time_range: DATE_RANGE }],
 });
 const variants = ["declaration-acceptance", "temporal-capability", "view-availability"] as const;
 async function matchingDetail(family: AuthorizationFamily): Promise<Detail> {
@@ -293,6 +298,7 @@ async function observeStatus(
 const unreviewed = (stagedMs: number, ended: Awaited<ReturnType<typeof capture>>) => ({
   stagedMs,
   completedMs: 0,
+  reviewRefusedStatus: undefined as number | undefined,
   pre: {
     prior: ended,
     receipt: undefined as typeof ended | undefined,
@@ -312,7 +318,12 @@ async function comparison(
   detail?: Detail,
   /** A client-visible difference before review is the verdict; without a review to open there is nothing more to compare. */
   stopBeforeReview = false,
-  statusInventory?: AuthorizationPrivacyStatusInventory
+  statusInventory?: AuthorizationPrivacyStatusInventory,
+  /**
+   * A request that only the declaration makes invalid, sent for an owner whose state is unchanged: the owner approves it
+   * (it is not an ordinary decline), and a refusal the owner review itself answers is an observation, not a stop.
+   */
+  variant = false
 ) {
   const setEligibility = requiredObservation(
     family.controls?.setEligibility,
@@ -343,14 +354,30 @@ async function comparison(
   const statusBefore = statusInventory
     ? await observeStatus(family, statusInventory, { entryPoint: entry, pending, receipt, phase: "before-review" })
     : undefined;
-  const reviewed = await reviewFrom(family, pending);
+  const reviewed = variant
+    ? await reviewFrom(family, pending).catch((error: unknown) => {
+        if (error instanceof ProductAnswer && error.member === "authorization.review" && error.status >= 400 && error.status < 500) {
+          return error.status;
+        }
+        throw error;
+      })
+    : await reviewFrom(family, pending);
+  if (typeof reviewed === "number") {
+    // The owner's review answered the request with an error and no review: nothing was released to the client.
+    return {
+      ...unreviewed(stagedMs, prior),
+      reviewRefusedStatus: reviewed,
+      pre: { prior, receipt: receipt && (await capture(family, receipt, "par")), consumed },
+    };
+  }
   const start = performance.now();
-  const finished = await reviewed.finish(eligibility === "eligible" ? "decline" : "approve", reviewed.revision);
+  const finished = await reviewed.finish(eligibility === "eligible" && !variant ? "decline" : "approve", reviewed.revision);
   const completedMs = performance.now() - start;
   const terminalCallback = callback(finished, family.client);
   return {
     stagedMs,
     completedMs,
+    reviewRefusedStatus: undefined as number | undefined,
     pre: { prior, receipt: receipt && (await capture(family, receipt, "par")), consumed },
     terminal: await capture(family, finished),
     denied: terminalCallback?.get("error") === "access_denied" && !terminalCallback.has("code"),
@@ -1744,15 +1771,22 @@ export const AUTHORIZATION_REVIEW_CASES = [
   }),
 
   defineAuthorizationCase(["AS-27d"], "owner-declaration-failure-is-eligibility", async (family) => {
-    // A public-valid time range on a stream whose consent-time field only the owner's declaration lacks.
+    // The owner's state is not changed. The variant is a time_range on a stream whose declaration has no
+    // consent_time_field: a failure that only the declaration decides (Core 1200), which Core 1214 defers to the owner's
+    // review whenever the owner's acceptance of the declaration is private. It is matched with a time_range the declaration
+    // supports, declined by the owner. What the client sees must not differ.
     const entries = (await oauth(family)).pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
     let matches = true;
     let unproven = false;
+    let refusedAtReview: number | undefined;
     for (const entry of entries) {
-      // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
+      // biome-ignore lint/performance/noAwaitInLoops: Record the control before sending the matched variant.
       const { first: control, mask } = await controlPair(family, entry, instantDetail, true);
-      const owner = await comparison(family, "temporal-capability", entry, instantDetail, true);
+      const owner = await decidingRun(() =>
+        comparison(family, "eligible", entry, untimedDetail, true, undefined, true)
+      );
       unproven ||= !mask.stable;
+      refusedAtReview ??= owner.reviewRefusedStatus;
       matches &&=
         control.denied &&
         owner.denied &&
@@ -1765,10 +1799,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
     }
     return pairVerdict(
       observed(
-        "Matched public-valid time-range requests before and after the owner's declaration lacks the time capability",
+        "Matched time-range requests, one the declaration cannot support, for an owner whose state did not change",
         matches,
-        "The client observed the same PAR, interaction and callback as for an eligible owner.",
-        "The client saw a reason that differs from an eligible owner's."
+        "The client observed the same PAR, interaction and callback as for an ordinary owner decline.",
+        refusedAtReview === undefined
+          ? "The client saw a reason that differs from an ordinary owner decline."
+          : `The owner's review of the request answered HTTP ${refusedAtReview} and no review was shown, so the owner could not conclude it and the client received no access_denied callback like an ordinary owner decline's. Fail, under review: Core 1228 and 1232 ask for an owner interaction that ends in the decline the client sees.`
       ),
       unproven
     );

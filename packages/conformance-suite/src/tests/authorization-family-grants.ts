@@ -625,6 +625,11 @@ function fieldsList(row: Detail): unknown[] {
   return Array.isArray(row.fields) ? row.fields : [];
 }
 
+/** A handle with no eligible instance behind it: the handle the AS issued, with its last character changed. */
+function ineligibleHandle(handle: string): string {
+  return `${handle.slice(0, -1)}${handle.endsWith("a") ? "b" : "a"}`;
+}
+
 function stream(grant: Detail): Detail {
   return record(Array.isArray(grant.streams) ? grant.streams[0] : undefined);
 }
@@ -3756,19 +3761,29 @@ export const AUTHORIZATION_GRANT_CASES = [
   // One transcript, one predicate per record: optional omission (AS-53a), the required-stream refusal (AS-53b) and
   // the public refusal of malformed minimum syntax (AS-53c, AS-30e) against a control accepted before the change.
   perRecordCase(["AS-53a", "AS-53b", "AS-53c", "AS-30e"], "omission-and-required-ineligibility", async (family) => {
-    const setEligibility = requiredObservation(
-      family.controls?.setEligibility,
-      reason.control("controls.setEligibility", "Isolated owner eligibility control")
-    );
     const client = await oauth(family);
     const detail = selection({ streams: [required, optional] });
     const entryPoints = entryPointsOf(client);
     const sendEach = (details: readonly unknown[]) =>
       Promise.all(entryPoints.map((entry) => sendOn(client, entry, details)));
     const sentControl = await sendEach([detail]);
-    await setEligibility("optional-ineligible");
-    const retained = await issue(family, detail);
-    const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
+    // The matched control: every named instance is eligible, so the same request issues both streams. Its handle is the
+    // client's own for the owner's one instance; the stream is made ineligible from the request side by naming, on
+    // that stream's row only, a handle with no eligible instance (Core 1220, 1226). No owner state is changed.
+    const control = await issue(family, detail);
+    const rows = Array.isArray(control.grant.streams) ? control.grant.streams.map(record) : [];
+    const handles = rows.find((row) => row.name === FIXTURE.stream)?.instance_ids;
+    const handle = text(Array.isArray(handles) ? handles[0] : undefined);
+    requiredObservation(
+      handle !== undefined,
+      reason.fixture("issued-grant-observation", "The instance handle the control grant issued for the required stream")
+    );
+    const ineligible = { instance_ids: [ineligibleHandle(handle ?? "")] };
+    const retained = await issue(family, selection({ streams: [required, { ...optional, ...ineligible }] }));
+    const cannot = await stage(
+      family,
+      selection({ streams: [required, { ...optional, ...ineligible, necessity: "required" }] })
+    );
     const refused = await cannot.finish();
     const bad = [
       {},
