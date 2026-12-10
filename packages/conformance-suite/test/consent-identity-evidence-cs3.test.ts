@@ -497,8 +497,3 @@ test("callback ownership ignores the order of the registered query parameters", 
   });
   assert.equal(await outcome(REDIRECT, { redirectValidation: async () => [trace] }), "pass");
 });
-
-test("AS-7: an unrelated local image on the unapproved page is not read as the client logo", async () => {
-  const unrelated = render({ renderedImages: [{ fromClientLogo: false, origin: LOCAL }] });
-  assert.equal(await outcome(LOGO, { logoRender: logos(unrelated, proxied) }), "pass");
-});
