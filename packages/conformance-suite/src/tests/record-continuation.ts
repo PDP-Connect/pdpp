@@ -775,7 +775,14 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
   const gone = await read.detail(victim);
   evidence.push(gone.evidence);
   // The later pages are judged whatever the direct read said: a record served after its deletion decides the case.
-  const followed = await followToTerminal(context, fixture, query, body.next_cursor, writes.length, evidence);
+  const followed = await followToTerminal(
+    context,
+    fixture,
+    { ...query, changes_since: "beginning" },
+    body.next_cursor,
+    writes.length,
+    evidence
+  );
   if ("unavailable" in followed) {
     return inconclusive(followed.unavailable, evidence);
   }

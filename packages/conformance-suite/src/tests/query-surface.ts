@@ -105,10 +105,12 @@ async function drainSyncSession(options: {
   token: string;
   cursor: string;
   limit?: string;
+  /** The `changes_since` value the session opened with; Core 2247 binds every page cursor to it. */
+  changesSince: string;
   evidence: Evidence[];
   checkPage?: (body: ListBody, page: number) => string | undefined;
 }): Promise<{ terminalToken: string | undefined } | { fail: string; violatedCheck?: true } | { unavailable: string }> {
-  const { adapter, recordsPath, token, evidence, limit, checkPage } = options;
+  const { adapter, recordsPath, token, evidence, limit, checkPage, changesSince } = options;
   const followed = new Set<string>();
   let { cursor } = options;
 
@@ -120,9 +122,9 @@ async function drainSyncSession(options: {
     // biome-ignore lint/performance/noAwaitInLoops: pagination is inherently sequential.
     const next = await requestCore(adapter.baseUrl, recordsPath, {
       token,
-      // Core Section 8: pass `changes_since` on the first request only, then
-      // follow `next_cursor` alone; the cursor carries the session.
-      query: { limit, cursor },
+      // Core line 2247: "A client MUST follow a `next_cursor` with the same context that produced it", and that
+      // context includes "any `changes_since` token"; so the opening `changes_since` is re-sent with the cursor.
+      query: { limit, cursor, changes_since: changesSince },
     });
     evidence.push(next.evidence);
     if (isCursorExpired(next)) {
@@ -134,8 +136,8 @@ async function drainSyncSession(options: {
       return { unavailable: `HTTP ${next.status} did not decide the resumed sync.` };
     }
     if (next.status !== 200) {
-      // Core Section 8: follow `next_cursor` alone. A 400 refuses that Core-complete request and is the product's
-      // answer. Any other status (401, 403, 404, ...) may mean access ended between pages, which decides neither
+      // Core line 2247: the continuation carries the same context as the first page. A 400 refuses that
+      // Core-complete request and is the product's answer. Any other status (401, 403, 404, ...) may mean access ended between pages, which decides neither
       // checkpoint placement nor record enumeration.
       return {
         fail: `Following next_cursor within a changes_since session returned ${next.status}.`,
@@ -183,7 +185,7 @@ async function grantForFirstStream(
 
 /** Open and drain a beginning session, applying the same check to each observed page. */
 async function walkBeginningSync(
-  options: Omit<Parameters<typeof drainSyncSession>[0], "cursor" | "limit">
+  options: Omit<Parameters<typeof drainSyncSession>[0], "cursor" | "limit" | "changesSince">
 ): Promise<
   | { paged: boolean; terminalToken: string | undefined }
   | { fail: string; violatedCheck?: true }
@@ -210,7 +212,12 @@ async function walkBeginningSync(
     if (!isPresentToken(first.next_cursor)) {
       return { fail: "The opening synchronization page did not carry a usable next_cursor." };
     }
-    const drained = await drainSyncSession({ ...options, cursor: first.next_cursor, limit: "1" });
+    const drained = await drainSyncSession({
+      ...options,
+      cursor: first.next_cursor,
+      limit: "1",
+      changesSince: "beginning",
+    });
     return "terminalToken" in drained ? { paged: true, terminalToken: drained.terminalToken } : drained;
   } catch (error) {
     if (isStop(error)) {
@@ -1127,6 +1134,7 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         recordsPath,
         token: grant.accessToken,
         cursor: nextCursor,
+        changesSince: "beginning",
         evidence,
         checkPage: (page) =>
           page.data?.some(({ id }) => id === writtenRecordId)
@@ -1452,7 +1460,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
         if (!body.next_cursor) {
           return fail("A non-terminal synchronization page did not carry next_cursor.", evidence);
         }
-        const drained = await drainSyncSession({ adapter, recordsPath, token, cursor: body.next_cursor, evidence });
+        const drained = await drainSyncSession({
+          adapter,
+          recordsPath,
+          token,
+          cursor: body.next_cursor,
+          changesSince: "beginning",
+          evidence,
+        });
         if ("unavailable" in drained) {
           return inconclusive(drained.unavailable, evidence);
         }
