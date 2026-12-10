@@ -353,7 +353,7 @@ function evaluateTrial(evidence: OwnerViewSyncEvidence, targetStreams: URL): Eva
   return {
     problems: [],
     findings: settle(controls, [result], {
-      "old-checkpoint-rejection": ["view-resolution", "original-checkpoint", "retained-history"],
+      "old-checkpoint-rejection": ["same-owner-view", "view-resolution", "original-checkpoint", "retained-history"],
     }),
   };
 }
