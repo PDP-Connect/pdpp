@@ -167,23 +167,30 @@ const becomesImmediate = lifecycleCase(
     ) {
       return fail("Making the instruction effective changed its original identity or acceptance record.");
     }
-    await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" });
-    await fixture.ownerErase(grant.grantId, "at-end");
-    await fixture.ownerErase(grant.grantId, "now");
-    // The unrelated grant must still be live when the original ending has passed, so it gets a far ending of its own:
-    // the expiry client's default grant is short and would end before the question is asked.
-    const next: LifecycleGrantFixture | null = await fixture.issue({
-      client: grant.clientId,
-      expiresAt: deadline + 2 * 24 * 3_600_000,
-    });
+    // The unrelated grant is issued on another registered client, which has the ordinary grant lifetime: the expiry
+    // client's lifetime is operator configuration fixed at its registration, so a grant on it ends with the short
+    // window and could not stay live past the original ending. The duty is about a grant unrelated to the original.
+    const next: LifecycleGrantFixture | null = await fixture.issue({ client: "fixture-a" });
     if (!next || next.grantId === grant.grantId) {
       return notRun(
         reason.fixture(
           "new-grant-for-original-client",
-          "No independent new grant for the same client after the ending."
+          "No independent new grant for another client after the ending."
         )
       );
     }
+    // Set-up read: the unrelated grant must be active just before the later operations, so that a later "not
+    // active" answer can only come from them. A grant that is already not active here decides nothing.
+    const beforeOperations = await query(next);
+    if (beforeOperations.status !== 200 || !hasLifecycleAnswer(beforeOperations, next)) {
+      return inconclusive(`Pre-operation lifecycle query returned no answer (${beforeOperations.status}).`);
+    }
+    if (!matches(entry(beforeOperations, next), "active", "permitted")) {
+      return inconclusive("The unrelated grant was not active before the later operations, so they cannot be judged on it.");
+    }
+    await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" });
+    await fixture.ownerErase(grant.grantId, "at-end");
+    await fixture.ownerErase(grant.grantId, "now");
     await waitPastEnding(deadline);
     // The answers after the later keep, retry and new grant decide the last verdict.
     const retriedReply = await decidingRun(() => query(grant));
