@@ -58,7 +58,7 @@ import { missingPrerequisite } from "./stop.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
 /** Independent target evidence available to a family oracle, when supplied by the adapter. */
-export type FamilyRunContext = Pick<TargetAdapter, "applicability" | "controls">;
+export type FamilyRunContext = Pick<TargetAdapter, "applicability" | "controls" | "disposableTarget">;
 
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
@@ -156,11 +156,21 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
   context: FamilyRunContext
 ) {
   const run = async () => {
-    // A target whose store outlives one case returns it to the fixture first (see ResourcesFamily.beforeCase).
-    if ("beforeCase" in family && typeof family.beforeCase === "function") {
-      await family.beforeCase();
+    // A case the target runs on its own disposable server reads that server's family, never the measured one.
+    const opened = context.disposableTarget?.matches(testCase.caseId) ? await context.disposableTarget.open() : undefined;
+    try {
+      const used = opened ? (opened.adapter.families?.[testCase.family] as FamilyAdapters[Kind] | undefined) : family;
+      if (!used) {
+        throw stop.control(`families.${testCase.family}`, "The disposable server supplies no such family adapter.");
+      }
+      // A target whose store outlives one case returns it to the fixture first (see ResourcesFamily.beforeCase).
+      if ("beforeCase" in used && typeof used.beforeCase === "function") {
+        await used.beforeCase();
+      }
+      return await testCase.run(used, opened ? opened.adapter : context);
+    } finally {
+      await opened?.close();
     }
-    return testCase.run(family, context);
   };
   if (testCase.requirements.length === 1) {
     // Once a protocol contradiction has been recorded, a fixture error or teardown cannot erase it.
@@ -199,7 +209,7 @@ function observedFailure(error: ObservedConformanceFailure) {
 
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "applicability" | "controls">
+  adapter: Pick<TargetAdapter, "families" | "applicability" | "controls" | "disposableTarget">
 ): Promise<AssertionResult> {
   installExchangeRecorder();
   const {
@@ -211,7 +221,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
 
 async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "applicability" | "controls">
+  adapter: Pick<TargetAdapter, "families" | "applicability" | "controls" | "disposableTarget">
 ): Promise<AssertionResult> {
   const { caseId } = testCase;
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
@@ -262,7 +272,7 @@ async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls">
+  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls" | "disposableTarget">
 ): Promise<readonly AssertionResult[]> {
   installExchangeRecorder();
   const {
@@ -274,7 +284,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
 
 async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls">
+  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls" | "disposableTarget">
 ): Promise<readonly AssertionResult[]> {
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
   if (!family) {
@@ -802,6 +812,35 @@ export async function runCase(conformanceCase: ConformanceCase, rawContext: Case
 const optionalEvidence = (evidence: readonly Evidence[] | undefined) => (evidence ? { evidence } : {});
 
 async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: CaseContext): Promise<CaseResult> {
+  const disposable = rawContext.adapter.disposableTarget;
+  if (!disposable?.matches(conformanceCase.caseId)) {
+    return runCaseOn(conformanceCase, rawContext);
+  }
+  // This case runs on the target's own disposable server, never the measured one.
+  const startedAt = Date.now();
+  let opened: Awaited<ReturnType<typeof disposable.open>>;
+  try {
+    opened = await disposable.open();
+  } catch (error) {
+    assertCaseScope(conformanceCase);
+    return {
+      caseId: conformanceCase.caseId,
+      ...(conformanceCase.requirementId === undefined
+        ? { clauseId: conformanceCase.clauseId }
+        : { requirementId: conformanceCase.requirementId }),
+      assertion: conformanceCase.assertion,
+      ...resultOf(verdictOfThrown(error, conformanceCase.requirementId ?? conformanceCase.clauseId)),
+      durationMs: Date.now() - startedAt,
+    };
+  }
+  try {
+    return await runCaseOn(conformanceCase, { ...makeContext(opened.adapter, opened.streams), observationScope: {} });
+  } finally {
+    await opened.close();
+  }
+}
+
+async function runCaseOn(conformanceCase: ConformanceCase, rawContext: CaseContext): Promise<CaseResult> {
   const context: CaseContext = { ...rawContext, adapter: guardArrangement(rawContext.adapter) };
   assertCaseScope(conformanceCase);
   const startedAt = Date.now();
