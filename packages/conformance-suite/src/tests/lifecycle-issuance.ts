@@ -1,8 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
+import type { Evidence } from "../report/result.ts";
 import type { IssuancePath, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
@@ -15,6 +17,7 @@ import {
   lifecycleControlGap,
   object,
   recorded,
+  readRestoreHistory,
   restoreFromBackup,
 } from "./lifecycle-case.ts";
 
@@ -55,17 +58,34 @@ export function failedClosedTokenAnswer(status: number, body: unknown): boolean 
   return status === 503 && object(body).error === "temporarily_unavailable" && tokenDecision(status, body) !== "issued";
 }
 
+/**
+ * The fail-closed answer, tied to the restore: Core 1825's 503 decides only where the owner's history read shows the
+ * history not current. An ordinary outage answers the same 503 and decides nothing. The evidence is the history read.
+ */
+export async function failedClosedAfterRestore(
+  fixture: LifecycleFixture,
+  status: number,
+  body: unknown
+): Promise<{ readonly decided: boolean; readonly evidence: readonly Evidence[] }> {
+  if (!failedClosedTokenAnswer(status, body)) {
+    return { decided: false, evidence: [] };
+  }
+  const history = await readRestoreHistory(fixture);
+  return { decided: history.notCurrent, evidence: history.evidence };
+}
+
 /** A status-only read refusal: a client error other than a timeout or throttle. */
 export const refusedByStatus = (status: number): boolean =>
   status >= 400 && status < 500 && status !== 408 && status !== 429;
 
-function exchangeVerdict(after: CapturedExchange, issued: string): CaseVerdict {
+async function exchangeVerdict(fixture: LifecycleFixture, after: CapturedExchange, issued: string): Promise<CaseVerdict> {
   const decision = tokenDecision(after.status, after.body);
   if (decision === "issued") {
     return fail(issued);
   }
-  return decision === "refused" || failedClosedTokenAnswer(after.status, after.body)
-    ? pass(capturedExchanges(after))
+  const closed = decision === "refused" ? undefined : await failedClosedAfterRestore(fixture, after.status, after.body);
+  return decision === "refused" || closed?.decided
+    ? pass([...capturedExchanges(after), ...(closed?.evidence ?? [])])
     : inconclusive("The exchange after the restore returned no decoded refusal, so no decision was observed.");
 }
 
@@ -108,14 +128,14 @@ function restoredIssuance(path: IssuancePath) {
       if (!(await revokeForRestore(fixture, victim))) {
         return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
       }
-      const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, victim.grantId);
+      const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, victim.grantId, "database-only");
       if (stopped) {
         return stopped;
       }
-      const after = await paused();
-      return exchangeVerdict(after, "A staged exchange issued a credential from the restored pre-revocation snapshot.");
+      const after = await decidingRun(paused);
+      return exchangeVerdict(fixture, after, "A staged exchange issued a credential from the restored pre-revocation snapshot.");
     },
-    { restores: "backup" }
+    { restores: "database-only" }
   );
   if (path === "authorization-code") {
     return probe;
@@ -156,13 +176,14 @@ const restoredRefresh = lifecycleCase(
     if (!(await revokeForRestore(fixture, initial))) {
       return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, initial.grantId);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, initial.grantId, "database-only");
     if (stopped) {
       return stopped;
     }
-    const after = await fixture.exchangeRefresh(rotated.refreshToken);
-    const { value: introspected, exchanges: introspectionExchange } = await recorded(fixture, async () =>
-      fixture.introspect?.(rotated.accessToken ?? "")
+    const { exchangeRefresh } = fixture;
+    const after = await decidingRun(() => exchangeRefresh(rotated.refreshToken ?? ""));
+    const { value: introspected, exchanges: introspectionExchange } = await decidingRun(() =>
+      recorded(fixture, async () => fixture.introspect?.(rotated.accessToken ?? ""))
     );
     const introspection = object(introspected);
     if (
@@ -175,11 +196,22 @@ const restoredRefresh = lifecycleCase(
     }
     // A refusal is a decoded token error; an inactive result or the explicit unavailable answer is the introspection decision.
     const decided = introspection.active === false || introspection.error === "temporarily_unavailable";
-    return tokenDecision(after.status, after.tokenResponseBody) === "refused" && decided
-      ? pass([...capturedExchanges({ ...after, body: after.tokenResponseBody }), ...introspectionExchange])
+    // Core 1825: a refresh answered `temporarily_unavailable` with no credential is the fail-closed refusal.
+    // The 503 counts only beside the owner's history read that shows the restore (a recorded not-current reason).
+    const closed =
+      tokenDecision(after.status, after.tokenResponseBody) === "refused"
+        ? undefined
+        : await failedClosedAfterRestore(fixture, after.status, after.tokenResponseBody);
+    const refused = tokenDecision(after.status, after.tokenResponseBody) === "refused" || closed?.decided === true;
+    return refused && decided
+      ? pass([
+          ...capturedExchanges({ ...after, body: after.tokenResponseBody }),
+          ...introspectionExchange,
+          ...(closed?.evidence ?? []),
+        ])
       : inconclusive("The refresh refusal or the introspection result was not a decoded decision.");
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 const restoredWrite = lifecycleCase(
@@ -323,27 +355,30 @@ const restoredSingleUse = lifecycleCase(
         reason.fixture("usable-first-single-use-window", "No first redemption and usable single-use window.")
       );
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "single-use-code-redemption");
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "single-use-code-redemption", "database-only");
     if (stopped) {
       return stopped;
     }
     // Both halves of the duty are read from the product after the restore: the first window must stay closed, and the code must not redeem again.
-    const reread = await recorded(fixture, async () => fixture.read?.(token) ?? 0);
+    const reread = await decidingRun(() => recorded(fixture, async () => fixture.read?.(token) ?? 0));
     if (reread.value >= 200 && reread.value < 300) {
       return fail("The first single-use credential read again after the restore.");
     }
-    const after = await redeem();
+    const after = await decidingRun(redeem);
     const redeemed = tokenDecision(after.status, after.body);
     if (redeemed === "issued") {
       return fail("The consumed grant or redeemed code opened another read window after restoration.");
     }
-    return redeemed === "refused" && refusedByStatus(reread.value)
-      ? pass([...reread.exchanges, ...capturedExchanges(after)])
+    // On the declared detected restore, the fail-closed 503 decides when the history read shows the restore. An
+    // ordinary outage answers the same 503 and stays undecided.
+    const closed = redeemed === "refused" ? undefined : await failedClosedAfterRestore(fixture, after.status, after.body);
+    return (redeemed === "refused" || closed?.decided) && refusedByStatus(reread.value)
+      ? pass([...reread.exchanges, ...capturedExchanges(after), ...(closed?.evidence ?? [])])
       : inconclusive(
           "The read with the first credential or the second redemption returned no decoded refusal after the restore, so no decision was observed."
         );
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 export const LIFECYCLE_ISSUANCE_CASES = [

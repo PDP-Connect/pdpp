@@ -134,18 +134,18 @@ const coldReadAfterRestore = lifecycleCase(
     if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
       return inconclusive("No acknowledged revocation before the stale restore.");
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, grant.grantId);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, grant.grantId, "database-only");
     if (stopped) {
       return stopped;
     }
-    const read = await probe.read(grant.accessToken, "records");
+    const read = await decidingRun(() => probe.read(grant.accessToken, "records"));
     return revokedGrantVerdict(
       read,
       "The RS served records under the revoked grant after the restore.",
       "No explicit refusal on the restored records path."
     );
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 async function crossReadDeadline(

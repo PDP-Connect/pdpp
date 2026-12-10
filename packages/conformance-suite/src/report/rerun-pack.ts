@@ -381,11 +381,13 @@ export function failureExchanges({ family, legacy, receipts }: ExchangeSource): 
   const familyById = new Map(family.map((row) => [row.caseId, row]));
   const rows: [string, object][] = [];
   for (const receipt of receipts) {
-    if (receipt.outcome !== "fail") {
+    const plain = receipt.caseId.slice(receipt.kind.length + 1);
+    // A legacy not run that made exchanges keeps them here as well, so the answers behind its reason are not lost.
+    const keptNotRun = receipt.outcome === "not-run" && receipt.kind === "legacy" && (legacyById.get(plain)?.evidence?.length ?? 0) > 0;
+    if (receipt.outcome !== "fail" && !keptNotRun) {
       continue;
     }
     const meta = { outcome: receipt.outcome, runId: receipt.runId, finishedAt: receipt.finishedAt };
-    const plain = receipt.caseId.slice(receipt.kind.length + 1);
     if (receipt.kind === "legacy") {
       const row = legacyById.get(plain);
       rows.push([
@@ -394,7 +396,7 @@ export function failureExchanges({ family, legacy, receipts }: ExchangeSource): 
           ...meta,
           kind: "http-exchange",
           assertion: row?.assertion,
-          detail: row?.detail,
+          detail: row && "detail" in row ? row.detail : row && "reason" in row ? row.reason?.text : undefined,
           exchanges: row?.evidence ?? [],
         },
       ]);

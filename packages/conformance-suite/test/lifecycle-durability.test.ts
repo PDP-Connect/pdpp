@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
-import type { LifecycleFixture } from "../src/harness/lifecycle-deployment.ts";
+import type { LifecycleFixture, LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
@@ -622,18 +622,14 @@ const recorded = (suffix: string) => {
   return found;
 };
 
-it("pairwise continuity reports a changed identifier even when the new-pair grant is missing", async () => {
-  // Pairwise identifiers: a changed identifier for a known pair is observed before the new-pair grant fails to issue.
+it("pairwise continuity reports a changed identifier for the same owner and client after the restore", async () => {
   let calls = 0;
   const pairwise = withControl("reassign-pairwise-after-restore", (fixture) => ({
     issue: async (options) => {
       calls += 1;
-      if (options.ownerId === "owner-3") {
-        return null;
-      }
       const grant = await fixture.issue(options);
-      // The sixth call is the first known pair read again after the restore.
-      return grant && calls === 6
+      // The second call is the same pair read again after the restore.
+      return grant && calls === 2
         ? { ...grant, issuedGrant: { ...(grant.issuedGrant as object), subject: { id: "changed-after-restore" } } }
         : grant;
     },
@@ -642,18 +638,25 @@ it("pairwise continuity reports a changed identifier even when the new-pair gran
   assert.equal(legacyOutcomeName(pairwiseResult.outcome), "fail", legacyDetail(pairwiseResult));
 });
 
-it("pairwise continuity is not verified when an earlier pair gets no grant after the restore", async () => {
-  // The earlier pair is read again after the restore; with no grant for it, its identifier was never observed.
+it("pairwise continuity is not verified when the pair gets no grant after the restore", async () => {
+  // The pair is read again after the restore; with no grant for it, its identifier was never observed.
   let calls = 0;
   const pairwise = withControl("reassign-pairwise-after-restore", (fixture) => ({
     issue: (options) => {
       calls += 1;
-      // The sixth call is the first known pair read again after the restore.
-      return calls === 6 ? Promise.resolve(null) : fixture.issue(options);
+      return calls === 2 ? Promise.resolve(null) : fixture.issue(options);
     },
   }));
   const result = await runCase(recorded("D1-pairwise-identifier-survives-restore"), makeContext(pairwise, []));
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
+it("pairwise continuity passes when the same pair keeps its identifier after the restore", async () => {
+  const result = await runCase(
+    recorded("D1-pairwise-identifier-survives-restore"),
+    makeContext(createTarget(undefined), [])
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("identifier allocation reports a reused grant id even when the later erasure is unacknowledged", async () => {
@@ -680,4 +683,92 @@ it("a multi-grant retry reports completion with a pending grant even when the re
     makeContext(multi, [])
   );
   assert.equal(legacyOutcomeName(multiResult.outcome), "fail", legacyDetail(multiResult));
+});
+
+it("identifier allocation passes on a recorded fail-closed 503 only beside a not-current history read", async () => {
+  const history = (current: boolean) => ({
+    readRestoreHistory: async () => ({
+      status: 200,
+      body: current ? { current: true } : { current: false, reason: "database-behind-anchor" },
+    }),
+  });
+  const refused = (fixture: LifecycleFixture) => ({
+    issue: async (options: Parameters<LifecycleFixture["issue"]>[0]) => {
+      // Only the issuance after the restore (the third) is refused.
+      calls += 1;
+      return calls === 3 ? null : fixture.issue(options);
+    },
+    issueAttempt: async () => ({ status: 503, body: { error: "temporarily_unavailable" } }),
+  });
+  let calls = 0;
+  const closed = withControl(undefined, (fixture) => ({ ...refused(fixture), ...history(false) }));
+  const decided = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(closed, []));
+  assert.equal(legacyOutcomeName(decided.outcome), "pass", legacyDetail(decided));
+  calls = 0;
+  const outage = withControl(undefined, (fixture) => ({ ...refused(fixture), ...history(true) }));
+  const undecided = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(outage, []));
+  assert.notEqual(legacyOutcomeName(undecided.outcome), "pass", legacyDetail(undecided));
+});
+
+/**
+ * A server that fails closed after the restore and takes the owner's declared recovery: the first issuance after the
+ * restore is refused, the history read says not current until the recovery, and the issuance after it is the fixture's.
+ */
+function recoverable(options: { readonly recovers: boolean; readonly after?: (grant: LifecycleGrantFixture) => LifecycleGrantFixture }) {
+  let refusing = false;
+  let recovered = false;
+  const request = (method: string, path: string) => ({ method, url: `https://fixture.invalid${path}`, headerNames: [] as string[] });
+  return (fixture: LifecycleFixture): Partial<LifecycleFixture> => ({
+    issue: async (opts) => {
+      if (refusing && !recovered) return null;
+      const grant = await fixture.issue(opts);
+      return grant && recovered && options.after ? options.after(grant) : grant;
+    },
+    restoreMain: async (snapshot) => {
+      await fixture.restoreMain?.(snapshot);
+      refusing = true;
+    },
+    issueAttempt: async () => ({
+      status: 503,
+      body: { error: "temporarily_unavailable" },
+      request: request("POST", "/pdpp/v1/authorize"),
+    }),
+    readRestoreHistory: async () => ({
+      status: 200,
+      body: refusing && !recovered ? { current: false, reason: "database-behind-anchor" } : { current: true },
+      request: request("GET", "/pdpp/v1/owner/lifecycle/history"),
+    }),
+    reestablishHistory: async () => {
+      recovered = options.recovers;
+      return { status: 200, body: { current: options.recovers }, request: request("POST", "/pdpp/v1/owner/lifecycle/reestablish") };
+    },
+  });
+}
+
+it("after the owner's recovery makes history current, a new grant keeps the pair's handle and no earlier identifier", async () => {
+  const pairwise = recorded("D1-pairwise-identifier-survives-restore");
+  const same = await runCase(pairwise, makeContext(withControl(undefined, recoverable({ recovers: true })), []));
+  assert.equal(legacyOutcomeName(same.outcome), "pass", legacyDetail(same));
+  // The report redacts the product's paths, so the rows are told apart by method and status, in the order they were made:
+  // the refused request, the history read (not current), the recovery request, the history read (current), the new grant.
+  const steps = ("evidence" in same ? (same.evidence ?? []) : []).filter((row) => !row.appended).map((row) => `${row.request.method} ${row.response.status}`);
+  assert.deepEqual(steps.slice(steps.indexOf("POST 503"), steps.indexOf("POST 503") + 4), ["POST 503", "GET 200", "POST 200", "GET 200"], steps.join(", "));
+  assert.equal(steps.at(-1), "POST 200", "the new grant's token exchange follows the recovery");
+  const changed = withControl(undefined, recoverable({
+    recovers: true,
+    after: (grant) => ({ ...grant, issuedGrant: { ...(grant.issuedGrant as object), subject: { id: "other-handle" } } }),
+  }));
+  const different = await runCase(pairwise, makeContext(changed, []));
+  assert.equal(legacyOutcomeName(different.outcome), "fail", legacyDetail(different));
+  const ids = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(withControl(undefined, recoverable({ recovers: true })), []));
+  assert.equal(legacyOutcomeName(ids.outcome), "pass", legacyDetail(ids));
+});
+
+it("a recovery that leaves the history not current is not verified and keeps its exchanges", async () => {
+  for (const suffix of ["D1-pairwise-identifier-survives-restore", "D1-ids-are-not-reused-after-restore"]) {
+    const result = await runCase(recorded(suffix), makeContext(withControl(undefined, recoverable({ recovers: false })), []));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${suffix}: ${legacyDetail(result)}`);
+    const rows = "evidence" in result ? (result.evidence ?? []) : [];
+    assert.deepEqual(rows.filter((row) => !row.appended).slice(0, 4).map((row) => `${row.request.method} ${row.response.status}`), ["POST 503", "GET 200", "POST 200", "GET 200"], suffix);
+  }
 });

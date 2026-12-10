@@ -1,13 +1,14 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { performControl } from "../controls/perform.ts";
 import type { RestorePath } from "../controls/v1.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { redactCredentials, unavailableHook } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
-import type { CapturedRequest } from "../harness/http-evidence-shape.ts";
+import type { CapturedExchange, CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type {
   FrozenLifecycleReplica,
   LifecycleDeployment,
@@ -95,12 +96,13 @@ export async function restoreFromBackup(
   adapter: TargetAdapter,
   deployment: LifecycleDeployment,
   backup: string,
-  terminalEvent: string
+  terminalEvent: string,
+  path: RestorePath = "backup"
 ): Promise<CaseVerdict | undefined> {
   const { restoreMain } = fixture;
   const performed = await performControl(
     "restart",
-    { action: "restart", deployment: deployment.adapterId, restoreFrom: "backup", terminalEvent, backup },
+    { action: "restart", deployment: deployment.adapterId, restoreFrom: path, terminalEvent, backup },
     {
       adapter,
       // The deployment's declared restart runs first. The fixture's restoreMain is the fallback for kits that declare none.
@@ -127,6 +129,49 @@ export async function restoreFromBackup(
   return performed.observation.state === "ready"
     ? undefined
     : notRun(reason.control("restart", "The deployment did not return to service after the restore from backup."));
+}
+
+/**
+ * The leg after history is current again, in order: the owner's recovery request, then the history read that must say
+ * `current: true`. `undefined` when the fixture has no recovery member. `recovered` is true only when the recovery
+ * answered 200 and the history read answered 200 with `current: true`; both exchanges are the rows it rests on.
+ */
+export async function recoverRestoredHistory(
+  fixture: LifecycleFixture
+): Promise<{ readonly evidence: readonly Evidence[]; readonly recovered: boolean } | undefined> {
+  const { reestablishHistory, readRestoreHistory } = fixture;
+  if (!(reestablishHistory && readRestoreHistory)) {
+    return;
+  }
+  const posted = await decidingRun(() => reestablishHistory());
+  const read = await decidingRun(() => readRestoreHistory() as Promise<CapturedExchange>);
+  return {
+    recovered: posted.status === 200 && read.status === 200 && object(read.body).current === true,
+    evidence: capturedExchanges(posted, read),
+  };
+}
+
+/** What the owner's history read showed after a restore: whether it names a not-current reason, and the recorded exchange. */
+export interface RestoreHistory {
+  readonly evidence: readonly Evidence[];
+  readonly notCurrent: boolean;
+}
+
+/**
+ * Read the owner's history route after a restore. History is not current only when the route answers 200 with
+ * `current: false` and a nonempty reason. A fixture with no history read, or an answer that says anything else,
+ * ties no refusal to the restore.
+ */
+export async function readRestoreHistory(fixture: LifecycleFixture): Promise<RestoreHistory> {
+  if (!fixture.readRestoreHistory) {
+    return { notCurrent: false, evidence: [] };
+  }
+  const answer = await decidingRun(() => fixture.readRestoreHistory?.() as Promise<CapturedExchange>);
+  const body = object(answer.body);
+  return {
+    notCurrent: answer.status === 200 && body.current === false && typeof body.reason === "string" && body.reason.trim() !== "",
+    evidence: capturedExchanges(answer),
+  };
 }
 
 /** The first of `members` the fixture leaves unbound, in the order the case needs them. */

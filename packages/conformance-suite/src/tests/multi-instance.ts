@@ -14,6 +14,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { MultiInstanceFixture, TargetAdapter } from "../harness/adapter.ts";
+import type { MultiInstanceFixtureWithOwnerScope } from "../harness/multi-instance-owner-scope.ts";
 import { hasFrozenSingleInstance, returnedGrantStreams } from "../harness/grant-readback.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
@@ -593,8 +594,16 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     assertion:
       "Under an owner scope covering several instances, single-record reads and deletes need instance_id for a present or absent key and leave the record in place.",
     async run({ adapter, path }) {
-      const fixture = await adapter.issueMultiInstanceGrant?.();
-      const owner = await adapter.ownerToken();
+      const arranged: MultiInstanceFixtureWithOwnerScope | null | undefined = await adapter.issueMultiInstanceGrant?.();
+      // A target whose client grants cannot list two instances still has owner scopes that cover two: the adapter's
+      // owner scope then names the token, handles and records. Otherwise the grant fixture's own lists are used.
+      const scope = arranged?.ownerScope;
+      const owner = scope?.token ?? (await adapter.ownerToken());
+      const fixture = arranged && {
+        instanceIds: scope?.instanceIds ?? arranged.instanceIds,
+        records: scope?.records ?? arranged.records,
+        stream: arranged.stream,
+      };
       if (
         !(fixture && owner) ||
         new Set(fixture.instanceIds).size < 2 ||
@@ -672,7 +681,7 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       // scope), so none is sent unless the adapter itself vouches that the whole
       // namespace is disposable and isolated. The read variants above still judge
       // a target that is not so vouched for.
-      if (adapter.multiInstanceOwnerNamespaceDisposable !== true) {
+      if (!(scope?.disposable || adapter.multiInstanceOwnerNamespaceDisposable === true)) {
         return notRun(reason.control("multiInstanceOwnerNamespaceDisposable", OWNER_DELETE_NOT_DISPOSABLE_SKIP));
       }
       const bareDelete = await send("DELETE", unique.id);

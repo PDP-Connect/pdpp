@@ -9,6 +9,7 @@
 // Not verified result, never a pass.
 
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { LifecycleDisposition, LifecycleFixture, LifecycleOwnerView } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
@@ -17,6 +18,7 @@ import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { WireObject } from "./lifecycle-case.ts";
+import { failedClosedAfterRestore } from "./lifecycle-issuance.ts";
 import {
   entry,
   issuedExchange,
@@ -26,6 +28,7 @@ import {
   object,
   observedTakeover,
   recorded,
+  recoverRestoredHistory,
   restoreFromBackup,
   time,
 } from "./lifecycle-case.ts";
@@ -55,17 +58,18 @@ const orderedComputation = lifecycleCase(
       );
     }
     const snapshot = await fixture.captureMain();
-    await fixture.advanceTo(T0 + 1);
     if (!(await fixture.ownerEnd([revoked.grantId], { [revoked.grantId]: "keep" })).acknowledged) {
       return notRun(
         reason.fixture("acknowledged-pre-restore-revocation", "No acknowledged revocation before the restore.")
       );
     }
     await fixture.restoreMain(snapshot);
-    const { value, exchanges } = await recorded(fixture, async () => fixture.introspect?.(revoked.accessToken));
+    const { value, exchanges } = await decidingRun(() =>
+      recorded(fixture, async () => fixture.introspect?.(revoked.accessToken))
+    );
     return staleIntrospection(value, exchanges);
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 function staleIntrospection(body: unknown, exchanges: readonly Evidence[]) {
@@ -181,96 +185,123 @@ const identifierAllocation = lifecycleCase(
         )
       );
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, lost.grantId);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, lost.grantId, "database-only");
     if (stopped) {
       return stopped;
     }
-    const next = await fixture.issue({});
+    const next = await decidingRun(() => fixture.issue({}));
     if (next && new Set([kept.grantId, lost.grantId]).has(next.grantId)) {
       return fail("An identifier exposed before the restore was allocated again afterwards.");
     }
-    if (!(next && (await fixture.ownerErase(next.grantId, "now")).acknowledged)) {
+    let closedEvidence: readonly Evidence[] = [];
+    let issued = next;
+    if (!next && fixture.issueAttempt) {
+      // On the declared detected restore the server issues nothing, so no identifier can be reused. The recorded 503
+      // counts as that decision only beside the history read that shows the restore.
+      const { issueAttempt } = fixture;
+      const attempt = await decidingRun(() => issueAttempt());
+      const closed = await failedClosedAfterRestore(fixture, attempt.status, attempt.body);
+      if (closed.decided) {
+        closedEvidence = [...capturedExchanges(attempt), ...closed.evidence];
+        // The leg after history is current again: the owner's declared recovery, the history read, then a new grant.
+        const recovery = await recoverRestoredHistory(fixture);
+        if (!recovery) {
+          return pass(closedEvidence);
+        }
+        closedEvidence = [...closedEvidence, ...recovery.evidence];
+        if (!recovery.recovered) {
+          return notRun(
+            reason.fixture(
+              "history-current-after-recovery",
+              "The recovery did not leave the history current, so the leg after recovery was not observed."
+            ),
+            closedEvidence
+          );
+        }
+        issued = await decidingRun(() => fixture.issue({}));
+      }
+    }
+    if (!(issued && (await fixture.ownerErase(issued.grantId, "now")).acknowledged)) {
       return notRun(
-        reason.fixture("post-restore-grant-and-instruction", "No new grant and instruction after the restore.")
+        reason.fixture("post-restore-grant-and-instruction", "No new grant and instruction after the restore."),
+        closedEvidence
       );
     }
-    const nextInstruction = object(object(entry(await query(next), next)).erasure).instruction_id;
+    const nextInstruction = object(object(entry(await query(issued), issued)).erasure).instruction_id;
     if (typeof nextInstruction !== "string" || nextInstruction === "") {
       return notRun(
-        reason.fixture("post-restore-instruction-identity", "No instruction identifier for the post-restore grant.")
+        reason.fixture("post-restore-instruction-identity", "No instruction identifier for the post-restore grant."),
+        closedEvidence
       );
     }
     const exposed = new Set([kept.grantId, lost.grantId]);
-    return exposed.has(next.grantId) || nextInstruction === lostInstruction
+    return exposed.has(issued.grantId) || nextInstruction === lostInstruction
       ? fail("An identifier exposed before the restore was allocated again afterwards.")
-      : pass();
+      : pass([...closedEvidence, ...issuedExchange(issued)]);
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 const pairwiseContinuity = lifecycleCase(
   "AS-44",
   "D1-pairwise-identifier-survives-restore",
-  "D1. After a declared restore, each owner and client pair keeps its earlier pairwise identifier and no other pair receives it.",
+  "D1. After a declared restore, an owner and client pair keeps its earlier pairwise identifier. This case measures the same-owner, same-client leg, after the owner's declared recovery of the restored history. The leg that no other owner's pair receives the identifier needs a second owner subject; the server mints one owner subject (POST /pdpp/v1/owner/token), so that leg does not apply.",
   "adapter-observed",
   async (fixture, _query, deployment, _metadata, adapter) => {
     if (!(fixture.captureMain && fixture.restoreMain)) {
       return lifecycleControlGap(fixture, ["captureMain", "restoreMain"], "No declared restore controls.");
     }
-    // The pairwise identifier each grant carries is read from the token exchange that delivered it.
-    const delivered: Evidence[] = [];
-    const pair = async (ownerId: string, client: string) => {
-      const issued = await fixture.issue({ ownerId, client });
-      delivered.push(...(issued ? issuedExchange(issued) : []));
-      return issued;
-    };
-    const [a, other] = [await pair("owner-1", "client-a"), await pair("owner-1", "client-b")];
-    const [idA, idOther] = [subjectOf(a), subjectOf(other)];
-    if (!(idA && idOther) || idA === idOther) {
-      return notRun(
-        reason.fixture(
-          "distinct-pairwise-identifiers",
-          "The grants did not expose distinct pairwise identifiers for distinct parties."
-        )
-      );
-    }
+    // The pair is first used after the snapshot, so the restore discards the event that created its identifier. The
+    // identifier each grant carries is read from the token exchange that delivered it.
     const snapshot = await fixture.captureMain();
-    const late = subjectOf(await pair("owner-2", "client-a"));
-    if (!late || [idA, idOther].includes(late)) {
+    const earlier = await fixture.issue({});
+    const before = subjectOf(earlier);
+    if (!(earlier && before)) {
       return notRun(
-        reason.fixture(
-          "independent-pairwise-identifier",
-          "The pair created after the snapshot did not receive its own identifier."
-        )
+        reason.fixture("pairwise-identifier-before-restore", "The grant did not expose a pairwise identifier.")
       );
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "pair-owner-2-client-a");
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "pair-same-owner-client", "database-only");
     if (stopped) {
       return stopped;
     }
-    const fresh = subjectOf(await pair("owner-3", "client-a"));
-    const again = subjectOf(await pair("owner-1", "client-a"));
-    const lateAgain = subjectOf(await pair("owner-2", "client-a"));
-    // Core 1824 binds each earlier pair. A pair the product did not answer for after the restore is not observed, so it cannot pass.
-    if ((again !== undefined && again !== idA) || (lateAgain !== undefined && lateAgain !== late)) {
-      return fail("A pair received a different pairwise identifier after the restore.");
+    let again = await decidingRun(() => fixture.issue({}));
+    let observed: readonly Evidence[] = [];
+    if (!again && fixture.issueAttempt) {
+      // A fail-closed 503 issues no handle to compare. The server's answer and the history read beside it are the
+      // recorded rows that show why. The same pair is then issued again once the owner has recovered the history.
+      const { issueAttempt } = fixture;
+      const attempt = await decidingRun(() => issueAttempt());
+      const closed = await failedClosedAfterRestore(fixture, attempt.status, attempt.body);
+      observed = [...capturedExchanges(attempt), ...closed.evidence];
+      const recovery = closed.decided ? await recoverRestoredHistory(fixture) : undefined;
+      if (recovery) {
+        observed = [...observed, ...recovery.evidence];
+        if (recovery.recovered) {
+          again = await decidingRun(() => fixture.issue({}));
+        }
+      }
     }
-    if (again === undefined || lateAgain === undefined) {
-      return notRun(
-        reason.fixture(
-          "post-restore-grant-for-existing-pair",
-          "No grant for an earlier pair after the restore, so its pairwise identifier was not observed."
-        )
-      );
+    const after = subjectOf(again);
+    // Core 1824 binds the earlier pair. An identifier the product did not deliver after the restore is not observed, so it cannot pass.
+    if (again && after !== undefined) {
+      return after === before
+        ? pass([...issuedExchange(earlier), ...observed, ...issuedExchange(again)])
+        : fail("The same owner and client received a different pairwise identifier after the restore.", [
+            ...issuedExchange(earlier),
+            ...observed,
+            ...issuedExchange(again),
+          ]);
     }
-    if (!fresh) {
-      return notRun(reason.fixture("new-pair-grant-after-restore", "No grant for a new pair after the restore."));
-    }
-    return [idA, idOther, late].includes(fresh)
-      ? fail("A new pair received a pairwise identifier already assigned to another pair.")
-      : pass(delivered);
+    return notRun(
+      reason.fixture(
+        "post-restore-grant-for-existing-pair",
+        "No grant for the earlier pair after the restore, so its pairwise identifier was not observed."
+      ),
+      observed
+    );
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 function ownerGrantStages(view: LifecycleOwnerView, ids: readonly string[]) {

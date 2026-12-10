@@ -444,6 +444,22 @@ export interface LifecycleFixture {
   /** Re-establish ordered history through the declared recovery mechanism. */
   restoreAuthoritativeHistory?: () => Promise<void>;
   restoreMain?: (snapshot: string) => Promise<void>;
+  /**
+   * The owner's read of the history route (GET /owner/lifecycle/history) as it answers now, with its request. A restore
+   * case reads it beside a fail-closed 503 so the refusal is tied to the restore and not to an ordinary outage.
+   */
+  readRestoreHistory?: () => Promise<CapturedExchange>;
+  /**
+   * The owner's declared recovery of a history the server found not current (the product's re-establish route), as the
+   * server answered it. Offered only on a disposable server: the product writes data and ends the grants that were
+   * active, which is its own behaviour under observation, never a step on the measured server.
+   */
+  reestablishHistory?: () => Promise<CapturedExchange>;
+  /**
+   * The owner's ordinary request for a new grant, carried as far as the server takes it, answered as the server
+   * answered it at the step it ended on. It issues what the server issues; nothing is forged.
+   */
+  issueAttempt?: () => Promise<CapturedExchange>;
   /** Independently configured ordinary RFC 7009 URL in this disposable namespace. */
   readonly revocationUrl?: string;
   /** Use the ordinary revocation endpoint. null means the process or transport was interrupted before a response. */

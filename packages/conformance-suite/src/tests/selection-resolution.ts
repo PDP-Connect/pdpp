@@ -38,6 +38,7 @@ import {
   INSTANT_RANGE,
   MINIMUM_RANGE,
   mainStream,
+  ORDINARY_INSTANT_RANGE,
   PURPOSE_CODE,
   PURPOSE_DESCRIPTION,
   RETENTION,
@@ -1508,12 +1509,30 @@ export const SELECTION_RESOLUTION_CASES = [
     "empty-stream-permission-minimum",
     "On an independently observed empty stream, owner narrowing to the exact field and date minima still issues the approved grant.",
     async (fixture) => {
-      if ((await arrange("countItems", async () => fixture.countItems?.())) !== 0) {
+      // The stream is the fixture's date-time stream, which the deployment declares and holds no records in for this owner.
+      // The owner's own read must show it empty before the request; a stream the suite assumed empty decides nothing.
+      if ((await arrange("countRecords", async () => fixture.countRecords?.(FIXTURE.dateTime))) !== 0) {
         return notRun(
-          reason.control("seed", "Requires an independent owner read observing zero records before authorization.")
+          reason.control(
+            "seed",
+            `Requires an independent owner read observing zero records in ${FIXTURE.dateTime} before authorization.`
+          )
         );
       }
-      const result = await narrowingControl(fixture);
+      // Millisecond-aligned bounds: the duty here is the empty stream, not date-time precision, and an owner surface that
+      // keeps whole milliseconds must still be able to name the window.
+      const stream = {
+        name: FIXTURE.dateTime,
+        fields: [FIXTURE.minimum],
+        time_range: INSTANT_MINIMUM_CEILING,
+        minimum: { fields: [FIXTURE.minimum], time_range: ORDINARY_INSTANT_RANGE },
+        necessity: "required",
+      };
+      const result = await finish(
+        await select(fixture, detail([stream]), {
+          streams: [{ name: stream.name, fields: stream.minimum.fields, timeRange: ORDINARY_INSTANT_RANGE }],
+        })
+      );
       if ("verdict" in result) {
         return result.verdict;
       }
@@ -1525,7 +1544,16 @@ export const SELECTION_RESOLUTION_CASES = [
       if (grant === undefined && outcome.errorCode === undefined && isNonDecision(outcome.status)) {
         return inconclusive(`The empty-stream authorization returned HTTP ${outcome.status}, which is not a decision.`);
       }
-      return grant !== undefined && exactRow(grant.streams, fixture)
+      const row = singleStream(grant?.streams);
+      // The window is judged as instants: how a bound is written (`:00Z` or `:00.000Z`) is another case's duty.
+      const window = object(row?.time_constraint);
+      const sameInstant = (issued: unknown, asked: string) => compareConsentTimes(issued, asked, "date-time") === 0;
+      return row?.name === stream.name &&
+        exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]) &&
+        window?.field === FIXTURE.instantField &&
+        window.type === "date-time" &&
+        sameInstant(window.since, ORDINARY_INSTANT_RANGE.since) &&
+        sameInstant(window.until, ORDINARY_INSTANT_RANGE.until)
         ? pass(decisive(outcome))
         : fail(
             "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records."
