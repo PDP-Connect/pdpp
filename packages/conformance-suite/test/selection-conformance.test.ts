@@ -198,7 +198,6 @@ function fixture(defect?: string): SelectionFixture {
   const statement = { ...DECLARATION.period, format: "date", contentMayExceed: true };
   let trusted = false;
   let newDeclaration = false;
-  let optionalEligible = true;
   const submit: Submit = async (details, options) => {
     const canStage = requestAccepted(details);
     if (!canStage && defect !== "accept-invalid" && defect !== "accept-noncanonical-compound-resource") {
@@ -228,6 +227,10 @@ function fixture(defect?: string): SelectionFixture {
             streams: request.streams.map((stream) => ({ name: stream.name as string, fields: stream.fields as string[] })),
           } satisfies OwnerSelection);
         const requestedOptional = request.streams.find((stream) => stream.name === FIXTURE.optional);
+        // A stream row naming a handle other than the owner's instance has no eligible instance (Core 1226).
+        const optionalEligible = !(
+          Array.isArray(requestedOptional?.instance_ids) && requestedOptional.instance_ids.some((id) => id !== INSTANCE)
+        );
         if (choice.proposedCondition) {
           return {
             refusal: {
@@ -621,10 +624,6 @@ function fixture(defect?: string): SelectionFixture {
     publishNextDeclaration: async () => {
       newDeclaration = true;
       return { version: "selection-v2", required: [FIXTURE.floor, FIXTURE.removable] };
-    },
-    removeOptionalEligibility: async () => {
-      optionalEligible = false;
-      return { eligibleInstanceIds: [] };
     },
   };
 }

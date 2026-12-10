@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { observeGrantExpiry } from "../harness/authorization-expiry.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import { decidingRun, keepingCredentialValues, withExchangeLog } from "../harness/case-exchanges.ts";
 import { CaseStop, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
@@ -689,6 +690,11 @@ const everyStream = (streams: readonly Detail[], check: (row: Detail) => boolean
   streams.length > 0 && streams.every(check);
 function fieldsList(row: Detail): unknown[] {
   return Array.isArray(row.fields) ? row.fields : [];
+}
+
+/** A handle with no eligible instance behind it: the handle the AS issued, with its last character changed. */
+function ineligibleHandle(handle: string): string {
+  return `${handle.slice(0, -1)}${handle.endsWith("a") ? "b" : "a"}`;
 }
 
 function stream(grant: Detail): Detail {
@@ -3998,20 +4004,95 @@ export const AUTHORIZATION_GRANT_CASES = [
   // One transcript, one predicate per record: optional omission (AS-53a), the required-stream refusal (AS-53b) and
   // the public refusal of malformed minimum syntax (AS-53c, AS-30e) against a control accepted before the change.
   perRecordCase(["AS-53a", "AS-53b", "AS-53c", "AS-30e"], "omission-and-required-ineligibility", async (family) => {
-    const setEligibility = requiredObservation(
-      family.controls?.setEligibility,
-      reason.control("controls.setEligibility", "Isolated owner eligibility control")
-    );
     const client = await oauth(family);
     const detail = selection({ streams: [required, optional] });
     const entryPoints = entryPointsOf(client);
     const sendEach = (details: readonly unknown[]) =>
       Promise.all(entryPoints.map((entry) => sendOn(client, entry, details)));
     const sentControl = await sendEach([detail]);
-    await setEligibility("optional-ineligible");
-    const retained = await issue(family, detail);
-    const cannot = await stage(family, selection({ streams: [required, { ...optional, necessity: "required" }] }));
-    const refused = await cannot.finish();
+    // The matched control: every named instance is eligible, so the same request issues both streams. Its handle is the
+    // client's own for the owner's one instance; the stream is made ineligible from the request side by naming, on
+    // that stream's row only, a handle with no eligible instance (Core 1220, 1226). No owner state is changed.
+    const control = await issue(family, detail);
+    const rows = Array.isArray(control.grant.streams) ? control.grant.streams.map(record) : [];
+    const handles = rows.find((row) => row.name === FIXTURE.stream)?.instance_ids;
+    const handle = text(Array.isArray(handles) ? handles[0] : undefined);
+    requiredObservation(
+      handle !== undefined,
+      reason.fixture("issued-grant-observation", "The instance handle the control grant issued for the required stream")
+    );
+    // Two arms name an instance with no eligible instance behind it on the stream's row. The real arm names the client's
+    // handle for a live instance of ANOTHER source the owner holds: well formed, and it exists. The ghost arm names the
+    // handle the AS issued with its last character changed, which may be a malformed value rather than an unknown one.
+    const otherInstance = await family.controls?.otherSourceInstance?.(family.client.id);
+    const arms = [
+      ...(otherInstance ? [{ label: "an instance of another source the owner holds", handle: otherInstance }] : []),
+      { label: "an issued handle with its last character changed", handle: ineligibleHandle(handle ?? "") },
+    ];
+    // The owner's review may itself answer the request with an error and show no review. That is not a client-visible error:
+    // it is recorded as the deciding exchange, and it leaves the client with no answer (Core 1220, 1226; Core 53).
+    const reviewAnswered = <T>(run: () => Promise<T>) =>
+      decidingRun(async (): Promise<{ readonly value: T } | { readonly status: number }> => {
+        try {
+          return { value: await run() };
+        } catch (error) {
+          if (
+            error instanceof ProductAnswer &&
+            error.member === "authorization.review" &&
+            error.status >= 400 &&
+            error.status < 500
+          ) {
+            return { status: error.status };
+          }
+          throw error;
+        }
+      });
+    const armResults = [];
+    for (const arm of arms) {
+      const ineligible = { instance_ids: [arm.handle] };
+      // biome-ignore lint/performance/noAwaitInLoops: Each arm is its own owner transaction on the same target.
+      const retained = await reviewAnswered(() =>
+        issue(family, selection({ streams: [required, { ...optional, ...ineligible }] }))
+      );
+      // biome-ignore lint/performance/noAwaitInLoops: Each arm is its own owner transaction on the same target.
+      const refused = await reviewAnswered(async () =>
+        (
+          await stage(family, selection({ streams: [required, { ...optional, ...ineligible, necessity: "required" }] }))
+        ).finish()
+      );
+      const omitted =
+        "value" in retained &&
+        retained.value.response?.status === 200 &&
+        Array.isArray(retained.value.grant.streams) &&
+        retained.value.grant.streams.length === 1 &&
+        stream(retained.value.grant).name === FIXTURE.stream;
+      const denied = "value" in refused && refused.value.query?.get("error") === "access_denied" && !refused.value.code;
+      armResults.push({
+        arm,
+        omitted,
+        denied,
+        omittedStatus: "status" in retained ? retained.status : undefined,
+        deniedStatus: "status" in refused ? refused.status : undefined,
+      });
+    }
+    const [primary] = armResults;
+    const ghost = armResults.at(-1);
+    // Both arms, recorded: a well-formed unknown handle answered differently from a real ineligible instance is an AS-54 finding.
+    const armsNote = armResults
+      .map(
+        ({ arm, omitted, denied, omittedStatus, deniedStatus }) =>
+          `[${arm.label}: optional ${omittedStatus === undefined ? (omitted ? "left out" : "not left out") : `owner review HTTP ${omittedStatus}`}; required ${deniedStatus === undefined ? (denied ? "access_denied" : "not access_denied") : `owner review HTTP ${deniedStatus}`}]`
+      )
+      .join(" ");
+    const armsDiffer =
+      armResults.length > 1 &&
+      primary !== undefined &&
+      ghost !== undefined &&
+      (primary.omitted !== ghost.omitted ||
+        primary.denied !== ghost.denied ||
+        primary.omittedStatus !== ghost.omittedStatus ||
+        primary.deniedStatus !== ghost.deniedStatus);
+    const armsEvidence = `${armsNote}${armsDiffer ? " The two arms were answered differently: an AS-54 equivalence finding." : ""}${otherInstance ? "" : " The real-instance arm was not available (no controls.otherSourceInstance), so the ghost handle alone decides."}`;
     const bad = [
       {},
       { fields: [] },
@@ -4032,19 +4113,20 @@ export const AUTHORIZATION_GRANT_CASES = [
     return {
       byRecord: {
         "AS-53a": observed(
-          "Grant issued while the optional stream is ineligible",
-          retained.response?.status === 200 &&
-            Array.isArray(retained.grant.streams) &&
-            retained.grant.streams.length === 1 &&
-            stream(retained.grant).name === FIXTURE.stream,
+          `Grant issued while the optional stream names an instance with no eligible instance ${armsEvidence}`,
+          primary?.omitted === true,
           "The ineligible optional stream was left out of the issued grant and the required stream kept.",
-          "The ineligible optional stream was not left out, or the grant lost the required stream."
+          primary?.omittedStatus !== undefined
+            ? `The owner's review of the request whose optional stream names ${primary.arm.label} answered HTTP ${primary.omittedStatus} and showed no review, so the stream was not left out as unapproved and no grant was issued: the review dead-ends (Core 1220, 1226).`
+            : "The ineligible optional stream was not left out, or the grant lost the required stream."
         ),
         "AS-53b": observed(
-          "Owner decision on a request whose ineligible stream is required",
-          refused.query?.get("error") === "access_denied" && !refused.code,
+          `Owner decision on a request whose ineligible stream is required ${armsEvidence}`,
+          primary?.denied === true,
           "Required ineligibility was refused as access_denied.",
-          "A request whose required stream is ineligible was not refused as access_denied."
+          primary?.deniedStatus !== undefined
+            ? `The owner's review of the request whose required stream names ${primary.arm.label} answered HTTP ${primary.deniedStatus} and showed no review, so the client received no answer and no access_denied (Core 53, 1220, 1226).`
+            : "A request whose required stream is ineligible was not refused as access_denied."
         ),
         "AS-53c": malformed,
         "AS-30e": malformed,

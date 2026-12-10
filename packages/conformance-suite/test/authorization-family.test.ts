@@ -524,59 +524,37 @@ test("AS-27d is judged by its own case, and the typed-time-bounds case no longer
   assert.equal(typed.unjudged?.["AS-27a"], undefined);
 });
 
-/** The stand-in, with the pushed-request reply and the owner review each editable once the owner state is private. */
-function withOwnerDeclaration(edit: {
-  readonly reply?: (response: Response) => Promise<Response>;
-  readonly review?: (review: AuthorizationReview) => AuthorizationReview;
-}) {
-  const stand = createAuthorizationStandIn();
-  const state: { owner: boolean } = { owner: false };
-  const { review } = stand;
-  assert.ok(review);
-  return {
-    ...stand,
-    request: async (request: Request) => {
-      const response = await stand.request(request);
-      return state.owner && edit.reply !== undefined ? edit.reply(response) : response;
-    },
-    review: async (location: string, choice?: Parameters<typeof review>[1]) => {
-      const reviewed = await review(location, choice);
-      return reviewed && state.owner && edit.review ? edit.review(reviewed) : reviewed;
-    },
-    controls: {
-      ...stand.controls,
-      setEligibility: async (value: Parameters<typeof stand.controls.setEligibility>[0]) => {
-        await stand.controls.setEligibility(value);
-        state.owner = value === "temporal-capability";
-      },
-    },
-  };
-}
+/** The owner-accepted stand-in: it defers a declaration-dependent time_range to the owner's review, where it is declined. */
+const ownerStandIn = () => createAuthorizationStandIn(undefined, { declarationAcceptance: "owner" });
 
 test("AS-27d passes the clean stand-in", async () => {
-  const authorization = withOwnerDeclaration({});
-  assert.equal((await runLegacyFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "pass");
+  assert.equal(
+    (await runLegacyFamilyCase(OWNER_DECLARATION, { families: { authorization: ownerStandIn() } })).outcome,
+    "pass"
+  );
 });
 
 test("AS-27d fails a target that leaks the declaration-specific reason to the client before review", async () => {
-  const authorization = withOwnerDeclaration({
-    reply: async (response) => {
-      if (response.status !== 201 && response.status !== 302) {
-        return response;
-      }
-      const leak = "consent_time_field is missing from the declaration";
-      return response.status === 201
-        ? Response.json({ ...((await response.json()) as object), warning: leak }, { status: 201 })
-        : new Response(null, { status: 302, headers: { ...Object.fromEntries(response.headers), "x-reason": leak } });
-    },
-  });
+  const authorization = ownerStandIn();
+  authorization.fault("AS-27d");
   assert.equal((await runLegacyFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "fail");
 });
 
 test("AS-27d permits an omitted explanation when the client denial still matches", async () => {
-  const authorization = withOwnerDeclaration({
-    review: ({ eligibilityExplanation: _dropped, ...kept }) => kept,
-  });
+  const stand = ownerStandIn();
+  const { review } = stand;
+  assert.ok(review);
+  const authorization = {
+    ...stand,
+    review: async (location: string, choice?: Parameters<typeof review>[1]) => {
+      const reviewed = await review(location, choice);
+      if (!reviewed) {
+        return reviewed;
+      }
+      const { eligibilityExplanation: _dropped, ...kept } = reviewed;
+      return kept;
+    },
+  };
   assert.equal((await runLegacyFamilyCase(OWNER_DECLARATION, { families: { authorization } })).outcome, "pass");
 });
 
