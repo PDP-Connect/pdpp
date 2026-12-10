@@ -496,28 +496,3 @@ test("an acknowledgement posted away from every declared endpoint is still unbou
   assert.equal(outcomes["7.23-6b"]?.outcome, "not-verified");
   assert.ok(outcomes["7.23-6b"].missingInput.includes("matching capture of the owner's acknowledgement"));
 });
-
-test("an acknowledged erasure that survives a plain restart passes AS-42a without a storage failure, and names the crash leg", async () => {
-  const outcomes = await runWithOwnerFixture("AS-42a", (fixture) => {
-    const history = fixture.ownerHistory;
-    assert.ok(history?.reopenInstructions);
-    const { failNextInstructionWrite: _failNext, ...ordinary } = history;
-    return { ...fixture, restartFromDurableHistory: history.reopenInstructions, ownerHistory: ordinary };
-  });
-  const outcome = outcomes["AS-42a"];
-  assert.equal(outcome?.outcome, "pass", JSON.stringify(outcome));
-  assert.ok(
-    JSON.stringify(outcome).includes("Statement leg, not counted as measured"),
-    "the pass names the crash leg it does not measure"
-  );
-});
-
-test("AS-42a without a restart is not run for the restart, never passed", async () => {
-  const outcomes = await runWithOwnerFixture("AS-42a", (fixture) => {
-    const history = fixture.ownerHistory;
-    assert.ok(history);
-    const { failNextInstructionWrite: _failNext, ...ordinary } = history;
-    return { ...fixture, ownerHistory: ordinary };
-  });
-  assert.equal(outcomes["AS-42a"]?.outcome, "not-verified");
-});

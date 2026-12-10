@@ -235,7 +235,7 @@ export function createLifecycleDeployment(
   return {
     adapterId: "synthetic-lifecycle",
     // The stand-in records the acknowledgement position outside the main snapshot, so a snapshot restore is detected.
-    detectedRestorePaths: ["backup", "database-only"],
+    detectedRestorePaths: ["backup"],
     operationSurfaces: LIFECYCLE_OPS,
     storageSurfaces: LIFECYCLE_STORES,
     failureDomains: ["main grant-history snapshot excluding acknowledgement position"],

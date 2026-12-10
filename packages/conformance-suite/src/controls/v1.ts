@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /** A way the deployment can come back with history that omits an acknowledged terminal event (Core 1814, 1817-1828). */
-export type RestorePath = "backup" | "stale-replica" | "history-loss" | "database-only";
+export type RestorePath = "backup" | "stale-replica" | "history-loss";
 
 export const PDPP_CONFORMANCE_CONTROLS_V1 = "pdpp-conformance-controls/1" as const;
 

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CaseContext } from "../src/harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE, type SelectionDecision } from "../src/harness/selection-fixture.ts";
-import { DATA_ACCESS, ORDINARY_INSTANT_RANGE, PURPOSE_CODE, RETENTION } from "../src/tests/selection-request-shape.ts";
+import { DATA_ACCESS, MINIMUM_RANGE, PURPOSE_CODE, RETENTION } from "../src/tests/selection-request-shape.ts";
 import { SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts";
 
 const scenario = SELECTION_RESOLUTION_CASES.find(({ caseId }) => caseId === "AS-53/empty-stream-permission-minimum");
@@ -14,11 +14,11 @@ const checkedScenario = scenario;
 const clientId = "synthetic-client";
 const instanceId = "owner-selected";
 const row = {
-  name: FIXTURE.dateTime,
+  name: FIXTURE.stream,
   fields: [FIXTURE.floor, FIXTURE.minimum],
   required_fields: [FIXTURE.floor],
   instance_ids: [instanceId],
-  time_constraint: { field: FIXTURE.instantField, type: "date-time", ...ORDINARY_INSTANT_RANGE },
+  time_constraint: { field: FIXTURE.timeField, type: "date", ...MINIMUM_RANGE },
 };
 
 function issued(grant: Record<string, unknown> = {}, rows: readonly object[] = [row]): SelectionDecision {
@@ -51,7 +51,7 @@ function run(decision: SelectionDecision, count: number | null = 0) {
   const fixture = {
     clientId,
     instanceId,
-    countRecords: () => Promise.resolve(count),
+    countItems: () => Promise.resolve(count),
     submit: () =>
       Promise.resolve({
         outcome: { status: 200 },

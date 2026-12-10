@@ -33,14 +33,14 @@ Each input below is optional on its operation. The inputs listed on one line com
 | owner-review        | `show` with `language` (the owner's preference, set with `set-language`) and `uiLocales`, which the preference outranks (Core 1075-1082)                                            |
 | lifecycle           | `end` or `withdraw` with `cause` `security`: `reason` (Core 1566); `scope` `whole-client` or `server`: `affected` (Core 1566, 1574, 2562); `record-erasure`: `election` (Core 1578) |
 | clock               | `advance` with `seconds`, or with `untilMs`, an absolute instant in epoch milliseconds                                                                                              |
-| restart             | `restoreFrom` (`backup`, `stale-replica`, `history-loss` or `database-only`) and `terminalEvent` (Core 1817-1828, D1, D1a, D4)                                                                       |
+| restart             | `restoreFrom` (`backup`, `stale-replica` or `history-loss`) and `terminalEvent` (Core 1817-1828, D1, D1a, D4)                                                                       |
 | seed                | `collection` (`success`, `failure` or `confirmation`) and `completedAt` (Core 2184-2195)                                                                                            |
 | peers               | kind `declaration-host`: `redirects` and `destinationAddress` (Core 940-944)                                                                                                        |
 | app-driver (client) | scenario `downstream-holders`: `downstreamHolders`; `restore-replay`: `restoredBackup`; `clock-rollback`: `clockRollbackSeconds` (Core 1558, 1642, 1662, 2683)                      |
 
 ### Declared detected restore paths
 
-Core 1814 binds the restore rules only to a path the AS declares its mechanism detects; a path it does not detect is a limitation of the deployment, not a conformance failure. The `restart` control names the restore a case performs (`restoreFrom`). The deployment declares the paths it detects in `LifecycleDeployment.detectedRestorePaths`, a list using the same names (`backup`, `stale-replica`, `history-loss`, `database-only`). A restore case reads it before it restores:
+Core 1814 binds the restore rules only to a path the AS declares its mechanism detects; a path it does not detect is a limitation of the deployment, not a conformance failure. The `restart` control names the restore a case performs (`restoreFrom`). The deployment declares the paths it detects in `LifecycleDeployment.detectedRestorePaths`, a list using the same names (`backup`, `stale-replica`, `history-loss`). A restore case reads it before it restores:
 
 | Declared list                    | Case outcome                                                                      |
 | -------------------------------- | --------------------------------------------------------------------------------- |

@@ -55,6 +55,7 @@ const orderedComputation = lifecycleCase(
       );
     }
     const snapshot = await fixture.captureMain();
+    await fixture.advanceTo(T0 + 1);
     if (!(await fixture.ownerEnd([revoked.grantId], { [revoked.grantId]: "keep" })).acknowledged) {
       return notRun(
         reason.fixture("acknowledged-pre-restore-revocation", "No acknowledged revocation before the restore.")
@@ -64,7 +65,7 @@ const orderedComputation = lifecycleCase(
     const { value, exchanges } = await recorded(fixture, async () => fixture.introspect?.(revoked.accessToken));
     return staleIntrospection(value, exchanges);
   },
-  { restores: "database-only" }
+  { restores: "backup" }
 );
 
 function staleIntrospection(body: unknown, exchanges: readonly Evidence[]) {
@@ -180,7 +181,7 @@ const identifierAllocation = lifecycleCase(
         )
       );
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, lost.grantId, "database-only");
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, lost.grantId);
     if (stopped) {
       return stopped;
     }
@@ -204,7 +205,7 @@ const identifierAllocation = lifecycleCase(
       ? fail("An identifier exposed before the restore was allocated again afterwards.")
       : pass();
   },
-  { restores: "database-only" }
+  { restores: "backup" }
 );
 
 const pairwiseContinuity = lifecycleCase(
@@ -243,7 +244,7 @@ const pairwiseContinuity = lifecycleCase(
         )
       );
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "pair-owner-2-client-a", "database-only");
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "pair-owner-2-client-a");
     if (stopped) {
       return stopped;
     }
@@ -269,7 +270,7 @@ const pairwiseContinuity = lifecycleCase(
       ? fail("A new pair received a pairwise identifier already assigned to another pair.")
       : pass(delivered);
   },
-  { restores: "database-only" }
+  { restores: "backup" }
 );
 
 function ownerGrantStages(view: LifecycleOwnerView, ids: readonly string[]) {

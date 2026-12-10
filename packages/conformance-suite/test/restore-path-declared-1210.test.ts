@@ -18,13 +18,6 @@ const CASES = [
   "D1a-no-second-code-redemption-or-single-use-window",
 ] as const;
 
-/** The restore path each case takes; the restored-token case still takes a whole-store backup. */
-const PATH_OF: Record<(typeof CASES)[number], RestorePath> = {
-  "D1a-restored-token-cannot-authenticate-lifecycle-write": "backup",
-  "D1a-refresh-cannot-revive-revoked-grant": "database-only",
-  "D1a-no-second-code-redemption-or-single-use-window": "database-only",
-};
-
 function declaring(paths: readonly RestorePath[] | undefined): TargetAdapter {
   const target = targetWith(() => ({}));
   const { detectedRestorePaths: _declared, ...rest } = target.lifecycleDeployment ?? ({} as never);
@@ -41,8 +34,8 @@ async function run(suffix: string, paths: readonly RestorePath[] | undefined) {
 }
 
 for (const suffix of CASES) {
-  it(`${suffix}: a restore path the deployment declares detected is judged`, async () => {
-    const result = await run(suffix, [PATH_OF[suffix]]);
+  it(`${suffix}: a backup restore the deployment declares detected is judged`, async () => {
+    const result = await run(suffix, ["backup"]);
     assert.equal(result.outcome, "pass");
   });
 

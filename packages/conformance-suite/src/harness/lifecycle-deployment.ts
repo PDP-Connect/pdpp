@@ -90,6 +90,14 @@ export interface LifecycleErasureEvidence {
     readonly completedAt?: number;
     readonly exceptions: NonNullable<LifecycleOwnerView["grants"][number]["retainedHistory"]>;
   } | null>;
+  /**
+   * The statements the owner's delete surface shows for one grant, verbatim and in the order shown. For a surface that
+   * states its terms in prose only. The adapter's read is the deciding exchange; the case judges the words.
+   */
+  ownerDeleteProse?: (grantId: string) => Promise<{
+    readonly grantId: string;
+    readonly statements: readonly string[];
+  } | null>;
   ownerNotice?: (grantId: string) => Promise<{
     readonly grantId: string;
     readonly coveredFields: readonly string[];
