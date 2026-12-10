@@ -1,11 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { performControl } from "../controls/perform.ts";
 import type { FieldRefusalFixture } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, requestCore } from "../harness/http.ts";
-import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, notRun, pass } from "../harness/runner.ts";
+import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
+import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 
@@ -145,6 +147,55 @@ function compareDenials(response: PdppResponse): string {
   ]);
 }
 
+type CurrentSchema =
+  | { readonly fields: ReadonlySet<string>; readonly evidence: Evidence }
+  | { readonly verdict: (earlier: readonly Evidence[]) => CaseVerdict };
+
+/**
+ * The property names the product serves as the stream's current schema (Core 2100: the owner-token metadata document
+ * carries the full current schema). Read in this run from the product's own metadata route.
+ */
+async function readCurrentSchema({ adapter, path }: CaseContext, stream: string): Promise<CurrentSchema> {
+  const token = await arrange("read the owner token", () => adapter.ownerToken());
+  if (!token) {
+    return {
+      verdict: (earlier) =>
+        notRun(
+          reason.control("identities", "Requires an owner token to read the product's current stream metadata."),
+          earlier
+        ),
+    };
+  }
+  const response = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream)}`), {
+    token,
+    query: { ...adapter.ownerReadParams },
+  });
+  if (isNonDecision(response.status)) {
+    return {
+      verdict: (earlier) =>
+        inconclusive(`The stream metadata read answered ${response.status}, which does not show the current schema.`, [
+          ...earlier,
+          response.evidence,
+        ]),
+    };
+  }
+  const body = object(response.json);
+  const properties = object(object(body?.schema)?.properties);
+  if (response.status !== 200 || body?.object !== "stream_metadata" || !properties) {
+    return {
+      verdict: (earlier) =>
+        notRun(
+          reason.fixture(
+            "owner-stream-metadata",
+            "The product's owner stream metadata did not carry a current schema to confirm the declaration change."
+          ),
+          [...earlier, response.evidence]
+        ),
+    };
+  }
+  return { fields: new Set(Object.keys(properties)), evidence: response.evidence };
+}
+
 async function prepare({ adapter, path }: CaseContext) {
   const fixture = await adapter.fieldRefusalFixture?.();
   if (!isFixtureReady(fixture)) {
@@ -207,48 +258,86 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
         return prepared.verdict;
       }
       const { fixture, control, deny } = prepared;
+      const { adapter } = context;
       const [changed] = fixture.deniedFields;
-      const absent = await arrange("publish schema without the denied fixture field", () => fixture.stageSchema(false));
+      // The declaration change is arranged through the ordinary `declare` revise control. What the product now serves
+      // as its current schema is read from its own stream metadata, never from what the arranging step reports.
+      const stage = (present: boolean) =>
+        performControl(
+          "declare",
+          {
+            action: "revise",
+            source: fixture.stream,
+            revision: present ? "denied-field-declared" : "denied-field-undeclared",
+            declaration: { stream: fixture.stream, field: changed, declared: present },
+          },
+          {
+            adapter,
+            bindings: {
+              declare: {
+                kind: "binding",
+                run: async ({ source, revision }) => {
+                  await fixture.stageSchema(present);
+                  return { source, ...(revision === undefined ? {} : { revision }) };
+                },
+              },
+            },
+          }
+        );
+      const staged = await stage(false);
+      if (staged.outcome !== "observed") {
+        return staged.outcome === "not-run"
+          ? notRun(staged.reason, [control.evidence])
+          : notRun(reason.control("declare", staged.instructions), [control.evidence]);
+      }
+      const absent = await readCurrentSchema(context, fixture.stream);
       const first = await deny();
-      // A bad refusal already observed fails before missing staging evidence can limit the verdict.
+      // A bad refusal already observed fails before a missing confirmation can limit the verdict.
       const firstFault = denialFault(first, fixture);
       if (firstFault) {
         return fail(firstFault, [control.evidence, first.evidence]);
       }
-      if (!absent || fixture.deniedFields.some((field) => absent.includes(field))) {
+      if ("verdict" in absent) {
+        return absent.verdict([control.evidence, first.evidence]);
+      }
+      if (fixture.deniedFields.some((field) => absent.fields.has(field))) {
         return notRun(
           reason.fixture(
             "declared-fixture-field-absence",
-            "The staged declaration did not establish both fixture fields as absent."
+            "The product's current stream metadata still declares a fixture field after the staging step."
           ),
-          [control.evidence, first.evidence]
+          [control.evidence, first.evidence, absent.evidence]
         );
       }
-      const present = await arrange("publish schema with the denied fixture field", () => fixture.stageSchema(true));
-      const presentFields = new Set(present ?? []);
-      if (
-        presentFields.size !== new Set(absent).size + 1 ||
-        !presentFields.has(changed) ||
-        !absent.every((field) => presentFields.has(field))
-      ) {
-        const unconfirmed = await deny();
-        const unconfirmedFault = denialFault(unconfirmed, fixture);
-        const seen = [control.evidence, first.evidence, unconfirmed.evidence];
-        return unconfirmedFault
-          ? fail(unconfirmedFault, seen)
-          : notRun(
-              reason.fixture(
-                "independently-observed-fixture-field-addition",
-                "The staged declaration readback did not confirm an isolated addition of the chosen fixture field."
-              ),
-              seen
-            );
+      const restaged = await stage(true);
+      if (restaged.outcome !== "observed") {
+        return restaged.outcome === "not-run"
+          ? notRun(restaged.reason, [control.evidence, first.evidence])
+          : notRun(reason.control("declare", restaged.instructions), [control.evidence, first.evidence]);
       }
+      const present = await readCurrentSchema(context, fixture.stream);
       const second = await deny();
-      const evidence = [control.evidence, first.evidence, second.evidence];
+      const evidence = [control.evidence, first.evidence, absent.evidence, second.evidence];
       const fault = denialFault(second, fixture);
       if (fault) {
         return fail(fault, evidence);
+      }
+      if ("verdict" in present) {
+        return present.verdict(evidence);
+      }
+      evidence.push(present.evidence);
+      if (
+        present.fields.size !== absent.fields.size + 1 ||
+        !present.fields.has(changed) ||
+        ![...absent.fields].every((field) => present.fields.has(field))
+      ) {
+        return notRun(
+          reason.fixture(
+            "independently-observed-fixture-field-addition",
+            "The product's current stream metadata did not show an isolated addition of the chosen fixture field."
+          ),
+          evidence
+        );
       }
       return compareDenials(first) === compareDenials(second)
         ? pass(evidence)

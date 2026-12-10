@@ -3,6 +3,8 @@
 
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { performControl } from "../controls/perform.ts";
+import type { TargetAdapter } from "../harness/adapter.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -788,6 +790,27 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       family.controls?.setEligibility,
       reason.control("controls.setEligibility", "Isolated owner eligibility control")
     );
+    // The owner's private state is arranged through the ordinary `declare` set-owner-eligibility control. A family case has
+    // no target adapter, and no legacy invoker is registered, so resolution never reads this placeholder.
+    const scope = {
+      adapter: {} as TargetAdapter,
+      bindings: {
+        declare: {
+          kind: "binding" as const,
+          run: async ({ source: ref, owner, eligible }: { source: string; owner?: string; eligible?: boolean }) => {
+            // Ineligible here means the owner's privately accepted declaration lacks the date-time stream's consent-time field.
+            await setEligibility(eligible === false ? "temporal-capability" : "eligible");
+            return { source: ref, ...(eligible === undefined ? {} : { eligibility: eligible }), owner };
+          },
+        },
+      },
+    };
+    const arrangeEligibility = (eligible: boolean) =>
+      performControl(
+        "declare",
+        { action: "set-owner-eligibility", source: source.id, owner: family.client.id, eligible },
+        scope
+      );
     const client = await oauth(family);
     const timed = (time_range: unknown) => [
       selection({ streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range }] }),
@@ -809,6 +832,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         undefined,
         { controlMayBeDeclinedPrivately: ownerDependent }
       );
+      // Strictly read, a valid control that still issued a code shows the owner stayed eligible: the product's own answer
+      // tells whether the arrangement took effect. Each finished request is read once and kept, so this sends nothing new.
+      const strict = ownerDependent ? await decideSentRefusals(family, sentValid, [], undefined) : undefined;
       return {
         outcome: refusalOutcome(
           decisions,
@@ -817,19 +843,38 @@ export const AUTHORIZATION_ADMISSION_CASES = [
           true
         ),
         responses: [...controlResponses, ...probeResponses.flat()],
+        ownerStillEligible: strict ? strict.decisions.controlsAccepted.every(Boolean) : false,
       };
     };
     const eligible = await observe("while the owner is eligible");
-    await setEligibility("temporal-capability");
+    const arranged = await arrangeEligibility(false);
+    if (arranged.outcome !== "observed") {
+      return arranged.outcome === "not-run"
+        ? { outcome: "not-run" as const, reason: arranged.reason }
+        : { outcome: "not-run" as const, reason: reason.control("declare", arranged.instructions) };
+    }
     try {
       // The owner's privately accepted declaration lacks the date-time stream's consent-time field.
       const ownerDependent = await observe("after the owner's eligibility changed", true);
-      return withExchangeEvidence(
-        combineOutcomes([eligible.outcome, ownerDependent.outcome]),
-        await exchangeEvidence(...eligible.responses, ...ownerDependent.responses)
-      );
+      const combined = combineOutcomes([eligible.outcome, ownerDependent.outcome]);
+      const evidence = await exchangeEvidence(...eligible.responses, ...ownerDependent.responses);
+      // An observed violation stands. Otherwise the clause is exercised only if the owner-dependent request really met the
+      // owner's changed state; when the valid control still issued, nothing in this run was owner-dependent.
+      if (combined.outcome !== "fail" && ownerDependent.ownerStillEligible) {
+        return withExchangeEvidence(
+          {
+            outcome: "not-run" as const,
+            reason: reason.fixture(
+              "owner-ineligibility-in-effect",
+              "The valid request still issued a code after the owner's eligibility was changed, so no declaration-dependent failure was observed."
+            ),
+          },
+          evidence
+        );
+      }
+      return withExchangeEvidence(combined, evidence);
     } finally {
-      await setEligibility("eligible");
+      await arrangeEligibility(true);
     }
   }),
 
