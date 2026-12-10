@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { attributeProductAnswer } from "../harness/answer-attribution.ts";
 import { observeGrantExpiry } from "../harness/authorization-expiry.ts";
 import { decidingRun, keepingCredentialValues, withExchangeLog } from "../harness/case-exchanges.ts";
 import { CaseStop, stop, stopOutcomeOf } from "../harness/case-stop.ts";
@@ -22,7 +23,7 @@ import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness/shown-value.ts";
-import type { AssertionOutcome, Evidence } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
@@ -575,6 +576,37 @@ function perRecordCase(
   run: Parameters<typeof defineAuthorizationCase>[2]
 ) {
   return { ...defineAuthorizationCase(ids, slug, run), verdict: "per-record" as const };
+}
+
+/** The owner review declined a request that names a suggested view by its declared id (Core 916), as the suite attributes it. */
+function isDeclinedSuggestedView(error: ProductAnswer): boolean {
+  if (error.member !== "authorization.review" || error.status !== 400 || !error.attribution) {
+    return false;
+  }
+  const attribution = attributeProductAnswer(error);
+  return !!attribution && "outcome" in attribution && attribution.reason.code === "input:capability:suggested-view-declined";
+}
+
+/**
+ * Core 916 makes a declared view advisory: the authorization server is authoritative for the views it resolves. Its owner
+ * review having declined every suggested view this case named, no view was resolved, so Core 2526's view resolution has
+ * nothing to act on. The refusals are the exchanges the absence rests on.
+ */
+function viewsDeclined(refusals: readonly [ProductAnswer, ...ProductAnswer[]]): AssertionOutcome {
+  const { trigger } = requirementRecord("AS-13a");
+  if (trigger.kind !== "core-condition") {
+    throw new Error("AS-13a carries no Core condition to be not applicable under.");
+  }
+  const evidence = ({ status, errorCode }: ProductAnswer): AssertionEvidence => ({
+    source: "Owner review of a request that names a suggested view by its declared id",
+    observation: `The owner review answered HTTP ${status}${errorCode ? ` ${errorCode}` : ""} and resolved no view.`,
+  });
+  const [first, ...rest] = refusals;
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [evidence(first), ...rest.map(evidence)],
+  };
 }
 
 /**
@@ -2406,9 +2438,9 @@ export const AUTHORIZATION_GRANT_CASES = [
     ],
     "resolved-views-and-frozen-sort",
     async (family) => {
-      // Each seed is read through two issued grants: a view, and a field list that omits the cursor. A record takes
-      // the verdict of the facts that decide it, so a missing sort field never fails a record about the floor.
-      // Every request below (the declaration read and each issuance) is what the records are judged from.
+      // Each seed is read through issued grants: two field lists (one omits the cursor, one includes it) and, where the
+      // authorization server takes it, a view. Field lists decide the floor and sort records without a view, so a review
+      // that declines a suggested view (Core 916: views are advisory) stops only the view record, AS-13a.
       const variants = await decidingRun(() =>
         Promise.all(
           [SEEDS.dates, SEEDS.instants].map(async (seed) => ({
@@ -2417,26 +2449,46 @@ export const AUTHORIZATION_GRANT_CASES = [
           }))
         )
       );
+      const declinedViews: ProductAnswer[] = [];
       const seen = await decidingRun(() =>
         Promise.all(
           variants.map(async ({ seed, viewName }) => {
-            const view = stream(
-              (await issue(family, selection({ streams: [{ name: seed.stream, view: viewName }] }))).grant
-            );
             const list = stream(
               (await issue(family, selection({ streams: [{ name: seed.stream, fields: [seed.consent] }] }))).grant
             );
+            const withCursor = stream(
+              (
+                await issue(
+                  family,
+                  selection({ streams: [{ name: seed.stream, fields: [seed.consent, seed.cursor] }] })
+                )
+              ).grant
+            );
+            let view: Detail | undefined;
+            try {
+              view = stream(
+                (await issue(family, selection({ streams: [{ name: seed.stream, view: viewName }] }))).grant
+              );
+            } catch (error) {
+              if (!(error instanceof ProductAnswer && isDeclinedSuggestedView(error))) {
+                throw error;
+              }
+              declinedViews.push(error);
+            }
+            const grants = view ? [view, list, withCursor] : [list, withCursor];
             const floorKept = (row: Detail) => isDeepStrictEqual(row.required_fields, [FIXTURE.floor]);
             const carriesFloor = (row: Detail) => Array.isArray(row.fields) && row.fields.includes(FIXTURE.floor);
             return {
               viewResolved:
-                !("view" in view) && sameFields(view.fields, [FIXTURE.floor, seed.cursor]) && floorKept(view),
-              sortFrozen: view.sort_field === seed.cursor,
+                view === undefined
+                  ? undefined
+                  : !("view" in view) && sameFields(view.fields, [FIXTURE.floor, seed.cursor]) && floorKept(view),
+              sortFrozen: [view, withCursor].every((row) => row === undefined || row.sort_field === seed.cursor),
               sortAbsentWithoutCursor: list.name === seed.stream && !("sort_field" in list),
-              floorStored: floorKept(view) && floorKept(list),
-              floorInFields: carriesFloor(view) && carriesFloor(list),
-              fieldsNotEmpty: [view, list].every((row) => Array.isArray(row.fields) && row.fields.length > 0),
-              requiredPresent: [view, list].every((row) => Array.isArray(row.required_fields)),
+              floorStored: grants.every(floorKept),
+              floorInFields: grants.every(carriesFloor),
+              fieldsNotEmpty: grants.every((row) => Array.isArray(row.fields) && row.fields.length > 0),
+              requiredPresent: grants.every((row) => Array.isArray(row.required_fields)),
             };
           })
         )
@@ -2463,11 +2515,14 @@ export const AUTHORIZATION_GRANT_CASES = [
       );
       return {
         byRecord: {
-          "AS-13a": judge(
-            ({ viewResolved }) => viewResolved,
-            "A view resolved to its field list and floor in the issued StreamGrant, and the view name was not kept.",
-            "A view was not resolved to its fields and required_fields in the issued StreamGrant."
-          ),
+          "AS-13a":
+            declinedViews[0]
+              ? viewsDeclined([declinedViews[0], ...declinedViews.slice(1)])
+              : judge(
+                  ({ viewResolved }) => viewResolved === true,
+                  "A view resolved to its field list and floor in the issued StreamGrant, and the view name was not kept.",
+                  "A view was not resolved to its fields and required_fields in the issued StreamGrant."
+                ),
           "AS-13b": sortField,
           "5.3-4": judge(
             ({ sortFrozen }) => sortFrozen,

@@ -130,6 +130,17 @@ async function matchingDetail(family: AuthorizationFamily): Promise<Detail> {
   return selection({ streams: [{ name: FIXTURE.stream, view, time_range: DATE_RANGE, necessity: "required" }] });
 }
 
+/**
+ * The same request as `matchingDetail`, selecting the stream's fields directly instead of naming a suggested view. For
+ * duties that have nothing to do with views: Core 916 makes views advisory, so a review that declines a named view
+ * would stop such a case for a reason outside its duty.
+ */
+function viewlessMatchingDetail(): Detail {
+  return selection({
+    streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum], time_range: DATE_RANGE, necessity: "required" }],
+  });
+}
+
 /** Name the closed rules (Core 1126) and the control a refusal must be tied to, in the words this record's duty uses. */
 function closedRulesVerdict(verdict: AssertionOutcome): AssertionOutcome {
   if (verdict.outcome === "fail") {
@@ -1763,7 +1774,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
 
   // Entry matching and callback binding decide AS-52b. An optional noninteractive mode needs its own support evidence.
   defineAuthorizationCase(["AS-52a", "AS-52b", "AS-52c"], "owner-independent-entry-points", async (family) => {
-    const matchDetail = await matchingDetail(family);
+    // Entry-point equality has no view in its duty (Core 1236), so no suggested view is named: every request below
+    // (both arms of each comparison) selects the same fields directly.
+    const matchDetail = viewlessMatchingDetail();
     const client = await oauth(family);
     // Core 6.12 binds every supported entry point; PAR is one only when the target offers it.
     const entries = client.pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
@@ -1883,8 +1896,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
   }),
 
   defineAuthorizationCase(["6.12-29", "6.12-31"], "equivalent-refusal-transcripts", async (family) => {
-    const { first: decline, mask } = await decidingRun(() => controlPair(family, "direct"));
-    const ineligible = await decidingRun(() => comparison(family, "no-instance", "direct"));
+    // Equivalent transcripts have no view in their duty, so neither arm names a suggested view (Core 916: views are
+    // advisory and the review may decline one). Both arms select the same fields directly.
+    const matchDetail = viewlessMatchingDetail();
+    const { first: decline, mask } = await decidingRun(() => controlPair(family, "direct", matchDetail));
+    const ineligible = await decidingRun(() => comparison(family, "no-instance", "direct", matchDetail));
     return pairVerdict(
       observed(
         "Paired in-process client exchanges timed with the monotonic clock",
