@@ -29,8 +29,7 @@ REAL_PAUSE.wait = (ms, fixture) => fixture.advanceTo(fixture.now() + ms);
 /**
  * Records that decide nothing on this moved-clock stand-in whatever fault is seeded. AS-42c, 7-1746-2 and 7-1746-4 wait
  * for a short grant to end on the real clock (owner-advance-erasure-real-expiry.test.ts). C4-4 needs a day of waiting and
- * 7.L1808-1 a deletion-bound wait of 30 days. AS-43a is Not applicable when no processing permission is advertised, which
- * the record layer reads as "evidence that the condition is absent" while the record is catalogued unconditional.
+ * 7.L1808-1 a deletion-bound wait of 30 days. AS-43a is Not applicable when no processing permission is advertised (Core 1650).
  */
 const ALWAYS: Readonly<Record<string, string>> = {
   "AS-42c": "not-verified",
@@ -38,7 +37,7 @@ const ALWAYS: Readonly<Record<string, string>> = {
   "7-1746-4": "not-verified",
   "C4-4": "not-verified",
   "7.L1808-1": "not-verified",
-  "AS-43a": "not-verified",
+  "AS-43a": "not-applicable",
 };
 const MISSING_OWNER_OPERATION = /owner-ending and erasure-history operation/u;
 
@@ -363,9 +362,7 @@ test("an observed empty processing advertisement is enough for the not-applicabl
     return { ...fixture, ownerHistory: { ...history, captures } };
   });
   const outcome = outcomes["AS-43a"];
-  // The case answers Not applicable on Core 1650; the unconditional record reads it as an absent condition, never a pass.
-  assert.equal(outcome?.outcome, "not-verified");
-  assert.ok(outcome.missingInput.includes("Core condition of AS-43a is absent"));
+  assert.equal(outcome?.outcome, "not-applicable");
 });
 
 test("P7-1 decides from the lifecycle answer and never reads the stored instruction", async () => {

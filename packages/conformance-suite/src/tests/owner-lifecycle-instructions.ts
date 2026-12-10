@@ -17,6 +17,7 @@ import {
   available,
   body,
   decodedAnswer,
+  decodedOwner,
   immediateClocks,
   instruction,
   issue,
@@ -25,10 +26,12 @@ import {
   object,
   observed,
   ownerCase,
+  ownerRow,
   refusedRead,
   sameInstruction,
   stage,
   status,
+  storedInstruction,
   successfulRead,
 } from "./owner-lifecycle-kit.ts";
 
@@ -83,7 +86,8 @@ const advancement = ownerCase(
     const pre = await decidingRun(() => query(expires));
     const stillReadable = await decidingRun(() => fixture.ownerHistory.read(expires));
     const beforeOther = await decidingRun(() => query(clientEnds));
-    const newBefore = await decidingRun(() => fixture.ownerHistory.instruction(startsNew.grantId));
+    const viewBefore = await decidingRun(() => fixture.ownerHistory.view("erasure"));
+    const newBefore = await decidingRun(() => storedInstruction(fixture, startsNew.grantId));
     if (!beforeEnding(expiry)) {
       return allNotRun(
         "short-lived-grant-window",
@@ -94,8 +98,9 @@ const advancement = ownerCase(
     // The earlier ending is the client's own authenticated delete, made while the grants are still live.
     const ending = await window(() => query(clientEnds, { pdpp_disposition: "delete" }));
     const newEnding = await window(() => query(startsNew, { pdpp_disposition: "delete" }));
-    const earlyStorage = await decidingRun(() => fixture.ownerHistory.instruction(clientEnds.grantId));
-    const newStorage = await decidingRun(() => fixture.ownerHistory.instruction(startsNew.grantId));
+    const earlyStorage = await decidingRun(() => storedInstruction(fixture, clientEnds.grantId));
+    const newStorage = await decidingRun(() => storedInstruction(fixture, startsNew.grantId));
+    const viewAfter = await decidingRun(() => fixture.ownerHistory.view("erasure"));
     const inside = ({ sentAt, receivedAt }: { sentAt: number; receivedAt: number }, value: unknown) =>
       recordedWithinRequest(when(value), sentAt, receivedAt);
 
@@ -103,8 +108,19 @@ const advancement = ownerCase(
     const expired = await decidingRun(() => query(expires));
     const nowRefused = await decidingRun(() => fixture.ownerHistory.read(expires));
 
-    const recorded = (reply: typeof earlyStorage, wire: Readonly<Record<string, unknown>>) =>
-      reply.status === 200 && sameInstruction(object(body(reply).instruction), wire);
+    // Core 1654 has the owner see the instruction; the stored ledger, when served, is a second witness. A deployment that
+    // serves none is judged on the owner's grant list, which carries the instruction's identity and times.
+    const recorded = (reply: typeof earlyStorage, grantId: string, wire: Readonly<Record<string, unknown>>) => {
+      const row = ownerRow(viewAfter, grantId);
+      const shown =
+        typeof row.instructionId === "string" &&
+        row.instructionId === wire.instruction_id &&
+        when(row.acceptedAt) === when(wire.accepted_at) &&
+        when(row.effectiveAt) === when(wire.effective_at);
+      return reply ? reply.status === 200 && sameInstruction(object(body(reply).instruction), wire) : shown;
+    };
+    const noneBefore = (reply: typeof newBefore, grantId: string) =>
+      reply ? body(reply).instruction === undefined : ownerRow(viewBefore, grantId).instructionId === undefined;
     const hasClocks = (
       wire: Readonly<Record<string, unknown>>,
       accepted: (value: unknown) => boolean,
@@ -144,23 +160,26 @@ const advancement = ownerCase(
             (value) => inside(ending, value)
           ) &&
           (!otherElection.value.instruction || early.instruction_id === otherElection.value.instruction.id) &&
-          recorded(earlyStorage, early),
+          recorded(earlyStorage, clientEnds.grantId, early),
         "An authenticated delete makes the earlier election effective at the new ending and preserves its original acceptance",
-        [beforeOther, ending.value, earlyStorage],
-        decodedAnswer(beforeOther) && decodedAnswer(ending.value) && available(earlyStorage)
+        [beforeOther, ending.value, ...(earlyStorage ? [earlyStorage] : []), viewAfter],
+        decodedAnswer(beforeOther) && decodedAnswer(ending.value) && (!earlyStorage || available(earlyStorage))
       ),
       "7-1746-4": observed(
-        body(newBefore).instruction === undefined &&
+        noneBefore(newBefore, startsNew.grantId) &&
           status(newEnding.value, startsNew.grantId, "revoked", "erase") &&
           hasClocks(
             created,
             (value) => inside(newEnding, value),
             (value) => inside(newEnding, value)
           ) &&
-          recorded(newStorage, created),
+          recorded(newStorage, startsNew.grantId, created),
         "A new authenticated erasure is accepted and effective at the recorded request time",
-        [newBefore, newEnding.value, newStorage],
-        decodedAnswer(newEnding.value) && available(newBefore) && available(newStorage)
+        [...(newBefore ? [newBefore] : []), newEnding.value, ...(newStorage ? [newStorage] : []), viewAfter],
+        decodedAnswer(newEnding.value) &&
+          (!newBefore || available(newBefore)) &&
+          (!newStorage || available(newStorage)) &&
+          decodedOwner(viewAfter)
       ),
     };
   }

@@ -645,7 +645,7 @@ async function noOverlappingProcessing(fixture: OwnerHistoryFixture): Promise<As
     condition: {
       coreLine: 1650,
       condition:
-        "When the instruction covers data that a grant of the same client carrying a processing permission also covers",
+        "From an instruction's effective time, when it covers data that a grant of the same client carrying a processing permission also covers",
     },
     evidence: [
       {

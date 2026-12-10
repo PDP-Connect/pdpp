@@ -3,7 +3,6 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { CaseStop } from "../harness/case-stop.ts";
 import type { OwnerHistoryFixture, OwnerLifecycleFixture } from "../harness/owner-lifecycle.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -32,6 +31,7 @@ import {
   sameInstruction,
   stage,
   status,
+  storedInstruction,
   time,
 } from "./owner-lifecycle-kit.ts";
 
@@ -69,7 +69,7 @@ async function arrangeReports(fixture: OwnerHistoryFixture, query: Query) {
   const grant = await issue(fixture);
   const acceptance = await timed(fixture, () => fixture.ownerErase(grant.grantId, "now"));
   const acceptedAt = acceptance.sentAt;
-  const recorded = await decidingRun(() => fixture.ownerHistory.instruction(grant.grantId));
+  const recorded = await decidingRun(() => storedInstruction(fixture, grant.grantId));
   const ownerRecorded = await decidingRun(() => fixture.ownerHistory.view("erasure"));
   await pauseReal(fixture);
   const delivery = await timed(fixture, () => query(grant));
@@ -77,7 +77,7 @@ async function arrangeReports(fixture: OwnerHistoryFixture, query: Query) {
   const rawId = instruction(sent, grant.grantId).instruction_id;
   const id = accepted(sent, grant.grantId) && typeof rawId === "string" && rawId ? rawId : undefined;
   const sentAt = delivery.receivedAt;
-  const firstReturned = await decidingRun(() => fixture.ownerHistory.instruction(grant.grantId));
+  const firstReturned = await decidingRun(() => storedInstruction(fixture, grant.grantId));
   const ownerSent = await decidingRun(() => fixture.ownerHistory.view("erasure"));
   return {
     grant,
@@ -93,6 +93,14 @@ async function arrangeReports(fixture: OwnerHistoryFixture, query: Query) {
     ownerSent,
   };
 }
+
+const missingTimes = (): AssertionOutcome => ({
+  outcome: "not-run",
+  reason: reason.control(
+    "tokens.openOwnerLifecycle.ownerHistory.instruction",
+    "The stored instruction ledger, or an owner-view declaration of each instruction's acceptance, first-return, receipt and completion times."
+  ),
+});
 
 const missingReceipt = (): AssertionOutcome => ({
   outcome: "not-run",
@@ -112,6 +120,8 @@ function comparableReports(reply: Parameters<typeof answer>[0]) {
     row.retention_scope,
   ]);
 }
+
+const AUDIT_CLOSES = /audit closes/u;
 
 function reportRecordedWithin(
   fixture: OwnerLifecycleFixture,
@@ -162,17 +172,36 @@ const reports = ownerCase(
       [ownerRecorded, sent, ownerSent],
       validViews
     );
-    const correctTimes =
+    // Core 1652 asks what the AS records, and the owner's grant list is where Core 1654 has the owner see it. The stored
+    // ledger, when served, is a second witness; a deployment that serves none is judged on the owner's display alone.
+    const instructionId = instruction(sent, grantId).instruction_id;
+    const viewServesTimes = typeof delivered.acceptedAt === "string" && typeof delivered.firstReturnedAt === "string";
+    const viewTimes =
+      viewServesTimes &&
+      typeof before.acceptedAt === "string" &&
+      within(fixture, acceptance, before.acceptedAt) &&
+      before.firstReturnedAt === undefined &&
+      within(fixture, acceptance, delivered.acceptedAt) &&
+      within(fixture, delivery, delivered.firstReturnedAt) &&
+      time(delivered.firstReturnedAt) > time(delivered.acceptedAt) &&
+      delivered.instructionId === instructionId;
+    const ledgerTimes =
+      !!recorded &&
+      !!firstReturned &&
       within(fixture, acceptance, object(body(recorded).instruction).accepted_at) &&
       body(recorded).firstReturnedAt === undefined &&
       within(fixture, delivery, body(firstReturned).firstReturnedAt) &&
       sameInstruction(object(body(recorded).instruction), instruction(sent, grantId)) &&
       sameInstruction(object(body(firstReturned).instruction), instruction(sent, grantId));
-    const storedTimes = observed(
-      !!id && correctTimes,
-      "The stored acceptance time and first lifecycle return time are separate",
-      [recorded, sent, firstReturned]
-    );
+    const storedTimes: AssertionOutcome =
+      viewServesTimes || recorded
+        ? observed(
+            !!id && (!viewServesTimes || viewTimes) && (!recorded || ledgerTimes),
+            "The recorded acceptance time and first lifecycle return time are separate, in order, and each keeps its own value",
+            [ownerRecorded, sent, ownerSent, ...(recorded && firstReturned ? [recorded, firstReturned] : [])],
+            validViews
+          )
+        : missingTimes();
     const deliveredStage = observed(
       !!id &&
         stage(delivered.stage) === "sent" &&
@@ -225,9 +254,11 @@ const reports = ownerCase(
     const { value: received } = receiptWindow;
     await pauseReal(fixture);
     const completionAt = fixture.now();
-    const completionWindow = await timed(fixture, () => query(grant, reportFields(id, "completed", completionAt), token));
+    const completionWindow = await timed(fixture, () =>
+      query(grant, reportFields(id, "completed", completionAt), token)
+    );
     const { value: completed } = completionWindow;
-    const initial = await decidingRun(() => fixture.ownerHistory.instruction(grantId));
+    const initial = await decidingRun(() => storedInstruction(fixture, grantId));
     const ownerDone = await decidingRun(() => fixture.ownerHistory.view("erasure"));
 
     await pauseReal(fixture);
@@ -240,7 +271,7 @@ const reports = ownerCase(
         query(grant, reportFields(id, "completed", completionAt), token),
       ])
     );
-    const repeated = await decidingRun(() => fixture.ownerHistory.instruction(grantId));
+    const repeated = await decidingRun(() => storedInstruction(fixture, grantId));
     const ownerRepeated = await decidingRun(() => fixture.ownerHistory.view("erasure"));
 
     // A separate authenticated client choice gives an earlier receipt time than either
@@ -271,23 +302,45 @@ const reports = ownerCase(
         )
       );
       const { value: retained } = retainedWindow;
-      const withException = await decidingRun(() => fixture.ownerHistory.instruction(exception.grant.grantId));
-      const exceptions = list(body(withException).reports);
-      const [entry] = exceptions;
-      exceptionLeg = observed(
-        accepted(retained, exception.grant.grantId) &&
-          within(fixture, exception.acceptance, object(body(withException).instruction).accepted_at) &&
+      const withException = await decidingRun(() => storedInstruction(fixture, exception.grant.grantId));
+      const ownerAfter = await decidingRun(() => fixture.ownerHistory.view("erasure"));
+      const row = ownerRow(ownerAfter, exception.grant.grantId);
+      const shown = list(row.exceptions);
+      const [shownEntry] = shown;
+      const viewServes = typeof row.acceptedAt === "string" && Array.isArray(row.exceptions);
+      const ledgerEntries = withException ? list(body(withException).reports) : [];
+      const [entry] = ledgerEntries;
+      const ledgerOk =
+        !withException ||
+        (within(fixture, exception.acceptance, object(body(withException).instruction).accepted_at) &&
           within(fixture, exception.delivery, body(withException).firstReturnedAt) &&
-          exceptions.length === 1 &&
+          ledgerEntries.length === 1 &&
           entry?.report === "retained" &&
           time(entry.reported_at) === exception.sentAt &&
           within(fixture, retainedWindow, entry.recorded_at) &&
           entry.retained_until === "event: audit closes" &&
           entry.retention_basis === "tax obligation" &&
-          entry.retention_scope === "invoices",
-        "The legal exception preserves its own event and recording times, end, basis and scope",
-        [exception.sent, retained, withException]
-      );
+          entry.retention_scope === "invoices");
+      const viewOk =
+        !viewServes ||
+        (within(fixture, exception.acceptance, row.acceptedAt) &&
+          within(fixture, exception.delivery, row.firstReturnedAt) &&
+          shown.length === 1 &&
+          time(shownEntry?.reported_at) === exception.sentAt &&
+          within(fixture, retainedWindow, shownEntry?.received_at) &&
+          object(shownEntry?.retained_until).kind === "event" &&
+          AUDIT_CLOSES.test(String(object(shownEntry?.retained_until).value)) &&
+          shownEntry?.retention_basis === "tax obligation" &&
+          shownEntry?.retention_scope === "invoices");
+      exceptionLeg =
+        viewServes || withException
+          ? observed(
+              accepted(retained, exception.grant.grantId) && ledgerOk && viewOk,
+              "The legal exception preserves its own event and recording times, end, basis and scope",
+              [exception.sent, retained, ownerAfter, ...(withException ? [withException] : [])],
+              decodedOwner(ownerAfter)
+            )
+          : missingTimes();
     } else {
       exceptionLeg = exception.id
         ? missingReceipt()
@@ -296,22 +349,52 @@ const reports = ownerCase(
 
     const finished = ownerRow(ownerDone, grantId);
     const repeatedView = ownerRow(ownerRepeated, grantId);
-    const firstReports =
-      accepted(received, grantId) &&
-      accepted(completed, grantId) &&
-      isDeepStrictEqual(recordedTimes(initial, "received"), [receivedAt]) &&
-      isDeepStrictEqual(recordedTimes(initial, "completed"), [completionAt]);
+    const viewReports = typeof finished.completionReportedAt === "string";
+    const canJudgeReports = !!initial || viewReports;
+    const ledgerFirst =
+      !initial ||
+      (isDeepStrictEqual(recordedTimes(initial, "received"), [receivedAt]) &&
+        isDeepStrictEqual(recordedTimes(initial, "completed"), [completionAt]));
+    const viewFirst =
+      !viewReports ||
+      (time(finished.receipt) === receivedAt &&
+        time(finished.completionReportedAt) === completionAt &&
+        typeof finished.receiptRecordedAt === "string" &&
+        typeof finished.completionRecordedAt === "string");
+    const firstReports = accepted(received, grantId) && accepted(completed, grantId) && ledgerFirst && viewFirst;
+    const sameRow = (a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>) =>
+      [
+        "instructionId",
+        "acceptedAt",
+        "firstReturnedAt",
+        "receipt",
+        "receiptRecordedAt",
+        "completionReportedAt",
+        "completionRecordedAt",
+        "deletionDate",
+        "retainedUntil",
+      ].every((name) => isDeepStrictEqual(a[name], b[name])) && stage(a.stage) === stage(b.stage);
     const repeatedUnchanged =
       repeats.every((reply) => accepted(reply, grantId)) &&
-      sameInstruction(object(body(initial).instruction), object(body(repeated).instruction)) &&
-      time(body(initial).firstReturnedAt) === time(body(repeated).firstReturnedAt) &&
-      isDeepStrictEqual(comparableReports(initial), comparableReports(repeated)) &&
-      stage(repeatedView.stage) === stage(finished.stage) &&
-      repeatedView.receipt === finished.receipt &&
-      repeatedView.deletionDate === finished.deletionDate &&
-      repeatedView.retainedUntil === finished.retainedUntil;
-    const historyResponses = [received, completed, initial];
-    const decodedHistory = decodedAnswer(received) && decodedAnswer(completed) && initial.status === 200;
+      (!initial ||
+        (!!repeated &&
+          sameInstruction(object(body(initial).instruction), object(body(repeated).instruction)) &&
+          time(body(initial).firstReturnedAt) === time(body(repeated).firstReturnedAt) &&
+          isDeepStrictEqual(comparableReports(initial), comparableReports(repeated)))) &&
+      sameRow(finished, repeatedView);
+    const historyResponses = [received, completed, ...(initial ? [initial] : []), ownerDone];
+    const decodedHistory =
+      decodedAnswer(received) &&
+      decodedAnswer(completed) &&
+      (!initial || initial.status === 200) &&
+      decodedOwner(ownerDone);
+    const recordedTimesKept =
+      (!initial ||
+        (reportRecordedWithin(fixture, initial, "received", receiptWindow) &&
+          reportRecordedWithin(fixture, initial, "completed", completionWindow))) &&
+      (!viewReports ||
+        (within(fixture, receiptWindow, finished.receiptRecordedAt) &&
+          within(fixture, completionWindow, finished.completionRecordedAt)));
 
     const recoveryRead = await fixture.ownerHistory.read({ ...grant, accessToken: token });
     const conveyedRow = ownerRow(conveyedView, earlierReceipt.grantId);
@@ -319,32 +402,36 @@ const reports = ownerCase(
       date === undefined || date === null || time(date) === expected;
     return {
       ...early,
-      "7-1748-1": observed(
-        firstReports,
-        "The history records the first received and completed reports",
-        historyResponses,
-        decodedHistory
-      ),
-      "7-1748-2": observed(
-        repeatedUnchanged,
-        "Duplicate reports succeed without changing the stored events or owner display",
-        [initial, ...repeats, repeated, ownerDone, ownerRepeated],
-        repeats.every(decodedAnswer) &&
-          repeated.status === 200 &&
-          decodedOwner(ownerDone) &&
-          decodedOwner(ownerRepeated)
-      ),
+      "7-1748-1": canJudgeReports
+        ? observed(
+            firstReports,
+            "The history records the first received and completed reports",
+            historyResponses,
+            decodedHistory
+          )
+        : missingTimes(),
+      "7-1748-2": canJudgeReports
+        ? observed(
+            repeatedUnchanged,
+            "Duplicate reports succeed without changing the recorded events or owner display",
+            [...(initial ? [initial] : []), ...repeats, ...(repeated ? [repeated] : []), ownerDone, ownerRepeated],
+            repeats.every(decodedAnswer) &&
+              (!repeated || repeated.status === 200) &&
+              decodedOwner(ownerDone) &&
+              decodedOwner(ownerRepeated)
+          )
+        : missingTimes(),
       "AS-42d": joinOwnerOutcomes([
         storedTimes,
         exceptionLeg,
-        observed(
-          firstReports &&
-            reportRecordedWithin(fixture, initial, "received", receiptWindow) &&
-            reportRecordedWithin(fixture, initial, "completed", completionWindow),
-          "The receipt and completion keep their separate reported and recording times",
-          historyResponses,
-          decodedHistory
-        ),
+        canJudgeReports
+          ? observed(
+              firstReports && recordedTimesKept,
+              "The receipt and completion keep their separate reported and recording times",
+              historyResponses,
+              decodedHistory
+            )
+          : missingTimes(),
       ]),
       "AS-43b": joinOwnerOutcomes([
         noEarlyDate,
@@ -368,7 +455,7 @@ const reports = ownerCase(
             time(finished.deletionDate) === receivedAt + 30 * DAY,
           "A recovery credential authenticates receipt and completion without restoring resource reads, and the displayed date is measured from receipt",
           [received, completed, ownerDone, recoveryRead],
-          decodedHistory && decodedOwner(ownerDone)
+          decodedAnswer(received) && decodedAnswer(completed) && decodedOwner(ownerDone)
         ),
       ]),
     };
@@ -451,13 +538,9 @@ const retained = ownerCase(
   "retained-report-validation-display-and-history",
   ["7-1748-3", "AS-42e", "C9-4", "C9-5", "C9-6"],
   async (fixture, query) => {
-    const arranged = await arrangeReports(fixture, query).catch((error: unknown) => {
-      if (error instanceof CaseStop && error.outcome.reason.code === INSTRUCTION_READBACK) {
-        return;
-      }
-      throw error;
-    });
-    if (!arranged) {
+    const arranged = await arrangeReports(fixture, query);
+    // A deployment that serves no stored-instruction readback is judged on the owner's own display.
+    if (!(arranged.recorded && arranged.firstReturned)) {
       return await retainedFromOwnerDisplay(fixture, query);
     }
     const { grant, id, sentAt } = arranged;
@@ -576,20 +659,6 @@ const retained = ownerCase(
     };
   }
 );
-
-const INSTRUCTION_READBACK = "control:tokens.openOwnerLifecycle.ownerHistory.instruction";
-
-/** The stored instruction record, or undefined when the deployment serves no such readback. Other stops propagate. */
-async function storedInstruction(fixture: OwnerHistoryFixture, grantId: string) {
-  try {
-    return await fixture.ownerHistory.instruction(grantId);
-  } catch (error) {
-    if (error instanceof CaseStop && error.outcome.reason.code === INSTRUCTION_READBACK) {
-      return;
-    }
-    throw error;
-  }
-}
 
 const conveyed = ownerCase(
   "client-erasure-receipt-distinguishes-event-time-and-omission",
