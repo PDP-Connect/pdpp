@@ -51,7 +51,17 @@ async function run(testCase: FamilyCase<"tokens">, fault?: TokenLifecycleFault) 
   const registration = CONFIDENTIAL.has(testCase.requirements[0].id)
     ? { clientId: "fixture-client", clientSecret: "synthetic + secret" }
     : undefined;
-  const peer = await startClientFixture(undefined, registration, undefined, undefined, { clock: () => now });
+  // The first-ending fault moves an ended grant's ending only on a clock that reads later; the case moves no clock,
+  // so that fault runs against a ticking one and every other run holds the clock still.
+  let ticks = 0;
+  const clock =
+    fault === "7-1731-0"
+      ? () => {
+          ticks += 1;
+          return now + 50 * ticks;
+        }
+      : () => now;
+  const peer = await startClientFixture(undefined, registration, undefined, undefined, { clock });
   try {
     peer.tokenLifecycle.fault(fault);
     return await runFamilyAssertions(testCase, { families: { tokens: peer.tokenLifecycle } });

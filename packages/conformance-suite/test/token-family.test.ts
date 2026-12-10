@@ -153,9 +153,9 @@ test("each token and lifecycle case passes clean and contributes to a complete s
     assert.equal(result.outcome, expected, JSON.stringify(result));
   }
   assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 3);
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 84);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 85);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 51);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 50);
   for (const result of clean) {
     // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
     if (result.outcome === "pass") {
@@ -179,7 +179,9 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   assert.deepEqual(report.subject.limits, [TOKEN_LIFECYCLE_MEMORY_LIMIT]);
 });
 
-for (const fault of TOKEN_LIFECYCLE_FAULTS) {
+// The 7-1731-0 fault moves an ended grant's ending only when the product's clock reads later. The case moves no clock and
+// this stand-in's is frozen, so that fault is shown against a ticking clock in token-family-decidable.test.ts.
+for (const fault of TOKEN_LIFECYCLE_FAULTS.filter((name) => name !== "7-1731-0")) {
   test(`the ${fault} fault fails exactly the assertions it names and their dependents`, async () => {
     const results = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase, fault)))).flat();
     const report = buildAssessmentReport({ subject, plan, results });
@@ -524,6 +526,28 @@ test("a status-only introspection refusal after revocation is not a token decisi
     };
   });
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("a refresh-family revocation that leaves the access token active fails AS-8", async () => {
+  let calls = 0;
+  const result = await runWithTokenFamily("AS-8/token-family-immediate-introspection-revocation", (family) => {
+    const { introspect } = family;
+    return {
+      ...family,
+      introspect: async (token) => {
+        calls += 1;
+        const answer = object(await introspect(token));
+        // Calls 1-2 are the owner-revocation arm; 3 is the family arm's token before, 4 its refresh token, 5 after.
+        return calls === 5 ? { ...answer, active: true } : answer;
+      },
+    };
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("a conforming product passes AS-8 from its own introspection before and after revocation", async () => {
+  const result = await runWithTokenFamily("AS-8/token-family-immediate-introspection-revocation", (family) => family);
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
 });
 
 test("each independently issued token must introspect to its own grant", async () => {

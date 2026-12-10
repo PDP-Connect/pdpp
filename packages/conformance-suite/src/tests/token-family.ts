@@ -7,7 +7,6 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import type { CaseStop } from "../harness/case-stop.ts";
 import { established, isStop, needed, stop } from "../harness/case-stop.ts";
 import type {
-  CapturedIntrospectionEnding,
   CapturedLifecycleDuties,
   CapturedTokenIntrospectionLifecycle,
   TokenLifecycleFamily,
@@ -549,47 +548,6 @@ function defineCase(
   };
 }
 
-function capturedEnding(label: string, evidence?: CapturedIntrospectionEnding): AssertionOutcome {
-  if (
-    !evidence?.sameCredential ||
-    evidence.before.status !== 200 ||
-    evidence.before.active !== true ||
-    evidence.after.status !== 200 ||
-    typeof evidence.after.active !== "boolean" ||
-    ![evidence.before.at, evidence.endedAt, evidence.after.at].every(Number.isFinite) ||
-    !(evidence.before.at < evidence.endedAt && evidence.after.at >= evidence.endedAt)
-  ) {
-    return unresolved(
-      label,
-      "Correlated active status before and a decided status at or after the independently recorded ending"
-    );
-  }
-  return observed(
-    label,
-    !evidence.after.active,
-    "Initially active; inactive after ending.",
-    "Still active after the independently observed ending."
-  );
-}
-
-function capturedCompanion(capture: CapturedTokenIntrospectionLifecycle["companion"]): AssertionOutcome {
-  if (capture?.kind === "known-absent" && capture.inventoryObserved) {
-    return observed(
-      "Companion credential binding",
-      true,
-      "An independently observed binding inventory declared no companion binding.",
-      ""
-    );
-  }
-  if (capture?.kind === "declared" && capture.coveredGrants > 1 && capture.allCoveredGrantsEnded) {
-    return capturedEnding("An observed companion token after all its grants ended", capture.status);
-  }
-  return unresolved(
-    "Companion credential binding",
-    "An independent binding inventory or a correlated multi-grant token observed after all grants ended"
-  );
-}
-
 function lifecycleArms(outcomes: readonly AssertionOutcome[]): AssertionOutcome {
   const failed = outcomes.find((outcome) => outcome.outcome === "fail");
   if (failed) {
@@ -643,22 +601,61 @@ async function observeLiveRevocation(family: CapturingTokenFamily): Promise<Asse
   );
 }
 
+/**
+ * Core 2785: revoking a grant makes its token inactive at once. The client revokes its own refresh-token family
+ * (RFC 7009) and the case introspects the family's access token and refresh token itself, straight after the
+ * acknowledged revocation. Each was introspected active just before; nothing the adapter captured decides.
+ */
+async function observeRefreshRevocation(family: CapturingTokenFamily): Promise<AssertionOutcome> {
+  const as = await oauth(family);
+  const granted = await issue(family, as);
+  const refresh = needed(granted.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
+  established(
+    tokenObservation(await family.introspect(granted.token)).active === true,
+    reason.fixture("initially-active-token-status", "Initially active token status")
+  );
+  const refreshBefore = tokenObservation(await family.introspect(refresh).catch(() => undefined));
+  established(
+    (await as.revoke(refresh)).status === 200,
+    reason.fixture("acknowledged-family-ending", "Acknowledged family ending")
+  );
+  const accessAfter = tokenObservation(await family.introspect(granted.token));
+  if (accessAfter.active === undefined) {
+    return unresolved(
+      "Access-token status after refresh-family revocation",
+      "A decoded post-revocation active decision"
+    );
+  }
+  // The refresh token is judged only when it was introspected active before: an AS that does not introspect refresh
+  // tokens gives no before/after pair, and Core's duty is about the grant, which the access token shows.
+  const refreshAfter =
+    refreshBefore.active === true
+      ? tokenObservation(await family.introspect(refresh).catch(() => undefined))
+      : undefined;
+  const refreshStillActive = refreshAfter?.active === true;
+  return family.capture.attach(
+    observed(
+      "Token status after refresh-family revocation",
+      !(accessAfter.active || refreshStillActive),
+      "The family's access token, active before, was inactive at once after the family was revoked.",
+      refreshStillActive
+        ? "Introspection still reported the revoked family's refresh token active."
+        : "Introspection still reported the revoked family's access token active."
+    ),
+    "case",
+    ["POST revocation endpoint", "Token introspection"]
+  );
+}
+
 const revocationStatus = defineCase(
   "AS-8",
   "token-family-immediate-introspection-revocation",
   async (family) => {
-    const known = await family.capturedIntrospectionLifecycle?.();
-    const access = known
-      ? capturedEnding("Access-token revocation", known.revokedAccess)
-      : await observeLiveRevocation(family);
+    const access = await observeLiveRevocation(family);
+    const refresh = await observeRefreshRevocation(family);
     return {
       byRecord: {
-        "AS-8": lifecycleArms([
-          access,
-          capturedEnding("Access-token expiry", known?.expiredAccess),
-          capturedEnding("Refresh-token introspection after revocation", known?.revokedRefresh),
-          capturedCompanion(known?.companion),
-        ]),
+        "AS-8": lifecycleArms([access, refresh]),
         "S10-revocation-20": access,
       },
     };
@@ -2604,8 +2601,6 @@ function replyDecision(reply: { readonly status: number }, holds: boolean): Deci
   return holds ? "pass" : "fail";
 }
 
-const NO_STORE = /\bno-store\b/iu;
-
 /** An introspection that reports the token inactive passes; an undecoded answer is not verified. */
 function activeDecision(active: boolean | undefined): Decision {
   if (active === undefined) {
@@ -3213,18 +3208,30 @@ const recoveryTokenScope = defineCase(
   "per-record"
 );
 
-/** These later attempts need both the owner and a synthetic clock; answer shape and order do not. */
+/** Core 1720's `Content-Type: application/json`: the media type itself, whatever parameters follow it. */
+function mediaTypeIs(header: string | null, type: string): boolean {
+  return (header ?? "").split(";")[0]?.trim().toLowerCase() === type;
+}
+
+/** Core 1720's `Cache-Control: no-store`: a directive of that name in the comma-separated list, not a substring. */
+function hasCacheDirective(header: string | null, name: string): boolean {
+  return (header ?? "").split(",").some((directive) => directive.split("=")[0]?.trim().toLowerCase() === name);
+}
+
+/**
+ * The later attempts need the owner's revocation and a real pause after it, so that "later" is a later instant on the
+ * product's own clock; the case never moves a clock. Answer shape and order need neither.
+ */
 async function observeLaterEnding(family: CapturingTokenFamily, as: OAuth, first: Awaited<ReturnType<typeof issue>>) {
   const { capture } = family;
   const end = family.controls?.endGrant;
-  const advance = family.controls?.advanceTo;
   const missing = (absent: string) => ({
     "7-1731-0": unresolved("First ending time", absent),
     "7-1731-3": unresolved("Later revocation and disposition", absent),
     "7-1748-6": unresolved("Disposition write's returned answer", absent),
   });
-  if (!(end && advance)) {
-    return missing("Owner revocation and a controlled clock for the later ending attempts");
+  if (!end) {
+    return missing("Owner revocation for the later ending attempts");
   }
   try {
     await arrange("Owner revocation control", () => end(first.id, "keep"));
@@ -3233,7 +3240,7 @@ async function observeLaterEnding(family: CapturingTokenFamily, as: OAuth, first
     if (!(before.decoded && before.bound && before.answer?.read_state === "revoked" && Number.isFinite(endedAt))) {
       return missing("A grant-matched first revoked answer with a decoded ending time");
     }
-    await arrange("Controlled later time", () => advance(endedAt + 60_000));
+    await new Promise<void>((resolve) => setTimeout(resolve, repeatPause.ms));
     await as.revoke(first.token, { token_type_hint: "access_token" });
     const writeReply = await as.lifecycle(first.id, undefined, { pdpp_disposition: "delete" });
     const write = lifecycleObservation(writeReply, first.id);
@@ -3331,9 +3338,9 @@ const lifecycleAnswerAndFirstEnding = defineCase(
         "Lifecycle answer response headers and JSON",
         onSuccess(
           ordered.json !== undefined &&
-            JSON_CONTENT.test(ordered.headers.get("Content-Type") ?? "") &&
-            NO_STORE.test(ordered.headers.get("Cache-Control") ?? "") &&
-            ordered.headers.get("Pragma")?.trim() === "no-cache"
+            mediaTypeIs(ordered.headers.get("Content-Type"), "application/json") &&
+            hasCacheDirective(ordered.headers.get("Cache-Control"), "no-store") &&
+            ordered.headers.get("Pragma")?.trim().toLowerCase() === "no-cache"
         ),
         "The answer was JSON and carried application/json, Cache-Control no-store and Pragma no-cache.",
         "The successful answer was not JSON or omitted its required no-cache headers.",
