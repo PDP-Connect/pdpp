@@ -83,6 +83,7 @@ import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 const BYTES_DO_NOT_MATCH = /do not match/u;
 const OUT_OF_GRANT_BLOB_HOOK = /outOfGrantBlobId/u;
 const MULTI_INSTANCE_HOOK = /issueMultiInstanceGrant/u;
+const DECLARED_RANGE_FILTER = /range_filters/u;
 const ONLY_204_SUCCESS = /locks the success response to 204/u;
 const OWNER_NAMESPACE_DISPOSITION = /multiInstanceOwnerNamespaceDisposable/u;
 const TERMINAL_DELTA_OMITTED_RECORD = /terminal delta omitted the expected record/u;
@@ -279,7 +280,7 @@ describe("RS-9 refusals require working list controls", () => {
     }
   });
 
-  it("is not applicable, not a pass, when the product declares no range filter to send", async (t) => {
+  it("is not run, not a pass and not not-applicable, when the product declares no range filter to send", async (t) => {
     const { fetch } = globalThis;
     t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       const response = await fetch(input, init);
@@ -294,7 +295,9 @@ describe("RS-9 refusals require working list controls", () => {
       );
     });
     const result = await runAgainst(clientCase, []);
-    assert.equal(result.outcome, "not-applicable", legacyDetail(result));
+    // Core 2234 is unconditional: no planned trigger lets this record be not applicable.
+    assert.equal(result.outcome, "not-run", legacyDetail(result));
+    assert.match(legacyDetail(result), DECLARED_RANGE_FILTER);
   });
 
   it("fails an exact-or-range filter the product accepts even when it declares no range filter", async (t) => {
@@ -675,7 +678,11 @@ function assertOnlySetupExchanges(result: Awaited<ReturnType<typeof runSingleUse
   const cited = result.evidence ?? [];
   assert.ok(cited.length > 0, "the exchanges the adapter made to set the grant up are cited");
   for (const { request, response } of cited) {
-    assert.equal(new URL(request.url).pathname, "/oauth/token", "no request cites the stand-in's own issuance decision");
+    assert.equal(
+      new URL(request.url).pathname,
+      "/oauth/token",
+      "no request cites the stand-in's own issuance decision"
+    );
     assert.equal(response.status, 200);
     assert.equal(request.headers.authorization, "<redacted>");
   }
