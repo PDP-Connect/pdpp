@@ -95,13 +95,12 @@ export async function restoreFromBackup(
   adapter: TargetAdapter,
   deployment: LifecycleDeployment,
   backup: string,
-  terminalEvent: string,
-  path: RestorePath = "backup"
+  terminalEvent: string
 ): Promise<CaseVerdict | undefined> {
   const { restoreMain } = fixture;
   const performed = await performControl(
     "restart",
-    { action: "restart", deployment: deployment.adapterId, restoreFrom: path, terminalEvent, backup },
+    { action: "restart", deployment: deployment.adapterId, restoreFrom: "backup", terminalEvent, backup },
     {
       adapter,
       // The deployment's declared restart runs first. The fixture's restoreMain is the fallback for kits that declare none.

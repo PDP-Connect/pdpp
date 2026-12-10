@@ -317,17 +317,7 @@ function fixture(defect?: string): SelectionFixture {
               time = { since: bounds.since.toUpperCase(), until: bounds.until.toUpperCase() };
             }
             return [
-              {
-                name: FIXTURE.dateTime,
-                ...(stream.fields
-                  ? {
-                      fields: [FIXTURE.floor, ...stream.fields.filter((field) => field !== FIXTURE.floor)],
-                      required_fields: [FIXTURE.floor],
-                      instance_ids: [INSTANCE],
-                    }
-                  : {}),
-                time_constraint: { field: FIXTURE.instantField, type: "date-time", ...time },
-              },
+              { name: FIXTURE.dateTime, time_constraint: { field: FIXTURE.instantField, type: "date-time", ...time } },
             ];
           }
           // A request that sets no minimum has none to fall below: the owner's approval of exactly what it asked for
@@ -630,7 +620,7 @@ function fixture(defect?: string): SelectionFixture {
     untaggedLabel: label,
     instanceId: INSTANCE,
     submit,
-    countRecords: async () => 0,
+    countItems: async () => 0,
     publishNextDeclaration: async () => {
       newDeclaration = true;
       return { version: "selection-v2", required: [FIXTURE.floor, FIXTURE.removable] };

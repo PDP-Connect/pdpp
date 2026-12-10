@@ -43,7 +43,6 @@ export type {
 // is something such a module, or its own tests, uses: the client fixture and its stand-in peers, the held-data
 // family contract, wire-trace evidence, declarations, and the case lists its tests run.
 export { redactCredentials } from "./harness/adapter.ts";
-export type { MultiInstanceFixtureWithOwnerScope, MultiInstanceOwnerScope } from "./harness/multi-instance-owner-scope.ts";
 /** Keep an exchange an adapter observed outside `fetch` (a browser page's request) on the case now running. */
 export type { KeptExchange } from "./harness/case-exchanges.ts";
 export { bindExchangeRecorder, decidingRun, recordProductExchange } from "./harness/case-exchanges.ts";

@@ -108,14 +108,14 @@ function restoredIssuance(path: IssuancePath) {
       if (!(await revokeForRestore(fixture, victim))) {
         return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
       }
-      const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, victim.grantId, "database-only");
+      const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, victim.grantId);
       if (stopped) {
         return stopped;
       }
       const after = await paused();
       return exchangeVerdict(after, "A staged exchange issued a credential from the restored pre-revocation snapshot.");
     },
-    { restores: "database-only" }
+    { restores: "backup" }
   );
   if (path === "authorization-code") {
     return probe;
@@ -156,7 +156,7 @@ const restoredRefresh = lifecycleCase(
     if (!(await revokeForRestore(fixture, initial))) {
       return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, initial.grantId, "database-only");
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, initial.grantId);
     if (stopped) {
       return stopped;
     }
@@ -175,15 +175,11 @@ const restoredRefresh = lifecycleCase(
     }
     // A refusal is a decoded token error; an inactive result or the explicit unavailable answer is the introspection decision.
     const decided = introspection.active === false || introspection.error === "temporarily_unavailable";
-    // Core 1825: a refresh answered `temporarily_unavailable` with no credential is the fail-closed refusal.
-    const refused =
-      tokenDecision(after.status, after.tokenResponseBody) === "refused" ||
-      failedClosedTokenAnswer(after.status, after.tokenResponseBody);
-    return refused && decided
+    return tokenDecision(after.status, after.tokenResponseBody) === "refused" && decided
       ? pass([...capturedExchanges({ ...after, body: after.tokenResponseBody }), ...introspectionExchange])
       : inconclusive("The refresh refusal or the introspection result was not a decoded decision.");
   },
-  { restores: "database-only" }
+  { restores: "backup" }
 );
 
 const restoredWrite = lifecycleCase(
@@ -327,7 +323,7 @@ const restoredSingleUse = lifecycleCase(
         reason.fixture("usable-first-single-use-window", "No first redemption and usable single-use window.")
       );
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "single-use-code-redemption", "database-only");
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "single-use-code-redemption");
     if (stopped) {
       return stopped;
     }
@@ -347,7 +343,7 @@ const restoredSingleUse = lifecycleCase(
           "The read with the first credential or the second redemption returned no decoded refusal after the restore, so no decision was observed."
         );
   },
-  { restores: "database-only" }
+  { restores: "backup" }
 );
 
 export const LIFECYCLE_ISSUANCE_CASES = [

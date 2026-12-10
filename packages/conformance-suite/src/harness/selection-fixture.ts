@@ -406,9 +406,8 @@ export interface SelectionFixture {
     readonly key: readonly string[];
     readonly components: readonly string[];
   };
-  /** Count the records the owner holds in one stream of the fixture source through an independent owner read. Null when
-   * the read is refused or unavailable. */
-  readonly countRecords?: (stream: string) => Promise<number | null>;
+  /** Count records in the main stream through an independent owner read. */
+  readonly countItems?: () => Promise<number | null>;
   /** Whose state the acceptance of this fixture's source declaration is. Omit when the target does not say. */
   readonly declarationAcceptance?: DeclarationAcceptance;
   /** Snapshot the deployment's declaration trust record and its outbound declaration retrieval audit.
