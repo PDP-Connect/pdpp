@@ -11,6 +11,7 @@ export type TokenRoute =
   | "GET AS metadata"
   | "POST PAR endpoint"
   | "GET authorization endpoint"
+  | "First answer to a two-detail authorization request"
   | "POST token endpoint (authorization code)"
   | "POST token endpoint (repeated authorization code)"
   | "POST token endpoint (refresh)"

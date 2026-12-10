@@ -522,6 +522,25 @@ test("a second token with the right grant and wrong client fails after independe
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
+test("the refusal of a two-detail request through the target's own entry is recorded as an exchange", async () => {
+  const sent: string[] = [];
+  const result = await runWithTokenFamily("AS-9/token-family-one-grant-token-binding", (family) => ({
+    ...family,
+    authorizationEntry: "direct",
+    request: (entry) => {
+      sent.push(`${entry.method} ${new URL(entry.url).pathname}`);
+      return Promise.resolve(Response.json({ error: "invalid_authorization_details" }, { status: 400 }));
+    },
+  }));
+  assert.equal(sent.length, 1, JSON.stringify(sent));
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  const recorded = result.evidence.find(
+    ({ source }) => source === "First answer to a two-detail authorization request"
+  );
+  assert.ok(recorded, JSON.stringify(result.evidence));
+  assert.match(recorded.observation, /^HTTP 400; Decoded object reply; .*error=present/u);
+});
+
 test("an undecodable initial introspection does not fail the single-use expiry case", async () => {
   const result = await runWithTokenFamily("AS-10/token-family-first-single-use-window", (family) => ({
     ...family,

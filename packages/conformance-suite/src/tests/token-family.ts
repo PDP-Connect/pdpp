@@ -374,7 +374,7 @@ async function oauth(family: CapturingTokenFamily) {
       return { status: pushed.status, error: text(object(pushed.json).error) };
     }
     const response = capture.response(
-      "GET authorization endpoint",
+      "First answer to a two-detail authorization request",
       await request(family.metadataUrl, endpoint("authorization_endpoint"), {
         query: parameters,
         redirect: "manual",
