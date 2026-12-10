@@ -6,6 +6,7 @@ import { established, needed } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { RESOURCE_PROBE_HEADER } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import { isCursorExpired } from "../harness/http.ts";
 import type { FixtureRecordWrite } from "../harness/record-operator-fixture.ts";
 import { reason } from "../report/verdict.ts";
 import {
@@ -13,6 +14,7 @@ import {
   decodedListReply,
   defineCase,
   errorOf,
+  expiredGap,
   grantOf,
   joinOutcomes,
   Observation,
@@ -331,6 +333,11 @@ const hiddenChangeOrder = defineCase("producer-hidden-edits-do-not-order-sync", 
   accepted(await submit(sample(hidden, { body: "changed hidden body" })));
   accepted(await submit(sample(first, { title: "visible first" })));
   const later = await sync(next);
+  if (isCursorExpired(later)) {
+    // Core 321 lets a server expire change history, so a 410 cursor_expired leaves the order unobserved.
+    seen.unresolved(expiredGap("a sync resumed from the baseline checkpoint"));
+    return seen.outcome();
+  }
   const [a, c] = dataOf(later);
   listDecision(
     seen,

@@ -270,13 +270,26 @@ test("Source receipts distinguish each invalid static declaration constraint", a
   }
 });
 
-test("a present empty primary key violates each primary-key oracle", () => {
+test("a present empty primary key violates only the clause that requires one", () => {
   const declaration = {
     streams: [{ primary_key: [], schema: { properties: { id: { type: "string" } }, required: ["id"] } }],
   };
-  for (const clause of ["4.6-3", "4.6-4", "5.3-3"] as const) {
-    assert.equal(SOURCE_ARTIFACT_ORACLES[clause](declaration), "violation", clause);
+  assert.equal(SOURCE_ARTIFACT_ORACLES["4.6-3"](declaration), "violation");
+  // Core 402 and 787 judge only that each named key is required and declared; naming none breaks neither.
+  for (const clause of ["4.6-4", "5.3-3"] as const) {
+    assert.equal(SOURCE_ARTIFACT_ORACLES[clause](declaration), "ok", clause);
   }
+  // The named fault still fails: a key that is not required, or not declared.
+  const unrequired = { streams: [{ primary_key: ["id"], schema: { properties: { id: {} }, required: [] } }] };
+  assert.equal(SOURCE_ARTIFACT_ORACLES["4.6-4"](unrequired), "violation");
+  const undeclared = { streams: [{ primary_key: ["id"], schema: { properties: {}, required: ["id"] } }] };
+  assert.equal(SOURCE_ARTIFACT_ORACLES["5.3-3"](undeclared), "violation");
+});
+
+test("the primary-subtag key is not required for private-use or grandfathered tags", () => {
+  const map = (names: Record<string, string>) => ({ display: { name: names }, streams: [] });
+  assert.equal(SOURCE_ARTIFACT_ORACLES["5.L856-1"](map({ en: "A", "x-private": "B", "i-klingon": "C" })), "ok");
+  assert.equal(SOURCE_ARTIFACT_ORACLES["5.L856-1"](map({ en: "A", "fr-CA": "B" })), "violation");
 });
 
 test("declaration checks report absent language-map and consent-time triggers as inapplicable with evidence", () => {

@@ -194,3 +194,26 @@ for (const [mode, expected] of [
     );
   });
 }
+
+for (const [status, code, expected] of [
+  [410, EXPIRED, "inconclusive"],
+  [429, "rate_limit_exceeded", "inconclusive"],
+  [400, INVALID, "fail"],
+] as const) {
+  test(`8.L2245f resumed sync answered ${status} ${code} is ${expected}`, async () => {
+    const selected = FAMILY_CASES.resources?.find(({ caseId }) => caseId === "8.L2245f/producer-hidden-edits-do-not-order-sync");
+    assert.ok(selected);
+    await behind(
+      {
+        edit: ({ url }, answer) => {
+          const since = url.searchParams.get("changes_since");
+          return since && since !== "beginning" ? json({ ...answer, status }, error(code)) : answer;
+        },
+      },
+      async (family) => {
+        const [result] = await runFamilyAssertions(selected, { families: { resources: family } });
+        assert.equal(result?.outcome, expected, JSON.stringify(result));
+      }
+    );
+  });
+}

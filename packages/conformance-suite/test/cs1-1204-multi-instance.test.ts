@@ -42,6 +42,8 @@ type Respond = (
   call: number
 ) => { readonly rows: readonly number[] } & Partial<Page> & {
     readonly next_changes_since?: string;
+    /** Answer with this status instead of 200. */
+    readonly status?: number;
     /** Wire records sent as they are, in place of `rows`. */
     readonly raw?: readonly unknown[];
   };
@@ -56,7 +58,7 @@ async function runAgainst(
     const query = new URL(req.url ?? "/", "http://x").searchParams;
     const page = respond(query, call);
     call += 1;
-    res.writeHead(200, { "Content-Type": "application/json", "PDPP-Version": "0.1" });
+    res.writeHead(page.status ?? 200, { "Content-Type": "application/json", "PDPP-Version": "0.1" });
     res.end(
       JSON.stringify({
         object: "list",
@@ -157,6 +159,26 @@ it("a walk that repeats one record and omits another fails the has_more case", a
     };
   });
   assert.equal(result.outcome, "fail", result.detail);
+});
+
+it("has_more without a next_cursor is left unobserved, not failed (has_more)", async (t) => {
+  const result = await runAgainst(t, HAS_MORE, () => ({ rows: upTo(0, 30), hasMore: true }));
+  assert.equal(result.outcome, "inconclusive", result.detail);
+});
+
+it("a throttled or unavailable page is unobserved, but a 400 on a valid page still fails (has_more)", async (t) => {
+  for (const status of [429, 503]) {
+    // biome-ignore lint/performance/noAwaitInLoops: assertions report in order.
+    const result = await runAgainst(t, HAS_MORE, () => ({ rows: [], hasMore: false, status }));
+    assert.equal(result.outcome, "inconclusive", `${status} ${result.detail}`);
+  }
+  const refused = await runAgainst(t, HAS_MORE, () => ({ rows: [], hasMore: false, status: 400 }));
+  assert.equal(refused.outcome, "fail", refused.detail);
+});
+
+it("a conforming has_more walk passes, and a walk that omits a record still fails (has_more)", async (t) => {
+  const clean = await runAgainst(t, HAS_MORE, walkOf({}));
+  assert.equal(clean.outcome, "pass", clean.detail);
 });
 
 it("an empty terminal page does not show changes_since accepted (RS-7)", async (t) => {

@@ -412,9 +412,7 @@ const publicRegistration = defineAuthorizationCase(
     const allowedKeys = ["client_id", "client_name", "token_endpoint_auth_method"];
     const malformed =
       !Array.isArray(entries) ||
-      rows.some(
-        (entry) => Object.keys(entry).length !== allowedKeys.length || allowedKeys.some((key) => !text(entry[key]))
-      );
+      rows.some((entry) => allowedKeys.some((key) => !text(entry[key])));
     const classified = rows.map((entry) => byId.get(String(entry.client_id)));
     const publishedPrivateClient = classified.some((client) => client && client.kind !== "pre-registered-public");
     if (hasPrivateValue || malformed || publishedPrivateClient) {

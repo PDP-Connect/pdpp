@@ -16,7 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { MultiInstanceFixture, TargetAdapter } from "../harness/adapter.ts";
 import { hasFrozenSingleInstance, returnedGrantStreams } from "../harness/grant-readback.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, requestCore } from "../harness/http.ts";
+import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, arrange as prerequisite } from "../harness/runner.ts";
@@ -867,15 +867,20 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
       }
       const result = await walk(run, fixture, { limit: "30", order: "asc" });
       if (result.stoppedAt?.reason === "status") {
-        return fail(`A page of the walk returned ${result.stoppedAt.status}.`, result.evidence);
+        const { status } = result.stoppedAt;
+        return status !== undefined && isNonDecision(status)
+          ? inconclusive(`A page of the walk returned HTTP ${status}, so the walk was not observed.`, result.evidence)
+          : fail(`A page of the walk returned ${status}.`, result.evidence);
       }
       const stuck = nonTerminating(result);
       if (stuck) {
         return stuck;
       }
       if (result.stoppedAt) {
-        return fail(
-          `Page ${result.stoppedAt.page + 1} reported has_more: true with no next_cursor, so a client cannot continue past it although ${fixture.records.length} records span the grant's instances.`,
+        // Core states the has_more and next_cursor link only by example and by the client's follow rule (line 323);
+        // no server MUST names it, so a page without a cursor leaves the walk unobserved, not failed.
+        return inconclusive(
+          `Page ${result.stoppedAt.page + 1} reported has_more: true with no next_cursor, so the walk cannot continue; Core states no server duty for that pair, so this is left to review.`,
           result.evidence
         );
       }

@@ -336,8 +336,7 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
         return "unreadable";
       }
       const { required } = schema;
-      return stream.primary_key.length === 0 ||
-        stream.primary_key.some((key: unknown) => !(Array.isArray(required) && required.includes(key)))
+      return stream.primary_key.some((key: unknown) => !(Array.isArray(required) && required.includes(key)))
         ? "violation"
         : "ok";
     }),
@@ -346,9 +345,6 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
       const properties = propertiesOf(stream);
       if (!Array.isArray(stream.primary_key) || properties === undefined) {
         return "unreadable";
-      }
-      if (stream.primary_key.length === 0) {
-        return "violation";
       }
       const named = [...stream.primary_key, ...(stream.cursor_field === undefined ? [] : [stream.cursor_field])];
       return named.some((key: unknown) => typeof key !== "string" || !Object.hasOwn(properties, key))
@@ -461,7 +457,8 @@ export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracl
   "5.L856-1": (declaration) =>
     eachLanguageMap(declaration, (map) => {
       const keys = new Set(Object.keys(map).map((key) => key.toLowerCase()));
-      return [...keys].every((key) => !key.includes("-") || keys.has(key.split("-")[0] ?? ""));
+      // Private-use ("x-…") and grandfathered ("i-…") tags have no primary language subtag to publish.
+      return [...keys].every((key) => !key.includes("-") || /^[xi]-/u.test(key) || keys.has(key.split("-")[0] ?? ""));
     }),
   "5.R875-1": (declaration) =>
     eachStream(declaration, (stream) => {

@@ -188,3 +188,38 @@ it("a fixture record missing from a complete list is still a failure", async () 
   const result = await runAgainstScript(scenario(SPARSE), sparseRead(false), sparseFixture);
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
+
+const sparseOwnRead =
+  (statuses: { list?: number; detail?: number }, detailData: Record<string, unknown> = { optional: null }): Script =>
+  (request) => {
+    if (request.path === "/v1/streams/s/records") {
+      return statuses.list === undefined || statuses.list === 200
+        ? jsonReply({ data: [{ id: "x", instance_id: "i", data: { optional: null } }], has_more: false })
+        : { status: statuses.list, body: "{}" };
+    }
+    if (request.path === "/v1/streams/s/records/x") {
+      return statuses.detail === undefined || statuses.detail === 200
+        ? jsonReply({ id: "x", instance_id: "i", data: detailData })
+        : { status: statuses.detail, body: "{}" };
+    }
+    return null;
+  };
+
+it("a throttled or unavailable list or detail read is Not verified, and a conforming read passes", async () => {
+  for (const statuses of [{ list: 429 }, { list: 503 }, { detail: 429 }, { detail: 503 }]) {
+    // biome-ignore lint/performance/noAwaitInLoops: assertions report in order.
+    const result = await runAgainstScript(scenario(SPARSE), sparseOwnRead(statuses), sparseFixture);
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${JSON.stringify(statuses)} ${legacyDetail(result)}`);
+  }
+  const pass = await runAgainstScript(scenario(SPARSE), sparseOwnRead({}), sparseFixture);
+  assert.equal(legacyOutcomeName(pass.outcome), "pass", legacyDetail(pass));
+});
+
+it("a sparse read that fabricates the unavailable required field still fails", async () => {
+  const result = await runAgainstScript(
+    scenario(SPARSE),
+    sparseOwnRead({}, { optional: null, required: "made up" }),
+    sparseFixture
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+});
