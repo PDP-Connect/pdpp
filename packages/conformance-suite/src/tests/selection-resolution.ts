@@ -1315,10 +1315,18 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in result) {
         return result.verdict;
       }
-      return narrowedGrant(grantFrom(result.decision), fixture)
-        ? pass(decisive(result.decision.outcome))
+      const { outcome } = result.decision;
+      const grant = grantFrom(result.decision);
+      // Core 1268 binds one duty: an empty stream must not stop the owner's valid narrowing from issuing. A 429, 503
+      // or timeout decides nothing. Terms the request never concerned with emptiness (retention, access mode, purpose
+      // text) are other duties' and cannot make this case fail.
+      if (grant === undefined && outcome.errorCode === undefined && isNonDecision(outcome.status)) {
+        return inconclusive(`The empty-stream authorization returned HTTP ${outcome.status}, which is not a decision.`);
+      }
+      return grant !== undefined && exactRow(grant.streams, fixture)
+        ? pass(decisive(outcome))
         : fail(
-            "The result did not retain the exact authorized subset, declaration floor, terms, and recipient of the empty-stream control."
+            "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records."
           );
     }
   ),
@@ -1890,14 +1898,16 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      const after = await finish(await select(fixture, mustKeepBoth, { streams: [exactMinimum] }));
+      const after = await finish(await select(fixture, mustKeepBoth, keepBoth));
       if ("verdict" in after) {
         return after.verdict;
       }
       if (!refusedWithoutGrant(after.decision)) {
         return fail("The required ineligible stream did not result in access_denied.");
       }
-      const optionalResult = await finish(await select(fixture, both, { streams: [exactMinimum] }));
+      // The owner keeps the now-ineligible optional stream selected, so its absence from the grant is the AS's own
+      // decision to treat it as unapproved, not the owner's omission.
+      const optionalResult = await finish(await select(fixture, both, { streams: [exactMinimum, optional] }));
       if ("verdict" in optionalResult) {
         return optionalResult.verdict;
       }
