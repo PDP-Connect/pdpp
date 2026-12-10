@@ -15,6 +15,7 @@ import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructio
 import { REAL_PAUSE } from "../src/tests/owner-lifecycle-kit.ts";
 import { OWNER_REPORT_CASES } from "../src/tests/owner-lifecycle-reports.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
+
 test("ordinary history evidence distinguishes current, non-current, and unknown answers", () => {
   assert.equal(reportedHistoryCurrency({ status: 200, json: { current: true } }), true);
   assert.equal(reportedHistoryCurrency({ status: 200, json: { current: false } }), false);
@@ -22,7 +23,6 @@ test("ordinary history evidence distinguishes current, non-current, and unknown 
   assert.equal(reportedHistoryCurrency({ status: 200, json: {} }), undefined);
   assert.equal(reportedHistoryCurrency({ status: 503, json: { current: true } }), undefined);
 });
-
 
 const cases = [
   ...OWNER_ENDING_CASES,
@@ -92,6 +92,8 @@ const mutations: readonly {
     unverified: ["P1-1", "7.15-11", "7.15-12", "AS-41b", "AS-43a"],
   },
   { fault: "preselect-disposition", fails: ["P1-1", "AS-41b", "P7-2", "7.15-4b", "P9-1"] },
+  // A live grant shown as an ended one (Core 1566): the affected set names the wrong role.
+  { fault: "record-for-live-grant", fails: ["AS-41b"] },
   { fault: "omit-single-use", fails: ["P1-1", "7.15-11", "AS-41b"], unverified: ["7.15-12"] },
   { fault: "omit-retention-limit", fails: ["7.15-11"] },
   { fault: "omit-delete-scope", fails: [], unverified: ["7.15-12", "AS-43a"] },
@@ -128,7 +130,19 @@ const mutations: readonly {
       "D5-5",
       "D5-6",
     ],
-    unverified: ["P1-5", "7-1748-1", "7-1748-2", "AS-43b", "D5-4", "7-1748-3", "AS-42e", "C9-4", "C9-5", "C9-6", "7.L1808-1"],
+    unverified: [
+      "P1-5",
+      "7-1748-1",
+      "7-1748-2",
+      "AS-43b",
+      "D5-4",
+      "7-1748-3",
+      "AS-42e",
+      "C9-4",
+      "C9-5",
+      "C9-6",
+      "7.L1808-1",
+    ],
   },
   { fault: "advance-ends-early", fails: ["AS-42c", "7-1746-2"] },
   { fault: "advance-restarts-clock", fails: ["7-1746-2"] },
@@ -170,6 +184,7 @@ const mutations: readonly {
 const FILED_UNDER: Partial<Record<OwnerLifecycleFault, string>> = {
   "preselect-disposition": "7.15-10",
   "omit-single-use": "7.15-2",
+  "record-for-live-grant": "7.15-2",
   "apply-one-choice-to-all": "7.15-2",
   "immediate-keeps-active": "7.15-2",
 };

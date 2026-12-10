@@ -63,7 +63,10 @@ function endingRow(state: Row, hasFault: HasFault) {
   return {
     grantId: grant.grant_id,
     readState: status.read_state,
-    effect: "ended_at" in status || status.read_state === "window_closed" ? "record-disposition" : "end-grant",
+    effect:
+      "ended_at" in status || (hasFault("record-for-live-grant") && status.read_state === "active")
+        ? "record-disposition"
+        : "end-grant",
     choices: ["keep", "delete"],
     ...(hasFault("preselect-disposition") && { selected: "keep" }),
     keep: {
