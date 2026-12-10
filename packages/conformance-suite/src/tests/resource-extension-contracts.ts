@@ -194,8 +194,47 @@ export async function exerciseProfile(
   return { registered, id, instance, path, captures };
 }
 
+/** RFC 8414 §3: the metadata URL of an issuer inserts the well-known segment between host and path. */
+function authorizationServerMetadataUrl(issuer: string): string {
+  const url = new URL(issuer);
+  const path = url.pathname === "/" ? "" : url.pathname.replace(TRAILING_SLASH, "");
+  return new URL(`/.well-known/oauth-authorization-server${path}`, url.origin).href;
+}
+
+const TRAILING_SLASH = /\/$/u;
+const CORE_DETAIL_TYPE = /^https:\/\/pdpp\.dev\/data-access(?:[/#].*)?$/u;
+const CORE_LIFECYCLE_TYPE = "https://pdpp.dev/grant-lifecycle";
+
+/**
+ * The extension profiles the published metadata names: every `capabilities` member of the resource metadata, every
+ * processing permission the authorization server advertises (Core defines none it supports without a profile), every
+ * authorization detail type outside Core's data-access and grant-lifecycle types, and every entry of a profile or
+ * extension list member of either document.
+ */
+function publishedExtensions(
+  resource: Readonly<Record<string, unknown>>,
+  authorizationServer: Readonly<Record<string, unknown>>
+): string[] {
+  const strings = (value: unknown) => rows(value).filter((entry): entry is string => typeof entry === "string");
+  const listed = [resource, authorizationServer].flatMap((document) =>
+    ["pdpp_profiles_supported", "pdpp_extensions_supported"].flatMap((member) => strings(document[member]))
+  );
+  const types = strings(authorizationServer.authorization_details_types_supported).filter(
+    (type) => !(CORE_DETAIL_TYPE.test(type) || type === CORE_LIFECYCLE_TYPE)
+  );
+  return [
+    ...new Set([
+      ...Object.keys(object(resource.capabilities)),
+      ...Object.keys(object(authorizationServer.capabilities)),
+      ...strings(authorizationServer.pdpp_processing_permissions_supported),
+      ...types,
+      ...listed,
+    ]),
+  ].sort(compareCodePoints);
+}
+
 const noExtensions = defineCase("core-only-metadata-omits-capabilities", ["8.L2056a"], async (target) => {
-  const { family, close } = await deployment(target, "core-only");
+  const { family, close, installedProfiles } = await deployment(target, "core-only");
   try {
     const seen = new Observation("Resource metadata of an independently provisioned Core-only deployment", true);
     const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
@@ -207,32 +246,52 @@ const noExtensions = defineCase("core-only-metadata-omits-capabilities", ["8.L20
       metadata.status === 200 && object(metadata.json).resource === family.resource,
       "The resource server published protected resource metadata that names its own resource.",
       `The protected resource metadata URL answered ${metadata.status} ${
-        metadata.status === 200 ? "with a document that does not name this resource" : "instead of the metadata document"
+        metadata.status === 200
+          ? "with a document that does not name this resource"
+          : "instead of the metadata document"
       }. Core 2034 (Protected resource metadata): a resource server MUST publish RFC 9728 metadata at that location.`,
       "A decided answer at the protected resource metadata URL."
     );
     if (seen.failed || isNonDecision(metadata.status)) {
       return seen.outcome();
     }
-    // A `capabilities` member in a deployment the operator's inventory names Core-only is observed in the product's own
-    // answer, and Core 2056 says a server that implements no extension omits it.
-    if (Object.hasOwn(object(metadata.json), "capabilities")) {
-      seen.expect(
-        false,
-        "",
-        "The operator's inventory states that the deployment implements no extension profile, but its metadata published capabilities.",
-        [metadata]
+    // The installed set comes from what the product publishes: the resource server's `capabilities` and the
+    // authorization server's metadata. It is compared with the deployment's declared configuration; a difference
+    // shows nothing about Core-only, so the case is Not run and names both sets.
+    const metadataDoc = object(metadata.json);
+    const issuer = rows(metadataDoc.authorization_servers).find((entry): entry is string => typeof entry === "string");
+    const asMetadata =
+      issuer === undefined ? undefined : await seen.raw(family, authorizationServerMetadataUrl(issuer));
+    const asDoc = asMetadata?.status === 200 ? object(asMetadata.json) : undefined;
+    if (asMetadata === undefined || asDoc === undefined || Object.keys(asDoc).length === 0) {
+      return seen.unobservable(
+        reason.fixture(
+          "installed-profile-not-derivable",
+          "The authorization server's published RFC 8414 metadata, named by the resource metadata's authorization_servers, to derive the installed extension profiles"
+        )
       );
-      return seen.outcome();
     }
-    // An absent member shows nothing by itself: that the deployment implements no extension profile is the operator's
-    // statement, and no HTTP answer carries it. A deployment that implements one and omits `capabilities` would look
-    // identical, so the pass is withheld and the case is Not run, with the metadata read recorded.
-    return seen.unobservable(
-      reason.fixture(
-        "core-only-premise-over-http",
-        "A product answer that shows the deployment implements no extension profile. The metadata omitted `capabilities`, but a deployment that implements an extension and omits it reads the same, and no HTTP answer carries the operator's inventory."
-      )
+    const published = publishedExtensions(metadataDoc, asDoc);
+    const declared = [...installedProfiles].sort(compareCodePoints);
+    if (!equal(published, declared)) {
+      return seen.unobservable(
+        reason.fixture(
+          "installed-profile-mismatch",
+          `The extension profiles published in the authorization server and resource metadata (${JSON.stringify(published)}) differ from the deployment's declared configuration (${JSON.stringify(declared)})`
+        )
+      );
+    }
+    // Both sources agree that no extension profile is installed. Core 2056: a server that implements no extension
+    // omits `capabilities`.
+    seen.expect(
+      !Object.hasOwn(metadataDoc, "capabilities"),
+      "The authorization and resource metadata publish no extension profile, and the resource metadata omits capabilities.",
+      "The metadata publishes no extension profile, yet the resource metadata includes a capabilities member. Core 2056: a resource server that implements no extension omits it.",
+      [metadata, asMetadata]
+    );
+    return seen.sampledOutcome(
+      "8.L2056a/core-only-metadata-omits-capabilities",
+      "Resource metadata of a deployment whose published metadata names no extension profile"
     );
   } finally {
     await close();

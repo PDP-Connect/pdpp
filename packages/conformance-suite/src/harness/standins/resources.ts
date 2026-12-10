@@ -1280,6 +1280,14 @@ export async function startResourceStandIn(
     controls: { ...peer.tokenLifecycle.controls, write },
     grant: oauthGrant,
     introspection: introspection.facet,
+    // The stand-in's authorization server holds the subject it bound to each grant and names it, with the grant id,
+    // in its owner-authenticated introspection answer.
+    subjectIdForGrant: async (grant) => ({
+      grantId: grant.grantId,
+      id: INTERNAL_SUBJECT_ID,
+      source: "introspection",
+      evidence: "owner-authenticated introspection answered active for this grant and named its subject",
+    }),
     openSeparatedResources: async (options) => {
       enterSeparated();
       if (options?.signedBlobRedirect && !signedStorage) {

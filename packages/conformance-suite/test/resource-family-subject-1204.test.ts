@@ -5,7 +5,6 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { stop } from "../src/harness/case-stop.ts";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
@@ -169,9 +168,9 @@ test("the internal subject identifier in a different letter case is still a disc
   );
 });
 
-// ---- positive control: the resource server's own captured introspection of the bearer received the identifier
+// ---- positive control: a product answer binds the internal subject id to this grant
 
-const NO_WITNESS = "fixture:product-shows-rs-holds-subject-identifier";
+const NOT_OBSERVABLE = "fixture:subject-id-not-observable";
 const PRIVACY_IDS = [
   "internal-subject-id-absent-from-record-reads-and-refusals",
   "subject-id-never-reaches-a-client",
@@ -182,84 +181,69 @@ const PRIVACY_CASES = PRIVACY_IDS.map((id) => {
   return matching[0] as (typeof RESOURCE_CASES)[number];
 });
 
-type Call = ReturnType<NonNullable<ResourcesFamily["introspection"]>["calls"]>[number];
-/** A change to every captured call: drop its decoded answer, or override call members and answer members. */
-type Rewrite =
-  | "drop-answer"
-  | {
-      readonly call?: Partial<Pick<Call, "active" | "authenticated" | "kind">>;
-      readonly context?: Partial<NonNullable<Call["context"]>>;
-    };
+type Binding = Awaited<ReturnType<NonNullable<ResourcesFamily["subjectIdForGrant"]>>>;
 
-/** The same family with every captured introspection call rewritten, so only the rewritten calls can witness. */
-function witnessing(family: ResourcesFamily, rewrite: Rewrite): ResourcesFamily {
-  const { introspection } = family;
-  assert.ok(introspection);
-  return {
-    ...family,
-    introspection: {
-      ...introspection,
-      calls: () =>
-        introspection.calls().map((call): Call => {
-          const { context, ...shape } = call;
-          if (rewrite === "drop-answer" || context === undefined) {
-            return shape;
-          }
-          return { ...shape, ...rewrite.call, context: { ...context, ...rewrite.context } };
-        }),
-    },
-  };
+/** The same family whose product answers the subject lookup as `answer` says. */
+function binding(family: ResourcesFamily, answer: (grantId: string) => Binding): ResourcesFamily {
+  return { ...family, subjectIdForGrant: async (grant) => answer(grant.grantId) };
 }
 
-const FAULTY_WITNESSES: readonly Rewrite[] = [
-  "drop-answer",
-  { context: { subject: "someone-else" } },
-  { context: { grantId: "another-grant" } },
-  { call: { authenticated: false } },
-  { call: { kind: "owner" } },
-  { call: { active: false } },
-];
+const bound = (grantId: string, id = "subject-of-the-owner") =>
+  ({ grantId, id, source: "introspection", evidence: "test answer" }) as const;
 
-test("the privacy cases pass only on the resource server's own captured introspection of this bearer", async () => {
+test("the privacy cases pass only when a product answer binds the subject id to this grant", async () => {
   await behind({}, async (family) => {
-    const captured = () => family.introspection?.calls().length ?? 0;
     for (const found of PRIVACY_CASES) {
       // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
-      const clean = await runFamilyCase(found, { families: { resources: witnessing(family, {}) } });
+      const clean = await runFamilyCase(found, { families: { resources: family } });
       assert.equal(clean.outcome, "pass", `${found.caseId}: ${JSON.stringify(clean)}`);
-      for (const rewrite of FAULTY_WITNESSES) {
-        const before = captured();
+      const unbound: readonly [string, (grantId: string) => Binding][] = [
+        ["no source yields the id", () => undefined],
+        ["the answer names another grant", () => bound("another-grant")],
+        ["the answer carries an empty id", (grantId) => bound(grantId, "")],
+      ];
+      for (const [label, answer] of unbound) {
         // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
-        const result = await runFamilyCase(found, { families: { resources: witnessing(family, rewrite) } });
-        const label = `${found.caseId} ${JSON.stringify(rewrite)}`;
-        // The run made its own introspection calls, so only the rewrite can have withheld the witness.
-        assert.ok(captured() > before, `${label}: no new introspection call was captured`);
-        assert.equal(result.outcome, "not-run", `${label}: ${JSON.stringify(result)}`);
-        assert.equal(result.reason.code, NO_WITNESS, label);
+        const result = await runFamilyCase(found, { families: { resources: binding(family, answer) } });
+        assert.equal(result.outcome, "not-run", `${found.caseId} ${label}: ${JSON.stringify(result)}`);
+        assert.equal(result.reason.code, NOT_OBSERVABLE, `${found.caseId} ${label}`);
       }
     }
   });
 });
 
-test("a target that does not capture introspection calls reaches the named positive-control need", async () => {
+test("a target with no subject lookup reaches the named positive-control need", async () => {
   await behind({}, async (family) => {
-    assert.ok(family.introspection);
-    const uncaptured: ResourcesFamily = {
-      ...family,
-      introspection: {
-        ...family.introspection,
-        calls: () => {
-          throw stop.control("resources.introspection.calls", "The target does not capture introspection calls.");
-        },
-      },
-    };
+    const { subjectIdForGrant: _absent, ...without } = family;
     for (const found of PRIVACY_CASES) {
       // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
-      const result = await runFamilyCase(found, { families: { resources: uncaptured } });
+      const result = await runFamilyCase(found, { families: { resources: without } });
       assert.equal(result.outcome, "not-run", `${found.caseId}: ${JSON.stringify(result)}`);
-      assert.equal(result.reason.code, NO_WITNESS, found.caseId);
+      assert.equal(result.reason.code, NOT_OBSERVABLE, found.caseId);
     }
   });
+});
+
+test("the id the product bound, not a configured one, is what the client reads are searched for", async () => {
+  // The fixture still names the stand-in's id; the product answer names another, which the reads do not contain.
+  await behind(
+    {
+      edit: (exchange, answer) =>
+        RECORD_READ.test(exchange.url.pathname) && answer.status === 200
+          ? json(answer, { ...parsed(answer), meta: { alias: "bound-by-the-product" } })
+          : answer,
+    },
+    async (family) => {
+      for (const found of PRIVACY_CASES) {
+        // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
+        const result = await runFamilyCase(found, {
+          families: { resources: binding(family, (grantId) => bound(grantId, "bound-by-the-product")) },
+        });
+        assert.equal(result.outcome, "fail", `${found.caseId}: ${JSON.stringify(result)}`);
+        assert.match(JSON.stringify(result), DISCLOSED, found.caseId);
+      }
+    }
+  );
 });
 
 /** Rewrites only the client bearer's record reads; the owner's setup reads pass through unchanged. */
@@ -272,7 +256,7 @@ const clientReads = (change: (answer: Answer) => Answer) => (peer: ResourcesFami
       : answer,
 });
 
-test("a disclosure fails without the positive control, and the failure names the disclosure", async () => {
+test("a disclosure fails and the failure names the disclosure", async () => {
   await behind(
     clientReads((answer) =>
       answer.status === 200 ? json(answer, { ...parsed(answer), meta: { subject_id: "subject-of-the-owner" } }) : answer
@@ -280,7 +264,7 @@ test("a disclosure fails without the positive control, and the failure names the
     async (family) => {
       for (const found of PRIVACY_CASES) {
         // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
-        const result = await runFamilyCase(found, { families: { resources: witnessing(family, "drop-answer") } });
+        const result = await runFamilyCase(found, { families: { resources: family } });
         assert.equal(result.outcome, "fail", `${found.caseId}: ${JSON.stringify(result)}`);
         assert.match(JSON.stringify(result), DISCLOSED, found.caseId);
       }
@@ -288,7 +272,7 @@ test("a disclosure fails without the positive control, and the failure names the
   );
 });
 
-test("an unanswered client read stays inconclusive rather than a missing positive control", async () => {
+test("an unanswered client read stays inconclusive", async () => {
   await behind(
     clientReads((answer) => ({
       ...answer,
@@ -298,7 +282,7 @@ test("an unanswered client read stays inconclusive rather than a missing positiv
     async (family) => {
       for (const found of PRIVACY_CASES) {
         // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
-        const result = await runFamilyCase(found, { families: { resources: witnessing(family, "drop-answer") } });
+        const result = await runFamilyCase(found, { families: { resources: family } });
         assert.equal(result.outcome, "inconclusive", `${found.caseId}: ${JSON.stringify(result)}`);
         assert.match(JSON.stringify(result), UNANSWERED, found.caseId);
       }

@@ -347,6 +347,17 @@ export interface CapturedLocalTokenValidation {
   };
 }
 
+/** The internal subject id a product answer bound to one grant. */
+export interface SubjectBinding {
+  /** The request and the shape of the answer, never the id itself. For a store query, the query text too. */
+  readonly evidence: string;
+  /** The grant id the answer named beside the subject id. */
+  readonly grantId: string;
+  readonly id: string;
+  /** Which product answer supplied it. */
+  readonly source: "introspection" | "owner-grant-listing" | "store-query";
+}
+
 export interface ResourceIntrospectionFacet {
   /** Move the resource server's clock forward, so cached introspection results age. */
   advance: (seconds: number) => void | Promise<void>;
@@ -742,6 +753,14 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly resumedSyncCursorLifetimeMs?: number;
   /** Independent, already captured scoped controls. This cannot initiate a request. */
   readonly reviewReceipts?: ResourceReviewReceipts;
+  /**
+   * The internal subject id the product bound to this issued grant, read from a product answer: the owner-authenticated
+   * introspection of the grant's token first, then the owner grant listing, and only last a read-only query of the
+   * product's own store (the query and its result go in `evidence`; nothing is written). It returns the id together
+   * with the grant it was read for, so the suite can check the binding before it counts the id's absence from client
+   * reads. Undefined when no source yields the id.
+   */
+  readonly subjectIdForGrant?: (grant: ResourceGrant) => Promise<SubjectBinding | undefined>;
   /**
    * Submit one exact RECORD envelope through the target's producer interface. Return the
    * captured response, including refusals. In particular, do not derive key from data or

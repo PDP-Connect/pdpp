@@ -7,12 +7,12 @@ import { test } from "node:test";
 import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
-import { startEditProxy } from "./fixtures/edit-proxy.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
+import { startEditProxy } from "./fixtures/edit-proxy.ts";
 import {
   ALSO_FAILS,
   LEGACY_RESOURCE_FAULTS,
@@ -62,23 +62,19 @@ test("every shard of the fault matrix has its test file", () => {
   assert.deepEqual(new Set(shards), new Set(expected));
 });
 
-// The Core-only premise is the operator's statement, which no HTTP answer carries, so this case is not run on a
-// clean target; it stays decided only when the metadata itself breaks Core 2034.
 const PREMISE_ONLY = "core-only-metadata-omits-capabilities";
 
 test("each resource case passes on the clean stand-in", async () => {
   const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase)));
-  for (const [index, result] of results.entries()) {
-    const expected = RESOURCE_CASES[index]?.caseId.includes(PREMISE_ONLY) ? "not-run" : "pass";
-    assert.equal(result.outcome, expected, JSON.stringify(result));
+  for (const result of results) {
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
   }
 });
 
 test("the cases take every identity from the family's fixture", async () => {
   const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase, undefined, RENAMED)));
-  for (const [index, result] of results.entries()) {
-    const expected = RESOURCE_CASES[index]?.caseId.includes(PREMISE_ONLY) ? "not-run" : "pass";
-    assert.equal(result.outcome, expected, JSON.stringify(result));
+  for (const result of results) {
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
   }
 });
 
@@ -1255,34 +1251,104 @@ test("a client DELETE refusal fails RS-1 when it carries the wrong error code", 
   );
 });
 
-test("the Core-only case fails a missing metadata document, and withholds a pass from an absent capabilities member", async () => {
+test("the Core-only case decides from the published metadata, and withholds the pass when it disagrees with the declaration", async () => {
   const testCase = RESOURCE_CASES.find(({ caseId }) => caseId.includes(PREMISE_ONLY));
   assert.ok(testCase);
   const peer = await startResourceStandIn();
   const open = peer.openExtensionDeployment;
   assert.ok(open);
   const fronts: { close: () => Promise<void> }[] = [];
-  const through404 = (status: number): ResourcesFamily => ({
+  const asMetadata = (answer: { body: string; status: number }) => answer.status === 200;
+  /** The resource metadata (and optionally the authorization server's) as the product answers it, edited. */
+  const publishing = (edits: {
+    readonly status?: number;
+    readonly resource?: (body: Record<string, unknown>) => Record<string, unknown>;
+    readonly authorizationServer?: (body: Record<string, unknown>) => Record<string, unknown>;
+  }): ResourcesFamily => ({
     ...peer,
     openExtensionDeployment: async (configuration) => {
       const opened = await open(configuration);
-      const front = await startEditProxy(opened.family.queryBase, {
-        answer: ({ url }) =>
-          url.pathname.includes("oauth-protected-resource")
-            ? { status, headers: { "content-type": "application/json" }, body: JSON.stringify({ error: "unavailable" }) }
-            : undefined,
+      const asFront = await startEditProxy(peer.authorizationServerInventory?.[0] ?? "", {
+        edit: (exchange, answer) =>
+          exchange.url.pathname.includes("oauth-authorization-server") &&
+          asMetadata(answer) &&
+          edits.authorizationServer
+            ? json(answer, edits.authorizationServer(parseAnswer(answer)))
+            : answer,
       });
-      fronts.push(front);
+      const front = await startEditProxy(opened.family.queryBase, {
+        ...(edits.status !== undefined && {
+          answer: ({ url }) =>
+            url.pathname.includes("oauth-protected-resource")
+              ? {
+                  status: edits.status as number,
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ error: "unavailable" }),
+                }
+              : undefined,
+        }),
+        edit: (exchange, answer) => {
+          if (!exchange.url.pathname.includes("oauth-protected-resource") || answer.status !== 200) {
+            return answer;
+          }
+          const body = parseAnswer(answer);
+          return json(answer, { ...(edits.resource?.(body) ?? body), authorization_servers: [asFront.origin] });
+        },
+      });
+      fronts.push(asFront, front);
       return { ...opened, family: { ...opened.family, queryBase: `${front.origin}/v1`, resource: front.origin } };
     },
   });
+  const run = async (family: ResourcesFamily) => collapsedFamilyCase(testCase, { families: { resources: family } });
   try {
-    const missing = await collapsedFamilyCase(testCase, { families: { resources: through404(404) } });
-    assert.equal(missing.outcome, "fail", JSON.stringify(missing));
-    const unavailable = await collapsedFamilyCase(testCase, { families: { resources: through404(503) } });
-    assert.equal(unavailable.outcome, "inconclusive", JSON.stringify(unavailable));
-    const absent = await collapsedFamilyCase(testCase, { families: { resources: peer } });
-    assert.equal(absent.outcome, "not-run", JSON.stringify(absent));
+    // Core 2034: a missing or throttled metadata document.
+    assert.equal((await run(publishing({ status: 404 }))).outcome, "fail");
+    assert.equal((await run(publishing({ status: 503 }))).outcome, "inconclusive");
+    // A 200 document that does not name this resource breaks the same MUST.
+    assert.equal(
+      (await run(publishing({ resource: (body) => ({ ...body, resource: "https://elsewhere.example" }) }))).outcome,
+      "fail"
+    );
+    // Both published documents show no extension, and the declaration says Core-only.
+    const clean = await run(peer);
+    assert.equal(clean.outcome, "pass", JSON.stringify(clean));
+    // A `capabilities` member in a deployment that publishes no extension is the Core 2056 breach.
+    const empty = await run(publishing({ resource: (body) => ({ ...body, capabilities: {} }) }));
+    assert.equal(empty.outcome, "fail", JSON.stringify(empty));
+    // A deployment that implements an extension but omits `capabilities` differs from the Core-only declaration.
+    for (const edits of [
+      {
+        authorizationServer: (body: Record<string, unknown>) => ({
+          ...body,
+          pdpp_processing_permissions_supported: ["https://pdpp.dev/processing/ai_training"],
+        }),
+      },
+      {
+        authorizationServer: (body: Record<string, unknown>) => ({
+          ...body,
+          authorization_details_types_supported: [
+            ...((body.authorization_details_types_supported as string[] | undefined) ?? []),
+            "https://example.test/profile/search",
+          ],
+        }),
+      },
+      {
+        resource: (body: Record<string, unknown>) => ({
+          ...body,
+          capabilities: { "https://example.test/profile/search": true },
+        }),
+      },
+    ]) {
+      // biome-ignore lint/performance/noAwaitInLoops: one front at a time
+      const mismatch = await run(publishing(edits));
+      assert.equal(mismatch.outcome, "not-run", JSON.stringify(mismatch));
+      assert.equal(mismatch.reason.code, "fixture:installed-profile-mismatch", JSON.stringify(mismatch));
+      assert.ok(mismatch.reason.text.includes("[]"), mismatch.reason.text);
+    }
+    // An authorization server that publishes no metadata leaves the installed set underivable.
+    const unreadable = await run(publishing({ authorizationServer: () => ({}) }));
+    assert.equal(unreadable.outcome, "not-run", JSON.stringify(unreadable));
+    assert.equal(unreadable.reason.code, "fixture:installed-profile-not-derivable");
   } finally {
     await Promise.all(fronts.map((front) => front.close()));
     await peer.close();
