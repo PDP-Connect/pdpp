@@ -3394,16 +3394,28 @@ const existingErasureClocks = defineCase(
   "7-1746-3",
   "token-family-repeated-delete-keeps-erasure-clocks",
   async (family) => {
-    const end = needed(
-      family.controls?.endGrant,
-      reason.control("tokens.controls.endGrant", "Owner control to issue an effective erasure instruction")
-    );
+    const confidential = family.client.authentication === "confidential";
+    const end = confidential
+      ? needed(
+          family.controls?.endGrant,
+          reason.control("tokens.controls.endGrant", "Owner control to issue an effective erasure instruction")
+        )
+      : undefined;
     const as = await oauth(family);
     const granted = await issue(family, as);
-    // Core 1713: a public client authenticates with the grant's token, accepted even after the grant has ended.
-    const credential = family.client.authentication === "confidential" ? undefined : granted.token;
-    await end(granted.id, "delete");
-    const first = lifecycleObservation(await as.lifecycle(granted.id, credential), granted.id);
+    // A public client's write is authenticated by its token, which must still be current (Core Section 7, Writes). The
+    // public client therefore issues the first delete itself, so it still holds a current credential for the repeat.
+    const credential = confidential ? undefined : granted.token;
+    if (end) {
+      await end(granted.id, "delete");
+    }
+    const written = end
+      ? undefined
+      : lifecycleObservation(await as.lifecycle(granted.id, credential, { pdpp_disposition: "delete" }), granted.id);
+    const first =
+      written && instructionIdOf(written) !== undefined
+        ? written
+        : lifecycleObservation(await as.lifecycle(granted.id, credential), granted.id);
     const before = object(first.answer?.erasure);
     const id = text(before.instruction_id);
     const accepted = epoch(before.accepted_at);
