@@ -20,7 +20,9 @@ import {
   recorded,
   time,
 } from "./lifecycle-case.ts";
+import { advance, lifecycleClock } from "./lifecycle-clock.ts";
 import { REAL_EXPIRY_CLIENT, recordedWithinRequest } from "./lifecycle-real-expiry.ts";
+import { missingLifetime, usableLifetime } from "./real-lifetime.ts";
 
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
 const OWNER = "recovery-fixture-owner";
@@ -84,11 +86,12 @@ interface EndWindow {
  * probe requires. The product's clock is never moved.
  */
 async function liveAndEnded(
-  fixture: LifecycleFixture
+  fixture: LifecycleFixture,
+  options: { readonly refresh?: boolean } = {}
 ): Promise<readonly [LifecycleGrantFixture, LifecycleGrantFixture, EndWindow] | null> {
   const clock = realTimeClock();
   // No client label: the fixture's primary client, the one the staged recovery probe is bound to.
-  const live = await fixture.issue({ ownerId: OWNER });
+  const live = await fixture.issue({ ownerId: OWNER, ...(options.refresh && { refresh: true }) });
   const ended = await fixture.issue({ ownerId: OWNER });
   if (!(live && ended) || live.clientId !== ended.clientId || live.grantId === ended.grantId) {
     return null;
@@ -337,6 +340,12 @@ async function observeRecoveryReads(
   return { result: allRefused ? ("all-refused" as const) : ("undecided" as const), exchanges };
 }
 
+/**
+ * The short access-token lifetime the recovery case asks a real-clock server for: the single-use window it waits out is
+ * this long, so the whole wait is two minutes. It stays inside the longest real wait a run allows.
+ */
+const RECOVERY_TOKEN_SECONDS = 120;
+
 const recoveryDoesNotIssueGrant = lifecycleCase(
   "AS-47",
   "recovery-does-not-create-or-reopen-data-grant",
@@ -358,7 +367,16 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       const reply = await read(credential);
       return reply.decodedDecision && reply.status === 200;
     };
-    const pair = await liveAndEnded(fixture);
+    const clock = await lifecycleClock(fixture);
+    if (clock.real && !usableLifetime(RECOVERY_TOKEN_SECONDS)) {
+      return missingLifetime(
+        "accessTokenSeconds",
+        `the single-use window of ${RECOVERY_TOKEN_SECONDS} s is longer than this run waits (raise PDPP_CONFORMANCE_MAX_REAL_WAIT_SECONDS)`
+      );
+    }
+    // On the real clock the live grant's token was issued with the same short lifetime and is gone once the spent
+    // window has closed, so the live grant gets a refresh family and a fresh token after the wait.
+    const pair = await liveAndEnded(fixture, { refresh: clock.real });
     if (!pair) {
       return notRun(
         reason.fixture("active-and-revoked-same-client-grants", "No active and revoked same-client grants.")
@@ -374,7 +392,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
         )
       );
     }
-    await fixture.advanceTo(spent.tokenExpiresAt);
+    await advance(fixture, clock, spent.tokenExpiresAt);
     if (!matches(entry(await query(spent), spent), "window_closed", "permitted")) {
       return notRun(
         reason.fixture(
@@ -383,8 +401,23 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
         )
       );
     }
+    // The live grant's own token ended with the window on the real clock. Its refresh family is the product's way to a
+    // current token, so the read control uses that one; on a virtual clock the first token is still current.
+    let liveToken = live.accessToken;
+    if (clock.real) {
+      const refreshed = live.refreshToken ? await fixture.exchangeRefresh?.(live.refreshToken) : undefined;
+      if (!refreshed?.accessToken) {
+        return notRun(
+          reason.fixture(
+            "live-grant-token-after-wait",
+            "The live grant's first token ended with the single-use window and its refresh exchange gave no current token."
+          )
+        );
+      }
+      liveToken = refreshed.accessToken;
+    }
     const before = await probe.inventory(OWNER, live.clientId);
-    if (!([live, ended, spent].every(({ grantId }) => before.includes(grantId)) && (await canRead(live.accessToken)))) {
+    if (!([live, ended, spent].every(({ grantId }) => before.includes(grantId)) && (await canRead(liveToken)))) {
       return notRun(
         reason.fixture(
           "matching-inventory-and-working-read",
@@ -441,7 +474,7 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       return newAuthority();
     }
     // The denials only isolate recovery if the same read surface still works and answers with a refusal.
-    if (!(await canRead(live.accessToken))) {
+    if (!(await canRead(liveToken))) {
       return notRun(
         reason.fixture(
           "successful-unchanged-live-grant-read",
@@ -471,7 +504,8 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
       : inconclusive(
           "A read or introspection after recovery gave no authorization refusal or inactive answer (redirect or no decodable response)."
         );
-  }
+  },
+  { lifetimes: { accessTokenSeconds: RECOVERY_TOKEN_SECONDS } }
 );
 
 export const LIFECYCLE_RECOVERY_EVIDENCE_CASES = [

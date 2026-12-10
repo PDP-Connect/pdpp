@@ -11,6 +11,7 @@ import type { LifecycleClient } from "./lifecycle-case.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import { judgeDeleteProse } from "./owner-delete-prose.ts";
 import {
+  capabilityAbsent,
   entry,
   iso,
   lifecycleCase,
@@ -339,7 +340,11 @@ const compactionRestore = lifecycleCase(
   "resolved-compaction-preserves-rollback-enforcement",
   "After an erasure completes and history is compacted, a declared restore cannot reactivate ordinary reads or lose the erasure.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, deployment) => {
+    const absent = capabilityAbsent(deployment, "lifecycle-compaction");
+    if (absent) {
+      return absent;
+    }
     if (
       !(
         fixture.captureMain &&
@@ -427,7 +432,11 @@ const terminalPayload = lifecycleCase(
   "terminal-record-omits-deleted-source-value",
   "The parsed terminal record excludes an independently observed synthetic source value after the erasure completes.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, deployment) => {
+    const absent = capabilityAbsent(deployment, "lifecycle-compaction");
+    if (absent) {
+      return absent;
+    }
     const evidence = fixture.erasureEvidence;
     if (!(evidence?.readSourceSentinel && evidence.readTerminalRecord && fixture.compactLifecycleHistory)) {
       return lifecycleControlGap(

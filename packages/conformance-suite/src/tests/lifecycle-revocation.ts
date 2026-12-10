@@ -9,6 +9,7 @@ import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import {
+  capabilityAbsent,
   endedAsAnswered,
   entry,
   firstUnbound,
@@ -20,7 +21,7 @@ import {
   recorded,
   time,
 } from "./lifecycle-case.ts";
-import { endedByAssessment } from "./lifecycle-clock.ts";
+import { advance, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts";
 
 async function observeReceipt(
   fixture: LifecycleFixture,
@@ -225,6 +226,7 @@ const crashAndRetry = lifecycleCase(
         )
       );
     }
+    const clock = await lifecycleClock(fixture);
     const grant = await fixture.issue({ refresh: true });
     if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
       return crashUnverified(
@@ -232,8 +234,9 @@ const crashAndRetry = lifecycleCase(
         reason.fixture("live-refresh-family-for-retry", "A live refresh family for the retry fixture")
       );
     }
-    const choseAt = T0 + HOUR;
-    await fixture.advanceTo(T0 + 2 * HOUR);
+    // The owner's chosen time is a moment before the request is sent: the case's own start on the real clock.
+    const choseAt = clock.real ? clock.T0 : T0 + HOUR;
+    await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
     const request = { disposition: "delete" as const, reportedAt: choseAt };
     await fixture.crashAfterRetainingRevocation();
     if ((await fixture.revokeToken(grant.refreshToken, "refresh_token", request)) !== null) {
@@ -245,7 +248,7 @@ const crashAndRetry = lifecycleCase(
         )
       );
     }
-    await fixture.advanceTo(T0 + 4 * HOUR);
+    await advance(fixture, clock, clock.T0 + 4 * clock.HOUR);
     await fixture.restartAfterRevocationCrash();
     const retry = await fixture.revokeToken(grant.refreshToken, "refresh_token", request);
     const after = await query(grant);
@@ -271,7 +274,11 @@ const durableFamilyRevocation = lifecycleCase(
   "P4-family-delete-survives-takeover-and-reopen",
   "The AS keeps an acknowledged family revocation, its original erasure instruction and the owner's receipt through replica takeover and durable restart.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, deployment) => {
+    const absent = capabilityAbsent(deployment, "lifecycle-replica");
+    if (absent) {
+      return absent;
+    }
     if (
       !(
         fixture.revokeToken &&

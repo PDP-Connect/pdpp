@@ -8,9 +8,11 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
+import type { EndWindow, LifecycleClock } from "./lifecycle-clock.ts";
+import { advance, endedAtClock, lifecycleClock } from "./lifecycle-clock.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { endedWithinRequest, startOnRealClock } from "./lifecycle-real-expiry.ts";
-import { entry, iso, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
+import { capabilityAbsent, entry, iso, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
 
 // A refusal exposes no erasure instruction: the stale state may not promote or infer one.
 const ERASURE_FIELDS = /erasure|instruction_id|accepted_at|effective_at|stop_use_by/u;
@@ -23,31 +25,35 @@ function tracksInstruction(actual: Readonly<Record<string, unknown>>, before: Re
   );
 }
 
-type AwaitedEnd = { readonly detail: string } | { readonly response: PdppResponse };
+type AwaitedEnd = { readonly detail: string } | { readonly response: PdppResponse; readonly ended: EndWindow };
 
 async function holdUntilAcknowledged(
   fixture: LifecycleFixture,
   query: LifecycleClient,
   operation: "query" | "write",
   grant: LifecycleGrantFixture,
+  clock: LifecycleClock,
   endedAt: number
 ): Promise<AwaitedEnd> {
   if (!fixture.holdLifecycleRequest) {
     return { detail: "No observed barrier before the actual lifecycle authority decision." };
   }
-  await fixture.advanceTo(T0 + 2 * HOUR);
+  await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
   const barrier = await fixture.holdLifecycleRequest(operation);
   const read = operation === "query" ? query(grant) : query(grant, { pdpp_disposition: "delete" });
   const response = read.catch(() => null);
+  let window: EndWindow = { sentAt: 0, receivedAt: 0 };
   try {
     if (!(await barrier.started)) {
       return { detail: "No request reached the pre-decision barrier." };
     }
-    await fixture.advanceTo(endedAt);
+    await advance(fixture, clock, endedAt);
+    const sentAt = Date.now();
     const ended =
       operation === "query"
         ? await fixture.ownerErase(grant.grantId, "now")
         : await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" });
+    window = { sentAt, receivedAt: Date.now() };
     if (!ended.acknowledged) {
       return { detail: "The owner did not receive acknowledgement before the pending operation's decision." };
     }
@@ -55,14 +61,24 @@ async function holdUntilAcknowledged(
     await barrier.release();
   }
   const observed = await response;
-  return observed ? { response: observed } : { detail: "No result after releasing the lifecycle barrier." };
+  return observed
+    ? { response: observed, ended: window }
+    : { detail: "No result after releasing the lifecycle barrier." };
 }
 
-async function acceptsCurrentWrite(fixture: LifecycleFixture, query: LifecycleClient, client: string) {
+async function acceptsCurrentWrite(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  client: string,
+  clock: LifecycleClock
+) {
   const control = await fixture.issue({ client });
-  return (
-    control && matches(entry(await query(control, { pdpp_disposition: "delete" }), control), "revoked", "erase", T0)
-  );
+  if (!control) {
+    return false;
+  }
+  const sentAt = Date.now();
+  const answered = entry(await query(control, { pdpp_disposition: "delete" }), control);
+  return endedAtClock(clock, answered, "revoked", "erase", clock.T0, { sentAt, receivedAt: Date.now() });
 }
 
 /** The pending write must be refused by the authority recheck itself; a server error or an empty reply is no decision. */
@@ -90,6 +106,7 @@ const inFlight = (operation: "query" | "write") =>
     "A lifecycle operation received earlier but decided after an acknowledged terminal event uses the current ordered history.",
     "protocol-visible",
     async (fixture, query) => {
+      const clock = await lifecycleClock(fixture);
       const grant = await fixture.issue({});
       if (!(grant && matches(entry(await query(grant), grant), "active", "permitted"))) {
         return notRun(
@@ -99,7 +116,7 @@ const inFlight = (operation: "query" | "write") =>
           )
         );
       }
-      if (operation === "write" && !(await acceptsCurrentWrite(fixture, query, grant.clientId))) {
+      if (operation === "write" && !(await acceptsCurrentWrite(fixture, query, grant.clientId, clock))) {
         return notRun(
           reason.fixture(
             "successful-current-credential-write",
@@ -107,15 +124,18 @@ const inFlight = (operation: "query" | "write") =>
           )
         );
       }
-      const endedAt = T0 + 3 * HOUR;
-      const delayed = await holdUntilAcknowledged(fixture, query, operation, grant, endedAt);
+      const endedAt = clock.T0 + 3 * clock.HOUR;
+      const delayed = await holdUntilAcknowledged(fixture, query, operation, grant, clock, endedAt);
       if ("detail" in delayed) {
         return inconclusive(delayed.detail);
       }
-      const { response: wire } = delayed;
+      const { response: wire, ended } = delayed;
       const actual = entry(wire, grant);
       if (operation === "query") {
-        return matches(actual, "revoked", "erase", endedAt) && time(actual.assessed_at) >= endedAt
+        // The decision is computed after the acknowledged ending, so its own assessment is not before the ending it shows.
+        return endedAtClock(clock, actual, "revoked", "erase", endedAt, ended) &&
+          time(actual.assessed_at) >= time(actual.ended_at) &&
+          (!clock.real || time(actual.assessed_at) >= ended.sentAt)
           ? pass()
           : fail("A late-computed lifecycle query relied on a stale positive assessment.");
       }
@@ -123,8 +143,8 @@ const inFlight = (operation: "query" | "write") =>
       if (refusal) {
         return refusal;
       }
-      await fixture.advanceTo(T0 + 5 * HOUR);
-      return matches(entry(await query(grant), grant), "revoked", "permitted", endedAt)
+      await advance(fixture, clock, clock.T0 + 5 * clock.HOUR);
+      return endedAtClock(clock, entry(await query(grant), grant), "revoked", "permitted", endedAt, ended)
         ? pass()
         : fail("The refused write nonetheless changed the owner-recorded keep disposition.");
     }
@@ -135,7 +155,11 @@ const staleReplica = lifecycleCase(
   "D1-stale-replica-never-promotes-obsolete-advance-election",
   "A replica frozen with an advance election refuses current assessment or returns the exact authoritative earlier instruction.",
   "protocol-visible",
-  async (fixture, query) => {
+  async (fixture, query, deployment) => {
+    const absent = capabilityAbsent(deployment, "lifecycle-replica");
+    if (absent) {
+      return absent;
+    }
     if (!fixture.freezeLifecycleReplica) {
       return notRun(
         reason.control(
@@ -269,6 +293,7 @@ const faultBeforeAck = lifecycleCase(
         )
       );
     }
+    const clock = await lifecycleClock(fixture);
     const failed = await fixture.issue({});
     const control = await fixture.issue({});
     if (!(failed && control && (await fixture.ownerErase(control.grantId, "now")).acknowledged)) {
@@ -279,7 +304,7 @@ const faultBeforeAck = lifecycleCase(
         )
       );
     }
-    await fixture.advanceTo(T0 + HOUR);
+    await advance(fixture, clock, clock.T0 + clock.HOUR);
     await fixture.failNextTerminalEvidenceWrite();
     const incomplete = await fixture.ownerErase(failed.grantId, "now");
     if (incomplete.acknowledged) {
@@ -287,7 +312,7 @@ const faultBeforeAck = lifecycleCase(
         "The owner received acknowledgement despite the injected failure to durably advance currency evidence."
       );
     }
-    await fixture.advanceTo(T0 + 2 * HOUR);
+    await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
     const retry = await fixture.ownerErase(failed.grantId, "now");
     if (!retry.acknowledged) {
       return fail("Owner erasure could not complete after the bounded write fault cleared.");
@@ -309,7 +334,11 @@ const historyRetention = lifecycleCase(
   "Normal compaction with unresolved legal retention preserves the original instruction, exception and authentication bindings.",
   "adapter-observed",
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The compaction narrative keeps original and recovered grants adjacent to their independently observed lifecycle answers.
-  async (fixture, query) => {
+  async (fixture, query, deployment) => {
+    const absent = capabilityAbsent(deployment, "lifecycle-compaction");
+    if (absent) {
+      return absent;
+    }
     if (!(fixture.compactLifecycleHistory && fixture.recover && fixture.ownerReview)) {
       return lifecycleControlGap(
         fixture,

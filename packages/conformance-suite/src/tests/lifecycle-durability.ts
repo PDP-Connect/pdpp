@@ -7,7 +7,9 @@ import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
 import { stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
+import { redactCredentials } from "../harness/adapter.ts";
 import type {
+  LifecycleDeployment,
   LifecycleFixture,
   LifecycleGrantFixture,
   LifecyclePackageFixture,
@@ -15,7 +17,7 @@ import type {
 import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
@@ -38,7 +40,7 @@ import {
   restoreFromBackup,
   time,
 } from "./lifecycle-case.ts";
-import { endedByAssessment } from "./lifecycle-clock.ts";
+import { advance, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts";
 import { failedClosedAfterRestore, refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
 import {
   beforeEnding,
@@ -1060,6 +1062,40 @@ const conveyDelete = (sendReceipt: boolean) =>
     }
   );
 
+/**
+ * How long a case waits for the product to re-establish a lost history before it reads the grant (real clock only).
+ * The product answers `temporarily_unavailable` for the grant until its history is current (Core 1825), so the first
+ * answer that is not that refusal is the first recovered answer. Past the bound the case is Not run, never a pass.
+ */
+export const HISTORY_RECOVERY_BOUND = { waitMs: 30_000, pollMs: 1000 };
+
+async function firstRecoveredAnswer(
+  query: LifecycleClient,
+  grant: LifecycleGrantFixture,
+  clock: { readonly real: boolean }
+): Promise<{ readonly after: WireObject } | { readonly notRun: CaseVerdict }> {
+  const deadline = Date.now() + HISTORY_RECOVERY_BOUND.waitMs;
+  for (;;) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each read waits on the product's own recovery; the next read follows the previous answer.
+    const answered = await query(grant);
+    const unavailable = answered.status === 503 && object(answered.json).error === "temporarily_unavailable";
+    if (!(clock.real && unavailable)) {
+      return { after: entry(answered, grant) };
+    }
+    if (Date.now() >= deadline) {
+      return {
+        notRun: notRun(
+          reason.input(
+            "history-recovery-bound",
+            `The product still answered temporarily_unavailable ${Math.round(HISTORY_RECOVERY_BOUND.waitMs / 1000)} s after its history re-establishment, so the first recovered answer was not reached.`
+          )
+        ),
+      };
+    }
+    await new Promise((resolve) => setTimeout(resolve, HISTORY_RECOVERY_BOUND.pollMs));
+  }
+}
+
 const historyLoss = lifecycleCase(
   "AS-44",
   "D4-history-loss-pends-owner-action-and-fails-closed",
@@ -1074,6 +1110,7 @@ const historyLoss = lifecycleCase(
         "No history loss, authoritative recovery, and enforcement probes."
       );
     }
+    const clock = await lifecycleClock(fixture);
     const grant = await fixture.issue({ refresh: true });
     const refreshToken = grant?.refreshToken;
     if (
@@ -1083,8 +1120,10 @@ const historyLoss = lifecycleCase(
     ) {
       return notRun(reason.fixture("live-grant-before-history-loss", "No live grant or working pre-loss assessment."));
     }
-    const lossAt = T0 + 2 * HOUR;
-    await fixture.advanceTo(lossAt);
+    await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
+    // On the product's real clock the loss happens now; the ending the owner's pending action gets lies between now
+    // and the moment history is back.
+    const lossAt = clock.real ? Date.now() : clock.T0 + 2 * clock.HOUR;
     await loseHistory();
     const unavailable = await query(grant);
     const unavailableVerdict =
@@ -1117,13 +1156,27 @@ const historyLoss = lifecycleCase(
         !(introspection.active === false || introspection.error === "temporarily_unavailable");
       const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
       const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
-      if (!pending.acknowledged || shown?.stage !== "pending") {
+      // Core 1826: the AS accepts the request while its history is unavailable and shows it recorded and pending.
+      // A 2xx answer is the acceptance; a pending answer (202) is that duty's own evidence, not a completed ending.
+      const accepted = pending.acknowledged || (pending.status >= 200 && pending.status < 300);
+      if (!accepted || shown?.stage !== "pending") {
         return fail("The AS did not accept and display the owner's action as pending during history loss.");
       }
-      const restoredAt = lossAt + 2 * HOUR;
-      await fixture.advanceTo(restoredAt);
+      let restoredAt = lossAt + 2 * HOUR;
+      if (clock.real) {
+        await advance(fixture, clock, Date.now() + clock.HOUR);
+      } else {
+        await fixture.advanceTo(restoredAt);
+      }
       await restoreAuthoritativeHistory();
-      const after = entry(await query(grant), grant);
+      const recovered = await firstRecoveredAnswer(query, grant, clock);
+      if ("notRun" in recovered) {
+        return recovered.notRun;
+      }
+      const { after } = recovered;
+      if (clock.real) {
+        restoredAt = Date.now();
+      }
       const endedAt = time(after.ended_at);
       if (!(endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt))) {
         return fail("The first recovered answer was returned before applying the pending delete.");
@@ -1135,12 +1188,71 @@ const historyLoss = lifecycleCase(
   }
 );
 
-const packageCase = (requirementId: string, suffix: string, assertion: string, run: LifecycleScenario) =>
-  lifecycleCase(requirementId, suffix, assertion, "protocol-visible", (...inputs) => {
-    const support = inputs[2].capabilities?.packages;
-    return support?.supported === false && support.source.trim()
-      ? Promise.resolve(notRun(reason.input(INPUT.capability("packages"), `Packages are absent (${support.source}).`)))
-      : run(...inputs);
+/**
+ * A package scenario when the adapter declares packages absent. Core 1987 makes the extended access profile, and with it
+ * grant packages, optional; the profile says an AS signals package support by advertising
+ * `pdpp_package_disconnect_endpoint` (extended access profile, section 5). The scenario is Not applicable only when
+ * both agree: the declaration (with the product code it cites) says absent and the AS's own metadata advertises no
+ * package endpoint. A product that advertises the endpoint while the declaration says absent is a contradiction the
+ * case does not judge. `perRecord` replaces the verdict of a record the package scenario does not alone decide: Core
+ * states those records for any action, not only a package, so the absence of packages is no condition for them.
+ */
+async function packagesAbsent(
+  fixture: LifecycleFixture,
+  deployment: LifecycleDeployment,
+  perRecord: Readonly<Record<string, CaseVerdict>>
+): Promise<CaseVerdict | undefined> {
+  const support = deployment.capabilities?.packages;
+  if (!(support?.supported === false && support.source.trim())) {
+    return undefined;
+  }
+  const declared = redactCredentials(support.source.trim());
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  if (metadata.status !== 200) {
+    return notRun(
+      reason.input(
+        INPUT.capability("packages"),
+        `Packages are declared absent (${declared}), but the AS metadata that would show it was not read (HTTP ${metadata.status}).`
+      )
+    );
+  }
+  if (typeof object(metadata.json).pdpp_package_disconnect_endpoint === "string") {
+    return notRun(
+      reason.input(
+        INPUT.capability("packages"),
+        `Packages are declared absent (${declared}), but the AS metadata advertises pdpp_package_disconnect_endpoint.`
+      )
+    );
+  }
+  const verdict = notApplicable("Core line 1987: this deployment declares no grant packages and advertises none.", {
+    condition: {
+      coreLine: 1987,
+      condition: "The optional extended access profile defines owner-selected authorization, grant packages, and bounded presentation reads",
+    },
+    evidence: [
+      { source: `lifecycleDeployment ${deployment.adapterId} capabilities.packages: ${declared}`, observation: "The deployment declares grant packages absent and cites the product code." },
+      {
+        source: fixture.metadataUrl,
+        observation:
+          "The AS metadata advertises no pdpp_package_disconnect_endpoint, the signal an AS gives for package support (extended access profile, section 5).",
+      },
+    ],
+    recordEvidenceGap:
+      "A deciding observation of the same duty without a package: the records this scenario shares are decided by their other cases or stay Not run where none exists.",
+  });
+  return Object.keys(perRecord).length > 0 ? { ...verdict, byRecord: perRecord } : verdict;
+}
+
+const packageCase = (
+  requirementId: string,
+  suffix: string,
+  assertion: string,
+  run: LifecycleScenario,
+  perRecord: Readonly<Record<string, CaseVerdict>> = {}
+) =>
+  lifecycleCase(requirementId, suffix, assertion, "protocol-visible", async (...inputs) => {
+    const absent = await packagesAbsent(inputs[0], inputs[2], perRecord);
+    return absent ?? run(...inputs);
   });
 
 async function packageDisconnect(
@@ -1245,6 +1357,15 @@ async function packageDeleteIncludesEndedChild(
     : fail("The ended child was skipped or its original ending was replaced.");
 }
 
+const PARTIAL_RESULT_NEED = reason.control(
+  "lifecycleDeployment.open.failNextChildWrite",
+  "A failure of the durable write for exactly one grant of one owner action that affects several grants, with the earlier grants' writes intact"
+);
+const PARTIAL_RESULT_RECORDS: Readonly<Record<string, CaseVerdict>> = {
+  "7.23-27": notRun(PARTIAL_RESULT_NEED),
+  "7.23-28": notRun(PARTIAL_RESULT_NEED),
+};
+
 const packageDisconnectWithEndedChild = (partial: boolean) =>
   packageCase(
     "AS-44",
@@ -1289,7 +1410,11 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
       return matches(entry(await query(a), a), "revoked", "erase", T0 + HOUR)
         ? pass()
         : fail("The ended child was skipped or its original ending was replaced.");
-    }
+    },
+    // Core 1827 binds any action that affects several grants, not only a package (an owner's end of two grants is one),
+    // so without packages these records are not Not applicable: the one action this server offers over several grants
+    // needs a write failing for exactly one grant, which no whole-store fault reaches (listed for the driver).
+    partial ? PARTIAL_RESULT_RECORDS : {}
   );
 
 /** A failed prerequisite does not judge either child, and one child's result cannot decide the other. */
