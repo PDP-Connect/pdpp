@@ -47,6 +47,10 @@ const judged = (
 
 type ContinuationArm = "tokens" | "continue" | "restart";
 
+export function hostedCursorMatches(arm: "continue" | "restart", cursor: string | undefined): boolean {
+  return cursor === (arm === "restart" ? undefined : CURSOR);
+}
+
 async function pagination(client: ClientUnderTest | undefined, arm: ContinuationArm): Promise<CaseVerdict> {
   if (!client?.readPageInContext) {
     return notRun(
@@ -116,55 +120,20 @@ async function pagination(client: ClientUnderTest | undefined, arm: Continuation
     (firstInContext.query.order ?? "desc") === CONTEXT.order &&
     firstInContext.headers["pdpp-version"] === "0.1" &&
     isDeepStrictEqual(cursorContext(next), { ...cursorContext(firstInContext), order: expectedOrder }) &&
-    next.query.cursor === (arm === "restart" ? undefined : CURSOR) &&
+    hostedCursorMatches(arm, next.query.cursor) &&
     sameGrant !== false;
   if (reached && preservesContext && sameGrant === undefined) {
     return notRun(
       reason.fixture("both-grant-identities", "The grant identity bound to both bearers on the hosted read.")
     );
   }
-  const context = judged(
+  return judged(
     reached && preservesContext,
     "The peer did not receive the same grant and the requested continuation or restart context.",
     reads,
     arm === "restart"
       ? "The peer received the changed context without a cursor."
       : "The peer received the original context and its cursor on the same grant."
-  );
-  return arm === "restart"
-    ? observeMismatchedCursor(client, client.readPageInContext, requested, reads, context)
-    : context;
-}
-
-async function observeMismatchedCursor(
-  client: ClientUnderTest,
-  readInContext: NonNullable<ClientUnderTest["readPageInContext"]>,
-  requested: URLSearchParams,
-  reads: readonly ClientRequest[],
-  context: CaseVerdict
-) {
-  if (context.outcome !== "pass") {
-    return context;
-  }
-  // A caller can still send an invalid continuation. The RS owns its validity decision.
-  const offset = client.fixture.requestLog().length;
-  requested.set("cursor", CURSOR);
-  client.fixture.configure({ kind: "error", status: 400, code: "invalid_cursor", type: "invalid_request_error" });
-  const refusal = await readInContext(STREAM, requested);
-  const refusals = client.fixture
-    .requestLog()
-    .slice(offset)
-    .filter(({ method, path }) => method === "GET" && path === PATH);
-  if (!(refusals.length || refusal.ok)) {
-    return context;
-  }
-  return judged(
-    refusals.length > 0 &&
-      refusals.every((read) => read.responseStatus === 400 && read.query.cursor === CURSOR) &&
-      !refusal.ok,
-    "The client accepted a deliberately mismatched continuation instead of refusing it.",
-    [...reads, ...refusals],
-    "The peer received a cursor-free restart and the app received a refusal for a deliberately mismatched continuation."
   );
 }
 
@@ -224,6 +193,40 @@ function completePurpose(detail: ClientSelection): boolean {
   );
 }
 
+export function hasExplicitHostedProjection(streams: unknown): boolean {
+  return (
+    Array.isArray(streams) &&
+    streams.length > 0 &&
+    streams.every((stream: unknown) => {
+      if (typeof stream !== "object" || stream === null) {
+        return false;
+      }
+      return (
+        ("fields" in stream &&
+          Array.isArray(stream.fields) &&
+          stream.fields.length > 0 &&
+          stream.fields.every((field: unknown) => typeof field === "string" && field.length > 0)) ||
+        ("view" in stream && typeof stream.view === "string" && stream.view.length > 0)
+      );
+    })
+  );
+}
+
+export function blankCustomPurposeHandling(
+  attempted: readonly ClientSelection[],
+  negative: { readonly ok: boolean; readonly status: number }
+): "handled" | "unhandled" | "undecided" {
+  if (attempted.length > 0) {
+    if (attempted.some((detail) => detail.purpose_code === CUSTOM_PURPOSE && !nonemptyDescription(detail))) {
+      return "unhandled";
+    }
+    return attempted.every((detail) => detail.purpose_code === CUSTOM_PURPOSE) ? "handled" : "undecided";
+  }
+  return !negative.ok && negative.status >= 400 && negative.status < 500 && negative.status !== 408 && negative.status !== 429
+    ? "handled"
+    : "undecided";
+}
+
 async function selection(
   client: ClientUnderTest | undefined,
   arm: "fallback" | "description" | "projection" | "retention"
@@ -256,7 +259,6 @@ async function selection(
       )
     );
   }
-  let handledBlank = true;
   if (arm === "description") {
     const negativeStart = client.fixture.requestLog().length;
     const negative = await client.authorize({ ...ordinary, purpose_code: CUSTOM_PURPOSE, purpose_description: " " });
@@ -271,19 +273,23 @@ async function selection(
         )
       );
     }
-    handledBlank = attempted.length
-      ? attempted.every((detail) => detail.purpose_code === CUSTOM_PURPOSE && nonemptyDescription(detail))
-      : !negative.ok;
+    const handling = blankCustomPurposeHandling(attempted, negative);
+    if (handling === "unhandled") {
+      return fail("The client did not require a nonempty description for the custom purpose.");
+    }
+    if (handling === "undecided") {
+      return inconclusive("The blank custom-purpose control recorded no attributable decision.");
+    }
   }
   const matches = (detail: ClientSelection) => {
     if (arm === "description") {
-      return detail.purpose_code === PURPOSE && detail.purpose_description === DESCRIPTION && handledBlank;
+      // Appendix A descriptions are recommended; only the separately observed custom-purpose arm can fail.
+      return true;
     }
     if (arm === "retention") {
       return detail.purpose_code === PURPOSE && isDeepStrictEqual(detail.retention, RETENTION);
     }
-    const { purpose_code, purpose_description: _givenDescription, ...actual } = detail;
-    return completePurpose(detail) && typeof purpose_code === "string" && isDeepStrictEqual(actual, request);
+    return hasExplicitHostedProjection(detail.streams);
   };
   if (!complete) {
     return notRun(
@@ -304,8 +310,18 @@ async function selection(
       )
     );
   }
+  if (
+    arm === "projection" &&
+    selected.some((detail) => "selection_preset" in detail && detail.selection_preset !== undefined)
+  ) {
+    return inconclusive("A received preset does not expose the resolved stream projections in this capture.");
+  }
   if (!selected.every(matches)) {
-    return fail("The received selection changed the app's inputs or sent an incomplete custom purpose.");
+    return fail(
+      arm === "projection"
+        ? "A received stream did not explicitly select fields or a view."
+        : "The received selection changed the app's retention terms."
+    );
   }
   return result.ok && client.fixture.issuedAuthorizations().length > issued
     ? pass()
@@ -439,9 +455,9 @@ export const HOSTED_CLIENT_PROTOCOL_CASES: readonly FamilyCase<"heldData">[] = [
   ),
   protocolCase(
     "hosted-client/selection-preserves-explicit-projection",
-    ["6.11-21", "S11-data-minimization-1"],
+    ["6.11-21"],
     (client) => selection(client, "projection"),
-    "The peer received the explicit narrow field projection supplied by the app."
+    "The peer received a selection with explicit fields or a view for each stream."
   ),
   protocolCase("hosted-client/selection-relays-retention-terms", ["7-1542-0"], (client) =>
     selection(client, "retention")

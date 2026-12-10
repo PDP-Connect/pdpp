@@ -75,13 +75,20 @@ function sentDetails(exchange: ObservedClientSelectionExchange): readonly SentDe
 }
 
 const normalized = (value: string) => value.trim().replace(/\s+/gu, " ").replace(terminalPeriod, "").toLowerCase();
-type Decision = "observed" | "violated" | "unreadable" | "irrelevant";
+type Decision = "observed" | "permitted" | "advisory" | "violated" | "unreadable" | "irrelevant";
 
 function appendixDescription(detail: Json): Decision {
   if (typeof detail.purpose_code !== "string" || !APPENDIX_A.has(detail.purpose_code)) {
     return "irrelevant";
   }
-  return typeof detail.purpose_description === "string" && detail.purpose_description.trim() ? "observed" : "violated";
+  const description = detail.purpose_description;
+  if (typeof description === "string" && description.trim()) {
+    return "observed";
+  }
+  if (trainingDescription(detail) === "violated") {
+    return "violated";
+  }
+  return description === undefined || typeof description === "string" ? "permitted" : "unreadable";
 }
 
 function trainingDescription(detail: Json): Decision {
@@ -126,7 +133,7 @@ function structuredCommitment(detail: Json): Decision {
     return "unreadable";
   }
   if (commitments.some((claim) => equivalents.includes(normalized(claim)))) {
-    return "violated";
+    return "advisory";
   }
   // No linguistic inference for uncalibrated prose: a different wording can express the same constraint.
   return commitments.length ? "unreadable" : "observed";
@@ -139,6 +146,8 @@ function observedSelectionCase({
   missing,
   passed,
   failed,
+  permitted,
+  advisory,
 }: {
   readonly id: string;
   readonly name: string;
@@ -146,6 +155,8 @@ function observedSelectionCase({
   readonly missing: string;
   readonly passed: string;
   readonly failed: string;
+  readonly permitted?: string;
+  readonly advisory?: string;
 }): FamilyCase<"heldData"> {
   const caseId = `${id}/${name}`;
   return {
@@ -169,7 +180,13 @@ function observedSelectionCase({
           ],
         };
       }
-      const observed = checks.filter(({ result }) => result === "observed");
+      if (advisory && checks.some(({ result }) => result === "advisory")) {
+        return {
+          outcome: "not-run",
+          reason: reason.fixture("synthetic-client-selection-advisory", advisory),
+        };
+      }
+      const observed = checks.filter(({ result }) => result === "observed" || result === "permitted");
       if (!observed.length || checks.some(({ result }) => result === "unreadable")) {
         return {
           outcome: "not-run",
@@ -178,10 +195,11 @@ function observedSelectionCase({
             : reason.control("observedSelectionExchanges", missing),
         };
       }
-      const example = recordedExample({ caseId, assertion: passed, evidence: observed.map(({ receipt }) => receipt) });
+      const assertion = permitted && observed.some(({ result }) => result === "permitted") ? permitted : passed;
+      const example = recordedExample({ caseId, assertion, evidence: observed.map(({ receipt }) => receipt) });
       return {
         outcome: "pass",
-        evidence: [{ source: "Captured synthetic client selection", observation: passed }],
+        evidence: [{ source: "Captured synthetic client selection", observation: assertion }],
         ...(example && sampledPass([example])),
       };
     },
@@ -195,7 +213,9 @@ export const OBSERVED_CLIENT_CONSENT_CASES = [
     judge: appendixDescription,
     missing: "A completed synthetic client request that actually used an Appendix A purpose code.",
     passed: "The observed Appendix A request included a nonblank purpose_description field.",
-    failed: "The observed Appendix A request omitted the recommended nonblank purpose_description.",
+    failed: "The captured Appendix A request carried the AI training permission without its mandatory description.",
+    permitted:
+      "At least one Appendix A request permissibly omitted the recommended nonblank purpose_description (Core 1091).",
   }),
   observedSelectionCase({
     id: "6.6-4",
@@ -213,5 +233,7 @@ export const OBSERVED_CLIENT_CONSENT_CASES = [
       "Captured synthetic retention or access-mode terms with unambiguous equivalent wording, or no free-text commitment.",
     passed: "A captured structured-constraint request carried no free-text commitment.",
     failed: "The captured request repeated its structured retention or access-mode constraint as equivalent free text.",
+    advisory:
+      "Core 1057 recommends against duplicate commitments. The captured match is advisory and needs human review.",
   }),
 ] as const;

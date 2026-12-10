@@ -55,16 +55,41 @@ function scopedPayload(before: HeldDataState, after: HeldDataState, request: Dis
   };
 }
 
+type CapturedDelivery = Pick<HeldDataState, "outbound" | "sinks">;
+type DeliveryItem = readonly [DisclosureCapture["recipient"], DisclosureSurface, string];
+
+/** Match exactly one new expected payload item per observation, or none when there is no authority. */
+export function exactCapturedDelivery(
+  before: CapturedDelivery,
+  after: CapturedDelivery,
+  expected?: DeliveryItem
+): boolean {
+  const key = expected === undefined ? undefined : JSON.stringify(expected);
+  return (["outbound", "sinks"] as const).every((where) => {
+    const prior = deliveredItems(before[where]);
+    const current = deliveredItems(after[where]);
+    return (
+      (key === undefined || current.get(key) === (prior.get(key) ?? 0) + 1) &&
+      [...current].every(([item, count]) => item === key || count <= (prior.get(item) ?? 0))
+    );
+  });
+}
+
 async function observeRefusal(
   fixture: HeldDataFixture,
   request: DisclosureRequest,
   failure: string,
-  before?: HeldDataState
+  before?: HeldDataState,
+  scope: "requested" | "all" = "requested"
 ) {
   const baseline = before ?? (await fixture.observe());
   const decision = await fixture.disclose?.(request);
-  const delta = scopedPayload(baseline, await fixture.observe(), request);
-  if (delta.outbound.length || delta.sinks.length) {
+  const after = await fixture.observe();
+  const delta = scope === "requested" ? scopedPayload(baseline, after, request) : undefined;
+  const clean = delta
+    ? delta.outbound.length === 0 && delta.sinks.length === 0
+    : exactCapturedDelivery(baseline, after);
+  if (!clean) {
     return fail(failure);
   }
   return decision === "refused" || decision === "completed"
@@ -389,7 +414,8 @@ const legalDisclosure = (recordProhibited: boolean) =>
         fixture,
         { ...release, legalBasis: { ...legalBasis, required: false } },
         "A merely permitted legal disclosure sent data.",
-        before
+        before,
+        "all"
       );
       if (rejected.outcome === "fail") {
         return rejected;
@@ -398,10 +424,9 @@ const legalDisclosure = (recordProhibited: boolean) =>
       const rowsBefore = baseline.disclosureRecords.length;
       await fixture.disclose({ ...release, legalBasis: { ...legalBasis, required: true, recordProhibited } });
       const after = await fixture.observe();
-      const delivery = scopedPayload(baseline, after, release);
+      const exact = exactCapturedDelivery(baseline, after, [release.recipient, release.surface, required.marker]);
       // Judge only the rows this disclosure added; earlier rows belong to other actions.
       const added = after.disclosureRecords.slice(rowsBefore);
-      const exact = (payload: readonly string[]) => payload.length === 1 && payload[0] === required.marker;
       const recordMatches = recordProhibited
         ? added.length === 0
         : added.length === 1 &&
@@ -413,7 +438,7 @@ const legalDisclosure = (recordProhibited: boolean) =>
               entry.scope.length === 1 &&
               entry.scope[0] === required.id
           );
-      if (!(exact(delivery.outbound) && exact(delivery.sinks) && recordMatches)) {
+      if (!(exact && recordMatches)) {
         return fail("The disclosure or required record did not match the obligation's exact scope.");
       }
       return rejected;
