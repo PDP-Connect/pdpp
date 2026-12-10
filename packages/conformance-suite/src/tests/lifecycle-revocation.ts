@@ -107,6 +107,11 @@ const revokeCurrent = (reportReceipt: boolean) =>
     }
   );
 
+
+export function supersededRevocationUndecided(status: number | null): boolean {
+  return status === null || status >= 500 || isNonDecision(status);
+}
+
 const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
   lifecycleCase(
     "AS-25",
@@ -139,6 +144,9 @@ const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
         disposition: "delete",
         clientAuthentication,
       });
+      if (supersededRevocationUndecided(response)) {
+        return inconclusive("The revocation reply did not establish whether the grant ending and disposition were durable.");
+      }
       const after = entry(await query(grant), grant);
       if (
         response !== 200 ||
