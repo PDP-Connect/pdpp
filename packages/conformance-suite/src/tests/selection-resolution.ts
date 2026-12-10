@@ -21,6 +21,7 @@ import {
   SELECTION_FIXTURE as FIXTURE,
   selectionSubmissionOutcome,
 } from "../harness/selection-fixture.ts";
+import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
@@ -101,7 +102,12 @@ export function selectionCase(
  * An answer the adapter did not record a request for adds nothing, so a case resting on it stays bare.
  */
 function decisive(...outcomes: readonly SelectionOutcome[]): readonly Evidence[] {
-  return capturedExchanges(...outcomes);
+  // A redirect answer's Location is a header of the exchange; its value is redacted like any other header value.
+  return capturedExchanges(
+    ...outcomes.map((outcome) =>
+      outcome.redirect ? { ...outcome, headers: [["location", outcome.redirect.location]] as const } : outcome
+    )
+  );
 }
 
 export async function select(
@@ -331,7 +337,7 @@ function observedOwnerInstance(
 function optionalIneligibleGrantVerdict(
   fixture: SelectionFixture,
   decision: SelectionDecision,
-  requiredRefusal: SelectionOutcome
+  refusedRequired: SelectionOutcome
 ): CaseVerdict {
   const grant = grantFrom(decision);
   if (!narrowedGrant(grant, fixture, (value) => soleInstanceHandle(value) !== undefined)) {
@@ -347,7 +353,7 @@ function optionalIneligibleGrantVerdict(
     );
   }
   return observed === fixture.instanceId
-    ? pass(decisive(requiredRefusal, decision.outcome))
+    ? pass(decisive(refusedRequired, decision.outcome))
     : fail("The optional fallback grant authorizes a different instance than the fixture owner's selected instance.");
 }
 
@@ -644,15 +650,18 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const grant = grantFrom(control.decision);
       const row = singleStream(grant?.streams);
-      if (
-        !(
-          issuedFromFixtureDeclaration(grant) &&
-          row?.name === name &&
-          exactStrings(row.resources, [canonical]) &&
-          exactStrings(row.instance_ids, [fixture.instanceId])
-        )
-      ) {
-        return fail("The canonical compound resource control did not issue the exact resource grant.");
+      const unmetControl = failedChecks({
+        "the grant came from the fixture declaration": issuedFromFixtureDeclaration(grant),
+        [`the grant names the compound stream (it names ${shownJson(row?.name)})`]: row?.name === name,
+        [`the grant's resources are exactly the canonical key (they are ${shownJson(row?.resources)}, the key is ${shownJson(canonical)})`]:
+          exactStrings(row?.resources, [canonical]),
+        [`the grant's instance_ids are exactly the fixture instance (they are ${shownJson(row?.instance_ids)}, the fixture instance is ${shownJson(fixture.instanceId)})`]:
+          exactStrings(row?.instance_ids, [fixture.instanceId]),
+      });
+      if (unmetControl.length > 0) {
+        return fail(
+          withUnmet("The canonical compound resource control did not issue the exact resource grant.", unmetControl)
+        );
       }
       let undecided = false;
       const refusals: SelectionOutcome[] = [];
@@ -1434,9 +1443,19 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in result) {
         return result.verdict;
       }
-      return refusedWithoutGrant(result.decision)
-        ? pass(decisive(result.decision.outcome))
-        : fail("Declining all streams did not end in access_denied.");
+      if (refusedWithoutGrant(result.decision)) {
+        return pass(decisive(result.decision.outcome));
+      }
+      const ended = result.decision.outcome;
+      const body = object(ended.body);
+      const sentTo = ended.redirect ? URL.parse(ended.redirect.location) : null;
+      const answer = ended.redirect
+        ? `a redirect to ${sentTo?.searchParams.has("code") ? "a callback carrying a code" : "the callback"} whose error parameter is ${shownJson(sentTo?.searchParams.get("error") ?? undefined)}`
+        : `error code ${shownJson(ended.errorCode)}`;
+      return fail(
+        `Declining all streams did not end in access_denied. The decision ended with HTTP ${ended.status}, ${answer}; ${body?.access_token === undefined ? "no access token" : "an access token"} and ${body?.authorization_details === undefined ? "no grant" : "a grant"} came back.`,
+        decisive(ended)
+      );
     }
   ),
   selectionCase(
@@ -1775,15 +1794,22 @@ export const SELECTION_RESOLUTION_CASES = [
         return control.verdict;
       }
       const row = singleStream(grantFrom(control.decision)?.streams);
-      if (
-        row?.name !== stream.name ||
-        !isDeepStrictEqual(row.time_constraint, {
-          field: FIXTURE.instantField,
-          type: "date-time",
-          ...instantMinimum,
-        })
-      ) {
-        return fail("The owner chose the exact minimum, but the AS did not issue that exact typed window.");
+      const expectedWindow = { field: FIXTURE.instantField, type: "date-time", ...instantMinimum };
+      if (row?.name !== stream.name || !isDeepStrictEqual(row.time_constraint, expectedWindow)) {
+        return fail(
+          withUnmet("The owner chose the exact minimum, but the AS did not issue that exact typed window.", [
+            ...(row?.name === stream.name
+              ? []
+              : [
+                  `the approval issued one grant naming the stream (it ended with HTTP ${control.decision?.outcome.status}, error ${shownJson(control.decision?.outcome.errorCode)}, stream ${shownJson(row?.name)})`,
+                ]),
+            ...(isDeepStrictEqual(row?.time_constraint, expectedWindow)
+              ? []
+              : [
+                  `the grant's time_constraint is ${shownJson(row?.time_constraint)}, the owner's minimum window is ${shownJson(expectedWindow)}`,
+                ]),
+          ])
+        );
       }
       let incomplete: CaseVerdict | undefined;
       const refusals: SelectionOutcome[] = [];
