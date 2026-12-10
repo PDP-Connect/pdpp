@@ -567,6 +567,11 @@ export interface FieldRefusalFixture {
   readonly grant: IssuedGrant;
   readonly grantedField: string;
   /**
+   * An owner token scoped to the fixture's own source, for reading the current stream metadata of the fixture stream.
+   * Implement when the deployment's default owner token covers a different source. Absent: `adapter.ownerToken()`.
+   */
+  readonly ownerToken?: () => Promise<string | null>;
+  /**
    * Read correlated execution events captured independently of HTTP serialization.
    * Implement only when both source-schema and record-data access, including cache
    * reads, are instrumented. An absent correlation returns null.
