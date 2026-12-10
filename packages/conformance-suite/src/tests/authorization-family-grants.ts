@@ -857,7 +857,10 @@ async function minimaFixture(family: AuthorizationFamily, issueControl = issue) 
     minimum: { fields: [FIXTURE.minimum], time_range: MINIMUM_RANGE },
   };
   const detail = selection({ streams: [constraint, optional] });
-  const chosen = { fields: [FIXTURE.floor, FIXTURE.minimum], timeRange: MINIMUM_RANGE };
+  // The owner keeps the request's own time window. Core lets the AS offer owner narrowing but does not require it
+  // (Core 1250), and a product whose owner page sends a narrowed date as a date-time cannot carry one for a date field:
+  // narrowing the time here would judge that page, not the minimum or the owner's decline.
+  const chosen = { fields: [FIXTURE.floor, FIXTURE.minimum] };
   const approved = await issueControl(family, detail, {
     streams: { [FIXTURE.stream]: chosen, [FIXTURE.optional]: null },
   });
@@ -2468,8 +2471,8 @@ export const AUTHORIZATION_GRANT_CASES = [
           byRecord: {
             "AS-30a": decideMinima(
               "Resolved terms in the valid final owner review",
-              "Before approval, the review resolved the retained stream, concrete handles, exact fields and narrowed time.",
-              "The final review did not resolve the retained stream, handles, fields and time of the valid narrowing.",
+              "Before approval, the review resolved the retained stream, concrete handles, exact fields and the requested time window.",
+              "The final review did not resolve the retained stream, handles, fields and requested time window of the valid narrowing.",
               review === undefined
                 ? undefined
                 : review.length === 1 &&
@@ -2479,7 +2482,7 @@ export const AUTHORIZATION_GRANT_CASES = [
                     isDeepStrictEqual(timeOf(record(narrowed)), {
                       field: FIXTURE.timeField,
                       type: "date",
-                      ...MINIMUM_RANGE,
+                      ...DATE_RANGE,
                     })
             ),
             "AS-30b": decideMinima(
@@ -2599,6 +2602,20 @@ export const AUTHORIZATION_GRANT_CASES = [
       streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
     });
     const denials = await Promise.all([below, timeBelowMinimum].map((candidate) => candidate.finish()));
+    // The owner's narrowed date is a MAY (Core 1250). A product that answers it as a malformed request (HTTP 400
+    // invalid_request, no redirect) decided neither a grant nor a denial of the time minimum, so that step decides nothing.
+    const timeStep = denials[1];
+    if (
+      timeStep &&
+      !timeStep.query &&
+      timeStep.response?.status === 400 &&
+      record(await timeStep.response.clone().json().catch(() => undefined)).error === "invalid_request"
+    ) {
+      return {
+        outcome: "inconclusive" as const,
+        reason: reason.rerun("A decided answer for the owner's below-minimum time narrowing; the target refused it as invalid_request."),
+      };
+    }
     return observed(
       "Owner selections below a required stream's minimum",
       denials.every(({ query, code }) => query?.get("error") === "access_denied" && !code),

@@ -52,3 +52,29 @@ test("a case that needs a grant or a denial stays inconclusive when the page ref
   assert.notEqual(verdict.outcome, "fail");
   assert.notEqual(verdict.outcome, "pass");
 });
+
+// A target whose owner page cannot carry a narrowed date answers the approval with HTTP 400 invalid_request. Owner
+// narrowing is a MAY (Core 1250), so a case that rests on a narrowed grant has nothing to judge.
+test("a refused owner time narrowing makes a narrowed-grant case not applicable, not a fail", async () => {
+  const scenario = SELECTION_RESOLUTION_CASES.find((c) => c.caseId === "AS-53/unmet-required-time-minimum-denies");
+  assert.ok(scenario);
+  const fixture = {
+    clientId: "synthetic-client",
+    instanceId: "owner-selected",
+    submit: () =>
+      Promise.resolve({
+        outcome: { status: 200 },
+        choose: () =>
+          Promise.resolve({
+            review: {
+              shown: {},
+              approve: () =>
+                Promise.resolve({ outcome: { status: 400, errorCode: "invalid_request", body: { error: "invalid_request" } } }),
+            },
+          }),
+      }),
+  } as never as SelectionFixture;
+  const verdict = await scenario.run({ adapter: { selectionFixture: () => Promise.resolve(fixture) } } as CaseContext);
+  assert.equal(verdict.outcome, "not-applicable", JSON.stringify(verdict));
+  assert.equal(verdict.applicability?.condition?.coreLine, 1250);
+});

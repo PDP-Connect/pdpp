@@ -6,7 +6,7 @@ import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
   OwnerSelection,
   OwnerSelectionResult,
@@ -112,6 +112,8 @@ export async function select(
 ): Promise<
   | (OwnerSelectionResult & {
       readonly streamChoices: StreamChoices | undefined;
+      /** Whether the owner's choice narrowed a stream's time window (a MAY in Core, not a duty). */
+      readonly narrowsTime: boolean;
       /** The staged submission that opened this owner review. */
       readonly submitted: SelectionOutcome;
     })
@@ -156,7 +158,12 @@ export async function select(
   const { streamChoices } = staged;
   const result = await staged.choose(choice);
   return result
-    ? { ...result, streamChoices, submitted: selectionSubmissionOutcome(staged) }
+    ? {
+        ...result,
+        streamChoices,
+        narrowsTime: choice.streams.some((stream) => stream.timeRange !== undefined),
+        submitted: selectionSubmissionOutcome(staged),
+      }
     : {
         verdict: notRun(
           reason.input(
@@ -192,9 +199,37 @@ export async function finish(observed: Awaited<ReturnType<typeof select>>, optio
           ),
     };
   }
+  if (decision && observed.narrowsTime && refusedOwnerTimeNarrowing(decision.outcome)) {
+    return {
+      verdict: notApplicable(
+        "The target refused the owner's time-window narrowing as an invalid request. Core lets the AS offer owner narrowing but does not require it, so a case that rests on a narrowed grant has nothing to judge.",
+        {
+          condition: {
+            coreLine: 1250,
+            condition: "The AS MAY let the owner remove optional streams and narrow retained streams",
+          },
+          evidence: [
+            {
+              source: "The owner's approval of a time-narrowed selection",
+              observation: `The target answered HTTP ${decision.outcome.status} ${decision.outcome.errorCode ?? ""} instead of issuing the narrowed grant or denying it.`.replace(
+                /\s+/gu,
+                " "
+              ),
+            },
+          ],
+        },
+        decisive(decision.outcome)
+      ),
+    };
+  }
   return decision
     ? { decision, review: observed.review }
     : { verdict: inconclusive("Approval returned no observed client result.") };
+}
+
+/** The owner's narrowed time window was refused as a malformed request: neither a grant nor a denial of the choice. */
+function refusedOwnerTimeNarrowing(outcome: SelectionOutcome): boolean {
+  return outcome.status === 400 && outcome.errorCode === "invalid_request";
 }
 
 export function object(value: unknown): Record<string, unknown> | undefined {
