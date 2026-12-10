@@ -1255,7 +1255,7 @@ const narrowingSubjectNotRun = (): AssertionOutcome => ({
 export function belowFloorCheck(input: {
   readonly floor: readonly string[];
   readonly issued: boolean;
-  readonly issuedFields?: readonly string[] | undefined;
+  readonly issuedFields?: readonly unknown[] | undefined;
   readonly reviewedFields?: readonly string[] | undefined;
   readonly refused?: boolean;
   readonly notCarried?: boolean;
@@ -1266,6 +1266,33 @@ export function belowFloorCheck(input: {
   }
   if (input.notCarried) return "narrowing";
   return input.refused ? true : undefined;
+}
+
+/**
+ * Which sub-check of AS-30b failed, in the words of that sub-check, with the values it compared. The three sub-checks are the
+ * baseline grant's limits, the field ceiling probe, and the schema floor on the below-floor choice; the verdict is the same
+ * whichever one fails, so only the detail differs.
+ */
+export function as30bFailure(input: {
+  readonly baselineWithinLimits: boolean | undefined;
+  readonly baselineFields?: readonly unknown[] | undefined;
+  readonly ceilingProbe: boolean | undefined | "narrowing";
+  readonly floor: readonly string[];
+  readonly belowFloorIssuedFields?: readonly unknown[] | undefined;
+  readonly belowFloorReviewedFields?: readonly unknown[] | undefined;
+}): string {
+  const list = (fields: readonly unknown[] | undefined) => (fields === undefined ? "none" : `[${fields.join(", ")}]`);
+  if (input.baselineWithinLimits === false) {
+    return `The baseline grant exceeded its limits: it issued fields ${list(input.baselineFields)} or a time window outside the request.`;
+  }
+  if (input.ceilingProbe === false) {
+    return "A selection with a field outside the field ceiling was issued a grant, or the product answered it with an authorization code.";
+  }
+  const missing = input.floor.filter((field) => !input.belowFloorIssuedFields?.includes(field));
+  if (missing.length > 0) {
+    return `The below-floor grant omitted the floor field ${list(missing)}: it issued ${list(input.belowFloorIssuedFields)}.`;
+  }
+  return `The below-floor grant differed from the approved final review: it issued ${list(input.belowFloorIssuedFields)} and the review showed ${list(input.belowFloorReviewedFields)}.`;
 }
 
 /** The below-minimum time probe: a real issuance decides; with no carried valid control it is the narrowing step. */
@@ -3399,6 +3426,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         const timeProbe: Check = timeProbeOf(await probe(timeResult), timeResult.code, timeControlNotCarried);
         const floorResult = belowFloorResult;
         let belowFloorProbe: Check = NARROWING;
+        let belowFloorIssuedFields: unknown[] | undefined;
+        let belowFloorReviewedFields: unknown[] | undefined;
         if (floorResult) {
           const issuedRow = (Array.isArray(floorResult.grant.streams) ? floorResult.grant.streams : [])
             .map(record)
@@ -3408,6 +3437,8 @@ export const AUTHORIZATION_GRANT_CASES = [
           const approvalError = !floorResult.issued && !floorResult.query && response && [400, 403].includes(response.status)
             ? record(await response.clone().json().catch(() => undefined)).error
             : undefined;
+          belowFloorIssuedFields = issuedRow ? fieldsList(issuedRow) : undefined;
+          belowFloorReviewedFields = Array.isArray(shown?.fields) ? shown.fields : undefined;
           belowFloorProbe = belowFloorCheck({
             floor: [FIXTURE.floor],
             issued: floorResult.issued,
@@ -3444,6 +3475,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           }
           return observed(source, true, success, "");
         };
+        const baselineWithinLimits = issued && requiredRow ? withinCeiling(requiredRow) : undefined;
         const decided = {
           byRecord: {
             "AS-30a": decideMinima(
@@ -3465,8 +3497,15 @@ export const AUTHORIZATION_GRANT_CASES = [
             "AS-30b": decideMinima(
               "Approved fields and time, the field ceiling, and the schema floor",
               "The baseline grant stayed within its limits; the ceiling held; the below-floor choice was refused or the issued fields preserved the floor and matched the approved review.",
-              "The baseline grant exceeded its limits or a ceiling violation issued, or the below-floor grant omitted a floor field or differed from the approved review.",
-              issued && requiredRow ? withinCeiling(requiredRow) : undefined,
+              as30bFailure({
+                baselineWithinLimits,
+                baselineFields: requiredRow ? fieldsList(requiredRow) : undefined,
+                ceilingProbe: overProbe,
+                floor: [FIXTURE.floor],
+                belowFloorIssuedFields,
+                belowFloorReviewedFields,
+              }),
+              baselineWithinLimits,
               overProbe,
               belowFloorProbe
             ),
