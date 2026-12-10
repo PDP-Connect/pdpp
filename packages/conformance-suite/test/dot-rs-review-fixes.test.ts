@@ -15,9 +15,10 @@ import type { PdppResponse } from "../src/harness/http.ts";
 import { makeContext } from "../src/harness/runner.ts";
 import { allApplicableMustsTestedAndPassed } from "../src/report/result.ts";
 import { RECORD_SYNC_CASES } from "../src/tests/record-sync.ts";
+import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { ACCESS_CASES } from "../src/tests/resource-family-access.ts";
 import { Observation } from "../src/tests/resource-family-kit.ts";
-import { legacyOutcomeName, legacyStop } from "./legacy-outcome-kit.ts";
+import { legacyOutcomeName, legacyStop, runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const ORIGIN = "https://fixture.invalid";
 const FAMILY = {
@@ -316,4 +317,106 @@ test("an empty optional freshness list is not a client metadata failure", async 
   } as unknown as ResourcesFamily;
   const found = await records("RS-15a/client-stream-metadata-is-a-grant-projection", issuing);
   assert.equal(legacyOutcomeName(found["8.L2110f"]?.outcome), "pass");
+});
+
+// A withheld field named in any schema member (required, definitions, dependentRequired) is a leak as much as one in properties.
+for (const [label, extra, leaks] of [
+  ["clean", {}, false],
+  ["required", { required: ["id", "created_at"] }, true],
+  ["definitions", { definitions: { hidden: { properties: { created_at: {} } } } }, true],
+  ["dependentRequired", { dependentRequired: { id: ["created_at"] } }, true],
+  ["required of granted fields only", { required: ["id"] }, false],
+] as const) {
+  test(`client metadata that names a withheld field in schema ${label} ${leaks ? "fails" : "passes"} the closed projection`, async (t) => {
+    const grants = [["id", "title"]];
+    t.mock.method(Observation.prototype, "adopt", function (this: Observation) {
+      this.cite("In-process metadata reply adopted for freshness");
+    });
+    t.mock.method(Observation.prototype, "get", function (this: Observation) {
+      this.cite("In-process client metadata fixture");
+      const fields = grants[0] ?? [];
+      return Promise.resolve(
+        reply(200, {
+          object: "stream_metadata",
+          name: "items",
+          schema: { properties: Object.fromEntries(fields.map((field) => [field, {}])), ...extra },
+          freshness: [],
+        })
+      );
+    });
+    const issuing = {
+      ...FAMILY,
+      grant: (streams: readonly { name: string; fields: readonly string[] }[]) =>
+        Promise.resolve({
+          token: "inert-fixture",
+          grantId: "fixture-grant",
+          issuedGrant: {
+            grant_id: "fixture-grant",
+            streams: streams.map(({ name }) => ({ name, fields: ["id", "title"] })),
+          },
+        }),
+    } as unknown as ResourcesFamily;
+    const found = await records("RS-15a/client-stream-metadata-is-a-grant-projection", issuing);
+    assert.equal(
+      legacyOutcomeName(found["8.L2110a"]?.outcome),
+      leaks ? "fail" : "pass",
+      JSON.stringify(found["8.L2110a"])
+    );
+  });
+}
+
+// RS-9a: Core 2234 rejects every client-token filter. A rejection only counts beside a list the same grant is served.
+const LIST = {
+  object: "list",
+  data: [{ object: "record", id: "r1", data: { id: "r1", title: "t" } }],
+  has_more: false,
+};
+const INVALID_REQUEST = { error: { code: "invalid_request", message: "filters are not supported" } };
+
+function filterFixture(
+  t: TestContext,
+  answer: (filters: readonly string[]) => PdppResponse,
+  asked: string[] = []
+): void {
+  t.mock.method(Observation.prototype, "adopt", function (this: Observation) {
+    this.cite("In-process reply adopted");
+  });
+  t.mock.method(
+    Observation.prototype,
+    "get",
+    function (this: Observation, _family: ResourcesFamily, _path: string, options?: Parameters<Observation["get"]>[2]) {
+      this.cite("In-process list fixture");
+      const filters = Object.keys(options?.query ?? {}).filter((name) => name.startsWith("filter["));
+      asked.push(...filters);
+      return Promise.resolve(answer(filters));
+    }
+  );
+}
+
+async function rs9a(): Promise<string | undefined> {
+  const testCase = RESOURCE_CASES.find((entry) => entry.caseId === "RS-9a/filter-rejected-before-declaration");
+  assert.ok(testCase);
+  const results = await runLegacyFamilyAssertions(testCase, { families: { resources: FAMILY } });
+  const result = results.find((entry) => entry.caseId.endsWith("@RS-9a"));
+  assert.ok(result, JSON.stringify(results));
+  return legacyOutcomeName(result.outcome);
+}
+
+test("RS-9a passes a product that rejects every client filter beside a served control list, and probes declared fields", async (t) => {
+  const asked: string[] = [];
+  filterFixture(t, (filters) => (filters.length ? reply(400, INVALID_REQUEST) : reply(200, LIST)), asked);
+  assert.equal(await rs9a(), "pass");
+  assert.ok(asked.includes("filter[title]") && asked.includes("filter[id][gte]"), asked.join(","));
+});
+
+test("RS-9a fails a product that serves filters on a declared field and rejects only unknown fields", async (t) => {
+  filterFixture(t, (filters) =>
+    filters.some((name) => name.includes("no_such_field")) ? reply(400, INVALID_REQUEST) : reply(200, LIST)
+  );
+  assert.equal(await rs9a(), "fail");
+});
+
+test("RS-9a is not a pass when the product rejects every list request, filtered or not", async (t) => {
+  filterFixture(t, () => reply(400, INVALID_REQUEST));
+  assert.notEqual(await rs9a(), "pass");
 });

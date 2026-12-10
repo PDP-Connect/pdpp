@@ -2012,75 +2012,18 @@ function capturedTokenDigestStorage(storage: CapturedLifecycleDuties["storage"])
       );
 }
 
-function capturedLifecycleDisablement(disablement: CapturedLifecycleDuties["disablement"]): AssertionOutcome {
-  if (disablement?.coveredIssuedCredential && disablement.decision === "accepted-after-disable") {
-    return observed(
-      "Lifecycle disablement (Core 1716)",
-      false,
-      "",
-      "A disabled credential still authenticated the lifecycle operation."
-    );
-  }
-  if (
-    disablement?.coveredIssuedCredential &&
-    !disablement.previouslyPresented &&
-    disablement.decision === "refused-because-disabled"
-  ) {
-    return observed(
-      "Lifecycle disablement (Core 1716)",
-      true,
-      "A previously unused issued credential could be disabled and was refused.",
-      ""
-    );
-  }
-  return unresolved(
-    "Lifecycle disablement",
-    "A decided observation for an issued credential not previously used for lifecycle"
-  );
-}
-
-function capturedLifecycleRetry(retry: CapturedLifecycleDuties["retry"]): AssertionOutcome {
-  if (
-    !(retry?.coveredFullRetryIntervals && Number.isSafeInteger(retry.independentClientGrantPairs)) ||
-    retry.independentClientGrantPairs < 1
-  ) {
-    return unresolved("Lifecycle query admission", "A complete retry interval for a qualifying grant and client");
-  }
-  if (retry.admission === "excluded-by-policy") {
-    return observed(
-      "Lifecycle query admission (Core 1739)",
-      false,
-      "",
-      "The policy excluded a qualifying client-grant pair throughout a retry interval."
-    );
-  }
-  if (retry.admission === "each-admitted" && retry.independentClientGrantPairs > 1) {
-    return observed(
-      "Lifecycle query admission (Core 1739)",
-      true,
-      "Each separately observed client-grant pair admitted a query inside its interval.",
-      ""
-    );
-  }
-  return unresolved(
-    "Lifecycle query admission",
-    "Independent, decided query admission for more than one client-grant pair"
-  );
-}
-
-function capturedLifecycleClause(label: string, result: boolean | undefined): AssertionOutcome {
-  return typeof result === "boolean"
-    ? observed(label, result, "The captured result met this duty.", "The captured result contradicted this duty.")
-    : unresolved(label, "A separately captured deciding observation");
-}
-
-/** Only complete observations decide the aggregate Core 2555 duty; narrower records remain independent. */
+/**
+ * The aggregate Core 2555 duty rests on what the product answered in this run: the retired-token query, its state, the
+ * write refusal and the held-data readback. The remaining clauses (digest-only storage, disablement, per-client retry
+ * admission, advertisement, every query state, current write authentication, indistinguishable invalid_grant answers,
+ * first-receipt reporting) have no observation here, so a target's own report of them (capturedLifecycleDuties) never
+ * decides: the aggregate is Not verified when every observed arm passes, and Fail when one contradicts.
+ */
 export function retiredPublicLifecycleOutcomes(
   query: AssertionOutcome,
   write: AssertionOutcome,
   held: AssertionOutcome,
-  queryState: AssertionOutcome = query,
-  captured?: CapturedLifecycleDuties | null
+  queryState: AssertionOutcome = query
 ) {
   const writeContradiction = [write, held].find(({ outcome }) => outcome === "fail");
   const writeRecord: AssertionOutcome =
@@ -2093,36 +2036,10 @@ export function retiredPublicLifecycleOutcomes(
     byRecord: {
       "AS-39":
         aggregateContradiction ??
-        (captured
-          ? lifecycleArms([
-              query,
-              queryState,
-              writeRecord,
-              capturedTokenDigestStorage(captured.storage),
-              capturedLifecycleDisablement(captured.disablement),
-              capturedLifecycleRetry(captured.retry),
-              capturedLifecycleClause("Lifecycle operation is provided and advertised", captured.advertisedAndProvided),
-              capturedLifecycleClause(
-                "Covering access and refresh token queries in every specified state",
-                captured.coveringQueryStates
-              ),
-              capturedLifecycleClause(
-                "Current public and confidential write authentication",
-                captured.currentWriteAuthentication
-              ),
-              capturedLifecycleClause(
-                "Indistinguishable invalid-grant answers",
-                captured.indistinguishableInvalidGrant
-              ),
-              capturedLifecycleClause(
-                "The delete report records only the first receipt",
-                captured.firstReceiptReportedOnly
-              ),
-            ])
-          : unresolved(
-              "Retired-token query, disposition write and authenticated held-data query",
-              "Complete lifecycle decisions and separate digest-storage, disablement and per-client retry interval evidence"
-            )),
+        unresolved(
+          "Retired-token query, disposition write and authenticated held-data query",
+          "Product answers, in this run, for digest-only storage, disablement, per-client retry admission, every query state, current write authentication, indistinguishable invalid_grant answers and first-receipt reporting"
+        ),
       "7.21-6": query,
       "7-1714-0": writeRecord,
       "7-1714-3": writeRecord,
@@ -2227,8 +2144,7 @@ const historicalQuery = defineCase(
       "Held-data disposition stayed permitted.",
       "Authenticated readback contradicted the expected unchanged held-data disposition."
     );
-    const captured = await family.capturedLifecycleDuties?.();
-    return retiredPublicLifecycleOutcomes(queryRecord, writeRecord, heldRecord, queryState, captured);
+    return retiredPublicLifecycleOutcomes(queryRecord, writeRecord, heldRecord, queryState);
   },
   ["7.21-6", "7-1714-0", "7-1714-3"],
   "per-record"
@@ -3461,9 +3377,18 @@ async function bindingsToClient(
   if (answer === undefined) {
     return unresolved(source, "An introspection answer to the client's own credential");
   }
+  // Positive control: the product answered the client's own credential with a decoded introspection response (HTTP 200
+  // and a boolean active). An unavailable, refused or undecodable answer lacks the member only because nothing was read.
+  const answered = object(answer.body);
+  if (answer.status !== 200 || typeof answered.active !== "boolean") {
+    return unresolved(
+      source,
+      `A decoded introspection answer (HTTP 200 with a boolean active) to the client's own credential, not HTTP ${answer.status}`
+    );
+  }
   return observed(
     source,
-    !("pdpp_instance_bindings" in object(answer.body)),
+    !("pdpp_instance_bindings" in answered),
     `The token response carried no pdpp_instance_bindings, and the introspection endpoint answered the client's own credential with HTTP ${answer.status} and no pdpp_instance_bindings.`,
     `The introspection endpoint answered the client's own credential with HTTP ${answer.status} and pdpp_instance_bindings.`
   );
@@ -3483,7 +3408,8 @@ const introspectionMembers = defineCase(
     const granted = await issue(family, as);
     const status = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
     const { body } = status;
-    const decoded = Object.keys(body).length > 0;
+    // A decoded answer is a successful one: an error body (429, 503, 401) is not the response whose members are judged.
+    const decoded = Object.keys(body).length > 0 && (status.status === undefined || status.status === 200);
     const details = rows(body.authorization_details);
     const source = "Token introspection for the issued client token";
     const member = (matches: boolean, success: string, failure: string) =>
