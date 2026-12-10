@@ -1296,7 +1296,11 @@ it("observes the stand-in's original recovery construction independently of peer
   }
 });
 
-// Case level: the real cases against a minimal metadata server.
+// Case level: the real cases against a minimal metadata server. D2d is judged over HTTP, not from records, so the
+// record-based loops below leave it out; the HTTP tests at the end of this file cover it.
+const WIRE_RECORD_CASES = LIFECYCLE_WIRE_OBSERVATION_CASES.filter(
+  ({ caseId }) => !caseId.endsWith("D2d-observed-malformed-requests-are-rejected-with-invalid-request")
+);
 async function withMetadata<T>(run: (metadataUrl: string, origin: string) => Promise<T>): Promise<T> {
   const server = createServer((_req, res) => {
     res.writeHead(200, { "Content-Type": "application/json" });
@@ -1369,7 +1373,7 @@ const targetFor = (
 const outcomes = (wire: ((origin: string) => LifecycleWireTrace | null) | undefined) =>
   withMetadata(async (metadataUrl, origin) => {
     const results: Record<string, { outcome: string; detail: string }> = {};
-    for (const scenario of LIFECYCLE_WIRE_OBSERVATION_CASES) {
+    for (const scenario of WIRE_RECORD_CASES) {
       // biome-ignore lint/performance/noAwaitInLoops: Each case opens and closes its own fixture.
       const result = await runCase(scenario, makeContext(targetFor(wire, metadataUrl, origin), []));
       results[scenario.caseId] = { outcome: legacyOutcomeName(result.outcome), detail: legacyDetail(result) };
@@ -1421,7 +1425,7 @@ it("never passes a deployment on synthetic fixture records, absent records or a 
       },
     };
     const results: string[] = [];
-    for (const scenario of LIFECYCLE_WIRE_OBSERVATION_CASES) {
+    for (const scenario of WIRE_RECORD_CASES) {
       // biome-ignore lint/performance/noAwaitInLoops: Each case opens and closes its own fixture.
       results.push((await runCase(scenario, makeContext(target, []))).outcome);
     }
@@ -1463,10 +1467,6 @@ it("fails each case when the operator's own records show the departure the case 
     ],
   ];
   const clientGuards: readonly [string, (trace: MutableTrace) => void][] = [
-    [
-      "AS-39/D2d-observed-malformed-requests-are-rejected-with-invalid-request",
-      (t) => Object.assign(t.decisions.find((row) => row.transactionId === "f-both") ?? {}, { status: 200 }),
-    ],
     [
       "CL-21/observed-client-names-grants-as-lifecycle-requires",
       (t) => tweak(t, "ok-write", withForm({ grantIdCount: 2 })),
@@ -1546,4 +1546,102 @@ it("rejects a synthetic trace that claims a live source", async () => {
     const observed = await runCase(scenario, makeContext(target, []));
     assert.equal(observed.observation?.wireTraceSource, "seeded");
   });
+});
+
+// D2d is judged over HTTP. These stubs answer the malformed lifecycle POSTs the case sends; the case must judge
+// the answer and cite each exchange it decided on.
+interface Reply {
+  readonly body: unknown;
+  readonly status: number;
+}
+const INVALID_REQUEST: Reply = { status: 400, body: { error: "invalid_request", error_description: "malformed" } };
+
+async function withLifecycleAs<T>(
+  answer: (raw: string, contentType: string) => Reply,
+  run: (metadataUrl: string, origin: string) => Promise<T>
+): Promise<T> {
+  const server = createServer((req, res) => {
+    const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    let raw = "";
+    req.on("data", (chunk: Buffer) => {
+      raw += chunk.toString("utf8");
+    });
+    req.on("end", () => {
+      const reply =
+        req.method === "POST"
+          ? answer(raw, String(req.headers["content-type"] ?? ""))
+          : {
+              status: 200,
+              body: { issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin}/lifecycle` },
+            };
+      res.writeHead(reply.status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(reply.body));
+    });
+  });
+  await listenLoopback(server);
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    return await run(`${origin}/.well-known/oauth-authorization-server`, origin);
+  } finally {
+    await closeLoopback(server);
+  }
+}
+
+const runMalformedCase = (metadataUrl: string, origin: string) => {
+  const scenario = LIFECYCLE_WIRE_OBSERVATION_CASES.find(({ caseId }) =>
+    caseId.endsWith("D2d-observed-malformed-requests-are-rejected-with-invalid-request")
+  );
+  assert.ok(scenario);
+  return runCase(scenario, makeContext(targetFor(undefined, metadataUrl, origin), []));
+};
+
+it("passes D2d when the AS answers every malformed lifecycle request with 400 invalid_request, citing each exchange", async () => {
+  const bodies: { contentType: string; raw: string }[] = [];
+  const result = await withLifecycleAs(
+    (raw, contentType) => {
+      bodies.push({ contentType, raw });
+      return INVALID_REQUEST;
+    },
+    (metadataUrl, origin) => runMalformedCase(metadataUrl, origin)
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  assert.equal(bodies.length, 7);
+  assert.ok(bodies.some(({ contentType }) => contentType === "application/json"));
+  assert.equal(result.evidence?.length, 8, "discovery plus one exchange per malformed request");
+});
+
+it("fails D2d when the AS accepts the request that carries both report and pdpp_disposition", async () => {
+  const result = await withLifecycleAs(
+    (raw) =>
+      raw.includes("pdpp_disposition=delete") && raw.includes("report=")
+        ? { status: 200, body: { grants: [] } }
+        : INVALID_REQUEST,
+    (metadataUrl, origin) => runMalformedCase(metadataUrl, origin)
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  assert.ok(legacyDetail(result).includes("both report and pdpp_disposition"), legacyDetail(result));
+  assert.ok(result.evidence?.length, "the refused request is cited");
+});
+
+it("fails D2d when the AS answers a malformed request 401 or with another error code", async () => {
+  for (const reply of [
+    { status: 401, body: { error: "invalid_client" } },
+    { status: 400, body: { error: "invalid_grant" } },
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each stub is its own metadata server.
+    const result = await withLifecycleAs(
+      () => reply,
+      (metadataUrl, origin) => runMalformedCase(metadataUrl, origin)
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "fail", JSON.stringify(reply));
+    assert.ok(legacyDetail(result).includes("Core 1709"), legacyDetail(result));
+  }
+});
+
+it("leaves D2d not verified when the AS gives no decision on a malformed request", async () => {
+  const result = await withLifecycleAs(
+    () => ({ status: 429, body: { error: "rate_limited" } }),
+    (metadataUrl, origin) => runMalformedCase(metadataUrl, origin)
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });

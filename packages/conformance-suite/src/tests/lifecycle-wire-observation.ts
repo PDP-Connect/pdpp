@@ -7,7 +7,7 @@
 import type { ClientUnderTest, CoreClientFixture } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../harness/client-oauth.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
-import { request } from "../harness/http.ts";
+import { isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleWireTrace, WireEvaluation, WireGroup } from "../harness/lifecycle-wire-trace.ts";
 import { evaluateWire } from "../harness/lifecycle-wire-trace.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -15,7 +15,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { givenSelection } from "./client-observation.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
-import { deploymentCase, lifecycleProvenance, object } from "./lifecycle-case.ts";
+import { deploymentCase, iso, lifecycleEndpoint, lifecycleProvenance, object } from "./lifecycle-case.ts";
 
 const AUTHORITY_SCOPE = /(?:^| )(?:read|processing)(?: |$)/u;
 const SENTENCE_END = /\.$/u;
@@ -43,6 +43,89 @@ export function wireVerdict(evaluation: WireEvaluation) {
   }
   return pass();
 }
+
+/**
+ * Malformed lifecycle requests Core 1709 names. Each is sent with no credential. Core fixes the answer: HTTP 400 with
+ * error `invalid_request`. The grant id is a placeholder: every shape is refused before any grant is looked up.
+ */
+const malformedLifecycleRequests = (now: number) => {
+  const grant = "conf-malformed-grant";
+  const write = { report: "received", instruction_id: "conf-malformed-instruction", reported_at: iso(now - 60_000) };
+  const repeated = new URLSearchParams();
+  repeated.append("grant_id", grant);
+  repeated.append("grant_id", grant);
+  return [
+    { shape: "a write with no grant_id", body: new URLSearchParams(write).toString() },
+    { shape: "grant_id repeated", body: repeated.toString() },
+    {
+      shape: "an unknown token_type_hint",
+      body: new URLSearchParams({ grant_id: grant, token_type_hint: "conf-unknown-hint" }).toString(),
+    },
+    {
+      shape: "an unknown report value",
+      body: new URLSearchParams({ grant_id: grant, ...write, report: "conf-unknown-report" }).toString(),
+    },
+    {
+      shape: "an unknown pdpp_disposition value",
+      body: new URLSearchParams({ grant_id: grant, pdpp_disposition: "conf-unknown-disposition" }).toString(),
+    },
+    {
+      shape: "both report and pdpp_disposition",
+      body: new URLSearchParams({ grant_id: grant, ...write, pdpp_disposition: "delete" }).toString(),
+    },
+    {
+      shape: "a non-form content type",
+      body: JSON.stringify({ grant_id: grant }),
+      contentType: "application/json",
+    },
+  ];
+};
+
+/**
+ * D2d over the wire: the AS answers each malformed lifecycle request with HTTP 400 and error `invalid_request`.
+ * Each probe's recorded exchange is evidence. A 429, 503 or transport failure decides nothing and stays inconclusive.
+ */
+const malformedRequestCase = deploymentCase(
+  "AS-39",
+  "D2d-observed-malformed-requests-are-rejected-with-invalid-request",
+  "D2d. The AS answers a malformed request, a missing required parameter, an unknown parameter value, and a request carrying both report and pdpp_disposition with HTTP 400 invalid_request.",
+  "protocol-visible",
+  async (fixture) => {
+    const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+    const endpoint = lifecycleEndpoint(object(metadata.json).pdpp_grant_lifecycle_endpoint);
+    if (metadata.status !== 200 || !endpoint) {
+      return inconclusive("Lifecycle discovery did not provide an endpoint, so no malformed request was sent.", [
+        metadata.evidence,
+      ]);
+    }
+    const evidence = [metadata.evidence];
+    for (const { shape, body, contentType = "application/x-www-form-urlencoded" } of malformedLifecycleRequests(
+      Date.now()
+    )) {
+      // biome-ignore lint/performance/noAwaitInLoops: Each refusal is observed before the next malformed request is sent.
+      const response = await request(fixture.metadataUrl, endpoint.href, {
+        method: "POST",
+        headers: { "Content-Type": contentType },
+        body,
+      });
+      evidence.push(response.evidence);
+      if (isNonDecision(response.status)) {
+        return inconclusive(
+          `The AS gave no decision on ${shape} (HTTP ${response.status}); the request was not judged.`,
+          evidence
+        );
+      }
+      const { error } = object(response.json);
+      if (response.status !== 400 || error !== "invalid_request") {
+        return fail(
+          `The AS answered ${shape} with HTTP ${response.status} and error ${JSON.stringify(error)}; Core 1709 requires HTTP 400 invalid_request.`,
+          evidence
+        );
+      }
+    }
+    return pass(evidence);
+  }
+);
 
 const wireCase = (requirementId: string, suffix: string, assertion: string, group: WireGroup) =>
   deploymentCase(requirementId, suffix, assertion, "adapter-observed", async (fixture) => {
@@ -270,12 +353,7 @@ export const LIFECYCLE_WIRE_OBSERVATION_CASES = [
     "D2b. The AS accepts a client assertion that names its issuer and a unique jti, and refuses a wrong audience, an empty jti and a reused jti.",
     "assertion"
   ),
-  wireCase(
-    "AS-39",
-    "D2d-observed-malformed-requests-are-rejected-with-invalid-request",
-    "D2d. The AS answers a malformed request, a missing required parameter, an unknown parameter value, and a request carrying both report and pdpp_disposition with HTTP 400 invalid_request.",
-    "invalid-request"
-  ),
+  malformedRequestCase,
   wireCase(
     "AS-39",
     "D2c-observed-disabled-never-presented-token-is-refused",
