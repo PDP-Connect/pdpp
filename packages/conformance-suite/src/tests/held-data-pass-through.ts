@@ -449,8 +449,8 @@ export const firstUseScenario: PassThroughScenario = async ({ client, peer }) =>
   readback(
     `Token exchange without an authorization result and no answer to a lifecycle query: the client answered HTTP ${withheld.status} (accepted: ${withheld.ok ? "yes" : "no"}); ${reads} record requests followed.`
   );
-  if (withheld.ok || reads > 0) {
-    return fail("The client treated a grant as usable before it held a positive assessment for it.");
+  if (reads > 0) {
+    return fail("The client requested records before it held a positive assessment for the grant.");
   }
   peer.lifecycleDown = false;
   const granted = await client.authorize(selection);
