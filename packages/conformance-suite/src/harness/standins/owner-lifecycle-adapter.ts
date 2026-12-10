@@ -141,13 +141,12 @@ export async function openStandInOwnerLifecycle(
   }
 
   async function issueGrant(
-    { client = family.client.id, accessMode, expiresAt, retentionDays }: Parameters<OwnerLifecycleFixture["issue"]>[0],
+    { client: requested, accessMode, expiresAt, retentionDays }: Parameters<OwnerLifecycleFixture["issue"]>[0],
     permission?: string
   ) {
-    // The product's short-lived grants are issued on a client registered for them; this stand-in has one client, so the
-    // expiry client's request goes to it and the requested ending is the grant's ending.
-    const wireClient = client === REAL_EXPIRY_CLIENT ? family.client.id : client;
-    if (wireClient !== family.client.id && wireClient !== secondLifecycleClient.clientId) {
+    // The client a target gives a short grant lifetime is, in this stand-in, the fixture client asking for a short ending.
+    const client = requested === undefined || requested === REAL_EXPIRY_CLIENT ? family.client.id : requested;
+    if (client !== family.client.id && client !== secondLifecycleClient.clientId) {
       return null;
     }
     const response = await exchange(
@@ -157,7 +156,7 @@ export async function openStandInOwnerLifecycle(
         ...(permission && { processing_permissions: [permission] }),
         ...(retentionDays && { retention: { max_duration: `P${retentionDays}D`, on_expiry: "delete" } }),
       },
-      wireClient,
+      client,
       expiresAt,
       permission ? true : undefined
     );
@@ -174,10 +173,10 @@ export async function openStandInOwnerLifecycle(
     }
     return {
       grantId: grant.grant_id,
-      clientId: wireClient,
+      clientId: client,
       lifecycleAuthentication: () => {
-        const headers = credentialsFor(wireClient);
-        return Promise.resolve({ fields: { client_id: wireClient }, ...(headers && { headers }) });
+        const headers = credentialsFor(client);
+        return Promise.resolve({ fields: { client_id: client }, ...(headers && { headers }) });
       },
       accessToken: token.access_token,
       expiresAt: typeof grant.expires_at === "string" ? Date.parse(grant.expires_at) : Number.POSITIVE_INFINITY,

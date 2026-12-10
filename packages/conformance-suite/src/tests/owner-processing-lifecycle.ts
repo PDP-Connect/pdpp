@@ -8,6 +8,7 @@ import type { LifecycleProcessingProfile } from "../harness/processing-lifecycle
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { REAL_EXPIRY_CLIENT } from "./lifecycle-real-expiry.ts";
 import type { Query } from "./owner-lifecycle-kit.ts";
 import {
   available,
@@ -277,7 +278,9 @@ const expiry = ownerCase("reads-and-processing-end-at-expiry", ["P6-1"], async (
   const { permissions } = await processingInventory(fixture);
   const expiresAt = requestedGrantEndingMs();
   if (permissions.length === 0) {
-    const grant = await issue(fixture, { expiresAt });
+    // The grant is issued on the client the target gives a short lifetime (about 20 s): the ending that decides the case
+    // is the one the product answers, and the case waits for it on the real clock.
+    const grant = await issue(fixture, { client: REAL_EXPIRY_CLIENT, expiresAt });
     answeredEnding(grant);
     const read = await expiryReads(fixture, query, grant);
     const ordinary = observed(

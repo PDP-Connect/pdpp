@@ -14,11 +14,11 @@ import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { REVOCATION_PROPAGATION } from "../src/tests/lifecycle-case.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
+import { realExpiry } from "../src/tests/lifecycle-real-expiry.ts";
 import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import type { Patch } from "./fixtures/lifecycle-decided.ts";
 import { expectOutcomes, targetWith } from "./fixtures/lifecycle-decided.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
-import { realExpiry } from "../src/tests/lifecycle-real-expiry.ts";
 
 // The short grants these cases watch end on the real clock; the stand-in has no latency, so the waits stay short.
 realExpiry.lifetimeMs = 3200;
@@ -401,11 +401,9 @@ function editLifecycle(t: TestContext, edit: EditLifecycle) {
   });
 }
 
-it("D2 needs a token past its own expiry, so it is not run rather than passed on a moved clock", async () => {
+it("D2 waits for its short grant's token to expire and decides from the answers the expired token gets", async () => {
   const result = await lifecycleRecord("D2-expired-token-and-indistinguishable-grant-errors");
-  assert.equal(result.outcome, "not-run");
-  assert.equal(result.reason?.code, "control:clock");
-  assert.match(result.reason?.text ?? "", /past its own expiry/u);
+  assert.equal(result.outcome, "pass", JSON.stringify(result.reason));
 });
 
 it("D5 instruction delivery and temporary history loss are reported independently", async (t) => {

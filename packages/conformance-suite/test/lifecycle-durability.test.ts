@@ -15,11 +15,11 @@ import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
 import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
+import { realExpiry } from "../src/tests/lifecycle-real-expiry.ts";
 import { LIFECYCLE_RECORDED_EVENT_CASES } from "../src/tests/lifecycle-recorded-events.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retention-reports.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
-import { realExpiry } from "../src/tests/lifecycle-real-expiry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
 import { json, lifecycleTarget, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
@@ -32,12 +32,6 @@ realExpiry.marginMs = 600;
 
 const CASE_THREW = /Case threw/u;
 
-// These cases reach their state only by moving the target's clock, which the suite may not do. They are not run
-// (control:clock), so the stand-in's moved clock can neither pass them nor prove a defect caught.
-const CLOCK_BARRED = [
-  "AS-39/D2-expired-token-and-indistinguishable-grant-errors",
-  "AS-42/C9-legal-hold-display-and-correction-history",
-] as const;
 // Decided from the product's own introspection answers; the wrapper-fault proof is "AS-8 decides from the introspection answers" below.
 const WRAPPER_PROVEN = ["AS-8/signed-token-status-inactive-after-revocation-before-expiry"] as const;
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
@@ -92,12 +86,6 @@ for (const scenario of [
   ...LIFECYCLE_RECORDED_EVENT_CASES,
 ].filter(({ caseId }) => !WAITS_IN_REAL_TIME.some((suffix) => caseId.endsWith(suffix)))) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
-    if ((CLOCK_BARRED as readonly string[]).includes(scenario.caseId)) {
-      const barred = await runCase(scenario, makeContext(createTarget(), []));
-      assert.equal(barred.outcome, "not-run", legacyDetail(barred));
-      assert.equal(barred.reason?.code, "control:clock", legacyDetail(barred));
-      return;
-    }
     if ((WRAPPER_PROVEN as readonly string[]).includes(scenario.caseId)) {
       const normal = await runCase(scenario, makeContext(createTarget(), []));
       assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));

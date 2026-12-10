@@ -828,7 +828,10 @@ export function createLifecycleDeployment(
           const tokenExpiresAt =
             accessMode === "single_use"
               ? Math.min(expiresAt, options.tokenExpiresAt ?? shortToken ?? singleUseTokenDeadline(expiresAt))
-              : (options.tokenExpiresAt ?? shortToken ?? base + 40 * DAY);
+              : (options.tokenExpiresAt ??
+                shortToken ??
+                // A short grant (the expiry client's) ends its first token with it, as the real products do.
+                (options.expiresAt !== undefined && options.expiresAt - base < DAY ? expiresAt : base + 40 * DAY));
           const refresh = options.refresh && (accessMode === "continuous" || defect === "single-use-refresh");
           const grant: Grant = {
             grantId: `grant-${n}`,
