@@ -848,35 +848,6 @@ export async function issue(...args: Parameters<typeof exchangeGrant>) {
   return result;
 }
 
-const MINIMA_RECORDS = [
-  "AS-30a",
-  "AS-30b",
-  "AS-30c",
-  "6.11-1a",
-  "6.11-1b",
-  "6.11-2",
-  "6.11-9",
-  "6.14-5",
-  "4.3-6a",
-  "4.3-6b",
-  "6.15-4",
-  "6.15-10",
-  "6.15-11",
-] as const;
-
-/**
- * The owner's narrowed date is a MAY (Core 1250). When the target answers the valid narrowing as a malformed request
- * (HTTP 400 invalid_request, no redirect), no grant exists for the records below to judge: each stays undecided.
- */
-async function refusedNarrowing(approved: Awaited<ReturnType<typeof attempt>>): Promise<boolean> {
-  return (
-    !approved.issued &&
-    !approved.query &&
-    approved.approval?.status === 400 &&
-    record(await approved.approval.clone().json().catch(() => undefined)).error === "invalid_request"
-  );
-}
-
 /** The minimum fixture: a request whose required stream carries a minimum, and the approval at that minimum. */
 async function minimaFixture(family: AuthorizationFamily, issueControl = issue) {
   const constraint = {
@@ -886,7 +857,8 @@ async function minimaFixture(family: AuthorizationFamily, issueControl = issue) 
     minimum: { fields: [FIXTURE.minimum], time_range: MINIMUM_RANGE },
   };
   const detail = selection({ streams: [constraint, optional] });
-  const chosen = { fields: [FIXTURE.floor, FIXTURE.minimum], timeRange: MINIMUM_RANGE };
+  // The owner keeps the request's own time window: a date narrowing is set up only where the time minimum is the subject.
+  const chosen = { fields: [FIXTURE.floor, FIXTURE.minimum] };
   const approved = await issueControl(family, detail, {
     streams: { [FIXTURE.stream]: chosen, [FIXTURE.optional]: null },
   });
@@ -2388,20 +2360,35 @@ export const AUTHORIZATION_GRANT_CASES = [
   // Resolution, ceiling/floor, and required-stream/minimum duties use different witnesses.
   {
     ...defineAuthorizationCase(
-      MINIMA_RECORDS,
+      [
+        "AS-30a",
+        "AS-30b",
+        "AS-30c",
+        "6.11-1a",
+        "6.11-1b",
+        "6.11-2",
+        "6.11-9",
+        "6.14-5",
+        "4.3-6a",
+        "4.3-6b",
+        "6.15-4",
+        "6.15-10",
+        "6.15-11",
+      ],
       "field-and-time-minima",
       async (family) => {
         const { detail, chosen, approved } = await minimaFixture(family, attempt);
-        if (await refusedNarrowing(approved)) {
-          // These records carry no Core condition on owner narrowing, so none can be not applicable: each stays undecided.
-          const undecided: AssertionOutcome = {
-            outcome: "inconclusive",
-            reason: reason.rerun(
-              "A grant from the valid owner narrowing; the target answered it HTTP 400 invalid_request, and owner narrowing is a MAY (Core 1250)."
-            ),
-          };
-          return { byRecord: Object.fromEntries(MINIMA_RECORDS.map((id) => [id, undecided])) };
-        }
+        // The owner narrows the time window to the required stream's explicit minimum, through the product's own page.
+        // Core 1250 keeps a required stream whose minimum remains satisfied, and Core 1202 types a date field's bound as a
+        // full-date, so a product that offers the narrowing owes the grant.
+        const timeControl = await attempt(family, detail, {
+          streams: { [FIXTURE.stream]: { ...chosen, timeRange: MINIMUM_RANGE }, [FIXTURE.optional]: null },
+        });
+        const timeControlRefused =
+          !timeControl.issued &&
+          !timeControl.query &&
+          timeControl.approval?.status === 400 &&
+          record(await timeControl.approval.clone().json().catch(() => undefined)).error === "invalid_request";
         const checkedStage = async (request: Detail, choice: AuthorizationOwnerChoice) => {
           try {
             return await (await stage(family, request, choice)).finish();
@@ -2443,14 +2430,21 @@ export const AUTHORIZATION_GRANT_CASES = [
                 ),
               }
             : check;
-        const timeWindow = requiredRow?.time_constraint;
+        const timeControlRow = (Array.isArray(timeControl.grant.streams) ? timeControl.grant.streams : [])
+          .map(record)
+          .find((row) => row.name === FIXTURE.stream);
         // Dates compare as text here: both bounds use the same ISO calendar-date form.
-        const windowHoldsMinimum =
-          record(timeWindow).field === FIXTURE.timeField &&
-          typeof record(timeWindow).since === "string" &&
-          typeof record(timeWindow).until === "string" &&
-          String(record(timeWindow).since) <= MINIMUM_RANGE.since &&
-          String(record(timeWindow).until) >= MINIMUM_RANGE.until;
+        const holdsMinimum = (row: Detail | undefined) => {
+          const timeWindow = record(row?.time_constraint);
+          return (
+            timeWindow.field === FIXTURE.timeField &&
+            typeof timeWindow.since === "string" &&
+            typeof timeWindow.until === "string" &&
+            timeWindow.since <= MINIMUM_RANGE.since &&
+            timeWindow.until >= MINIMUM_RANGE.until
+          );
+        };
+        const windowHoldsMinimum = holdsMinimum(requiredRow);
         const review = approved.review.shown?.streams;
         const narrowed = review?.find((row) => row.name === FIXTURE.stream);
         const timeOf = (row: Detail | undefined) => record(row?.time_constraint);
@@ -2472,6 +2466,8 @@ export const AUTHORIZATION_GRANT_CASES = [
           }
           return REFUSAL_ERRORS.has(callbackError(query)) || undefined;
         };
+        // The below-minimum time probe has no valid control to compare with when the product refused that control.
+        const timeProbe = timeControlRefused ? undefined : refused(timeResult);
         const decideMinima = (
           source: string,
           success: string,
@@ -2493,8 +2489,8 @@ export const AUTHORIZATION_GRANT_CASES = [
           byRecord: {
             "AS-30a": decideMinima(
               "Resolved terms in the valid final owner review",
-              "Before approval, the review resolved the retained stream, concrete handles, exact fields and narrowed time.",
-              "The final review did not resolve the retained stream, handles, fields and time of the valid narrowing.",
+              "Before approval, the review resolved the retained stream, concrete handles, exact fields and the requested time window.",
+              "The final review did not resolve the retained stream, handles, fields and requested time window of the valid narrowing.",
               review === undefined
                 ? undefined
                 : review.length === 1 &&
@@ -2504,7 +2500,7 @@ export const AUTHORIZATION_GRANT_CASES = [
                     isDeepStrictEqual(timeOf(record(narrowed)), {
                       field: FIXTURE.timeField,
                       type: "date",
-                      ...MINIMUM_RANGE,
+                      ...DATE_RANGE,
                     })
             ),
             "AS-30b": decideMinima(
@@ -2523,7 +2519,7 @@ export const AUTHORIZATION_GRANT_CASES = [
                 ? requiredRow !== undefined && fieldsList(requiredRow).includes(FIXTURE.minimum) && windowHoldsMinimum
                 : undefined,
               refused(belowResult),
-              refused(timeResult),
+              timeProbe,
               refused(noStreamsResult),
               refused(requiredDeclinedResult)
             ),
@@ -2585,20 +2581,24 @@ export const AUTHORIZATION_GRANT_CASES = [
                 "The issued stream omits a member of minimum.fields."
               )
             ),
-            "6.15-10": onRetained(
-              observed(
-                "Approved grant's time window for the required stream",
-                issued && windowHoldsMinimum,
-                "The issued time window contains the whole minimum window.",
-                "The issued time window does not contain the whole minimum window."
-              )
-            ),
+            "6.15-10":
+              timeControlRefused || timeControl.issued
+                ? observed(
+                    "The owner's narrowing of the required stream's time window to its explicit minimum, made on the product's page",
+                    timeControl.issued && holdsMinimum(timeControlRow),
+                    "The issued time window contains the whole minimum window.",
+                    "The product refused the owner's in-minimum time narrowing as a malformed request (HTTP 400 invalid_request; Core 1250 keeps a required stream whose minimum remains satisfied, Core 1202 types a date bound as a full-date), or the issued window does not contain the whole minimum window."
+                  )
+                : {
+                    outcome: "inconclusive" as const,
+                    reason: reason.rerun("A decisive answer for the owner's in-minimum time narrowing."),
+                  },
             "6.15-11": decideMinima(
               "Owner-approved selections below the required stream's minimum",
               "Selections below the field and time minimum were refused with no authorization code.",
               "A selection below the required stream's minimum was issued an authorization code.",
               refused(belowResult),
-              refused(timeResult)
+              timeProbe
             ),
           },
         };
@@ -2624,8 +2624,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       streams: { [FIXTURE.stream]: { ...chosen, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } } },
     });
     const denials = await Promise.all([below, timeBelowMinimum].map((candidate) => candidate.finish()));
-    // The owner's narrowed date is a MAY (Core 1250). A product that answers it as a malformed request (HTTP 400
-    // invalid_request, no redirect) decided neither a grant nor a denial of the time minimum, so that step decides nothing.
+    // A time bound the product refused as a malformed request (HTTP 400 invalid_request, no redirect) is not a denial of the
+    // time minimum: that step decides nothing, and the field step cannot stand for the whole record.
     const timeStep = denials[1];
     if (
       timeStep &&
@@ -2635,7 +2635,9 @@ export const AUTHORIZATION_GRANT_CASES = [
     ) {
       return {
         outcome: "inconclusive" as const,
-        reason: reason.rerun("A decided answer for the owner's below-minimum time narrowing; the target refused it as invalid_request."),
+        reason: reason.rerun(
+          "A decided answer for the owner's below-minimum time narrowing; the target refused it as invalid_request."
+        ),
       };
     }
     return observed(

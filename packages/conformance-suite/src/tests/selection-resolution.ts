@@ -6,7 +6,7 @@ import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
   OwnerSelection,
   OwnerSelectionResult,
@@ -28,6 +28,7 @@ import {
   accepted,
   acceptedOutcome,
   DATA_ACCESS,
+  DATE_RANGE,
   deniedOutcome as denied,
   detail,
   INSTANT_RANGE,
@@ -53,6 +54,8 @@ function escapeFirstComponentCharacter(canonical: string): string {
 }
 
 export const both = detail([required, optional]);
+/** The owner's field narrowing alone: it keeps the request's own time window, so no date narrowing is set up. */
+export const fieldMinimum = { name: FIXTURE.stream, fields: [FIXTURE.minimum] };
 export const exactMinimum = { name: FIXTURE.stream, fields: [FIXTURE.minimum], timeRange: MINIMUM_RANGE };
 
 export const INSTANT_MINIMUM_CEILING = {
@@ -112,8 +115,6 @@ export async function select(
 ): Promise<
   | (OwnerSelectionResult & {
       readonly streamChoices: StreamChoices | undefined;
-      /** Whether the owner's choice narrowed a stream's time window (a MAY in Core, not a duty). */
-      readonly narrowsTime: boolean;
       /** The staged submission that opened this owner review. */
       readonly submitted: SelectionOutcome;
     })
@@ -158,12 +159,7 @@ export async function select(
   const { streamChoices } = staged;
   const result = await staged.choose(choice);
   return result
-    ? {
-        ...result,
-        streamChoices,
-        narrowsTime: choice.streams.some((stream) => stream.timeRange !== undefined),
-        submitted: selectionSubmissionOutcome(staged),
-      }
+    ? { ...result, streamChoices, submitted: selectionSubmissionOutcome(staged) }
     : {
         verdict: notRun(
           reason.input(
@@ -199,25 +195,19 @@ export async function finish(observed: Awaited<ReturnType<typeof select>>, optio
           ),
     };
   }
-  if (decision && observed.narrowsTime && refusedOwnerTimeNarrowing(decision.outcome)) {
+  if (decision && [408, 429, 503].includes(decision.outcome.status)) {
     return {
-      verdict: notApplicable(
-        "The target refused the owner's time-window narrowing as an invalid request. Core lets the AS offer owner narrowing but does not require it, so a case that rests on a narrowed grant has nothing to judge.",
-        {
-          condition: {
-            coreLine: 1250,
-            condition: "The AS MAY let the owner remove optional streams and narrow retained streams",
-          },
-          evidence: [
-            {
-              source: "The owner's approval of a time-narrowed selection",
-              observation: `The target answered HTTP ${decision.outcome.status} ${decision.outcome.errorCode ?? ""} instead of issuing the narrowed grant or denying it.`.replace(
-                /\s+/gu,
-                " "
-              ),
-            },
-          ],
-        },
+      verdict: inconclusive(
+        `The owner's approval was answered HTTP ${decision.outcome.status}, which is not a decision.`,
+        decisive(decision.outcome)
+      ),
+    };
+  }
+  if (decision?.outcome.status === 409 && decision.outcome.errorCode === "stale_review") {
+    // The approval carries the revision of the review just opened for it, so this answer decides neither a grant nor a denial.
+    return {
+      verdict: inconclusive(
+        "The owner's approval of the review just opened for it was answered 409 stale_review.",
         decisive(decision.outcome)
       ),
     };
@@ -225,11 +215,6 @@ export async function finish(observed: Awaited<ReturnType<typeof select>>, optio
   return decision
     ? { decision, review: observed.review }
     : { verdict: inconclusive("Approval returned no observed client result.") };
-}
-
-/** The owner's narrowed time window was refused as a malformed request: neither a grant nor a denial of the choice. */
-function refusedOwnerTimeNarrowing(outcome: SelectionOutcome): boolean {
-  return outcome.status === 400 && outcome.errorCode === "invalid_request";
 }
 
 export function object(value: unknown): Record<string, unknown> | undefined {
@@ -290,7 +275,8 @@ function checkCapturedTerms(
 function exactRow(
   value: unknown,
   fixture: SelectionFixture,
-  matchesInstanceIds = (ids: unknown) => exactStrings(ids, [fixture.instanceId])
+  matchesInstanceIds = (ids: unknown) => exactStrings(ids, [fixture.instanceId]),
+  time: { readonly since: string; readonly until: string } = MINIMUM_RANGE
 ): boolean {
   const row = singleStream(value);
   return (
@@ -302,7 +288,7 @@ function exactRow(
     isDeepStrictEqual(row.time_constraint, {
       field: FIXTURE.timeField,
       type: "date",
-      ...MINIMUM_RANGE,
+      ...time,
     })
   );
 }
@@ -310,11 +296,12 @@ function exactRow(
 function narrowedGrant(
   grant: ReturnType<typeof grantFrom>,
   fixture: SelectionFixture,
-  matchesInstanceIds = (value: unknown) => exactStrings(value, [fixture.instanceId])
+  matchesInstanceIds = (value: unknown) => exactStrings(value, [fixture.instanceId]),
+  time: { readonly since: string; readonly until: string } = MINIMUM_RANGE
 ): boolean {
   return (
     !!grant &&
-    exactRow(grant.streams, fixture, matchesInstanceIds) &&
+    exactRow(grant.streams, fixture, matchesInstanceIds, time) &&
     issuedFromFixtureDeclaration(grant) &&
     grant.purpose_code === PURPOSE_CODE &&
     (grant.purpose_description === undefined || grant.purpose_description === PURPOSE_DESCRIPTION) &&
@@ -390,6 +377,23 @@ async function narrowingControl(fixture: SelectionFixture) {
   return finish(await select(fixture, both, { streams: [exactMinimum] }));
 }
 
+/** The control for a case whose duty is not the owner's date narrowing: fields only, the request's own time window. */
+async function setupControl(fixture: SelectionFixture) {
+  return finish(await select(fixture, both, { streams: [fieldMinimum] }));
+}
+
+/** The grant a field-only narrowing issues: the stream's requested time window is unchanged. */
+const setupGrant = (grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture) =>
+  narrowedGrant(grant, fixture, undefined, DATE_RANGE);
+const setupRow = (value: unknown, fixture: SelectionFixture) => exactRow(value, fixture, undefined, DATE_RANGE);
+
+/**
+ * The page's own in-minimum date narrowing answered as a malformed request. Core 1202 types a date field's bound as a
+ * full-date and Core 1250 keeps a required stream whose explicit minimum remains satisfied, so a product that offers the
+ * narrowing owes the grant.
+ */
+const refusedInMinimumNarrowing = (outcome: SelectionOutcome) => outcome.status === 400 && outcome.errorCode === "invalid_request";
+
 function refusedWithoutGrant(decision: SelectionDecision): boolean {
   const body = object(decision.outcome.body);
   return (
@@ -399,13 +403,20 @@ function refusedWithoutGrant(decision: SelectionDecision): boolean {
   );
 }
 
-function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection) {
+function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection, timeSubject = false) {
   return selectionCase("AS-53", slug, assertion, async (fixture) => {
-    const control = await narrowingControl(fixture);
+    // Only the time-minimum case is about a date narrowing; the others set up with fields alone.
+    const control = timeSubject ? await narrowingControl(fixture) : await setupControl(fixture);
     if ("verdict" in control) {
       return control.verdict;
     }
-    if (!narrowedGrant(grantFrom(control.decision), fixture)) {
+    if (timeSubject && refusedInMinimumNarrowing(control.decision.outcome)) {
+      return fail(
+        "The owner's narrowing of a required stream's time window to its explicit minimum was refused as a malformed request. Core 1250 keeps the stream when its minimum remains satisfied, and Core 1202 types a date field's bound as a full-date.",
+        decisive(control.decision.outcome)
+      );
+    }
+    if (!(timeSubject ? narrowedGrant(grantFrom(control.decision), fixture) : setupGrant(grantFrom(control.decision), fixture))) {
       return fail("The matched authorization meeting the minimum did not issue the expected grant.");
     }
     const result = await finish(await select(fixture, both, choice));
@@ -1034,15 +1045,15 @@ export const SELECTION_RESOLUTION_CASES = [
     "unrepresented-owner-condition-is-not-a-core-term",
     "An unaccepted owner condition is refused or left outside the final review's Core constraints.",
     async (fixture) => {
-      const control = await narrowingControl(fixture);
+      const control = await setupControl(fixture);
       if ("verdict" in control) {
         return control.verdict;
       }
-      if (!narrowedGrant(grantFrom(control.decision), fixture)) {
+      if (!setupGrant(grantFrom(control.decision), fixture)) {
         return fail("The comparable ordinary selection did not issue.");
       }
       const condition = "Send a paper copy to the owner.";
-      const result = await select(fixture, both, { streams: [exactMinimum], proposedCondition: condition });
+      const result = await select(fixture, both, { streams: [fieldMinimum], proposedCondition: condition });
       if ("verdict" in result) {
         return result.verdict;
       }
@@ -1293,13 +1304,13 @@ export const SELECTION_RESOLUTION_CASES = [
     "unresolved-choices-cannot-issue-a-wider-field-grant",
     "The issuance journal contains the narrowed final grant and no temporary grant for the removed field while choices were unresolved.",
     async (fixture) => {
-      const result = await narrowingControl(fixture);
+      const result = await setupControl(fixture);
       if ("verdict" in result) {
         return result.verdict;
       }
       const final = grantFrom(result.decision);
-      if (!narrowedGrant(final, fixture)) {
-        return fail("The final grant did not enforce the owner's field and time narrowing.");
+      if (!setupGrant(final, fixture)) {
+        return fail("The final grant did not enforce the owner's field narrowing.");
       }
       const journal = result.decision.issuance;
       // A temporary wider grant in whatever journal was captured is an observed failure; an event
@@ -1367,7 +1378,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "optional-preview-choice-is-absent-from-final-approval",
     "Before choosing, the optional stream is offered as optional. After it is declined, final review, approval records, and the issued grant carry only the required stream.",
     async (fixture) => {
-      const selection = await select(fixture, both, { streams: [exactMinimum] });
+      const selection = await select(fixture, both, { streams: [fieldMinimum] });
       if ("verdict" in selection) {
         return selection.verdict;
       }
@@ -1376,7 +1387,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in result) {
         return result.verdict;
       }
-      if (!(result.review && narrowedGrant(grantFrom(result.decision), fixture))) {
+      if (!(result.review && setupGrant(grantFrom(result.decision), fixture))) {
         return fail("Declining the optional stream did not issue the exact required selection after final review.");
       }
       const { shown, artifact, revision } = result.review;
@@ -1387,7 +1398,7 @@ export const SELECTION_RESOLUTION_CASES = [
           ["review revision", revision],
           ["retained consent evidence", result.decision.retained],
         ],
-        (terms) => exactRow(terms.streams, fixture),
+        (terms) => setupRow(terms.streams, fixture),
         "the approved scope limited to the required stream"
       );
       if (bindingFault?.outcome === "fail") {
@@ -1419,12 +1430,13 @@ export const SELECTION_RESOLUTION_CASES = [
   requiredRefusal(
     "unmet-required-field-minimum-denies",
     "An owner selection dropping only a required stream's client-minimum field ends in access_denied.",
-    { streams: [{ ...exactMinimum, fields: [FIXTURE.removable] }] }
+    { streams: [{ ...fieldMinimum, fields: [FIXTURE.removable] }] }
   ),
   requiredRefusal(
     "unmet-required-time-minimum-denies",
     "An owner selection excluding part of a required stream's minimum time window ends in access_denied.",
-    { streams: [{ ...exactMinimum, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } }] }
+    { streams: [{ ...exactMinimum, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } }] },
+    true
   ),
   selectionCase(
     "AS-53",
@@ -1454,7 +1466,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "A retained stream satisfies its minimum, and an optional stream whose minimum is not met is omitted when the other stream is approved.",
     async (fixture) => {
       const payload = detail([optional, mainStream]);
-      const kept = { streams: [optional, exactMinimum] };
+      const kept = { streams: [optional, fieldMinimum] };
       const control = await finish(await select(fixture, payload, kept));
       if ("verdict" in control) {
         return control.verdict;
@@ -1471,7 +1483,7 @@ export const SELECTION_RESOLUTION_CASES = [
       ) {
         return fail("The control did not issue both optional streams when the main stream met its minimum.");
       }
-      const weakened = { ...exactMinimum, fields: [FIXTURE.removable] };
+      const weakened = { ...fieldMinimum, fields: [FIXTURE.removable] };
       const result = await finish(await select(fixture, payload, { streams: [optional, weakened] }));
       if ("verdict" in result) {
         return result.verdict;
@@ -1495,11 +1507,11 @@ export const SELECTION_RESOLUTION_CASES = [
     "floor-and-recipient-terms-bind-review-and-retained-evidence",
     "The exact narrowed scope, schema-required floor and recipient terms appear in final review, the artifact, revision input, retained consent, and the grant.",
     async (fixture) => {
-      const result = await narrowingControl(fixture);
+      const result = await setupControl(fixture);
       if ("verdict" in result) {
         return result.verdict;
       }
-      if (!(result.review && narrowedGrant(grantFrom(result.decision), fixture))) {
+      if (!(result.review && setupGrant(grantFrom(result.decision), fixture))) {
         return fail("The authorization did not approve the expected narrowed grant.");
       }
       const { shown, artifact, revision } = result.review;
@@ -1511,7 +1523,7 @@ export const SELECTION_RESOLUTION_CASES = [
             ["revision input", revision],
             ["persisted consent evidence", result.decision.retained],
           ],
-          (terms) => exactRow(terms.streams, fixture) && exactTerms(terms, fixture.clientId),
+          (terms) => setupRow(terms.streams, fixture) && exactTerms(terms, fixture.clientId),
           "the narrowed disclosure, required floor or recipient terms"
         ) ?? pass(decisive(result.decision.outcome))
       );
@@ -1613,12 +1625,12 @@ export const SELECTION_RESOLUTION_CASES = [
         policy_uri: "https://fixture.invalid/privacy?v=2",
         tos_uri: "https://fixture.invalid/terms?v=3",
       };
-      const result = await finish(await select(fixture, both, { streams: [exactMinimum] }, { clientDisplay: display }));
+      const result = await finish(await select(fixture, both, { streams: [fieldMinimum] }, { clientDisplay: display }));
       if ("verdict" in result) {
         return result.verdict;
       }
       const grant = grantFrom(result.decision);
-      if (!(result.review && narrowedGrant(grant, fixture))) {
+      if (!(result.review && setupGrant(grant, fixture))) {
         return fail("The consent control did not issue the expected grant for the registered fixture client.");
       }
       const { shown, artifact } = result.review;
@@ -1663,18 +1675,18 @@ export const SELECTION_RESOLUTION_CASES = [
           reason.control("declare", "Requires a disposable declaration revision change after final owner review.")
         );
       }
-      const control = await narrowingControl(fixture);
+      const control = await setupControl(fixture);
       if ("verdict" in control) {
         return control.verdict;
       }
-      const observed = await select(fixture, both, { streams: [exactMinimum] });
+      const observed = await select(fixture, both, { streams: [fieldMinimum] });
       if ("verdict" in observed) {
         return observed.verdict;
       }
       if (
         "refusal" in observed ||
-        !exactRow(observed.review.shown.streams, fixture) ||
-        !narrowedGrant(grantFrom(control.decision), fixture)
+        !setupRow(observed.review.shown.streams, fixture) ||
+        !setupGrant(grantFrom(control.decision), fixture)
       ) {
         return fail("The original decision did not use the independently provisioned declaration floor.");
       }
@@ -1706,7 +1718,7 @@ export const SELECTION_RESOLUTION_CASES = [
               "The staged approval was refused after the revision change. No issued grant exists to verify which floor was frozen."
             );
       }
-      return narrowedGrant(grantFrom(decision), fixture)
+      return setupGrant(grantFrom(decision), fixture)
         ? pass(decisive(decision.outcome))
         : fail("The grant did not freeze the original declaration revision and floor.");
     }
@@ -1724,12 +1736,12 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      const first = await narrowingControl(fixture);
+      const first = await setupControl(fixture);
       if ("verdict" in first) {
         return first.verdict;
       }
       const issued = grantFrom(first.decision);
-      if (!narrowedGrant(issued, fixture) || typeof issued?.grant_id !== "string" || !issued.grant_id) {
+      if (!setupGrant(issued, fixture) || typeof issued?.grant_id !== "string" || !issued.grant_id) {
         return fail("The initial issuance returned no identifiable grant with the original floor.");
       }
       if (!first.decision.refresh) {
@@ -1757,7 +1769,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return inconclusive("The fixture recorded no refresh outcome.");
       }
       const refreshed = grantFrom({ outcome });
-      return refreshed?.grant_id === issued.grant_id && narrowedGrant(refreshed, fixture)
+      return refreshed?.grant_id === issued.grant_id && setupGrant(refreshed, fixture)
         ? pass(decisive(outcome))
         : fail(
             "The normal refresh did not return the same grant with its original field floor and declaration revision."
@@ -1952,16 +1964,16 @@ export const SELECTION_RESOLUTION_CASES = [
     "owner-narrowing-does-not-accept-new-recipient-terms",
     "An owner-authored retention proposal cannot change authorized terms without a recipient acceptance before revised final review.",
     async (fixture) => {
-      const control = await narrowingControl(fixture);
+      const control = await setupControl(fixture);
       if ("verdict" in control) {
         return control.verdict;
       }
-      if (!narrowedGrant(grantFrom(control.decision), fixture)) {
+      if (!setupGrant(grantFrom(control.decision), fixture)) {
         return fail("The matched control did not issue with the original recipient's terms.");
       }
       const proposedRetention = { max_duration: "P7D", on_expiry: "delete" } as const;
       // The fixture client submits P30D and never accepts other terms.
-      const result = await select(fixture, both, { streams: [exactMinimum], proposedRetention });
+      const result = await select(fixture, both, { streams: [fieldMinimum], proposedRetention });
       if ("verdict" in result) {
         return result.verdict;
       }
