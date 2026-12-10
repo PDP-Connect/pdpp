@@ -241,7 +241,7 @@ test("a deployment that serves no ending-interface inventory is judged on the in
   const outcomes = await runWithOwnerFixture("AS-41a", (fixture) => {
     const history = fixture.ownerHistory;
     assert.ok(history);
-    const { endingInventory: _served, ...captures } = history.captures ?? {};
+    const { endingInventory: _served, ...captures } = history.captures ?? { endpoints: {} };
     return { ...fixture, ownerHistory: { ...history, captures } };
   });
   assert.equal(outcomes["AS-41a"]?.outcome, "pass");
