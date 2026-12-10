@@ -194,6 +194,17 @@ for (const caseId of [
   });
 }
 
+it("a private-checks declaration makes the dotted-nested-field case not applicable, and its absence leaves a fault failing", async () => {
+  const privateAdapter: TargetAdapter = new SelfTestAdapter();
+  Object.assign(privateAdapter, { selectionCapabilitiesArePublic: false, selectionCapabilitiesArePrivate: { source: "free-form worksheet text" } });
+  privateAdapter.submitSelection = async () => ACCEPTED;
+  const result = await run("AS-2/dotted-nested-field-refused", [required], privateAdapter);
+  assert.equal(legacyOutcomeName(result.outcome), "not-applicable", legacyDetail(result));
+  const { adapter } = scripted(acceptsBogusFieldsButNeedsRequired);
+  const faulty = await run("AS-2/dotted-nested-field-refused", [required], adapter);
+  assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
+});
+
 // Core 1200 requires the rejection but not its stage: a request staged into review is judged by the review's answer.
 const TIME_RANGE_CASE = "AS-2/time-range-without-consent-time-field-refused";
 const stagedThenAnswered = (answer: SelectionOutcome | "approved-with-grant") =>

@@ -7,10 +7,20 @@ import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { INPUT, reason } from "../report/verdict.ts";
-import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
+import { DAY, HOUR, T0 } from "./held-data.ts";
 import { judgeDeleteProse } from "./owner-delete-prose.ts";
-import { entry, iso, lifecycleCase, lifecycleControlGap, matches, object, readExchange } from "./lifecycle-case.ts";
+import {
+  entry,
+  iso,
+  lifecycleCase,
+  lifecycleControlGap,
+  matches,
+  object,
+  readExchange,
+  realTimeClock,
+  time,
+} from "./lifecycle-case.ts";
 
 function hasLifecycleAnswer(response: Awaited<ReturnType<LifecycleClient>>, grant: LifecycleGrantFixture): boolean {
   const answer = entry(response, grant);
@@ -20,6 +30,9 @@ function hasLifecycleAnswer(response: Awaited<ReturnType<LifecycleClient>>, gran
     ["permitted", "erase"].includes(String(answer.held_data))
   );
 }
+
+const isBetween = (value: unknown, low: number, high: number): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= low && value <= high;
 
 const recordedStages = lifecycleCase(
   "AS-43",
@@ -36,8 +49,15 @@ const recordedStages = lifecycleCase(
         "No independent instruction record, owner view and current recovery authentication."
       );
     }
+    // Real-time case (see realTimeClock): the product stamps acceptance from its own clock, so the case compares each
+    // recorded time with the real instants it observed around the request, never with a fixed date.
+    const clock = realTimeClock();
+    await fixture.advanceTo(clock.T0);
     const grant = await fixture.issue({});
-    if (!(grant && (await fixture.ownerErase(grant.grantId, "now")).acknowledged)) {
+    const beforeErase = Date.now();
+    const erased = grant && (await fixture.ownerErase(grant.grantId, "now")).acknowledged;
+    const afterErase = Date.now();
+    if (!(grant && erased)) {
       return notRun(reason.fixture("acknowledged-owner-erasure", "No owner-acknowledged erasure."));
     }
     const ownerRow = async () =>
@@ -45,7 +65,8 @@ const recordedStages = lifecycleCase(
     // The case rests on the instruction record reads and the lifecycle answers and reports it drives, each a deciding exchange.
     const recorded = await decidingRun(() => evidence.instruction(grant.grantId));
     if (
-      recorded?.acceptedAt !== T0 ||
+      !recorded ||
+      !isBetween(recorded.acceptedAt, beforeErase, Math.max(afterErase, Date.now())) ||
       recorded.firstReturnedAt !== undefined ||
       (await ownerRow())?.stage !== "recorded"
     ) {
@@ -53,15 +74,19 @@ const recordedStages = lifecycleCase(
         "The original acceptance was missing or the owner saw delivery before the AS had returned an instruction."
       );
     }
-    await fixture.advanceTo(T0 + HOUR);
+    const acceptedAt = recorded.acceptedAt;
+    await fixture.advanceTo(Math.max(clock.T0, acceptedAt) + clock.HOUR);
+    const beforeFirst = Date.now();
     const firstReply = await decidingRun(() => query(grant));
+    const afterFirst = Date.now();
     if (!hasLifecycleAnswer(firstReply, grant)) {
       return inconclusive("The first lifecycle response did not contain a decoded answer.");
     }
     const first = entry(firstReply, grant);
     const instructionId = object(first.erasure).instruction_id;
     if (
-      !matches(first, "revoked", "erase", T0) ||
+      !matches(first, "revoked", "erase", time(first.ended_at)) ||
+      !isBetween(time(first.ended_at), beforeErase, afterErase) ||
       typeof instructionId !== "string" ||
       (await ownerRow())?.stage !== "sent"
     ) {
@@ -71,10 +96,11 @@ const recordedStages = lifecycleCase(
     if (typeof token !== "string") {
       return inconclusive("Could not obtain current recovery authentication for reports.");
     }
-    const receiptAt = T0 + 2 * HOUR;
-    const exceptionAt = T0 + 3 * HOUR;
-    const completedAt = T0 + 4 * HOUR;
-    await fixture.advanceTo(T0 + 2 * DAY);
+    // Reported times are past instants after the first return, one second apart, so each stays distinct and ordered.
+    const receiptAt = afterFirst + 1000;
+    const exceptionAt = afterFirst + 2000;
+    const completedAt = afterFirst + 3000;
+    await fixture.advanceTo(completedAt);
     const event = (report: string, at: number) => ({ report, instruction_id: instructionId, reported_at: iso(at) });
     const received = await decidingRun(() => query(grant, event("received", receiptAt), token));
     if (isNonDecision(received.status)) {
@@ -117,8 +143,9 @@ const recordedStages = lifecycleCase(
     const after = await decidingRun(() => evidence.instruction(grant.grantId));
     return complete.status === 200 &&
       (await ownerRow())?.stage === "completed" &&
-      after?.acceptedAt === T0 &&
-      after.firstReturnedAt === T0 + HOUR &&
+      after?.acceptedAt === acceptedAt &&
+      isBetween(after.firstReturnedAt, beforeFirst, afterFirst) &&
+      after.firstReturnedAt > acceptedAt &&
       after.receiptAt === receiptAt &&
       after.completedAt === completedAt &&
       isDeepStrictEqual(after.exceptions, [
