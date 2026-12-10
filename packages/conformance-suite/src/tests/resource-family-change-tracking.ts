@@ -178,7 +178,11 @@ const deleteSelector = defineCase("owner-delete-obeys-instance-selector", ["8.L2
     seen.unresolved("A multi-instance owner scope with a stored record");
   }
   const onlyInstance = single?.instanceIds[0];
-  if (single?.instanceIds.length === 1 && onlyInstance !== undefined) {
+  if (stored.length > 1 && single) {
+    // Core 2336: the owner scope covers more than one instance, so `instance_id` is required for every stream
+    // of that scope; the requirement depends on the query context, not on how many instances hold the stream.
+    assess(await remove(single.name, records.shared), 400, "invalid_request");
+  } else if (single?.instanceIds.length === 1 && onlyInstance !== undefined) {
     const listing = await seen.get(family, `/streams/${single.name}/records`, { token });
     const key = dataOf(listing)[0]?.id;
     if (!decodedListReply(listing) || typeof key !== "string") {
