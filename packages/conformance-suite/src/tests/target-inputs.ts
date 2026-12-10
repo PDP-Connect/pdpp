@@ -26,6 +26,12 @@ const COLLECTION_TIMELINE =
 
 /** Case id → record id → the input the target must expose. Each record is also named in the case's `unjudged`. */
 export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reason<NeedCode>>>>> = {
+  "RS-5b/client-request-predicates-rejected": {
+    "8.L2234a": reason.input(
+      INPUT.statementList,
+      "The resource server's statement of the order in which it refuses a client filter and reads the declaration; the refusals on the wire are the same whether the lookup came first or after, so only an unknown_field answer shows a violation."
+    ),
+  },
   "AS-2a/authorization-family-public-capabilities": {
     "AS-2c": reason.fixture(
       "private-capability",
@@ -158,7 +164,6 @@ export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, s
   "AS-21a/authorization-family-invalid-persisted-state-fails-closed": {
     "7-1477-1": `A control that changes the deployment's configuration between the persisted-state load and the read. ${NO_MEMBER}.`,
   },
-  "RS-5b/client-request-predicates-rejected": { "8.L2234a": LOOKUP_TRACE },
   "RS-9a/filter-rejected-before-declaration": { "RS-9a-lookup-order": LOOKUP_TRACE },
   "RS-10/unknown-parameters-and-shapes-rejected": { "8.L2259a": LOOKUP_TRACE, "8.L2334c": LOOKUP_TRACE },
   "RS-15a/client-stream-metadata-is-a-grant-projection": {
