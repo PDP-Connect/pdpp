@@ -316,27 +316,60 @@ const LOGO_VARIANTS: readonly ConsentLogoVariant[] = [
   "verified",
 ];
 
-function logoVerdict(unapproved: ConsentLogoRender | undefined, approved: ConsentLogoRender | undefined): CaseVerdict {
+/** Core 711 item 6: an unverified client's remote logo is neither fetched nor rendered. */
+function unverifiedLogoOffence(unapproved: ConsentLogoRender | undefined): string | undefined {
+  if (unapproved?.renderedImages.some((image) => image.fromClientLogo || image.origin === unapproved.declaredLogoOrigin)) {
+    return "An unverified client without an approved asset had its supplied logo rendered.";
+  }
+  if (unapproved?.logoHostRequests !== undefined && unapproved.logoHostRequests > 0) {
+    return `The logo host the client named received ${unapproved.logoHostRequests} request(s) while the consent page rendered: the logo of an unverified client was fetched.`;
+  }
+  return undefined;
+}
+
+/**
+ * A zero count is evidence of "no request" only when the listener was shown to hear: its address is the logo_uri's,
+ * its log window covers the page load, and a connection the run made outside that window registered. Otherwise the
+ * zero says nothing, and the verdict is Not run rather than a pass.
+ */
+function logoHostRecordProblem(snapshot: ConsentLogoRender): string | undefined {
+  const log = snapshot.logoHostLog;
+  if (snapshot.logoHostRequests === undefined || !log) {
+    return "The run had no listener log on the logo host, so whether the product fetched the logo was not observed.";
+  }
+  const at = (stamp: string) => Date.parse(stamp);
+  if (!log.logoUri.startsWith(`${log.listenerUrl}/`)) {
+    return `The listener was bound at ${log.listenerUrl}, not at the client's logo_uri ${log.logoUri}.`;
+  }
+  if (log.hitsInWindow !== snapshot.logoHostRequests) {
+    return "The listener log and the snapshot disagree on the connections made during the page load.";
+  }
+  if (!(at(log.windowStart) <= at(log.pageStart) && at(log.pageStart) <= at(log.pageStop) && at(log.pageStop) <= at(log.windowStop))) {
+    return "The listener's log window does not cover the page load.";
+  }
+  if (!(at(log.controlAt) >= at(log.windowStop) && log.controlHits === 1)) {
+    return `The positive control (one connection from the run, outside the page window) registered ${log.controlHits} time(s), so a zero count may come from a listener that cannot hear.`;
+  }
+  return undefined;
+}
+
+function logoVerdict(
+  unapproved: ConsentLogoRender | undefined,
+  approved: ConsentLogoRender | undefined
+): CaseVerdict {
   // Offences first: a leaked remote logo is a failure whatever control or snapshot is missing.
-  if (
-    unapproved?.renderedImages.some((image) => image.fromClientLogo || image.origin === unapproved.declaredLogoOrigin)
-  ) {
-    return fail("An unverified client without an approved asset had its supplied logo rendered.");
+  const leak = unverifiedLogoOffence(unapproved);
+  if (leak) {
+    return fail(leak);
   }
   if (approved?.renderedImages.some((image) => image.origin === approved.declaredLogoOrigin)) {
     return fail("An approved client's page also rendered the remote logo origin.");
   }
+  // Core 711 item 6 is a MUST NOT on the unverified client's logo. Rendering a verified or approved logo is permitted,
+  // not required, so an approved or verified client that cannot be arranged adds no MUST and holds nothing at Not run
+  // ("verified arm not exercised"). A proxied copy the run did see must come from the approved origin.
   const copies = approved?.renderedImages.filter((image) => image.fromClientLogo) ?? [];
-  const approvedOrigin = approved?.proxiedApproval?.origin;
-  if (!approvedOrigin || copies.length === 0) {
-    return notRun(
-      reason.fixture(
-        "proxied-logo-render-snapshots",
-        "The approved control did not render a proxied copy, so absence elsewhere is not attributable."
-      )
-    );
-  }
-  if (copies.some(({ origin }) => origin !== approvedOrigin)) {
+  if (copies.length > 0 && copies.some(({ origin }) => origin !== approved?.proxiedApproval?.origin)) {
     return fail("The approved client's logo was not served from its approved local copy.");
   }
   if (!unapproved) {
@@ -346,6 +379,10 @@ function logoVerdict(unapproved: ConsentLogoRender | undefined, approved: Consen
         "No renderer snapshot was captured for the unverified-unapproved client."
       )
     );
+  }
+  const unobserved = logoHostRecordProblem(unapproved);
+  if (unobserved) {
+    return notRun(reason.fixture("logo-host-request-record", unobserved));
   }
   const monogram = unapproved.monogram?.trim();
   return monogram && unapproved.displayName.toLowerCase().includes(monogram.toLowerCase())
@@ -357,7 +394,7 @@ function logoCase(): ConformanceCase {
   return consentCase(
     { requirementId: "AS-7" },
     "consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved",
-    "The consent page does not render a client-supplied remote logo for an unverified client without an approved proxy copy, uses only the approved copy when there is one, and the page keeps a monogram otherwise.",
+    "The consent page neither fetches nor renders a client-supplied remote logo for an unverified client (no image from it, no request to its host, shown only with a recorded and working listener), uses only the approved copy when there is one, and keeps a monogram otherwise. The verified or approved arm is not exercised unless the deployment has such a client.",
     "logoRender",
     async (fixture) => {
       const render = fixture.logoRender;
@@ -367,21 +404,14 @@ function logoCase(): ConformanceCase {
       const snapshots = new Map<ConsentLogoVariant, ConsentLogoRender>();
       for (const variant of LOGO_VARIANTS) {
         // biome-ignore lint/performance/noAwaitInLoops: each variant is a fresh render of the same synthetic client.
-        const snapshot = await arrange(`render ${variant}`, () => render(variant));
+        const snapshot = await decidingRun(() => arrange(`render ${variant}`, () => render(variant)));
         if (snapshot) {
           snapshots.set(variant, snapshot);
         }
       }
-      const verdict = logoVerdict(snapshots.get("unverified-unapproved"), snapshots.get("unverified-approved-proxied"));
-      const missing = LOGO_VARIANTS.find((variant) => !snapshots.has(variant));
-      return missing && verdict.outcome !== "fail"
-        ? notRun(
-            reason.fixture(
-              "proxied-logo-render-snapshots",
-              `No renderer snapshot was captured for the ${missing} client.`
-            )
-          )
-        : verdict;
+      // The verified arm adds no MUST (rendering a verified logo is permitted, not required), so its snapshot, when the
+      // adapter can make one, is recorded as evidence and does not decide.
+      return logoVerdict(snapshots.get("unverified-unapproved"), snapshots.get("unverified-approved-proxied"));
     }
   );
 }

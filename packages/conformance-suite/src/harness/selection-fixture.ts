@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { SelectionOutcome } from "./adapter.ts";
+import type { AuthorizationPrivacyTranscript, SelectionOutcome } from "./adapter.ts";
 import type { CapturedRequest } from "./http-evidence-shape.ts";
 import type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./representative-approval.ts";
 
@@ -114,12 +114,43 @@ export interface ConsentRenderedImage {
 
 export type ConsentLogoVariant = "unverified-unapproved" | "unverified-approved-proxied" | "verified";
 
+/** What the run's listener on a client's logo host recorded, as kept in a run artifact. Timestamps are ISO-8601. */
+export interface LogoHostLog {
+  /** Path of the run artifact holding the listener's full connection log. */
+  readonly artifact: string;
+  /** Connections the run's own control made to the listener, outside the page window. A working listener counts 1. */
+  readonly controlHits: number;
+  /** When the control connection was made; after `windowStop`. */
+  readonly controlAt: string;
+  /** Connections the listener accepted inside the page window. */
+  readonly hitsInWindow: number;
+  /** The address the listener is bound to, as an https origin. */
+  readonly listenerUrl: string;
+  /** The logo_uri the client submitted. */
+  readonly logoUri: string;
+  readonly pageStart: string;
+  readonly pageStop: string;
+  readonly windowStart: string;
+  readonly windowStop: string;
+}
+
 /** A renderer snapshot of the owner-facing consent page for one client treatment. */
 export interface ConsentLogoRender {
   /** Origin of the client's declared logo_uri, as submitted. */
   readonly declaredLogoOrigin: string;
   /** The resolved display name the page shows for the client. */
   readonly displayName: string;
+  /**
+   * Requests the run's own listener on the declared logo host recorded while this page rendered, from the browser and
+   * from the product alike. Omitted when the run has no listener on that host, so "no request" was not observed.
+   */
+  readonly logoHostRequests?: number;
+  /**
+   * The record that makes a zero in `logoHostRequests` evidence of "no request": the listener's bound address against
+   * the client's logo_uri, the log window against the page load, and one connection the run made itself outside the
+   * page window to show the listener is not deaf. Omitted with the count.
+   */
+  readonly logoHostLog?: LogoHostLog;
   /** Monogram text rendered in place of an image, or null. */
   readonly monogram: string | null;
   /** Local approval record for the proxied copy, when this variant has one. */
@@ -406,9 +437,8 @@ export interface SelectionFixture {
     readonly key: readonly string[];
     readonly components: readonly string[];
   };
-  /** Count the records the owner holds in one stream of the fixture source through an independent owner read. Null when
-   * the read is refused or unavailable. */
-  readonly countRecords?: (stream: string) => Promise<number | null>;
+  /** Count records in the main stream through an independent owner read. */
+  readonly countItems?: () => Promise<number | null>;
   /** Whose state the acceptance of this fixture's source declaration is. Omit when the target does not say. */
   readonly declarationAcceptance?: DeclarationAcceptance;
   /** Snapshot the deployment's declaration trust record and its outbound declaration retrieval audit.
@@ -449,13 +479,19 @@ export interface SelectionFixture {
     readonly capture: () => Promise<{ outcome: SelectionOutcome; descriptions: readonly string[] } | null>;
   };
   /** Replay the same ordinary valid selection to the pre-authentication boundary with the sole eligible
-   * instance connected, then disconnected. Capture each public capability decision and every dependency
-   * consulted to make it. Omit the hook when the validation path cannot be traced. */
+   * instance connected, then with none. Return every client-visible answer before the owner authenticates, raw and
+   * in order (`preAuthentication`); when called with the instance connected, also the same requests made again in the
+   * same state (`control`). The case reads from the two same-state runs which members the server varies per
+   * transaction, and decides on the rest. Values a builder names as "inputs" or "correlation" never decide. Omit the
+   * hook when the entry cannot be replayed. */
   readonly publicEntry?: (eligible: boolean) => Promise<{
     readonly eligibleInstances: readonly string[];
-    readonly inputs: readonly ("public-capabilities" | "owner-state")[];
-    readonly capabilities: unknown;
-    readonly clientOutcome: SelectionOutcome;
+    /** Builder-labelled; ignored by the case. */
+    readonly inputs?: readonly ("public-capabilities" | "owner-state")[];
+    readonly capabilities?: unknown;
+    readonly clientOutcome?: SelectionOutcome;
+    readonly preAuthentication?: readonly AuthorizationPrivacyTranscript[];
+    readonly control?: readonly AuthorizationPrivacyTranscript[];
   } | null>;
   /** Publish selection-v2 with note added to schema.required. Preserve the already staged transaction. */
   readonly publishNextDeclaration?: () => Promise<{

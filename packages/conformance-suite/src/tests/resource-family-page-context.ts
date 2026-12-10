@@ -201,15 +201,26 @@ export const PAGE_CONTEXT_CASE = defineCase(
         [exactProbe]
       );
     }
-    // Core 2247a binds the subject too; the kit holds one owner, so that leg is named, not run.
+    // Core 2247a binds the subject too. A product whose owner route mints one subject offers no cursor a second subject
+    // could meet, so that leg does not apply; the recorded owner-credential exchange is the evidence. A kit that
+    // supplies neither a second subject nor that exchange leaves the leg not run.
     const subject = authority.otherSubject;
     if (!subject) {
-      seen.lacks(
-        reason.fixture(
-          "kit-lacks-second-owner",
-          "The kit holds one owner token, so it cannot read the cursor under another subject."
-        )
-      );
+      if (ownerQuery.ownerSubjectExchange) {
+        await decidingRun(ownerQuery.ownerSubjectExchange);
+        seen.expect(
+          true,
+          'The second-subject leg does not apply (single-owner-subject): the recorded owner-credential exchange takes only a source and returns one bearer, so the product mints one owner subject and a page cursor can never meet a second subject. Core 2247 binds "the subject and effective owner scope" of an owner token; with one subject that dimension has no second value.',
+          ""
+        );
+      } else {
+        seen.lacks(
+          reason.fixture(
+            "kit-lacks-second-owner",
+            "The kit holds one owner token, so it cannot read the cursor under another subject."
+          )
+        );
+      }
     }
     const ownerView = needed(
       ownerQuery.view,

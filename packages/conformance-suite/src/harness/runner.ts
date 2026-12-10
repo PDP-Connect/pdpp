@@ -660,6 +660,7 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
   "issueMultiInstanceGrant",
   "issueRefreshableGrant",
   "openProviderAction",
+  "ownerSubjectExchange",
   "ownerToken",
   "passiveOperatorEvidence",
   "projectionMeaningFixture",

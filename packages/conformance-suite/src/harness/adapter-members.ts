@@ -19,6 +19,7 @@ export const ARRANGEMENT_MEMBERS = [
   "issueMultiInstanceGrant",
   "issueRefreshableGrant",
   "openProviderAction",
+  "ownerSubjectExchange",
   "ownerToken",
   "passiveOperatorEvidence",
   "projectionMeaningFixture",

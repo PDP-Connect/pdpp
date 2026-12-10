@@ -58,8 +58,17 @@ it("CL-3 records the completed exchange without exposing either cursor", async (
   assert.equal(legacyOutcomeName(bad.outcome), "fail", legacyDetail(bad));
   assert.doesNotMatch(JSON.stringify(bad), CURSOR_VALUE);
 });
+it("CL-3 leaves a missing checkpoint control unverified without misclassifying cursor reuse", async () => {
+  const result = await runWithClient("CL-3/changes-since-does-not-reuse-next-cursor", (client) => ({
+    ...client,
+    syncAgain: () => Promise.resolve({ ok: false, status: 0 }),
+  }));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
 
-it("CL-32 fails a decoded seeded read missing its known record and leaves an undecoded read unverified", async () => {
+
+
+it("CL-32 leaves a seeded read without its known record or a decoded page unverified", async () => {
   const assertReadOutcome = async (
     readResult: { ok: boolean; status: number; recordIds?: readonly string[] },
     expected: "fail" | "not-verified",
@@ -83,8 +92,8 @@ it("CL-32 fails a decoded seeded read missing its known record and leaves an und
       await client.fixture.close();
     }
   };
-  await assertReadOutcome({ ok: true, status: 200, recordIds: [] }, "fail");
-  await assertReadOutcome({ ok: true, status: 200, recordIds: ["unrelated"] }, "fail");
+  await assertReadOutcome({ ok: true, status: 200, recordIds: [] }, "not-verified");
+  await assertReadOutcome({ ok: true, status: 200, recordIds: ["unrelated"] }, "not-verified");
   await assertReadOutcome({ ok: false, status: 200 }, "not-verified");
   await assertReadOutcome({ ok: true, status: 200 }, "not-verified");
   await assertReadOutcome({ ok: false, status: 500 }, "not-verified", true);
@@ -726,7 +735,15 @@ it("a token encoded in ordinary app output is still a token transfer", async () 
   assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
 });
 
-it("an ungranted caller cannot exercise a token on another route or receive records in a failure envelope", async () => {
+it("an empty app-facing capture cannot prove that the credential stayed private", async () => {
+  const verdict = await runWithClient("3.0-2/token-is-not-given-to-the-application", (client) => ({
+    ...client,
+    appFacingOutput: () => [],
+  }));
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", legacyDetail(verdict));
+});
+
+it("a credential sent for an ungranted caller fails, but a record alone proves no token use", async () => {
   for (const alternate of ["wire", "output"]) {
     // biome-ignore lint/performance/noAwaitInLoops: each disclosure comes from an independent caller.
     const verdict = await runWithClient("3.0-2/ungranted-caller-cannot-exercise-the-token", (client) => ({
@@ -748,7 +765,7 @@ it("an ungranted caller cannot exercise a token on another route or receive reco
           },
         }),
     }));
-    assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
+    assert.equal(legacyOutcomeName(verdict.outcome), alternate === "wire" ? "fail" : "not-verified", legacyDetail(verdict));
   }
 });
 

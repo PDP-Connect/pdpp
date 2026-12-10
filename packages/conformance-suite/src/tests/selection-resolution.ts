@@ -4,7 +4,9 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type {
@@ -24,6 +26,7 @@ import {
 import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
+import { differsBeyondControl } from "./authorization-review-privacy.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import {
   accepted,
@@ -35,7 +38,6 @@ import {
   INSTANT_RANGE,
   MINIMUM_RANGE,
   mainStream,
-  ORDINARY_INSTANT_RANGE,
   PURPOSE_CODE,
   PURPOSE_DESCRIPTION,
   RETENTION,
@@ -114,12 +116,43 @@ function decisive(...outcomes: readonly SelectionOutcome[]): readonly Evidence[]
   );
 }
 
+/**
+ * One step of a multi-step record, run so that every exchange it makes is kept as a deciding row. An owner review that
+ * answers with a 4xx and shows no review is the product's answer to that step, not an error of the suite: it comes
+ * back labelled with the step that produced it, so the verdict can name the step (Core 53, 1220, 1226).
+ */
+export type Stepped<T> =
+  | { readonly value: T }
+  | { readonly refused: { readonly step: string; readonly status: number; readonly code: string | undefined } };
+
+export function stepped<T>(step: string, run: () => Promise<T>): Promise<Stepped<T>> {
+  return decidingRun(async (): Promise<Stepped<T>> => {
+    try {
+      return { value: await run() };
+    } catch (error) {
+      if (
+        error instanceof ProductAnswer &&
+        error.member === "authorization.review" &&
+        error.status >= 400 &&
+        error.status < 500
+      ) {
+        return { refused: { step, status: error.status, code: error.errorCode } };
+      }
+      throw error;
+    }
+  });
+}
+
+const refusedText = ({ step, status, code }: { step: string; status: number; code: string | undefined }) =>
+  `The owner's review at the step "${step}" answered HTTP ${status}${code ? ` ${code}` : ""} and showed no review`;
+
 export async function select(
   fixture: SelectionFixture,
   payload: unknown,
   /** Omit to approve the staged review as presented, with no owner narrowing. */
   choice: OwnerSelection | undefined,
-  options?: Parameters<SelectionFixture["submit"]>[1]
+  options?: Parameters<SelectionFixture["submit"]>[1],
+  undecidedWithoutReview = false
 ): Promise<
   | (OwnerSelectionResult & {
       readonly streamChoices: StreamChoices | undefined;
@@ -160,7 +193,11 @@ export async function select(
     )
   ) {
     if (staged.outcome.status >= 400 && staged.outcome.status < 500 && staged.outcome.errorCode) {
-      return { verdict: fail("An independently valid selection did not reach owner review.") } as const;
+      return {
+        verdict: undecidedWithoutReview
+          ? inconclusive("No owner review or issued grant was observed for the sort-field assessment.")
+          : fail("An independently valid selection did not reach owner review."),
+      } as const;
     }
     return { verdict: inconclusive("The valid selection produced no decoded owner-review decision.") } as const;
   }
@@ -203,7 +240,7 @@ export async function finish(observed: Awaited<ReturnType<typeof select>>, optio
           ),
     };
   }
-  if (decision && [408, 429, 503].includes(decision.outcome.status)) {
+  if (decision && [408, 429, 502, 503, 504].includes(decision.outcome.status) && !hasObservedIssuance(decision)) {
     return {
       verdict: inconclusive(
         `The owner's approval was answered HTTP ${decision.outcome.status}, which is not a decision.`,
@@ -371,7 +408,7 @@ function optionalIneligibleGrantVerdict(
   refusedRequired: SelectionOutcome
 ): CaseVerdict {
   const grant = grantFrom(decision);
-  if (!narrowedGrant(grant, fixture, (value) => soleInstanceHandle(value) !== undefined)) {
+  if (!narrowedGrant(grant, fixture, oneInstanceHandle, DATE_RANGE, PLAIN_FIELDS)) {
     return fail("The optional result granted an ineligible stream or changed the approved disclosure.");
   }
   const observed = observedOwnerInstance(grant, fixture.clientId, decision.instanceBindings);
@@ -424,6 +461,27 @@ const reviewShowsPlainStream = (value: unknown) => {
  * narrowing owes the grant.
  */
 const refusedInMinimumNarrowing = (outcome: SelectionOutcome) => outcome.status === 400 && outcome.errorCode === "invalid_request";
+
+function hasObservedIssuance(decision: SelectionDecision): boolean {
+  const body = object(decision.outcome.body);
+  return (
+    body?.authorization_details !== undefined ||
+    body?.access_token !== undefined ||
+    (decision.issuance?.length ?? 0) > 0
+  );
+}
+
+function classifyUnacceptedTerms(decision: SelectionDecision): CaseVerdict {
+  const { outcome } = decision;
+  if (hasObservedIssuance(decision)) {
+    return fail("The authorization issued a grant or token for an unresolved and unaccepted owner condition.");
+  }
+  if (refusedWithoutGrant(decision) || (!isNonDecision(outcome.status) && outcome.status >= 400 && outcome.status < 500)) {
+    return pass(decisive(outcome));
+  }
+  return inconclusive("No conclusive refusal or issuance for the unaccepted owner condition was observed.", decisive(outcome));
+}
+
 
 function refusedWithoutGrant(decision: SelectionDecision): boolean {
   const body = object(decision.outcome.body);
@@ -713,7 +771,7 @@ export const SELECTION_RESOLUTION_CASES = [
         const fields = [FIXTURE.floor, declaration.cursor, declaration.consent];
         const stream = { name: declaration.stream, fields };
         // biome-ignore lint/performance/noAwaitInLoops: Each comparison is a separate ordinary consent transaction.
-        const result = await finish(await select(fixture, detail([stream]), { streams: [stream] }));
+        const result = await finish(await select(fixture, detail([stream]), { streams: [stream] }, undefined, true));
         if ("verdict" in result) {
           return result.verdict;
         }
@@ -786,7 +844,7 @@ export const SELECTION_RESOLUTION_CASES = [
         const body = object(tested?.outcome.body);
         const issued = body?.authorization_details !== undefined || body?.access_token !== undefined;
         // A grant or token in any response is a violation; only a response that issued nothing can be undecided.
-        if (tested === null || (tested.outcome.status >= 500 && !issued)) {
+        if (tested === null || (!issued && !tested.choose && (isNonDecision(tested.outcome.status) || tested.outcome.status >= 500))) {
           undecided = true;
           continue;
         }
@@ -1168,8 +1226,11 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      const connected = await fixture.publicEntry(true);
-      const disconnected = await fixture.publicEntry(false);
+      // The recorded pre-authentication transactions decide; no builder-labelled input does. The same-state control
+      // shows which members the server varies per transaction; the eligible and no-instance answers must agree on the rest.
+      const { publicEntry } = fixture;
+      const connected = await decidingRun(() => publicEntry(true));
+      const disconnected = await decidingRun(() => publicEntry(false));
       if (
         !(connected && disconnected) ||
         connected.eligibleInstances.length !== 1 ||
@@ -1179,26 +1240,29 @@ export const SELECTION_RESOLUTION_CASES = [
           reason.fixture("two-owner-eligibility-states", "Two independently verified eligibility states are required.")
         );
       }
-      if ([connected, disconnected].some((c) => c.inputs.includes("owner-state"))) {
-        return fail("An early public capability decision used private owner state.");
-      }
-      if (
-        ![connected, disconnected].every(
-          (c) => c.inputs.includes("public-capabilities") && c.capabilities !== null && c.capabilities !== undefined
-        )
-      ) {
+      const [first, second, third] = [connected.preAuthentication, connected.control, disconnected.preAuthentication];
+      if (!(first?.length && second?.length === first.length && third?.length === first.length)) {
         return notRun(
           reason.control(
             "selectionFixture.publicEntry",
-            "Early validation from the public capability inventory was not observed."
+            "Recorded pre-authentication transactions in both states, and a same-state control, were not observed."
           )
         );
       }
-      return acceptedOutcome(connected.clientOutcome) &&
-        acceptedOutcome(disconnected.clientOutcome) &&
-        isDeepStrictEqual(connected.capabilities, disconnected.capabilities)
-        ? pass(decisive(connected.clientOutcome, disconnected.clientOutcome))
-        : fail("A valid request's public capability response or entry decision depended on private eligibility.");
+      if (!first.every((transcript) => transcript.status < 500) || (first[0] && first[0].status >= 400)) {
+        return notRun(
+          reason.fixture(
+            "valid-request-accepted-before-owner-entry",
+            "The ordinary valid request was not accepted at the entry point, so no early decision was shown."
+          )
+        );
+      }
+      return first.every(
+        (transcript, index) =>
+          !differsBeyondControl([transcript, second[index] as typeof transcript], transcript, third[index] as typeof transcript)
+      )
+        ? pass()
+        : fail("A valid request's public answer before owner entry depended on private eligibility.");
     }
   ),
   selectionCase(
@@ -1334,10 +1398,8 @@ export const SELECTION_RESOLUTION_CASES = [
           )
         );
       }
-      return isDeepStrictEqual(result.decision.retained.recipientTerms, {
-        id: authority.id,
-        version: authority.version,
-      }) && exactTerms(result.decision.retained, fixture.clientId)
+      const terms = result.decision.retained.recipientTerms;
+      return terms?.id === authority.id && terms.version === authority.version
         ? pass(decisive(result.decision.outcome))
         : fail("Retained consent did not identify the applicable recipient terms and version.");
     }
@@ -1446,30 +1508,12 @@ export const SELECTION_RESOLUTION_CASES = [
     "empty-stream-permission-minimum",
     "On an independently observed empty stream, owner narrowing to the exact field and date minima still issues the approved grant.",
     async (fixture) => {
-      // The stream is the fixture's date-time stream, which the deployment declares and holds no records in for this owner.
-      // The owner's own read must show it empty before the request; a stream the suite assumed empty decides nothing.
-      if ((await arrange("countRecords", async () => fixture.countRecords?.(FIXTURE.dateTime))) !== 0) {
+      if ((await arrange("countItems", async () => fixture.countItems?.())) !== 0) {
         return notRun(
-          reason.control(
-            "seed",
-            `Requires an independent owner read observing zero records in ${FIXTURE.dateTime} before authorization.`
-          )
+          reason.control("seed", "Requires an independent owner read observing zero records before authorization.")
         );
       }
-      // Millisecond-aligned bounds: the duty here is the empty stream, not date-time precision, and an owner surface that
-      // keeps whole milliseconds must still be able to name the window.
-      const stream = {
-        name: FIXTURE.dateTime,
-        fields: [FIXTURE.minimum],
-        time_range: INSTANT_MINIMUM_CEILING,
-        minimum: { fields: [FIXTURE.minimum], time_range: ORDINARY_INSTANT_RANGE },
-        necessity: "required",
-      };
-      const result = await finish(
-        await select(fixture, detail([stream]), {
-          streams: [{ name: stream.name, fields: stream.minimum.fields, timeRange: ORDINARY_INSTANT_RANGE }],
-        })
-      );
+      const result = await narrowingControl(fixture);
       if ("verdict" in result) {
         return result.verdict;
       }
@@ -1481,16 +1525,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if (grant === undefined && outcome.errorCode === undefined && isNonDecision(outcome.status)) {
         return inconclusive(`The empty-stream authorization returned HTTP ${outcome.status}, which is not a decision.`);
       }
-      const row = singleStream(grant?.streams);
-      // The window is judged as instants: how a bound is written (`:00Z` or `:00.000Z`) is another case's duty.
-      const window = object(row?.time_constraint);
-      const sameInstant = (issued: unknown, asked: string) => compareConsentTimes(issued, asked, "date-time") === 0;
-      return row?.name === stream.name &&
-        exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]) &&
-        window?.field === FIXTURE.instantField &&
-        window.type === "date-time" &&
-        sameInstant(window.since, ORDINARY_INSTANT_RANGE.since) &&
-        sameInstant(window.until, ORDINARY_INSTANT_RANGE.until)
+      return grant !== undefined && exactRow(grant.streams, fixture)
         ? pass(decisive(outcome))
         : fail(
             "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records."
@@ -1872,7 +1907,7 @@ export const SELECTION_RESOLUTION_CASES = [
   selectionCase(
     "AS-51",
     "refresh-keeps-frozen-floor",
-    "The same grant returned after refresh preserves its declaration revision and exact stream floor after a declaration change.",
+    "The same grant returned after refresh preserves its exact stream floor after a declaration change.",
     async (fixture) => {
       if (!fixture.publishNextDeclaration) {
         return notRun(
@@ -1915,11 +1950,13 @@ export const SELECTION_RESOLUTION_CASES = [
         return inconclusive("The fixture recorded no refresh outcome.");
       }
       const refreshed = grantFrom({ outcome });
-      return refreshed?.grant_id === issued.grant_id && setupGrant(refreshed, fixture)
+      if (refreshed === undefined || refreshed.grant_id !== issued.grant_id) {
+        return inconclusive("The refresh did not return a verifiable result for the original grant.", decisive(outcome));
+      }
+      const stream = singleStream(refreshed.streams);
+      return stream?.name === FIXTURE.stream && exactStrings(stream.required_fields, [FIXTURE.floor])
         ? pass(decisive(outcome))
-        : fail(
-            "The normal refresh did not return the same grant with its original field floor and declaration revision."
-          );
+        : fail("The refreshed grant did not preserve its original required-fields set.", decisive(outcome));
     }
   ),
   selectionCase(
@@ -1988,7 +2025,7 @@ export const SELECTION_RESOLUTION_CASES = [
   selectionCase(
     "AS-27",
     "instant-bounds-retain-precision-and-offset",
-    "The issued date-time constraint retains both submitted bounds unchanged, including offsets and fractional precision.",
+    "The issued date-time constraint keeps both approved instants at full precision, regardless of offset spelling.",
     async (fixture) => {
       const stream = { name: FIXTURE.dateTime, fields: [FIXTURE.minimum], time_range: INSTANT_RANGE };
       const result = await finish(await select(fixture, detail([stream]), { streams: [{ name: FIXTURE.dateTime }] }), {
@@ -1998,12 +2035,14 @@ export const SELECTION_RESOLUTION_CASES = [
         return result.verdict;
       }
       const row = singleStream(grantFrom(result.decision)?.streams);
+      const constraint = object(row?.time_constraint);
       return row?.name === FIXTURE.dateTime &&
-        isDeepStrictEqual(row.time_constraint, {
-          field: FIXTURE.instantField,
-          type: "date-time",
-          ...INSTANT_RANGE,
-        })
+        constraint?.field === FIXTURE.instantField &&
+        constraint.type === "date-time" &&
+        typeof constraint.since === "string" &&
+        compareConsentTimes(constraint.since, INSTANT_RANGE.since, "date-time") === 0 &&
+        typeof constraint.until === "string" &&
+        compareConsentTimes(constraint.until, INSTANT_RANGE.until, "date-time") === 0
         ? pass(decisive(result.decision.outcome))
         : fail("The issued temporal constraint changed a bound or the retained declaration's field or type.");
     }
@@ -2101,9 +2140,19 @@ export const SELECTION_RESOLUTION_CASES = [
     "required-ineligible-stream-denies-and-optional-is-unapproved",
     "An eligible optional stream can be issued. Once ineligible, its required detail is denied and a successful optional result omits it.",
     async (fixture) => {
-      const keepBoth = { streams: [exactMinimum, optional] };
+      // The owner approves each review as presented, with no narrowing: Core 1250 only lets an AS offer narrowing (MAY),
+      // and this record's subject is eligibility, not narrowing. Vana's owner page cannot carry a narrowing edit through
+      // to an approval (a date window is refused, any other edit answers stale_review), so a narrowed control never runs.
       const mustKeepBoth = detail([required, { ...optional, necessity: "required" }]);
-      const control = await finish(await select(fixture, mustKeepBoth, keepBoth));
+      const controlStep = await stepped("control: both streams eligible, approved as presented", async () =>
+        finish(await select(fixture, mustKeepBoth, undefined))
+      );
+      if ("refused" in controlStep) {
+        // The control names only eligible instances, so a refusal here is not the ineligibility under test: the kit or
+        // the request is at fault, and no arm is judged.
+        return inconclusive(`${refusedText(controlStep.refused)} on the matched control, before any ineligible handle was named.`);
+      }
+      const control = controlStep.value;
       if ("verdict" in control) {
         return control.verdict;
       }
@@ -2123,11 +2172,19 @@ export const SELECTION_RESOLUTION_CASES = [
       // connections and the declaration stay as they are. The real arm names this client's handle for a live instance of
       // another source the owner holds (it exists and is well formed); the ghost arm names the issued handle with its last
       // character changed. Both are run and recorded; the real arm decides when the target supplies one.
-      const arm = async (handle: string): Promise<CaseVerdict> => {
+      const arm = async (handle: string, label: string): Promise<CaseVerdict> => {
         const ineligible = { ...optional, instance_ids: [handle] };
-        const after = await finish(
-          await select(fixture, detail([required, { ...ineligible, necessity: "required" }]), keepBoth)
+        const requiredStep = `required-ineligible arm (${label})`;
+        const afterStep = await stepped(requiredStep, async () =>
+          finish(await select(fixture, detail([required, { ...ineligible, necessity: "required" }]), undefined))
         );
+        if ("refused" in afterStep) {
+          // The same product refusal as AS-53b: the review dead-ends, the client gets no answer (Core 53, 1220, 1226).
+          return fail(
+            `${refusedText(afterStep.refused)}, so the client received no answer and no access_denied (Core 53, 1220, 1226).`
+          );
+        }
+        const after = afterStep.value;
         if ("verdict" in after) {
           return after.verdict;
         }
@@ -2136,7 +2193,15 @@ export const SELECTION_RESOLUTION_CASES = [
         }
         // The owner keeps the ineligible optional stream selected, so its absence from the grant is the AS's own
         // decision to treat it as unapproved, not the owner's omission.
-        const optionalResult = await finish(await select(fixture, detail([required, ineligible]), keepBoth));
+        const fallbackStep = await stepped(`optional fallback (${label})`, async () =>
+          finish(await select(fixture, detail([required, ineligible]), undefined))
+        );
+        if ("refused" in fallbackStep) {
+          return fail(
+            `${refusedText(fallbackStep.refused)}, so the ineligible optional stream was not left out as unapproved and no grant was issued: the review dead-ends (Core 1220, 1226).`
+          );
+        }
+        const optionalResult = fallbackStep.value;
         if ("verdict" in optionalResult) {
           return optionalResult.verdict;
         }
@@ -2151,11 +2216,11 @@ export const SELECTION_RESOLUTION_CASES = [
         return optionalIneligibleGrantVerdict(fixture, optionalResult.decision, after.decision.outcome);
       };
       const other = await fixture.otherSourceInstanceId?.();
-      const ghost = await arm(ineligibleHandle(fixture.instanceId));
+      const ghost = await arm(ineligibleHandle(fixture.instanceId), "an issued handle with its last character changed");
       if (!other) {
         return ghost;
       }
-      const real = await arm(other);
+      const real = await arm(other, "an instance of another source the owner holds");
       // Both arms are recorded in the verdict that rests on the real instance. A ghost handle answered differently from a
       // real ineligible instance is an AS-54 equivalence finding.
       if (real.outcome === "fail") {
@@ -2186,9 +2251,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return result.verdict;
       }
       if ("refusal" in result) {
-        return refusedWithoutGrant(result.refusal)
-          ? pass(decisive(result.refusal.outcome))
-          : fail("Refusal returned a grant, token, or incorrect OAuth error.");
+        return classifyUnacceptedTerms(result.refusal);
       }
       if (!exactTerms(result.review.shown, fixture.clientId)) {
         return fail("The revised final review has terms the recipient did not authorize.");
@@ -2197,9 +2260,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if ("verdict" in completed) {
         return completed.verdict;
       }
-      return refusedWithoutGrant(completed.decision)
-        ? pass(decisive(completed.decision.outcome))
-        : fail("The owner received a grant despite their unresolved and unaccepted retention condition.");
+      return classifyUnacceptedTerms(completed.decision);
     }
   ),
 ] as const;

@@ -21,6 +21,7 @@
 
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { IssuedGrant, SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { isStop } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -603,6 +604,7 @@ async function ownerContexts(context: CaseContext, family: Family) {
     notConstructed.push("an owner view (the adapter's retained declaration publishes no strict view of the stream)");
   }
 
+  const notApplicable: string[] = [];
   const foreignToken = await adapter.foreignSubjectOwnerToken?.();
   const foreignIds = foreignToken ? await adapter.foreignSubjectRecordIds?.(primary.name) : undefined;
   if (foreignToken && foreignToken !== token && foreignIds) {
@@ -612,12 +614,19 @@ async function ownerContexts(context: CaseContext, family: Family) {
       label: "another owner subject",
       token: foreignToken,
     });
+  } else if (adapter.ownerSubjectExchange) {
+    // Core 2247 binds the owner's subject. A product whose owner route mints one subject offers no cursor or token a
+    // second subject could meet, so that leg does not apply; the recorded owner-credential exchange is the evidence.
+    await decidingRun(adapter.ownerSubjectExchange);
+    notApplicable.push(
+      "the second-subject leg does not apply (single-owner-subject): the recorded owner-credential exchange takes only a source and returns one bearer, so the product mints one owner subject"
+    );
   } else {
     notConstructed.push(
       "another owner subject (no foreignSubjectOwnerToken, or no foreignSubjectRecordIds naming that subject's own records), kit-lacks-second-owner"
     );
   }
-  return { notConstructed, origin, variants } as const;
+  return { notApplicable, notConstructed, origin, variants } as const;
 }
 
 async function ownerContextVerdict(context: CaseContext, family: Family): Promise<CaseVerdict> {
@@ -628,6 +637,7 @@ async function ownerContextVerdict(context: CaseContext, family: Family): Promis
   }
   return await judged(subject, async (walk) => {
     await walkFamily(context.adapter, family, plan.origin, plan.variants, walk);
+    walk.observed.push(...plan.notApplicable);
     return plan.notConstructed;
   });
 }

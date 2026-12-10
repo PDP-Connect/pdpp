@@ -756,6 +756,11 @@ export interface AuthorizationPrivacyFixture {
   readonly reviewBoundary?: {
     readonly declined: readonly AuthorizationReviewEvent[];
     readonly ineligible: readonly AuthorizationReviewEvent[];
+    /**
+     * Two identical pre-authentication requests of the same owner (same request, same client state), recorded raw with no
+     * correlation labels. The case treats a member as per-transaction correlation only if it differs between these two.
+     */
+    readonly control?: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
   };
   /** A successful token response for one approved grant sharing this synthetic source. */
   readonly successful?: {
@@ -1434,6 +1439,13 @@ export interface TargetAdapter {
    * recorded Not verified rather than passing by absence of evidence.
    */
   foreignSubjectOwnerToken?: () => Promise<string | null>;
+
+  /**
+   * Make one more owner-credential request through the product's own owner route, so its exchange is recorded in the
+   * case. A product that mints an owner credential for a source alone, with no way to name a second subject, supplies
+   * it; the owner-context cases then cite that exchange for a second-subject leg that does not apply.
+   */
+  ownerSubjectExchange?: () => Promise<unknown>;
 
   /**
    * The ids of the records the FOREIGN subject's own store holds in `stream`:

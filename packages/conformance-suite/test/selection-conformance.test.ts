@@ -14,6 +14,7 @@ import type {
   SelectionRequest,
   TargetAdapter,
 } from "../src/harness/adapter.ts";
+import { recordProductExchange } from "../src/harness/case-exchanges.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type {
   OwnerSelection,
@@ -310,6 +311,9 @@ function fixture(defect?: string): SelectionFixture {
             if (defect === "round-bound") {
               time = { ...bounds, since: "2026-01-01T00:00:00.123Z" };
             }
+            if (defect === "normalize-bound-offset") {
+              time = { ...bounds, since: "2026-01-01T00:00:00.123456789Z" };
+            }
             if (defect === "collapse-leap-bound") {
               time = { ...bounds, since: "2017-01-01T00:00:00.125Z" };
             }
@@ -317,17 +321,7 @@ function fixture(defect?: string): SelectionFixture {
               time = { since: bounds.since.toUpperCase(), until: bounds.until.toUpperCase() };
             }
             return [
-              {
-                name: FIXTURE.dateTime,
-                ...(stream.fields
-                  ? {
-                      fields: [FIXTURE.floor, ...stream.fields.filter((field) => field !== FIXTURE.floor)],
-                      required_fields: [FIXTURE.floor],
-                      instance_ids: [INSTANCE],
-                    }
-                  : {}),
-                time_constraint: { field: FIXTURE.instantField, type: "date-time", ...time },
-              },
+              { name: FIXTURE.dateTime, time_constraint: { field: FIXTURE.instantField, type: "date-time", ...time } },
             ];
           }
           // A request that sets no minimum has none to fall below: the owner's approval of exactly what it asked for
@@ -608,12 +602,32 @@ function fixture(defect?: string): SelectionFixture {
         ? ["subject-review", "authority-verified", "private-resolution", "approval"]
         : ["authority-verified", "private-resolution", "subject-review", "approval"],
     supportsFixtureStatement: true,
-    publicEntry: async (eligible) => ({
-      eligibleInstances: eligible ? [INSTANCE] : [],
-      inputs: defect === "read-private-capabilities" ? ["public-capabilities", "owner-state"] : ["public-capabilities"],
-      capabilities: { fields: true },
-      clientOutcome: STAGED,
-    }),
+    publicEntry: async (eligible) => {
+      const answer = (requestUri: string, status = 201) => ({
+        status,
+        headers: { "content-type": "application/json" },
+        body: { request_uri: requestUri, expires_in: 90 },
+        transactionStates: [],
+      });
+      // The synthetic answers stand where the product's exchanges are recorded in a real run.
+      for (const status of eligible ? [201, 201] : [defect === "read-private-capabilities" ? 403 : 201]) {
+        recordProductExchange({
+          method: "POST",
+          url: "https://fixture.invalid/api/pdpp/par",
+          status,
+          headers: { "content-type": "application/json" },
+          body: "{}",
+        });
+      }
+      return {
+        eligibleInstances: eligible ? [INSTANCE] : [],
+        // The request URI varies per request; a defective server also changes its answer with the owner's eligibility.
+        preAuthentication: [
+          eligible ? answer("urn:request:1") : answer("urn:request:2", defect === "read-private-capabilities" ? 403 : 201),
+        ],
+        ...(eligible ? { control: [answer("urn:request:3")] } : {}),
+      };
+    },
     minimumRefusal: {
       unapproved: {
         source: "source-canary",
@@ -630,7 +644,7 @@ function fixture(defect?: string): SelectionFixture {
     untaggedLabel: label,
     instanceId: INSTANCE,
     submit,
-    countRecords: async () => 0,
+    countItems: async () => 0,
     publishNextDeclaration: async () => {
       newDeclaration = true;
       return { version: "selection-v2", required: [FIXTURE.floor, FIXTURE.removable] };
@@ -1190,6 +1204,42 @@ it("private review permits omitted explanations and rejects every misplaced or l
   );
 });
 
+it("private review masks only members that differ between two identical requests of one owner", async () => {
+  const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/private-review-finishes-before-client-denial")
+  );
+  assert.ok(testCase);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  const base = before.kind === "client" ? before.transcript : undefined;
+  assert.ok(base);
+  const opened = (session: string, extra: Record<string, unknown> = {}) => ({
+    ...base,
+    headers: {},
+    body: { session_id: session, status: "open", ...extra },
+  });
+  const client = (session: string, extra: Record<string, unknown> = {}): AuthorizationReviewEvent => ({
+    kind: "client",
+    transcript: opened(session, extra),
+  });
+  const control = [opened("s-1"), opened("s-2")] as const;
+  const run = (declinedOpen: AuthorizationReviewEvent, ineligibleOpen: AuthorizationReviewEvent) => {
+    adapter.authorizationPrivacyFixture = async () => ({
+      reviewBoundary: {
+        declined: [declinedOpen, authenticated, completed, denied],
+        ineligible: [ineligibleOpen, authenticated, explained, completed, denied],
+        control,
+      },
+    });
+    return runCase(testCase, makeContext(adapter, []));
+  };
+  assert.equal(legacyOutcomeName((await run(client("a"), client("b"))).outcome), "pass", "session_id varies in the control");
+  assert.equal(
+    legacyOutcomeName((await run(client("a"), client("b", { eligible: false }))).outcome),
+    "fail",
+    "a member the control holds fixed may not change with eligibility"
+  );
+});
+
 it("privacy equivalence withholds a verdict on adapter-labelled values encoding owner eligibility", async () => {
   const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) =>
     caseId.endsWith("/private-review-finishes-before-client-denial")
@@ -1472,11 +1522,28 @@ function compoundWith(
   } as SelectionFixture;
 }
 
-it("AS-11 noncanonical resource: a 5xx that carries an issued grant or token is a failure, not an unread decision", async () => {
+it("AS-11 separates a non-decision from observed issuance and a definite refusal", async () => {
   const testCase = resolutionCase("reject-noncanonical-compound-resource-id");
+  assert.equal(await runWith(testCase, compoundWith([{ outcome: INVALID }])), "pass");
   assert.equal(await runWith(testCase, compoundWith([forbiddenIssuance(503)])), "fail");
+  assert.equal(await runWith(testCase, compoundWith([forbiddenIssuance(429)])), "fail");
   assert.equal(await runWith(testCase, compoundWith([{ outcome: { status: 503 } }])), "not-verified");
+  assert.equal(await runWith(testCase, compoundWith([{ outcome: { status: 429 } }])), "not-verified");
 });
+it("an equivalent UTC instant preserves the bound; rounding it does not", async () => {
+  const testCase = resolutionCase("instant-bounds-retain-precision-and-offset");
+  assert.equal(await runWith(testCase, fixture("normalize-bound-offset")), "pass");
+  assert.equal(await runWith(testCase, fixture("round-bound")), "fail");
+});
+
+it("an unrelated refusal before owner review does not decide what an issued grant freezes", async () => {
+  const testCase = resolutionCase("freeze-included-temporal-cursor-field");
+  const rejected = { ...fixture(), submit: async () => ({ outcome: INVALID }) };
+  assert.equal(await runWith(testCase, rejected), "not-verified");
+  assert.equal(await runWith(testCase, fixture()), "pass");
+  assert.equal(await runWith(testCase, fixture("sort-by-consent-date")), "fail");
+});
+
 
 it("AS-11 noncanonical resource: a later spelling that issues a grant still fails after an earlier 5xx", async () => {
   const testCase = resolutionCase("reject-noncanonical-compound-resource-id");

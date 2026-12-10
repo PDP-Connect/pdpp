@@ -2398,11 +2398,8 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
 
 const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token", async (family) => {
   needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
-  // A target that registers a client with a short real grant lifetime has the owner approve an ordinary request on it
-  // and the case waits for the ending the product answers; no expiry is requested, so no owner control for one is needed.
-  const expiryClient = family.expiryClient;
-  const as = await oauth(family, expiryClient ?? family.client);
-  const granted = await issue(family, as, false, expiryClient ? undefined : { expiresAt: requestedGrantEnding() });
+  const as = await oauth(family);
+  const granted = await issue(family, as, false, { expiresAt: requestedGrantEnding() });
   const refresh = needed(
     granted.refresh,
     reason.fixture("refresh-credential-continuous-grant", "Refresh credential of a continuous grant")

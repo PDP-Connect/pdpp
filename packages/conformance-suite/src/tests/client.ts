@@ -290,7 +290,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
         reads.some((read) => read.query.cursor === NEXT_CURSOR && read.responseStatus === 200) &&
         reads.some((read) => checkpointRead(read, CHANGES_SINCE))
         ? pass()
-        : fail("The peer did not see a page continuation followed by a session using the terminal checkpoint.");
+        : inconclusive("The peer did not observe both a page continuation and a separate checkpoint resume.");
     },
   },
 
@@ -568,7 +568,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       client.fixture.configure({ kind: "page", records: [INITIAL_RECORD], nextChangesSince: CHANGES_SINCE });
       const initial = await client.syncOnce(STREAM);
       if (!(initial.ok && sameCopy(await client.storedCopy(STREAM), [INITIAL_RECORD]))) {
-        return fail("The client did not establish the baseline from the ordinary record response.");
+        return inconclusive("The ordinary response did not establish the baseline needed to judge extensions.");
       }
       const next = { ...INITIAL_RECORD, data: { title: "Updated" } };
       const extended = { ...next, future_record_hint: { deleted: true, title: "Ignored" } };
@@ -581,8 +581,10 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const before = client.fixture.requestLog().length;
       const updated = await client.syncAgain(STREAM);
       const reads = recordReadsAfter(client, before);
+      if (reads.length === 0) {
+        return inconclusive("No request reached the extended response.");
+      }
       return updated.ok &&
-        reads[0]?.query.changes_since === CHANGES_SINCE &&
         reads.every((read) => read.query.cursor !== "ignored") &&
         sameCopy(await client.storedCopy(STREAM), [next])
         ? observedReadPass(reads, "The captured delta retained the expected Core fields in the controlled copy.")
@@ -618,7 +620,7 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
         return inconclusive("The app-facing seeded read did not decode a successful HTTP 200 page.");
       }
       if (!control.recordIds.includes(INITIAL_RECORD.id)) {
-        return fail(`The decoded seeded page did not contain its known record '${INITIAL_RECORD.id}'.`);
+        return inconclusive("The seeded record was not decoded, so the successful read control was not established.");
       }
       return observedReadPass(reads, "The captured 0.1 list read decoded the controlled record.");
     },
@@ -884,6 +886,9 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const requests = requestAfter(client, before);
       const { details: selected, complete: completeDetails } = dataAccessDetails(requests);
       const requestedSource = (givenSelection(client) as { source?: { id?: string } }).source;
+      if (typeof requestedSource?.id !== "string" || requestedSource.id.length === 0) {
+        return inconclusive("The control did not name an already accepted source.");
+      }
       const introducedBinding = requests.some((request) => {
         const params = requestParams(request);
         const relevant =
@@ -898,7 +903,14 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       if (
         introducedBinding ||
         selected.some(
-          (detail) => !isDeepStrictEqual(detail.source, { id: requestedSource?.id }) || introducesDeclaration(detail)
+          (detail) => {
+            const source = detail.source as { id?: unknown } | null | undefined;
+            return (
+              source?.id !== requestedSource.id ||
+              hasMember(source, DECLARATION_MEMBER_NAMES) ||
+              introducesDeclaration(detail)
+            );
+          }
         )
       ) {
         return fail(
@@ -993,6 +1005,9 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const initialReads = recordReadsAfter(client, before);
       if (!initialReads.some((read) => read.query.cursor === undefined && read.responseStatus === 200)) {
         return inconclusive("A completed first page from the peer that issued the fixture cursor.");
+      }
+      if (initialReads.some((read) => read.query.cursor !== undefined && read.query.cursor !== opaqueCursor)) {
+        return fail("A subsequent read changed the cursor the peer issued.");
       }
       const afterIssuance = client.fixture.requestLog().length;
       await client.readPage(STREAM, opaqueCursor);

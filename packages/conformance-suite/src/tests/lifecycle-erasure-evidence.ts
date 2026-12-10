@@ -6,9 +6,10 @@ import { isDeepStrictEqual } from "node:util";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
+import { judgeDeleteProse } from "./owner-delete-prose.ts";
 import { entry, iso, lifecycleCase, lifecycleControlGap, matches, object, readExchange } from "./lifecycle-case.ts";
 
 function hasLifecycleAnswer(response: Awaited<ReturnType<LifecycleClient>>, grant: LifecycleGrantFixture): boolean {
@@ -129,6 +130,36 @@ const recordedStages = lifecycleCase(
 );
 
 const SCOPED_FIELDS = ["id", "invoice_date"] as const;
+/** Core 1652: a delete surface that states its terms in words is judged on those words, for a finite and an unlimited grant. */
+async function judgeProseNotices(
+  fixture: LifecycleFixture,
+  prose: NonNullable<NonNullable<LifecycleFixture["erasureEvidence"]>["ownerDeleteProse"]>
+) {
+  const finite = await fixture.issue({ retentionDays: 7 });
+  const indefinite = await fixture.issue({});
+  if (!(finite && indefinite)) {
+    return notRun(
+      reason.fixture(
+        "grants-with-and-without-retention-ceiling",
+        "No ordinary grants with and without a reviewed retention ceiling."
+      )
+    );
+  }
+  // The delete surface is read for each grant; each read is an exchange the verdict rests on.
+  const first = await decidingRun(() => prose(finite.grantId));
+  const second = await decidingRun(() => prose(indefinite.grantId));
+  if (!(first && second)) {
+    return notRun(reason.fixture("paired-owner-delete-captures", "The adapter could not read both delete surfaces."));
+  }
+  const verdicts = [
+    judgeDeleteProse(first.statements, { retentionCeiling: true }),
+    judgeDeleteProse(second.statements, { retentionCeiling: false }),
+  ];
+  // Core 1652 and Erasure "AS records and owner statements" require each statement: a missing one fails the case.
+  const failing = verdicts.find((verdict) => verdict.kind !== "ok");
+  return failing ? fail(failing.detail) : pass();
+}
+
 const erasureNotices = lifecycleCase(
   "AS-43",
   "owner-delete-displays-scope-delivery-and-outage-terms",
@@ -136,6 +167,10 @@ const erasureNotices = lifecycleCase(
   "adapter-observed",
   async (fixture) => {
     const notice = fixture.erasureEvidence?.ownerNotice;
+    const prose = fixture.erasureEvidence?.ownerDeleteProse;
+    if (!notice && prose) {
+      return await judgeProseNotices(fixture, prose);
+    }
     if (!notice) {
       return notRun(
         reason.control(

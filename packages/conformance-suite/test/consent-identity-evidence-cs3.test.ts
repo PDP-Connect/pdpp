@@ -197,8 +197,29 @@ const LOCAL = "https://consent.invalid";
 
 type LogoRender = NonNullable<Awaited<ReturnType<NonNullable<SelectionFixture["logoRender"]>>>>;
 
+const GOOD_LOG = {
+  artifact: "pages/logo-host-listener.json",
+  controlAt: "2026-12-10T08:00:09.000Z",
+  controlHits: 1,
+  hitsInWindow: 0,
+  listenerUrl: REMOTE,
+  logoUri: `${REMOTE}/client-logo.png`,
+  pageStart: "2026-12-10T08:00:03.000Z",
+  pageStop: "2026-12-10T08:00:05.000Z",
+  windowStart: "2026-12-10T08:00:00.000Z",
+  windowStop: "2026-12-10T08:00:08.000Z",
+};
+
 function render(change: Partial<LogoRender> = {}): LogoRender {
-  return { declaredLogoOrigin: REMOTE, displayName: "Client", monogram: "C", renderedImages: [], ...change };
+  return {
+    declaredLogoOrigin: REMOTE,
+    displayName: "Client",
+    logoHostLog: GOOD_LOG,
+    logoHostRequests: 0,
+    monogram: "C",
+    renderedImages: [],
+    ...change,
+  };
 }
 
 const proxied = render({
@@ -234,20 +255,59 @@ test("AS-7: an approved client's page rendering the remote origin fails when the
   assert.equal(await outcome(LOGO, { logoRender: logos(render(), remote) }), "fail");
 });
 
-test("AS-7: a clean capture passes; a missing proxied control with no leak is Not verified", async () => {
+test("AS-7: a clean capture passes; a missing proxied control with no leak still passes", async () => {
   assert.equal(await outcome(LOGO, { logoRender: logos(render(), proxied) }), "pass");
-  assert.equal(await outcome(LOGO, { logoRender: logos(render(), render()) }), "not-verified");
-  assert.equal(await outcome(LOGO, { logoRender: logos(render(), null) }), "not-verified");
+  // Neither an approved nor a verified variant exercised: the unverified MUST NOT still holds, so it is not held at Not run.
+  assert.equal(await outcome(LOGO, { logoRender: logos(render(), render()) }), "pass");
+  assert.equal(await outcome(LOGO, { logoRender: logos(render(), null) }), "pass");
 });
 
-test("AS-7: a missing verified-client snapshot keeps a clean result Not verified", async () => {
+test("AS-7: an unverified client's clean page with no approved or verified variant passes, never Not applicable", async () => {
+  const none: NonNullable<SelectionFixture["logoRender"]> = async (variant) =>
+    variant === "unverified-unapproved" ? render() : null;
+  assert.equal(await outcome(LOGO, { logoRender: none }), "pass");
+  const leakNone: NonNullable<SelectionFixture["logoRender"]> = async (variant) =>
+    variant === "unverified-unapproved" ? leaked : null;
+  assert.equal(await outcome(LOGO, { logoRender: leakNone }), "fail");
+});
+
+const onlyUnverified = (snapshot: LogoRender | null): NonNullable<SelectionFixture["logoRender"]> =>
+  async (variant) => (variant === "unverified-unapproved" ? snapshot : null);
+
+test("AS-7 unverified arm: a request to the logo host fails even when the page shows no image", async () => {
+  const hit = render({ logoHostRequests: 1, logoHostLog: { ...GOOD_LOG, hitsInWindow: 1 } });
+  assert.equal(await outcome(LOGO, { logoRender: onlyUnverified(hit) }), "fail");
+});
+
+test("AS-7 unverified arm: a rendered client logo fails", async () => {
+  assert.equal(await outcome(LOGO, { logoRender: onlyUnverified(leaked) }), "fail");
+});
+
+test("AS-7 unverified arm: a zero count is evidence only with the listener log, its address, its window and a working control", async () => {
+  const bad = (log: Partial<typeof GOOD_LOG>) => onlyUnverified(render({ logoHostLog: { ...GOOD_LOG, ...log } }));
+  const { logoHostLog: _log, ...noLog } = render();
+  const { logoHostRequests: _count, ...noCount } = render();
+  assert.equal(await outcome(LOGO, { logoRender: onlyUnverified(noLog) }), "not-verified");
+  assert.equal(await outcome(LOGO, { logoRender: onlyUnverified(noCount) }), "not-verified");
+  assert.equal(await outcome(LOGO, { logoRender: onlyUnverified(null) }), "not-verified");
+  // A deaf listener: the control connection did not register.
+  assert.equal(await outcome(LOGO, { logoRender: bad({ controlHits: 0 }) }), "not-verified");
+  // The listener is not at the client's logo_uri.
+  assert.equal(await outcome(LOGO, { logoRender: bad({ listenerUrl: "https://127.0.0.1:1" }) }), "not-verified");
+  // The window stops before the page load ends, or the control sits inside the window.
+  assert.equal(await outcome(LOGO, { logoRender: bad({ windowStop: "2026-12-10T08:00:04.000Z", controlAt: "2026-12-10T08:00:09.000Z" }) }), "not-verified");
+  assert.equal(await outcome(LOGO, { logoRender: bad({ controlAt: "2026-12-10T08:00:06.000Z" }) }), "not-verified");
+});
+
+test("AS-7: a missing verified-client snapshot leaves a clean result a pass", async () => {
   const byVariant: Record<string, LogoRender | null> = {
     "unverified-unapproved": render(),
     "unverified-approved-proxied": proxied,
     verified: null,
   };
   const noVerified: NonNullable<SelectionFixture["logoRender"]> = async (variant) => byVariant[variant] ?? null;
-  assert.equal(await outcome(LOGO, { logoRender: noVerified }), "not-verified");
+  // Rendering a verified logo is permitted, not required: its absence adds no MUST and holds nothing at Not run.
+  assert.equal(await outcome(LOGO, { logoRender: noVerified }), "pass");
 });
 
 const REDIRECT = "AS-52/unregistered-callback-is-never-a-redirect-destination";

@@ -102,6 +102,44 @@ it("a delete notice that matches on one surface and is missing on the other stay
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
 
+const PROSE = [
+  "The app must stop using covered data as soon as practicable after it receives this request.",
+  "The app learns of this request only when it gets an answer from your server. While the app runs, it tries daily, but a try is not a received request, and there is no maximum delivery delay.",
+  "If your server never answers again, the app may keep using the data until its retention limit.",
+  "Data acquired independently under another grant, and legally required copies, may remain.",
+  "These are duties of a conforming app, not proof of remote deletion.",
+];
+const proseTarget = (statements: (retentionCeiling: boolean) => readonly string[]) =>
+  target((fixture) => {
+    assert.ok(fixture.erasureEvidence);
+    const { ownerNotice: _unused, ...evidence } = fixture.erasureEvidence;
+    let calls = 0;
+    return {
+      erasureEvidence: {
+        ...evidence,
+        async ownerDeleteProse(grantId) {
+          calls += 1;
+          return { grantId, statements: statements(calls === 1) };
+        },
+      },
+    };
+  });
+const unlimited = (lines: readonly string[]) =>
+  lines.map((line) => line.replace("until its retention limit", "with no time limit, because it stated none"));
+
+it("a delete surface that states every required term passes", async () => {
+  const result = await outcome(NOTICES, proseTarget((finite) => (finite ? PROSE : unlimited(PROSE))));
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+it("a delete surface that leaves out a required statement fails, as the Core MUST is not met", async () => {
+  const result = await outcome(
+    NOTICES,
+    proseTarget((finite) => (finite ? PROSE : unlimited(PROSE)).filter((line) => !line.includes("not proof of")))
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+});
+
 it("compaction restore does not pass when every read after the restore is a 503 outage", async () => {
   const result = await outcome(
     COMPACTION,
