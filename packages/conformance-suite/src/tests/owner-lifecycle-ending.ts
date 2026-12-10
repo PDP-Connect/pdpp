@@ -630,6 +630,26 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
     reason.control("tokens.openOwnerLifecycle.ownerHistory.endingSurfaces.review", "A captured owner delete disclosure")
   );
   const response = await review({ grantId: grant.grantId });
+  if (!("outcome" in control) && control.authorities.length === 0) {
+    // No processing permission is issued, so Core 1650 owes no stop time. The delete notice (Core 1652) is judged by
+    // its own case and does not gate this one; the owner review that was read is the exchange the outcome rests on.
+    const read = observed(
+      decodedOwner(response) && !unboundCapture(response),
+      "The owner delete review was read and no processing grant covers the acquisition",
+      [response],
+      decodedOwner(response)
+    );
+    if (read.outcome !== "pass") {
+      return { "AS-43a": read };
+    }
+    return {
+      "AS-43a": withoutProcessing(
+        { ...read, evidence: [...read.evidence, absentProcessingArm] },
+        fixture,
+        "A declared absence of processing support, or an actual overlapping processing grant with its observed cessation and the owner stop-time display."
+      ),
+    };
+  }
   const row = ownerRow(response, grant.grantId);
   const notice: AssertionOutcome =
     undeclaredView([response], "the owner's delete disclosure") ??
