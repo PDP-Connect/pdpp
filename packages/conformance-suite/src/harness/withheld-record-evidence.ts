@@ -41,6 +41,8 @@ interface CapturedPage {
   readonly checkpointSha256: string;
   readonly context: ReadContext;
   readonly cursorSha256?: string;
+  /** Present when the page's body was read as an error: its `error.code`, absent when the body carried none. */
+  readonly error?: { readonly code?: string };
   readonly hasMore?: boolean;
   readonly nextCheckpointSha256?: string;
   readonly nextCursorSha256?: string;
@@ -123,6 +125,7 @@ const PAGE: ObjectContract = {
   receivedAt: "epoch-ms",
   checkpointSha256: "sha256",
   cursorSha256: { optional: "sha256" },
+  error: { optional: { fields: { code: { optional: "label" } } } },
   status: "integer",
   hasMore: { optional: "boolean" },
   nextCheckpointSha256: { optional: "sha256" },
@@ -195,6 +198,31 @@ function completedSession(pages: readonly CapturedPage[], context: ReadContext, 
   return { first, last, checkpoint: last.nextCheckpointSha256, rows: pages.flatMap((page) => page.rows ?? []) };
 }
 
+/**
+ * A session whose continuation page was refused with 410: a first page that held the stable record and
+ * pointed on, then a 410 answer to the request that followed it with the same checkpoint and that cursor.
+ */
+function expiredSession(pages: readonly CapturedPage[], context: ReadContext) {
+  const [first, gone, ...rest] = pages;
+  if (!(first && gone) || rest.length > 0) {
+    return;
+  }
+  const opened =
+    followsRequest(first, context, BEGINNING) &&
+    first.status === 200 &&
+    first.rows !== undefined &&
+    first.hasMore === true &&
+    first.nextCursorSha256 !== undefined &&
+    first.nextCheckpointSha256 === undefined;
+  const refused =
+    gone.status === 410 &&
+    ordered(first, gone) &&
+    followsRequest(gone, context, BEGINNING, first.nextCursorSha256) &&
+    gone.rows === undefined &&
+    gone.nextCheckpointSha256 === undefined;
+  return opened && refused ? { first, gone } : undefined;
+}
+
 function identifies(row: RecordIdentity, seed: WithheldRecordCapture["seed"], id: string): boolean {
   return row.id === id && row.instanceId === seed.instanceId && row.stream === seed.context.stream;
 }
@@ -235,15 +263,18 @@ function proveWithholding(setup: WithheldRecordCapture, variant: "deleted" | "re
 
   const unchanged = completedSession([setup.unchanged], context, baseline.checkpoint);
   const original = completedSession(setup.original, context, BEGINNING);
+  const expired = original ? undefined : expiredSession(setup.original, context);
+  const first = original?.first ?? expired?.first;
   const [, firstContinuation] = setup.original;
   if (
     unchanged?.rows.length !== 0 ||
-    !original ||
+    !(original || expired) ||
+    !first ||
     !firstContinuation ||
     !ordered(baseline.last, unchanged.first) ||
-    !ordered(unchanged.last, original.first) ||
-    !isDeepStrictEqual(original.rows, [stable]) ||
-    !isDeepStrictEqual(original.first.rows, [stable])
+    !ordered(unchanged.last, first) ||
+    !(original === undefined || isDeepStrictEqual(original.rows, [stable])) ||
+    !isDeepStrictEqual(first.rows, [stable])
   ) {
     return;
   }
@@ -252,7 +283,7 @@ function proveWithholding(setup: WithheldRecordCapture, variant: "deleted" | "re
     (mutation) =>
       identifies(mutation, seed, victimId) &&
       mutation.source === context.source &&
-      original.first.receivedAt < mutation.committedAt &&
+      first.receivedAt < mutation.committedAt &&
       mutation.committedAt < firstContinuation.sentAt
   );
   if (!(deletion && commitsInWindow)) {
@@ -264,7 +295,7 @@ function proveWithholding(setup: WithheldRecordCapture, variant: "deleted" | "re
   ) {
     return;
   }
-  return { original, stable, victim, reinsertion };
+  return { original, expired, stable, victim, reinsertion };
 }
 
 /** Whether the fresh control shows the state the committed mutations leave the victim in. */
@@ -308,6 +339,51 @@ function contradictedMutation(
   return undefined;
 }
 
+/**
+ * The product failed the session with 410 instead of keeping it alive. Core 315 and 2599 allow that when the
+ * server cannot determine visibility, and then require the 410 `cursor_expired` and a restart from `beginning`
+ * (321). Core fixes no body beyond the code, so only the code is judged. The restart is a fresh `beginning`
+ * session, which Core 319 says replaces the client's copy: it must show the committed final state.
+ */
+function expiredBranchFindings(
+  setup: WithheldRecordCapture,
+  variant: "deleted" | "reinserted",
+  before: NonNullable<ReturnType<typeof proveWithholding>>,
+  gone: CapturedPage
+): Evaluation["findings"] {
+  const findings: Evaluation["findings"][number][] = [];
+  if (gone.error === undefined) {
+    findings.push(unobserved(FACET, "The 410 answer's body was not read, so its error code is not shown."));
+  } else if (gone.error.code === "cursor_expired") {
+    findings.push(verified(FACET, "The session failed with 410 and the cursor_expired code."));
+  } else {
+    findings.push(
+      violated(
+        FACET,
+        `The session failed with 410 but the error code was ${gone.error.code === undefined ? "absent" : `"${gone.error.code}"`}, not cursor_expired.`
+      )
+    );
+  }
+  const { seed } = setup;
+  const current = completedSession(setup.current, seed.context, BEGINNING);
+  if (!(current && ordered(gone, current.first)) || setup.mutations.through < current.last.receivedAt) {
+    findings.push(unobserved(FACET, "No fresh session from beginning completed after the 410 in the same owner scope and query."));
+    return findings;
+  }
+  const victim = current.rows.find((row) => identifies(row, seed, seed.victimId));
+  const stable = current.rows.find((row) => identifies(row, seed, seed.stableId));
+  const stableIntact = isDeepStrictEqual(stable, before.stable);
+  const contradicted = contradictedMutation(variant, current.rows.length, victim, stableIntact);
+  if (contradicted) {
+    findings.push(violated(FACET, `After the 410 the restart from beginning served stale state. ${contradicted}`));
+  } else if (stableIntact && finalStateShown(variant, current.rows.length, victim, before)) {
+    findings.push(verified(FACET, "The restart from beginning served the current state."));
+  } else {
+    findings.push(unobserved(FACET, "The restart did not show stable unrelated data and the expected final state."));
+  }
+  return findings;
+}
+
 export function evaluateWithheldRecord(
   setup: WithheldRecordCapture,
   variant: "deleted" | "reinserted",
@@ -333,6 +409,12 @@ export function evaluateWithheldRecord(
     return inconclusive("The baseline, unchanged control, withheld page or committed mutation sequence was not shown.");
   }
 
+  if (before.expired) {
+    return { problems, findings: expiredBranchFindings(setup, variant, before, before.expired.gone) };
+  }
+  if (!before.original) {
+    return inconclusive("The baseline, unchanged control, withheld page or committed mutation sequence was not shown.");
+  }
   const { checkpoint } = before.original;
   const pageGroups = [setup.baseline, [setup.unchanged], setup.original, setup.next, setup.current];
   if (
