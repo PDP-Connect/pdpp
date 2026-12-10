@@ -97,7 +97,8 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
   const [a, b] = bundle.children;
   const disconnect = async () => {
     const auth = await b.lifecycleAuthentication?.(endpoint, bundle.accessToken);
-    return request(fixture.metadataUrl, endpoint, {
+    const sentAt = fixture.now();
+    const reply = await request(fixture.metadataUrl, endpoint, {
       method: "POST",
       redirect: "manual",
       headers: { ...auth?.headers, "Content-Type": "application/x-www-form-urlencoded" },
@@ -108,6 +109,7 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
         pdpp_disposition: "delete",
       }).toString(),
     });
+    return { reply, window: { sentAt, receivedAt: fixture.now() } };
   };
   const shared = (child: typeof a) => query(child, {}, bundle.accessToken);
   await pauseReal(fixture);
@@ -143,8 +145,7 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
   }
 
   await pauseReal(fixture);
-  const firstAt = fixture.now();
-  const first = await disconnect();
+  const { reply: first, window: firstWindow } = await disconnect();
   const pending = await shared(a);
   const recorded = await shared(b);
   const keepsEnding = (reply: typeof before) => {
@@ -156,13 +157,16 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
       starting.read_state === current.read_state
     );
   };
-  const erased = (reply: typeof before, grant: typeof a, acceptedAt: number) =>
+  const erased = (reply: typeof before, grant: typeof a, window: Parameters<typeof immediateClocks>[2]) =>
     status(reply, grant.grantId, "revoked", "erase") &&
-    immediateClocks(fixture, instruction(reply, grant.grantId), acceptedAt);
+    immediateClocks(fixture, instruction(reply, grant.grantId), window);
   if (!partial) {
     return {
       "P1a-1": observed(
-        first.status === 200 && erased(pending, a, firstAt) && erased(recorded, b, firstAt) && keepsEnding(pending),
+        first.status === 200 &&
+          erased(pending, a, firstWindow) &&
+          erased(recorded, b, firstWindow) &&
+          keepsEnding(pending),
         "Package delete covers both children and preserves the earlier ending",
         [before, first, pending, recorded],
         available(first) && decodedAnswer(pending) && decodedAnswer(recorded)
@@ -171,8 +175,7 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
   }
 
   await pauseReal(fixture);
-  const retryAt = fixture.now();
-  const retry = await disconnect();
+  const { reply: retry, window: retryWindow } = await disconnect();
   const afterA = await shared(a);
   const afterB = await shared(b);
   const firstBody = body(first);
@@ -210,7 +213,7 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
             perChild &&
             firstBody.complete !== true &&
             status(pending, a.grantId, "revoked", "permitted") &&
-            erased(recorded, b, firstAt),
+            erased(recorded, b, firstWindow),
           "A partially applied package delete reports only the failed child pending",
           [first, pending, recorded],
           firstObserved
@@ -224,9 +227,9 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
         },
     "P1a-3": retryObserved
       ? observed(
-          erased(afterA, a, retryAt) &&
-            erased(afterB, b, firstAt) &&
-            erased(recorded, b, firstAt) &&
+          erased(afterA, a, retryWindow) &&
+            erased(afterB, b, firstWindow) &&
+            erased(recorded, b, firstWindow) &&
             keepsEnding(afterA) &&
             sameInstruction(instruction(recorded, b.grantId), instruction(afterB, b.grantId)),
           "Retry records the pending child while preserving the previously recorded instruction and its clocks",

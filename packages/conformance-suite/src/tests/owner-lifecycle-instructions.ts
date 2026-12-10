@@ -149,8 +149,9 @@ const durability = ownerCase(
     const read = await fixture.ownerHistory.read(committed);
     const stored = await fixture.ownerHistory.instruction(committed.grantId);
     const delivered = instruction(initial, committed.grantId);
-    const retryAt = fixture.now();
+    const retrySentAt = fixture.now();
     const retry = await surface.submit({ grantId: failed.grantId }, { [failed.grantId]: "delete" });
+    const retryWindow = { sentAt: retrySentAt, receivedAt: fixture.now() };
     const retryAnswer = await query(failed);
     const retryStored = await fixture.ownerHistory.instruction(failed.grantId);
     const retryInstruction = instruction(retryAnswer, failed.grantId);
@@ -185,7 +186,7 @@ const durability = ownerCase(
         retry.status >= 200 &&
         retry.status < 300 &&
         status(retryAnswer, failed.grantId, "revoked", "erase") &&
-        immediateClocks(fixture, retryInstruction, retryAt) &&
+        immediateClocks(fixture, retryInstruction, retryWindow) &&
         sameInstruction(retryInstruction, object(body(retryStored).instruction)),
       "A failed write is not acknowledged as durable, its grant can be retried after reopen, and an acknowledged instruction stays effective",
       [

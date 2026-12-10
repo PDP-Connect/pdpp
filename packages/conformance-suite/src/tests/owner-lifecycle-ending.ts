@@ -470,8 +470,9 @@ const afterEnding = ownerCase(
       { [kept.grantId]: "keep", [deleted.grantId]: "delete" }
     );
     const [a, b] = await Promise.all([query(kept), query(deleted)]);
-    const erasureTime = fixture.now();
+    const sentAt = fixture.now();
     await fixture.ownerErase(kept.grantId, "now");
+    const erasureWindow = { sentAt, receivedAt: fixture.now() };
     const later = await query(kept);
     return {
       "P1-3": observed(
@@ -486,7 +487,7 @@ const afterEnding = ownerCase(
         ? observed(
             status(later, kept.grantId, "revoked", "erase") &&
               !("erasure" in answer(a, kept.grantId)) &&
-              immediateClocks(fixture, instruction(later, kept.grantId), erasureTime),
+              immediateClocks(fixture, instruction(later, kept.grantId), erasureWindow),
             "A later erasure of a kept grant records a new instruction",
             [a, later],
             decodedAnswer(a) && decodedAnswer(later)
@@ -511,11 +512,12 @@ const securityEnding = ownerCase(
     const ended = await fixture.ownerHistory.securityEnd(grant.grantId, compromised);
     const first = await query(grant);
     const offered = await fixture.ownerHistory.view("security");
-    const chosenAt = fixture.now();
+    const sentAt = fixture.now();
     const chosen = await endingSurface(fixture, "interactive").submit(
       { grantId: grant.grantId },
       { [grant.grantId]: "delete" }
     );
+    const erasureWindow = { sentAt, receivedAt: fixture.now() };
     const after = await query(grant);
     const ownerEnding = (reply: Parameters<typeof ownerRow>[0]) => {
       const row = ownerRow(reply, grant.grantId);
@@ -548,7 +550,7 @@ const securityEnding = ownerCase(
       "P7-3": observed(
         chosen.status === 200 &&
           status(after, grant.grantId, "revoked", "erase") &&
-          immediateClocks(fixture, instruction(after, grant.grantId), chosenAt),
+          immediateClocks(fixture, instruction(after, grant.grantId), erasureWindow),
         "An explicit delete after a security ending delivers an erasure instruction",
         [chosen, after],
         available(chosen) && decodedAnswer(after)
@@ -560,8 +562,9 @@ const securityEnding = ownerCase(
 const immediate = ownerCase("immediate-erasure-ends-active-grant", ["AS-42b"], async (fixture, query) => {
   const grant = await issue(fixture);
   const before = await fixture.ownerHistory.read(grant);
-  const erasureTime = fixture.now();
+  const sentAt = fixture.now();
   await fixture.ownerErase(grant.grantId, "now");
+  const erasureWindow = { sentAt, receivedAt: fixture.now() };
   const after = await query(grant);
   const read = await fixture.ownerHistory.read(grant);
   return {
@@ -569,7 +572,7 @@ const immediate = ownerCase("immediate-erasure-ends-active-grant", ["AS-42b"], a
       successfulRead(before) &&
         status(after, grant.grantId, "revoked", "erase") &&
         refusedRead(read) &&
-        immediateClocks(fixture, instruction(after, grant.grantId), erasureTime),
+        immediateClocks(fixture, instruction(after, grant.grantId), erasureWindow),
       "Immediate erasure revokes a previously readable grant",
       [before, after, read],
       decodedAnswer(after) && available(read)
