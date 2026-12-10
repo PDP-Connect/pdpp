@@ -131,6 +131,19 @@ function issuanceRefusal(
   );
 }
 
+/** Classify only observed authority or a decided refusal after the confirmed grant ending. */
+export function endedProcessingIssuanceDecision(
+  decided: boolean,
+  status: number,
+  refused: boolean,
+  verifiedAuthority: boolean
+): "issued" | "refused" | "unverified" {
+  if (verifiedAuthority) {
+    return "issued";
+  }
+  return decided && status >= 400 && status < 500 && refused ? "refused" : "unverified";
+}
+
 function endingCase(event: "revocation" | "expiry") {
   const id = "AS-37b";
   return ownerCase(`processing-issuance-refused-after-${event}`, [id], async (fixture, query) => {
@@ -162,7 +175,25 @@ function endingCase(event: "revocation" | "expiry") {
         )
       );
       const after = await processingAuthority(profile, binding, fixture);
-      return issuanceRefusal(before, after, `Processing issuance is refused after confirmed grant ${event}.`, [ended]);
+      const decision = endedProcessingIssuanceDecision(
+        available(after.reply),
+        after.reply.status,
+        after.decision?.kind === "refused",
+        !!after.claims
+      );
+      needOwnerEvidence(
+        decision !== "unverified",
+        reason.productAnswered(
+          "processing-authority-after-ending",
+          "A decided refusal or verified authority from the processing issuer after the confirmed grant ending."
+        )
+      );
+      return observed(
+        decision === "refused",
+        `Processing issuance is refused after confirmed grant ${event}.`,
+        [before.reply, ended, after.reply],
+        true
+      );
     });
     return { [id]: outcome };
   });
