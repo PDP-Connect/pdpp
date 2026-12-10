@@ -45,7 +45,7 @@ import {
   endedWithinRequest,
   isShortGrant,
   issueShortGrant,
-  LONGEST_CASE_WAIT_MS,
+  longestCaseWaitMs,
   REAL_EXPIRY_CLIENT,
   recordedWithinRequest,
   sleepUntil,
@@ -122,7 +122,7 @@ async function closedSingleUse(
   if (!single) {
     return notRun(reason.fixture("continuous-and-single-use-grants", "No single-use grant was issued."));
   }
-  if (single.tokenExpiresAt - Date.now() > LONGEST_CASE_WAIT_MS) {
+  if (single.tokenExpiresAt - Date.now() > longestCaseWaitMs()) {
     return missingLifetime(
       "accessTokenSeconds",
       `the first single-use access token lasts until ${iso(single.tokenExpiresAt)}, longer than a real wait of 30 minutes, and its lifetime is set by the server's own configuration`

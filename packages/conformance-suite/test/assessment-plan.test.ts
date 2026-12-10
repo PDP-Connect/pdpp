@@ -490,7 +490,8 @@ test("the assessment plan pins the records without cases by role", () => {
   // Authenticated scope, correlated read decisions and Core 0.1 applicability decide fifteen more.
   // Preset revision and an unknown extension now have separate protected-read witnesses.
   // Protected reads can now exercise both kinds of processing-only context.
-  assert.equal(gaps("resource-server"), 0);
+  // 8.L2427a has no registered case: the maintainers took it out (Core 288 has no machine-readable channel).
+  assert.equal(gaps("resource-server"), 1);
   assert.equal(gaps("client"), 0);
 });
 

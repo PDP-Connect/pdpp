@@ -61,10 +61,10 @@ test("a product that never answers HTTP 429 leaves the rate-limit refusal not ex
 const storageSiblings = {
   "8.L2419a": "8.L2432a",
   "RS-32b": "8.L2420b",
-  "8.L2427a": "7.10-3",
+  // 8.L2427a is out of the run by the maintainers' decision (Core 288 has no machine-readable channel).
   "8.L2430a": "8.L2432a",
   "8.L2432a": "8.L2430a",
-  "7.10-3": "8.L2427a",
+  "7.10-3": "8.L2430a",
 } as const;
 
 for (const [id, sibling] of Object.entries(storageSiblings) as [keyof typeof storageSiblings, string][]) {

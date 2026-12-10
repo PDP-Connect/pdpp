@@ -295,6 +295,9 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-57/matched-refusal-for-each-private-selection-variant",
     requirementId: "AS-57",
+    // Retired by the maintainers (Tim, 2026-12-10): family case AS-57a measures the same duty (Core 1222). The case stays
+    // in the source and out of the run.
+    appliesWhen: () => false,
     assertion:
       "Captured changes to private declaration acceptance, temporal capability and view availability preserve the owner-refusal outcome.",
     observation: { kind: "adapter-observed" },
