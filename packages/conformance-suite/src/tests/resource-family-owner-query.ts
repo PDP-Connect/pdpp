@@ -788,7 +788,7 @@ const syncProjectionCase = {
     );
     const fields = new OwnerProbe(family, owner, "Owner sync projection with fields");
     const view = new OwnerProbe(family, owner, "Owner sync projection with a view");
-    const fieldsOutcome = await observeLeg(fields, () => projectionArm(fields, { fields: "title" }, "fields"));
+    const fieldsOutcome = await observeLeg(fields, () => projectionArm(fields, { fields: "id,title" }, "fields"));
     const viewOutcome = await observeLeg(view, () => projectionArm(view, { view: view.view }, "view"));
     return { byRecord: { "8.L2251c": joinOutcomes([fieldsOutcome, viewOutcome]) } };
   }),
@@ -841,11 +841,19 @@ const syncViewBinding: Inspect = async (probe) => {
       "a usable checkpoint before the view changes",
       stable
     );
-    probe.control(
-      viewFields.includes("body") && !viewFields.includes("title"),
-      "a published change to the same view's field set",
-      reply
+    // The operator route accepted the revision (change() stops otherwise). Owner metadata reports the current views
+    // (Core 8), so a reply that still shows the old field set is the product not serving its own accepted revision.
+    const published = viewFields.includes("body") && !viewFields.includes("title");
+    probe.expectResponse(
+      reply,
+      published,
+      "Observed owner metadata reporting the changed field set of the same view.",
+      "Owner metadata did not report the field set of the view after the operator's accepted republish.",
+      "owner metadata after the view's republish"
     );
+    if (!published) {
+      return;
+    }
     probe.control(
       checkpoint(restarted) !== undefined &&
         same(Object.keys(object(rowWith(restarted, id)?.data)).sort(compareCodePoints), ["body", "id"]),
