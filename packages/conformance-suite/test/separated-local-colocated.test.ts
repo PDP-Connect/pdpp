@@ -1,0 +1,127 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Separated-named cases whose duty is unconditional run on a verifiably co-located target through the local-equivalent
+// route (Core 1957, 2006): the grant the AS issued and the list the RS served are the product's own answers.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { ResourcesFamily } from "../src/harness/families/resources.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
+
+const MANIFEST = {
+  kind: "role-manifest",
+  source: "synthetic AS/RS role inventory",
+  observedState: "co-located",
+  sha256: "7".repeat(64),
+} as const;
+
+function withMembers(members: Record<string, unknown>): TargetAdapter {
+  const target = new SelfTestAdapter();
+  return Object.create(target, Object.fromEntries(Object.entries(members).map(([key, value]) => [key, { value }])));
+}
+
+function colocated(family: ResourcesFamily): TargetAdapter {
+  return withMembers({
+    families: { resources: family },
+    applicability: { topology: { state: "co-located", evidence: [MANIFEST] } },
+  });
+}
+
+const caseOf = (slug: string) => {
+  const found = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) => caseId.endsWith(`/${slug}`));
+  assert.ok(found, slug);
+  return found;
+};
+
+async function verdict(slug: string, family: ResourcesFamily) {
+  const result = await runCase(caseOf(slug), makeContext(colocated(family), []));
+  return { name: legacyOutcomeName(result.outcome), detail: legacyDetail(result), result };
+}
+
+for (const type of ["date", "date-time"] as const) {
+  const slug = `separated-${type}-window-uses-introspected-constraint`;
+  test(`${slug}: a co-located RS passes on its own list answers; a dropped window fails`, async (t) => {
+    const honest = await startResourceStandIn();
+    t.after(honest.close);
+    const good = await verdict(slug, honest);
+    assert.equal(good.name, "pass", good.detail);
+    assert.ok(good.result.evidence?.length, "a pass cites the exchanges it decided on");
+
+    const broken = await startResourceStandIn();
+    t.after(broken.close);
+    broken.fault("RS-22a");
+    const bad = await verdict(slug, broken);
+    assert.equal(bad.name, "fail", bad.detail);
+  });
+}
+
+test("a window with no record inside it, or none outside it, decides nothing", async (t) => {
+  const peer = await startResourceStandIn();
+  t.after(peer.close);
+  const family: ResourcesFamily = {
+    ...peer,
+    fixture: {
+      ...peer.fixture,
+      cast: {
+        ...peer.fixture.cast,
+        time: {
+          ...peer.fixture.cast.time,
+          probes: peer.fixture.cast.time.probes.map((probe) => ({
+            ...probe,
+            range:
+              probe.range.since.length === 10
+                ? { since: "1999-01-01", until: "1999-01-02" }
+                : { since: "1999-01-01T00:00:00Z", until: "1999-01-02T00:00:00Z" },
+          })),
+        },
+      },
+    },
+  };
+  const none = await verdict("separated-date-window-uses-introspected-constraint", family);
+  assert.equal(none.name, "not-verified", none.detail);
+});
+
+test("separated-context-includes-exact-approved-time-type-and-bounds: the issued grant keeps the approved window", async (t) => {
+  const slug = "separated-context-includes-exact-approved-time-type-and-bounds";
+  const honest = await startResourceStandIn();
+  t.after(honest.close);
+  const good = await verdict(slug, honest);
+  assert.equal(good.name, "pass", good.detail);
+
+  const peer = await startResourceStandIn();
+  t.after(peer.close);
+  const changed: ResourcesFamily = {
+    ...peer,
+    async grant(selection) {
+      const issued = await peer.grant(selection);
+      const grant = issued.issuedGrant as { streams: { time_constraint?: Record<string, unknown> }[] };
+      return {
+        ...issued,
+        issuedGrant: {
+          ...grant,
+          streams: grant.streams.map((stream) =>
+            stream.time_constraint
+              ? { ...stream, time_constraint: { ...stream.time_constraint, until: "2030-01-01T00:00:00Z" } }
+              : stream
+          ),
+        },
+      };
+    },
+  };
+  const bad = await verdict(slug, changed);
+  assert.equal(bad.name, "fail", bad.detail);
+});
+
+test("a target that does not declare co-location keeps the separated gate", async (t) => {
+  const peer = await startResourceStandIn();
+  t.after(peer.close);
+  const adapter = withMembers({ families: { resources: peer } });
+  const result = await runCase(caseOf("separated-date-window-uses-introspected-constraint"), makeContext(adapter, []));
+  assert.notEqual(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});

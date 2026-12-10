@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import type { TargetAdapter } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
@@ -25,6 +26,7 @@ import type { CoreCondition } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { normalizeGrant } from "./authorization-server.ts";
 import { object, rows } from "./record-wire.ts";
+import { localApprovedConstraints, localTimeWindow } from "./separated-local.ts";
 
 type Json = Record<string, unknown>;
 const DATA_ACCESS = "https://pdpp.dev/data-access";
@@ -83,7 +85,13 @@ function separatedCase(
   slug: string,
   assertion: string,
   check: (fixture: SeparatedIntrospectionFixture) => CaseVerdict,
-  cite?: CoreCondition
+  cite?: CoreCondition,
+  /**
+   * The duty is unconditional in Core, and a co-located deployment resolves the token context through a local
+   * equivalent (Core 1957, 2006). A target that verifiably declares co-location is judged here, on its own answers.
+   * A separated or undeclared target never takes this route: its gate and fixture are unchanged.
+   */
+  local?: (adapter: TargetAdapter) => Promise<CaseVerdict>
 ): ConformanceCase {
   const id = scope.requirementId ?? scope.clauseId;
   return {
@@ -92,6 +100,9 @@ function separatedCase(
     assertion,
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
+      if (local && topologyDecision("separated-deployment", adapter, cite).outcome === "not-applicable") {
+        return local(adapter);
+      }
       const gate = separatedGate(adapter, cite);
       if (gate) {
         return gate;
@@ -210,7 +221,10 @@ function issuanceProblem(capture: IntrospectedIssuance): string | undefined {
     ["the token response was not a 200", tokenResult.status === 200],
     ["the answer did not name a client token", context?.pdpp_token_kind === "client"],
     ["the token response grant carried no client subject id", typeof pairwise === "string" && !!pairwise],
-    ["the client subject id exposed the internal subject", !exposesIdentity(String(pairwise), approved.internalSubject)],
+    [
+      "the client subject id exposed the internal subject",
+      !exposesIdentity(String(pairwise), approved.internalSubject),
+    ],
     [
       "a grantor id exposed the internal subject",
       !(
@@ -223,9 +237,14 @@ function issuanceProblem(capture: IntrospectedIssuance): string | undefined {
     ],
     [
       "an instance handle was the stored instance",
-      !approved.streams.some(({ instances }) => instances.some(({ handle, stored }) => exposesIdentity(handle, stored))),
+      !approved.streams.some(({ instances }) =>
+        instances.some(({ handle, stored }) => exposesIdentity(handle, stored))
+      ),
     ],
-    ["the answer's subject_id was not the internal subject", context?.subject_id === (approved.internalSubject ?? pairwise)],
+    [
+      "the answer's subject_id was not the internal subject",
+      context?.subject_id === (approved.internalSubject ?? pairwise),
+    ],
     ["the answer's grant_id differed from the token response's", context?.grant_id === delivered?.grant_id],
     ["the answer's client_id was not the approved client", context?.client_id === approved.clientId],
     ["the token response grant named another client", object(delivered?.client)?.client_id === approved.clientId],
@@ -235,7 +254,10 @@ function issuanceProblem(capture: IntrospectedIssuance): string | undefined {
       object(delivered?.source_declaration)?.version === approved.revision,
     ],
     ["the answer's grant differed from the token response's grant", equalGrant(delivered, resolved)],
-    ["the token response disclosed the internal subject or RS-only bindings", !includesPrivate(tokenResult.body, approved.internalSubject)],
+    [
+      "the token response disclosed the internal subject or RS-only bindings",
+      !includesPrivate(tokenResult.body, approved.internalSubject),
+    ],
   ];
   const broken = checks.find(([, holds]) => !holds);
   if (broken) {
@@ -853,7 +875,10 @@ export const SEPARATED_INTROSPECTION_CASES = [
       }
       const { introspection, bindings, subject } = owner;
       if (isNonDecision(introspection.status)) {
-        return inconclusive("The owner-token introspection did not return a decision.", capturedExchanges(introspection));
+        return inconclusive(
+          "The owner-token introspection did not return a decision.",
+          capturedExchanges(introspection)
+        );
       }
       const context = object(introspection.body);
       const grantless =
@@ -940,12 +965,15 @@ export const SEPARATED_INTROSPECTION_CASES = [
       }
       const later = frozenRead.afterDeclarationChange;
       const evidence = capturedExchanges(frozenRead.control.introspection, later.introspection);
-      if (!laterContextCaptured(later) || !coreGrant(later.introspection.body)) {
+      if (!(laterContextCaptured(later) && coreGrant(later.introspection.body))) {
         return inconclusive("The later introspection did not return an active client's Core grant.", evidence);
       }
       return sameFrozenContext(frozenRead.control, later)
         ? pass(evidence)
-        : fail("The AS changed the old grant's approval context or instance bindings after the declaration changed.", evidence);
+        : fail(
+            "The AS changed the old grant's approval context or instance bindings after the declaration changed.",
+            evidence
+          );
     }
   ),
   separatedCase(
@@ -1083,12 +1111,17 @@ export const SEPARATED_INTROSPECTION_CASES = [
       const decisions = [approvedConstraintDecision(date, "date"), approvedConstraintDecision(instant, "date-time")];
       const evidence = capturedExchanges(date.constrained.introspection, instant.constrained.introspection);
       if (decisions.includes(false)) {
-        return fail("Authenticated introspection changed or omitted an approved field, temporal type or bound.", evidence);
+        return fail(
+          "Authenticated introspection changed or omitted an approved field, temporal type or bound.",
+          evidence
+        );
       }
       return decisions.includes(undefined)
         ? inconclusive("An approved stream's active client introspection context was unobserved.", evidence)
         : pass(evidence);
-    }
+    },
+    undefined,
+    localApprovedConstraints
   ),
   ...(["date", "date-time"] as const).map((type) =>
     separatedCase(
@@ -1103,7 +1136,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
                 "paired-temporal-read-captures",
                 `Requires unbounded and ${type}-bounded ordinary read captures.`
               )
-            )
+            ),
+      undefined,
+      (adapter) => localTimeWindow(adapter, type)
     )
   ),
 ] as const;
