@@ -561,7 +561,7 @@ const subjectPrivate = defineCase("subject-id-never-reaches-a-client", ["RS-12b"
         `A decoded not-found refusal for ${records.absent} (the read returned ${absent.status})`
       );
     }
-    await requireSubjectWitness(family, seen, token, internalId, mark);
+    await requireSubjectWitness(family, seen, grant, internalId, mark);
   });
 });
 

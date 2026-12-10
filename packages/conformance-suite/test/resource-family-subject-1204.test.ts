@@ -5,6 +5,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { stop } from "../src/harness/case-stop.ts";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
@@ -175,8 +176,11 @@ const PRIVACY_CASES = RESOURCE_CASES.filter(
     caseId.endsWith("/subject-id-never-reaches-a-client")
 );
 
-/** The same family with no owner bearer and its captured introspection calls rewritten, so only `subject` can witness. */
-function witnessing(family: ResourcesFamily, subject: string | undefined): ResourcesFamily {
+/** The same family with no owner bearer and its captured answers' context rewritten (or dropped), so only that can witness. */
+function witnessing(
+  family: ResourcesFamily,
+  rewrite: { readonly subject?: string; readonly grantId?: string } | undefined
+): ResourcesFamily {
   const { ownerToken: _owner, introspection, ...rest } = family;
   assert.ok(introspection);
   return {
@@ -186,9 +190,9 @@ function witnessing(family: ResourcesFamily, subject: string | undefined): Resou
       calls: () =>
         introspection.calls().map((call) => {
           const { context, ...shape } = call;
-          return context === undefined || subject === undefined
+          return context === undefined || rewrite === undefined
             ? shape
-            : { ...shape, context: { ...context, subject } };
+            : { ...shape, context: { ...context, ...rewrite } };
         }),
     },
   };
@@ -201,12 +205,35 @@ test("the privacy cases pass only after the RS is shown to hold the identifier",
       // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
       const clean = await runFamilyCase(found, { families: { resources: family } });
       assert.equal(clean.outcome, "pass", `${found.caseId}: ${JSON.stringify(clean)}`);
-      for (const subject of [undefined, "someone-else"]) {
+      for (const rewrite of [undefined, { subject: "someone-else" }, { grantId: "another-grant" }]) {
         // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
-        const result = await runFamilyCase(found, { families: { resources: witnessing(family, subject) } });
-        assert.equal(result.outcome, "not-run", `${found.caseId} ${subject}: ${JSON.stringify(result)}`);
+        const result = await runFamilyCase(found, { families: { resources: witnessing(family, rewrite) } });
+        const label = `${found.caseId} ${JSON.stringify(rewrite)}`;
+        assert.equal(result.outcome, "not-run", `${label}: ${JSON.stringify(result)}`);
         assert.match(JSON.stringify(result), NO_WITNESS);
       }
+    }
+  });
+});
+
+test("a target that does not capture introspection calls still reaches the named positive-control need", async () => {
+  await behind({}, async (family) => {
+    const { ownerToken: _owner, introspection, ...rest } = family;
+    assert.ok(introspection);
+    const uncaptured: ResourcesFamily = {
+      ...rest,
+      introspection: {
+        ...introspection,
+        calls: () => {
+          throw stop.control("resources.introspection.calls", "The target does not capture introspection calls.");
+        },
+      },
+    };
+    for (const found of PRIVACY_CASES) {
+      // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one front
+      const result = await runFamilyCase(found, { families: { resources: uncaptured } });
+      assert.equal(result.outcome, "not-run", `${found.caseId}: ${JSON.stringify(result)}`);
+      assert.match(JSON.stringify(result), NO_WITNESS);
     }
   });
 });

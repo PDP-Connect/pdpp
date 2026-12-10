@@ -3,8 +3,8 @@
 //
 // Compare client response values with the fixture's independently configured internal identifier.
 
-import { needed, stop } from "../harness/case-stop.ts";
-import type { ResourcesFamily } from "../harness/families/resources.ts";
+import { CaseStop, needed, stop } from "../harness/case-stop.ts";
+import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -40,16 +40,35 @@ function sameSubject(value: unknown, internalId: string): boolean {
   return typeof value === "string" && asciiFold(value) === asciiFold(internalId);
 }
 
-/** The RS-to-AS introspection calls the target captured since `from` include an authenticated client answer naming the subject. */
-function capturedWitness(family: ResourcesFamily, from: number, internalId: string): boolean {
-  return (family.introspection?.calls() ?? [])
+/**
+ * The RS-to-AS introspection calls the target captured, or none when it does not capture them: a missing capture control
+ * only rules out this witness, and the authorization server's own introspection answer can still supply one.
+ */
+function capturedCalls(family: ResourcesFamily) {
+  try {
+    return family.introspection?.calls() ?? [];
+  } catch (error) {
+    if (error instanceof CaseStop && error.outcome.reason.code.startsWith("control:")) {
+      return [];
+    }
+    throw error;
+  }
+}
+
+/**
+ * The RS-to-AS introspection calls the target captured since `from` include an authenticated client answer for this
+ * grant naming the subject. A call for another grant witnesses nothing about this bearer.
+ */
+function capturedWitness(family: ResourcesFamily, from: number, grantId: string, internalId: string): boolean {
+  return capturedCalls(family)
     .slice(from)
     .some(
       (call) =>
         call.active &&
         call.kind === "client" &&
         call.authenticated !== false &&
-        sameSubject(call.context?.subject, internalId)
+        call.context?.grantId === grantId &&
+        sameSubject(call.context.subject, internalId)
     );
 }
 
@@ -77,7 +96,7 @@ async function introspectedWitness(family: ResourcesFamily, token: string, inter
 
 /** How many RS-to-AS introspection calls the target had captured before a case's reads. */
 export function introspectionMark(family: ResourcesFamily): number {
-  return family.introspection?.calls().length ?? 0;
+  return capturedCalls(family).length;
 }
 
 /**
@@ -89,18 +108,18 @@ export function introspectionMark(family: ResourcesFamily): number {
 export async function requireSubjectWitness(
   family: ResourcesFamily,
   seen: Observation,
-  token: string,
+  grant: ResourceGrant,
   internalId: string,
   mark: number
 ): Promise<void> {
   if (seen.failed) {
     return;
   }
-  if (capturedWitness(family, mark, internalId)) {
+  if (capturedWitness(family, mark, grant.grantId, internalId)) {
     seen.expect(true, "The resource server's own introspection of the client bearer received the identifier.", "");
     return;
   }
-  if (await introspectedWitness(family, token, internalId).catch(() => false)) {
+  if (await introspectedWitness(family, grant.token, internalId).catch(() => false)) {
     seen.expect(true, "The authorization server's introspection of the client bearer names the identifier.", "");
     return;
   }
@@ -163,7 +182,7 @@ const subjectNeverNamedOnRecordReads = defineCase(
     if (isNonDecision(missing.status) || missing.status < 400 || missing.json === undefined) {
       seen.unresolved("a captured refusal of the independently arranged absent record");
     }
-    await requireSubjectWitness(family, seen, token, internalId, mark);
+    await requireSubjectWitness(family, seen, grant, internalId, mark);
     return seen.sampledOutcome("8.3-2b", "A client single-record read and a refusal of an absent record");
   }
 );
