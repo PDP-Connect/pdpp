@@ -12,7 +12,12 @@ import {
 } from "../src/tests/unknown-declaration-values.ts";
 
 const accepted: DeclarationOutcome = { accepted: true, status: 200, body: {}, decisionSource: "decoded-admission" };
-const refused: DeclarationOutcome = { accepted: false, status: 400, body: {}, errorCode: "invalid_document" };
+const refused: DeclarationOutcome = {
+  accepted: false,
+  status: 400,
+  body: {}, errorCode: "invalid_document",
+  request: { method: "POST", url: "http://server/pdpp/declarations", headerNames: [] },
+};
 
 /** A server that accepts valid documents and answers each unrecognized value as given. */
 function server(answers: readonly DeclarationOutcome[]) {
@@ -28,6 +33,7 @@ test("refusals of both unrecognized values end not applicable with Core 278", as
   const outcome = unknownValuesOutcome(found, UNRECOGNIZED_VALUE_CONDITION);
   assert.equal(outcome.outcome, "not-applicable");
   assert.equal(outcome.outcome === "not-applicable" && outcome.condition.coreLine, 278);
+  assert.equal(outcome.outcome === "not-applicable" ? outcome.exchanges?.length : undefined, 2);
 });
 
 test("an accepted unrecognized value fails, and no answer decides nothing", async () => {

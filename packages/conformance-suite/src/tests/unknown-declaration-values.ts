@@ -100,7 +100,7 @@ export function unknownValuesVerdict(found: UnknownValueRefusals, text: string):
 export function unknownValuesOutcome(found: UnknownValueRefusals, text: string): AssertionOutcome {
   switch (found.kind) {
     case "refused":
-      return { outcome: "not-applicable", condition: condition(text), evidence: found.observations };
+      return { outcome: "not-applicable", condition: condition(text), evidence: found.observations, exchanges: found.wire };
     case "accepted":
       return {
         outcome: "fail",
