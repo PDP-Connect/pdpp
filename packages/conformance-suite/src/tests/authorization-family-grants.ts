@@ -577,6 +577,34 @@ function perRecordCase(
   return { ...defineAuthorizationCase(ids, slug, run), verdict: "per-record" as const };
 }
 
+/**
+ * Core 1411 (7.2-6) and AS-15a: before the final approval surface is shown, the AS resolves omitted `instance_ids` to
+ * exact eligible handles or requires an explicit owner choice. An owner review that answers 400
+ * `unsupported_instance_fan_in` to a request that omits them shows neither, so the required step was refused. Only that
+ * code, only for a request that names no instance, and only at the owner review.
+ */
+async function omittedInstanceFanIn<T>(
+  detail: Detail,
+  run: () => Promise<T>
+): Promise<{ readonly value: T } | { readonly refused: ProductAnswer }> {
+  const omitted =
+    Array.isArray(detail.streams) && detail.streams.every((row) => !("instance_ids" in record(row)));
+  try {
+    return { value: await decidingRun(run) };
+  } catch (error) {
+    if (
+      omitted &&
+      error instanceof ProductAnswer &&
+      error.member === "authorization.review" &&
+      error.status === 400 &&
+      error.errorCode === "unsupported_instance_fan_in"
+    ) {
+      return { refused: error };
+    }
+    throw error;
+  }
+}
+
 /** No companion binding is a control the target lacks; a companion that answered without deciding is a rerun. */
 function missingCompanion(companion: CompanionAuthorization | undefined, property: string): AssertionOutcome {
   const needed = `A companion authorization with ${property}.`;
@@ -2477,7 +2505,37 @@ export const AUTHORIZATION_GRANT_CASES = [
       retention: RETENTION,
       streams: [{ ...required, resources: ["sample-1"], time_range: DATE_RANGE }],
     });
-    const control = await exchangeGrant(family, detail);
+    const first = await omittedInstanceFanIn(detail, () => exchangeGrant(family, detail));
+    if ("refused" in first) {
+      const refusal = (success: string, failure: string) =>
+        observed(
+          "The owner review of a request that omits instance_ids",
+          false,
+          success,
+          `${failure} The owner review answered HTTP 400 unsupported_instance_fan_in: it resolved no eligible handle and put no choice to the owner.`
+        );
+      const unjudged = {
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "approval-terms-comparison",
+          "A shown final review: the owner review of the request refused it with unsupported_instance_fan_in"
+        ),
+      };
+      return {
+        byRecord: Object.fromEntries(
+          EXACT_REVIEW_RECORDS.map((id) => [
+            id,
+            id === "AS-15a" || id === "7.2-6"
+              ? refusal(
+                  "",
+                  "Omitted instances were not resolved to one eligible handle before approval, and no explicit choice was required."
+                )
+              : unjudged,
+          ])
+        ),
+      };
+    }
+    const control = first.value;
     const output = control.review.shown;
     const { artifact } = control.review;
     const stale = await stage(family, detail);
