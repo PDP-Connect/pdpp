@@ -302,6 +302,14 @@ function declinedEveryOptionalStream(detail: Detail, streams: Record<string, unk
   );
 }
 
+/** The request bounds a stream whose declaration has no consent_time_field: a failure only the declaration decides. */
+function requestsRangeWithoutTimeField(detail: Detail): boolean {
+  return (
+    Array.isArray(detail.streams) &&
+    detail.streams.some((stream) => object(stream)?.name === FIXTURE.optional && object(stream)?.time_range !== undefined)
+  );
+}
+
 /** The request bounds the date-time stream, whose time capability a private eligibility state can remove. */
 function requestsInstantRange(detail: Detail): boolean {
   return (
@@ -867,7 +875,8 @@ export function createAuthorizationStandIn(
 
   /** The AS-27d fault: the owner's private declaration failure, told to the client rather than kept for review. */
   function leakedDeclarationReason(detail: Detail): string | undefined {
-    return fault === "AS-27d" && eligibility === "temporal-capability" && requestsInstantRange(detail)
+    return fault === "AS-27d" &&
+      (requestsRangeWithoutTimeField(detail) || (eligibility === "temporal-capability" && requestsInstantRange(detail)))
       ? "The stream's consent_time_field is missing from the declaration."
       : undefined;
   }

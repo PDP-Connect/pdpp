@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomBytes } from "node:crypto";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { attributeAnswer, attributeProductAnswer, compareSentParameters } from "../harness/answer-attribution.ts";
 import { CaseStop, established, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
@@ -1599,7 +1600,7 @@ async function hopOf(response: Response, client: AuthorizationFamily["client"], 
 interface Early {
   /** These observations occurred after opening the owner's sign-in/entry, not at the public exchange. */
   readonly followedEntry?: true;
-  readonly hop: "issued" | "other" | "refused" | "review" | "unanswered";
+  readonly hop: "issued" | "other" | "refused" | "review" | "review-refused" | "unanswered";
   /** Whose to supply when the request showed no decision. Absent: the developer's. */
   readonly owner?: Owner;
   readonly responses: readonly Response[];
@@ -1628,7 +1629,9 @@ async function followToOwner(
   const unfollowed = `no observed owner review or terminal authorization refusal after ${shown}`;
   try {
     const next = location
-      ? await (family.observeReviewEntry ? family.observeReviewEntry(location) : family.review?.(location))
+      ? await decidingRun(async () =>
+          family.observeReviewEntry ? family.observeReviewEntry(location) : family.review?.(location)
+        )
       : undefined;
     if (next instanceof Response) {
       const terminal = observeExchange(next, "authorization", undefined, family.client);
@@ -1655,6 +1658,11 @@ async function followToOwner(
       error.attribution
     ) {
       throw error;
+    }
+    // The owner's review answered the request with a client error and showed no review: the product's own answer to
+    // the owner, with nothing released to the client. It is recorded as a decision, not a missing step.
+    if (error instanceof ProductAnswer && error.member === "authorization.review" && error.status >= 400 && error.status < 500) {
+      return { hop: "review-refused", responses, said: `HTTP ${error.status} at the owner's review` };
     }
     const missing = stopOutcomeOf(error);
     return unanswered(
@@ -1729,6 +1737,8 @@ interface PairResult {
   readonly responses: readonly Response[];
   readonly state:
     | { readonly kind: "deferred" }
+    /** The owner's own review answered the request with an error and showed no review, beside a matched request it did show. */
+    | { readonly kind: "review-refused" }
     | { readonly detail: string; readonly kind: "fail" }
     | { readonly kind: "undecided"; readonly lacks: string; readonly owner?: Owner };
 }
@@ -1893,6 +1903,15 @@ async function judgePair(
         : judgeRefused(family, probe, control, mine, label, capability);
     case "review":
       return judgeApproved(family, probe, mine, label);
+    case "review-refused": {
+      const matched = control ? await earlyOf(family, control) : undefined;
+      return matched?.hop === "review"
+        ? pair(probe, [...mine.responses, ...matched.responses], { kind: "review-refused" })
+        : pair(probe, mine.responses, {
+            kind: "undecided",
+            lacks: `A matched valid request of ${label} that the ${name} shows to the owner, to attribute the owner review's refusal to the declaration`,
+          });
+    }
     default:
       return pair(probe, mine.responses, {
         kind: "undecided",
@@ -1907,6 +1926,8 @@ async function judgePair(
 /** What the suite concluded for one declaration-dependent request when acceptance is per owner. */
 export type Deferral =
   | { readonly detail: string; readonly outcome: "fail" }
+  /** Every entry point's owner review answered the request with its own refusal and released nothing to the client. */
+  | { readonly observed: readonly string[]; readonly outcome: "decided" }
   /** Not a Pass: `observed` names the entry points that showed no violation, `undecided` why the others showed nothing. */
   | { readonly observed: readonly string[]; readonly outcome: "undecided"; readonly undecided: readonly Gap[] };
 
@@ -1953,6 +1974,12 @@ export async function observeDeferral(
     return {
       deferral: { outcome: "fail", detail },
       responses: failed.flatMap(({ responses }) => responses),
+    };
+  }
+  if (pairs.length > 0 && pairs.every(({ state }) => state.kind === "review-refused")) {
+    return {
+      deferral: { outcome: "decided", observed: pairs.map(({ entry }) => entry.name) },
+      responses: pairs.flatMap(({ responses }) => responses),
     };
   }
   return {
@@ -2004,6 +2031,19 @@ export function deferralOutcome(
     return withAcceptanceScope(observed(source, false, "", failed.detail), acceptance);
   }
   const unverified = deferrals.flatMap((deferral) => (deferral.outcome === "undecided" ? [deferral] : []));
+  if (unverified.length === 0 && deferrals.length > 0) {
+    // Every request was decided by the owner's own review: it refused the request and the client saw nothing of the
+    // declaration. The privacy equivalence of the callback is judged by its own records (Core 2570 item 54).
+    return withAcceptanceScope(
+      observed(
+        source,
+        true,
+        "Each declaration-dependent request was refused by the owner's own review, and no declaration-dependent validation error reached the client.",
+        ""
+      ),
+      acceptance
+    );
+  }
   // An entry point counts as observed only when every request of the record was.
   const entries = unverified.reduce(
     (common, { observed: names }) => common.filter((name) => names.includes(name)),

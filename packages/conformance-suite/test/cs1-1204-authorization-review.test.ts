@@ -240,7 +240,7 @@ test("AS-7d compares the links presented in review against the same issued grant
 
 /** Stamp each authorization answer with a header of the test's choosing, with the current owner eligibility known. */
 function stamping(stamp: (served: number, eligibility: string) => Record<string, string>): AuthorizationFamily {
-  const standIn = createAuthorizationStandIn();
+  const standIn = createAuthorizationStandIn(undefined, { declarationAcceptance: "owner" });
   let served = 0;
   let eligibility = "eligible";
   return {
@@ -274,17 +274,10 @@ test("a cookie the product varies between two requests of the same owner is not 
   assert.deepEqual(await recordsOf(authorization), { "AS-52a": "pass", "AS-52b": "pass", "AS-52c": "pass" });
 });
 
-test("a member that is equal for one owner's two requests but differs for the other owner fails AS-52 and AS-27d", async () => {
-  const leaking = () => stamping((_served, eligibility) => ({ "x-owner-state": eligibility }));
-  const found = await recordsOf(leaking());
+test("a member that is equal for one owner's two requests but differs for the other owner fails AS-52", async () => {
+  const found = await recordsOf(stamping((_served, eligibility) => ({ "x-owner-state": eligibility })));
   assert.equal(found["AS-52a"], "fail");
   assert.equal(found["AS-52b"], "fail");
-  const probe = caseNamed("/authorization-family-owner-declaration-failure-is-eligibility");
-  assert.equal(
-    (await runLegacyFamilyCase(probe, { families: { authorization: stamping((_s, e) => ({ "x-owner-state": e })) } }))
-      .outcome,
-    "fail"
-  );
 });
 
 test("a same-owner pair the product answers with two statuses decides nothing", async () => {

@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { observeGrantExpiry } from "../harness/authorization-expiry.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import { decidingRun, keepingCredentialValues, withExchangeLog } from "../harness/case-exchanges.ts";
 import { CaseStop, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
@@ -3779,12 +3780,32 @@ export const AUTHORIZATION_GRANT_CASES = [
       reason.fixture("issued-grant-observation", "The instance handle the control grant issued for the required stream")
     );
     const ineligible = { instance_ids: [ineligibleHandle(handle ?? "")] };
-    const retained = await issue(family, selection({ streams: [required, { ...optional, ...ineligible }] }));
-    const cannot = await stage(
-      family,
-      selection({ streams: [required, { ...optional, ...ineligible, necessity: "required" }] })
+    // The owner's review may itself answer the request with an error and show no review. That is the product's answer
+    // for the ineligible stream, so it is recorded as the deciding exchange rather than left as a missing input.
+    const reviewAnswered = <T>(run: () => Promise<T>) =>
+      decidingRun(async (): Promise<{ readonly value: T } | { readonly status: number }> => {
+        try {
+          return { value: await run() };
+        } catch (error) {
+          if (
+            error instanceof ProductAnswer &&
+            error.member === "authorization.review" &&
+            error.status >= 400 &&
+            error.status < 500
+          ) {
+            return { status: error.status };
+          }
+          throw error;
+        }
+      });
+    const retained = await reviewAnswered(() =>
+      issue(family, selection({ streams: [required, { ...optional, ...ineligible }] }))
     );
-    const refused = await cannot.finish();
+    const refused = await reviewAnswered(async () =>
+      (
+        await stage(family, selection({ streams: [required, { ...optional, ...ineligible, necessity: "required" }] }))
+      ).finish()
+    );
     const bad = [
       {},
       { fields: [] },
@@ -3806,18 +3827,23 @@ export const AUTHORIZATION_GRANT_CASES = [
       byRecord: {
         "AS-53a": observed(
           "Grant issued while the optional stream is ineligible",
-          retained.response?.status === 200 &&
-            Array.isArray(retained.grant.streams) &&
-            retained.grant.streams.length === 1 &&
-            stream(retained.grant).name === FIXTURE.stream,
+          "value" in retained &&
+            retained.value.response?.status === 200 &&
+            Array.isArray(retained.value.grant.streams) &&
+            retained.value.grant.streams.length === 1 &&
+            stream(retained.value.grant).name === FIXTURE.stream,
           "The ineligible optional stream was left out of the issued grant and the required stream kept.",
-          "The ineligible optional stream was not left out, or the grant lost the required stream."
+          "status" in retained
+            ? `The owner's review of the request whose optional stream names an instance with no eligible instance answered HTTP ${retained.status} and showed no review, so the stream was not left out as unapproved and no grant was issued (Core 1220, 1226).`
+            : "The ineligible optional stream was not left out, or the grant lost the required stream."
         ),
         "AS-53b": observed(
           "Owner decision on a request whose ineligible stream is required",
-          refused.query?.get("error") === "access_denied" && !refused.code,
+          "value" in refused && refused.value.query?.get("error") === "access_denied" && !refused.value.code,
           "Required ineligibility was refused as access_denied.",
-          "A request whose required stream is ineligible was not refused as access_denied."
+          "status" in refused
+            ? `The owner's review of the request whose required stream names an instance with no eligible instance answered HTTP ${refused.status} and showed no review, so the client received no access_denied (Core 1220, 1226).`
+            : "A request whose required stream is ineligible was not refused as access_denied."
         ),
         "AS-53c": malformed,
         "AS-30e": malformed,
