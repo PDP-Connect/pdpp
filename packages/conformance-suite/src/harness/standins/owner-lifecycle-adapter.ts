@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { REAL_EXPIRY_CLIENT } from "../../tests/lifecycle-real-expiry.ts";
 import type { startClientFixture } from "../client-adapter.ts";
 import { FIXTURE_AS_PATHS, FIXTURE_SELECTION } from "../client-oauth.ts";
 import { LIFECYCLE_RECOVERY, object } from "../client-selection.ts";
@@ -140,9 +141,11 @@ export async function openStandInOwnerLifecycle(
   }
 
   async function issueGrant(
-    { client = family.client.id, accessMode, expiresAt, retentionDays }: Parameters<OwnerLifecycleFixture["issue"]>[0],
+    { client: requested, accessMode, expiresAt, retentionDays }: Parameters<OwnerLifecycleFixture["issue"]>[0],
     permission?: string
   ) {
+    // The client a target gives a short grant lifetime is, in this stand-in, the fixture client asking for a short ending.
+    const client = requested === undefined || requested === REAL_EXPIRY_CLIENT ? family.client.id : requested;
     if (client !== family.client.id && client !== secondLifecycleClient.clientId) {
       return null;
     }

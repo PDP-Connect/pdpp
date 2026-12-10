@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { decidingRun } from "../harness/case-exchanges.ts";
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
@@ -16,15 +16,6 @@ import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
-import { clockStateNeeded, endedByAssessment } from "./lifecycle-clock.ts";
-import {
-  beforeEnding,
-  isShortGrant,
-  issueShortGrant,
-  tokenOutlivesGrant,
-  tooSlowForShortGrant,
-  waitPastEnding,
-} from "./lifecycle-real-expiry.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import {
   endedAsAnswered,
@@ -41,7 +32,17 @@ import {
   restoreFromBackup,
   time,
 } from "./lifecycle-case.ts";
+import { endedByAssessment } from "./lifecycle-clock.ts";
 import { failedClosedTokenAnswer, refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
+import {
+  beforeEnding,
+  isShortGrant,
+  issueShortGrant,
+  REAL_EXPIRY_CLIENT,
+  tokenOutlivesGrant,
+  tooSlowForShortGrant,
+  waitPastEnding,
+} from "./lifecycle-real-expiry.ts";
 
 const served = (status: number): boolean => status >= 200 && status < 300;
 
@@ -260,9 +261,94 @@ const lifecycleAuthentication = lifecycleCase(
   "D2-expired-token-and-indistinguishable-grant-errors",
   "D2. An expired public token can query its revoked grant but cannot write or distinguish other denied grant identities.",
   "protocol-visible",
-  // The case needs a client access token past its own expiry. Reaching that by moving a clock is barred, and the
-  // product's own token lifetime is longer than a run waits, so the case is not run.
-  async () => clockStateNeeded("a client access token past its own expiry, then an owner withdrawal of its grant")
+  // The client access token is the grant's first token, which ends no later than the grant's own ending. The grant
+  // comes from the client the target gives a short lifetime, so a real wait of about 20 s leaves the case holding
+  // only an expired token. Nothing moves a clock.
+  async (fixture, query) => {
+    const foreign = await fixture.issue({ client: "fixture-b" });
+    const issued = await issueShortGrant(fixture);
+    if (!isShortGrant(issued)) {
+      return issued;
+    }
+    const { grant, deadline } = issued;
+    const uncovered = await fixture.issue({ client: REAL_EXPIRY_CLIENT });
+    if (
+      !(uncovered && foreign) ||
+      grant.clientId !== uncovered.clientId ||
+      grant.clientId === foreign.clientId ||
+      new Set([grant.grantId, uncovered.grantId, foreign.grantId]).size !== 3
+    ) {
+      return notRun(
+        reason.fixture("distinct-public-client-grants", "Distinct public-client grant bindings could not be arranged.")
+      );
+    }
+    if (!beforeEnding(deadline)) {
+      return tooSlowForShortGrant();
+    }
+    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+      return notRun(reason.fixture("acknowledged-owner-revocation", "Owner revocation could not be established."));
+    }
+    await waitPastEnding(deadline);
+    if (Date.now() <= grant.tokenExpiresAt) {
+      return notRun(
+        reason.fixture("expired-client-access-token", "The grant's access token had not expired after the grant ended.")
+      );
+    }
+    const valid = await query(grant);
+    const readWorks = endedByAssessment(entry(valid, grant), "revoked", "permitted");
+    const byRecord: Record<string, CaseVerdict> = {};
+    if (!readWorks) {
+      byRecord["D2-1"] = fail("The expired token failed to query its own revoked grant.", [valid.evidence]);
+    }
+    return await completeLifecycleVerdicts(byRecord, async () => {
+      if (readWorks) {
+        const writeResponse = await query(grant, { pdpp_disposition: "delete" });
+        const evidence = [valid.evidence, writeResponse.evidence];
+        byRecord["D2-1"] =
+          entry(writeResponse, grant).error === "current_authentication_required"
+            ? pass(evidence)
+            : fail("The expired token authenticated a write or did not get the required entry error.", evidence);
+      }
+      const denied: { response: PdppResponse; body: WireObject; entry: WireObject }[] = [];
+      for (const grantId of [uncovered.grantId, foreign.grantId, randomUUID()]) {
+        const candidate = { ...grant, grantId };
+        // biome-ignore lint/performance/noAwaitInLoops: Keep the same credential and send each comparison in order.
+        const response = await query(candidate);
+        const answer = entry(response, candidate);
+        const body = object(response.json);
+        if (answer.error !== "invalid_grant" || Object.keys(answer).length !== 2 || Object.keys(body).length !== 1) {
+          byRecord["D2-2"] = fail(
+            "A denied grant did not get the common HTTP handling and invalid_grant entry schema.",
+            [response.evidence]
+          );
+        }
+        denied.push({ response, body, entry: answer });
+      }
+      const evidence = denied.map(({ response }) => response.evidence);
+      byRecord["D2-2"] ??= pass(evidence);
+
+      const normalize = ({ body, entry: answer }: (typeof denied)[number]) => ({
+        ...body,
+        grants: [{ ...answer, grant_id: null }],
+      });
+      const shapeObserved = denied.every(({ entry: answer }) => typeof answer.grant_id === "string");
+      const comparableBodies = denied.map(normalize);
+      const sameBody = comparableBodies.every((item) => isDeepStrictEqual(item, comparableBodies[0]));
+      const comparable = sameBody
+        ? pass(evidence)
+        : fail("Denied-grant responses differed in a field other than the requested grant_id.", evidence);
+      const indistinguishable = shapeObserved
+        ? comparable
+        : notRun(
+            reason.fixture(
+              "comparable-grant-response-bodies",
+              "Comparable response bodies for the three requested grant identities."
+            )
+          );
+      byRecord["D2-3"] = indistinguishable;
+      return Object.values(byRecord).find(({ outcome }) => outcome === "fail") ?? indistinguishable;
+    });
+  }
 );
 
 const recovery = lifecycleCase(
@@ -563,9 +649,7 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
         );
       }
       // A single_use grant's access token belongs to no refresh family (Core P5 variant, line 2671).
-      const grant = await fixture.issue(
-        needsFamily ? { refresh: true } : { refresh: false, accessMode: "single_use" }
-      );
+      const grant = await fixture.issue(needsFamily ? { refresh: true } : { refresh: false, accessMode: "single_use" });
       const live = grant ? entry(await query(grant), grant) : {};
       if (
         !grant ||
