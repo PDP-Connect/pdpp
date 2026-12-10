@@ -278,10 +278,12 @@ function freshnessIntervalCase(
       if (entry?.last_success_at === null) {
         return [];
       }
-      const value = wholeUnixSecond(entry?.last_success_at) ?? Number.NaN;
-      return [{ value, serverSecond, aligned: value % granularity === 0, readable: !!entry }];
+      const reported = entry?.last_success_at;
+      const value = wholeUnixSecond(reported) ?? Number.NaN;
+      const utc = typeof reported === "string" && /(?:Z|[+-]00:00)$/iu.test(reported);
+      return [{ value, serverSecond, aligned: value % granularity === 0, utc, readable: !!entry }];
     });
-    if (check === "alignment" && timestamps.some(({ readable, aligned }) => readable && !aligned)) {
+    if (check === "alignment" && timestamps.some(({ readable, aligned, utc }) => readable && (!aligned || !utc))) {
       return fail("Client last_success_at did not identify a boundary at the declared granularity.", evidence);
     }
     // The Date header truncates the server's second, so the server's time lies in [second, second + 1). An interval is
@@ -443,12 +445,18 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       const implicit = await request(adapter.baseUrl, endpoint, { token });
       const explicit = await request(adapter.baseUrl, endpoint, { token, headers: { [VERSION_HEADER]: CORE_VERSION } });
       evidence.push(implicit.evidence, explicit.evidence);
-      return [implicit, explicit].every(
-        (read) =>
-          read.status === 200 &&
-          read.headers.get(VERSION_HEADER) === CORE_VERSION &&
-          rows(read.json)?.some((row) => row.name === stream.name)
-      )
+      const reads = [implicit, explicit];
+      const conforms = (read: typeof implicit) =>
+        read.status === 200 &&
+        read.headers.get(VERSION_HEADER) === CORE_VERSION &&
+        rows(read.json)?.some((row) => row.name === stream.name);
+      if (
+        reads.some((read) => isNonDecision(read.status)) &&
+        !reads.some((read) => !isNonDecision(read.status) && !conforms(read))
+      ) {
+        return inconclusive("Both query-base reads must provide a protocol decision.", evidence);
+      }
+      return reads.every(conforms)
         ? pass(evidence)
         : fail(
             "The advertised query base failed to list the granted stream with the default and explicitly selected 0.1 contract.",
@@ -473,7 +481,11 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       }
       const token = grant.accessToken;
       const endpoint = path(`/streams/${encodeURIComponent(stream.name)}/records`);
-      const padded = await request(adapter.baseUrl, endpoint, { token, headers: { [VERSION_HEADER]: " \t0.1\t " } });
+      const padded = await request(adapter.baseUrl, endpoint, {
+        token,
+        fetch: rawHeaderFetch,
+        headers: { [VERSION_HEADER]: " \t0.1\t " },
+      });
       const evidence = [padded.evidence];
       if (isNonDecision(padded.status)) {
         return inconclusive(`HTTP ${padded.status} did not decide this resource-server check.`, [padded.evidence]);
@@ -623,7 +635,7 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (samplesWithEntries.some(({ entry }) => entry && Object.hasOwn(entry, "last_failure_at"))) {
         return fail("Client freshness disclosed last_failure_at.", evidence);
       }
-      return samplesWithEntries.every(({ entry }) => entry)
+      return samplesWithEntries.length > 0 && samplesWithEntries.every(({ entry }) => entry)
         ? pass(evidence)
         : inconclusive("Requires readable client freshness entries to check for last_failure_at.", evidence);
     }
