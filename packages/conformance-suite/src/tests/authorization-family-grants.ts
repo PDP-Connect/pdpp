@@ -1469,31 +1469,34 @@ export const AUTHORIZATION_GRANT_CASES = [
       family.narrowing,
       reason.control("narrowing", "Owner narrowing and disposition surface")
     );
-    const introspect = requiredObservation(
-      family.introspect,
-      reason.control("introspect", "Authenticated RS grant observation")
-    );
     const old = await issue(family, selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] }));
     const id = requiredObservation(
       text(old.grant.grant_id),
       reason.fixture("issued-grant-observation", "Existing grant ID")
     );
-    const token = requiredObservation(
-      text(old.body.access_token),
-      reason.fixture("issued-grant-observation", "Access token for the existing grant")
-    );
+    // The narrowing read (the owner's pre-final review of the grant) is the deciding exchange: it names the grant's
+    // read state and the effect of each option. The grant's activity is read from that same view, not from a second
+    // observation of the token.
     const view = requiredObservation(
-      await start(id),
+      await decidingRun(() => start(id)),
       reason.fixture("owner-narrowing-review", "Owner's narrowing review before final choice")
     );
-    if (record(await introspect(token)).active !== true) {
+    if (view.readState === undefined || view.readState === null) {
       return {
         outcome: "not-run" as const,
         reason: reason.fixture(
           "active-narrowing-control",
-          "An active old grant alongside the pre-final disposition review"
+          "A narrowing review that states the read state of the grant it covers"
         ),
       };
+    }
+    if (view.readState !== "active") {
+      return observed(
+        "Owner narrowing review of a just-issued grant",
+        false,
+        "",
+        `The pre-final narrowing review shows the just-issued grant as ${shownValue(view.readState)}, not active.`
+      );
     }
     return assessNarrowingDisclosure(family, id, view, ["keep", "delete"]);
   }),
@@ -2310,9 +2313,12 @@ export const AUTHORIZATION_GRANT_CASES = [
       family.controls?.publishNextDeclaration,
       reason.control("controls.publishNextDeclaration", "Install the next synthetic declaration")
     );
-    const next = await publish();
+    // The request is staged and the owner's review of it is open before the later declaration is published: a
+    // published declaration reaches owner review at once, so publishing first would make the review of the "old"
+    // request show the later revision (a test ordering defect, not a product fault).
     const pending = await staged.open();
     const oldReview = await reviewFrom(family, pending);
+    const next = await publish();
     const result = await oldReview.finish("approve", oldReview.revision);
     const previous = callback(result, family.client)?.get("code");
     const oldToken = previous ? await client.redeem(previous) : undefined;

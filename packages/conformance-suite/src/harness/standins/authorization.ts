@@ -1077,6 +1077,7 @@ export function createAuthorizationStandIn(
         return null;
       }
       return {
+        readState: "active",
         preselected: fault === "7.15-10" ? "keep" : null,
         keep:
           fault === "7.12-3" || fault === "P3-1"

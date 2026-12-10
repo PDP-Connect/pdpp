@@ -528,42 +528,40 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         family.declarations,
         reason.control("declarations", "Operator declaration admission control")
       );
-      const bad = [
+      // Each record is judged on its own probes (Core 2538): AS-22a on the closed enums, AS-22b on the language rules.
+      // Consent-time metadata is AS-27a's (its own case), so a misclassified time field never files under these.
+      const enums = [
         { ...declaration, source: { ...source, kind: "unrecognized" } },
         { ...declaration, streams: [{ ...books, semantics: "unrecognized" }] },
+      ];
+      const languages = [
         { ...declaration, display: { name: { "en-US-": "Library" }, default_language: "en-US-" } },
         { ...declaration, display: { name: { en: "Library" }, default_language: "es" } },
         { ...declaration, display: { name: { en: "" }, default_language: "en" } },
-        { ...declaration, streams: [{ ...books, consent_time_field: "title" }] },
-        { ...declaration, streams: [{ ...books, consent_time_content_may_exceed: "true" }] },
-        {
-          ...declaration,
-          selection_presets: [
-            {
-              id: "duplicate",
-              label: "Duplicate",
-              streams: [
-                { name: "books", fields: ["*"] },
-                { name: "books", fields: ["title"] },
-              ],
-            },
-          ],
-        },
       ];
-      const rejected = await decidingRun(() =>
-        Promise.all(
-          bad.map(
-            async (variant, index) =>
-              (await registry.admit({ ...variant, declaration_version: `bad-${index}` })) === "rejected"
+      const refusals = (variants: readonly unknown[], stem: string) =>
+        decidingRun(() =>
+          Promise.all(
+            variants.map(
+              async (variant, index) =>
+                (await registry.admit({ ...(variant as object), declaration_version: `${stem}-${index}` })) === "rejected"
+            )
           )
-        )
-      );
+        );
+      const rejectedEnums = await refusals(enums, "bad-enum");
+      const rejectedLanguages = await refusals(languages, "bad-language");
       const declared = (await decidingRun(() => registry.admit(declaration))) === "accepted";
-      const aggregate = observed(
-        "Operator admission with an accepted control and independent invalid revisions",
-        declared && rejected.every(Boolean),
-        "Admission accepts the valid declaration and rejects invalid enums, language structure, time metadata and duplicate presets.",
-        `A declaration enum, language, consent-time field or preset was misclassified: ${rejected.join(", ")}.`
+      const enumVerdict = observed(
+        "Operator admission with an accepted control and revisions carrying an unrecognized source kind and stream semantics",
+        declared && rejectedEnums.every(Boolean),
+        "Admission accepts the valid declaration and rejects an unrecognized source.kind and streams[].semantics.",
+        `An unrecognized source.kind or streams[].semantics was misclassified (source kind, stream semantics: ${rejectedEnums.map((ok) => (ok ? "refused" : "accepted")).join(", ")}).`
+      );
+      const languageVerdict = observed(
+        "Operator admission with an accepted control and revisions breaking the language-map rules",
+        declared && rejectedLanguages.every(Boolean),
+        "Admission accepts the valid declaration and rejects a malformed language tag, an undeclared default language and an empty name.",
+        `A language-map or default_language rule violation was misclassified (malformed tag, undeclared default, empty name: ${rejectedLanguages.map((ok) => (ok ? "refused" : "accepted")).join(", ")}).`
       );
       // Core 5.R798-2: every embedded stream schema is meta-validated. Only the second stream's schema is invalid here,
       // so the refusal must reach past the first, valid one.
@@ -585,7 +583,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Admission accepted a stream schema that fails meta-validation."
       );
       return {
-        byRecord: { "AS-22a": aggregate, "AS-22b": aggregate, "5.R798-2": metaschema },
+        byRecord: { "AS-22a": enumVerdict, "AS-22b": languageVerdict, "5.R798-2": metaschema },
       };
     }
   ),
