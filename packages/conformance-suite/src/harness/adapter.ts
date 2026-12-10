@@ -762,17 +762,17 @@ export interface SelectionOutcome {
   /** The RFC 9396 / OAuth error code, when the response carried one. */
   readonly errorCode?: string;
   /**
-   * Set when the answer was the OAuth redirect binding (RFC 6749 4.1.2): the Location the client was sent to and the
-   * redirect_uri the client registered. The suite reads the error from the Location itself; `errorCode` is only a
-   * convenience copy and is not trusted for a redirect.
-   */
-  readonly redirect?: { readonly location: string; readonly registeredUri: string };
-  /**
    * Set, with status 0, when the owner page the target served for this request refused to let the owner approve
    * and showed its own reason. Neither a grant nor a denial happened; the page's refusal is the target's answer.
    * `reason` is the page's own text and `url` the page it served.
    */
   readonly ownerPageRefusal?: { readonly reason: string; readonly url: string };
+  /**
+   * Set when the answer was the OAuth redirect binding (RFC 6749 4.1.2): the Location the client was sent to and the
+   * redirect_uri the client registered. The suite reads the error from the Location itself; `errorCode` is only a
+   * convenience copy and is not trusted for a redirect.
+   */
+  readonly redirect?: { readonly location: string; readonly registeredUri: string };
   /**
    * The adapter's own, independently observed attribution of a refusal, for the
    * one clause (AS item 6) where WHY a request was refused is the whole oracle.
@@ -1157,6 +1157,12 @@ export interface GrantRequest {
 export interface MultiInstanceFixture {
   /** The stream's declared cursor field, which orders the records. */
   readonly cursorField: string;
+  /**
+   * Set when the server refused a grant that lists several instances for one stream (`unsupported_instance_fan_in`;
+   * Core 1184 and 1398 constrain what fan-in means, not whether a server issues it). The grant then lists one
+   * instance and `records` are that instance's; what only a response spanning instances shows is not arranged.
+   */
+  readonly fanInRefused?: true;
   /** Client grant over `stream`, listing every handle in `instanceIds`. */
   readonly grant: IssuedGrant;
   /** The instance handles the grant lists; at least two. */
@@ -1174,12 +1180,6 @@ export interface MultiInstanceFixture {
     readonly instanceId: string;
     readonly cursor: string | null;
   }[];
-  /**
-   * Set when the server refused a grant that lists several instances for one stream (`unsupported_instance_fan_in`;
-   * Core 1184 and 1398 constrain what fan-in means, not whether a server issues it). The grant then lists one
-   * instance and `records` are that instance's; what only a response spanning instances shows is not arranged.
-   */
-  readonly fanInRefused?: true;
   /** Sort field observed in the grant. Null means it was omitted. */
   readonly sortField?: string | null;
   /** A `mutable_state` stream, so `changes_since` applies. */
