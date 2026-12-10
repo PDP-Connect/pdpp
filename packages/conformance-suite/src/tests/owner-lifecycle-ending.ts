@@ -595,24 +595,30 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
       },
     };
   }
-  const stopUseBy = new Date(
+  const latestStopBy = new Date(
     Math.max(...control.authorities.map(({ expiresAt, cessationMs }) => Math.min(expiresAt, effectiveAt + cessationMs)))
   ).toISOString();
   const result = await fixture.ownerHistory.view("erasure");
   return {
     "AS-43a": observed(
-      timeMatches(ownerRow(result, grant.grantId).processingStopsBy, stopUseBy),
-      "The owner sees the covered processing stop time from the configured profile",
+      stopTimeWithinBound(ownerRow(result, grant.grantId).processingStopsBy, latestStopBy),
+      "The owner sees a covered processing stop time no later than the defining profile's bound",
       [response, ...control.authorities.map(({ reply }) => reply), recorded, result],
       decodedOwner(result)
     ),
   };
 });
 
-function timeMatches(actual: unknown, expected: string) {
-  return (
-    typeof actual === "string" && Number.isFinite(Date.parse(expected)) && Date.parse(actual) === Date.parse(expected)
-  );
+/**
+ * Core 1650 requires the AS to show the time by which processing stops under the defining profile. The profile's
+ * cessation bound is the latest valid time, so a displayed instant at or before it is a valid stop time and a later
+ * or unreadable one is not. The product serves no cessation value, so the bound comes from the pinned defining
+ * profile document (hash-verified by the processing kit), not from the AS.
+ */
+export function stopTimeWithinBound(shown: unknown, latestValid: string) {
+  const bound = Date.parse(latestValid);
+  const at = typeof shown === "string" ? Date.parse(shown) : Number.NaN;
+  return Number.isFinite(bound) && Number.isFinite(at) && at <= bound;
 }
 
 const decommission = ownerCase(
