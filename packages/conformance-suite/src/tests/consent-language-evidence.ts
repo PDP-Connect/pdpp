@@ -231,6 +231,8 @@ function hasUntestedWording(statements: readonly DisclosureStatement[], template
     ...Object.values(template.accepted).flat(),
     ...Object.values(template.omissionSafe ?? {}).flat(),
     ...(template.retention ?? []).flatMap(({ wording }) => wording),
+    // Wording the template lists as tested and as not equating the client duty with technical prevention.
+    ...(template.nonPreventionClaims ?? []),
   ]);
   return statements.some(({ language, text }) => language !== template.language || !known.has(text));
 }
@@ -342,6 +344,7 @@ function preventionCase(): ConformanceCase {
       }
       const safeText = new Set([
         ...Object.values(template.accepted).flat(),
+        ...Object.values(template.omissionSafe ?? {}).flat(),
         ...(template.retention ?? []).flatMap(({ wording }) => wording),
         ...(template.nonPreventionClaims ?? []),
       ]);
