@@ -14,7 +14,7 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notRun, pass, warning } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notApplicable, notRun, pass, warning } from "../harness/runner.ts";
 import type {
   ConsentLogoRender,
   ConsentLogoVariant,
@@ -316,7 +316,11 @@ const LOGO_VARIANTS: readonly ConsentLogoVariant[] = [
   "verified",
 ];
 
-function logoVerdict(unapproved: ConsentLogoRender | undefined, approved: ConsentLogoRender | undefined): CaseVerdict {
+function logoVerdict(
+  unapproved: ConsentLogoRender | undefined,
+  approved: ConsentLogoRender | undefined,
+  verified: ConsentLogoRender | undefined
+): CaseVerdict {
   // Offences first: a leaked remote logo is a failure whatever control or snapshot is missing.
   if (
     unapproved?.renderedImages.some((image) => image.fromClientLogo || image.origin === unapproved.declaredLogoOrigin)
@@ -325,6 +329,27 @@ function logoVerdict(unapproved: ConsentLogoRender | undefined, approved: Consen
   }
   if (approved?.renderedImages.some((image) => image.origin === approved.declaredLogoOrigin)) {
     return fail("An approved client's page also rendered the remote logo origin.");
+  }
+  // The captured owner page for a client that supplied a logo_uri shows no image at all, and no approved or verified
+  // variant could be arranged to show one: the proxied-logo duty has no client logo to apply to (Core 1034).
+  if (unapproved && !(approved || verified) && unapproved.renderedImages.length === 0) {
+    return notApplicable(
+      "Core line 1034: the consent page rendered no client logo image, so there is no client-supplied logo whose proxying or approval could be judged.",
+      {
+        condition: {
+          coreLine: 1034,
+          condition: "A client-supplied remote logo is rendered in the consent UI",
+        },
+        evidence: [
+          {
+            source: "Captured owner review page for a client that supplied a logo_uri",
+            observation: `The page shows the requester "${unapproved.displayName}" with ${
+              unapproved.monogram ? `the monogram "${unapproved.monogram}"` : "no logo"
+            } and contains no image from the client's logo_uri or any proxied copy.`,
+          },
+        ],
+      }
+    );
   }
   const copies = approved?.renderedImages.filter((image) => image.fromClientLogo) ?? [];
   const approvedOrigin = approved?.proxiedApproval?.origin;
@@ -372,9 +397,13 @@ function logoCase(): ConformanceCase {
           snapshots.set(variant, snapshot);
         }
       }
-      const verdict = logoVerdict(snapshots.get("unverified-unapproved"), snapshots.get("unverified-approved-proxied"));
+      const verdict = logoVerdict(
+        snapshots.get("unverified-unapproved"),
+        snapshots.get("unverified-approved-proxied"),
+        snapshots.get("verified")
+      );
       const missing = LOGO_VARIANTS.find((variant) => !snapshots.has(variant));
-      return missing && verdict.outcome !== "fail"
+      return missing && verdict.outcome !== "fail" && verdict.outcome !== "not-applicable"
         ? notRun(
             reason.fixture(
               "proxied-logo-render-snapshots",

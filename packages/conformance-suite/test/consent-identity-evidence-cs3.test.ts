@@ -237,7 +237,18 @@ test("AS-7: an approved client's page rendering the remote origin fails when the
 test("AS-7: a clean capture passes; a missing proxied control with no leak is Not verified", async () => {
   assert.equal(await outcome(LOGO, { logoRender: logos(render(), proxied) }), "pass");
   assert.equal(await outcome(LOGO, { logoRender: logos(render(), render()) }), "not-verified");
+  // Neither an approved nor a verified variant could be arranged and the unverified page shows no image at all: the
+  // proxied-logo duty has no client logo to apply to.
   assert.equal(await outcome(LOGO, { logoRender: logos(render(), null) }), "not-verified");
+});
+
+test("AS-7: a page that shows no client logo, with no approved or verified variant to compare, does not apply", async () => {
+  const none: NonNullable<SelectionFixture["logoRender"]> = async (variant) =>
+    variant === "unverified-unapproved" ? render() : null;
+  assert.equal(await outcome(LOGO, { logoRender: none }), "not-applicable");
+  const leakNone: NonNullable<SelectionFixture["logoRender"]> = async (variant) =>
+    variant === "unverified-unapproved" ? leaked : null;
+  assert.equal(await outcome(LOGO, { logoRender: leakNone }), "fail");
 });
 
 test("AS-7: a missing verified-client snapshot keeps a clean result Not verified", async () => {
