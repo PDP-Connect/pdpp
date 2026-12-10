@@ -482,6 +482,7 @@ function combines(decisions: readonly Decision[]): Decision {
 // Required reply routes are tied to the duty, not to whichever setup endpoint replied first.
 const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   "P4-5": ["POST revocation endpoint", "POST lifecycle endpoint"],
+  "S10-revocation-10": ["POST revocation endpoint"],
   "S10-revocation-13": ["POST revocation endpoint"],
   "AS-8": ["Token introspection"],
   "7.18-29": ["Owner erasure confirmation"],
@@ -3803,11 +3804,13 @@ const dispositionValues = defineCase(
   undefined
 );
 
-const revocationAdvertised: FamilyCase<"tokens"> = {
-  caseId: "S10-revocation-10/token-family-advertised-revocation-endpoint",
-  family: "tokens",
-  requirements: requirementRecords(["S10-revocation-10"]),
-  async run(family) {
+/** Statuses that say no route serves the URL, as opposed to a route that refused or could not answer this request. */
+const ABSENT_ROUTE_STATUSES: ReadonlySet<number> = new Set([404, 405, 410, 501]);
+
+const revocationAdvertised = defineCase(
+  "S10-revocation-10",
+  "token-family-advertised-revocation-endpoint",
+  async (family) => {
     const source = "GET AS metadata";
     const reply = await request(family.metadataUrl, family.metadataUrl, { redirect: "manual" });
     const document = object(reply.json);
@@ -3823,7 +3826,28 @@ const revocationAdvertised: FamilyCase<"tokens"> = {
       !endpoint.password &&
       !endpoint.hash
     ) {
-      return observed(source, true, "HTTP 200 metadata advertised a revocation_endpoint URL.", "");
+      // Core 2779: an AS that supports revocation MUST advertise its `revocation_endpoint`. A URL where no revocation route
+      // exists is not that endpoint. Only an absent route decides this; an authentication refusal or a validation error
+      // from the route proves it exists, and an interruption proves nothing.
+      const as = await oauth(family);
+      const probe = await as.revoke(`unissued-${randomBytes(12).toString("base64url")}`);
+      if (ABSENT_ROUTE_STATUSES.has(probe.status)) {
+        return observed(
+          source,
+          false,
+          "",
+          `The advertised revocation_endpoint answered an RFC 7009 request with HTTP ${probe.status}, so no revocation route exists at the advertised URL.`
+        );
+      }
+      if (isNonDecision(probe.status) || probe.status >= 500) {
+        return unresolved(source, `A decided answer from the advertised revocation_endpoint; observed ${probe.status}.`);
+      }
+      return observed(
+        source,
+        true,
+        "HTTP 200 metadata advertised a revocation_endpoint URL, and a revocation route answers there.",
+        ""
+      );
     }
     // Endpoint-specific auth metadata is the issuer's own affirmative advertisement, not a fixture capability claim.
     if (
@@ -3846,7 +3870,9 @@ const revocationAdvertised: FamilyCase<"tokens"> = {
       ),
     };
   },
-};
+  [],
+  undefined
+);
 
 // Duties this stand-in cannot decide: each case names the input that would decide it, and the run reads Not verified
 // with that input for every record the case cites.

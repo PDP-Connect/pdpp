@@ -74,11 +74,9 @@ async function runCaseResult(
 test("an authentication refusal on both revocation requests leaves disposition validation unobserved", async (t) => {
   const peer = await startClientFixture();
   const nativeFetch = globalThis.fetch;
-  let revocationRequests = 0;
   const send: typeof fetch = (input, init) => {
     const request = new Request(input, init);
     if (new URL(request.url).pathname.endsWith("/revoke")) {
-      revocationRequests += 1;
       return Promise.resolve(Response.json({ error: "invalid_client" }, { status: 401 }));
     }
     return nativeFetch(input, init);
@@ -90,8 +88,8 @@ test("an authentication refusal on both revocation requests leaves disposition v
       assert.ok(testCase);
       return runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
     };
+    // An authentication refusal proves a revocation route exists at the advertised URL, so the advertisement holds.
     assert.equal((await runBySlug("/token-family-advertised-revocation-endpoint")).outcome, "pass");
-    assert.equal(revocationRequests, 0);
     const disposition = await runBySlug("/token-family-disposition-parameter-values");
     assert.equal(disposition.outcome, "not-verified");
     assert.equal(disposition.blockedBy, "S10-revocation-10");
@@ -179,20 +177,13 @@ for (const fault of TOKEN_LIFECYCLE_FAULTS) {
     const results = (await Promise.all(TOKEN_LIFECYCLE_CASES.map((testCase) => run(testCase, fault)))).flat();
     const report = buildAssessmentReport({ subject, plan, results });
     const failures = [...report.required, ...report.should].filter(({ outcome }) => outcome === "fail");
-    // This legacy fault breaks endpoint operation, but it still publishes a revocation endpoint URL.
-    const advertisementStillHolds = (caseId: string) =>
-      fault === "S10-revocation-10" && caseId.startsWith("S10-revocation-10/");
     assert.deepEqual(
       failures.map(({ caseId }) => caseId).sort((a, b) => a.localeCompare(b)),
-      expectedFailingCaseIds(fault, TOKEN_LIFECYCLE_CASES).filter((caseId) => !advertisementStillHolds(caseId)),
+      expectedFailingCaseIds(fault, TOKEN_LIFECYCLE_CASES),
       JSON.stringify(results)
     );
     // A fault that makes the AS refuse a valid query leaves its dependents open, not failed; no other outcome is allowed.
     for (const result of results.map(legacyAssertion)) {
-      if (advertisementStillHolds(result.caseId)) {
-        assert.equal(result.outcome, "pass", JSON.stringify(result));
-        continue;
-      }
       assert.ok(isAllowedFaultOutcome(result, fault), JSON.stringify(result));
     }
     // A Fail on a MAY or plain-statement record is the suite's to re-file under the governing MUST, so only a failed
