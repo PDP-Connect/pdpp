@@ -67,7 +67,9 @@ function passiveCase<S extends Section>(
   assertion: string,
   section: S,
   evaluate: (evidence: NonNullable<PassiveOperatorEvidence[S]>, context: CaseContext) => Evaluation,
-  variant?: string
+  variant?: string,
+  /** The adapter's reads are the exchanges the verdict rests on, so they are kept as deciding rows. */
+  decidedByReads = false
 ): ConformanceCase {
   return {
     ...scope,
@@ -76,7 +78,9 @@ function passiveCase<S extends Section>(
     observation: { kind: "adapter-observed" },
     async run(context: CaseContext) {
       const { adapter } = context;
-      const evidence = await arrange("passiveOperatorEvidence", async () => adapter.passiveOperatorEvidence?.(section, variant));
+      const read = () =>
+        arrange("passiveOperatorEvidence", async () => adapter.passiveOperatorEvidence?.(section, variant));
+      const evidence = await (decidedByReads ? decidingRun(read) : read());
       const records = evidence?.[section];
       return records
         ? evidenceVerdict(evaluate(records as NonNullable<PassiveOperatorEvidence[S]>, context))
@@ -202,7 +206,8 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
       deleted
         ? evaluateWithheldRecord(deleted, "deleted", targetStreamsUrl(context))
         : { problems: ["Missing deletion trial"], findings: [] },
-    "deleted"
+    "deleted",
+    true
   ),
   passiveCase(
     { requirementId: "RS-7" },
@@ -213,7 +218,8 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
       reinserted
         ? evaluateWithheldRecord(reinserted, "reinserted", targetStreamsUrl(context))
         : { problems: ["Missing reinsertion trial"], findings: [] },
-    "reinserted"
+    "reinserted",
+    true
   ),
   passiveCase(
     { clauseId: "3.0-1" },
