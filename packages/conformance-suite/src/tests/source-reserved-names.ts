@@ -37,11 +37,10 @@ function scanDeclaredStreams(streams: readonly unknown[], expected: readonly Tim
     }
     const { properties } = schema;
     for (const { reserved, aliases } of expected) {
-      if (aliases.some((alias) => Object.hasOwn(properties, alias))) {
-        return { alternativeFor: reserved, observed, unreadable };
-      }
       if (Object.hasOwn(properties, reserved)) {
         observed.add(reserved);
+      } else if (aliases.some((alias) => Object.hasOwn(properties, alias))) {
+        return { alternativeFor: reserved, observed, unreadable };
       }
     }
   }

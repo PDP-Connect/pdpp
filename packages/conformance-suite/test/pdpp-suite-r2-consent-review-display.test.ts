@@ -65,6 +65,35 @@ async function outcomesFor(caseId: string, fault?: AuthorizationFault) {
   return Object.fromEntries(results.map(({ caseId: id, outcome }) => [id.split("@").at(-1), outcome]));
 }
 
+test("localized approval does not compare retained display after a non-deciding finish", async () => {
+  const standIn = createAuthorizationStandIn(undefined, {});
+  const review = standIn.review;
+  assert.ok(review);
+  let retainedReads = 0;
+  const authorization = {
+    ...standIn,
+    async review(...args: Parameters<typeof review>) {
+      const observed = await review(...args);
+      if (observed === null || observed instanceof Response) {
+        return observed;
+      }
+      return {
+        ...observed,
+        async finish() {
+          return new Response(null, { status: 429 });
+        },
+        async retained() {
+          retainedReads += 1;
+          return observed.retained();
+        },
+      };
+    },
+  };
+  const results = await runFamilyAssertions(caseById(LOCALIZED), { families: { authorization } });
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@6.R1080-1"))?.outcome, "inconclusive");
+  assert.equal(retainedReads, 0);
+});
+
 for (const [recordId, caseId] of CLOSED) {
   test(`${recordId} is judged by ${caseId.split("/")[0]}`, () => {
     assert.ok(judged(caseId, recordId), `${recordId} is cited and judged by ${caseId}`);

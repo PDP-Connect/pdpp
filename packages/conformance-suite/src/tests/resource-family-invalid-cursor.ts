@@ -41,6 +41,18 @@ interface Trial {
 
 type Reader = (context: Context, query: Record<string, string>) => Promise<PdppResponse>;
 
+/** Only an attributable refusal of the optional filter makes a restart unnecessary (Core 2228 and 2257). */
+export function isOptionalOwnerFilterDecline(
+  reply: Pick<PdppResponse, "status" | "json">,
+  optionalOwnerFilter = false
+): boolean {
+  if (!optionalOwnerFilter || reply.status !== 400) {
+    return false;
+  }
+  const error = object(object(reply.json).error);
+  return error.type === "invalid_request_error" && (error.code === "invalid_request" || error.code === "unknown_field");
+}
+
 /** A reply of 429 or 5xx decided nothing about the cursor: the case stops and asks for a rerun. */
 function decidedOrRerun(reply: PdppResponse, what: string): PdppResponse {
   if (isNonDecision(reply.status)) {
@@ -115,7 +127,8 @@ export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-
   }
   // A changed context must itself work without the cursor, or its refusal could be about the context alone.
   const second = related?.instanceIds.includes(cast.instances.first) ? related : undefined;
-  const changed: (readonly [what: string, context: Context, cursor: string])[] = [
+  type ChangedContext = readonly [what: string, context: Context, cursor: string, optionalOwnerFilter?: true];
+  const changed: ChangedContext[] = [
     ["other fields", { ...original, query: { fields: "id" } }, cursor],
     ...(second ? [["another stream", { ...original, path: listPath(second.name) }, cursor] as const] : []),
   ];
@@ -129,18 +142,22 @@ export const INVALID_CURSOR_CASE = defineCase("invalid-cursor-refusals", ["8.16-
     const filtered: Context = { ...ownerRead, query: { "filter[title]": cast.titles.sharedFirst } };
     const offered = decidedOrRerun(await read(filtered, { limit: "1" }), "an owner exact filter");
     if (!(offered.status >= 400 && offered.status < 500)) {
-      changed.push(["an owner filter", filtered, await issuedCursor(read, ownerRead, "the owner's read")]);
+      changed.push(["an owner filter", filtered, await issuedCursor(read, ownerRead, "the owner's read"), true]);
     }
   }
   const restarts = await settleResourceRequests(
-    changed.map(async ([what, context, issued]) => ({
+    changed.map(async ([what, context, issued, optionalOwnerFilter]) => ({
       what,
       context,
       issued,
+      optionalOwnerFilter,
       reply: decidedOrRerun(await read(context, { limit: "100" }), `a restart under ${what}`),
     }))
   );
-  for (const { what, context, issued, reply } of restarts) {
+  for (const { what, context, issued, optionalOwnerFilter, reply } of restarts) {
+    if (isOptionalOwnerFilterDecline(reply, optionalOwnerFilter)) {
+      continue;
+    }
     established(
       decodedListReply(reply),
       reason.fixture("successful-restart-changed", `A successful restart without the cursor under ${what}.`)

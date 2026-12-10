@@ -160,7 +160,7 @@ const alternates: Readonly<Partial<Record<SourceArtifactFault, readonly ((d: Jso
     },
     (d) => {
       d.streams[0].display.label.x = "bad";
-      d.streams[0].display.label["en-US-US-US"] = "dup variant";
+      d.streams[0].display.label["en-US-US-US"] = "repeated region subtag";
     },
   ],
   "5.5-2": [
@@ -573,6 +573,25 @@ test("5.5-2 still fails a case-insensitive repeat that the parsed declaration sh
   declaration.display.name = { "es-mx": "A", "es-MX": "B", en: "C" };
   assert.equal((await runWithText("5.5-2", declaration)).outcome, "fail");
   assert.equal((await runWithText("5.5-2", declaration, JSON.stringify(declaration))).outcome, "fail");
+});
+
+test("4.6-3 judges the literal type at a local key reference rather than rejecting the pointer", async () => {
+  const declaration = cleanSourceDeclaration() as Json;
+  const { schema } = declaration.streams[0];
+  schema.properties.id = { $ref: "#/$defs/key" };
+  schema.$defs.key = { $ref: "#/$defs/keyType" };
+  schema.$defs.keyType = { type: "string" };
+  assert.equal((await runOne("4.6-3", declaration)).outcome, "pass");
+  schema.$defs.keyType = { type: ["string", "null"] };
+  assert.equal((await runOne("4.6-3", declaration)).outcome, "fail");
+});
+
+test("5.5-1 checks BCP 47 syntax, not semantic registry validity", async () => {
+  const declaration = cleanSourceDeclaration() as Json;
+  declaration.display.name = { en: "Name", "en-valencia-valencia": "Name", "en-a-abc-a-def": "Name" };
+  assert.equal((await runOne("5.5-1", declaration)).outcome, "pass");
+  declaration.display.name["en-"] = "Malformed";
+  assert.equal((await runOne("5.5-1", declaration)).outcome, "fail");
 });
 
 test("a consent time field typed through a local $ref, anyOf or allOf with null still passes 5.3-5 and 5.R875-1", async () => {

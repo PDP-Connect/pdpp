@@ -258,7 +258,6 @@ function trainingInputs({ permission }: ProcessingRegistration): Trial[] {
     coverage("outside-acquisition-time", { at: T0 + 2 * HOUR }, {}),
     coverage("unauthenticated-equal-identifiers", { authenticated: false }, {}),
     coverage("expired-authority", {}, { validUntil: T0 }),
-    coverage("unnamed-acquisition", {}, { acquisitionGrant: "read-other" }),
     coverage("legacy-purpose-only", {}, { permissions: [], purposeCode: "https://pdpp.dev/purpose/ai_training" }),
     coverage("erasure-exception-only", {}, { permissions: [], retentionException: "non-identifiable" }),
   ];

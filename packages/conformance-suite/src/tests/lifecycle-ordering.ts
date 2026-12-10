@@ -227,17 +227,29 @@ const survivesReopen = lifecycleCase(
     }
     await fixture.restartFromDurableHistory();
     await fixture.advanceTo(T0 + 3 * HOUR);
-    const observed = entry(await query(erased), erased);
-    const instruction = object(observed.erasure);
-    if (
-      !matches(observed, "revoked", "erase", acceptedAt) ||
-      instruction.instruction_id !== owner.instruction.id ||
-      time(instruction.accepted_at) !== owner.instruction.acceptedAt ||
-      !matches(entry(await query(unaffected), unaffected), "active", "permitted")
-    ) {
-      return fail("Restart lost or changed acknowledged erasure or invalidated the unaffected grant.");
+    const erasedReply = await query(erased);
+    const controlReply = await query(unaffected);
+    const evidence = [erasedReply.evidence, controlReply.evidence];
+    const erasedUnavailable = isNonDecision(erasedReply.status);
+    const controlUnavailable = isNonDecision(controlReply.status);
+    let instructionChanged = false;
+    if (!erasedUnavailable) {
+      const observed = entry(erasedReply, erased);
+      const instruction = object(observed.erasure);
+      instructionChanged =
+        !matches(observed, "revoked", "erase", acceptedAt) ||
+        instruction.instruction_id !== owner.instruction.id ||
+        time(instruction.accepted_at) !== owner.instruction.acceptedAt;
     }
-    return pass();
+    if (
+      instructionChanged ||
+      (!controlUnavailable && !matches(entry(controlReply, unaffected), "active", "permitted"))
+    ) {
+      return fail("Restart lost or changed acknowledged erasure or invalidated the unaffected grant.", evidence);
+    }
+    return erasedUnavailable || controlUnavailable
+      ? inconclusive("Post-reopen lifecycle reads did not decide both grants.", evidence)
+      : pass(evidence);
   }
 );
 

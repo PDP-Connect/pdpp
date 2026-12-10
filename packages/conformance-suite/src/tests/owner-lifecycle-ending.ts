@@ -727,6 +727,17 @@ export function stopTimeWithinBound(shown: unknown, latestValid: string) {
   return Number.isFinite(bound) && Number.isFinite(at) && at <= bound;
 }
 
+/** The observed held-copy grants must be offered a disposition; the owner's roster need not stop at the fixture. */
+export function offersDecommissionDispositions(
+  rows: readonly Readonly<Record<string, unknown>>[],
+  observedGrantIds: readonly string[]
+): boolean {
+  return observedGrantIds.every((id) => {
+    const row = rows.find(({ grantId }) => grantId === id);
+    return row !== undefined && hasChoices(row) && stage(row.stage) === "offered";
+  });
+}
+
 const decommission = ownerCase(
   "decommission-distinguishes-disposition-progress",
   ["P9-1", "P9-2"],
@@ -750,11 +761,7 @@ const decommission = ownerCase(
     ];
     const first = await fixture.ownerHistory.view("decommission");
     const roster = observed(
-      list(body(first).grants).length === grants.length &&
-        grants.every((grant) => {
-          const row = ownerRow(first, grant.grantId);
-          return hasChoices(row) && stage(row.stage) === "offered";
-        }),
+      offersDecommissionDispositions(list(body(first).grants), grants.map(({ grantId }) => grantId)),
       "Decommission offers a disposition for every grant with a held copy",
       [first],
       decodedOwner(first)

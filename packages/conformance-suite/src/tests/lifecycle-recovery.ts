@@ -28,6 +28,28 @@ const OWNER = "recovery-fixture-owner";
 /** No status at all or a service failure: the server decided nothing about the request. */
 const undecided = (status: number) => status === 0 || status >= 500;
 
+/** Core 1804 and 1806 fix the error code, not the concrete client-error status. */
+export function classifyRecoveryRefusal(
+  reply: { readonly status: number; readonly body: unknown; readonly approve?: unknown; readonly review?: unknown },
+  named: readonly string[]
+): "refused" | "wrong" | "undecided" {
+  if (reply.approve || reply.review) {
+    return "wrong";
+  }
+  if (undecided(reply.status)) {
+    return "undecided";
+  }
+  const wire = object(reply.body);
+  if (named.some((id) => JSON.stringify(wire).includes(id))) {
+    return "wrong";
+  }
+  if (reply.status === 408 || reply.status === 429) {
+    return "undecided";
+  }
+  const clientError = reply.status >= 400 && reply.status < 500;
+  return clientError && wire.error === "invalid_authorization_details" ? "refused" : "wrong";
+}
+
 const detail = (ids: readonly string[]) => ({ type: RECOVERY, grant_ids: ids });
 const sorted = (ids: readonly string[]) => ids.toSorted((a, b) => a.localeCompare(b, "en"));
 
@@ -151,26 +173,20 @@ const requestShapes = lifecycleCase(
       // biome-ignore lint/performance/noAwaitInLoops: Each staged request must get its own response on the same fixture.
       const denied = await decidingRun(() => probe.stage(live.clientId, OWNER, authorizationDetails));
       staged.push(denied);
-      const wire = object(denied.body);
       const named = authorizationDetails
         .flatMap((row) => (Array.isArray(row.grant_ids) ? row.grant_ids : []))
         .filter((id): id is string => typeof id === "string" && id.length > 0);
-      if (undecided(denied.status) && !(denied.approve || denied.review)) {
+      const decision = classifyRecoveryRefusal(denied, named);
+      if (decision === "undecided") {
         noDecision = true;
         continue;
       }
-      if (
-        denied.status !== 400 ||
-        wire.error !== "invalid_authorization_details" ||
-        denied.approve ||
-        denied.review ||
-        named.some((id) => JSON.stringify(wire).includes(id))
-      ) {
+      if (decision === "wrong") {
         return fail("A malformed, mixed, foreign, or unknown recovery request was not refused generically.");
       }
     }
     return noDecision
-      ? inconclusive("A recovery request got no decision (no status or a service error), so its refusal is not shown.")
+      ? inconclusive("A recovery request got no decision (no status, timeout, throttle or service error).")
       : pass(capturedExchanges(...staged));
   }
 );

@@ -307,27 +307,60 @@ function isWellFormedLanguageTag(tag: string): boolean {
     return false;
   }
   const language = parse(tag.toLowerCase(), { normalize: false });
-  return (
-    Boolean(language.language || language.irregular || language.regular || language.privateuse.length) &&
-    new Set(language.variants).size === language.variants.length &&
-    new Set(language.extensions.map(({ singleton }) => singleton)).size === language.extensions.length
-  );
+  return Boolean(language.language || language.irregular || language.regular || language.privateuse.length);
+}
+
+/** Judge a direct key type or an unambiguous pointer chain within the stream's own schema resource. */
+function primaryKeyType(
+  field: Record<string, unknown>,
+  root: Record<string, unknown>,
+  depth = 0,
+  inheritedString = false
+): Verdict {
+  if (Object.hasOwn(field, "type") && field.type !== "string") {
+    return "violation";
+  }
+  if (!Object.hasOwn(field, "$ref")) {
+    if (Object.hasOwn(field, "$dynamicRef")) {
+      return "unreadable";
+    }
+    return field.type === "string" || inheritedString ? "ok" : "violation";
+  }
+  const { $ref } = field;
+  // This is not a full schema evaluator. Do not guess on resource changes, anchors, composition or cycles.
+  if (
+    depth >= 8 ||
+    field.$id !== undefined ||
+    field.$dynamicRef !== undefined ||
+    ["allOf", "anyOf", "oneOf", "not", "if"].some((key) => Object.hasOwn(field, key)) ||
+    typeof $ref !== "string" ||
+    !/^#\/\$defs\/[^/%]+$/u.test($ref)
+  ) {
+    return "unreadable";
+  }
+  const target = localReference(root, $ref);
+  return target && target.$id === undefined
+    ? primaryKeyType(target, root, depth + 1, inheritedString || field.type === "string")
+    : "unreadable";
 }
 
 export const SOURCE_ARTIFACT_ORACLES: Readonly<Record<SourceArtifactFault, Oracle>> = {
   "4.6-3": (declaration) =>
     eachStream(declaration, (stream) => {
+      const schema = schemaOf(stream);
       const properties = propertiesOf(stream);
-      if (!Array.isArray(stream.primary_key) || properties === undefined) {
+      if (!Array.isArray(stream.primary_key) || schema === undefined || properties === undefined) {
         return "unreadable";
       }
-      const violating =
-        stream.primary_key.length === 0 ||
-        stream.primary_key.some((key: unknown) => {
-          const field = typeof key === "string" ? properties[key] : undefined;
-          return !isObject(field) || field.type !== "string";
-        });
-      return violating ? "violation" : "ok";
+      if (stream.primary_key.length === 0) {
+        return "violation";
+      }
+      return fold(
+        stream.primary_key.map((key: unknown) => {
+          const field = typeof key === "string" && Object.hasOwn(properties, key) ? properties[key] : undefined;
+          return isObject(field) ? primaryKeyType(field, schema) : "violation";
+        })
+      );
     }),
   "4.6-4": (declaration) =>
     eachStream(declaration, (stream) => {

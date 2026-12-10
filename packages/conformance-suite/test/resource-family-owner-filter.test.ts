@@ -7,7 +7,7 @@ import { runFamilyAssertions } from "../src/harness/runner.ts";
 import type { OwnerFilterFault } from "../src/harness/standins/resources.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
-import { OWNER_FILTER_CASE } from "../src/tests/resource-family-owner-filter.ts";
+import { OWNER_FILTER_CASE, sameOwnerRecordIdentities } from "../src/tests/resource-family-owner-filter.ts";
 
 async function decisions(fault?: OwnerFilterFault) {
   const resources = await startResourceStandIn(undefined, undefined, fault ? { ownerFilter: fault } : {});
@@ -19,6 +19,21 @@ async function decisions(fault?: OwnerFilterFault) {
     await resources.close();
   }
 }
+
+test("owner filter membership compares paired identities without comparing other row members", () => {
+  const expected = [
+    { id: "shared-key", instance_id: "first", data: { title: "Before" } },
+    { id: "shared-key", instance_id: "second", data: { title: "Original" } },
+  ];
+  const actual = [
+    { id: "shared-key", instance_id: "second", data: { title: "Updated" } },
+    { id: "shared-key", instance_id: "first", data: { title: "After" } },
+  ];
+  assert.equal(sameOwnerRecordIdentities(actual, expected), true);
+  assert.equal(sameOwnerRecordIdentities([actual[0], { id: "shared-key", instance_id: "third" }], expected), false);
+  assert.equal(sameOwnerRecordIdentities([actual[0], { id: "shared-key" }], expected), false);
+  assert.equal(sameOwnerRecordIdentities([actual[0], actual[0]], expected), false);
+});
 
 test("the advertised owner range honors the owner's context and both bounds", async () => {
   assert.deepEqual(await decisions(), [

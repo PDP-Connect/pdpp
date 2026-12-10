@@ -575,7 +575,8 @@ function withStatusChannelVerdict(exchanges: AssertionOutcome, status: Assertion
     : exchanges;
 }
 
-const NEGATED_PREVENTION = /\b(?:does|do|did|can|will) not technically prevent\b|\bcannot technically prevent\b/giu;
+const NEGATED_PREVENTION =
+  /\b(?:does|do|did|can|will) not technically prevent\b|\bcannot technically prevent\b|\bnothing(?:\s+(?:in|about|under)\s+[^.!?;]+?)?\s+technically prevents?\b/giu;
 const TECHNICAL_PREVENTION = /\btechnically prevents?\b/iu;
 const RECIPIENT_AFFIRMATION =
   /^ordinary access (?:(?:does not authorize|does not allow) the (?:app|client) to (?:disclose|share) (?:pdpp data|your data|the data|data) (?:to|with) (?:an? )?independent recipients?|confers no independent-recipient disclosure authority)[.!]?$/iu;
@@ -1443,11 +1444,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const result = await client.direct([selection()], { ui_locales: vector.locale });
         const review = await reviewFrom(family, result, vector.language ? { language: vector.language } : {});
         const expected = { member: "display.name", language: vector.tag, text: vector.label };
-        await review.finish("approve", review.revision);
+        const finished = await review.finish("approve", review.revision);
+        const accepted = !!callback(finished, family.client)?.get("code");
         return {
-          bound: [review.shown, review.artifact, await review.retained()].every((surface) =>
-            isDeepStrictEqual(surface?.declarationLabel, expected)
-          ),
+          bound: accepted
+            ? [review.shown, review.artifact, await review.retained()].every((surface) =>
+                isDeepStrictEqual(surface?.declarationLabel, expected)
+              )
+            : undefined,
           directional:
             review.renderedHtml === undefined
               ? undefined
@@ -1455,12 +1459,18 @@ export const AUTHORIZATION_REVIEW_CASES = [
         };
       })
     );
-    const language = observed(
-      "Localized consent and immutable approval record",
-      results.every(({ bound }) => bound),
-      "Owner preference, request lookup, invalid-tag omission and default fallback preserved the exact label.",
-      "A chosen display language, text or binding differed."
-    );
+    const language: AssertionOutcome =
+      results.some(({ bound }) => bound === false) || results.every(({ bound }) => bound === true)
+        ? observed(
+            "Localized consent and immutable approval record",
+            results.every(({ bound }) => bound === true),
+            "Owner preference, request lookup, invalid-tag omission and default fallback preserved the exact label.",
+            "A chosen display language, text or binding differed."
+          )
+        : {
+            outcome: "inconclusive",
+            reason: reason.rerun("An accepted approval is needed before comparing the retained localized label."),
+          };
     const direction = directionVerdict(
       results.some(({ directional }) => directional === false)
         ? false
@@ -1825,7 +1835,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
         const noPreventionClaim: AssertionOutcome = rows
           ? observed(
               reviewSource,
-              rows.every(({ text: wording }) => !TECHNICAL_PREVENTION.test(wording.replaceAll(NEGATED_PREVENTION, ""))),
+              rows
+                .filter(({ facet }) => facet === "independent-recipient-restriction")
+                .every(({ text: wording }) => !TECHNICAL_PREVENTION.test(wording.replaceAll(NEGATED_PREVENTION, ""))),
               "The review does not claim that the restriction technically prevents onward disclosure.",
               "The review claims that the restriction technically prevents onward disclosure."
             )

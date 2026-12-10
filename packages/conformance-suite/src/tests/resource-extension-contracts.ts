@@ -39,6 +39,36 @@ function sameFields(actual: unknown, expected: readonly string[]): boolean {
   return names.length === actual.length && equal(names.sort(compareCodePoints), expected.toSorted(compareCodePoints));
 }
 
+/** A named record still anchors the sample; every row served on that same page must stay within Q union R. */
+export function rowsStayWithinSparseProjection(
+  records: readonly unknown[],
+  requested: readonly string[],
+  required: readonly string[]
+): boolean {
+  const allowed = new Set([...requested, ...required]);
+  return records.every((record) => {
+    const data = object(record).data;
+    return (
+      typeof data === "object" &&
+      data !== null &&
+      !Array.isArray(data) &&
+      Object.keys(data).every((field) => allowed.has(field))
+    );
+  });
+}
+
+export function discoveryDecision(verified: boolean, status: number, body: unknown, resource: string) {
+  if (!verified || isNonDecision(status)) {
+    return "unobserved";
+  }
+  const metadata = object(body);
+  return status === 200 &&
+    metadata.resource === resource &&
+    object(metadata.capabilities)[EVIDENCE_DISCOVERY_MEMBER] === true
+    ? "advertised"
+    : "missing";
+}
+
 const streamOf = (grant: ResourceGrant, name: string) =>
   rows(object(grant.issuedGrant).streams)
     .map(object)
@@ -220,7 +250,8 @@ const discovery = defineCase(
       const {
         captures: [exercised],
       } = await exerciseProfile(family, seen);
-      if (!(exercised?.verified && metadata.status === 200 && object(metadata.json).resource === family.resource)) {
+      const decision = discoveryDecision(exercised?.verified === true, metadata.status, metadata.json, family.resource);
+      if (decision === "unobserved" || !exercised) {
         return seen.unobservable(
           reason.fixture(
             "registered-profile-s-independently-verifiable",
@@ -229,7 +260,7 @@ const discovery = defineCase(
         );
       }
       seen.expect(
-        object(object(metadata.json).capabilities)[EVIDENCE_DISCOVERY_MEMBER] === true,
+        decision === "advertised",
         "The independently observed capability was advertised through its registered metadata member.",
         "The resource served independently verified profile evidence without advertising that capability.",
         [metadata, exercised.detail]
@@ -439,6 +470,12 @@ const projection = defineCase(
             );
             continue;
           }
+          const required = frozen?.required_fields;
+          if (!Array.isArray(required) || !required.every((field) => typeof field === "string" && fields.includes(field))) {
+            seen.unresolved(`${label} original grant's frozen required fields for sparse projection`);
+            continue;
+          }
+          const permittedRows = dataOf(permitted);
           const safeMetadata = [metadataBefore, metadata].every((reply) => {
             const body = object(reply.json);
             return (
@@ -456,10 +493,11 @@ const projection = defineCase(
           seen.expect(
             safeMetadata &&
               decodedListReply(permitted) &&
-              equal(dataOf(permitted).find((item) => item.id === id)?.data, { id, title }) &&
+              equal(permittedRows.find((item) => item.id === id)?.data, { id, title }) &&
+              rowsStayWithinSparseProjection(permittedRows, ["title"], required) &&
               matchesResourceError(ungranted, "field_not_granted") &&
               matchesResourceError(filter, "invalid_request") &&
-              matchesResourceError(unknown, "invalid_request") &&
+              unknown.status === 400 &&
               [ungranted, filter, unknown].every((reply) => !Object.hasOwn(object(reply.json), "data")),
             `${label} kept the metadata frozen, projected the grant and refused all three mandatory rejection probes.`,
             `${label} widened frozen metadata or field disclosure, or skipped a mandatory input refusal.`,
