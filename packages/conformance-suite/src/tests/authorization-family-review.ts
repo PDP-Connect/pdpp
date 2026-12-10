@@ -1461,6 +1461,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
 
   defineAuthorizationCase(LOCALIZED_DISPLAY_RECORDS, "localized-display-binding", async (family) => {
     const client = await oauth(family);
+    // The declaration publisher supplies the language versions this case reads back.
+    await family.controls?.setLocalizedDeclarationName?.(
+      { en: "Fixture library", es: "Biblioteca de prueba", FR: "Bibliothèque de test" },
+      "FR"
+    );
     const vectors = [
       { locale: "eo", language: undefined, tag: "FR", label: "Bibliothèque de test" },
       { locale: "eo es-MX en-US", language: undefined, tag: "es", label: "Biblioteca de prueba" },

@@ -93,6 +93,11 @@ export interface AuthorizationControls extends FamilyControls {
    */
   readonly otherSourceInstance?: (clientId: string) => Promise<string | null>;
   readonly setDeclarationLabel: (text: string) => Promise<void>;
+  /**
+   * Make the source's `display.name` a language map with these versions and this `default_language`, as a publisher
+   * supplies them (Core "Display language"). A target without it is judged on the declaration it already carries.
+   */
+  readonly setLocalizedDeclarationName?: (names: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>;
   readonly setEligibility: (eligibility: OwnerEligibility) => Promise<void>;
   readonly setIdentifierElection: (clientId: string, election: IdentifierElection) => Promise<boolean>;
   readonly setSecondInstance: () => Promise<void>;
