@@ -223,6 +223,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly keep: string;
     readonly delete: string;
     readonly preselected: "keep" | "delete" | null;
+    /** The read state the same narrowing view gives for the grant (for example "active"), when it states one. */
+    readonly readState?: string | null;
     readonly finish: (disposition: "keep" | "delete") => Promise<void>;
   } | null>;
   /**

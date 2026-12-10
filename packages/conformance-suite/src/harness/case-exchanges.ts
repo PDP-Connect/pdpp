@@ -224,6 +224,14 @@ export async function withExchangeLog<T>(run: () => Promise<T>): Promise<{ excha
 }
 
 /**
+ * Run `run` with no case log, so the exchanges it makes belong to no case. A target that arranges a disposable server
+ * for one case uses it for the arrangement, so the case's own exchanges are not crowded out by the setup's.
+ */
+export function outsideCaseLog<T>(run: () => Promise<T>): Promise<T> {
+  return logs.exit(run);
+}
+
+/**
  * Run `run` and mark every exchange made inside it as one the verdict rests on, like `decides()` does for an observed
  * exchange. For a case whose verdict rests on requests it sends itself (a declaration refused, a pushed request
  * accepted) and cites no `HTTP nnn` in its observations. It names no route: the suite learns nothing about the product's

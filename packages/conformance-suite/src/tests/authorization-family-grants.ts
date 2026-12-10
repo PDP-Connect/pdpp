@@ -669,6 +669,35 @@ function canonicalStreamRows(rows: readonly (object & { readonly name?: unknown 
     .sort((left, right) => String(left.name).localeCompare(String(right.name)));
 }
 
+/** Each stream's name and sorted field list, in name order. */
+function streamFieldRows(rows: readonly (object & { readonly name?: unknown })[] | undefined) {
+  return canonicalStreamRows(rows)?.map((row) => ({ name: row.name, fields: record(row).fields }));
+}
+
+/** Names where reviewed stream rows and granted stream rows differ: a key on one side only, or a key with other content. */
+function streamRowsDifference(
+  review: readonly Record<string, unknown>[] | undefined,
+  grant: readonly Record<string, unknown>[] | undefined
+): string {
+  if (review === undefined || grant === undefined) {
+    return `review ${review === undefined ? "absent" : "present"}, grant ${grant === undefined ? "absent" : "present"}`;
+  }
+  if (review.length !== grant.length) {
+    return `${review.length} reviewed streams, ${grant.length} granted`;
+  }
+  const notes = review.flatMap((row, index) => {
+    const other = record(grant[index]);
+    return [...new Set([...Object.keys(row), ...Object.keys(other)])]
+      .filter((key) => !isDeepStrictEqual(row[key], other[key]))
+      .map((key) =>
+        key in row && key in other
+          ? `${shownValue(row.name)} ${key} differs (reviewed ${JSON.stringify(row[key])?.length ?? 0} chars, granted ${JSON.stringify(other[key])?.length ?? 0} chars)`
+          : `${shownValue(row.name)} ${key} only in the ${key in row ? "review" : "grant"}`
+      );
+  });
+  return notes.join("; ") || "rows are equal";
+}
+
 /** A wildcard expands to the stream's declared fields and nothing else. The fixture documents only that the
  * optional stream requires the floor field, so it is held to the floor plus fields the fixture names. */
 function declaresExactly(name: string, fields: readonly unknown[]): boolean {
@@ -1497,31 +1526,34 @@ export const AUTHORIZATION_GRANT_CASES = [
       family.narrowing,
       reason.control("narrowing", "Owner narrowing and disposition surface")
     );
-    const introspect = requiredObservation(
-      family.introspect,
-      reason.control("introspect", "Authenticated RS grant observation")
-    );
     const old = await issue(family, selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] }));
     const id = requiredObservation(
       text(old.grant.grant_id),
       reason.fixture("issued-grant-observation", "Existing grant ID")
     );
-    const token = requiredObservation(
-      text(old.body.access_token),
-      reason.fixture("issued-grant-observation", "Access token for the existing grant")
-    );
+    // The narrowing read (the owner's pre-final review of the grant) is the deciding exchange: it names the grant's
+    // read state and the effect of each option. The grant's activity is read from that same view, not from a second
+    // observation of the token.
     const view = requiredObservation(
-      await start(id),
+      await decidingRun(() => start(id)),
       reason.fixture("owner-narrowing-review", "Owner's narrowing review before final choice")
     );
-    if (record(await introspect(token)).active !== true) {
+    if (view.readState === undefined || view.readState === null) {
       return {
         outcome: "not-run" as const,
         reason: reason.fixture(
           "active-narrowing-control",
-          "An active old grant alongside the pre-final disposition review"
+          "A narrowing review that states the read state of the grant it covers"
         ),
       };
+    }
+    if (view.readState !== "active") {
+      return observed(
+        "Owner narrowing review of a just-issued grant",
+        false,
+        "",
+        `The pre-final narrowing review shows the just-issued grant as ${shownValue(view.readState)}, not active.`
+      );
     }
     return assessNarrowingDisclosure(family, id, view, ["keep", "delete"]);
   }),
@@ -2338,9 +2370,12 @@ export const AUTHORIZATION_GRANT_CASES = [
       family.controls?.publishNextDeclaration,
       reason.control("controls.publishNextDeclaration", "Install the next synthetic declaration")
     );
-    const next = await publish();
+    // The request is staged and the owner's review of it is open before the later declaration is published: a
+    // published declaration reaches owner review at once, so publishing first would make the review of the "old"
+    // request show the later revision (a test ordering defect, not a product fault).
     const pending = await staged.open();
     const oldReview = await reviewFrom(family, pending);
+    const next = await publish();
     const result = await oldReview.finish("approve", oldReview.revision);
     const previous = callback(result, family.client)?.get("code");
     const oldToken = previous ? await client.redeem(previous) : undefined;
@@ -2376,9 +2411,14 @@ export const AUTHORIZATION_GRANT_CASES = [
       "the later grant carries the field the later declaration added":
         Array.isArray(currentFields) && currentFields.includes(next.addedField),
       "the grant after refresh equals the old grant": isDeepStrictEqual(oldGrant, refreshed),
-      "the pending review's streams equal the old grant's streams": isDeepStrictEqual(
-        oldReview.shown?.streams,
-        oldGrant.streams
+      // The grant resolves the request (a sort field, the required floor, handle form), so rows are not equal as a whole.
+      // What a later declaration could change is which streams and fields the owner saw, and these must match.
+      [`the pending review's streams and fields equal the old grant's (${streamRowsDifference(
+        streamFieldRows(oldReview.shown?.streams),
+        streamFieldRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined)
+      )})`]: isDeepStrictEqual(
+        streamFieldRows(oldReview.shown?.streams),
+        streamFieldRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined)
       ),
     };
     const unmet = failedChecks(checks);
