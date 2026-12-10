@@ -446,6 +446,11 @@ export interface StagedApproval {
   /** Approve this staged request. Returns null if no usable grant was obtained. */
   readonly approve: (revision?: string) => Promise<IssuedGrant | null>;
   /**
+   * The owner's own listing row for a grant this approval issued, for an AS whose approval response carries no grant
+   * body. A read; nothing is written. Null when the listing does not show the grant.
+   */
+  readonly storedGrant?: (grantId: string) => Promise<{ readonly rawGrant: unknown } | null>;
+  /**
    * Approve and capture the successful OAuth token response for this same
    * attempt, even when the response cannot supply a usable grant. An absent
    * capture means no HTTP 200 token response was observed.
