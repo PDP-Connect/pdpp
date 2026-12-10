@@ -160,7 +160,7 @@ function includesPrivate(value: unknown, syntheticInternalId?: string): boolean 
   return node
     ? Object.hasOwn(node, "pdpp_instance_bindings") ||
         Object.values(node).some((member) => includesPrivate(member, syntheticInternalId))
-    : syntheticInternalId !== undefined && value === syntheticInternalId;
+    : typeof value === "string" && exposesIdentity(value, syntheticInternalId);
 }
 
 const PUBLIC_LINK_HEADERS = new Set(["content-location", "link", "location"]);
@@ -583,6 +583,20 @@ function capturedConstraint(evidence: TimeReadEvidence, type: TimeType) {
   return isDeepStrictEqual(stream?.time_constraint, { ...constraint, type }) ? stream : undefined;
 }
 
+/** Read only the approved stream's temporal member; unrelated decoded grant members are not this verdict. */
+function approvedConstraintDecision(evidence: TimeReadEvidence, type: TimeType): boolean | undefined {
+  const { constrained, constraint } = evidence;
+  if (!laterContextCaptured(constrained)) {
+    return undefined;
+  }
+  const streams = coreGrant(constrained.introspection.body)?.streams;
+  if (!Array.isArray(streams)) {
+    return undefined;
+  }
+  const approved = streams.map(object).filter((stream) => stream?.name === constrained.selection.stream);
+  return approved.length === 1 ? isDeepStrictEqual(approved[0]?.time_constraint, { ...constraint, type }) : undefined;
+}
+
 function timeRecordResult(overall: CaseVerdict, comparison: CaseVerdict, validity: CaseVerdict): CaseVerdict {
   return { ...overall, byRecord: { "7.10-1": comparison, "7.10-2": validity } };
 }
@@ -838,6 +852,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
         );
       }
       const { introspection, bindings, subject } = owner;
+      if (isNonDecision(introspection.status)) {
+        return inconclusive("The owner-token introspection did not return a decision.", capturedExchanges(introspection));
+      }
       const context = object(introspection.body);
       const grantless =
         introspection.status === 200 &&
@@ -921,9 +938,14 @@ export const SEPARATED_INTROSPECTION_CASES = [
           )
         );
       }
-      return sameFrozenContext(frozenRead.control, frozenRead.afterDeclarationChange)
-        ? pass(capturedExchanges(frozenRead.control.introspection, frozenRead.afterDeclarationChange.introspection))
-        : fail("The AS changed the old grant's approval context or instance bindings after the declaration changed.");
+      const later = frozenRead.afterDeclarationChange;
+      const evidence = capturedExchanges(frozenRead.control.introspection, later.introspection);
+      if (!laterContextCaptured(later) || !coreGrant(later.introspection.body)) {
+        return inconclusive("The later introspection did not return an active client's Core grant.", evidence);
+      }
+      return sameFrozenContext(frozenRead.control, later)
+        ? pass(evidence)
+        : fail("The AS changed the old grant's approval context or instance bindings after the declaration changed.", evidence);
     }
   ),
   separatedCase(
@@ -1058,9 +1080,14 @@ export const SEPARATED_INTROSPECTION_CASES = [
           )
         );
       }
-      return capturedConstraint(date, "date") && capturedConstraint(instant, "date-time")
-        ? pass(capturedExchanges(date.constrained.introspection, instant.constrained.introspection))
-        : fail("Authenticated introspection did not carry the exact approved field, temporal type and bounds.");
+      const decisions = [approvedConstraintDecision(date, "date"), approvedConstraintDecision(instant, "date-time")];
+      const evidence = capturedExchanges(date.constrained.introspection, instant.constrained.introspection);
+      if (decisions.includes(false)) {
+        return fail("Authenticated introspection changed or omitted an approved field, temporal type or bound.", evidence);
+      }
+      return decisions.includes(undefined)
+        ? inconclusive("An approved stream's active client introspection context was unobserved.", evidence)
+        : pass(evidence);
     }
   ),
   ...(["date", "date-time"] as const).map((type) =>
