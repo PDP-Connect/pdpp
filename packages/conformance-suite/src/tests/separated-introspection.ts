@@ -198,36 +198,48 @@ function exposesIdentity(disclosed: string, internal: string | undefined): boole
   );
 }
 
-function issuanceMatches(capture: IntrospectedIssuance): boolean {
+/** The first way an issuance capture disagrees with its independent approval, named; undefined when it agrees. */
+function issuanceProblem(capture: IntrospectedIssuance): string | undefined {
   const { approved, introspection, tokenResult } = capture;
   const context = object(introspection.body);
   const delivered = coreGrant(tokenResult.body);
   const resolved = coreGrant(context);
   const pairwise = object(delivered?.subject)?.id;
-  if (
-    introspection.status !== 200 ||
-    tokenResult.status !== 200 ||
-    context?.active !== true ||
-    context.pdpp_token_kind !== "client" ||
-    typeof pairwise !== "string" ||
-    !pairwise ||
-    exposesIdentity(pairwise, approved.internalSubject) ||
-    (Array.isArray(delivered?.grantors) &&
-      delivered.grantors.some((grantor) => {
-        const id = object(grantor)?.id;
-        return typeof id === "string" && exposesIdentity(id, approved.internalSubject);
-      })) ||
-    approved.streams.some(({ instances }) => instances.some(({ handle, stored }) => exposesIdentity(handle, stored))) ||
-    context.subject_id !== (approved.internalSubject ?? pairwise) ||
-    context.grant_id !== delivered?.grant_id ||
-    context.client_id !== approved.clientId ||
-    object(delivered?.client)?.client_id !== approved.clientId ||
-    object(delivered?.source)?.id !== approved.sourceId ||
-    object(delivered?.source_declaration)?.version !== approved.revision ||
-    !equalGrant(delivered, resolved) ||
-    includesPrivate(tokenResult.body, approved.internalSubject)
-  ) {
-    return false;
+  const checks: readonly (readonly [string, boolean])[] = [
+    ["the introspection answer was not an active 200", introspection.status === 200 && context?.active === true],
+    ["the token response was not a 200", tokenResult.status === 200],
+    ["the answer did not name a client token", context?.pdpp_token_kind === "client"],
+    ["the token response grant carried no client subject id", typeof pairwise === "string" && !!pairwise],
+    ["the client subject id exposed the internal subject", !exposesIdentity(String(pairwise), approved.internalSubject)],
+    [
+      "a grantor id exposed the internal subject",
+      !(
+        Array.isArray(delivered?.grantors) &&
+        delivered.grantors.some((grantor) => {
+          const id = object(grantor)?.id;
+          return typeof id === "string" && exposesIdentity(id, approved.internalSubject);
+        })
+      ),
+    ],
+    [
+      "an instance handle was the stored instance",
+      !approved.streams.some(({ instances }) => instances.some(({ handle, stored }) => exposesIdentity(handle, stored))),
+    ],
+    ["the answer's subject_id was not the internal subject", context?.subject_id === (approved.internalSubject ?? pairwise)],
+    ["the answer's grant_id differed from the token response's", context?.grant_id === delivered?.grant_id],
+    ["the answer's client_id was not the approved client", context?.client_id === approved.clientId],
+    ["the token response grant named another client", object(delivered?.client)?.client_id === approved.clientId],
+    ["the token response grant named another source", object(delivered?.source)?.id === approved.sourceId],
+    [
+      "the grant's declaration version was not the approved one",
+      object(delivered?.source_declaration)?.version === approved.revision,
+    ],
+    ["the answer's grant differed from the token response's grant", equalGrant(delivered, resolved)],
+    ["the token response disclosed the internal subject or RS-only bindings", !includesPrivate(tokenResult.body, approved.internalSubject)],
+  ];
+  const broken = checks.find(([, holds]) => !holds);
+  if (broken) {
+    return broken[0];
   }
   const streams = delivered?.streams as Json[];
   const scopeMatches =
@@ -245,6 +257,9 @@ function issuanceMatches(capture: IntrospectedIssuance): boolean {
         )
       );
     });
+  if (!scopeMatches) {
+    return "the grant's streams, required fields or instance handles differed from the approval";
+  }
   const expectedBindings = approved.streams.flatMap((stream) =>
     stream.instances.map(({ handle, stored }) => ({
       source_id: approved.sourceId,
@@ -259,7 +274,12 @@ function issuanceMatches(capture: IntrospectedIssuance): boolean {
     storesByHandle.set(binding.instance_id, binding.rs_instance);
     return previous === undefined || previous === binding.rs_instance;
   });
-  return scopeMatches && consistent && bindingsMatch(context.pdpp_instance_bindings, expectedBindings, CLIENT_BINDING);
+  if (!consistent) {
+    return "one handle was approved for two stored instances";
+  }
+  return bindingsMatch(context?.pdpp_instance_bindings, expectedBindings, CLIENT_BINDING)
+    ? undefined
+    : "the answer's pdpp_instance_bindings differed from the approved handle-to-stored mapping";
 }
 
 function scopeHandles(capture: IntrospectedIssuance) {
@@ -728,9 +748,13 @@ export const SEPARATED_INTROSPECTION_CASES = [
           )
         );
       }
-      return issuanceMatches(client)
+      const problem = issuanceProblem(client);
+      return problem === undefined
         ? pass(capturedExchanges(client.introspection, client.tokenResult))
-        : fail("The separated context disagreed with the approved floor, instance mapping, client or issued grant.");
+        : fail(
+            `The separated context disagreed with the approved floor, instance mapping, client or issued grant: ${problem}.`,
+            capturedExchanges(client.introspection, client.tokenResult)
+          );
     }
   ),
   separatedCase(
@@ -743,8 +767,12 @@ export const SEPARATED_INTROSPECTION_CASES = [
       const captured = [client, repeatedClient, otherClient, otherSource].filter(
         (capture): capture is IntrospectedIssuance => capture !== undefined
       );
-      if (!captured.every(issuanceMatches)) {
-        return fail("At least one consent or introspection capture changed its independent grant or instance binding.");
+      const problems = captured.flatMap((capture) => issuanceProblem(capture) ?? []);
+      if (problems.length) {
+        return fail(
+          `At least one consent or introspection capture changed its independent grant or instance binding: ${problems[0]}.`,
+          captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult))
+        );
       }
       if (!(client && repeatedClient && otherClient && otherSource)) {
         return notRun(
@@ -772,9 +800,6 @@ export const SEPARATED_INTROSPECTION_CASES = [
           )
         );
       }
-      if (![client, repeatedClient, otherClient, otherSource].every(issuanceMatches)) {
-        return fail("At least one consent or introspection capture changed its independent grant or instance binding.");
-      }
       if (coreGrant(client.tokenResult.body)?.grant_id === coreGrant(repeatedClient.tokenResult.body)?.grant_id) {
         return notRun(
           reason.fixture(
@@ -793,7 +818,10 @@ export const SEPARATED_INTROSPECTION_CASES = [
         disjoint(otherClient) &&
         disjoint(otherSource)
         ? pass(captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult)))
-        : fail("A pairwise ID changed within its scope or a handle was reused across independent clients or sources.");
+        : fail(
+            "A pairwise ID changed within its scope or a handle was reused across independent clients or sources.",
+            captured.flatMap(({ introspection, tokenResult }) => capturedExchanges(introspection, tokenResult))
+          );
     }
   ),
   separatedCase(
