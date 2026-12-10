@@ -30,6 +30,7 @@ export type LifecycleDefect =
   | "require-fresh-consent-for-all-families"
   | "single-use-token-ends-with-grant"
   | "preselect-disposition"
+  | "default-omitted-disposition"
   | "withdrawal-erases"
   | "expiry-erases"
   | "early-advance-election"
@@ -1008,6 +1009,15 @@ export function createLifecycleDeployment(
         // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One owner command applies all normalized disposition effects against the same fixture store.
         async ownerEnd(ids, disposition) {
           if (ids.some((id) => !disposition[id])) {
+            if (defect === "default-omitted-disposition") {
+              // The fault: the request is refused, yet the grant it left without a choice is ended by default.
+              for (const id of ids.filter((missing) => !disposition[missing])) {
+                const omitted = history.get(id);
+                if (omitted) {
+                  omitted.ended ??= now;
+                }
+              }
+            }
             return { acknowledged: false, status: 400 };
           }
           const interrupted = failedChild && ids.includes(failedChild.grantId) ? failedChild : undefined;

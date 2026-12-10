@@ -106,19 +106,18 @@ const withdrawalReview = lifecycleCase(
         reason.control("lifecycleDeployment.open.ownerReview", "No observation of the actual owner disconnect surface.")
       );
     }
+    // Core 1576 asks for a disposition for each grant in scope, so both live grants are in scope; no clock is moved
+    // and no consumed grant is needed.
     const continuous = await fixture.issue({ accessMode: "continuous" });
-    const single = await fixture.issue({ accessMode: "single_use", tokenExpiresAt: T0 + HOUR });
+    const single = await fixture.issue({ accessMode: "single_use" });
     if (!(continuous && single)) {
       return notRun(reason.fixture("continuous-and-single-use-grants", "Both grant modes could not be issued."));
     }
-    await fixture.advanceTo(T0 + 2 * HOUR);
-    if (!matches(entry(await query(single), single), "window_closed", "permitted")) {
-      return notRun(
-        reason.fixture(
-          "consumed-single-use-grant",
-          "The single-use grant did not demonstrate consumption and read-window closure."
-        )
-      );
+    for (const grant of [continuous, single]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each grant is read before the withdrawal is attempted.
+      if (!matches(entry(await query(grant), grant), "active", "permitted")) {
+        return notRun(reason.fixture("active-grants-before-withdrawal", "A grant to withdraw was not live."));
+      }
     }
     const scope = [continuous.grantId, single.grantId];
     const view = await fixture.ownerReview("disconnect", scope);
@@ -144,21 +143,30 @@ const withdrawalReview = lifecycleCase(
     if (missing.acknowledged || missing.status < 400 || missing.status >= 500) {
       return fail("The owner disconnect accepted a missing disposition.");
     }
-    const unchanged = await query(continuous);
-    if (isNonDecision(unchanged.status)) {
-      return inconclusive(`Post-refusal lifecycle query returned non-decision status ${unchanged.status}.`);
-    }
-    const unchangedEntry = entry(unchanged, continuous);
-    if (
-      unchanged.status !== 200 ||
-      typeof unchangedEntry.assessed_at !== "string" ||
-      !["active", "window_closed", "expired", "revoked"].includes(String(unchangedEntry.read_state)) ||
-      !["permitted", "erase"].includes(String(unchangedEntry.held_data))
-    ) {
-      return inconclusive("Post-refusal lifecycle query returned no decoded grant answer.");
-    }
-    if (!matches(unchangedEntry, "active", "permitted")) {
-      return fail("The rejected disconnect had an ending effect.");
+    // The refusal must leave every grant in scope as it was, so the grant the request omitted is read as well: a
+    // default disposition applied to it would end it even though the request was refused.
+    for (const grant of [continuous, single]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each grant is read after the refusal.
+      const unchanged = await query(grant);
+      if (isNonDecision(unchanged.status)) {
+        return inconclusive(`Post-refusal lifecycle query returned non-decision status ${unchanged.status}.`);
+      }
+      const unchangedEntry = entry(unchanged, grant);
+      if (
+        unchanged.status !== 200 ||
+        typeof unchangedEntry.assessed_at !== "string" ||
+        !["active", "window_closed", "expired", "revoked"].includes(String(unchangedEntry.read_state)) ||
+        !["permitted", "erase"].includes(String(unchangedEntry.held_data))
+      ) {
+        return inconclusive("Post-refusal lifecycle query returned no decoded grant answer.");
+      }
+      if (!matches(unchangedEntry, "active", "permitted")) {
+        return fail(
+          grant === single
+            ? "The rejected disconnect applied a default disposition to the grant it omitted."
+            : "The rejected disconnect had an ending effect."
+        );
+      }
     }
     return pass();
   }
