@@ -571,6 +571,43 @@ async function answeredError(response: Response): Promise<string | undefined> {
   return typeof error === "string" ? error : undefined;
 }
 
+/**
+ * Core 1333: "A companion binding, such as a grant package, can define a credential that covers several grants. Without
+ * such a credential, the AS MUST accept at most one `https://pdpp.dev/data-access` element in an authorization request. It
+ * MUST reject a request with more than one with `invalid_authorization_details`." An AS that advertises no such credential
+ * and refuses a two-detail request that way is therefore doing what Core requires; it is not a departure from Core 2540.
+ * Returns what was observed, for the companion records' named not-run, or undefined when the request was not refused so.
+ */
+async function twoDetailRefusalWithoutCompanion(family: AuthorizationFamily): Promise<string | undefined> {
+  const first = selection();
+  const second = selection({ streams: [optional] });
+  const client = await oauth(family, family.client, await declaredSelectionRequest(family, first));
+  await declaredSelectionRequest(family, second);
+  const response = await client.direct([first, second], {});
+  const refused =
+    response.status === 400 &&
+    record(
+      await response
+        .clone()
+        .json()
+        .catch(() => undefined)
+    ).error === "invalid_authorization_details";
+  return refused
+    ? "Observed: a request with two data-access details was refused with 400 invalid_authorization_details, which Core 1333 requires when no companion credential covers several grants; the AS advertises none."
+    : undefined;
+}
+
+/** The named not-run for the multi-detail half of AS-24a and AS-24b: the companion credential Core 1333 conditions it on. */
+function companionRequired(property: string, observation: string | undefined): AssertionOutcome {
+  return {
+    outcome: "not-run",
+    reason: reason.control(
+      "companionAuthorization",
+      `A companion authorization with ${property}. Core 1333: "A companion binding, such as a grant package, can define a credential that covers several grants." ${observation ?? ""}`.trim()
+    ),
+  };
+}
+
 function perRecordCase(
   ids: readonly [AuthorizationFault, ...string[]],
   slug: string,
@@ -2886,7 +2923,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     decidingRun(() => retainedDeclarationThroughIssuance(family))
   ),
 
-  perRecordCase(["AS-24a", "AS-24b", "AS-24c", "7-1376-4"], "independent-grant-identities", async (family) => {
+  perRecordCase(["AS-24a", "AS-24b", "AS-24c", "7-1376-4", "AS-24a-mn", "AS-24b-mn"], "independent-grant-identities", async (family) => {
     const first = await issue(family, selection());
     const second = await issue(family, selection());
     const firstId = text(first.grant.grant_id);
@@ -2902,6 +2939,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const closed = await declined.review.finish("decline", declined.review.revision);
     const declinedCallback = callback(closed, family.client);
     const declineIssued = !!declinedCallback?.get("code");
+    const twoDetails = await twoDetailRefusalWithoutCompanion(family);
     const identity = observed(
       "Grants issued by two independent approvals",
       firstId !== undefined && secondId !== undefined && firstId !== secondId,
@@ -2910,10 +2948,47 @@ export const AUTHORIZATION_GRANT_CASES = [
     );
     return {
       byRecord: {
+        // Core 2540 (with Core 1333): without a companion credential a request carries one data-access detail, and the owner
+        // approves or declines that detail on its own: an approval issues a grant, a decline issues no code.
         "AS-24a": declineIssued
           ? observed("One declined approval", false, "", "A declined approval still issued an authorization code.")
-          : await companionDecision(family.companionAuthorization),
-        "AS-24b": await companionLifecycles(family.companionAuthorization),
+          : first.issued
+            ? withExchangeEvidence(
+                observed(
+                  "One approved and one declined single-detail request",
+                  true,
+                  "The approved detail issued a grant and the declined detail issued no authorization code.",
+                  ""
+                ),
+                evidence
+              )
+            : {
+                outcome: "not-run" as const,
+                reason: reason.fixture("comparable-issued-grants", "An approved single-detail request that issued a grant."),
+              },
+        // One approved, resolved detail yields one grant with its own grant_id covering one subject, one source and one purpose.
+        "AS-24b":
+          first.issued && grantKey(first.grant).every((member) => member !== undefined)
+            ? withExchangeEvidence(
+                observed(
+                  "Grant issued for one approved detail",
+                  firstId !== undefined && firstId !== secondId,
+                  "The approved detail issued one grant with its own grant_id, subject, source and purpose, distinct from a second approval's grant.",
+                  "The grant has no grant_id of its own, or an independent approval issued the same grant_id."
+                ),
+                evidence
+              )
+            : {
+                outcome: "not-run" as const,
+                reason: reason.fixture("comparable-issued-grants", "An approved single-detail request that issued a grant."),
+              },
+        // The multi-detail halves are conditioned on a companion credential (Core 1333); a named not-run, never a pass.
+        "AS-24a-mn": family.companionAuthorization
+          ? await companionDecision(family.companionAuthorization)
+          : companionRequired("independent approval and decline of two details", twoDetails),
+        "AS-24b-mn": family.companionAuthorization
+          ? await companionLifecycles(family.companionAuthorization)
+          : companionRequired("two separately approved details and independent lifecycle reads", twoDetails),
         "AS-24c": matchingTerms
           ? withExchangeEvidence(identity, evidence)
           : {

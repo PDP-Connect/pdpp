@@ -449,12 +449,11 @@ function optionalIneligibleGrantVerdict(
   }
   const observed = observedOwnerInstance(grant, fixture.clientId, decision.instanceBindings);
   if (observed === undefined) {
-    return notRun(
-      reason.input(
-        "selectionFixture.instanceBindings",
-        "An independent target or RS mapping from this grant's client handle to the selected owner instance."
-      )
-    );
+    // Core 1226 requires the stream with no eligible instance to be treated as unapproved: the client-visible result
+    // omits it and the required arm is refused. Core does not require the AS to expose a handle-to-instance mapping, so
+    // without one the grant's omission of the ineligible stream (checked by narrowedGrant above) decides the case.
+    // A mapping, when supplied, still catches a grant that names a different instance.
+    return pass(decisive(refusedRequired, decision.outcome));
   }
   return observed === fixture.instanceId
     ? pass(decisive(refusedRequired, decision.outcome))

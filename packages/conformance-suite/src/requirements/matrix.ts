@@ -2523,11 +2523,9 @@ const SECTION_5: readonly ClauseEntry[] = [
     caseIds: [
       "RS-15/client-metadata-projection-closed",
       "AS-13/view-evolution-does-not-widen-an-issued-grant",
-      "AS-51/separated-context-keeps-floor-after-declaration-change",
-      "AS-51/refresh-keeps-frozen-floor",
     ],
     gapNote:
-      "The RS case checks the client metadata projection. The AS cases keep an issued grant fixed after a view gains a field and after a declaration changes its required-field floor, read through introspection and refresh. Other current declaration capabilities (new fields, streams, instances, time fields) remain unobserved.",
+      "The RS case checks the client metadata projection. The AS case keeps an issued grant fixed after a view gains a field. The required-field-floor change read through introspection and refresh (AS-51/separated-context-keeps-floor-after-declaration-change, AS-51/refresh-keeps-frozen-floor) needs a control Core 946 does not require and is not mapped here. Other current declaration capabilities (new fields, streams, instances, time fields) remain unobserved.",
   },
 ];
 
@@ -2829,15 +2827,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#display-language",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "sample",
-        reason: "Other authorization entry points are other instances of the same no-rejection-for-language duty.",
-      },
-    },
-    caseIds: ["AS-34/localized-consent-selects-owner-request-or-default-language"],
+    // Core 1073 does not ask for owner-language precedence; that stays with the other 6.5 records. The family case
+    // 6.5-1/authorization-family-unsupported-ui-locales-still-open-a-session decides this one.
+    caseIds: [],
     gapNote:
-      "Exercises one otherwise valid consent flow with an unsupported requested language. Other authorization entry points are unobserved.",
+      "Exercises one otherwise valid authorization request whose only requested language is unsupported. Other authorization entry points are unobserved.",
   },
   {
     clauseId: "6.5-2",
@@ -4113,18 +4107,17 @@ const SECTION_6: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "The transcripts leave observable response size and timing unchecked as channels for protected owner state.",
+          "Observable response size and timing are other channels for protected owner state; the status, redirect, header and transaction-state channels are compared.",
       },
     },
-    caseIds: [
-      "AS-52/private-review-finishes-before-client-denial",
-      "AS-52/pushed-request-captures-are-owner-independent",
-      "AS-52/noninteractive-captures-require-owner-interaction",
-    ],
+    // Core 1216 binds the AS's own supported entry points. PAR and OIDC prompt=none are not required by it, so their
+    // captures (AS-52/pushed-request-captures-are-owner-independent, AS-52/noninteractive-captures-require-owner-interaction)
+    // are not mapped here; they still decide AS-52a and AS-52c where the AS supports those entry points.
+    caseIds: ["AS-52/private-review-finishes-before-client-denial"],
     gapNote:
-      "Covers matched interactive, PAR and OIDC prompt=none captures when supplied. Other deployed entry points, raw wire size and systematic timing remain unverified.",
+      "Compares matched interactive authorization transcripts across owner states before the owner authenticates. Other deployed entry points (PAR, prompt=none, where supported), raw wire size and systematic timing remain unverified.",
   },
   {
     clauseId: "6.12-2",
@@ -4873,17 +4866,18 @@ const SECTION_6: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "authorization-server": {
-        scope: "statement",
+        scope: "sample",
         reason:
-          "The operation order of ceiling, narrowing and minimum checks is internal; the AS must state its order.",
+          "The internal operation order is not observed; its effects are: the ceiling bounds the minimum, and an owner narrowing below the minimum is checked against it.",
       },
     },
+    // Core 1248 asks for the order, not for an owner-page control. Narrowing goes through the supported field[] choice.
     caseIds: [
       "AS-53/minimum-validates-field-members-and-ceiling",
-      "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
+      "AS-53/unmet-required-field-minimum-denies",
     ],
     gapNote:
-      "Tests the effective ceiling before and after narrowing. Review the operation order showing expansion and floor inclusion before choices and minimum checks.",
+      "Tests the effective ceiling on a minimum and an owner narrowing of a non-required field below that minimum. The internal operation order of expansion, floor inclusion, choices and minimum checks is not directly observed.",
   },
   {
     clauseId: "6.14-2",
@@ -5278,11 +5272,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "always",
     observable: "black-box-http",
+    // The date-window narrowing case (AS-53/unmet-required-time-minimum-denies) needs an owner-page narrowing control that
+    // Core 1250 only lets the AS offer (MAY); the field narrowing case decides the satisfaction half.
     caseIds: [
       "AS-53/minimum-validates-field-members-and-ceiling",
       "AS-53/minimum-validates-time-window-and-capability",
       "AS-53/unmet-required-field-minimum-denies",
-      "AS-53/unmet-required-time-minimum-denies",
     ],
   },
   {
@@ -5296,15 +5291,14 @@ const SECTION_6: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "A privately accepted declaration whose minimum cannot be met is a separate combined path; an exchange against an operator fixture shows the outcome.",
+          "Other minimum checks (time window, capability) are other instances of applying the privacy boundary to a check.",
       },
     },
     caseIds: [
       "AS-52/private-review-finishes-before-client-denial",
       "AS-53/unmet-required-field-minimum-denies",
-      "AS-53/unmet-required-time-minimum-denies",
     ],
     gapNote:
       "Covers public minimum syntax and separate authenticated ineligibility. Use a privately accepted declaration whose minimum cannot be met to observe this combined path.",
@@ -5893,10 +5887,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-32/token-response-required-fields-agree-with-authenticated-rs",
       "AS-9/separated-core-client-context-carries-approved-bindings",
-      "AS-51/separated-context-keeps-floor-after-declaration-change",
     ],
     gapNote:
-      "Checks initial separated Core issuance and the same grant after an independent declaration change. Other bindings, optional or empty scope fixture variants, and co-located enforcement remain separate.",
+      "Core 1407 asks only that the client grant and the authenticated RS grant carry the same required_fields; it does not ask for a changeable declaration. Compares the two directly at issuance. The same grant after an independent declaration change (AS-51/separated-context-keeps-floor-after-declaration-change) is not required by this sentence and is not mapped here. Other bindings, optional or empty scope fixture variants, and co-located enforcement remain separate.",
   },
   {
     clauseId: "7.2-6",
