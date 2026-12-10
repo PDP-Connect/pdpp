@@ -63,12 +63,14 @@ export function requesterLinks(
 
 /**
  * Core 1031 obligation 3, MUST half: the issued grant's client.client_display holds exactly the URIs the page
- * presented and omits any it did not present. It fails only for a grant URI the page did not present or that differs
- * from the presented one. A grant is required; without one the duty is not decided.
+ * presented, in both directions. It fails for a grant URI the page did not present (or that differs from the presented
+ * one), and for a request link the page presented that the grant omits or changes. A link the page did not present and
+ * the grant does not carry is correct. A grant is required; without one the duty is not decided.
  */
 export function requesterGrantLinks(
   capture: Capture,
-  grantDisplay: Readonly<Record<string, unknown>> | undefined
+  grantDisplay: Readonly<Record<string, unknown>> | undefined,
+  requested: Readonly<Partial<Record<(typeof LINKS)[number], string>>>
 ): AssertionOutcome {
   const html = capture.renderedHtml;
   if (html === undefined || grantDisplay === undefined) {
@@ -81,11 +83,24 @@ export function requesterGrantLinks(
     const carried = grantDisplay[member];
     return carried !== undefined && !(typeof carried === "string" && pagePresents(html, carried));
   });
+  const dropped = LINKS.filter((member) => {
+    const link = requested[member];
+    return link !== undefined && pagePresents(html, link) && grantDisplay[member] !== link;
+  });
   return observed(
     "Captured owner review page and the grant issued by approving it",
-    unpresented.length === 0,
-    "Every policy or terms URI in the issued grant's client_display was presented on the owner page; the grant omits the rest.",
-    `The issued grant's client_display carries ${unpresented.join(" and ")} that the owner page did not present, or presented differently.`
+    unpresented.length === 0 && dropped.length === 0,
+    "The issued grant's client_display holds exactly the policy and terms URIs the owner page presented: none it did not present, none it presented left out.",
+    [
+      unpresented.length > 0
+        ? `The issued grant's client_display carries ${unpresented.join(" and ")} that the owner page did not present, or presented differently.`
+        : "",
+      dropped.length > 0
+        ? `The owner page presented ${dropped.join(" and ")} but the issued grant's client_display omits or changes it.`
+        : "",
+    ]
+      .filter(Boolean)
+      .join(" ")
   );
 }
 

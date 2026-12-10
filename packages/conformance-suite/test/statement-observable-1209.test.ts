@@ -68,18 +68,22 @@ test("Core 1031 obligation 3 is judged in two halves: the page links are a SHOUL
   assert.equal(requesterLinks(noLinks, links).outcome, "fail");
   assert.equal(requesterLinks({ shown: withBoth.shown }, links).outcome, "not-run");
   // MUST half, same page that omitted both: a grant that omits both is correct, so the omission alone never fails it.
-  assert.equal(requesterGrantLinks(noLinks, {}).outcome, "pass");
-  assert.equal(requesterGrantLinks(noLinks, { name: "Fixture Reader" }).outcome, "pass");
+  assert.equal(requesterGrantLinks(noLinks, {}, links).outcome, "pass");
+  assert.equal(requesterGrantLinks(noLinks, { name: "Fixture Reader" }, links).outcome, "pass");
   // A grant URI the page did not present, or that differs from the presented one, fails.
-  assert.equal(requesterGrantLinks(noLinks, { policy_uri: links.policy_uri }).outcome, "fail");
-  assert.equal(requesterGrantLinks(withBoth, { ...links, tos_uri: `${links.tos_uri}/other` }).outcome, "fail");
+  assert.equal(requesterGrantLinks(noLinks, { policy_uri: links.policy_uri }, links).outcome, "fail");
+  assert.equal(requesterGrantLinks(withBoth, { ...links, tos_uri: `${links.tos_uri}/other` }, links).outcome, "fail");
   // Exactly the presented URIs pass; a link omitted from the page (fault) must be omitted from the grant.
-  assert.equal(requesterGrantLinks(withBoth, links).outcome, "pass");
+  assert.equal(requesterGrantLinks(withBoth, links, links).outcome, "pass");
   const withoutTerms = render({ name: "Fixture Reader", ...links }, "6.1-7");
-  assert.equal(requesterGrantLinks(withoutTerms, { policy_uri: links.policy_uri }).outcome, "pass");
-  assert.equal(requesterGrantLinks(withoutTerms, links).outcome, "fail");
+  assert.equal(requesterGrantLinks(withoutTerms, { policy_uri: links.policy_uri }, links).outcome, "pass");
+  assert.equal(requesterGrantLinks(withoutTerms, links, links).outcome, "fail");
+  // The other direction: a link the page presented must be in the grant. A grant that dropped or changed it fails.
+  assert.equal(requesterGrantLinks(withBoth, {}, links).outcome, "fail");
+  assert.equal(requesterGrantLinks(withBoth, { policy_uri: links.policy_uri }, links).outcome, "fail");
+  assert.equal(requesterGrantLinks(withBoth, { ...links, policy_uri: `${links.policy_uri}/other` }, links).outcome, "fail");
   // No issued grant: undecided.
-  assert.equal(requesterGrantLinks(withBoth, undefined).outcome, "not-run");
+  assert.equal(requesterGrantLinks(withBoth, undefined, links).outcome, "not-run");
 });
 
 test("missing or uninterpretable captures cannot turn into a Pass or a guessed failure", () => {

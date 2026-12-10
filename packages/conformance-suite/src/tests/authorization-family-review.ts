@@ -2046,7 +2046,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         return {
           byRecord: {
             "6.1-7": requesterLinks(withLinks, links),
-            "6.1-8": requesterGrantLinks(withLinks, issued),
+            "6.1-8": requesterGrantLinks(withLinks, issued, links),
             "6.1-12": requesterNotice(fallback),
             "6.L1032-1": unverifiedIndicator(fallback),
             "6.L1034-1": requesterMonograms([

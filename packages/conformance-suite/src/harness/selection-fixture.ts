@@ -120,6 +120,11 @@ export interface ConsentLogoRender {
   readonly declaredLogoOrigin: string;
   /** The resolved display name the page shows for the client. */
   readonly displayName: string;
+  /**
+   * Requests the run's own listener on the declared logo host recorded while this page rendered, from the browser and
+   * from the product alike. Omitted when the run has no listener on that host, so "no request" was not observed.
+   */
+  readonly logoHostRequests?: number;
   /** Monogram text rendered in place of an image, or null. */
   readonly monogram: string | null;
   /** Local approval record for the proxied copy, when this variant has one. */
