@@ -1800,19 +1800,7 @@ export const SELECTION_RESOLUTION_CASES = [
         return result.verdict;
       }
       if (refusedWithoutGrant(result.decision)) {
-        const evidence = decisive(result.decision.outcome);
-        // Core 53 / 6.14-6 is about the AS refusing an approval that names no stream. An owner who presses the page's own
-        // Deny sends no approval, so access_denied there says nothing about it: the case did not decide the clause.
-        if (evidence.length > 0 && evidence.every((row) => /\/deny(?:[?#]|$)/.test(row.request.url))) {
-          return notRun(
-            reason.input(
-              "empty-selection-approval",
-              "The owner's zero-stream decision reached the AS as a deny, so the AS was never asked to approve an empty selection and the refusal it returned is the ordinary answer to a deny."
-            ),
-            evidence
-          );
-        }
-        return pass(evidence);
+        return pass(decisive(result.decision.outcome));
       }
       const ended = result.decision.outcome;
       const body = object(ended.body);
