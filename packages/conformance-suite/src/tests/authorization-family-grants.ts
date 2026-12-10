@@ -1393,7 +1393,7 @@ export function earlierChoiceLabelBound(
  */
 export function decisionMembers(
   terms: AuthorizationReviewTerms,
-  /** The artifact the review is compared to. The page reads its client name and logo into `clientDisplay`, but the text it renders for the client without display metadata (the client_id fallback) is `requesterLabel`, which is compared. So `clientDisplay` is compared on the members the artifact carries. */
+  /** The artifact the review is compared to. `clientDisplay` is compared on every member the page rendered, and the artifact must carry each one with an equal value: a rendered member the artifact omits is a difference (Core 1411). The one member not counted is the client_id the page falls back to when the client has no display name; that text is `requesterLabel`, which is compared. */
   boundTo?: AuthorizationReviewTerms
 ): Record<string, unknown> {
   const stream = (row: unknown) => {
@@ -1411,21 +1411,23 @@ export function decisionMembers(
     requesterLabel,
     retention,
   } = terms;
-  const carried = boundTo ? Object.keys(boundTo.clientDisplay ?? {}) : undefined;
+  const rendered = Object.fromEntries(
+    Object.entries(clientDisplay ?? {}).filter(
+      ([name, value]) => !(boundTo && name === "name" && value === clientId && boundTo.clientDisplay?.name === undefined)
+    )
+  );
+  // The artifact's label counts only when it is its client_id or a display name it binds. The page's label is what it rendered.
+  const boundLabel =
+    boundTo || requesterLabel === clientId || requesterLabel === clientDisplay?.name ? requesterLabel : undefined;
   return {
-    clientDisplay:
-      carried && clientDisplay
-        ? carried.length === 0
-          ? undefined
-          : Object.fromEntries(carried.map((name) => [name, clientDisplay[name]]))
-        : clientDisplay,
+    clientDisplay: Object.keys(rendered).length === 0 ? undefined : rendered,
     clientId,
     declarationLabel,
     earlierDeclarationLabels,
     expiresAt,
     purposeCode,
     purposeDescription,
-    requesterLabel,
+    requesterLabel: boundLabel,
     retention,
     streams: (Array.isArray(terms.streams) ? terms.streams : []).map(stream),
   };

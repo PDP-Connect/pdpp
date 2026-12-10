@@ -71,3 +71,28 @@ test("a client name the page reads into clientDisplay is not a member the artifa
   const renamed = { ...bound, clientDisplay: { name: "d" } } as unknown as AuthorizationReviewTerms;
   assert.notDeepEqual(decisionMembers(renamed, bound), decisionMembers(bound));
 });
+
+const terms = (over: Record<string, unknown>) => ({ clientId: "c", streams: [], ...over }) as unknown as AuthorizationReviewTerms;
+
+test("a client name the page renders and the artifact omits is a difference", () => {
+  const artifact = terms({ requesterLabel: "c" });
+  const shown = terms({ clientDisplay: { name: "Acme" }, requesterLabel: "Acme" });
+  assert.notDeepEqual(decisionMembers(shown, artifact), decisionMembers(artifact));
+  const logoOnly = terms({ clientDisplay: { name: "c", logo_uri: "https://x/l.png" }, requesterLabel: "c" });
+  assert.notDeepEqual(decisionMembers(logoOnly, artifact), decisionMembers(artifact));
+});
+
+test("a page that renders no client display against an artifact with none has no difference", () => {
+  const artifact = terms({ requesterLabel: "c" });
+  const shown = terms({ requesterLabel: "c" });
+  assert.deepEqual(decisionMembers(shown, artifact), decisionMembers(artifact));
+});
+
+test("the artifact's label counts only from its client_id or a display name it binds", () => {
+  const artifact = terms({ requesterLabel: "Acme" });
+  assert.equal(decisionMembers(artifact).requesterLabel, undefined);
+  assert.notDeepEqual(decisionMembers(terms({ requesterLabel: "Acme" }), artifact), decisionMembers(artifact));
+  const bound = terms({ clientDisplay: { name: "Acme" }, requesterLabel: "Acme" });
+  assert.equal(decisionMembers(bound).requesterLabel, "Acme");
+  assert.deepEqual(decisionMembers(bound, bound), decisionMembers(bound));
+});
