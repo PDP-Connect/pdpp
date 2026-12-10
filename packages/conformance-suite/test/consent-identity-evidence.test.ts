@@ -87,7 +87,12 @@ function logo(variant: string, defect?: string): ConsentLogoRender {
   const declaredLogoOrigin = "https://logo.client.invalid";
   const logoHostLog = {
     artifact: "pages/logo-host-listener.json",
-    controlAt: "2026-12-10T08:00:09.000Z",
+    controlAt:
+      defect === "logo-control-at-stop"
+        ? "2026-12-10T08:00:08.000Z"
+        : defect === "logo-control-before-stop"
+          ? "2026-12-10T08:00:07.000Z"
+          : "2026-12-10T08:00:09.000Z",
     controlHits: 1,
     hitsInWindow: 0,
     listenerUrl: declaredLogoOrigin,
@@ -324,6 +329,18 @@ it("other mutations are rejected where the clause reads them", async () => {
     // biome-ignore lint/performance/noAwaitInLoops: each mutation uses a separate fixture.
     const result = await outcome(caseId, fixture(defect), defect);
     assert.equal(legacyOutcomeName(result.outcome), expected, `${defect}: ${legacyDetail(result)}`);
+  }
+});
+
+it("the logo listener control must follow the window", async () => {
+  const caseId = "AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved";
+  const after = await outcome(caseId, fixture());
+  assert.equal(legacyOutcomeName(after.outcome), "pass", legacyDetail(after));
+  for (const defect of ["logo-control-at-stop", "logo-control-before-stop"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each timing is a separate independent capture.
+    const result = await outcome(caseId, fixture(defect));
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.match(legacyDetail(result), /did not follow the listener window/);
   }
 });
 

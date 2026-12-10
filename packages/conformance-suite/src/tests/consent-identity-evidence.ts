@@ -347,7 +347,10 @@ function logoHostRecordProblem(snapshot: ConsentLogoRender): string | undefined 
   if (!(at(log.windowStart) <= at(log.pageStart) && at(log.pageStart) <= at(log.pageStop) && at(log.pageStop) <= at(log.windowStop))) {
     return "The listener's log window does not cover the page load.";
   }
-  if (!(at(log.controlAt) >= at(log.windowStop) && log.controlHits === 1)) {
+  if (!(at(log.controlAt) > at(log.windowStop))) {
+    return "The positive control did not follow the listener window; it must be strictly after the window stop.";
+  }
+  if (log.controlHits !== 1) {
     return `The positive control (one connection from the run, outside the page window) registered ${log.controlHits} time(s), so a zero count may come from a listener that cannot hear.`;
   }
   return undefined;
