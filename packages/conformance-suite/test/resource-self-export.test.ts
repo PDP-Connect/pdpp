@@ -9,6 +9,15 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
 
+const CANNED_RECORD = (stream: string, change: Record<string, unknown>) => ({
+  object: "record",
+  stream,
+  instance_id: "instance-1",
+  id: "record-1",
+  data: { id: "record-1" },
+  ...change,
+});
+
 test("RS-13 uses observed metadata and a real owner record list, not the adapter flag or status alone", async (t) => {
   const scenario =
     RESOURCE_SERVER_CASES.find(({ caseId }) => caseId === "RS-13/self-export-supported") ??
@@ -45,10 +54,14 @@ test("RS-13 uses observed metadata and a real owner record list, not the adapter
     | "tombstone"
     | "wrong-stream"
     | "hollow"
+    | "no-stream"
+    | "no-instance"
+    | "key-mismatch"
     | "unsupported"
     | "missing"
     | "wrong-type"
     | "unrelated-resource"
+    | "unrelated-resource-true"
     | "metadata-503"
     | "metadata-404"
     | "owner-503"
@@ -65,9 +78,12 @@ test("RS-13 uses observed metadata and a real owner record list, not the adapter
       if (mode === "wrong-type") {
         return Promise.resolve(Response.json({ resource: baseUrl, pdpp_self_export_supported: "true" }));
       }
-      if (mode === "unrelated-resource") {
+      if (mode === "unrelated-resource" || mode === "unrelated-resource-true") {
         return Promise.resolve(
-          Response.json({ resource: new URL("/other-resource", baseUrl).href, pdpp_self_export_supported: false })
+          Response.json({
+            resource: new URL("/other-resource", baseUrl).href,
+            pdpp_self_export_supported: mode === "unrelated-resource-true",
+          })
         );
       }
       if (mode === "metadata-503" || mode === "metadata-404") {
@@ -80,14 +96,19 @@ test("RS-13 uses observed metadata and a real owner record list, not the adapter
       if (mode === "malformed") {
         return Promise.resolve(Response.json({ object: "record", id: "x" }, { headers }));
       }
-      if (mode === "empty" || mode === "tombstone" || mode === "wrong-stream" || mode === "hollow") {
-        const record = { object: "record", stream: stream.name, id: "record-1", data: { id: "record-1" } };
-        const byMode = {
-          empty: [],
-          tombstone: [{ object: "record", stream: stream.name, id: record.id, deleted: true }],
-          "wrong-stream": [{ ...record, stream: "other-stream" }],
-          hollow: [{ object: "record", stream: stream.name, data: {} }],
-        };
+      const canned = {
+        empty: [],
+        tombstone: [
+          { object: "record", stream: stream.name, instance_id: "instance-1", id: "record-1", deleted: true },
+        ],
+        "wrong-stream": [CANNED_RECORD(stream.name, { stream: "other-stream" })],
+        hollow: [{ object: "record", stream: stream.name, instance_id: "instance-1", data: {} }],
+        "no-stream": [CANNED_RECORD(stream.name, { stream: undefined })],
+        "no-instance": [CANNED_RECORD(stream.name, { instance_id: "" })],
+        "key-mismatch": [CANNED_RECORD(stream.name, { data: { id: "record-2" } })],
+      };
+      if (mode in canned) {
+        const byMode = canned as Record<string, unknown[]>;
         return Promise.resolve(Response.json({ object: "list", data: byMode[mode], has_more: false }, { headers }));
       }
       if (mode === "owner-503") {
@@ -125,6 +146,12 @@ test("RS-13 uses observed metadata and a real owner record list, not the adapter
     ownerLimits,
     Array.from({ length: 8 }, () => "1")
   );
+  mode = "no-stream";
+  assert.equal((await assess()).outcome, "fail");
+  mode = "no-instance";
+  assert.equal((await assess()).outcome, "fail");
+  mode = "key-mismatch";
+  assert.equal((await assess()).outcome, "fail");
   mode = "unsupported";
   assert.equal((await assess()).outcome, "warning");
   mode = "missing";
@@ -133,9 +160,11 @@ test("RS-13 uses observed metadata and a real owner record list, not the adapter
   assert.equal((await assess()).outcome, "fail");
   mode = "unrelated-resource";
   assert.equal((await assess()).outcome, "not-run");
+  mode = "unrelated-resource-true";
+  assert.equal((await assess()).outcome, "not-run");
   mode = "metadata-503";
   assert.equal((await assess()).outcome, "inconclusive");
   mode = "metadata-404";
   assert.equal((await assess()).outcome, "not-run");
-  assert.equal(ownerLimits.length, 8);
+  assert.equal(ownerLimits.length, 11);
 });

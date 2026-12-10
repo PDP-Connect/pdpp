@@ -597,6 +597,35 @@ async function excludedReferenceCase(
 }
 
 /** The direct response advertises byte ranges when the same blob honours a Range request. */
+/**
+ * A live record of the seeded stream as Core serves it: the response envelope names the stream and a non-empty
+ * instance (Core "Response records"), and the record's primary-key data fields equal its canonical id (Core "Record
+ * identity"), so a canned or other-stream row cannot stand in for the owner's own record.
+ */
+function isOwnedLiveRecord(row: Record<string, unknown>, stream: SeededStream): boolean {
+  const data = object(row.data);
+  if (
+    row.object !== "record" ||
+    row.deleted === true ||
+    typeof row.id !== "string" ||
+    row.id.length === 0 ||
+    row.stream !== stream.name ||
+    typeof row.instance_id !== "string" ||
+    row.instance_id.length === 0 ||
+    !data
+  ) {
+    return false;
+  }
+  const key = stream.primaryKey ?? [];
+  if (key.length === 0) {
+    return Object.keys(data).length > 0;
+  }
+  if (key.some((field) => data[field] === undefined || data[field] === null)) {
+    return false;
+  }
+  return key.length > 1 || String(data[key[0] as string]) === row.id;
+}
+
 /** RS-13 after metadata advertises support: one scoped owner read of a seeded stream must return a live record. */
 async function ownerSelfExportVerdict(
   { adapter, streams, path }: Pick<CaseContext, "adapter" | "streams" | "path">,
@@ -652,17 +681,7 @@ async function ownerSelfExportVerdict(
   if (page?.object !== "list" || !records) {
     return fail("Advertised owner self-export returned 200 without a Core record-list response.", evidence);
   }
-  if (
-    !records.some(
-      (row) =>
-        row.object === "record" &&
-        row.deleted !== true &&
-        typeof row.id === "string" &&
-        row.id.length > 0 &&
-        (row.stream === undefined || row.stream === stream.name) &&
-        object(row.data) !== undefined
-    )
-  ) {
+  if (!records.some((row) => isOwnedLiveRecord(row, stream))) {
     return fail("Advertised owner self-export returned no live record for the seeded stream.", evidence);
   }
   return pass(evidence);
