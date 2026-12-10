@@ -291,3 +291,17 @@ test("extension-purpose refusal keeps explicit cause from the registered direct 
   const results = await runLegacyFamilyAssertions(probe, { families: { authorization } });
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@6.R1090-6"))?.outcome, "fail");
 });
+
+test("a failing AS-33 cites the metadata exchange it read, unmarked", async () => {
+  const authorization = createAuthorizationStandIn(undefined, {});
+  authorization.fault("AS-33");
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("AS-33/"));
+  assert.ok(testCase);
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
+  const result = results.find(({ caseId }) => caseId.endsWith("@AS-33"));
+  assert.equal(result?.outcome, "fail");
+  const metadata = result.evidence.filter(({ source }) => source === "RFC 8414 metadata");
+  assert.equal(metadata.length, 1);
+  assert.ok(metadata[0]?.observation.startsWith("HTTP 200; GET "), metadata[0]?.observation ?? "");
+  assert.equal("appended" in (metadata[0] ?? {}), false);
+});
