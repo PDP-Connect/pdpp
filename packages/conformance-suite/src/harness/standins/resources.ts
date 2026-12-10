@@ -123,6 +123,8 @@ export async function startResourceStandIn(
     readonly alternateResourceContract?: () => FixtureAlternateContract | undefined;
     readonly provenance?: Pick<ResourceProvenanceProbe, "policy" | "streams">;
     readonly sourceId?: string;
+    /** The owner scope covers only the first instance (default: every seeded instance, as in the fixture). */
+    readonly ownerScope?: "first-instance-only";
     readonly secondSource?: ResourcesFamily;
     readonly extension?: "core-only" | "registered-evidence";
     readonly collection?: ReturnType<typeof collectionHistory>;
@@ -214,6 +216,10 @@ export async function startResourceStandIn(
   });
   const ownerToken = randomBytes(24).toString("base64url");
   const owned = ownerData(names, seeded.streamFixtures, ownerToken);
+  const ownerScopeInstances =
+    faults.ownerScope === "first-instance-only"
+      ? [names.instances.first]
+      : [...new Set(seeded.streamFixtures.flatMap(({ instanceIds }) => instanceIds))];
   const ownedSubject = owned.scopes.get(ownerToken)?.subject;
   const owners = ownerReads(
     owned.declarations,
@@ -257,7 +263,7 @@ export async function startResourceStandIn(
     separatedFault: faults.separated,
     ...(faults.provenance && { knownProvenanceKinds: faults.provenance.policy.knownKinds }),
     verifiedJwt: (token, now) => separated?.verify(token, now),
-    stored: [...new Set(seeded.streamFixtures.flatMap(({ instanceIds }) => instanceIds))],
+    stored: ownerScopeInstances,
   }).catch(async (error: unknown) => {
     await Promise.allSettled([peer.close()]);
     throw error;
@@ -451,7 +457,9 @@ export async function startResourceStandIn(
     const stream = decodeURIComponent(match?.groups?.stream ?? "");
     const id = decodeURIComponent(match?.groups?.id ?? "");
     const instances = seeded.streamFixtures.find(({ name }) => name === stream)?.instanceIds ?? [];
-    const instance = exchange.query.get("instance_id") ?? (instances.length === 1 ? instances[0] : undefined);
+    // Core 2336: an owner token needs `instance_id` when the owner scope covers more than one instance.
+    const instance =
+      exchange.query.get("instance_id") ?? (ownerScopeInstances.length === 1 ? instances[0] : undefined);
     const common = { "PDPP-Version": "0.1", "Request-Id": `stand-in-${randomBytes(4).toString("hex")}` };
     const failure = (status: number, type: string, code: string, param?: string): Reply =>
       jsonReply(status, { error: { type, code, message: code, param, request_id: common["Request-Id"] } }, common);
@@ -1031,6 +1039,7 @@ export async function startResourceStandIn(
     fixture: {
       sourceId,
       internalSubjectId: INTERNAL_SUBJECT_ID,
+      ...(faults.ownerScope && { storedInstances: ownerScopeInstances }),
       ...(ownedSubject !== undefined && { ownerSubjectId: ownedSubject }),
       ownerQuery: owned.fixture,
       ownerExportRecords: { [names.streams.primary]: [names.records.blobbed, names.records.secondOnly] },

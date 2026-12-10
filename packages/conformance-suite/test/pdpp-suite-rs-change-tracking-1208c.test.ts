@@ -67,7 +67,8 @@ for (const [defect, detail] of [
   [deletionProof.singleInstanceDefect, "The single-instance record still read after a successful owner deletion."],
 ] as const) {
   test(`the oracle catches ${defect}`, async () => {
-    const family = await startResourceStandIn();
+    const single = defect === deletionProof.singleInstanceDefect;
+    const family = await startResourceStandIn(undefined, undefined, single ? { ownerScope: "first-instance-only" } : {});
     try {
       family.fault(defect);
       const result = await observe(deletionProof.record, "owner-delete-obeys-instance-selector", family);

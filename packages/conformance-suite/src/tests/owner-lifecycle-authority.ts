@@ -83,14 +83,26 @@ const invalidToken = ownerCase("lifecycle-refuses-each-invalid-token", ["7-1739-
   await disable(b.accessToken);
   const disabled = await query(b);
   const sibling = await query(a);
-  const refusals = [unknown, malformed, foreign, disabled];
+  // Core 1735: a public client has no separate credential, so another client's token only fails to cover this
+  // grant: the answer is HTTP 200 with the one per-grant `invalid_grant` entry. A confidential or proof-bound
+  // client's mismatch is a request-level HTTP 401 `invalid_token`.
+  const publicClient = !b.lifecycleAuthentication;
+  const entries = list(body(foreign).grants);
+  const foreignRefused = publicClient
+    ? foreign.status === 200 &&
+      entries.length === 1 &&
+      entries[0]?.grant_id === b.grantId &&
+      entries[0]?.error === "invalid_grant"
+    : foreign.status === 401 && body(foreign).error === "invalid_token";
+  const refusals = [unknown, malformed, disabled];
   return {
     "7-1739-2": observed(
       refusals.every((reply) => reply.status === 401 && body(reply).error === "invalid_token") &&
+        foreignRefused &&
         status(sibling, a.grantId, "active", "permitted"),
-      "An unknown, malformed, other-client, or disabled token receives HTTP 401 invalid_token, while the unaffected client still queries its own grant",
-      [...issuance, aControl, bControl, ...refusals, sibling],
-      refusals.every(decodedAnswer) && decodedAnswer(sibling)
+      "An unknown, malformed, or disabled token receives HTTP 401 invalid_token, another client's token receives HTTP 401 invalid_token (confidential client) or the per-grant invalid_grant entry (public client, Core 1735), and the unaffected client still queries its own grant",
+      [...issuance, aControl, bControl, unknown, malformed, foreign, disabled, sibling],
+      [...refusals, foreign].every(decodedAnswer) && decodedAnswer(sibling)
     ),
   };
 });
