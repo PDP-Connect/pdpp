@@ -242,13 +242,34 @@ test("AS-7: a clean capture passes; a missing proxied control with no leak is No
   assert.equal(await outcome(LOGO, { logoRender: logos(render(), null) }), "not-verified");
 });
 
-test("AS-7: a page that shows no client logo, with no approved or verified variant to compare, does not apply", async () => {
+test("AS-7: an unverified client's clean page with no approved or verified variant is Not verified, never Not applicable", async () => {
   const none: NonNullable<SelectionFixture["logoRender"]> = async (variant) =>
     variant === "unverified-unapproved" ? render() : null;
-  assert.equal(await outcome(LOGO, { logoRender: none }), "not-applicable");
+  assert.equal(await outcome(LOGO, { logoRender: none }), "not-verified");
   const leakNone: NonNullable<SelectionFixture["logoRender"]> = async (variant) =>
     variant === "unverified-unapproved" ? leaked : null;
   assert.equal(await outcome(LOGO, { logoRender: leakNone }), "fail");
+});
+
+const UNVERIFIED_LOGO = "AS-7/consent-page-neither-fetches-nor-renders-an-unverified-clients-logo";
+const onlyUnverified = (snapshot: LogoRender | null): NonNullable<SelectionFixture["logoRender"]> =>
+  async (variant) => (variant === "unverified-unapproved" ? snapshot : null);
+
+test("AS-7 unverified arm: a monogram, no image and no request to the logo host passes without an approved variant", async () => {
+  assert.equal(await outcome(UNVERIFIED_LOGO, { logoRender: onlyUnverified(render({ logoHostRequests: 0 })) }), "pass");
+});
+
+test("AS-7 unverified arm: a request to the logo host fails even when the page shows no image", async () => {
+  assert.equal(await outcome(UNVERIFIED_LOGO, { logoRender: onlyUnverified(render({ logoHostRequests: 1 })) }), "fail");
+});
+
+test("AS-7 unverified arm: a rendered client logo fails", async () => {
+  assert.equal(await outcome(UNVERIFIED_LOGO, { logoRender: onlyUnverified({ ...leaked, logoHostRequests: 0 }) }), "fail");
+});
+
+test("AS-7 unverified arm: without a record of requests to the logo host the arm is Not verified", async () => {
+  assert.equal(await outcome(UNVERIFIED_LOGO, { logoRender: onlyUnverified(render()) }), "not-verified");
+  assert.equal(await outcome(UNVERIFIED_LOGO, { logoRender: onlyUnverified(null) }), "not-verified");
 });
 
 test("AS-7: a missing verified-client snapshot keeps a clean result Not verified", async () => {

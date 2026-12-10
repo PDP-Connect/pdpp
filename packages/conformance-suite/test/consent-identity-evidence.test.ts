@@ -85,7 +85,7 @@ function addressDefect(trace: DeclarationFetchTrace, defect?: string): Declarati
 
 function logo(variant: string, defect?: string): ConsentLogoRender {
   const declaredLogoOrigin = "https://logo.client.invalid";
-  const base = { declaredLogoOrigin, displayName: "Catalogue Printer", monogram: "C", renderedImages: [] };
+  const base = { declaredLogoOrigin, displayName: "Catalogue Printer", logoHostRequests: 0, monogram: "C", renderedImages: [] };
   if (variant === "unverified-approved-proxied") {
     return {
       ...base,
@@ -98,6 +98,9 @@ function logo(variant: string, defect?: string): ConsentLogoRender {
   }
   if (defect === "render-remote-logo") {
     return { ...base, renderedImages: [{ fromClientLogo: true, origin: declaredLogoOrigin }] };
+  }
+  if (defect === "fetch-logo") {
+    return { ...base, logoHostRequests: 2 };
   }
   if (defect === "unapproved-proxy") {
     return { ...base, renderedImages: [{ fromClientLogo: true, origin: "https://consent.invalid" }] };
@@ -237,6 +240,7 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema": "fetch-schema",
   "AS-48/each-connection-uses-an-address-from-its-own-fresh-policy-decision": "unvalidated-address",
   "AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved": "render-remote-logo",
+  "AS-7/consent-page-neither-fetches-nor-renders-an-unverified-clients-logo": "render-remote-logo",
   "AS-52/unregistered-callback-is-never-a-redirect-destination": "redirect-unregistered",
   "AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it": "retrieve-named-authority",
   "7.2-13/earlier-step-declaration-text-is-retained-or-bound-on-final-review": "drop-earlier-text",
@@ -292,6 +296,9 @@ it("other mutations are rejected where the clause reads them", async () => {
   const trials = [
     ["AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved", "unapproved-proxy", "fail"],
     ["AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved", "no-monogram", "advisory"],
+    // A page with no image whose logo host the product still contacted fetched an unverified client's logo.
+    ["AS-7/consent-page-neither-fetches-nor-renders-an-unverified-clients-logo", "fetch-logo", "fail"],
+    ["AS-7/consent-page-neither-fetches-nor-renders-an-unverified-clients-logo", "no-monogram", "advisory"],
     ["AS-52/request-naming-an-unaccepted-source-neither-retrieves-nor-accepts-it", "accept-named-authority", "fail"],
     // Core 1218 and 1224 forbid retrieving or accepting the named authority, not reaching owner review: staging alone
     // leaves the retrieval audit and the accepted authorities unchanged, so there is no offence to find.

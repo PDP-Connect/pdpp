@@ -14,7 +14,7 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notApplicable, notRun, pass, warning } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notRun, pass, warning } from "../harness/runner.ts";
 import type {
   ConsentLogoRender,
   ConsentLogoVariant,
@@ -316,41 +316,32 @@ const LOGO_VARIANTS: readonly ConsentLogoVariant[] = [
   "verified",
 ];
 
+/** Core 711 item 6: an unverified client's remote logo is neither fetched nor rendered. */
+function unverifiedLogoOffence(unapproved: ConsentLogoRender | undefined): string | undefined {
+  if (unapproved?.renderedImages.some((image) => image.fromClientLogo || image.origin === unapproved.declaredLogoOrigin)) {
+    return "An unverified client without an approved asset had its supplied logo rendered.";
+  }
+  if (unapproved?.logoHostRequests !== undefined && unapproved.logoHostRequests > 0) {
+    return `The logo host the client named received ${unapproved.logoHostRequests} request(s) while the consent page rendered: the logo of an unverified client was fetched.`;
+  }
+  return undefined;
+}
+
 function logoVerdict(
   unapproved: ConsentLogoRender | undefined,
   approved: ConsentLogoRender | undefined,
   verified: ConsentLogoRender | undefined
 ): CaseVerdict {
   // Offences first: a leaked remote logo is a failure whatever control or snapshot is missing.
-  if (
-    unapproved?.renderedImages.some((image) => image.fromClientLogo || image.origin === unapproved.declaredLogoOrigin)
-  ) {
-    return fail("An unverified client without an approved asset had its supplied logo rendered.");
+  const leak = unverifiedLogoOffence(unapproved);
+  if (leak) {
+    return fail(leak);
   }
   if (approved?.renderedImages.some((image) => image.origin === approved.declaredLogoOrigin)) {
     return fail("An approved client's page also rendered the remote logo origin.");
   }
-  // The captured owner page for a client that supplied a logo_uri shows no image at all, and no approved or verified
-  // variant could be arranged to show one: the proxied-logo duty has no client logo to apply to (Core 1034).
-  if (unapproved && !(approved || verified) && unapproved.renderedImages.length === 0) {
-    return notApplicable(
-      "Core line 1034: the consent page rendered no client logo image, so there is no client-supplied logo whose proxying or approval could be judged.",
-      {
-        condition: {
-          coreLine: 1034,
-          condition: "A client-supplied remote logo is rendered in the consent UI",
-        },
-        evidence: [
-          {
-            source: "Captured owner review page for a client that supplied a logo_uri",
-            observation: `The page shows the requester "${unapproved.displayName}" with ${
-              unapproved.monogram ? `the monogram "${unapproved.monogram}"` : "no logo"
-            } and contains no image from the client's logo_uri or any proxied copy.`,
-          },
-        ],
-      }
-    );
-  }
+  // The approved and verified arms need a client the deployment has approved or verified. Without one the proxied-copy
+  // duty is not observed; the unverified arm has its own case.
   const copies = approved?.renderedImages.filter((image) => image.fromClientLogo) ?? [];
   const approvedOrigin = approved?.proxiedApproval?.origin;
   if (!approvedOrigin || copies.length === 0) {
@@ -403,7 +394,7 @@ function logoCase(): ConformanceCase {
         snapshots.get("verified")
       );
       const missing = LOGO_VARIANTS.find((variant) => !snapshots.has(variant));
-      return missing && verdict.outcome !== "fail" && verdict.outcome !== "not-applicable"
+      return missing && verdict.outcome !== "fail"
         ? notRun(
             reason.fixture(
               "proxied-logo-render-snapshots",
@@ -411,6 +402,48 @@ function logoCase(): ConformanceCase {
             )
           )
         : verdict;
+    }
+  );
+}
+
+/**
+ * Core 711 item 6, unverified arm: for a client the AS has not verified, the AS MUST NOT fetch or render a
+ * client-supplied remote logo and SHOULD show a monogram. Judged from the owner page the run captured and from the
+ * run's own record of requests to the logo host the client named.
+ */
+function unverifiedLogoCase(): ConformanceCase {
+  return consentCase(
+    { requirementId: "AS-7" },
+    "consent-page-neither-fetches-nor-renders-an-unverified-clients-logo",
+    "For an unverified client that supplies a logo_uri, the consent page renders no image from it, no request reaches the logo host, and the page shows a monogram instead.",
+    "logoRender",
+    async (fixture) => {
+      const render = fixture.logoRender;
+      if (!render) {
+        return notRun(reason.control("selectionFixture.logoRender", MISSING));
+      }
+      const snapshot = await decidingRun(() => arrange("render unverified-unapproved", () => render("unverified-unapproved")));
+      if (!snapshot) {
+        return notRun(
+          reason.fixture("proxied-logo-render-snapshots", "No renderer snapshot was captured for the unverified client.")
+        );
+      }
+      const leak = unverifiedLogoOffence(snapshot);
+      if (leak) {
+        return fail(leak);
+      }
+      if (snapshot.logoHostRequests === undefined) {
+        return notRun(
+          reason.fixture(
+            "logo-host-request-record",
+            "The run had no listener on the logo host, so whether the product fetched the logo was not observed."
+          )
+        );
+      }
+      const monogram = snapshot.monogram?.trim();
+      return monogram && snapshot.displayName.toLowerCase().includes(monogram.toLowerCase())
+        ? pass()
+        : warning("The unverified client's page shows no monogram generated from its resolved display name (a SHOULD).");
     }
   );
 }
@@ -754,6 +787,7 @@ export const CONSENT_IDENTITY_CASES: readonly ConformanceCase[] = [
   fetchRetrievalCase(),
   fetchAddressCase(),
   logoCase(),
+  unverifiedLogoCase(),
   redirectCase(),
   unacceptedAuthorityCase(),
   earlierStepCase(),
