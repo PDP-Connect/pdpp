@@ -489,6 +489,24 @@ test("an owner acknowledgement posted to its own endpoint is bound when submitEn
   assert.equal(outcomes["7.23-6b"]?.outcome, "pass", JSON.stringify(outcomes["7.23-6b"]));
 });
 
+test("7.23-6b is judged on the ordinary records read when the deployment serves no direct-read trace", async () => {
+  const outcomes = await runWithOwnerFixture("7.23-6b", (fixture) => {
+    const history = fixture.ownerHistory;
+    assert.ok(history);
+    const { openDirectReads: _omitted, ...withoutTrace } = history;
+    return { ...fixture, ownerHistory: withoutTrace };
+  });
+  assert.equal(outcomes["7.23-6b"]?.outcome, "pass", JSON.stringify(outcomes["7.23-6b"]));
+});
+
+test("P1-3 is judged without the single-use window when the deployment's own clock cannot be waited out", async () => {
+  const outcomes = await runWithOwnerFixture("P1-3", (fixture) => ({
+    ...fixture,
+    advanceTo: () => Promise.reject(stop.control("lifecycleDeployment.open.advanceTo", "real clock")),
+  }));
+  assert.equal(outcomes["P1-3"]?.outcome, "pass", JSON.stringify(outcomes["P1-3"]));
+});
+
 test("an acknowledgement posted away from every declared endpoint is still unbound", async () => {
   const outcomes = await runWithOwnerFixture("7.23-6b", splitEndpoints(false));
   assert.equal(outcomes["7.23-6b"]?.outcome, "not-verified");

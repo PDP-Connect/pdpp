@@ -1580,6 +1580,60 @@ function validRetryAfter(value: string | null): boolean {
   return Number.isFinite(date.getTime()) && date.toUTCString() === value;
 }
 
+/** The most lifecycle queries one grant is sent in one retry interval; far above the 60 a default AS admits. */
+const MOST_QUERIES_IN_ONE_INTERVAL = 200;
+const RETRY_INTERVAL_SECONDS = 3600;
+
+/**
+ * C1a on the product's own clock, which the suite never moves. A real retry interval is one hour, so only the interval
+ * the first query opens is observed; the later intervals are not waited for. Within it the AS must admit the first
+ * query (Core 1739). The case then keeps querying the same grant until the AS rate-limits it. A 429 must carry a
+ * `Retry-After` that is a valid delay no longer than one retry interval: the AS then tells the client when the
+ * interval ends. A 503 is the answer Core allows only when ordered state is unavailable, which this case does not
+ * establish, so it is Not run. An AS that admits every query is as conforming as one that limits them.
+ */
+async function admissionInOneRealInterval(
+  query: Parameters<LifecycleScenario>[1],
+  grant: LifecycleGrantFixture
+): Promise<CaseVerdict> {
+  const first = await decidingRun(() => query(grant));
+  const evidence: Evidence[] = [first.evidence];
+  if (!matches(entry(first, grant), "active", "permitted")) {
+    return fail("The AS rejected the first lifecycle query in a fresh retry interval.", evidence);
+  }
+  for (let sent = 1; sent < MOST_QUERIES_IN_ONE_INTERVAL; sent += 1) {
+    // biome-ignore lint/performance/noAwaitInLoops: queries must be sent one after another to reach the interval's limit.
+    const next = await query(grant);
+    if (next.status === 200) {
+      continue;
+    }
+    const limited = await decidingRun(() => query(grant));
+    evidence.push(next.evidence, limited.evidence);
+    if (next.status === 503 || limited.status === 503) {
+      return notRun(
+        reason.fixture(
+          "ordered-state-for-excess-lifecycle-query",
+          "The excess query reported temporary unavailability; the fixture did not establish that ordered state was unavailable."
+        ),
+        evidence
+      );
+    }
+    const wait = limited.headers.get("retry-after");
+    if (
+      limited.status !== 429 ||
+      object(limited.json).error !== "slow_down" ||
+      !(wait !== null && /^[0-9]+$/u.test(wait) && Number(wait) >= 1 && Number(wait) <= RETRY_INTERVAL_SECONDS)
+    ) {
+      return fail(
+        `After ${sent} admitted queries in one interval, an excess query returned HTTP ${limited.status} without a 429 slow_down and a Retry-After of at most one retry interval.`,
+        evidence
+      );
+    }
+    return pass(evidence);
+  }
+  return pass(evidence);
+}
+
 const queryAdmission = lifecycleCase(
   "AS-39",
   "C1a-admits-lifecycle-query-per-retry-interval",
@@ -1592,6 +1646,16 @@ const queryAdmission = lifecycleCase(
     }
     const evidence: Evidence[] = [];
     let orderedStateUnverified = false;
+    try {
+      await fixture.advanceTo(T0);
+    } catch (error) {
+      // A deployment on its own clock cannot be moved to three retry intervals. It is judged on the one interval
+      // its real clock opens now; see `admissionInOneRealInterval`.
+      if (stopOutcomeOf(error)?.reason.code === "control:lifecycleDeployment.open.advanceTo") {
+        return await admissionInOneRealInterval(query, grant);
+      }
+      throw error;
+    }
     for (const tick of [T0, T0 + HOUR, T0 + 2 * HOUR]) {
       // biome-ignore-start lint/performance/noAwaitInLoops: One target clock and token advance through adjacent windows.
       await fixture.advanceTo(tick);

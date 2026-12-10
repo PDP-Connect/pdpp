@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerDirectReadHistory, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
@@ -149,12 +150,29 @@ function observablePaths(reads: readonly { readonly kind: string }[]) {
 }
 
 /** The protected reply of every deployed direct-read path for one grant; the verdict reads the replies only. */
-async function replyAll(history: OwnerDirectReadHistory, grant: LifecycleGrantFixture) {
+async function replyAll(
+  history: { readonly paths: readonly Pick<OwnerDirectReadHistory["paths"][number], "kind" | "read">[] },
+  grant: LifecycleGrantFixture) {
   return await Promise.all(history.paths.map(async ({ kind, read }) => ({ kind, reply: await read(grant) })));
 }
 
+/**
+ * The direct read the deployment serves without a decision trace: the ordinary records read with the issued credential
+ * (`ownerHistory.read`). A deployment that publishes no direct-read inventory, ledger or per-request trace is judged on
+ * what that one read answers before and after the owner's acknowledged ending; the other direct paths, if any, are not
+ * observed. One that does publish them keeps the full path inventory.
+ */
+async function directReads(fixture: OwnerHistoryFixture) {
+  if (fixture.ownerHistory.openDirectReads) {
+    const history = await open(fixture);
+    return { paths: history.paths, inventoryReplies: [history.inventoryReply] };
+  }
+  const { read } = fixture.ownerHistory;
+  return { paths: [{ kind: "ordinary" as const, read }], inventoryReplies: [] as PdppResponse[] };
+}
+
 const ordered = ownerCase("direct-reads-use-acknowledged-terminal-events", ["7.23-6b"], async (fixture) => {
-  const history = await open(fixture);
+  const history = await directReads(fixture);
   const kept = await issue(fixture);
   const erased = await issue(fixture);
   const sibling = await issue(fixture);
@@ -170,14 +188,17 @@ const ordered = ownerCase("direct-reads-use-acknowledged-terminal-events", ["7.2
   // Each owner operation is awaited to its acknowledgement before the next step, so the reads below start after both.
   const first = await recordedEnding(fixture, kept, "keep");
   const later = await recordedEnding(fixture, erased, "delete");
-  const after = [...(await replyAll(history, kept)), ...(await replyAll(history, erased))];
-  const fresh = await replyAll(history, sibling);
+  const after = await decidingRun(async () => [
+    ...(await replyAll(history, kept)),
+    ...(await replyAll(history, erased)),
+  ]);
+  const fresh = await decidingRun(() => replyAll(history, sibling));
   return {
     "7.23-6b": observed(
       after.every(({ reply }) => withheld(reply)) && fresh.every(({ reply }) => allowed(reply)),
       `After two owner acknowledgements, the ${observablePaths(after)} direct reads withheld both ended grants and an unrelated current grant read successfully.`,
       [
-        history.inventoryReply,
+        ...history.inventoryReplies,
         ...before.map(({ reply }) => reply),
         first,
         later,

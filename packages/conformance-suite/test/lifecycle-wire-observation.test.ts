@@ -28,6 +28,8 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import { stop } from "../src/harness/case-stop.ts";
+import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import type { LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
@@ -1801,4 +1803,176 @@ it("keeps the outcome of each case the discovery answer advertises the capabilit
       assert.equal(result.outcome, "not-applicable", `${caseId}: ${legacyDetail(result)}`);
     }
   });
+});
+
+const P4B_CASE = (): ConformanceCase => {
+  const found = LIFECYCLE_WIRE_OBSERVATION_CASES.find(({ caseId }) =>
+    caseId.endsWith("P4b-observed-retry-with-revoked-credential-authorizes-nothing-new")
+  );
+  assert.ok(found);
+  return found;
+};
+
+/** A deployment that issues a grant with a refresh token and revokes it by the ordinary route, answering `revoke(n)`. */
+const revoking = (
+  target: TargetAdapter,
+  revoke: (call: number, disposition: string | undefined) => number
+): TargetAdapter => {
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  return {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      open: async (time: number) => {
+        const fixture = await deployment.open(time);
+        if (!fixture) {
+          return null;
+        }
+        let calls = 0;
+        const { wireTrace: _omitted, ...rest } = fixture;
+        return {
+          ...rest,
+          issue: () =>
+            Promise.resolve({
+              grantId: "grant-1",
+              accessToken: "access-1",
+              refreshToken: "refresh-1",
+            } as unknown as LifecycleGrantFixture),
+          revokeToken: (_token: string, _hint: string, options?: { disposition?: string }) => {
+            calls += 1;
+            return Promise.resolve(revoke(calls, options?.disposition));
+          },
+        };
+      },
+    },
+  };
+};
+
+const retryRow = (heldData: string, erasure?: unknown) => ({
+  status: 200,
+  body: {
+    grants: [
+      { grant_id: "grant-1", read_state: "revoked", held_data: heldData, ...(erasure ? { erasure } : {}) },
+    ],
+  },
+});
+
+it("passes P4b when the retry with the revoked credential leaves the keep disposition unchanged", async () => {
+  const verdict = await withAnswerer(
+    () => retryRow("permitted"),
+    (metadataUrl) => runCase(P4B_CASE(), makeContext(revoking(readerlessTarget(metadataUrl), () => 200), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "pass", legacyDetail(verdict));
+});
+
+it("fails P4b when the retry that carries delete records an erasure the keep revocation did not", async () => {
+  let queries = 0;
+  const verdict = await withAnswerer(
+    () => {
+      queries += 1;
+      return queries === 1 ? retryRow("permitted") : retryRow("erase", { instruction_id: "i1" });
+    },
+    (metadataUrl) => runCase(P4B_CASE(), makeContext(revoking(readerlessTarget(metadataUrl), () => 200), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
+  assert.ok(legacyDetail(verdict).includes("new disposition"));
+});
+
+it("fails P4b when the revocation that conveys keep is refused, since no revocation took effect", async () => {
+  const verdict = await withAnswerer(
+    () => retryRow("permitted"),
+    (metadataUrl) => runCase(P4B_CASE(), makeContext(revoking(readerlessTarget(metadataUrl), () => 400), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
+});
+
+const C1A_CASE = (): ConformanceCase => {
+  const found = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
+    caseId.endsWith("C1a-admits-lifecycle-query-per-retry-interval")
+  );
+  assert.ok(found);
+  return found;
+};
+
+/** A deployment on its own clock: advanceTo is the missing control a real-clock product leaves. */
+const onItsOwnClock = (target: TargetAdapter): TargetAdapter => {
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  return {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      open: async (time: number) => {
+        const fixture = await deployment.open(time);
+        if (!fixture) {
+          return null;
+        }
+        return {
+          ...fixture,
+          advanceTo: () => Promise.reject(stop.control("lifecycleDeployment.open.advanceTo", "real clock")),
+          issue: () =>
+            Promise.resolve({ grantId: "grant-1", accessToken: "token-1" } as unknown as LifecycleGrantFixture),
+        };
+      },
+    },
+  };
+};
+
+const activeRow = { status: 200, body: { grants: [{ grant_id: "grant-1", read_state: "active", held_data: "permitted", assessed_at: new Date().toISOString() }] } };
+
+async function withRateLimitedAnswerer<T>(
+  limit: number,
+  limited: { status: number; headers?: Record<string, string>; body: unknown },
+  run: (metadataUrl: string) => Promise<T>
+): Promise<T> {
+  let count = 0;
+  const origin = () => `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const server = createServer((req, res) => {
+    if (req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ issuer: ISSUER, pdpp_grant_lifecycle_endpoint: `${origin()}/lifecycle` }));
+      return;
+    }
+    req.resume();
+    req.on("end", () => {
+      count += 1;
+      const reply = count <= limit ? { status: 200, headers: {}, body: activeRow.body } : limited;
+      res.writeHead(reply.status, { "Content-Type": "application/json", ...("headers" in reply ? reply.headers : {}) });
+      res.end(JSON.stringify(reply.body));
+    });
+  });
+  await listenLoopback(server);
+  try {
+    return await run(`${origin()}/.well-known/oauth-authorization-server`);
+  } finally {
+    await closeLoopback(server);
+  }
+}
+
+it("passes C1a on the product's own clock when the first query is admitted and the excess gets 429 slow_down with a bounded Retry-After", async () => {
+  const verdict = await withRateLimitedAnswerer(
+    5,
+    { status: 429, headers: { "Retry-After": "3000" }, body: { error: "slow_down" } },
+    (metadataUrl) => runCase(C1A_CASE(), makeContext(onItsOwnClock(readerlessTarget(metadataUrl)), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "pass", legacyDetail(verdict));
+});
+
+it("fails C1a on the product's own clock when the excess query is refused without a bounded Retry-After", async () => {
+  const verdict = await withRateLimitedAnswerer(
+    5,
+    { status: 429, body: { error: "slow_down" } },
+    (metadataUrl) => runCase(C1A_CASE(), makeContext(onItsOwnClock(readerlessTarget(metadataUrl)), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
+});
+
+it("fails C1a on the product's own clock when the first query of the interval is not admitted", async () => {
+  const verdict = await withRateLimitedAnswerer(
+    0,
+    { status: 429, headers: { "Retry-After": "10" }, body: { error: "slow_down" } },
+    (metadataUrl) => runCase(C1A_CASE(), makeContext(onItsOwnClock(readerlessTarget(metadataUrl)), []))
+  );
+  assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
 });
