@@ -62,3 +62,12 @@ test("the final review matches its artifact on Core 1411 members only", () => {
   const changed = { ...terms, streams: [{ ...stream, required_fields: [] }] } as unknown as AuthorizationReviewTerms;
   assert.notDeepEqual(decisionMembers(changed), decisionMembers(terms));
 });
+
+test("a client name the page reads into clientDisplay is not a member the artifact lacks", () => {
+  const artifact = { clientId: "c", requesterLabel: "c", streams: [] } as unknown as AuthorizationReviewTerms;
+  const shown = { ...artifact, clientDisplay: { name: "c" } } as unknown as AuthorizationReviewTerms;
+  assert.deepEqual(decisionMembers(shown, artifact), decisionMembers(artifact));
+  const bound = { ...artifact, clientDisplay: { name: "c" } } as unknown as AuthorizationReviewTerms;
+  const renamed = { ...bound, clientDisplay: { name: "d" } } as unknown as AuthorizationReviewTerms;
+  assert.notDeepEqual(decisionMembers(renamed, bound), decisionMembers(bound));
+});

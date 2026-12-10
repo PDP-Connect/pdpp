@@ -1362,7 +1362,11 @@ export function earlierChoiceLabelBound(
  * The members of a review Core 1411 binds: the decision fields and the bound display text. Members the page derives
  * for layout (statements, claim presentation, time wording, sort field and the like) are not decision fields.
  */
-export function decisionMembers(terms: AuthorizationReviewTerms): Record<string, unknown> {
+export function decisionMembers(
+  terms: AuthorizationReviewTerms,
+  /** The artifact the review is compared to. The page reads its client name and logo into `clientDisplay`, but the text it renders for the client without display metadata (the client_id fallback) is `requesterLabel`, which is compared. So `clientDisplay` is compared on the members the artifact carries. */
+  boundTo?: AuthorizationReviewTerms
+): Record<string, unknown> {
   const stream = (row: unknown) => {
     const { name, fields, instance_ids, required_fields, resources, time_constraint } = record(row);
     return { name, fields, instance_ids, required_fields, resources, time_constraint };
@@ -1378,8 +1382,14 @@ export function decisionMembers(terms: AuthorizationReviewTerms): Record<string,
     requesterLabel,
     retention,
   } = terms;
+  const carried = boundTo ? Object.keys(boundTo.clientDisplay ?? {}) : undefined;
   return {
-    clientDisplay,
+    clientDisplay:
+      carried && clientDisplay
+        ? carried.length === 0
+          ? undefined
+          : Object.fromEntries(carried.map((name) => [name, clientDisplay[name]]))
+        : clientDisplay,
     clientId,
     declarationLabel,
     earlierDeclarationLabels,
@@ -2420,9 +2430,10 @@ export const AUTHORIZATION_GRANT_CASES = [
       fromShown("the final review names the requesting client", (terms) => terms.clientId === family.client.id),
       fromArtifact(
         `the final review equals the approval artifact in the members Core 1411 lists and the bound display text${
-          output && artifact ? differingMembers(decisionMembers(output), decisionMembers(artifact)) : ""
+          output && artifact ? differingMembers(decisionMembers(output, artifact), decisionMembers(artifact)) : ""
         }`,
-        (terms) => isDeepStrictEqual(decisionMembers(terms), artifact && decisionMembers(artifact))
+        (terms) =>
+          isDeepStrictEqual(decisionMembers(terms, artifact ?? undefined), artifact && decisionMembers(artifact))
       ),
       fromRetained("the final review equals the retained consent evidence", (terms) =>
         isDeepStrictEqual(terms, retained)
