@@ -207,6 +207,8 @@ export { ObservedConformanceFailure } from "./harness/observed-conformance-failu
 export type { OperatorHttpFixture } from "./harness/operator-http.ts";
 export type { OwnerDeleteTranscript } from "./harness/owner-delete-transcript.ts";
 export type {
+  DatabaseOnlyRestore,
+  DatabaseOnlyStep,
   DirectHistoryDecision,
   OwnerDirectReadHistory,
   OwnerEndingScope,

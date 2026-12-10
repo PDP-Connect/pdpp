@@ -132,9 +132,47 @@ export interface OwnerDirectReadHistory {
   trace: (requestId: string) => Promise<PdppResponse>;
 }
 
+/** The restore a deployment declares its mechanism detects when only the authorization database is put back (Core 1814). */
+export const DATABASE_ONLY_RESTORE = "database-only" as const;
+
+/**
+ * What one stop-copy-start step recorded. The digests are sha256 hex of whole files; `bootAnswer` is the server's own
+ * reply to the owner's history read after the restart. Times are the wall clock when the server stopped and when it
+ * answered again. Nothing in it is edited.
+ */
+export interface DatabaseOnlyStep {
+  readonly action: "snapshot" | "restore";
+  /** The run-scoped copy this step made (snapshot) or put back (restore). */
+  readonly backup: string;
+  readonly bootAnswer: PdppResponse;
+  readonly digests: Readonly<Record<string, string>>;
+  readonly startedAt: number;
+  readonly stoppedAt: number;
+}
+
+/**
+ * A plain declared restore of the authorization database alone, taken as the operator would: a file copy of the
+ * stopped server, put back over the live database while the history anchor file stays as it is. The suite never
+ * changes the copy, holds the product at an internal step or moves a clock.
+ */
+export interface DatabaseOnlyRestore {
+  /** The declared restore name. A case requires it by name. */
+  readonly name: typeof DATABASE_ONLY_RESTORE;
+  /** Where the deployment states that the mechanism detects this path. */
+  readonly declaredBy: string;
+  /** The owner's history read: GET /owner/lifecycle/history. */
+  history: () => Promise<PdppResponse>;
+  /** Put a copy (the latest when none is named) back over the live database, leaving the anchor untouched, and start the server. */
+  restore: (backup?: string) => Promise<DatabaseOnlyStep>;
+  /** Stop, copy the database to a run-scoped backup, start. */
+  snapshot: () => Promise<DatabaseOnlyStep>;
+}
+
 export interface OwnerLifecycleHistory {
   /** Leave absent if the suite cannot capture and bind the deployed surface. */
   readonly captures?: OwnerLifecycleCapture;
+  /** The declared database-only restore, for a deployment whose mechanism detects it. */
+  readonly databaseOnlyRestore?: DatabaseOnlyRestore;
   /** Two separately registered clients at this issuer, both available through ordinary issue(). */
   readonly clients?: readonly [string, string];
   /** Exercise the issuer's lifecycle-only compromise control on an issued credential. */

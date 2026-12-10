@@ -6,6 +6,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerDirectReadHistory, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import { reason } from "../report/verdict.ts";
+import { readsFailClosedUntilRecovered, revokedTokenStaysRevoked } from "./owner-database-restore.ts";
 import {
   body,
   issue,
@@ -219,6 +220,10 @@ const restored = ownerCase(
   "declared-restore-does-not-treat-omitted-event-as-current",
   ["7.23-14b"],
   async (fixture) => {
+    // A deployment that serves no direct-read trace but declares the database-only restore is judged on its wire answers.
+    if (!fixture.ownerHistory.openDirectReads && fixture.ownerHistory.databaseOnlyRestore) {
+      return await revokedTokenStaysRevoked(fixture);
+    }
     const history = await open(fixture);
     const declaration = await needOwnerEvidence(
       history.durability,
@@ -318,6 +323,9 @@ const restored = ownerCase(
 );
 
 const unknown = ownerCase("direct-reads-fail-closed-until-history-recovers", ["7.23-16b"], async (fixture) => {
+  if (!fixture.ownerHistory.openDirectReads && fixture.ownerHistory.databaseOnlyRestore) {
+    return await readsFailClosedUntilRecovered(fixture);
+  }
   const history = await open(fixture);
   const lose = needOwnerEvidence(
     history.loseCurrencyWitness,
