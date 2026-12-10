@@ -402,10 +402,12 @@ const setupRow = (value: unknown, fixture: SelectionFixture) => exactRow(value, 
  */
 const plainRequest = detail([required]);
 const PLAIN_FIELDS = [FIXTURE.floor, FIXTURE.minimum, FIXTURE.removable] as const;
+// The subject here is not which instance the owner selected, so the stream carries one client-facing instance handle.
+const oneInstanceHandle = (value: unknown) => soleInstanceHandle(value) !== undefined;
 const plainGrant = (grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture) =>
-  narrowedGrant(grant, fixture, undefined, DATE_RANGE, PLAIN_FIELDS);
+  narrowedGrant(grant, fixture, oneInstanceHandle, DATE_RANGE, PLAIN_FIELDS);
 const plainRow = (value: unknown, fixture: SelectionFixture) =>
-  exactRow(value, fixture, undefined, DATE_RANGE, PLAIN_FIELDS);
+  exactRow(value, fixture, oneInstanceHandle, DATE_RANGE, PLAIN_FIELDS);
 
 /**
  * The page's own in-minimum date narrowing answered as a malformed request. Core 1202 types a date field's bound as a
