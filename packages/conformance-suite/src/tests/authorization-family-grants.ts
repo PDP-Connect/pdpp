@@ -1036,6 +1036,14 @@ const narrowingSubjectNotRun = (): AssertionOutcome => ({
   ),
 });
 
+/** The below-minimum time probe: a real issuance decides; with no carried valid control it is the narrowing step. */
+function timeProbeOf(seen: boolean | undefined | "narrowing", code: string | null | undefined, controlNotCarried: boolean) {
+  if (code) {
+    return false;
+  }
+  return controlNotCarried ? ("narrowing" as const) : seen;
+}
+
 /** An approval the product answered as stale (409) or malformed (400 invalid_request) decided nothing about the grant. */
 async function approvalNotCarried(result: { issued: boolean; query?: unknown; approval?: Response }): Promise<boolean> {
   const { approval } = result;
@@ -2740,16 +2748,8 @@ export const AUTHORIZATION_GRANT_CASES = [
             streams: { [FIXTURE.stream]: { ...chosen, timeRange: MINIMUM_RANGE }, [FIXTURE.optional]: null },
           })
         );
-        const timeControlRefused =
-          !timeControl.issued &&
-          !timeControl.query &&
-          timeControl.approval?.status === 400 &&
-          record(
-            await timeControl.approval
-              .clone()
-              .json()
-              .catch(() => undefined)
-          ).error === "invalid_request";
+        // A narrowing the page answers as stale (409) or malformed (400 invalid_request) decided nothing about the grant.
+        const timeControlNotCarried = await approvalNotCarried(timeControl);
         const checkedStage = async (request: Detail, choice: AuthorizationOwnerChoice) => {
           try {
             return await decidingRun(async () => await (await stage(family, request, choice)).finish());
@@ -2757,9 +2757,17 @@ export const AUTHORIZATION_GRANT_CASES = [
             if (stopOutcomeOf(error) === undefined) {
               throw error;
             }
-            return { query: undefined, code: undefined };
+            return { query: undefined, code: undefined, response: undefined };
           }
         };
+        // A probe that is the owner's narrowing, and that the page did not carry through (the step stopped, or answered 409
+        // or 400 invalid_request), is not run: Core 1250 only lets the AS offer the narrowing (MAY).
+        const NARROWING = "narrowing" as const;
+        type Check = boolean | undefined | typeof NARROWING;
+        const probeNotCarried = async (result: Awaited<ReturnType<typeof checkedStage>>): Promise<boolean> =>
+          result.response === undefined && result.query === undefined
+            ? true
+            : await approvalNotCarried({ issued: false, query: result.query, approval: result.response });
         const belowResult = await checkedStage(detail, {
           streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
         });
@@ -2842,16 +2850,31 @@ export const AUTHORIZATION_GRANT_CASES = [
           }
           return REFUSAL_ERRORS.has(callbackError(query)) || undefined;
         };
-        // The below-minimum time probe has no valid control to compare with when the product refused that control.
-        const timeProbe = timeControlRefused ? undefined : refused(timeResult);
+        // A refusal probe: refused, or an issued code (a fail), or the narrowing step the page did not carry through.
+        const probe = async (result: Awaited<ReturnType<typeof checkedStage>>): Promise<Check> => {
+          const seen = refused(result);
+          return seen === undefined && (await probeNotCarried(result)) ? NARROWING : seen;
+        };
+        // The below-minimum time probe has no valid control to compare with when the product did not carry that control.
+        const timeProbe: Check = timeProbeOf(await probe(timeResult), timeResult.code, timeControlNotCarried);
+        const [overProbe, belowFloorProbe, belowProbe, noStreamsProbe, requiredDeclinedProbe] = [
+          await probe(overResult),
+          await probe(belowFloorResult),
+          await probe(belowResult),
+          await probe(noStreamsResult),
+          await probe(requiredDeclinedResult),
+        ];
         const decideMinima = (
           source: string,
           success: string,
           failure: string,
-          ...checks: readonly (boolean | undefined)[]
+          ...checks: readonly Check[]
         ): AssertionOutcome => {
           if (checks.includes(false)) {
             return observed(source, false, "", failure);
+          }
+          if (checks.includes(NARROWING)) {
+            return narrowingSubjectNotRun();
           }
           if (checks.includes(undefined)) {
             return {
@@ -2884,8 +2907,8 @@ export const AUTHORIZATION_GRANT_CASES = [
               "The sampled issued fields and time stayed within their limits, and ceiling/floor violations did not issue.",
               "The issued selection exceeded its field/time ceiling or lost the schema floor, or a ceiling/floor violation issued.",
               issued && requiredRow ? withinCeiling(requiredRow) : undefined,
-              refused(overResult),
-              refused(belowFloorResult)
+              overProbe,
+              belowFloorProbe
             ),
             "AS-30c": decideMinima(
               "Required-stream and minimum enforcement at issuance",
@@ -2894,10 +2917,10 @@ export const AUTHORIZATION_GRANT_CASES = [
               issued
                 ? requiredRow !== undefined && fieldsList(requiredRow).includes(FIXTURE.minimum) && windowHoldsMinimum
                 : undefined,
-              refused(belowResult),
+              belowProbe,
               timeProbe,
-              refused(noStreamsResult),
-              refused(requiredDeclinedResult)
+              noStreamsProbe,
+              requiredDeclinedProbe
             ),
             "6.11-1a": declinedOutcome,
             "6.11-1b": declinedOutcome,
@@ -2918,7 +2941,7 @@ export const AUTHORIZATION_GRANT_CASES = [
               "Owner declined the required stream while the optional stream stayed selected",
               "Declining the required stream refused issuance with an error and no authorization code.",
               "Declining the required stream still issued an authorization code.",
-              refused(requiredDeclinedResult)
+              requiredDeclinedProbe
             ),
             "6.11-9": onRetained(
               observed(
@@ -2942,23 +2965,21 @@ export const AUTHORIZATION_GRANT_CASES = [
                 "The issued stream omits a member of minimum.fields."
               )
             ),
+            // The narrowing is the subject: a real grant decides; a refusal or stall of the page's edit is not run.
             "6.15-10":
-              timeControlRefused || timeControl.issued
+              timeControl.issued || timeControl.query
                 ? observed(
                     "The owner's narrowing of the required stream's time window to its explicit minimum, made on the product's page",
                     timeControl.issued && holdsMinimum(timeControlRow),
                     "The issued time window contains the whole minimum window.",
-                    "The product refused the owner's in-minimum time narrowing as a malformed request (HTTP 400 invalid_request; Core 1250 keeps a required stream whose minimum remains satisfied, Core 1202 types a date bound as a full-date), or the issued window does not contain the whole minimum window."
+                    "The issued time window does not contain the whole minimum window."
                   )
-                : {
-                    outcome: "inconclusive" as const,
-                    reason: reason.rerun("A decisive answer for the owner's in-minimum time narrowing."),
-                  },
+                : narrowingSubjectNotRun(),
             "6.15-11": decideMinima(
               "Owner-approved selections below the required stream's minimum",
               "Selections below the field and time minimum were refused with no authorization code.",
               "A selection below the required stream's minimum was issued an authorization code.",
-              refused(belowResult),
+              belowProbe,
               timeProbe
             ),
           },
