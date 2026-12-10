@@ -138,6 +138,39 @@ describe("AS-3 client claims stay outside the resolved grant", () => {
     const result = await runClaims({});
     assert.equal(result.outcome, "pass", result.detail ?? "");
   });
+
+  class Unreadable extends SelfTestAdapter {
+    readonly body: (grantId: string) => unknown;
+    constructor(body: (grantId: string) => unknown) {
+      super();
+      this.body = body;
+    }
+    override async issueGrant(request: GrantRequest): Promise<IssuedGrant | null> {
+      const issued = await super.issueGrant(request);
+      return issued && { ...issued, rawGrant: this.body(issued.grantId) };
+    }
+  }
+  const UNREADABLE: readonly (readonly [string, (grantId: string) => unknown])[] = [
+    ["null", () => null],
+    ["an empty object", () => ({})],
+    ["an error body", () => ({ error: "server_error" })],
+    ["a grant of another id", () => ({ grant_id: "other", streams: [] })],
+    ["a grant without streams", (grantId) => ({ grant_id: grantId })],
+  ];
+  for (const [label, body] of UNREADABLE) {
+    it(`is not-run, never a pass, when the approval surface hands back ${label} as the grant`, async () => {
+      const adapter = new Unreadable(body);
+      const { streams } = await adapter.setup();
+      try {
+        const found = CONSENT_ARTIFACT_CASES.find((candidate) => candidate.caseId === CLAIMS_CASE);
+        assert.ok(found);
+        const result = await runCase(found, makeContext(adapter, streams));
+        assert.equal(result.outcome, "not-run", result.detail ?? "");
+      } finally {
+        await adapter.teardown();
+      }
+    });
+  }
 });
 
 it("fails an artifact missing required_fields even when all the approved fields appear", async () => {

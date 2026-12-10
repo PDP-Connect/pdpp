@@ -1100,11 +1100,19 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
           )
         );
       }
-      if (issued.rawGrant === undefined) {
+      // Positive control: the answer must be the grant this request issued (its grant_id and a streams array), not
+      // null, an empty object or an error body, in which the claims would be absent only because nothing was read.
+      const returned = issued.rawGrant as { grant_id?: unknown; streams?: unknown } | null | undefined;
+      if (
+        typeof returned !== "object" ||
+        returned === null ||
+        returned.grant_id !== issued.grantId ||
+        !Array.isArray(returned.streams)
+      ) {
         return notRun(
           reason.control(
             "issueGrant.rawGrant",
-            "The target's approval surface returned no grant artifact, so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence."
+            "The target's approval surface returned no grant artifact for the issued grant (an object carrying its grant_id and streams), so whether client claims reached the resolved grant is unobserved. The suite will not treat an unreadable grant as evidence of their absence."
           )
         );
       }

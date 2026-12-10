@@ -97,6 +97,22 @@ test("unsupported detail type has its own verdict and does not poison the valid 
   assert.equal(result["8.4-3"], "fail");
 });
 
+test("the unknown-type probe is one entry, so refusing every multi-entry request cannot pass it (Core 1333)", async () => {
+  const sizes: number[] = [];
+  const result = await familyCase("-rar-envelope", async (request) => {
+    const params = await submitted(request);
+    const details = params?.get("authorization_details");
+    if (details?.includes("/unknown-type")) {
+      sizes.push((JSON.parse(details) as unknown[]).length);
+    }
+    return null;
+  });
+  assert.ok(sizes.length > 0, "the probe reached the target");
+  assert.deepEqual([...new Set(sizes)], [1]);
+  assert.equal(result["AS-1"], "pass");
+  assert.equal(result["8.4-3"], "pass");
+});
+
 test("a refused baseline declaration does not decide invalid declaration probes", async () => {
   const probe = DECLARATION_ADMISSION_CASES.find(({ caseId }) => caseId.endsWith("/invalid-embedded-schema-refused"));
   assert.ok(probe);

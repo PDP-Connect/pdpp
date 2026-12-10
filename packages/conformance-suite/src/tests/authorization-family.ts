@@ -54,6 +54,7 @@ import {
   UNREGISTERED_PROCESSING_PERMISSION,
 } from "./authorization-profile-absence.ts";
 import { judged } from "./case-judgements.ts";
+import { renderedConsentText } from "./consent-artifact.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { isErrorCode } from "./public-refusal-answer.ts";
 import { retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
@@ -96,6 +97,7 @@ const timeless = { name: FIXTURE.optional, fields: [FIXTURE.minimum] };
 const processing = "https://pdpp.dev/processing/ai_training";
 // A release permission the AS does not support (Core O7): the request for it must be refused, not granted ordinarily.
 const unsupportedRelease = "https://pdpp.dev/processing/unsupported-release";
+const WHITESPACE_RUN = /\s+/gu;
 const TRAILING_SLASH = /\/$/u;
 const DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/u;
 const INSTANT_BOUND = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?<fraction>\.\d+)?(?<zone>Z|[+-]\d{2}:\d{2})$/u;
@@ -442,11 +444,14 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   publicRegistration,
   pushedRequestBinding,
   shapeCase(
-    // Core 8.4-3 (unknown detail types are rejected) is the same probe: an unsupported type inside the envelope.
+    // Core 8.4-3 (unknown detail types are rejected) is the same probe: an unsupported type inside the envelope. The probe
+    // is one entry, like the control, so a refusal of it cannot be a refusal of "more than one entry". No valid
+    // two-entry control exists to separate those: Core 1333 has the AS reject a request with more than one data-access
+    // element, and Core 1804 has a recovery request carry no other detail.
     ["AS-1", "8.4-3"],
     "rar-envelope",
     [ordinary],
-    [[...ordinary, { type: "https://client.conformance.invalid/unknown-type" }]],
+    [[{ type: "https://client.conformance.invalid/unknown-type" }]],
     { "AS-1": [], "8.4-3": [0] },
     "AS-1"
   ),
@@ -550,7 +555,8 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             ? unobserved(RENDERED_PURPOSE_REVIEW)
             : observed(
                 "Rendered final owner review of the purpose description",
-                renderedHtml.includes(PURPOSE_DESCRIPTION),
+                // The owner sees text, not source: a description in a hidden field, script, comment or attribute is not shown.
+                renderedConsentText(renderedHtml).replaceAll(WHITESPACE_RUN, " ").includes(PURPOSE_DESCRIPTION),
                 "The rendered owner review displayed the purpose description the complete request carried.",
                 "The rendered owner review did not display the purpose description the complete request carried."
               );
