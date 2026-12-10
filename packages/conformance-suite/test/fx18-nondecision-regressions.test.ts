@@ -10,8 +10,13 @@ import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
+import { realExpiry } from "../src/tests/lifecycle-real-expiry.ts";
 import { json, lifecycleTarget, rewriteGrants, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
+
+// The short grants these cases watch end on the real clock; the stand-in has no latency, so the waits stay short.
+realExpiry.lifetimeMs = 3200;
+realExpiry.marginMs = 600;
 
 const find = (cases: readonly ConformanceCase[], suffix: string) => {
   const scenario = cases.find(({ caseId }) => caseId.endsWith(`/${suffix}`));

@@ -19,10 +19,15 @@ import { LIFECYCLE_RECORDED_EVENT_CASES } from "../src/tests/lifecycle-recorded-
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retention-reports.ts";
 import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
+import { realExpiry } from "../src/tests/lifecycle-real-expiry.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyOutcome } from "./legacy-view.ts";
+
+// The short grants these cases watch end on the real clock; the stand-in has no latency, so the waits stay short.
+realExpiry.lifetimeMs = 3200;
+realExpiry.marginMs = 600;
 
 const CASE_THREW = /Case threw/u;
 

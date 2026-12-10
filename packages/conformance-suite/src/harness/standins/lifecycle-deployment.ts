@@ -266,11 +266,29 @@ export function createLifecycleDeployment(
     },
     async open(started) {
       let now = started;
-      const realStart = Date.now();
-      // On real time the stand-in's clock follows the wall clock from `started`; every operation first catches up.
+      // One real-time mode. With `lifetimes` the stand-in's clock follows the wall clock from `started` for the whole
+      // deployment. A case that asks for an ending near the real clock turns the same mode on from then: its time
+      // starts at the real clock (as a deployed server's does) and advanceTo is no longer used. A timer keeps the clock
+      // moving between operations for the server's own reads, and with `lifetimes` every operation first catches up.
+      let realOrigin: { wall: number; now: number } | undefined = lifetimes
+        ? { wall: Date.now(), now: started }
+        : undefined;
+      let wallAligned = false;
+      let realClock: ReturnType<typeof setInterval> | undefined;
       const syncClock = () => {
-        if (lifetimes) {
-          now = Math.max(now, started + (Date.now() - realStart));
+        if (realOrigin) {
+          now = Math.max(now, realOrigin.now + (Date.now() - realOrigin.wall));
+        }
+      };
+      const followRealClock = () => {
+        if (!wallAligned) {
+          wallAligned = true;
+          now = Date.now();
+          realOrigin = { wall: now, now };
+        }
+        if (realClock === undefined) {
+          realClock = setInterval(syncClock, 20);
+          realClock.unref();
         }
       };
       let rsWallOffsetMs = 0;
@@ -766,7 +784,11 @@ export function createLifecycleDeployment(
         async issue(options) {
           nextId += 1;
           const n = nextId;
-          const expiresAt = options.expiresAt ?? started + 30 * DAY;
+          if (options.expiresAt !== undefined && Math.abs(options.expiresAt - Date.now()) < DAY) {
+            followRealClock();
+          }
+          const base = wallAligned ? now : started;
+          const expiresAt = options.expiresAt ?? base + 30 * DAY;
           const accessMode = options.accessMode ?? "continuous";
           const clientId = options.client ?? "fixture-client";
           const shortToken =
@@ -774,7 +796,7 @@ export function createLifecycleDeployment(
           const tokenExpiresAt =
             accessMode === "single_use"
               ? Math.min(expiresAt, options.tokenExpiresAt ?? shortToken ?? singleUseTokenDeadline(expiresAt))
-              : (options.tokenExpiresAt ?? shortToken ?? started + 40 * DAY);
+              : (options.tokenExpiresAt ?? shortToken ?? base + 40 * DAY);
           const refresh = options.refresh && (accessMode === "continuous" || defect === "single-use-refresh");
           const grant: Grant = {
             grantId: `grant-${n}`,
@@ -1546,6 +1568,7 @@ export function createLifecycleDeployment(
           };
         },
         async close() {
+          clearInterval(realClock);
           await closeLoopback(server);
         },
       };
