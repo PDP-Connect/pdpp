@@ -18,6 +18,7 @@
 // passes vacuously). Both are deployment-specific by design, so they are
 // parameters rather than assumptions.
 
+import type { ControlBindingV1 } from "../controls/v1.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
 import type { ProductionRelease, SubjectPins } from "../report/subject.ts";
@@ -1258,6 +1259,12 @@ export interface TargetAdapter {
    * AS-9 reports Not verified (missing evidence), not `fail`.
    */
   coLocatedIntrospect?: (accessToken: string) => Promise<PdppResponse | InProcessResponse | null>;
+  /**
+   * Bindings this deployment declares for suite control operations (src/controls/v1.ts), such as `restart` or
+   * `declare`. A case reaches them through `performControl`'s `declared` scope. Only operations the deployment
+   * really offers belong here: no test hook, no clock control and no fault injection.
+   */
+  readonly controls?: ControlBindingV1;
   /** Provision a fresh target for one accessor case, including its private credential and application state. */
   readonly createClientTarget?: () => TargetAdapter | Promise<TargetAdapter>;
   /**

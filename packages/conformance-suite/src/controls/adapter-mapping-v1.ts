@@ -26,6 +26,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   capabilityObservations: "deployment",
   clientUnderTest: "app-driver",
   coLocatedIntrospect: "drop: white-box",
+  controls: "deployment",
   createClientTarget: "app-driver",
   declarations: "declare",
   declaredStreamFields: "declare",
