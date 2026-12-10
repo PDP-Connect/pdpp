@@ -1133,7 +1133,7 @@ it("privacy equivalence withholds a verdict on adapter-labelled values encoding 
   assert.equal(legacyOutcomeName((await runCase(testCase, makeContext(adapter, []))).outcome), "not-verified");
 });
 
-it("ordinary PAR evidence withholds a verdict when differing URIs are unexplained", async () => {
+it("ordinary PAR evidence passes distinct URIs of one opaque shape and withholds a verdict when their shapes differ", async () => {
   const testCase = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) => caseId.includes("/pushed-request-"));
   assert.ok(testCase);
   const capture = (suffix: string) => ({
@@ -1147,7 +1147,13 @@ it("ordinary PAR evidence withholds a verdict when differing URIs are unexplaine
   const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.authorizationPrivacyFixture = async () => ({ pushed: { eligible, ineligible } });
   const clean = await runCase(testCase, makeContext(adapter, []));
-  assert.equal(legacyOutcomeName(clean.outcome), "not-verified", legacyDetail(clean));
+  assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
+
+  // A URI of another length shows a form that depends on the interaction: no verdict from the form alone.
+  const reshaped = capture("a-much-longer-opaque-value");
+  adapter.authorizationPrivacyFixture = async () => ({ pushed: { eligible, ineligible: reshaped } });
+  const unexplained = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(unexplained.outcome), "not-verified", legacyDetail(unexplained));
 
   adapter.authorizationPrivacyFixture = async () => ({
     pushed: { eligible, ineligible: { ...ineligible, body: { ...ineligible.body, owner_can_approve: false } } },

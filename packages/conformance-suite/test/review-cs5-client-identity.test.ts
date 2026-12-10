@@ -1,9 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// A malformed or unfetched URL-hosted client identity is refused only when the
-// refusal is a real document-validation refusal. A 5xx, a local-policy denial or
-// a refusal with no fetch evidence is not that observation.
+// URL-hosted client identity: Core fixes duties only for a VALID document (1021-1025), so a document that asserts another
+// URL carries no requirement and is never offered or judged. A 5xx, a local-policy denial or an acceptance with no fetch
+// evidence decides nothing.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -48,42 +48,7 @@ async function run(caseId: string, adapter: SelfTestAdapter) {
   return await runCase(found, makeContext(adapter, []));
 }
 
-describe("URL-hosted client identity: only a validating refusal passes", () => {
-  const cases: ReadonlyArray<readonly [string, UrlHostedClientOutcome, string]> = [
-    ["a 5xx with fetch evidence", { accepted: false, status: 500, documentFetched: true }, "not-verified"],
-    ["a refusal with no fetch evidence", { accepted: false, status: 400 }, "not-verified"],
-    [
-      "a local-policy denial",
-      { accepted: false, status: 403, documentFetched: true, policyDenied: true },
-      "not-verified",
-    ],
-    [
-      "a fetched 4xx refusal",
-      { accepted: false, status: 400, documentFetched: true, errorCode: "invalid_client" },
-      "not-verified",
-    ],
-    ["a refusal without a fetch", { accepted: false, status: 400, documentFetched: false }, "not-verified"],
-    ["a rate limit after fetch", { accepted: false, status: 429, documentFetched: true }, "not-verified"],
-    ["an unavailable response without fetch", { accepted: false, status: 503, documentFetched: false }, "not-verified"],
-  ];
-  for (const [name, impostor, expected] of cases) {
-    it(`malformed document: ${name} is ${expected}`, async () => {
-      const result = await run(NEGATIVE, new Scripted(ACCEPT, impostor));
-      assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
-    });
-  }
-
-  it("a control accepted without fetching the document does not pass the malformed case", async () => {
-    const result = await run(
-      NEGATIVE,
-      new Scripted(
-        { accepted: true, status: 200, documentFetched: false },
-        { accepted: false, status: 400, documentFetched: true }
-      )
-    );
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
-  });
-
+describe("URL-hosted client identity: only the valid document is judged", () => {
   it("a valid document accepted without ever being fetched is not-verified", async () => {
     const result = await run(POSITIVE, new Scripted({ accepted: true, status: 200, documentFetched: false }, ACCEPT));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
@@ -100,29 +65,13 @@ it("loopback HTTP refusal leaves the valid HTTPS identity duty unverified", asyn
   assert.ok(legacyDetail(result).includes("HTTPS"));
 });
 
-it("the negative control still catches acceptance of a fetched document asserting a different identity", async () => {
-  const result = await run(NEGATIVE, new Scripted(ACCEPT, ACCEPT));
-  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
-});
-
 it("a fetched HTTPS identity may not be refused solely for lack of registration", async () => {
   const refused = { accepted: false, status: 400, errorCode: "unregistered_client", documentFetched: true };
   assert.equal(legacyOutcomeName((await run(POSITIVE, new Scripted(ACCEPT, ACCEPT, true))).outcome), "pass");
   assert.equal(legacyOutcomeName((await run(POSITIVE, new Scripted(refused, ACCEPT, true))).outcome), "fail");
 });
 
-it("the self-test HTTP probe withholds a pass and still discriminates a fetched identity mismatch", async () => {
-  assert.equal(legacyOutcomeName((await run(NEGATIVE, new SelfTestAdapter())).outcome), "not-verified");
-  const mutant = new SelfTestAdapter(undefined, new Set(["accept-unbound-url-hosted-client-document"]));
-  assert.equal(legacyOutcomeName((await run(NEGATIVE, mutant)).outcome), "fail");
-});
-
-it("a trusted HTTPS negative control accepts a decoded identity refusal after fetch", async () => {
-  const refused = { accepted: false, status: 401, errorCode: "invalid_client", documentFetched: true, request: REQ };
-  assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, refused, true))).outcome), "pass");
-});
-
-it("the mismatched document differs from the control only in client_id", async () => {
+it("the valid-document case passes an HTTPS acceptance, fails a refusal for lack of registration, and offers no mismatched document", async () => {
   const offers: { document: string }[] = [];
   const probe = new Scripted(ACCEPT, ACCEPT, true);
   const original = probe.offerUrlHostedClientIdentity.bind(probe);
@@ -130,29 +79,18 @@ it("the mismatched document differs from the control only in client_id", async (
     offers.push(offer);
     return original(offer);
   };
-  await run(NEGATIVE, probe);
-  assert.equal(offers.length, 2);
-  const [control, impostor] = offers.map((o) => JSON.parse(o.document));
-  assert.notEqual(control.client_id, impostor.client_id);
-  assert.deepEqual({ ...impostor, client_id: control.client_id }, control);
+  assert.equal(legacyOutcomeName((await run(NEGATIVE, probe)).outcome), "pass");
+  assert.equal(offers.length, 1);
+  assert.equal(JSON.parse(offers[0]?.document ?? "{}").client_id, "https://fixture.invalid/client-metadata.json");
+  const refused = { accepted: false, status: 400, errorCode: "unregistered_client", documentFetched: true };
+  assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(refused, ACCEPT, true))).outcome), "fail");
 });
 
-it("a generic 400 refusal after fetch is not credited as an identity decision", async () => {
-  // A bare status, a generic OAuth code, an unattributable code, or a reply with no captured exchange is not an identity decision.
-  const invalidRequest = { accepted: false, status: 400, errorCode: "invalid_request", documentFetched: true, request: REQ };
-  const unauthorized = { accepted: false, status: 400, errorCode: "unauthorized_client", documentFetched: true, request: REQ };
-  const noCode = { accepted: false, status: 400, documentFetched: true, request: REQ };
-  const route404 = { accepted: false, status: 404, errorCode: "not_found", documentFetched: true, request: REQ };
-  const adapterOnly = { accepted: false, status: 400, errorCode: "invalid_client", documentFetched: true };
-  for (const generic of [invalidRequest, unauthorized, noCode, route404, adapterOnly]) {
-    // biome-ignore lint/performance/noAwaitInLoops: each scripted reply is an independent run.
-    assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(ACCEPT, generic, true))).outcome), "not-verified");
-  }
-});
-
-it("a purported acceptance without evidence of fetching the mismatched document is undecided", async () => {
-  const outcome = await run(NEGATIVE, new Scripted(ACCEPT, { accepted: true, status: 200 }, true));
-  assert.equal(legacyOutcomeName(outcome.outcome), "not-verified");
+it("a server that never fetches or refuses the valid document is not credited either way", async () => {
+  const noFetch = { accepted: true, status: 200, documentFetched: false };
+  assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(noFetch, ACCEPT, true))).outcome), "not-verified");
+  const serverError = { accepted: false, status: 500, documentFetched: true };
+  assert.equal(legacyOutcomeName((await run(NEGATIVE, new Scripted(serverError, ACCEPT, true))).outcome), "not-verified");
 });
 
 it("HTTPS acceptance without a fetch observation leaves the valid identity duty unverified", async () => {

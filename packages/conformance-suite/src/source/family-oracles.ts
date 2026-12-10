@@ -190,7 +190,55 @@ function consentTimeSchema(stream: Record<string, unknown>): Verdict | Record<st
     return "unreadable";
   }
   const schema = Object.hasOwn(properties, field) ? properties[field] : undefined;
-  return isObject(schema) ? schema : "violation";
+  return isObject(schema) ? effectiveSchema(schema, schemaOf(stream) ?? {}, 0) : "violation";
+}
+
+/** Resolves a local `#/...` JSON Pointer inside the stream schema. */
+function localReference(root: Record<string, unknown>, ref: string): Record<string, unknown> | undefined {
+  let node: unknown = root;
+  for (const part of ref.slice(2).split("/")) {
+    const key = part.replaceAll("~1", "/").replaceAll("~0", "~");
+    if (!isObject(node) || !Object.hasOwn(node, key)) {
+      return undefined;
+    }
+    node = node[key];
+  }
+  return isObject(node) ? node : undefined;
+}
+
+/**
+ * The effective `type`, `format` and named values of a property schema: a local `$ref` (Core 798) and the
+ * `allOf`/`anyOf`/`oneOf` branches are folded in, so a declaration that reaches its type or format indirectly
+ * is judged on what it declares. `type` is a list; `format` is the first one found; named values go to `enum`.
+ */
+function effectiveSchema(
+  schema: Record<string, unknown>,
+  root: Record<string, unknown>,
+  depth: number
+): Record<string, unknown> {
+  const parts: Record<string, unknown>[] = [schema];
+  if (depth < 8) {
+    if (typeof schema.$ref === "string" && schema.$ref.startsWith("#/")) {
+      const target = localReference(root, schema.$ref);
+      if (target !== undefined) {
+        parts.push(effectiveSchema(target, root, depth + 1));
+      }
+    }
+    for (const key of ["allOf", "anyOf", "oneOf"]) {
+      const branches = schema[key];
+      if (Array.isArray(branches)) {
+        for (const branch of branches) {
+          if (isObject(branch)) {
+            parts.push(effectiveSchema(branch, root, depth + 1));
+          }
+        }
+      }
+    }
+  }
+  const types = parts.flatMap((part) => typesOf(part) ?? []);
+  const format = parts.map((part) => part.format).find((value) => typeof value === "string");
+  const named = parts.flatMap(namedValues);
+  return { ...(types.length > 0 ? { type: [...new Set(types)] } : {}), ...(format === undefined ? {} : { format }), enum: named };
 }
 
 function typesOf(schema: Record<string, unknown>): readonly unknown[] | undefined {

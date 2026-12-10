@@ -42,6 +42,7 @@ import {
   PRIVACY_CORRELATION_INPUT,
   privacyHeaders,
   privacyValues,
+  renderedConsentText,
   reviewWordingOutcome,
 } from "./consent-artifact.ts";
 import {
@@ -923,7 +924,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
         shown?.positiveTrustIndicator === null &&
         !review.renderedHtml?.includes("https://logo.conformance.invalid/") &&
         shown?.requesterLabel === "Fixture Reader" &&
-        shown.clientDisplay?.policy_uri === policy &&
+        // Core 1031: presenting the link is a SHOULD; a link that is shown must be the exact URI, and an absent one is omitted.
+        (shown.clientDisplay?.policy_uri === undefined || shown.clientDisplay.policy_uri === policy) &&
         !("tos_uri" in (shown.clientDisplay ?? {})) &&
         presentation?.attributedTo === family.client.id &&
         !!approaches &&
@@ -938,7 +940,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
         isDeepStrictEqual(retained?.clientClaims, shown?.clientClaims) &&
         // Core 7-1379-5 and 7-1379-7: the retained client_display is the metadata presented, with its exact policy target.
         isDeepStrictEqual(retained?.clientDisplay, shown?.clientDisplay) &&
-        retained?.clientDisplay?.policy_uri === policy &&
+        retained?.clientDisplay?.policy_uri === shown?.clientDisplay?.policy_uri &&
         artifact?.clientId === family.client.id &&
         isDeepStrictEqual(artifact?.clientDisplay, shown?.clientDisplay),
       "Requester links, distinct presentation and exact attributed claims were preserved.",
@@ -1481,16 +1483,19 @@ export const AUTHORIZATION_REVIEW_CASES = [
           unverified.renderedHtml,
           reason.fixture("rendered-owner-review", "Captured unverified consent output")
         );
+        // Core 1032 fixes only that a positive signal renders as its own status and that an unsignalled client does not
+        // get that status. The wording and markup of either page are the AS's own; the unverified indicator is a SHOULD.
+        const trustIndicator = trusted.shown?.positiveTrustIndicator?.trim() ?? "";
+        const trustedText = renderedConsentText(trustedHtml);
+        const unverifiedText = renderedConsentText(unverifiedHtml);
         const trustStatus = observed(
           "Final owner review for a registry-trusted client and for an unverified client",
-          trustedHtml.includes('<p data-kind="trust">') &&
-            !trustedHtml.includes("Unverified app") &&
-            !!trusted.shown?.positiveTrustIndicator &&
-            unverifiedHtml.includes("Unverified app") &&
-            !unverifiedHtml.includes('data-kind="trust"') &&
-            unverified.shown?.positiveTrustIndicator === null,
-          "A positive trust signal renders as its own status, and an unverified client is labelled unverified.",
-          "A positive trust signal did not render distinctly, or an unverified client was not labelled unverified."
+          trustIndicator !== "" &&
+            trustedText.includes(trustIndicator) &&
+            !unverifiedText.includes(trustIndicator) &&
+            !unverified.shown?.positiveTrustIndicator,
+          "A positive trust signal renders as a status of its own, and the unverified client's review shows no such status.",
+          "A positive trust signal did not render distinctly, or an unverified client was shown the trusted status."
         );
         const logoStatus = observed(
           "Final owner review for an unverified client that supplies a logo_uri",

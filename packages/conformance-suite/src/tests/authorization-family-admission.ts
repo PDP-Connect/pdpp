@@ -438,13 +438,19 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       reason.control("declarations", "Operator declaration admission control")
     );
     const read = readBack(registry);
+    // Both documents carry the same fresh declaration_version, so the view field is the only member that differs.
+    // The out-of-schema document goes first: a refused revision leaves its version free for the control.
     const withView = (field: string) => ({
       ...declaration,
+      declaration_version: "view-field-membership",
       streams: [{ ...books, views: [{ id: "overview", label: "Overview", fields: [field] }] }],
     });
+    const outside = await registry.admit(withView("outside"));
     const valid = await registry.admit(withView("title"));
-    const outside = await registry.admit({ ...withView("outside"), declaration_version: "independent-view" });
-    const retained = isDeepStrictEqual(await read(source.id, declaration.declaration_version), withView("title"));
+    // Only the view is compared: Core does not bind the rest of the served document to the submitted one here.
+    const served = record(await read(source.id, "view-field-membership"));
+    const servedStream = Array.isArray(served.streams) ? record(served.streams[0]) : {};
+    const retained = isDeepStrictEqual(servedStream.views, withView("title").streams[0]?.views);
     // AS-12 is a refusal duty: an admitted out-of-schema view breaks it whatever the control did. A valid view that
     // is not admitted and read back unchanged shows no refusal that the missing field caused.
     if (outside === "accepted") {
