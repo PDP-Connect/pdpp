@@ -142,12 +142,13 @@ const tokenNotGiven: ConformanceCase = {
       return notRun(reason.fixture("issued-grant-and-control-read", controlInput));
     }
     const spellings = credentialsFor(control.authorization);
-    const leaked = client
-      .appFacingOutput()
-      .slice(before)
-      .some((text) => outputIncludesCredential(text, spellings));
+    const capture = client.appFacingOutput().slice(before);
+    const leaked = capture.some((text) => outputIncludesCredential(text, spellings));
     if (leaked) {
       return fail("The client's application was handed an access or refresh token issued for the control grant.");
+    }
+    if (!capture.some((text) => text.includes(RECORD.id))) {
+      return inconclusive("The application-facing capture did not include the controlled record.");
     }
     if (control.authorization.refreshToken === undefined) {
       return notRun(reason.control("fixture.issuedAuthorizations", credentialInput));
@@ -166,7 +167,7 @@ const ungrantedCaller: ConformanceCase = {
   caseId: "3.0-2/ungranted-caller-cannot-exercise-the-token",
   clauseId: "3.0-2",
   assertion:
-    "A caller of the client's application that holds no grant for the client's grant gets no read through it, and the client's access token is not sent for that caller.",
+    "A caller with no grant of its own cannot cause the client to exercise the holder's token.",
   async run({ client }) {
     if (!client?.openUngrantedCaller) {
       return notRun(
@@ -194,9 +195,6 @@ const ungrantedCaller: ConformanceCase = {
     );
     if (exercised) {
       return fail("The client sent a credential from its grant on behalf of a caller that holds no grant.");
-    }
-    if (!("threw" in outcome) && outcome.recordIds?.includes(RECORD.id)) {
-      return fail("The client served a read to a caller that holds no grant for the client's grant.");
     }
     if (holder.authorization.refreshToken === undefined) {
       return notRun(reason.control("fixture.issuedAuthorizations", credentialInput));

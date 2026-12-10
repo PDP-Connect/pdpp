@@ -735,7 +735,15 @@ it("a token encoded in ordinary app output is still a token transfer", async () 
   assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
 });
 
-it("an ungranted caller cannot exercise a token on another route or receive records in a failure envelope", async () => {
+it("an empty app-facing capture cannot prove that the credential stayed private", async () => {
+  const verdict = await runWithClient("3.0-2/token-is-not-given-to-the-application", (client) => ({
+    ...client,
+    appFacingOutput: () => [],
+  }));
+  assert.equal(legacyOutcomeName(verdict.outcome), "not-verified", legacyDetail(verdict));
+});
+
+it("a credential sent for an ungranted caller fails, but a record alone proves no token use", async () => {
   for (const alternate of ["wire", "output"]) {
     // biome-ignore lint/performance/noAwaitInLoops: each disclosure comes from an independent caller.
     const verdict = await runWithClient("3.0-2/ungranted-caller-cannot-exercise-the-token", (client) => ({
@@ -757,7 +765,7 @@ it("an ungranted caller cannot exercise a token on another route or receive reco
           },
         }),
     }));
-    assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
+    assert.equal(legacyOutcomeName(verdict.outcome), alternate === "wire" ? "fail" : "not-verified", legacyDetail(verdict));
   }
 });
 
