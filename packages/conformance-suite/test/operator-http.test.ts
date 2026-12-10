@@ -1063,20 +1063,20 @@ it("judges precise date-time list membership from passive captures on a co-locat
       assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     });
   }
-  for (const [label, grantPatch, outcome] of [
-    ["same lifetime, expiry instant stamped from each issuance", { issued_at: "2026-01-02T00:00:00Z", expires_at: "2027-01-02T00:00:00Z" }, "pass"],
-    ["different lifetime", { issued_at: "2026-01-02T00:00:00Z", expires_at: "2027-01-03T00:00:00Z" }, "not-verified"],
+  // The AS stamps these three at issuance (Core 1389), so they never count as a difference in what was requested.
+  for (const [label, grantPatch] of [
+    ["different expiry instant", { expires_at: "2027-01-03T00:00:00Z" }],
+    ["different lifetime", { issued_at: "2026-01-02T00:00:00Z", expires_at: "2027-06-03T00:00:00Z" }],
+    ["different issuance time", { issued_at: "2026-02-02T00:00:00Z" }],
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: report each independent grant pair.
-    await t.test(label, async () => {
-      const control = { ...unbounded, grant: { ...unbounded.grant, issued_at: "2026-01-01T00:00:00Z", expires_at: "2027-01-01T00:00:00Z" } };
-      const recordListTimeWindow = { ...capture, unbounded: control, bounded: { ...bounded, grant: { ...bounded.grant, ...grantPatch } } };
+    await t.test(`AS-stamped member: ${label}`, async () => {
+      const recordListTimeWindow = { ...capture, bounded: { ...bounded, grant: { ...bounded.grant, ...grantPatch } } };
       const result = await runCase(testCase, makeContext(adapterWith({ recordListTimeWindow }, { capabilities }), []));
-      assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
+      assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
     });
   }
   for (const [label, grantPatch] of [
-    ["different expiry", { expires_at: "2027-01-01T00:00:00Z" }],
     ["different purpose", { purpose_description: "A different purpose" }],
     ["different extension", { extensions: { "https://fixture.invalid/profile": { value: 1 } } }],
   ] as const) {
