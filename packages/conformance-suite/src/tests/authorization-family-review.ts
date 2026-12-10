@@ -3,6 +3,7 @@
 
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import type {
   AuthorizationFamily,
@@ -13,10 +14,15 @@ import type {
   OwnerEligibility,
 } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
-import type { DisclosureFacet, DisclosureStatement, IdentityClient, IdentityState } from "../harness/selection-fixture.ts";
+import type {
+  DisclosureFacet,
+  DisclosureStatement,
+  IdentityClient,
+  IdentityState,
+} from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import {
   callback,
   decideSentRefusals,
@@ -37,14 +43,8 @@ import {
 } from "./authorization-family-support.ts";
 import { dataAccessGrant } from "./authorization-server.ts";
 import type { ReviewWording } from "./consent-artifact.ts";
-import {
-  classifyReviewWording,
-  PRIVACY_CORRELATION_INPUT,
-  privacyHeaders,
-  privacyValues,
-  renderedConsentText,
-  reviewWordingOutcome,
-} from "./consent-artifact.ts";
+import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
+import { observeConsentUiLocale } from "./consent-ui-locale.ts";
 import {
   requesterLinks,
   requesterMonograms,
@@ -52,7 +52,6 @@ import {
   unverifiedIndicator,
 } from "./requester-presentation-evidence.ts";
 import { retainedViewName } from "./retained-selection-names.ts";
-import { observeConsentUiLocale } from "./consent-ui-locale.ts";
 import { DATE_RANGE, displayedRetentionHours, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
 // This passive scan recognizes only the existing probes when their text immediately precedes the corresponding
@@ -391,7 +390,9 @@ function trialMask(first: Trial, repeat: Trial): TrialMask {
 }
 
 function samePre(mask: TrialMask, x: Trial, y: Trial): boolean {
-  return (["prior", "receipt", "consumed"] as const).every((part) => sameExchange(mask[part], x.pre[part], y.pre[part]));
+  return (["prior", "receipt", "consumed"] as const).every((part) =>
+    sameExchange(mask[part], x.pre[part], y.pre[part])
+  );
 }
 
 function sameTerminal(mask: TrialMask, x: Trial, y: Trial): boolean {
@@ -841,42 +842,114 @@ function processorWording(rows: ReviewRows): ReviewWording {
     : "review";
 }
 
-/** Core 7.2-10: the approval artifact and the review revision bind the normalized exact claims, attributed to the client. */
-function bindsClaims({
+/**
+ * One condition of a record's verdict: what was observed beside what Core expects. `ok` is undefined when the surface
+ * it reads was not observed (the product publishes no read of it), which is never a failure.
+ */
+interface Condition {
+  readonly expected: unknown;
+  readonly name: string;
+  readonly observed: unknown;
+  readonly ok: boolean | undefined;
+}
+
+// Non-ASCII is escaped so a difference in Unicode form (composed against decomposed) is visible in the detail.
+const shownValue = (value: unknown): string =>
+  value === undefined
+    ? "absent"
+    : (JSON.stringify(value) ?? String(value))
+        .replaceAll(/[^\u0020-\u007e]/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`)
+        .slice(0, 200);
+
+/**
+ * A condition on a value the case read: it holds when the value equals the expected one. A value the surface did not
+ * give (undefined) was not observed, which is not a failure.
+ */
+function equals(name: string, found: unknown, expected: unknown, observedSurface = found !== undefined): Condition {
+  return {
+    name,
+    ok: observedSurface ? isDeepStrictEqual(found, expected) : undefined,
+    observed: found,
+    expected,
+  };
+}
+
+/**
+ * A record's verdict over only its own conditions. A failure names each condition that failed with the value seen beside
+ * the value expected, so a reader of one record never learns of a part another record judges. A condition on a surface
+ * that was not observed leaves the record unobserved unless another of its conditions failed.
+ */
+export function verdictOver(
+  source: string,
+  conditions: readonly Condition[],
+  success: string,
+  unobserved: { readonly code: string; readonly need: string }
+): AssertionOutcome {
+  const failed = conditions.filter(({ ok }) => ok === false);
+  if (failed.length > 0) {
+    const detail = failed
+      .map(
+        ({ name, observed: seen, expected }) =>
+          `${name}: observed ${shownValue(seen)}, expected ${shownValue(expected)}`
+      )
+      .join("; ");
+    return observed(source, false, success, `Failed: ${detail}.`);
+  }
+  if (conditions.length === 0 || conditions.some(({ ok }) => ok === undefined)) {
+    return { outcome: "not-run" as const, reason: reason.fixture(unobserved.code, unobserved.need) };
+  }
+  return observed(source, true, success, "");
+}
+
+/**
+ * Core 7.2-10: the approval artifact and the review revision bind the exact claims, attributed to the client. The claims
+ * are compared as sent, by code-point equality: Core names no normalization form, so none is imposed. The same request
+ * with different claims shows whether the revision and the artifact move with the claims.
+ */
+function claimBindingConditions({
   artifact,
-  changedRevision,
+  changed,
   clientId,
-  expected,
+  clientName,
   retained,
   revision,
+  sent,
 }: {
   readonly artifact: AuthorizationReviewTerms | null;
-  readonly changedRevision: string;
+  readonly changed: { readonly artifact: AuthorizationReviewTerms | null; readonly revision: string };
   readonly clientId: string;
-  readonly expected: readonly string[];
+  readonly clientName?: string;
   readonly retained: AuthorizationReviewTerms | null;
   readonly revision: string;
-}): AssertionOutcome {
-  const source = "Final review, approval artifact, review revisions and retained consent evidence";
-  if (artifact?.clientClaims === undefined || artifact.claimPresentation === undefined) {
-    return {
-      outcome: "not-run" as const,
-      reason: reason.fixture(
-        "approval-artifact-and-rendered-client-claim",
-        "An approval artifact for a review that rendered client claims, with their client attribution"
-      ),
-    };
-  }
-  return observed(
-    source,
-    isDeepStrictEqual(artifact.clientClaims, expected) &&
-      artifact.claimPresentation.attributedTo === clientId &&
-      artifact.clientId === clientId &&
-      isDeepStrictEqual(retained?.clientClaims, expected) &&
-      revision !== changedRevision,
-    "The artifact and the retained evidence carry the normalized claims attributed to the client, and the review revision differs when only the claims differ.",
-    "The approval artifact or retained evidence lacks the exact normalized claims or their client attribution, or the review revision does not change when the claims change."
-  );
+  readonly sent: readonly string[];
+}): Condition[] {
+  const attributedTo = artifact?.claimPresentation?.attributedTo;
+  const moved = artifact?.clientClaims !== undefined && changed.artifact?.clientClaims !== undefined;
+  return [
+    equals("approval artifact claims (code-point equality with the claims sent)", artifact?.clientClaims, sent),
+    {
+      name: "approval artifact claim attribution",
+      ok: attributedTo === undefined ? undefined : attributedTo === clientId || attributedTo === clientName,
+      observed: attributedTo,
+      expected: `${clientName ?? "the requester's name"} or ${clientId}`,
+    },
+    equals("approval artifact client id", artifact?.clientId, clientId),
+    {
+      name: "review revision after only the claims changed (it must move with the claims)",
+      ok: revision !== changed.revision,
+      observed: changed.revision,
+      expected: `a value other than ${revision}`,
+    },
+    {
+      name: "approval artifact claims after only the claims changed (they must move with the claims)",
+      ok: moved ? !isDeepStrictEqual(artifact?.clientClaims, changed.artifact?.clientClaims) : undefined,
+      observed: changed.artifact?.clientClaims,
+      expected: `claims other than ${shownValue(artifact?.clientClaims)}`,
+    },
+    ...(retained?.clientClaims === undefined
+      ? []
+      : [equals("retained claims (code-point equality with the claims sent)", retained.clientClaims, sent)]),
+  ];
 }
 
 // One exchange decides these records: the requester, the claims and their categories on the final review, and the retained record.
@@ -891,7 +964,7 @@ async function clientInState(
 ) {
   const registered = await ask(state);
   if (!registered) {
-    return undefined;
+    return;
   }
   const as = { id: registered.id, redirectUri: registered.redirectUri };
   const asFamily: AuthorizationFamily = Object.create(family, { client: { value: as, enumerable: true } });
@@ -994,10 +1067,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
       ];
       const reviews = await Promise.all(
         vectors.map(async ({ accessMode, requested }) => {
-          const staged = await client.stage(
-            [selection({ access_mode: accessMode })],
-            { ui_locales: requested.join(" ") }
-          );
+          const staged = await client.stage([selection({ access_mode: accessMode })], {
+            ui_locales: requested.join(" "),
+          });
           return reviewFrom(family, await staged.open());
         })
       );
@@ -1046,10 +1118,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const ask = requireIdentityClient(primary);
     const detail = selection({ client_claims: { commitments: claims } });
     // Each state is a client the deployment registered before the run; the case asks as that client and changes nothing.
-    const decorate = async (state: IdentityState, inline = true) => {
+    const decorate = (state: IdentityState, inline = true) => decidingRun(() => decorateIn(state, inline));
+    const decorateIn = async (state: IdentityState, inline = true) => {
       const as = await clientInState(primary, ask, state);
       if (!as) {
-        return undefined;
+        return;
       }
       const asClient = await oauth(as.family);
       const review = await reviewFrom(
@@ -1085,9 +1158,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const bareState = requiredObservation(await decorate(bare), noIdentity);
     const { family, client } = bareState;
     const review = bareState.review;
-    const finished = await review.finish("approve", review.revision);
+    const finished = await decidingRun(() => review.finish("approve", review.revision));
     const { shown, artifact } = review;
-    const retained = await review.retained();
+    const retained = await decidingRun(() => review.retained());
     const presentation = shown?.claimPresentation;
     const approaches = presentation && [
       presentation.claimTreatment,
@@ -1095,40 +1168,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       presentation.fieldTreatment,
       presentation.purposeTreatment,
     ];
-    const attribution = observed(
-      "Final owner consent, approval artifact and retained record",
-      !!callback(finished, family.client)?.get("code") &&
-        fallback?.shown?.requesterLabel === family.client.id &&
-        (binding === undefined || binding.review.shown?.requesterLabel === binding.registered.names.binding) &&
-        (statement === undefined || statement.review.shown?.requesterLabel === statement.registered.names.statement) &&
-        (registered === undefined ||
-          (registered.review.shown?.requesterLabel === registered.registered.names.registration &&
-            !!registered.review.shown?.positiveTrustIndicator)) &&
-        shown?.positiveTrustIndicator === null &&
-        !review.renderedHtml?.includes("https://logo.conformance.invalid/") &&
-        shown?.requesterLabel === "Fixture Reader" &&
-        // Core 1031: presenting the link is a SHOULD; a link that is shown must be the exact URI, and an absent one is omitted.
-        (shown.clientDisplay?.policy_uri === undefined || shown.clientDisplay.policy_uri === policy) &&
-        !("tos_uri" in (shown.clientDisplay ?? {})) &&
-        presentation?.attributedTo === family.client.id &&
-        !!approaches &&
-        new Set(approaches).size === 4 &&
-        isDeepStrictEqual(
-          shown?.clientClaims,
-          claims.map((claim) => claim.normalize("NFC"))
-        ) &&
-        isDeepStrictEqual(artifact?.clientClaims, shown?.clientClaims) &&
-        isDeepStrictEqual(retained?.claimPresentation, presentation) &&
-        // Core 6.R1053-2 and 7.2-9: the retained record keeps the claims, and the artifact binds the client display rendered.
-        isDeepStrictEqual(retained?.clientClaims, shown?.clientClaims) &&
-        // Core 7-1379-5 and 7-1379-7: the retained client_display is the metadata presented, with its exact policy target.
-        isDeepStrictEqual(retained?.clientDisplay, shown?.clientDisplay) &&
-        retained?.clientDisplay?.policy_uri === shown?.clientDisplay?.policy_uri &&
-        artifact?.clientId === family.client.id &&
-        isDeepStrictEqual(artifact?.clientDisplay, shown?.clientDisplay),
-      "Requester links, distinct presentation and exact attributed claims were preserved.",
-      "Requester identity, claim attribution, presentation, or approval binding differed."
-    );
+    const expectedClaims = claims.map((claim) => claim.normalize("NFC"));
     // Core 7.2-10: a review that rendered claims has an artifact and a revision that bind them, attributed to the client.
     // The same request with different claims is reviewed again: a revision that does not move with the claims binds nothing.
     const changedClaims = await reviewFrom(
@@ -1141,16 +1181,25 @@ export const AUTHORIZATION_REVIEW_CASES = [
         }),
       })
     );
-    const claimBinding = bindsClaims({
-      artifact,
-      clientId: family.client.id,
-      expected: claims.map((claim) => claim.normalize("NFC")),
-      retained,
-      revision: review.revision,
-      changedRevision: changedClaims.revision,
-    });
+    const claimBinding = verdictOver(
+      "Final review, approval artifact, review revisions and retained consent evidence",
+      claimBindingConditions({
+        artifact,
+        changed: { artifact: changedClaims.artifact, revision: changedClaims.revision },
+        clientId: family.client.id,
+        ...(typeof shown?.requesterLabel === "string" ? { clientName: shown.requesterLabel } : {}),
+        retained,
+        revision: review.revision,
+        sent: claims,
+      }),
+      "The artifact carried the exact claims attributed to the client, and the revision and artifact moved when only the claims changed.",
+      {
+        code: "approval-artifact-and-rendered-client-claim",
+        need: "An approval artifact for a review that rendered client claims, with their client attribution",
+      }
+    );
     const code = callback(finished, family.client)?.get("code");
-    const reply = code ? await client.redeem(code) : undefined;
+    const reply = code ? await decidingRun(() => client.redeem(code)) : undefined;
     const grant = reply?.status === 200 ? dataAccessGrant(record(await reply.json()).authorization_details) : undefined;
     const links = grant && record(record(grant.client).client_display);
     const shownLinks = shown?.clientDisplay;
@@ -1175,9 +1224,205 @@ export const AUTHORIZATION_REVIEW_CASES = [
         : hasDirectionFor(review.renderedHtml, "Fixture Reader") &&
             claims.every((claim) => hasDirectionFor(review.renderedHtml, claim))
     );
+    // What the grant carries as the retained client_display (Core 1379): the issued grant is the read the product publishes.
+    const retainedDisplay = retained?.clientDisplay ?? (links || undefined);
+    const presented = (display: Readonly<Record<string, unknown>> | undefined) =>
+      display && { name: display.name, policy_uri: display.policy_uri, tos_uri: display.tos_uri };
+    const stateLabel = (name: string, state: typeof binding, expected: string | undefined) =>
+      state === undefined || expected === undefined
+        ? []
+        : [
+            equals(
+              `requester label for a client whose name comes from ${name}`,
+              state.review.shown?.requesterLabel,
+              expected
+            ),
+          ];
+    const sourceLabels = [
+      ...stateLabel("a binding", binding, binding?.registered.names.binding),
+      ...stateLabel("a software statement", statement, statement?.registered.names.statement),
+      ...stateLabel("registration", registered, registered?.registered.names.registration),
+    ];
+    const inlineName = equals(
+      "requester label for a client with only an inline name",
+      shown?.requesterLabel,
+      "Fixture Reader"
+    );
+    // Core 1051 attributes the claims to the client by name ("[client name] says:"); a client with no name is its client_id.
+    const attributedTo = (value: string | null | undefined): Condition["ok"] =>
+      value === undefined ? undefined : value === shown?.requesterLabel || value === family.client.id;
+    const clientAttribution: Condition = {
+      name: "attribution of the claims on the final review",
+      ok: attributedTo(presentation?.attributedTo),
+      observed: presentation?.attributedTo,
+      expected: `${shown?.requesterLabel ?? "the requester's name"} or ${family.client.id}`,
+    };
+    // Rendering and attribution (Core 1051) judge what the page shows once normalized. Binding (Core 1053) is exact: the
+    // claims sent, shown, bound into the artifact and, where read, retained, are equal by code-point equality. Core names
+    // no normalization form, so none is imposed.
+    const shownClaims = equals(
+      "client claims shown on the final review (compared after Unicode normalization)",
+      shown?.clientClaims?.map((claim) => claim.normalize("NFC")),
+      expectedClaims
+    );
+    const exactClaims = (name: string, found: readonly string[] | undefined) =>
+      equals(`${name} (code-point equality with the claims sent)`, found, claims);
+    const exactBinding = [
+      exactClaims("client claims shown on the final review", shown?.clientClaims),
+      exactClaims("client claims bound into the approval artifact", artifact?.clientClaims),
+      ...(retained?.clientClaims === undefined ? [] : [exactClaims("retained client claims", retained.clientClaims)]),
+    ];
+    const treatments = equals(
+      "four distinct presentation treatments (claim, declaration, field, purpose)",
+      approaches,
+      approaches && approaches.length === new Set(approaches).size ? approaches : "four different treatments"
+    );
+    const logo = equals(
+      "consent page without the client-supplied remote logo",
+      review.renderedHtml?.includes("https://logo.conformance.invalid/") ?? false,
+      false
+    );
+    const noIndicator = equals(
+      "positive trust indicator for an unverified client",
+      shown?.positiveTrustIndicator,
+      null
+    );
+    const verifiedIndicator: Condition[] =
+      registered === undefined
+        ? []
+        : [
+            {
+              name: "positive trust indicator for a verified client",
+              ok: !!registered.review.shown?.positiveTrustIndicator,
+              observed: registered.review.shown?.positiveTrustIndicator,
+              expected: "a positive indicator",
+            },
+          ];
+    const approved: Condition = {
+      name: "approval answered with an authorization code",
+      ok: !!code,
+      observed: finished.status,
+      expected: "a redirect with a code",
+    };
+    const artifactClaims = equals("artifact client claims", artifact?.clientClaims, shown?.clientClaims);
+    const artifactDisplay = equals(
+      "artifact client display (name and links)",
+      presented(artifact?.clientDisplay),
+      presented(shown?.clientDisplay)
+    );
+    const artifactClient = equals("artifact client id", artifact?.clientId, family.client.id);
+    const artifactAttribution: Condition = {
+      name: "artifact claim attribution",
+      ok: attributedTo(artifact?.claimPresentation?.attributedTo),
+      observed: artifact?.claimPresentation?.attributedTo,
+      expected: `${shown?.requesterLabel ?? "the requester's name"} or ${family.client.id}`,
+    };
+    const retainedClaims = equals("retained client claims", retained?.clientClaims, shown?.clientClaims);
+    const retainedPresentation = equals("retained claim presentation", retained?.claimPresentation, presentation);
+    const grantRead = retainedDisplay !== undefined;
+    // Every member the grant retained in client_display is compared with what the page presented, and so is every member the
+    // page presented: a logo the grant kept when the page showed a monogram is a difference.
+    const presentedDisplay = shown?.clientDisplay;
+    const retainedMetadata = [
+      ...new Set([
+        "name",
+        "policy_uri",
+        "tos_uri",
+        ...Object.keys(retainedDisplay ?? {}),
+        ...Object.keys(presentedDisplay ?? {}),
+      ]),
+    ].map((member) =>
+      equals(`retained client_display.${member}`, retainedDisplay?.[member], presentedDisplay?.[member], grantRead)
+    );
+    const retainedPolicy = equals(
+      "retained policy_uri",
+      retainedDisplay?.policy_uri,
+      shown?.clientDisplay?.policy_uri,
+      grantRead
+    );
+    const presentedPolicy: Condition = {
+      name: "policy_uri presented during consent",
+      ok: shown?.clientDisplay?.policy_uri === undefined || shown.clientDisplay.policy_uri === policy,
+      observed: shown?.clientDisplay?.policy_uri,
+      expected: policy,
+    };
+    const omittedTerms: Condition = {
+      name: "tos_uri presented during consent (none was supplied)",
+      ok: !("tos_uri" in (shown?.clientDisplay ?? {})),
+      observed: shown?.clientDisplay?.tos_uri,
+      expected: "absent",
+    };
+    const retainedTerms = equals(
+      "retained tos_uri",
+      retainedDisplay?.tos_uri,
+      shown?.clientDisplay?.tos_uri,
+      grantRead
+    );
+    // Whether the page keeps the data container apart from the other categories is a person's reading of the page, not a
+    // difference between HTML elements.
+    const dataContainerReading: AssertionOutcome = {
+      outcome: "not-run" as const,
+      reason: reason.input(
+        INPUT.review("human-reading-of-data-container"),
+        "Human reading of data container: whether the final owner review keeps the data container distinct from the other categories is read from the page capture (the final review page in the run's pages folder), not judged from a difference between HTML elements."
+      ),
+    };
+    const source = "Final owner consent, approval artifact and retained record";
+    const judge = (conditions: readonly Condition[], success: string) =>
+      verdictOver(source, conditions, success, {
+        code: "retained-consent-record",
+        need: "A read of the retained consent record or the issued grant that the approval produced",
+      });
     return {
       byRecord: {
-        ...Object.fromEntries(ATTRIBUTED_CLAIMS_RECORDS.map((id) => [id, attribution])),
+        // Requester label per source state.
+        "6.R1030-1": judge([...sourceLabels, inlineName], "Each resolved requester name was displayed."),
+        "6.R1030-2": judge(
+          [
+            equals(
+              "requester label for a client with no name",
+              fallback?.shown?.requesterLabel,
+              fallbackState.family.client.id
+            ),
+          ],
+          "A client with no name was shown by its client_id."
+        ),
+        "6.R1029-1": judge([...sourceLabels, inlineName], "Requester identity came from the best available source."),
+        // Attribution of the claims, and their separate register.
+        "AS-7b": judge([inlineName, clientAttribution, shownClaims], "The claims were attributed to the client."),
+        "AS-7b-mn": judge([inlineName, clientAttribution, shownClaims], "The claims were attributed to the client."),
+        "6.R1051-1": judge([clientAttribution, shownClaims], "The claims were rendered and attributed to the client."),
+        "6.R1051-2": judge([treatments], "Claims were not rendered in the register of protocol terms."),
+        "6.R1069-1": dataContainerReading,
+        "6.R1069-2": dataContainerReading,
+        // The approval artifact and the retained record.
+        "AS-7c": judge(
+          [approved, artifactClient, artifactClaims, artifactDisplay],
+          "The approval artifact bound the client, claims and display."
+        ),
+        "6.R1053-1": judge(
+          [...exactBinding, artifactAttribution],
+          "The claims sent were shown, bound into the artifact and, where read, retained, equal by code-point equality, attributed to the client."
+        ),
+        "6.R1053-2": judge([retainedClaims, retainedPresentation], "The retained record preserved the claim binding."),
+        "7.2-9": judge(
+          [artifactDisplay, retainedClaims],
+          "The artifact bound the display and the retained record kept the claims."
+        ),
+        "7-1379-5": judge(
+          [approved, ...retainedMetadata],
+          "Every member of the retained client_display was the metadata presented."
+        ),
+        "7-1379-7": judge(
+          [approved, presentedPolicy, omittedTerms, retainedPolicy, retainedTerms],
+          "The retained links were the exact URIs presented."
+        ),
+        // The client's logo and the trust indicator.
+        "AS-7a": judge(
+          [logo, noIndicator, ...verifiedIndicator],
+          "No remote logo was rendered and the trust indicator followed verification."
+        ),
+        "6.R1034-2": judge([logo], "No client-supplied remote logo was rendered."),
         "AS-7d": deliveredLinks,
         "7.2-10": claimBinding,
         "6.5-5": direction,
@@ -1743,7 +1988,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
             "6.1-7": requesterLinks(withLinks, links),
             "6.1-12": requesterNotice(fallback),
             "6.L1032-1": unverifiedIndicator(fallback),
-            "6.L1034-1": requesterMonograms([[first, "J"], [second, "M"]]),
+            "6.L1034-1": requesterMonograms([
+              [first, "J"],
+              [second, "M"],
+            ]),
           },
         };
       }
