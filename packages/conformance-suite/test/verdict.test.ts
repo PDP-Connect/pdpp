@@ -140,20 +140,18 @@ test("Fail, Inconclusive, Not run and Error block the claim; Pass and Warning do
   assert.deepEqual(alphabetical(blocking), ["error", "fail", "inconclusive", "not-run"]);
 });
 
-test("a SHOULD departure is a Warning, a MAY or a normative statement cannot Fail, and a MUST keeps its Fail", () => {
+test("a SHOULD departure is a Warning, a MAY cannot Fail, and a MUST or a normative statement keeps its Fail", () => {
   for (const level of ["should", "should-not"] as const) {
     const folded = foldFailForLevel(level, "no cache header");
     assert.equal(folded.verdict, "warning");
     assert.deepEqual(folded.reason, { code: "should-departure", text: "no cache header" });
     assert.equal(blocksClaim(folded.verdict), false);
   }
-  for (const level of ["may", "normative-statement"] as const) {
-    const cannotJudge = foldFailForLevel(level, "shape fault");
-    assert.equal(cannotJudge.verdict, "error");
-    assert.equal(cannotJudge.reason.code, "suite-error");
-    assert.match(cannotJudge.reason.text, CANNOT_JUDGE);
-  }
-  for (const level of ["must", "must-not"] as const) {
+  const cannotJudge = foldFailForLevel("may", "shape fault");
+  assert.equal(cannotJudge.verdict, "error");
+  assert.equal(cannotJudge.reason.code, "suite-error");
+  assert.match(cannotJudge.reason.text, CANNOT_JUDGE);
+  for (const level of ["must", "must-not", "normative-statement"] as const) {
     const folded = foldFailForLevel(level, "broken");
     assert.equal(folded.verdict, "fail");
     assert.deepEqual(folded.reason, { code: "violation", text: "broken" });

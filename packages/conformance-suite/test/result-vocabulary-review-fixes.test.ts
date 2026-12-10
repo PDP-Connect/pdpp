@@ -53,17 +53,15 @@ test("1: a verdict without an observation cannot be Pass", () => {
 test("2: only an explicit Core duty can retain a product failure (Core 139)", () => {
   assert.equal(foldFailForLevel("must", "Required evidence was missing").verdict, "fail");
   assert.equal(foldFailForLevel("must-not", "A forbidden action was observed").verdict, "fail");
-  assert.equal(foldFailForLevel("normative-statement", "A response was observed").verdict, "error");
+  assert.equal(foldFailForLevel("normative-statement", "A response was observed").verdict, "fail");
   assert.throws(() => Reflect.apply(foldFailForLevel, undefined, ["other", "Observed"]), UNKNOWN_CORE_DUTY);
 });
 
-test("3: a permission or statement keeps its observation and points to the governing duty", () => {
-  for (const level of ["may", "normative-statement"] as const) {
-    const result = foldFailForLevel(level, "An optional shape was observed", "AS-1");
-    assert.equal(result.reason.code, "suite-error");
-    assert.equal(ownerOf(result.reason.code), "suite");
-    assert.match(result.reason.text, OPTIONAL_SHAPE_WAS);
-  }
+test("3: a permission keeps its observation and points to the governing duty", () => {
+  const result = foldFailForLevel("may", "An optional shape was observed", "AS-1");
+  assert.equal(result.reason.code, "suite-error");
+  assert.equal(ownerOf(result.reason.code), "suite");
+  assert.match(result.reason.text, OPTIONAL_SHAPE_WAS);
 });
 
 test("4: redirects are answers; missing, throttled and transient gateway failures stay inconclusive; other server errors are not run", () => {

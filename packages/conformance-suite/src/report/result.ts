@@ -21,7 +21,6 @@
 import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import { redactCredentials } from "../harness/adapter.ts";
 import type { ControlCall } from "../harness/control-calls.ts";
-import { isAcceptanceDutyRecord } from "../requirements/acceptance-duties.ts";
 import type { CoreCondition, Requirement, RequirementRecord, Role } from "../requirements/catalog.ts";
 import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
@@ -179,8 +178,6 @@ export type DecidedAssertionOutcome = ObservationProvenance &
         readonly evidence: EvidenceOfCondition;
         /** Existing wire evidence, private pack only; never part of an assessment view. */
         readonly exchanges?: readonly Evidence[];
-        /** Proven by the acceptance-duty table: this refusal breaks a duty the table names (see `foldLevel`). */
-        readonly registeredDuty?: true;
       }
     | { readonly outcome: "not-applicable"; readonly condition: CoreCondition; readonly evidence: EvidenceOfCondition }
   );
@@ -274,8 +271,6 @@ export function statementMismatchText({ reviewedRevision, assessedRevision }: Im
  */
 interface Contribution {
   readonly reason?: Reason;
-  /** A Fail that the acceptance-duty table proved against the duty it names. */
-  readonly registeredDuty?: true;
   readonly verdict: Verdict;
 }
 
@@ -286,11 +281,7 @@ function contributionOf(result: AssessedAssertion): Contribution | undefined {
     case "pass":
       return PASS;
     case "fail":
-      return {
-        verdict: "fail",
-        reason: reason.violation(result.detail),
-        ...(result.registeredDuty && { registeredDuty: true as const }),
-      };
+      return { verdict: "fail", reason: reason.violation(result.detail) };
     case "not-applicable":
       return;
     case "inconclusive":
@@ -342,13 +333,13 @@ const governingMust = ({ leadInLine }: RequirementRecord): string | undefined =>
 
 /**
  * The level fold, in one place. A SHOULD departure and a pending erratum are Warnings and never block the claim. A MAY
- * or plain-statement record cannot Fail: the observed behaviour is the suite's to re-file under the governing MUST.
+ * record cannot Fail: the observed behaviour is the suite's to re-file under the governing MUST. A MUST or a normative
+ * statement keeps its Fail.
  */
 function foldLevel(
   record: RequirementRecord,
   verdict: Verdict,
-  reasons: readonly Reason[],
-  provenDuty = false
+  reasons: readonly Reason[]
 ): { readonly reasons: readonly Reason[]; readonly verdict: Verdict } {
   if (verdict !== "fail") {
     return { verdict, reasons };
@@ -361,13 +352,7 @@ function foldLevel(
   if (erratum) {
     return { verdict: "warning", reasons: [reason.pendingErrata(erratum.issue, violation)] };
   }
-  // The acceptance-duty table names only records Core makes binding: a MUST, or a Section 9 conformance item under its
-  // lead-in (a unit test checks every entry). A refusal the suite proved against such a record is an explicit duty
-  // observed broken, so the conformance item keeps the Fail as a MUST does. Any other Fail on a statement is still the
-  // suite's Error (§3.4).
-  const level =
-    provenDuty && record.level === "normative-statement" && isAcceptanceDutyRecord(record.id) ? "must" : record.level;
-  const folded = foldFailForLevel(level, violation, governingMust(record));
+  const folded = foldFailForLevel(record.level, violation, governingMust(record));
   return folded.verdict === "fail" ? { verdict, reasons } : { verdict: folded.verdict, reasons: [folded.reason] };
 }
 
@@ -385,12 +370,10 @@ function selectedRecord(
   { accountModel, evidenceMode = "observed", examples = [], violations = [] }: SelectedExtras = {}
 ): SelectedRecord {
   const decided = worstVerdict(contributions.map((contribution) => contribution.verdict) as [Verdict, ...Verdict[]]);
-  const failures = contributions.filter((contribution) => contribution.verdict === "fail");
   const { verdict, reasons } = foldLevel(
     record,
     decided,
-    sortedReasons(contributions.flatMap((contribution) => contribution.reason ?? [])),
-    failures.length > 0 && failures.every((failure) => failure.registeredDuty)
+    sortedReasons(contributions.flatMap((contribution) => contribution.reason ?? []))
   );
   return {
     state: "selected",
@@ -779,7 +762,7 @@ function foldBlockedViolations(
     }
     const previous = row.violations ?? [];
     const reasons = sortedReasons([...row.reasons, ...observed.map(({ detail }) => reason.violation(detail))]);
-    const folded = foldLevel(row.record, "fail", reasons, true);
+    const folded = foldLevel(row.record, "fail", reasons);
     const { testedOn: _testedOn, scope: _scope, ...rest } = row;
     return {
       ...rest,
