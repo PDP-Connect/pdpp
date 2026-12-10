@@ -376,7 +376,11 @@ export function identityNamesFor(state: IdentityState, names: Required<IdentityN
 }
 
 export interface SelectionSubmission {
-  readonly choose?: (choice: OwnerSelection) => Promise<OwnerSelectionResult | null>;
+  /**
+   * The owner's decision on the staged review. A choice narrows or edits what the review shows; no choice approves the
+   * review exactly as presented, the ordinary owner path that needs no optional narrowing (Core 1250 MAY).
+   */
+  readonly choose?: (choice?: OwnerSelection) => Promise<OwnerSelectionResult | null>;
   readonly outcome: SelectionOutcome;
   /** The request actually observed at submission, when captured. Never include request header values. */
   readonly sent?: CapturedRequest;
