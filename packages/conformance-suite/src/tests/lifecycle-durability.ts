@@ -21,6 +21,7 @@ import {
   beforeEnding,
   isShortGrant,
   issueShortGrant,
+  tokenOutlivesGrant,
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
@@ -219,7 +220,7 @@ const expiry = (advanceElection: boolean) =>
         return issued;
       }
       const { grant, deadline } = issued;
-      if (grant.tokenExpiresAt < deadline || (await fixture.read(grant.accessToken)) !== 200) {
+      if (!tokenOutlivesGrant(grant.tokenExpiresAt, deadline) || (await fixture.read(grant.accessToken)) !== 200) {
         return notRun(reason.fixture("successful-pre-expiry-read", "No working read before grant expiry."));
       }
       if (advanceElection && !(await fixture.ownerErase(grant.grantId, "at-end")).acknowledged) {

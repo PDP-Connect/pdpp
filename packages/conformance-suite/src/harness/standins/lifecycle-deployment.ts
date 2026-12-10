@@ -107,6 +107,8 @@ export type LifecycleDefect =
 
 const HOUR = 3_600_000;
 const DAY = HOUR * 24;
+/** Longest real wait the stand-in makes for advanceTo; a longer jump moves its clock instead. */
+const REAL_WAIT_LIMIT_MS = 30_000;
 const iso = (time: number): string => new Date(time).toISOString();
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u;
 const EVENT_END = /^event:\s*\S/u;
@@ -285,6 +287,15 @@ export function createLifecycleDeployment(
       const followRealClock = () => {
         if (!wallAligned) {
           wallAligned = true;
+          // Grants issued before the case turned to real time carry endings on the moved clock; they move with it, so a
+          // grant that was live stays live.
+          const shift = Date.now() - now;
+          for (const grant of history.values()) {
+            Object.assign(grant, {
+              expiresAt: grant.expiresAt + shift,
+              tokenExpiresAt: grant.tokenExpiresAt + shift,
+            });
+          }
           now = Date.now();
           realOrigin = { wall: now, now };
         }
@@ -772,6 +783,18 @@ export function createLifecycleDeployment(
             : { status: 200, body: { access_token: "synthetic-ordinary" } };
         },
         async advanceTo(time) {
+          // A short span ahead of the real clock belongs to a real-time case: the stand-in's time follows the wall clock
+          // and waits for the instant, as a deployed server must, so every time it records is a real moment. A longer
+          // jump (an hour-long single-use window) stays a moved clock, which only this stand-in can do.
+          const ahead = time - Date.now();
+          if (Math.abs(ahead) < DAY && ahead <= REAL_WAIT_LIMIT_MS) {
+            followRealClock();
+            if (ahead > 0) {
+              await new Promise((resolve) => setTimeout(resolve, ahead));
+            }
+            syncClock();
+            return;
+          }
           now = time;
         },
         rsClock: {
@@ -1574,7 +1597,7 @@ export function createLifecycleDeployment(
           await closeLoopback(server);
         },
       };
-      return withRecordedExchanges(lifetimes ? onRealTime(operations, syncClock) : operations);
+      return withRecordedExchanges(onRealTime(operations, syncClock));
     },
   };
 }

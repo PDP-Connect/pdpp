@@ -11,6 +11,7 @@ import {
   beforeEnding,
   isShortGrant,
   issueShortGrant,
+  recordedWithinRequest,
   sleepUntil,
   tooSlowForShortGrant,
   waitPastEnding,
@@ -140,7 +141,9 @@ const becomesImmediate = lifecycleCase(
     if (!beforeEnding(deadline)) {
       return tooSlowForShortGrant();
     }
+    const requestSentAt = Date.now();
     const immediate = await fixture.ownerErase(grant.grantId, "now");
+    const responseReceivedAt = Date.now();
     if (!immediate.acknowledged) {
       return fail("The owner could not make an existing advance instruction immediately effective.");
     }
@@ -154,7 +157,7 @@ const becomesImmediate = lifecycleCase(
     const effectiveAt = time(first.ended_at);
     if (
       !(
-        Number.isFinite(effectiveAt) &&
+        recordedWithinRequest(effectiveAt, requestSentAt, responseReceivedAt) &&
         effectiveAt < deadline &&
         matches(first, "revoked", "erase", effectiveAt) &&
         matchesInstruction(first, elected, effectiveAt)
@@ -165,7 +168,12 @@ const becomesImmediate = lifecycleCase(
     await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" });
     await fixture.ownerErase(grant.grantId, "at-end");
     await fixture.ownerErase(grant.grantId, "now");
-    const next: LifecycleGrantFixture | null = await fixture.issue({ client: grant.clientId });
+    // The unrelated grant must still be live when the original ending has passed, so it gets a far ending of its own:
+    // the expiry client's default grant is short and would end before the question is asked.
+    const next: LifecycleGrantFixture | null = await fixture.issue({
+      client: grant.clientId,
+      expiresAt: deadline + 2 * 24 * 3_600_000,
+    });
     if (!next || next.grantId === grant.grantId) {
       return notRun(
         reason.fixture(

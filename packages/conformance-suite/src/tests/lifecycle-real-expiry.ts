@@ -16,6 +16,13 @@ import { time } from "./lifecycle-case.ts";
  */
 export const realExpiry = { lifetimeMs: 20_000, marginMs: 2000 };
 
+/**
+ * The client the kit registers with a short grant lifetime (about 20 real seconds, conformance vana-target.sh). The
+ * ordinary client's grants last a year, and a product may answer a short request on it with the year, so the short
+ * grant is issued on this client. Its observed ending, not the requested one, is the deadline.
+ */
+export const REAL_EXPIRY_CLIENT = "lifecycle_expiry";
+
 /** The longest short lifetime a case may ask for: the request, not the product, chooses this ending. */
 const LONGEST_REQUEST_MS = 600_000;
 
@@ -38,7 +45,11 @@ export async function issueShortGrant(
   options: Omit<Parameters<LifecycleFixture["issue"]>[0], "expiresAt"> = {}
 ): Promise<ShortGrant | CaseVerdict> {
   const requestedAt = Date.now();
-  const grant = await fixture.issue({ ...options, expiresAt: requestedAt + realExpiry.lifetimeMs });
+  const grant = await fixture.issue({
+    client: REAL_EXPIRY_CLIENT,
+    ...options,
+    expiresAt: requestedAt + realExpiry.lifetimeMs,
+  });
   if (!grant) {
     return notRun(reason.fixture("short-lived-grant", "No grant with a short real expiry was issued."));
   }
@@ -76,3 +87,21 @@ export const tooSlowForShortGrant = (): CaseVerdict =>
 
 /** Wait on the real clock until `marginMs` past the ending. */
 export const waitPastEnding = (deadline: number): Promise<void> => sleepUntil(deadline + realExpiry.marginMs);
+
+/**
+ * The product states an access token's ending in whole seconds: the token's `exp` is a NumericDate, an integer. A
+ * token issued with a grant that ends at a millisecond instant therefore ends up to one second before its grant. This
+ * is the only slack the suite allows, and it applies only to a bound that came from such an integer-second wire value.
+ * Every other comparison stays exact.
+ */
+export const WIRE_SECOND_SLACK_MS = 1000;
+
+export const tokenOutlivesGrant = (tokenExpiresAt: number, grantEnding: number): boolean =>
+  tokenExpiresAt + WIRE_SECOND_SLACK_MS >= grantEnding;
+
+/**
+ * True when a product-recorded instant lies inside the window of the request that produced it: from the moment the
+ * request was sent to the moment its response was received. Both ends are inclusive, and no slack is allowed.
+ */
+export const recordedWithinRequest = (recorded: number, sentAt: number, receivedAt: number): boolean =>
+  Number.isFinite(recorded) && recorded >= sentAt && recorded <= receivedAt;
