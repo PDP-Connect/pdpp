@@ -623,11 +623,11 @@ async function readWholeList(
 
 /** null at the list's end (has_more false, no cursor), the next new cursor, or undefined for any other page shape. */
 function nextPage(body: Record<string, unknown>, cursor: string | undefined): string | null | undefined {
-  const next = typeof body.next_cursor === "string" && body.next_cursor !== "" ? body.next_cursor : undefined;
+  const next = body.next_cursor;
   if (body.has_more === false) {
-    return next === undefined ? null : undefined;
+    return next === undefined || next === null ? null : undefined;
   }
-  return body.has_more === true && next !== cursor ? next : undefined;
+  return body.has_more === true && typeof next === "string" && next !== "" && next !== cursor ? next : undefined;
 }
 
 /** The owner's own fetch of the blob: the byte witness for a control grant's 200. */

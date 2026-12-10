@@ -43,12 +43,22 @@ type Mode =
   | "control-paged"
   | "owner-no-cursor"
   | "owner-cursor-after-end"
+  | "owner-empty-cursor-after-end"
   | "control-page-fails"
   | "owner-row-not-record"
   | "owner-reference-unplaced"
   | "control-other-record"
   | "control-other-instance"
-  | "control-wrong-bytes";
+  | "control-wrong-bytes"
+  | `${"owner" | "control"}-${ReferenceFault}`;
+
+/** A referencing row the suite cannot place as the one record, field and stream that holds the excluded blob. */
+type ReferenceFault = "second-reference" | "multi-field-reference" | "wrong-stream-reference";
+const REFERENCE_FAULTS: readonly ReferenceFault[] = [
+  "second-reference",
+  "multi-field-reference",
+  "wrong-stream-reference",
+];
 
 const INSTANCE = "blob-boundary-instance";
 const CONTROL = "blob_control";
@@ -97,8 +107,9 @@ function listPage(
   if (owner && mode === "owner-no-cursor") {
     return [200, { object: "list", has_more: true, data: rows }];
   }
-  if (owner && mode === "owner-cursor-after-end") {
-    return [200, { object: "list", has_more: false, next_cursor: "page-2", data: rows }];
+  if (owner && (mode === "owner-cursor-after-end" || mode === "owner-empty-cursor-after-end")) {
+    const next = mode === "owner-cursor-after-end" ? "page-2" : "";
+    return [200, { object: "list", has_more: false, next_cursor: next, data: rows }];
   }
   if (control && mode === "control-page-fails") {
     return cursor === "page-2"
@@ -138,14 +149,30 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
         (mode === "fixture-references-excluded" && token !== TOKENS.main);
       const visible = target ? [PROJECTION] : [CONTROL];
       const control = token === TOKENS.projectionControl;
+      const fault = (name: ReferenceFault) =>
+        target && ((control && mode === `control-${name}`) || (token === TOKENS.owner && mode === `owner-${name}`));
       const rows = [
         ...visible.map((blobId) => ({
           id: control && mode === "control-other-record" ? `r-other-${blobId}` : `r-${blobId}`,
           ...(mode === "owner-reference-unplaced" && token === TOKENS.owner
             ? {}
             : { instance_id: instanceFor(token, mode) }),
-          data: { id: `r-${blobId}`, ...(!target || showReference ? reference(blobId) : {}) },
+          ...(fault("wrong-stream-reference") && { stream: "another-stream" }),
+          data: {
+            id: `r-${blobId}`,
+            ...(!target || showReference ? reference(blobId) : {}),
+            ...(fault("multi-field-reference") && { blob_copy: reference(blobId).blob_ref }),
+          },
         })),
+        ...(fault("second-reference")
+          ? [
+              {
+                id: "r-second",
+                instance_id: instanceFor(token, mode),
+                data: { id: "r-second", ...reference(PROJECTION) },
+              },
+            ]
+          : []),
         // A row the suite cannot read as a record could hide a second reference.
         ...(mode === "owner-row-not-record" && token === TOKENS.owner ? ["not-a-record"] : []),
       ];
@@ -294,6 +321,7 @@ describe("blob exclusion and range cases", () => {
     for (const mode of [
       "owner-no-cursor",
       "owner-cursor-after-end",
+      "owner-empty-cursor-after-end",
       "control-page-fails",
       "owner-row-not-record",
       "owner-reference-unplaced",
@@ -308,6 +336,15 @@ describe("blob exclusion and range cases", () => {
       // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
       const result = await run(PROJECTION_CASE, mode);
       assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${mode}: ${legacyDetail(result)}`);
+    }
+  });
+  it("does not credit a projection denial unless each read places the reference in one record, field and stream", async () => {
+    for (const reader of ["owner", "control"] as const) {
+      for (const fault of REFERENCE_FAULTS) {
+        // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
+        const result = await run(PROJECTION_CASE, `${reader}-${fault}`);
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${reader}-${fault}: ${legacyDetail(result)}`);
+      }
     }
   });
   it("does not credit a projection denial without the owner's read locating the excluded reference", async () => {
