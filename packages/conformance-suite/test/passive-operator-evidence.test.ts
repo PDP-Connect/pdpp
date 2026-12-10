@@ -2163,6 +2163,54 @@ it("fails when the next owner sync omits the tombstone or returns a stale reinse
   assert.equal(outcomeOf(await outcomes({ withheldRecord: { reinserted: otherInstance } }), REINSERTED_CASE), "fail");
 });
 
+/** The product fails the second page of the session read across the delete with 410, then a restart is read. */
+function expiredWithheldCapture(reinserted: boolean, code: string | null | false = "cursor_expired") {
+  const kept = withheldCapture(reinserted);
+  const [firstPage, secondPage] = kept.original;
+  assert.ok(firstPage && secondPage);
+  const gone = {
+    ...secondPage,
+    status: 410,
+    rows: undefined,
+    hasMore: undefined,
+    nextCheckpointSha256: undefined,
+    ...(code === false ? {} : { error: code === null ? {} : { code } }),
+  };
+  return { ...kept, original: [firstPage, gone], next: [] } as unknown as WithheldRecordCapture;
+}
+
+it("passes a 410 cursor_expired branch whose restart serves the current state", async () => {
+  const results = await outcomes({
+    withheldRecord: { deleted: expiredWithheldCapture(false), reinserted: expiredWithheldCapture(true) },
+  });
+  assert.equal(outcomeOf(results, DELETED_CASE), "pass");
+  assert.equal(outcomeOf(results, REINSERTED_CASE), "pass");
+});
+
+it("fails a 410 without the cursor_expired code, and leaves an unread 410 body unverified", async () => {
+  for (const code of ["invalid_cursor", null]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each variant is judged on its own
+    const results = await outcomes({ withheldRecord: { deleted: expiredWithheldCapture(false, code) } });
+    assert.equal(outcomeOf(results, DELETED_CASE), "fail");
+  }
+  const unread = await outcomes({ withheldRecord: { deleted: expiredWithheldCapture(false, false) } });
+  assert.equal(outcomeOf(unread, DELETED_CASE), "not-verified");
+});
+
+it("fails a 410 branch whose restart serves the deleted record as live or loses the reinserted one", async () => {
+  const stale = { ...expiredWithheldCapture(false), current: withheldCapture(true).current };
+  assert.equal(outcomeOf(await outcomes({ withheldRecord: { deleted: stale } }), DELETED_CASE), "fail");
+  const lost = { ...expiredWithheldCapture(true), current: withheldCapture(false).current };
+  assert.equal(outcomeOf(await outcomes({ withheldRecord: { reinserted: lost } }), REINSERTED_CASE), "fail");
+});
+
+it("leaves the 410 branch unverified when no restart was recorded", async () => {
+  const noRestart = { ...expiredWithheldCapture(false), current: [] };
+  assert.equal(outcomeOf(await outcomes({ withheldRecord: { deleted: noRestart } }), DELETED_CASE), "not-verified");
+  const badCodeNoRestart = { ...expiredWithheldCapture(false, "invalid_cursor"), current: [] };
+  assert.equal(outcomeOf(await outcomes({ withheldRecord: { deleted: badCodeNoRestart } }), DELETED_CASE), "fail");
+});
+
 for (const [name, endpoint] of [
   ["origin", { baseUrl: "https://other-rs.example" }],
   ["query base", { queryBase: "/different/query" }],
