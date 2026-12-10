@@ -56,7 +56,8 @@ const mutations: readonly {
   { fault: "omit-optional-deletion-date", fails: ["D5-4"] },
   { fault: "negate-deletion-duty", fails: ["7.15-12", "AS-43a"] },
   { fault: "extra-history-metadata", fails: [] },
-  { fault: "extra-decommission-grant", fails: ["P9-1"] },
+  // Core P9 checks coverage of held copies without prescribing the roster's size.
+  { fault: "extra-decommission-grant", fails: [] },
   // A notice the suite cannot read is Not verified; only a contradiction or an observed empty section fails (Core 1652).
   {
     fault: "malformed-owner-review",

@@ -527,11 +527,39 @@ const securityEnding = ownerCase(
   }
 );
 
+const validImmediateRecordingWindow = (startedAt: number, answeredAt: number): boolean =>
+  Number.isFinite(startedAt) && Number.isFinite(answeredAt) && startedAt <= answeredAt;
+
+/** Core 1746 binds both instruction times to one durable record, not to the harness's pre-request sample. */
+export function immediateClocksWithinWindow(
+  entry: Readonly<Record<string, unknown>>,
+  startedAt: number,
+  answeredAt: number
+): boolean {
+  const accepted = typeof entry.accepted_at === "string" ? Date.parse(entry.accepted_at) : Number.NaN;
+  const effective = typeof entry.effective_at === "string" ? Date.parse(entry.effective_at) : Number.NaN;
+  const stopUseBy = typeof entry.stop_use_by === "string" ? Date.parse(entry.stop_use_by) : Number.NaN;
+  return (
+    validImmediateRecordingWindow(startedAt, answeredAt) &&
+    typeof entry.instruction_id === "string" &&
+    entry.instruction_id.length > 0 &&
+    accepted >= startedAt &&
+    accepted <= answeredAt &&
+    effective === accepted &&
+    stopUseBy === effective + 48 * 60 * MINUTE
+  );
+}
+
 const immediate = ownerCase("immediate-erasure-ends-active-grant", ["AS-42b"], async (fixture, query) => {
   const grant = await issue(fixture);
   const before = await fixture.ownerHistory.read(grant);
-  const erasureTime = fixture.now();
+  const startedAt = fixture.now();
   await fixture.ownerErase(grant.grantId, "now");
+  const answeredAt = fixture.now();
+  needOwnerEvidence(
+    validImmediateRecordingWindow(startedAt, answeredAt),
+    reason.fixture("owner-erasure-recording-window", "An ordered fixture clock across the owner erasure request")
+  );
   const after = await query(grant);
   const read = await fixture.ownerHistory.read(grant);
   return {
@@ -539,7 +567,7 @@ const immediate = ownerCase("immediate-erasure-ends-active-grant", ["AS-42b"], a
       successfulRead(before) &&
         status(after, grant.grantId, "revoked", "erase") &&
         refusedRead(read) &&
-        immediateClocks(fixture, instruction(after, grant.grantId), erasureTime),
+        immediateClocksWithinWindow(instruction(after, grant.grantId), startedAt, answeredAt),
       "Immediate erasure revokes a previously readable grant",
       [before, after, read],
       decodedAnswer(after) && available(read)
@@ -620,6 +648,17 @@ export function stopTimeWithinBound(shown: unknown, latestValid: string) {
   return Number.isFinite(bound) && Number.isFinite(at) && at <= bound;
 }
 
+/** The observed held-copy grants must be offered a disposition; the owner's roster need not stop at the fixture. */
+export function offersDecommissionDispositions(
+  rows: readonly Readonly<Record<string, unknown>>[],
+  observedGrantIds: readonly string[]
+): boolean {
+  return observedGrantIds.every((id) => {
+    const row = rows.find(({ grantId }) => grantId === id);
+    return row !== undefined && hasChoices(row) && stage(row.stage) === "offered";
+  });
+}
+
 const decommission = ownerCase(
   "decommission-distinguishes-disposition-progress",
   ["P9-1", "P9-2"],
@@ -643,11 +682,7 @@ const decommission = ownerCase(
     ];
     const first = await fixture.ownerHistory.view("decommission");
     const roster = observed(
-      list(body(first).grants).length === grants.length &&
-        grants.every((grant) => {
-          const row = ownerRow(first, grant.grantId);
-          return hasChoices(row) && stage(row.stage) === "offered";
-        }),
+      offersDecommissionDispositions(list(body(first).grants), grants.map(({ grantId }) => grantId)),
       "Decommission offers a disposition for every grant with a held copy",
       [first],
       decodedOwner(first)
