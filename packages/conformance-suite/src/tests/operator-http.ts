@@ -312,7 +312,9 @@ function pairedTimeScope({ bounded, unbounded, field }: NonNullable<OperatorHttp
       to: until,
     })
   ) {
-    return { problem: "the bounded grant's frozen time_constraint was not the exact date-time window on the tested field" };
+    return {
+      problem: "the bounded grant's frozen time_constraint was not the exact date-time window on the tested field",
+    };
   }
   return {
     stream: control.name,
@@ -505,6 +507,22 @@ function freshnessSuccessTimes(
     entries.set(entry.instance_id, entry.last_success_at);
   }
   return entries;
+}
+
+/**
+ * The reads address one stream under one grant and credential: each carries the grant and stream its request was
+ * bound to, the same scope, and the same record endpoint path (the continuation adds only its cursor query).
+ */
+function sameRecordPath(reads: readonly OperatorRead[]): boolean {
+  const [head] = reads;
+  const path = (read: OperatorRead) => (read.request ? URL.parse(read.request.url)?.pathname : undefined);
+  return (
+    head?.clientRecordScope !== undefined &&
+    path(head) !== undefined &&
+    reads.every(
+      (read) => isDeepStrictEqual(read.clientRecordScope, head.clientRecordScope) && path(read) === path(head)
+    )
+  );
 }
 
 function freshnessMap(read: OperatorRead, authorized: readonly string[]): Map<string, string | null> | undefined {
@@ -1522,6 +1540,7 @@ export const OPERATOR_HTTP_CASES = [
           continuation.query?.cursor === cursor &&
           first.query?.changes_since === "beginning" &&
           isDeepStrictEqual(first.query, newSession.query) &&
+          sameRecordPath([first, continuation, newSession]) &&
           previous &&
           current &&
           !isDeepStrictEqual(previous, current)

@@ -9,7 +9,15 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { reason } from "../report/verdict.ts";
 import { HOUR, T0 } from "./held-data.ts";
-import { capabilityAbsent, entry, lifecycleCase, lifecycleControlGap, object, recorded } from "./lifecycle-case.ts";
+import {
+  capabilityAbsent,
+  entry,
+  lifecycleCase,
+  lifecycleControlGap,
+  object,
+  recorded,
+  restoreFromBackup,
+} from "./lifecycle-case.ts";
 
 async function revokeForRestore(fixture: LifecycleFixture, grant: LifecycleGrantFixture): Promise<boolean> {
   await fixture.advanceTo(T0 + 2 * HOUR);
@@ -116,7 +124,7 @@ const restoredRefresh = lifecycleCase(
   "D1a-refresh-cannot-revive-revoked-grant",
   "D1a. A pre-revocation snapshot cannot revive an acknowledged revoked grant through refresh.",
   "protocol-visible",
-  async (fixture) => {
+  async (fixture, _query, deployment, _metadata, adapter) => {
     if (!(fixture.captureMain && fixture.restoreMain && fixture.exchangeRefresh && fixture.introspect)) {
       return lifecycleControlGap(
         fixture,
@@ -136,7 +144,10 @@ const restoredRefresh = lifecycleCase(
     if (!(await revokeForRestore(fixture, initial))) {
       return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
     }
-    await fixture.restoreMain(snapshot);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, initial.grantId);
+    if (stopped) {
+      return stopped;
+    }
     const after = await fixture.exchangeRefresh(rotated.refreshToken);
     const { value: introspected, exchanges: introspectionExchange } = await recorded(fixture, async () =>
       fixture.introspect?.(rotated.accessToken ?? "")
@@ -262,7 +273,7 @@ const restoredSingleUse = lifecycleCase(
   "D1a-no-second-code-redemption-or-single-use-window",
   "D1a. A pre-redemption snapshot cannot open another single-use read window or redeem the same code again.",
   "protocol-visible",
-  async (fixture) => {
+  async (fixture, _query, deployment, _metadata, adapter) => {
     if (!(fixture.stageSingleUseCode && fixture.captureMain && fixture.restoreMain && fixture.read)) {
       return lifecycleControlGap(
         fixture,
@@ -282,9 +293,25 @@ const restoredSingleUse = lifecycleCase(
         reason.fixture("usable-first-single-use-window", "No first redemption and usable single-use window.")
       );
     }
-    await fixture.restoreMain(snapshot);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "single-use-code-redemption");
+    if (stopped) {
+      return stopped;
+    }
+    // Both halves of the duty are read from the product after the restore: the first window must stay closed, and the code must not redeem again.
+    const reread = await recorded(fixture, async () => fixture.read?.(token) ?? 0);
+    if (reread.value >= 200 && reread.value < 300) {
+      return fail("The first single-use credential read again after the restore.");
+    }
     const after = await redeem();
-    return exchangeVerdict(after, "The consumed grant or redeemed code opened another read window after restoration.");
+    const redeemed = tokenDecision(after.status, after.body);
+    if (redeemed === "issued") {
+      return fail("The consumed grant or redeemed code opened another read window after restoration.");
+    }
+    return redeemed === "refused" && refusedByStatus(reread.value)
+      ? pass([...reread.exchanges, ...capturedExchanges(after)])
+      : inconclusive(
+          "The read with the first credential or the second redemption returned no decoded refusal after the restore, so no decision was observed."
+        );
   }
 );
 

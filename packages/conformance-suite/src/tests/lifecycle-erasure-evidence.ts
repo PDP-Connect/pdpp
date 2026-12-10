@@ -189,18 +189,19 @@ const durabilityNotices = lifecycleCase(
   "adapter-observed",
   async (fixture) => {
     const notice = fixture.erasureEvidence?.durabilityNotice;
-    if (!(notice && fixture.loseHistory)) {
-      return lifecycleControlGap(
-        fixture,
-        ["loseHistory"],
-        "No one-disk topology, history-loss control and structured owner durability statement."
+    if (!notice) {
+      return notRun(
+        reason.fixture(
+          "owner-durability-statement",
+          "No structured owner durability statement from the one-disk topology's owner surface."
+        )
       );
     }
     const grant = await fixture.issue({});
     if (!grant) {
       return notRun(reason.fixture("live-grant-on-captured-topology", "No live grant on the captured topology."));
     }
-    await fixture.loseHistory();
+    // The statement is read after an ordinary owner action. Core 1828 requires it of the AS whatever its history state, so no history is removed.
     const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
     const view = await notice();
     // A claim that history survives the loss of its only disk is wrong whatever else was captured.

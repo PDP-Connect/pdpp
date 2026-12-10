@@ -26,6 +26,7 @@ import {
   object,
   observedTakeover,
   recorded,
+  restoreFromBackup,
   time,
 } from "./lifecycle-case.ts";
 
@@ -152,7 +153,7 @@ const identifierAllocation = lifecycleCase(
   "D1-ids-are-not-reused-after-restore",
   "D1. After a restore, a new grant identifier and a new erasure instruction identifier differ from every identifier exposed before it, including ones the restore discarded.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, deployment, _metadata, adapter) => {
     if (!(fixture.captureMain && fixture.restoreMain)) {
       return lifecycleControlGap(fixture, ["captureMain", "restoreMain"], "No declared restore controls.");
     }
@@ -179,7 +180,10 @@ const identifierAllocation = lifecycleCase(
         )
       );
     }
-    await fixture.restoreMain(snapshot);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, lost.grantId);
+    if (stopped) {
+      return stopped;
+    }
     const next = await fixture.issue({});
     if (next && new Set([kept.grantId, lost.grantId]).has(next.grantId)) {
       return fail("An identifier exposed before the restore was allocated again afterwards.");
@@ -207,7 +211,7 @@ const pairwiseContinuity = lifecycleCase(
   "D1-pairwise-identifier-survives-restore",
   "D1. After a declared restore, each owner and client pair keeps its earlier pairwise identifier and no other pair receives it.",
   "adapter-observed",
-  async (fixture) => {
+  async (fixture, _query, deployment, _metadata, adapter) => {
     if (!(fixture.captureMain && fixture.restoreMain)) {
       return lifecycleControlGap(fixture, ["captureMain", "restoreMain"], "No declared restore controls.");
     }
@@ -238,12 +242,24 @@ const pairwiseContinuity = lifecycleCase(
         )
       );
     }
-    await fixture.restoreMain(snapshot);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "pair-owner-2-client-a");
+    if (stopped) {
+      return stopped;
+    }
     const fresh = subjectOf(await pair("owner-3", "client-a"));
     const again = subjectOf(await pair("owner-1", "client-a"));
     const lateAgain = subjectOf(await pair("owner-2", "client-a"));
+    // Core 1824 binds each earlier pair. A pair the product did not answer for after the restore is not observed, so it cannot pass.
     if ((again !== undefined && again !== idA) || (lateAgain !== undefined && lateAgain !== late)) {
       return fail("A pair received a different pairwise identifier after the restore.");
+    }
+    if (again === undefined || lateAgain === undefined) {
+      return notRun(
+        reason.fixture(
+          "post-restore-grant-for-existing-pair",
+          "No grant for an earlier pair after the restore, so its pairwise identifier was not observed."
+        )
+      );
     }
     if (!fresh) {
       return notRun(reason.fixture("new-pair-grant-after-restore", "No grant for a new pair after the restore."));

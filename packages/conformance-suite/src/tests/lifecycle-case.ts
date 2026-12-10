@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { performControl } from "../controls/perform.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { redactCredentials, unavailableHook } from "../harness/adapter.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -33,8 +34,53 @@ export type LifecycleScenario = (
   fixture: LifecycleFixture,
   lifecycle: LifecycleClient,
   deployment: LifecycleDeployment,
-  metadata: WireObject
+  metadata: WireObject,
+  adapter: TargetAdapter
 ) => Promise<CaseVerdict>;
+
+/**
+ * Restore the deployment from the backup taken before `terminalEvent`, as the operator would: the `restart` control
+ * with `restoreFrom: "backup"` (Core 1817-1828, D1, D1a). The case binds the control to the fixture's declared
+ * backup and restore members; a kit that supplies its own `restart` binding or tester step needs no such members.
+ * Returns undefined once the deployment is restarted from that backup, otherwise the Not run verdict that names what
+ * is missing. It judges nothing: the case reads the product's answers after the restart.
+ */
+export async function restoreFromBackup(
+  fixture: LifecycleFixture,
+  adapter: TargetAdapter,
+  deployment: LifecycleDeployment,
+  backup: string,
+  terminalEvent: string
+): Promise<CaseVerdict | undefined> {
+  const { restoreMain } = fixture;
+  const performed = await performControl(
+    "restart",
+    { action: "restart", deployment: deployment.adapterId, restoreFrom: "backup", terminalEvent },
+    {
+      adapter,
+      bindings: restoreMain
+        ? {
+            restart: {
+              kind: "binding",
+              run: async () => {
+                await restoreMain(backup);
+                return { state: "ready", persistedState: true };
+              },
+            },
+          }
+        : {},
+    }
+  );
+  if (performed.outcome === "not-run") {
+    return notRun(performed.reason);
+  }
+  if (performed.outcome === "tester-step") {
+    return notRun(reason.control("restart", performed.instructions));
+  }
+  return performed.observation.state === "ready"
+    ? undefined
+    : notRun(reason.control("restart", "The deployment did not return to service after the restore from backup."));
+}
 
 /** The first of `members` the fixture leaves unbound, in the order the case needs them. */
 export const firstUnbound = (fixture: LifecycleFixture, members: readonly (keyof LifecycleFixture)[]) =>
@@ -98,7 +144,7 @@ export function lifecycleCase(
   kind: "protocol-visible" | "adapter-observed",
   run: LifecycleScenario
 ): ConformanceCase {
-  return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment) => {
+  return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment, adapter) => {
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     const endpoint = lifecycleEndpoint(object(metadata.json).pdpp_grant_lifecycle_endpoint);
     if (metadata.status !== 200 || !endpoint) {
@@ -129,7 +175,7 @@ export function lifecycleCase(
       last = { evidence: response.evidence, logged: fixture.exchanges?.().length ?? 0 };
       return response;
     };
-    const verdict = await run(fixture, lifecycle, deployment, object(metadata.json));
+    const verdict = await run(fixture, lifecycle, deployment, object(metadata.json), adapter);
     const decided = last?.logged === (fixture.exchanges?.().length ?? 0) ? last.evidence : undefined;
     return verdict.outcome === "pass" && !verdict.evidence?.length && decided
       ? { ...verdict, evidence: [decided] }
