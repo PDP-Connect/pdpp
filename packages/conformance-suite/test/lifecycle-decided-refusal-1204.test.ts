@@ -6,10 +6,12 @@
 // introspection decides nothing about the revoked grant, so the case is left not verified.
 // An affirmative issuance observed in the same case always wins over missing evidence.
 
+import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
 import type { Patch, Reply } from "./fixtures/lifecycle-decided.ts";
 import { expectOutcomes, targetWith } from "./fixtures/lifecycle-decided.ts";
@@ -280,3 +282,23 @@ it("a read with the first single-use credential after the restore decides the ca
     singleUseReadRow(503, "not-verified"),
     singleUseReadRow(429, "not-verified"),
   ]));
+
+// The verdict carries the lifecycle write itself, not only the exchanges that set the case up.
+it("a restored-token write verdict records the lifecycle write exchange", async () => {
+  const found = issuance(WRITE);
+  assert.ok(found);
+  const rows = [
+    [targetWithWriteAnswer(() => ({ status: 401, text: '{"error":"invalid_token"}' })), "pass", 401],
+    [targetWith(() => ({}), "restore-revives"), "fail", 200],
+  ] as const;
+  const results = await Promise.all(rows.map(([target]) => runCase(found, makeContext(target, []))));
+  rows.forEach(([, expected, status], index) => {
+    const result = results[index];
+    assert.equal(result?.outcome, expected);
+    // The first entry is the write; the exchanges the run recorded follow as appended context.
+    const [write] = result?.evidence ?? [];
+    assert.equal(write?.request?.method, "POST");
+    assert.equal(write?.response?.status, status);
+    assert.notEqual(write?.appended, true);
+  });
+});
