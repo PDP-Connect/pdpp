@@ -38,6 +38,11 @@ export const realTimeClock = () => ({ T0: Date.now(), HOUR: REAL_HOUR, DAY: REAL
  * issues its grant on this client: the grant ends on its own, and the observed ending is the case's deadline.
  */
 export const LIFECYCLE_EXPIRY_CLIENT = "lifecycle_expiry";
+/**
+ * The product states a token's ending in whole seconds (introspection exp is Math.floor of the ending), so a token
+ * issued with a grant ending that has a millisecond part ends up to this much before the grant.
+ */
+export const WHOLE_SECOND = 1_000;
 
 export type LifecycleClient = (
   grant: LifecycleGrantFixture,

@@ -152,7 +152,10 @@ const becomesImmediate = lifecycleCase(
       return inconclusive(`Effective lifecycle query returned no answer (${effectiveReply.status}).`);
     }
     const first = entry(effectiveReply, grant);
-    if (!(matches(first, "revoked", "erase", effectiveAt) && matchesInstruction(first, elected, effectiveAt))) {
+    // Real-time case: the product stamps the effective time it recorded for the immediate erasure, which is the real
+    // instant of the request, not the instant the case asked for. That stamp is the reference; it cannot precede the request.
+    const effective = time(object(first.erasure).effective_at);
+    if (!(effective >= effectiveAt && matches(first, "revoked", "erase", effective) && matchesInstruction(first, elected, effective))) {
       return fail("Making the instruction effective changed its original identity or acceptance record.");
     }
     await fixture.advanceTo(T0 + 5 * HOUR);
@@ -184,8 +187,8 @@ const becomesImmediate = lifecycleCase(
     const retried = entry(retriedReply, grant);
     if (
       !(
-        matches(retried, "revoked", "erase", effectiveAt) &&
-        matchesInstruction(retried, elected, effectiveAt) &&
+        matches(retried, "revoked", "erase", effective) &&
+        matchesInstruction(retried, elected, effective) &&
         matches(entry(newGrantReply, next), "active", "permitted")
       )
     ) {

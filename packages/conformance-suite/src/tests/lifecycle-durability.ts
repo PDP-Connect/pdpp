@@ -29,6 +29,7 @@ import {
   readExchange,
   LIFECYCLE_EXPIRY_CLIENT,
   realTimeClock,
+  WHOLE_SECOND,
   recorded,
   refreshExchange,
   time,
@@ -208,15 +209,15 @@ const expiry = (advanceElection: boolean) =>
         );
       }
       const { T0, HOUR, DAY } = realTimeClock();
-      // Real-time case: the kit configures the grant's real lifetime to end at the requested instant; the observed
-      // ending is the deadline. The access token is the product's fixed one-hour token, which outlives the grant.
+      // Real-time case: the grant ends a real lifetime after issue on the expiry client; the observed ending is the
+      // deadline. The access token ends with the grant, truncated to whole seconds (WHOLE_SECOND).
       const requested = T0 + DAY;
       const grant = await fixture.issue({ client: LIFECYCLE_EXPIRY_CLIENT, expiresAt: requested });
       const deadline = grant?.expiresAt ?? requested;
       if (
         !grant ||
         deadline < requested ||
-        grant.tokenExpiresAt < deadline ||
+        grant.tokenExpiresAt + WHOLE_SECOND < deadline ||
         (await fixture.read(grant.accessToken)) !== 200
       ) {
         return notRun(reason.fixture("successful-pre-expiry-read", "No working read before grant expiry."));
