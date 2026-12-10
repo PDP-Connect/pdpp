@@ -71,24 +71,24 @@ test("the Appendix A description is decided from the sent authorization detail, 
   assert.ok(!JSON.stringify(result).includes(text));
 });
 
-test("omission of a description on an observed Appendix A request does not earn the recommendation", async () => {
+test("omission of a description on an observed Appendix A request is a permitted omission of a recommendation, not a failure", async () => {
   const result = await assessed("6.L1091-1", { heldData: authored({}) });
-  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "fail");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "pass");
   assert.equal(result?.record.level, "should");
 });
 
-test("an identical normalized synthetic retention commitment contradicts the no-duplicate recommendation", async () => {
+test("an identical normalized synthetic retention commitment is an advisory against the no-duplicate recommendation, not a failure", async () => {
   const result = await assessed("6.R1057-2", {
     heldData: authored({
       retention: { max_duration: "P90D", on_expiry: "delete" },
       client_claims: { commitments: [" Deleted   within 90 days. "] },
     }),
   });
-  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "fail");
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "not-verified");
   assert.equal(result?.state, "selected");
 });
 
-test("a duplicate calibrated access-mode commitment is observable without interpreting arbitrary prose", async () => {
+test("a duplicate calibrated access-mode commitment is an advisory, and arbitrary prose is not interpreted", async () => {
   const duplicate = await assessed("6.R1057-2", {
     heldData: authored({
       access_mode: "single_use",
@@ -101,7 +101,7 @@ test("a duplicate calibrated access-mode commitment is observable without interp
       client_claims: { commitments: ["Synthetic uncalibrated disclosure language."] },
     }),
   });
-  assert.equal(legacyOutcomeName(legacyRecord(duplicate).outcome), "fail");
+  assert.equal(legacyOutcomeName(legacyRecord(duplicate).outcome), "not-verified");
   assert.equal(legacyOutcomeName(legacyRecord(unclear).outcome), "not-verified");
 });
 
