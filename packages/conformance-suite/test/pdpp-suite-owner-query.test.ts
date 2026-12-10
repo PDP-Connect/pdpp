@@ -43,18 +43,8 @@ test("owner fields preserve additional required members declared in the stream s
       },
     }),
     async (family) => {
-      const withRequiredTitle = {
-        ...family,
-        fixture: {
-          ...family.fixture,
-          streams: family.fixture.streams.map((stream) =>
-            stream.name === family.fixture.cast.streams.primary
-              ? { ...stream, requiredFields: [...new Set([...(stream.requiredFields ?? []), "title"])] }
-              : stream
-          ),
-        },
-      };
-      const [result] = await runFamilyAssertions(testCase, { families: { resources: withRequiredTitle } });
+      // The required floor comes from the metadata the product publishes (edited above), not the fixture inventory.
+      const [result] = await runFamilyAssertions(testCase, { families: { resources: family } });
       assert.equal(result?.outcome, "pass");
     }
   );
@@ -367,4 +357,28 @@ test("a target supplying only view, changeView and order gets verdicts for sort 
   } finally {
     await peer.close();
   }
+});
+
+test("an owner sync token that survives a view change fails view binding, and the refusal is judged on an unused token", async () => {
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2253b"));
+  assert.ok(testCase);
+  await behind(
+    {
+      edit: ({ url }, answer) => {
+        const since = url.searchParams.get("changes_since");
+        if (!(since && since !== "beginning" && url.searchParams.has("view")) || answer.status === 200) {
+          return answer;
+        }
+        // The product resumes every token, spent or not, whatever the view now resolves to.
+        return {
+          ...json(answer, { object: "list", data: [], has_more: false, next_changes_since: "resumed" }),
+          status: 200,
+        };
+      },
+    },
+    async (family) => {
+      const [result] = await runFamilyAssertions(testCase, { families: { resources: family } });
+      assert.equal(result?.outcome, "fail");
+    }
+  );
 });

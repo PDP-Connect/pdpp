@@ -2015,10 +2015,9 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
   // --------------------------------------------------------------- RS-1 ----
   // Owner sparse reads use the schema-required fields of the current declaration.
   //
-  // The required set comes from the adapter's own record of what it declared
-  // (`expectedOwnerMetadata.schemaRequired`), never from the metadata endpoint
-  // under test. The unrestricted read is the control: only a required field the
-  // record actually carries can be missing from the sparse read.
+  // The required set comes from the product's own owner stream metadata in this run (`schema.required`), never from
+  // the adapter's record of what it declared. The seeded stream list only chooses what to ask. The unrestricted read
+  // is the control: only a required field the record actually carries can be missing from the sparse read.
   {
     caseId: "RS-1/owner-sparse-fields-keep-required-fields",
     requirementId: "RS-1",
@@ -2030,28 +2029,44 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
       if (!owner) {
         return notRun(reason.control("ownerToken", "The target issues no owner token."));
       }
-      const stream = streams.find((s) => {
-        const required = s.expectedOwnerMetadata?.schemaRequired ?? [];
-        return required.length > 0 && s.fields.some((field) => !required.includes(field)) && s.recordCount > 0;
-      });
-      const required = stream?.expectedOwnerMetadata?.schemaRequired;
-      if (!(stream && required)) {
+      const stream = streams.find((s) => s.recordCount > 0 && s.fields.length > 0);
+      if (!stream) {
         return notRun(
           reason.fixture(
             "seeded-streams",
-            "No seeded stream declares schemaRequired alongside a non-required field and a record, so there is nothing a sparse read could wrongly drop."
+            "No seeded stream carries a record, so there is nothing a sparse read could wrongly drop."
           )
         );
       }
-      const narrow = stream.fields.find((field) => !required.includes(field));
       const ownerQuery = adapter.ownerReadParams ? { ...adapter.ownerReadParams } : {};
+      const metadataResponse = await requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream.name)}`), {
+        token: owner,
+        query: { ...ownerQuery },
+      });
+      if (isNonDecision(metadataResponse.status)) {
+        return inconclusive(`HTTP ${metadataResponse.status} did not decide the owner stream metadata read.`, [
+          metadataResponse.evidence,
+        ]);
+      }
+      const schema = object(object(metadataResponse.json)?.schema);
+      const required = (Array.isArray(schema?.required) ? schema.required : []).filter(
+        (field): field is string => typeof field === "string"
+      );
+      const known = Object.keys(object(schema?.properties) ?? {});
+      const narrow = (known.length > 0 ? known : [...stream.fields]).find((field) => !required.includes(field));
+      if (metadataResponse.status !== 200 || required.length === 0 || !narrow) {
+        return inconclusive(
+          "The owner stream metadata did not publish both a schema-required field and a field outside it, so the sparse read has no required floor to check.",
+          [metadataResponse.evidence]
+        );
+      }
       const recordsPath = path(`/streams/${encodeURIComponent(stream.name)}/records`);
       const baseline = await requestCore(adapter.baseUrl, recordsPath, { token: owner, query: { ...ownerQuery } });
       const sparse = await requestCore(adapter.baseUrl, recordsPath, {
         token: owner,
         query: { ...ownerQuery, fields: narrow },
       });
-      const evidence = [baseline.evidence, sparse.evidence];
+      const evidence = [metadataResponse.evidence, baseline.evidence, sparse.evidence];
       if (baseline.status !== 200 || sparse.status !== 200) {
         return fail(
           `Owner list reads returned ${baseline.status} (unrestricted) and ${sparse.status} (fields=${narrow}); both must be 200.`,

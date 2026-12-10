@@ -532,10 +532,7 @@ it("RS-14 judges the stream that declares query power, not the first multi-field
         ? { ...s, expectedOwnerMetadata: { ...s.expectedOwnerMetadata, query: {} } }
         : s
     );
-    const result = await runCase(
-      caseById("RS-14/owner-metadata-full-current-document"),
-      makeContext(adapter, judged)
-    );
+    const result = await runCase(caseById("RS-14/owner-metadata-full-current-document"), makeContext(adapter, judged));
     assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   } finally {
     await adapter.teardown();
@@ -1720,6 +1717,9 @@ describe("AS-15 claim binding in the synthetic review format", () => {
  * Drive the regular case through disposable HTTP responses. The synthetic
  * wire routes support one small operation per case and expose no backend state.
  */
+// The product's own stream metadata: the schema-required fields a sparse sync keeps.
+const SPARSE_METADATA = { schema: { required: ["id", "new_label"] } };
+
 async function runWireFixture(
   caseId: string,
   responseFor: (
@@ -2233,6 +2233,9 @@ describe("staged field refusal and sync visibility", () => {
         const result = await runWireFixture(
           "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
           (url) => {
+            if (!url.pathname.endsWith("/records")) {
+              return SPARSE_METADATA;
+            }
             assert.equal(url.searchParams.get("fields"), "title");
             const cursor = url.searchParams.get("changes_since");
             return cursor === "beginning"
@@ -2287,6 +2290,9 @@ describe("staged field refusal and sync visibility", () => {
           const result = await runWireFixture(
             "RS-30/sparse-sync-keeps-missing-frozen-field-absent-and-stored-null-remains-null",
             (url) => {
+              if (!url.pathname.endsWith("/records")) {
+                return SPARSE_METADATA;
+              }
               const cursor = url.searchParams.get("changes_since");
               const leaky = withWrite && cursor !== "beginning";
               const row = leaky || !withWrite ? { id: recordId, title: null, ...extra } : { id: recordId, title: null };
