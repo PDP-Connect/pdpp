@@ -783,8 +783,10 @@ export const AUTHORIZATION_SERVER_CASES: readonly ConformanceCase[] = [
           )
         );
       }
-      const authenticated = await introspect(endpoint, grant.accessToken, adapter.introspectionCredentials);
-      if (!(authenticated.status === 200 && (authenticated.json as IntrospectionBody | undefined)?.active === true)) {
+      // The control is authenticated the way the target allows: the suite's introspection credentials, or the
+      // co-located owner route when the endpoint refuses them (the route every other introspection case falls back to).
+      const authenticated = (await introspectByAnyRoute(adapter, grant.accessToken)) ?? undefined;
+      if (!(authenticated?.status === 200 && (authenticated.json as IntrospectionBody | undefined)?.active === true)) {
         return inconclusive(
           "The same introspection endpoint did not return a decoded active grant to its authenticated control."
         );

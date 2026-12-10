@@ -661,8 +661,15 @@ const snapshotCase: FamilyCase<"resources"> = {
     ]);
     const first = await fetched.get(family, path, { token, query: { changes_since: "beginning", limit: "1" } });
     const decoded = (response: PdppResponse) => response.status === 200 && Array.isArray(object(response.json).data);
-    const opened = judge("The first page of a sync session", fetched, [first]);
     const firstFreshness = object(first.json).freshness;
+    if (decoded(first) && firstFreshness === undefined) {
+      // Core 2175: the resource server MAY attach freshness to a record-list response, and Core 2197 binds the
+      // session's pages only to a snapshot it took. A decoded first page without the array has none to repeat.
+      return fetched.unobservable(
+        reason.fixture("client-response-carries-freshness", "A client response that carries freshness")
+      );
+    }
+    const opened = judge("The first page of a sync session", fetched, [first]);
     if (decoded(first) && firstFreshness !== undefined) {
       opened.expect(
         Array.isArray(firstFreshness),
