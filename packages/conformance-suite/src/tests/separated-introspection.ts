@@ -80,6 +80,20 @@ const separatedFloorCondition = (): CoreCondition => {
   return { coreLine: trigger.coreLine, condition: trigger.condition };
 };
 
+/**
+ * Whether a case with a local-equivalent route should take it. A separated-introspection fixture alone does not show
+ * a second server: a co-located kit can capture one on its single server. So the fixture is set aside here, and the
+ * route depends on valid co-location evidence with no separated-deployment flag. Every other caller of
+ * topologyDecision keeps treating the fixture as observable separation.
+ */
+function declaresColocation(adapter: TargetAdapter, cite: CoreCondition | undefined): boolean {
+  const target = {
+    capabilities: adapter.capabilities,
+    ...(adapter.applicability ? { applicability: adapter.applicability } : {}),
+  };
+  return topologyDecision("separated-deployment", target, cite).outcome === "not-applicable";
+}
+
 function separatedCase(
   scope: CaseScope,
   slug: string,
@@ -100,7 +114,7 @@ function separatedCase(
     assertion,
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
-      if (local && topologyDecision("separated-deployment", adapter, cite).outcome === "not-applicable") {
+      if (local && declaresColocation(adapter, cite)) {
         return local(adapter);
       }
       const gate = separatedGate(adapter, cite);
