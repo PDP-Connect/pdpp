@@ -257,7 +257,7 @@ function signedStatementLabel(screened: boolean, kind: string): string {
   return kind === "reviewed" ? "Attested — reviewed" : "Attested, not reviewed";
 }
 
-function assertionView(assertion: AssessedAssertion, row: RecordResult | undefined) {
+function assertionView(assertion: AssessedAssertion, row: RecordResult | undefined, attestation?: string) {
   const { accountModel, wireTraceSource, configurationDigest, provenanceNote } = assertion;
   const duty = row?.state === "selected" && row.scope?.assessedPart ? row.scope.remainder.duty : undefined;
   const remainingDuty = duty && `Duty of ${assessmentText(duty.dataHolder)}: ${assessmentText(duty.basis)}`;
@@ -289,6 +289,14 @@ function assertionView(assertion: AssessedAssertion, row: RecordResult | undefin
       return {
         ...common,
         reason: reasonView(assertion.reason),
+        // The part the case observed and passed stays visible as measured; an attested statement covers the rest
+        // and is listed apart. Neither changes this row's outcome.
+        ...("observedPass" in assertion && assertion.observedPass && { observedPass: true as const }),
+        ...("evidence" in assertion &&
+          assertion.evidence &&
+          assertion.outcome === "not-run" &&
+          "observedPass" in assertion && { observedEvidence: evidenceView(assertion.evidence) }),
+        ...(attestation && { attestation }),
         ...("violation" in assertion && {
           violation: {
             recordId: assessmentText(assertion.violation.recordId),
@@ -447,7 +455,15 @@ export function assessmentView(report: AssessmentReport) {
       .map(({ requirementId, label }) => [requirementId, label])
   );
   const gap = (row: Selected | Uncovered): GapView => gapView(row, attestedSlots.get(row.record.id));
-  const finding = (assertion: AssessedAssertion) => assertionView(assertion, byCase.get(assertion.caseId));
+  const slotLabels = new Map(
+    (report.slots ?? []).map(({ requirementId, caseId, label }) => [`${requirementId}/${caseId}`, label] as const)
+  );
+  const finding = (assertion: AssessedAssertion) =>
+    assertionView(
+      assertion,
+      byCase.get(assertion.caseId),
+      slotLabels.get(`${assertion.requirement.id}/${assertion.caseId}`)
+    );
   // A case under a record that is another party's is shown with that record, never among the subject's own rows.
   const isSettledApart = ({ caseId }: AssessedAssertion) => {
     const row = byCase.get(caseId);

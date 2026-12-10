@@ -14,7 +14,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import type { AssessedAssertion, AssessmentReport, SignedStatement } from "./result.ts";
 import type { SubjectPins } from "./subject.ts";
 import { byCode, readSubjectPins } from "./subject.ts";
-import { isUndecidedOutcome, isUndecidedVerdict } from "./verdict.ts";
+import { INPUT, isUndecidedOutcome, isUndecidedVerdict } from "./verdict.ts";
 
 export type AttestationLabel = "Attested, not reviewed" | "Attested — reviewed";
 
@@ -383,7 +383,26 @@ const ALL = (report: AssessmentReport): readonly AssessedAssertion[] => [
   ...report.may,
 ];
 
-/** Per-slot rule: only an open slot whose evidence method is a signed statement can close. */
+/**
+ * An executable record whose cases observed and passed the part they can see, and are undecided only for the
+ * statement-scoped part (`observedPass`), may be closed for that part. The observed outcomes stay as measured:
+ * nothing here edits them. One undecided case with any other reason keeps the whole record out of reach.
+ */
+function isStatementResidueOnly(items: readonly AssessedAssertion[]): boolean {
+  const undecided = items.filter(isUndecidedOutcome);
+  return (
+    undecided.length > 0 &&
+    undecided.every(
+      (item) =>
+        item.outcome === "not-run" &&
+        "observedPass" in item &&
+        item.observedPass === true &&
+        item.reason.code === `input:${INPUT.statementList}`
+    )
+  );
+}
+
+/** Per-slot rule: an open slot closes for a signed statement, or for the statement-scoped residue of an observed pass. */
 function slotRefusal(report: AssessmentReport, requirementId: string): Refusal | null {
   const items = ALL(report).filter(({ requirement }) => requirement.id === requirementId);
   const record = report.records.find(({ record: planned }) => planned.id === requirementId);
@@ -392,7 +411,7 @@ function slotRefusal(report: AssessmentReport, requirementId: string): Refusal |
   }
   const methods =
     items.length > 0 ? items.map(({ requirement }) => requirement.evidenceMethod) : [record?.record.evidenceMethod];
-  if (methods.some((method) => method !== "signed-statement")) {
+  if (methods.some((method) => method !== "signed-statement") && !isStatementResidueOnly(items)) {
     return {
       reason: "executable-observation-required",
       requirementId,

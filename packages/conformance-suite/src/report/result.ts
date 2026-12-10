@@ -129,8 +129,6 @@ export interface Evidence {
 
 /** One exchange as sent and received, with only credentials removed and bodies cut at `WIRE_BODY_LIMIT`. */
 export interface RecordedWire {
-  /** Set when the case asked the recorder to keep the authorization code, PKCE verifier and session id (private pack only). */
-  readonly variant?: string;
   readonly request: {
     readonly body?: string;
     readonly bodyTruncated?: true;
@@ -143,6 +141,8 @@ export interface RecordedWire {
     readonly bodyTruncated?: true;
     readonly headers: Readonly<Record<string, string>>;
   };
+  /** Set when the case asked the recorder to keep the authorization code, PKCE verifier and session id (private pack only). */
+  readonly variant?: string;
 }
 
 /** Largest request or response body kept per recorded exchange, in characters. */
@@ -209,6 +209,12 @@ export type StopAssertionOutcome = ObservationProvenance &
         readonly outcome: "not-run";
         readonly reason: Reason<NeedCode>;
         readonly evidence?: readonly AssertionEvidence[];
+        /**
+         * Set when the case observed and passed the part of the clause it can see, and what is left is the
+         * statement-scoped part only the implementer can state. `evidence` is then the observed pass. The pass
+         * is not a verdict for the whole record, and a statement never replaces it.
+         */
+        readonly observedPass?: true;
         /** Every exchange the case made before it stopped, private pack only, so the reason can be audited. */
         readonly exchanges?: readonly Evidence[];
       }
@@ -963,7 +969,11 @@ function redactedStop(result: AssertionResult & { readonly outcome: UndecidedVer
               evidence: redactedViolationEvidence(result.violation.evidence),
             },
           }
-        : { ...result, reason: redacted as Reason<NeedCode> };
+        : {
+            ...result,
+            reason: redacted as Reason<NeedCode>,
+            ...(result.evidence && { evidence: redactedEvidence(result.evidence) }),
+          };
     default:
       return { ...result, reason: redacted as Reason<ErrorCode> };
   }
