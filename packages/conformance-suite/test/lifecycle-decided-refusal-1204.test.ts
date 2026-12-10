@@ -70,19 +70,49 @@ const exchangeRows = (replies: readonly Reply[], expected: string) =>
 it("a staged exchange with no decided refusal after the restore is not verified", () =>
   expectOutcomes(exchangeRows(undecidedReplies, "not-verified")));
 
-it("a fail-closed temporarily_unavailable answer with no credential passes the issuance paths", () =>
-  expectOutcomes([
-    ...exchangeCases
-      .slice(0, 3)
-      .map((suffix) => [suffix, issuance(suffix), targetWith(afterRestoreExchange(failClosedReply)), "pass"] as const),
-    // The single-use case also needs a decoded refusal of the second redemption, so an outage there stays undecided.
-    [
-      exchangeCases[3],
-      issuance(exchangeCases[3]),
-      targetWith(afterRestoreExchange(failClosedReply)),
-      "not-verified",
-    ] as const,
-  ]));
+/** The owner's history read: not current with a reason after the restore, current before it. */
+const historyAfterRestore =
+  (current: boolean): Patch =>
+  (_fixture, afterRestore) => ({
+    readRestoreHistory: async () => ({
+      status: 200,
+      body: afterRestore() && !current ? { current: false, reason: "database-behind-anchor" } : { current: true },
+      request: { method: "GET", url: "https://fixture.invalid/pdpp/v1/owner/lifecycle/history", headerNames: [] },
+    }),
+  });
+const both =
+  (first: Patch, second: Patch): Patch =>
+  async (fixture, afterRestore) => ({
+    ...(await first(fixture, afterRestore)),
+    ...(await second(fixture, afterRestore)),
+  });
+
+// Core 1825 on the declared detected restore: the 503 decides only beside a history read that shows the restore.
+it("a fail-closed temporarily_unavailable answer beside a not-current history read passes the exchange paths", () =>
+  expectOutcomes(
+    exchangeCases.map(
+      (suffix) =>
+        [
+          suffix,
+          issuance(suffix),
+          targetWith(both(afterRestoreExchange(failClosedReply), historyAfterRestore(false))),
+          "pass",
+        ] as const
+    )
+  ));
+
+it("the same 503 with no history read, or a current history, is an ordinary outage and stays undecided", () =>
+  expectOutcomes(
+    exchangeCases.flatMap((suffix) => [
+      [suffix, issuance(suffix), targetWith(afterRestoreExchange(failClosedReply)), "not-verified"] as const,
+      [
+        `${suffix} current history`,
+        issuance(suffix),
+        targetWith(both(afterRestoreExchange(failClosedReply), historyAfterRestore(true))),
+        "not-verified",
+      ] as const,
+    ])
+  ));
 
 it("a temporarily_unavailable answer that carries a credential fails the issuance paths", () =>
   expectOutcomes(
@@ -143,6 +173,29 @@ it("a refresh outage or blank refusal beside an inactive introspection is not ve
       refreshRow(refresh, { active: false }, "not-verified")
     )
   ));
+
+it("a refresh answered 503 temporarily_unavailable passes only beside a not-current history read", () =>
+  expectOutcomes([
+    [
+      "with history",
+      issuance(REFRESH),
+      targetWith(
+        both(
+          afterRestoreRefresh({ status: 503, tokenResponseBody: { error: "temporarily_unavailable" } }, { active: false }),
+          historyAfterRestore(false)
+        )
+      ),
+      "pass",
+    ],
+    [
+      "without history",
+      issuance(REFRESH),
+      targetWith(
+        afterRestoreRefresh({ status: 503, tokenResponseBody: { error: "temporarily_unavailable" } }, { active: false })
+      ),
+      "not-verified",
+    ],
+  ]));
 
 it("a refresh case passes on a decided refusal and decoded inactive or unavailable introspection", () =>
   expectOutcomes(

@@ -130,6 +130,29 @@ export async function restoreFromBackup(
     : notRun(reason.control("restart", "The deployment did not return to service after the restore from backup."));
 }
 
+/** What the owner's history read showed after a restore: whether it names a not-current reason, and the recorded exchange. */
+export interface RestoreHistory {
+  readonly evidence: readonly Evidence[];
+  readonly notCurrent: boolean;
+}
+
+/**
+ * Read the owner's history route after a restore. History is not current only when the route answers 200 with
+ * `current: false` and a nonempty reason. A fixture with no history read, or an answer that says anything else,
+ * ties no refusal to the restore.
+ */
+export async function readRestoreHistory(fixture: LifecycleFixture): Promise<RestoreHistory> {
+  if (!fixture.readRestoreHistory) {
+    return { notCurrent: false, evidence: [] };
+  }
+  const answer = await fixture.readRestoreHistory();
+  const body = object(answer.body);
+  return {
+    notCurrent: answer.status === 200 && body.current === false && typeof body.reason === "string" && body.reason.trim() !== "",
+    evidence: capturedExchanges(answer),
+  };
+}
+
 /** The first of `members` the fixture leaves unbound, in the order the case needs them. */
 export const firstUnbound = (fixture: LifecycleFixture, members: readonly (keyof LifecycleFixture)[]) =>
   members.find((member) => !fixture[member]);

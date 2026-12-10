@@ -326,10 +326,12 @@ export function createLifecycleDeployment(
       let pairwise = new Map<string, string>();
       let snapshotPairwise = new Map<string, string>();
       const pendingEnds = new Set<string>();
+      // The seeded defect loses the pairs created after the snapshot and hands them a new identifier on next use.
+      let pairwiseGeneration = 0;
       const pairwiseFor = (ownerId: string, clientId: string) => {
         const key = `${ownerId}|${clientId}`;
         if (!pairwise.has(key)) {
-          pairwise.set(key, `pairwise-${pairwise.size + 1}`);
+          pairwise.set(key, `pairwise-${pairwiseGeneration === 0 ? "" : `g${pairwiseGeneration}-`}${pairwise.size + 1}`);
         }
         return pairwise.get(key) ?? "";
       };
@@ -1557,6 +1559,7 @@ export function createLifecycleDeployment(
           }
           if (defect === "reassign-pairwise-after-restore") {
             pairwise = new Map(snapshotPairwise);
+            pairwiseGeneration += 1;
           }
           redeemed = new Set(snapshotRedemptions);
           for (const cache of positiveCache.values()) {

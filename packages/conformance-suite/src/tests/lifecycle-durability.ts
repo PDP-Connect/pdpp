@@ -38,7 +38,7 @@ import {
   time,
 } from "./lifecycle-case.ts";
 import { endedByAssessment } from "./lifecycle-clock.ts";
-import { failedClosedTokenAnswer, refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
+import { failedClosedAfterRestore, refusedByStatus, tokenDecision } from "./lifecycle-issuance.ts";
 import {
   beforeEnding,
   endedWithinRequest,
@@ -605,9 +605,12 @@ const restoreSafety = lifecycleCase(
       return fail("A declared restore let stale history authorize credentials or produced a stale lifecycle answer.");
     }
     // Core 1825: a refresh answered `temporarily_unavailable` with no credential is the fail-closed refusal.
-    const refused = exchanged === "refused" || failedClosedTokenAnswer(exchange.status, exchange.tokenResponseBody);
+    // The 503 counts beside the owner's history read that shows the restore.
+    const closed =
+      exchanged === "refused" ? undefined : await failedClosedAfterRestore(fixture, exchange.status, exchange.tokenResponseBody);
+    const refused = exchanged === "refused" || closed?.decided === true;
     return refused && (introspection.active === false || introspection.error === "temporarily_unavailable")
-      ? pass([restored.evidence, ...introspectionExchange, ...refreshExchange(exchange)])
+      ? pass([restored.evidence, ...introspectionExchange, ...refreshExchange(exchange), ...(closed?.evidence ?? [])])
       : inconclusive("The refresh refusal or the introspection result after the restore was not a decoded decision.");
   },
   { restores: "database-only" }

@@ -622,18 +622,14 @@ const recorded = (suffix: string) => {
   return found;
 };
 
-it("pairwise continuity reports a changed identifier even when the new-pair grant is missing", async () => {
-  // Pairwise identifiers: a changed identifier for a known pair is observed before the new-pair grant fails to issue.
+it("pairwise continuity reports a changed identifier for the same owner and client after the restore", async () => {
   let calls = 0;
   const pairwise = withControl("reassign-pairwise-after-restore", (fixture) => ({
     issue: async (options) => {
       calls += 1;
-      if (options.ownerId === "owner-3") {
-        return null;
-      }
       const grant = await fixture.issue(options);
-      // The sixth call is the first known pair read again after the restore.
-      return grant && calls === 6
+      // The second call is the same pair read again after the restore.
+      return grant && calls === 2
         ? { ...grant, issuedGrant: { ...(grant.issuedGrant as object), subject: { id: "changed-after-restore" } } }
         : grant;
     },
@@ -642,18 +638,25 @@ it("pairwise continuity reports a changed identifier even when the new-pair gran
   assert.equal(legacyOutcomeName(pairwiseResult.outcome), "fail", legacyDetail(pairwiseResult));
 });
 
-it("pairwise continuity is not verified when an earlier pair gets no grant after the restore", async () => {
-  // The earlier pair is read again after the restore; with no grant for it, its identifier was never observed.
+it("pairwise continuity is not verified when the pair gets no grant after the restore", async () => {
+  // The pair is read again after the restore; with no grant for it, its identifier was never observed.
   let calls = 0;
   const pairwise = withControl("reassign-pairwise-after-restore", (fixture) => ({
     issue: (options) => {
       calls += 1;
-      // The sixth call is the first known pair read again after the restore.
-      return calls === 6 ? Promise.resolve(null) : fixture.issue(options);
+      return calls === 2 ? Promise.resolve(null) : fixture.issue(options);
     },
   }));
   const result = await runCase(recorded("D1-pairwise-identifier-survives-restore"), makeContext(pairwise, []));
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
+it("pairwise continuity passes when the same pair keeps its identifier after the restore", async () => {
+  const result = await runCase(
+    recorded("D1-pairwise-identifier-survives-restore"),
+    makeContext(createTarget(undefined), [])
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("identifier allocation reports a reused grant id even when the later erasure is unacknowledged", async () => {
@@ -680,4 +683,29 @@ it("a multi-grant retry reports completion with a pending grant even when the re
     makeContext(multi, [])
   );
   assert.equal(legacyOutcomeName(multiResult.outcome), "fail", legacyDetail(multiResult));
+});
+
+it("identifier allocation passes on a recorded fail-closed 503 only beside a not-current history read", async () => {
+  const history = (current: boolean) => ({
+    readRestoreHistory: async () => ({
+      status: 200,
+      body: current ? { current: true } : { current: false, reason: "database-behind-anchor" },
+    }),
+  });
+  const refused = (fixture: LifecycleFixture) => ({
+    issue: async (options: Parameters<LifecycleFixture["issue"]>[0]) => {
+      // Only the issuance after the restore (the third) is refused.
+      calls += 1;
+      return calls === 3 ? null : fixture.issue(options);
+    },
+    issueAttempt: async () => ({ status: 503, body: { error: "temporarily_unavailable" } }),
+  });
+  let calls = 0;
+  const closed = withControl(undefined, (fixture) => ({ ...refused(fixture), ...history(false) }));
+  const decided = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(closed, []));
+  assert.equal(legacyOutcomeName(decided.outcome), "pass", legacyDetail(decided));
+  calls = 0;
+  const outage = withControl(undefined, (fixture) => ({ ...refused(fixture), ...history(true) }));
+  const undecided = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(outage, []));
+  assert.notEqual(legacyOutcomeName(undecided.outcome), "pass", legacyDetail(undecided));
 });
