@@ -122,6 +122,27 @@ const floorTo = (seconds: number, granularity: number) => Math.floor(seconds / g
 const freshnessOf = (response: PdppResponse) => (response.status === 200 ? object(response.json).freshness : undefined);
 const byName = (a: string, b: string) => Number(a > b) - Number(a < b);
 
+const INSTANCE_RECORDS: readonly [string, ...string[]] = [
+  "8.10-1",
+  "8.L2179a",
+  "8.L2179b",
+  "8.L2179c",
+  "8.L2179d",
+  "8.L2183a",
+  "8.L2185a",
+  "8.L2193a",
+  "8.10-10",
+  "8.L2184a",
+  "8.10-8",
+];
+const GRANULARITY_RECORDS: readonly [string, ...string[]] = ["8.L2195a", "8.10-5", "8.10-6", "8.L2195d", "8.L2195e", "8.L2195f", "8.L2048a", "RS-16b", "8.L2187a"];
+const SNAPSHOT_RECORDS: readonly [string, ...string[]] = ["8.L2197a", "8.L2197b"];
+
+/** The same not-applicable verdict for every record a case cites: none of their duties arise without freshness. */
+const forEachRecord = (records: readonly string[], outcome: AssertionOutcome) => ({
+  byRecord: Object.fromEntries(records.map((id) => [id, outcome])),
+});
+
 const FRESHNESS_OPTIONAL: CoreCondition = {
   coreLine: 2175,
   condition: "A resource server MAY attach a `freshness` array to stream listings, stream metadata, and record-list responses",
@@ -134,18 +155,21 @@ const FRESHNESS_OPTIONAL: CoreCondition = {
  */
 function freshnessNotAttached(
   fetched: Observation,
+  records: readonly string[],
   stream: string,
   reads: readonly (readonly [string, PdppResponse])[]
-): AssertionOutcome {
+): ReturnType<typeof forEachRecord> {
   const [listing] = reads;
   const listed = listing ? rows(object(listing[1].json).data).map(object).some(({ name }) => name === stream) : false;
   const decoded = listed && reads.every(([, response]) => response.status === 200);
   if (!decoded) {
-    return fetched.unobservable(
-      reason.fixture("client-response-carries-freshness", "A client response that carries freshness")
+    // `unobservable` stops the case when nothing failed; with a failure already seen, that failure decides it.
+    return forEachRecord(
+      records,
+      fetched.unobservable(reason.fixture("client-response-carries-freshness", "A client response that carries freshness"))
     );
   }
-  return {
+  return forEachRecord(records, {
     outcome: "not-applicable",
     condition: FRESHNESS_OPTIONAL,
     evidence: [
@@ -155,7 +179,7 @@ function freshnessNotAttached(
       },
     ],
     exchanges: reads.map(([, response]) => response.evidence),
-  };
+  });
 }
 
 /** The surfaces whose freshness is an array, with their entries. */
@@ -294,19 +318,7 @@ async function ownerFreshness(family: ResourcesFamily): Promise<{
 const instancesCase: FamilyCase<"resources"> = {
   ...defineCase(
     "freshness-lists-each-authorized-instance-once",
-    [
-      "8.10-1",
-      "8.L2179a",
-      "8.L2179b",
-      "8.L2179c",
-      "8.L2179d",
-      "8.L2183a",
-      "8.L2185a",
-      "8.L2193a",
-      "8.10-10",
-      "8.L2184a",
-      "8.10-8",
-    ],
+    INSTANCE_RECORDS,
     async (family) => {
       const { instances, streams: names } = family.fixture.cast;
       const stored = family.fixture.storedInstances ?? [instances.first, instances.second];
@@ -327,7 +339,7 @@ const instancesCase: FamilyCase<"resources"> = {
         ["the records page", page],
       ]);
       if (carried.length === 0) {
-        return freshnessNotAttached(fetched, names.primary, [
+        return freshnessNotAttached(fetched, INSTANCE_RECORDS, names.primary, [
           ["the stream listing", listing],
           ["the stream metadata", metadata],
           ["the records page", page],
@@ -454,10 +466,7 @@ const instancesCase: FamilyCase<"resources"> = {
       if (parts.length === 1 && only) {
         return only;
       }
-      const decided = parts.flatMap((part) => ("byRecord" in part ? [part.byRecord] : []));
-      if (decided.length < parts.length) {
-        return parts.find((part) => !("byRecord" in part)) as (typeof parts)[number];
-      }
+      const decided = parts.map((part) => part.byRecord);
       const keys = Object.keys(decided[0] ?? {});
       return {
         byRecord: Object.fromEntries(
@@ -474,7 +483,7 @@ const instancesCase: FamilyCase<"resources"> = {
 const granularityCase: FamilyCase<"resources"> = {
   ...defineCase(
     "client-freshness-is-coarsened-to-one-declared-granularity",
-    ["8.L2195a", "8.10-5", "8.10-6", "8.L2195d", "8.L2195e", "8.L2195f", "8.L2048a", "RS-16b", "8.L2187a"],
+    GRANULARITY_RECORDS,
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the per-record checks share the same declared interval and captured surfaces.
     async (family) => {
       const { instances, records, streams: names } = family.fixture.cast;
@@ -500,7 +509,7 @@ const granularityCase: FamilyCase<"resources"> = {
         ["the records page", before],
       ]);
       if (carried.length === 0) {
-        return freshnessNotAttached(fetched, names.primary, [
+        return freshnessNotAttached(fetched, GRANULARITY_RECORDS, names.primary, [
           ["the stream listing", listing],
           ["the stream metadata", metadata],
           ["the records page", before],
@@ -693,7 +702,7 @@ const granularityCase: FamilyCase<"resources"> = {
 
 // When the first sync page publishes freshness, the next page must repeat its exact array.
 const snapshotCase: FamilyCase<"resources"> = {
-  ...defineCase("sync-session-repeats-its-freshness-snapshot", ["8.L2197a", "8.L2197b"], async (family) => {
+  ...defineCase("sync-session-repeats-its-freshness-snapshot", SNAPSHOT_RECORDS, async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const path = `/streams/${names.primary}/records`;
     const fetched = new Observation("Two pages of a client sync session", true);
@@ -706,7 +715,7 @@ const snapshotCase: FamilyCase<"resources"> = {
     if (decoded(first) && firstFreshness === undefined) {
       // Core 2175: the resource server MAY attach freshness to a record-list response, and Core 2197 binds the
       // session's pages only to a snapshot it took. A decoded first page without the array has none to repeat.
-      return {
+      return forEachRecord(SNAPSHOT_RECORDS, {
         outcome: "not-applicable",
         condition: FRESHNESS_OPTIONAL,
         evidence: [
@@ -716,7 +725,7 @@ const snapshotCase: FamilyCase<"resources"> = {
           },
         ],
         exchanges: [first.evidence],
-      };
+      });
     }
     const opened = judge("The first page of a sync session", fetched, [first]);
     if (decoded(first) && firstFreshness !== undefined) {
