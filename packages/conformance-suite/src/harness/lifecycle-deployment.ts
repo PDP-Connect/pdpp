@@ -56,19 +56,33 @@ export interface LifecycleOwnerView {
   }[];
 }
 
+/** The durability statement the owner surface shows. */
+export interface DurabilityStatement {
+  readonly claimsSurvivalOfHistoryDiskLoss: boolean;
+  readonly disclosedPossibleEffects: readonly string[];
+  readonly disclosedUndetectedPaths: readonly string[];
+  readonly historyDisks: number;
+  readonly honorsOriginalCacheLifetime: boolean;
+  readonly honorsOriginalReadDeadline: boolean;
+  readonly knownUndetectedPath: string;
+  readonly propagationBoundMs: number;
+}
+
+/**
+ * The adapter read the owner surfaces and found no durability statement on any of them. The reads are ordinary
+ * requests the adapter made, so the case's exchange recorder holds them. `ownerSurfacesRead` names each surface read.
+ */
+export interface OwnerSurfacesCarryNoStatement {
+  readonly absent: true;
+  readonly ownerSurfacesRead: readonly string[];
+}
+
+export type DurabilityNotice = DurabilityStatement | OwnerSurfacesCarryNoStatement;
+
 /** Normalized fields read from the actual owner surface or the durable instruction record. */
 export interface LifecycleErasureEvidence {
   /** Independent storage configuration plus statements read from the actual owner surface. */
-  durabilityNotice?: () => Promise<{
-    readonly historyDisks: number;
-    readonly knownUndetectedPath: string;
-    readonly disclosedUndetectedPaths: readonly string[];
-    readonly disclosedPossibleEffects: readonly string[];
-    readonly claimsSurvivalOfHistoryDiskLoss: boolean;
-    readonly propagationBoundMs: number;
-    readonly honorsOriginalCacheLifetime: boolean;
-    readonly honorsOriginalReadDeadline: boolean;
-  } | null>;
+  durabilityNotice?: () => Promise<DurabilityNotice | null>;
   instruction: (grantId: string) => Promise<{
     readonly acceptedAt: number;
     readonly firstReturnedAt?: number;

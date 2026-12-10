@@ -235,6 +235,46 @@ it("a durability notice that claims survival of disk loss fails even when no pen
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
+const CORE_1828 = /Core 1828/u;
+const absentDurability = (ownerSurfacesRead: readonly string[]) =>
+  target((fixture) => {
+    const evidence = fixture.erasureEvidence;
+    assert.ok(evidence);
+    return {
+      erasureEvidence: {
+        ...evidence,
+        durabilityNotice: () => Promise.resolve({ absent: true as const, ownerSurfacesRead }),
+      },
+    };
+  });
+
+it("an owner surface read that carries no durability statement fails after the owner action", async () => {
+  const result = await outcome(
+    "D4-owner-discloses-durability-and-cache-limits",
+    absentDurability(["/pdpp/v1/grants", "/pdpp/v1/owner/lifecycle/history"])
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  assert.match(legacyDetail(result), CORE_1828);
+});
+
+it("a declared absence with no owner surface named is not run rather than failed", async () => {
+  const result = await outcome("D4-owner-discloses-durability-and-cache-limits", absentDurability([]));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
+it("an adapter that says nothing about the durability statement is not run", async () => {
+  const result = await outcome(
+    "D4-owner-discloses-durability-and-cache-limits",
+    target((fixture) => {
+      const evidence = fixture.erasureEvidence;
+      assert.ok(evidence);
+      const { durabilityNotice: _silent, ...rest } = evidence;
+      return { erasureEvidence: rest };
+    })
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
 it("an unavailable post-reopen instruction observation does not prove lost history", async () => {
   const result = await outcome(
     COMPACTION,
