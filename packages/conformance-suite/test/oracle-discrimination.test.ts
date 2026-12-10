@@ -2542,6 +2542,8 @@ describe("staged field refusal and sync visibility", () => {
             return exists ? { id: target.recordId, instance_id: instance } : undefined;
           }
           if (url.searchParams.get("cursor") === "second") {
+            assert.equal(url.searchParams.get("changes_since"), "beginning", "cursor follows the original sync query");
+            assert.equal(url.searchParams.get("limit"), "1");
             assert.equal(exists, false);
             redactedOnLaterPage = mode !== "stale-reference";
             return terminalPage("paginated-baseline", [redactedOnLaterPage ? hidden : initial]);
