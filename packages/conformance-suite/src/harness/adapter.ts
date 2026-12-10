@@ -756,6 +756,11 @@ export interface AuthorizationPrivacyFixture {
   readonly reviewBoundary?: {
     readonly declined: readonly AuthorizationReviewEvent[];
     readonly ineligible: readonly AuthorizationReviewEvent[];
+    /**
+     * Two identical pre-authentication requests of the same owner (same request, same client state), recorded raw with no
+     * correlation labels. The case treats a member as per-transaction correlation only if it differs between these two.
+     */
+    readonly control?: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
   };
   /** A successful token response for one approved grant sharing this synthetic source. */
   readonly successful?: {
