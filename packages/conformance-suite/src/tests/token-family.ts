@@ -3987,19 +3987,8 @@ const changedRetry = defineCase(
   "S10-revocation-19",
   "token-family-retry-authorizes-no-new-disposition",
   async (family) => {
-    // Core 2783: a retry of a recorded revocation MUST NOT authorize a new disposition with that credential. A disposition
-    // is recorded only under current client authentication (Core 2781), so a public client cannot show the duty.
-    established(
-      family.client.authentication === "confidential",
-      reason.fixture(
-        "confidential-client",
-        unavailableMember(
-          family,
-          "confidentialClient",
-          "Registered confidential client with token-endpoint authentication"
-        )
-      )
-    );
+    // Core 2781-2783: a disposition is recorded only under current client authentication (for a public client, its
+    // current refresh token), and a retry with that now-revoked credential MUST NOT authorize a new disposition.
     const as = await oauth(family);
     const first = await issue(family, as);
     const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
