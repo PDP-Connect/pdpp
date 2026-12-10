@@ -25,7 +25,8 @@ import { endedByAssessment } from "./lifecycle-clock.ts";
 async function observeReceipt(
   fixture: LifecycleFixture,
   grant: LifecycleGrantFixture,
-  expected?: number
+  expected?: number,
+  allowOmittedDate = false
 ): Promise<"match" | "conflict" | "missing"> {
   const shown = await fixture.ownerReview?.("erasure", [grant.grantId]);
   const row = shown?.grants.find(({ grantId }) => grantId === grant.grantId);
@@ -35,7 +36,10 @@ async function observeReceipt(
     return "missing";
   }
   const deadline = expected === undefined ? undefined : expected + DELETE_BOUND;
-  return row.receipt === expected && row.deletionDate === deadline ? "match" : "conflict";
+  // Core 1654 allows omitting the date after a reported receipt; it still forbids one before receipt.
+  const deadlineMatches =
+    row.deletionDate === deadline || (allowOmittedDate && expected !== undefined && row.deletionDate === undefined);
+  return row.receipt === expected && deadlineMatches ? "match" : "conflict";
 }
 
 async function receiptMatches(fixture: LifecycleFixture, grant: LifecycleGrantFixture, expected?: number) {
@@ -83,7 +87,7 @@ const revokeCurrent = (reportReceipt: boolean) =>
       if (hasAnswer && !endedByAssessment(decoded, "revoked", "erase")) {
         return fail("Current family revocation produced an incorrect lifecycle state or clock.");
       }
-      const receipt = await observeReceipt(fixture, grant, reportReceipt ? choseAt : undefined);
+      const receipt = await observeReceipt(fixture, grant, reportReceipt ? choseAt : undefined, reportReceipt);
       if (receipt === "conflict") {
         return fail(
           "Current family revocation displayed an observed receipt or deadline inconsistent with the supplied clock."

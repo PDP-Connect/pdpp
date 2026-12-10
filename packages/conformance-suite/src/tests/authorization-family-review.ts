@@ -55,6 +55,67 @@ import { retainedViewName } from "./retained-selection-names.ts";
 import { observeConsentUiLocale } from "./consent-ui-locale.ts";
 import { DATE_RANGE, displayedRetentionHours, INSTANT_RANGE, RETENTION } from "./selection-request-shape.ts";
 
+// This passive scan recognizes only the existing probes when their text immediately precedes the corresponding
+// start tag. Quoted attributes, comments, and contexts where a tag-like string is not an HTML element do not count.
+const REVIEW_RENDER_TOKEN =
+  /<!--[\s\S]*?(?:-->|$)|<![^>]*>|<(?<close>\/)?(?<tag>[a-z][\w:-]*)(?=[\s/>])(?<attributes>(?:"[^"]*"|'[^']*'|[^'"<>])*)>|(?<text>[^<]+|<)/giu;
+const RAW_REVIEW_CONTEXTS = new Set([
+  "iframe",
+  "noembed",
+  "noframes",
+  "noscript",
+  "plaintext",
+  "script",
+  "style",
+  "textarea",
+  "title",
+  "xmp",
+]);
+const OMITTED_REVIEW_CONTEXTS = new Set([...RAW_REVIEW_CONTEXTS, "math", "select", "svg", "template"]);
+
+function containsLiveReviewProbe(html: string, values: readonly string[]): boolean {
+  const probes = values.flatMap((value) => {
+    const match = /^(?<prefix>.+)<(?<tag>[a-z]+)>$/iu.exec(value)?.groups;
+    return match?.prefix && match.tag ? [{ prefix: match.prefix, tag: match.tag.toLowerCase() }] : [];
+  });
+  const excluded: string[] = [];
+  let precedingText = "";
+  for (const { groups } of html.matchAll(REVIEW_RENDER_TOKEN)) {
+    const tag = groups?.tag?.toLowerCase();
+    const context = excluded.at(-1);
+    if (context !== undefined) {
+      if (groups?.close && tag === context && context !== "plaintext") {
+        excluded.pop();
+      } else if (tag && !groups?.close && !RAW_REVIEW_CONTEXTS.has(context) && OMITTED_REVIEW_CONTEXTS.has(tag)) {
+        excluded.push(tag);
+      }
+      continue;
+    }
+    if (!tag) {
+      precedingText = groups?.text ? precedingText + groups.text : "";
+      continue;
+    }
+    if (!groups?.close) {
+      if (OMITTED_REVIEW_CONTEXTS.has(tag)) {
+        excluded.push(tag);
+      } else if (
+        !groups?.attributes?.trim() &&
+        probes.some((probe) => probe.tag === tag && renderedConsentText(precedingText).endsWith(probe.prefix))
+      ) {
+        return true;
+      }
+    }
+    precedingText = "";
+  }
+  return false;
+}
+
+function containsInertReviewProbe(visible: string, value: string): boolean {
+  // Some renderers display entity spellings literally. That changes the wording, not its safety in this text sink.
+  const literalEntities = value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return visible.includes(value) || visible.includes(literalEntities);
+}
+
 const instantDetail = selection({
   streams: [{ name: FIXTURE.dateTime, fields: [FIXTURE.instantField], time_range: INSTANT_RANGE }],
 });
@@ -1255,13 +1316,22 @@ export const AUTHORIZATION_REVIEW_CASES = [
       review.renderedHtml,
       reason.fixture("rendered-owner-review", "Captured HTML consent output")
     );
-    const escaped = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-    return observed(
-      "HTML text sinks for requester name, purpose and client claim",
-      Object.values(sinks).every((value) => !html.includes(value) && html.includes(escaped(value))),
-      "The inert text reached all exercised review sinks as escaped text.",
-      "An exercised sink interpreted untrusted text as markup or lost the text."
-    );
+    const source = "Captured final owner review for client-supplied text";
+    const values = Object.values(sinks);
+    if (containsLiveReviewProbe(html, values)) {
+      return observed(source, false, "", "A submitted review value was interpreted as a live HTML element.");
+    }
+    const visible = renderedConsentText(html);
+    if (values.every((value) => containsInertReviewProbe(visible, value))) {
+      return observed(source, true, "The submitted requester name, purpose and claim were observed as inert text.", "");
+    }
+    return {
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "rendered-client-text-safety",
+        "Decisive captured text or markup for the requester name, purpose and claim on the final owner review"
+      ),
+    };
   }),
 
   // Entry matching and callback binding decide AS-52b. An optional noninteractive mode needs its own support evidence.
@@ -1677,11 +1747,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
         ),
       };
     }
+    // The report folds an observed SHOULD departure into a warning; the sample does not judge exception rationale.
     return observed(
       "Final owner review of the requested stream and fields",
       entries.some((entry) => entry?.name === FIXTURE.stream && entry.fields.includes(FIXTURE.minimum)),
       "The consent surface names the requested stream and the requested field.",
-      "The consent surface did not name the requested stream and field."
+      "The sampled consent surface did not name the requested stream and field; no departure rationale was observed."
     );
   }),
 ];

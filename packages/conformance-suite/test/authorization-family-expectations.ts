@@ -57,6 +57,8 @@ export const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> 
   "7-1379-5": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
   "7-1379-7": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
   "AS-31a": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  // The historical render fault double-escapes the text. Core 946 requires an inert result, not exact typography.
+  "5.10-8": ["5.10-8/authorization-family-inert-client-review-text"],
   // The fault removes the declared wording; 5.R879-1 cannot tell that from other words, so it is listed unobservable below.
   "5.R879-1": ["5.R879-1/authorization-family-consent-time-meaning-rendered"],
 };
@@ -77,6 +79,8 @@ export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
   "S11-data-minimization-2": ["AS-51c/authorization-family-empty-required-floor-is-explicit"],
   // Issuance still carries the expiry; without the review's value there is nothing to compare it with.
   "6.16-21": [ALL_LISTED_TERMS],
+  // Omitted purpose does not show unsafe rendering under Core 946; the other purpose obligations still decide.
+  "6.R1091-2": ["5.10-8/authorization-family-inert-client-review-text"],
   // Core 879 accepts the declared meaning in other words, so a review that omits the declared text is left for a human
   // reading (Not verified) rather than failed.
   "5.R879-1": ["5.R879-1/authorization-family-consent-time-meaning-rendered"],
@@ -139,11 +143,8 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
     "AS-33/authorization-family-detail-metadata",
     "AS-56a/authorization-family-independent-recipient-disclosure",
   ],
-  // Core 6.R1091-2: a review that omits the purpose description also loses the purpose text the inert-sink case reads.
-  // It also changes the reviewed description: the exact-review case sees the review change between approval and retention, and
-  // the commitments case sees a recipient commitment missing from the review.
+  // Core 6.R1091-2 omits the reviewed description, changing the exact-review and commitments observations.
   "6.R1091-2": [
-    "5.10-8/authorization-family-inert-client-review-text",
     "AS-15a/authorization-family-exact-review-and-stale-approval",
     "AS-31a/authorization-family-request-commitments-and-retention-shape",
   ],

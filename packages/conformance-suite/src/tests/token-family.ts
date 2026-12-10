@@ -3873,19 +3873,74 @@ const dispositionValues = defineCase(
   undefined
 );
 
+/** Statuses that say no route serves the URL, as opposed to a route that refused or could not answer this request. */
+const ABSENT_ROUTE_STATUSES: ReadonlySet<number> = new Set([404, 405, 410, 501]);
+
 const revocationAdvertised = defineCase(
   "S10-revocation-10",
   "token-family-advertised-revocation-endpoint",
   async (family) => {
-    const as = await oauth(family);
-    const probe = await as.revoke(`unissued-${randomBytes(12).toString("base64url")}`);
-    const source = "Advertised revocation_endpoint answering an RFC 7009 request";
-    return revocationReply(
-      source,
-      probe.status,
-      "The advertised revocation_endpoint acknowledged an unissued token with HTTP 200.",
-      `The advertised revocation_endpoint answered an RFC 7009 request with HTTP ${probe.status}.`
-    );
+    const source = "GET AS metadata";
+    const reply = await request(family.metadataUrl, family.metadataUrl, { redirect: "manual" });
+    const document = object(reply.json);
+    if (reply.status !== 200 || !text(document.issuer)) {
+      return unresolved(source, "A decoded RFC 8414 metadata response from the assessed issuer.");
+    }
+    const candidate = text(document.revocation_endpoint);
+    const endpoint = candidate && candidate === candidate.trim() ? URL.parse(candidate) : null;
+    if (
+      endpoint &&
+      (endpoint.protocol === "https:" || endpoint.protocol === "http:") &&
+      !endpoint.username &&
+      !endpoint.password &&
+      !endpoint.hash
+    ) {
+      // Core 2779: an AS that supports revocation MUST advertise its `revocation_endpoint`. A URL where no revocation route
+      // exists is not that endpoint. Only an absent route decides this; an authentication refusal or a validation error
+      // from the route proves it exists, and an interruption proves nothing.
+      const as = await oauth(family);
+      const probe = await as.revoke(`unissued-${randomBytes(12).toString("base64url")}`);
+      if (ABSENT_ROUTE_STATUSES.has(probe.status)) {
+        return observed(
+          source,
+          false,
+          "",
+          `The advertised revocation_endpoint answered an RFC 7009 request with HTTP ${probe.status}, so no revocation route exists at the advertised URL.`
+        );
+      }
+      if (isNonDecision(probe.status) || probe.status >= 500) {
+        return unresolved(
+          source,
+          `A decided answer from the advertised revocation_endpoint; observed ${probe.status}.`
+        );
+      }
+      return observed(
+        source,
+        true,
+        "HTTP 200 metadata advertised a revocation_endpoint URL, and a revocation route answers there.",
+        ""
+      );
+    }
+    // Endpoint-specific auth metadata is the issuer's own affirmative advertisement, not a fixture capability claim.
+    if (
+      candidate?.trim() ||
+      stringList(document.revocation_endpoint_auth_methods_supported) ||
+      stringList(document.revocation_endpoint_auth_signing_alg_values_supported)
+    ) {
+      return observed(
+        source,
+        false,
+        "",
+        "HTTP 200 metadata indicated client revocation support but did not advertise a valid revocation_endpoint URL."
+      );
+    }
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "observed-rfc7009-support",
+        "Evidence that the assessed issuer offers client revocation; metadata silence alone proves neither support nor absence."
+      ),
+    };
   },
   [],
   undefined

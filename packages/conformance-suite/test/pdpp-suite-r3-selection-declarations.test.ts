@@ -36,7 +36,9 @@ const PINNED = [...Object.keys(CLOSED), "AS-11b", "AS-11c", "AS-22b", "AS-27f", 
 /** Each seeded defect, and exactly the pinned records it must fail. Every other pinned record passes. */
 const DEFECTS: Readonly<Record<string, readonly string[]>> = {
   "AS-11a": ["4.6-7a", "AS-11a", "AS-11c"],
-  "6.R1202-5": ["6.R1202-5", "6.R1262-4", "AS-27f"],
+  // The defect restates each date-time bound in UTC at millisecond precision. The bound is still a date-time on the declared
+  // field (Core 2543: "Each bound has that type"), so AS-27f, which judges field and type, passes; the no-conversion records fail.
+  "6.R1202-5": ["6.R1202-5", "6.R1262-4"],
   "5.R798-2": ["5.R798-2"],
   "5.10-4": ["5.10-4"],
   "5.10-4-mn": ["5.10-4-mn"],

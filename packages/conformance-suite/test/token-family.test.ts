@@ -80,9 +80,10 @@ test("an authentication refusal on both revocation requests leaves disposition v
   const nativeFetch = globalThis.fetch;
   const send: typeof fetch = (input, init) => {
     const request = new Request(input, init);
-    return new URL(request.url).pathname.endsWith("/revoke")
-      ? Promise.resolve(Response.json({ error: "invalid_client" }, { status: 401 }))
-      : nativeFetch(input, init);
+    if (new URL(request.url).pathname.endsWith("/revoke")) {
+      return Promise.resolve(Response.json({ error: "invalid_client" }, { status: 401 }));
+    }
+    return nativeFetch(input, init);
   };
   t.mock.method(globalThis, "fetch", send);
   try {
@@ -91,10 +92,43 @@ test("an authentication refusal on both revocation requests leaves disposition v
       assert.ok(testCase);
       return runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
     };
-    assert.equal((await runBySlug("/token-family-advertised-revocation-endpoint")).outcome, "fail");
+    // An authentication refusal proves a revocation route exists at the advertised URL, so the advertisement holds.
+    assert.equal((await runBySlug("/token-family-advertised-revocation-endpoint")).outcome, "pass");
     const disposition = await runBySlug("/token-family-disposition-parameter-values");
     assert.equal(disposition.outcome, "not-verified");
     assert.equal(disposition.blockedBy, "S10-revocation-10");
+  } finally {
+    await peer.close();
+  }
+});
+
+test("missing revocation discovery fails only with affirmative issuer evidence of support", async (t) => {
+  const peer = await startClientFixture();
+  const nativeFetch = globalThis.fetch;
+  let supportsRevocation = true;
+  const send: typeof fetch = async (input, init) => {
+    const reply = await nativeFetch(input, init);
+    if (new Request(input, init).url !== peer.tokenLifecycle.metadataUrl) {
+      return reply;
+    }
+    const document = object(await reply.json());
+    delete document.revocation_endpoint;
+    if (!supportsRevocation) {
+      delete document.revocation_endpoint_auth_methods_supported;
+      delete document.revocation_endpoint_auth_signing_alg_values_supported;
+    }
+    return Response.json(document, { status: reply.status });
+  };
+  t.mock.method(globalThis, "fetch", send);
+  try {
+    const testCase = TOKEN_LIFECYCLE_CASES.find(({ caseId }) =>
+      caseId.endsWith("/token-family-advertised-revocation-endpoint")
+    );
+    assert.ok(testCase);
+    const run = () => runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
+    assert.equal((await run()).outcome, "fail");
+    supportsRevocation = false;
+    assert.equal((await run()).outcome, "not-verified");
   } finally {
     await peer.close();
   }

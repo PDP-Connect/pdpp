@@ -139,7 +139,7 @@ test("a field refusal can explicitly include an empty data array", async () => {
   assert.equal(await verdict("RS-32a", { edit }), "pass");
 });
 
-test("matching refusals may use the word body independently of the refused field name", async () => {
+test("different field-refusal wording is not a verdict on the same-request requirement", async () => {
   const outcome = await verdict("RS-32a", {
     edit: (exchange, answer) => {
       const field = exchange.url.searchParams.get("fields")?.split(",")[1];
@@ -147,22 +147,46 @@ test("matching refusals may use the word body independently of the refused field
       return isList(exchange) && answer.status === 403 && field
         ? json(answer, {
             ...body,
-            error: { ...(body.error as object), message: `Request body cannot name field ${field}.` },
+            error: {
+              ...(body.error as object),
+              message: field === "body" ? "Field body is outside scope." : "The request body cannot name zzzzzz.",
+            },
           })
         : answer;
     },
   });
-  assert.equal(outcome, "pass");
+  assert.equal(outcome, "not-run");
 });
 
-test("differing refusal metadata can disclose whether an ungranted field exists", async () => {
+test("comparing different denied names does not classify unrelated metadata differences", async () => {
   const outcome = await verdict("RS-32a", {
     edit: (exchange, answer) =>
       isList(exchange) && answer.status === 403
-        ? json(answer, { ...parsed(answer), meta: { known: exchange.url.searchParams.get("fields") === "title,body" } })
+        ? json(answer, { ...parsed(answer), meta: { wordingVariant: exchange.url.searchParams.get("fields") } })
         : answer,
   });
-  assert.equal(outcome, "fail");
+  assert.equal(outcome, "not-run");
+});
+
+test("an observed field denial with a missing name, an extra name, or a record still fails", async () => {
+  for (const alteration of ["missing", "extra", "record"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each stand-in owns its own refusal controls.
+    const outcome = await verdict("RS-32a", {
+      edit: (exchange, answer) => {
+        if (!isList(exchange) || answer.status !== 403 || exchange.url.searchParams.get("fields") !== "title,body") {
+          return answer;
+        }
+        const body = parsed(answer);
+        if (alteration === "record") {
+          return json(answer, { ...body, meta: { returned: { object: "record", id: "fixture-row", data: {} } } });
+        }
+        const message =
+          alteration === "missing" ? "This field is outside scope." : "Fields body and zzzzzz are denied.";
+        return json(answer, { ...body, error: { ...(body.error as object), message } });
+      },
+    });
+    assert.equal(outcome, "fail", alteration);
+  }
 });
 
 test("RS-32a does not pass two identical lists that served the ungranted field and refused nothing", async () => {
@@ -302,7 +326,7 @@ test("RS-23e fails when the seeded record is served with another blob from its i
   );
 });
 
-test("the unedited stand-in still passes the cases above", async () => {
+test("the unedited stand-in passes the cases above", async () => {
   for (const id of ["RS-22a", "RS-31a", "RS-32a", "RS-33a", "RS-23a", "RS-23e"]) {
     // biome-ignore lint/performance/noAwaitInLoops: one stand-in at a time.
     assert.equal(await verdict(id, {}), "pass", id);

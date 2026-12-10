@@ -533,7 +533,7 @@ it("a retried multi-grant action fails when it rewrites any member of a recorded
 
 /** The proof fixture with one control replaced, so a case sees a failure and a missing control together. */
 function withControl(
-  defect: LifecycleDefect,
+  defect: LifecycleDefect | undefined,
   patch: (fixture: LifecycleFixture) => Partial<LifecycleFixture>
 ): TargetAdapter {
   const target = createTarget(defect);

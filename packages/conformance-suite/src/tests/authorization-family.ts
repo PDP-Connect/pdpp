@@ -932,6 +932,13 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         // A bound the issued constraint carries must equal the bound the client sent: a converted or rounded one differs.
         const boundsKept = (issued: Readonly<Record<string, unknown>>, requested: Readonly<Record<string, string>>) =>
           Object.entries(requested).every(([bound, value]) => issued[bound] === undefined || issued[bound] === value);
+        // Core 2543: "Each bound has that type." A bound the AS narrowed or restated is still of that type.
+        const DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/u;
+        const DATE_TIME_BOUND = /^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:z|[+-]\d{2}:\d{2})$/iu;
+        const boundsHaveType = (issued: Readonly<Record<string, unknown>>, format: RegExp) =>
+          [issued.since, issued.until].every(
+            (bound) => bound === undefined || (typeof bound === "string" && format.test(bound))
+          );
         const keptExactly = boundsKept(onDate, DATE_RANGE) && boundsKept(onInstant, INSTANT_RANGE);
         const boundsSuccess =
           "Each issued bound is the bound the client sent, with its zone and fractional digits unchanged.";
@@ -940,8 +947,12 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         return {
           byRecord: {
             "AS-27f": verdictOf(
-              isDeepStrictEqual(onDate, { field: FIXTURE.timeField, type: "date", ...DATE_RANGE }) &&
-                isDeepStrictEqual(onInstant, { field: FIXTURE.instantField, type: "date-time", ...INSTANT_RANGE }),
+              onDate.field === FIXTURE.timeField &&
+                onDate.type === "date" &&
+                boundsHaveType(onDate, DATE_BOUND) &&
+                onInstant.field === FIXTURE.instantField &&
+                onInstant.type === "date-time" &&
+                boundsHaveType(onInstant, DATE_TIME_BOUND),
               "Each issued time_constraint names its declared field and takes its type from that field's format.",
               "An issued time_constraint carried a type that differs from the declared format of its field."
             ),

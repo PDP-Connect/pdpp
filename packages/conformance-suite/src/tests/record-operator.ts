@@ -668,19 +668,33 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
       const detail = await read.detail("original");
       const delta = await read.sync(initial.checkpoint);
       evidence.push(detail.evidence, delta.evidence);
-      const records = terminal(delta)?.records;
-      const changed = records?.[0];
-      return matchesStored(detail, fixture, update) &&
-        records?.length === 1 &&
-        changed !== undefined &&
-        changed.id === update.key &&
-        changed.instance_id === fixture.instanceId &&
-        isDeepStrictEqual(changed.data, update.data)
-        ? pass(evidence)
-        : fail(
-            "The replacement changed identity, retained the omitted field, or did not return the complete delta.",
-            evidence
-          );
+      const detailRecord = detail.status === 200 ? object(detail.json) : undefined;
+      const detailData = object(detailRecord?.data);
+      const deltaRecords = terminal(delta)?.records;
+      const observedRows = deltaRecords ?? (delta.status === 200 ? rows(delta.json) : undefined);
+      const changed = observedRows?.filter((row) => hasFixtureIdentity(row, update, fixture));
+      const detailError = errorBody(detail);
+      if (
+        (detailRecord && (!hasFixtureIdentity(detailRecord, update, fixture) || detailRecord.deleted === true)) ||
+        (detail.status === 404 && detailError?.code === "not_found" && detailError.type === "not_found_error") ||
+        (deltaRecords && !changed?.length) ||
+        changed?.some((row) => row.deleted === true)
+      ) {
+        return fail("The accepted replacement was not observed under the original record key and instance.", evidence);
+      }
+      if (
+        (detailData && Object.hasOwn(detailData, "metadata")) ||
+        changed?.some((row) => Object.hasOwn(object(row.data) ?? {}, "metadata"))
+      ) {
+        return fail("The owner read returned the omitted optional field after the replacement.", evidence);
+      }
+      if (!detailData || !deltaRecords || !changed?.length || changed.some((row) => !object(row.data))) {
+        return inconclusive(
+          "A decided owner detail and complete sync horizon to verify the omitted optional field under the original key.",
+          evidence
+        );
+      }
+      return pass(evidence);
     },
   },
   {

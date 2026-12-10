@@ -115,7 +115,7 @@ function refusal(overwrite: (answer: Answer, alternate: boolean) => Answer): Edi
   };
 }
 
-test("field-refusal equivalence ignores per-reply request IDs, Date and proxy timing but still compares the full stable body", async () => {
+test("sampled field refusals ignore per-reply metadata but leave stable differences unverified", async () => {
   assert.equal(
     await outcome(
       "RS-32a",
@@ -135,7 +135,17 @@ test("field-refusal equivalence ignores per-reply request IDs, Date and proxy ti
       "RS-32a",
       refusal((answer, alternate) => json(answer, { ...parsed(answer), fixture: alternate }))
     ),
-    "fail"
+    "not-run"
+  );
+  assert.equal(
+    await outcome(
+      "RS-32a",
+      refusal((answer, alternate) => ({
+        ...answer,
+        headers: { ...answer.headers, "x-fixture-protocol-header": alternate ? "second" : "first" },
+      }))
+    ),
+    "not-run"
   );
 });
 

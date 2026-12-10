@@ -1,8 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Authorization review cases. AS-52 never treats a 5xx as an observed callback refusal. 5.10-8 needs
-// the escaped text in each sink it exercises, not several copies in one.
+// Authorization review cases. AS-52 never treats a 5xx as an observed callback refusal. For 5.10-8,
+// serialized markup alone is not evidence that the browser rendered each exercised sink inertly.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -82,17 +82,23 @@ function withHtml(html: string): AuthorizationFamily {
   };
 }
 
-test("5.10-8 passes against the stand-in", async () => {
+test("5.10-8 passes against the stand-in, which shows each submitted value as inert text", async () => {
   const result = await runLegacyFamilyCase(inertText, { families: { authorization: createAuthorizationStandIn() } });
   assert.equal(result.outcome, "pass", JSON.stringify(result));
 });
 
-test("5.10-8 does not pass when only one sink carries the escaped text, however often", async () => {
+test("5.10-8 fails when a submitted value reaches the review as a live element", async () => {
+  const live = "<h1>Reader & <Club></h1><p>Fiction & <history></p><p>A promise & <note></p>";
+  const result = await runLegacyFamilyCase(inertText, { families: { authorization: withHtml(live) } });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("5.10-8 does not treat repeated serialized text as evidence of structured sink safety", async () => {
   const escaped = "Fiction &amp; &lt;history&gt;";
   const result = await runLegacyFamilyCase(inertText, {
     families: { authorization: withHtml(`<h1>${escaped}</h1><p>${escaped}</p><p>${escaped}</p><p>${escaped}</p>`) },
   });
-  assert.equal(result.outcome, "fail", JSON.stringify(result));
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
 
 const promptNoneError = () => {

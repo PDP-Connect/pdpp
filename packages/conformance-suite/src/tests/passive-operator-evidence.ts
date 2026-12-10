@@ -23,7 +23,7 @@ import { requestCore } from "../harness/http.ts";
 import { evaluateLiveUpstreamScope } from "../harness/live-upstream-scope.ts";
 import { evaluateOwnerDelete } from "../harness/owner-delete-transcript.ts";
 import { evaluateOwnerViewSync, evaluateOwnerViewSyncRestart } from "../harness/owner-view-sync-evidence.ts";
-import type { Evaluation } from "../harness/passive-findings.ts";
+import { type Evaluation, unobserved } from "../harness/passive-findings.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, notRun, pass } from "../harness/runner.ts";
 import { evaluateAsSignedTokenStatus, evaluateRsSignedTokenStatus } from "../harness/signed-token-status.ts";
@@ -187,7 +187,19 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "recorded-sync-expansion-refusals",
     "Recorded Core changes_since lists under client and owner credentials reject expand[] and expand_limit[...] independently with HTTP 400 invalid_request, with working same-credential sync controls.",
     "syncExpansion",
-    (records, context) => evaluateSyncExpansion(records, targetStreamsUrl(context))
+    (records, context) => {
+      const evaluation = evaluateSyncExpansion(records, targetStreamsUrl(context));
+      return {
+        ...evaluation,
+        findings: evaluation.findings.map((finding) =>
+          // The shared evaluator gives this optional-label disagreement no separate finding code.
+          // It cannot decide this case, and stripping the label could credit an unrelated refusal.
+          finding.state === "violated" && finding.detail.startsWith("The refusal names ")
+            ? unobserved(finding.facet, `Refusal attribution is not established. ${finding.detail}`)
+            : finding
+        ),
+      };
+    }
   ),
   passiveCase(
     { requirementId: "AS-8" },

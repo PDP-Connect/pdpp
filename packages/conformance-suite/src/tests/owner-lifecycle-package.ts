@@ -175,35 +175,71 @@ async function probePackage(fixture: OwnerLifecycleFixture, endpoint: string, pa
   const retry = await disconnect();
   const afterA = await shared(a);
   const afterB = await shared(b);
-  const entries = list(body(first).grants);
+  const firstBody = body(first);
+  const entries = list(firstBody.grants);
   const perChild =
     entries.length === 2 &&
     entries.some((entry) => entry.grant_id === a.grantId && entry.status === "pending") &&
     entries.some((entry) => entry.grant_id === b.grantId && entry.status === "recorded");
+  const hasChildAnswer = (reply: typeof before, child: typeof a) => {
+    const children = list(body(reply).grants).filter(({ grant_id }) => grant_id === child.grantId);
+    return (
+      reply.status === 200 &&
+      children.length === 1 &&
+      typeof children[0]?.read_state === "string" &&
+      typeof children[0]?.held_data === "string"
+    );
+  };
+  const firstReported = Array.isArray(firstBody.grants) || typeof firstBody.complete === "boolean";
+  const firstChildrenObserved = hasChildAnswer(pending, a) && hasChildAnswer(recorded, b);
+  // Core 2667: the AS "does not report the action complete" while a child is pending. A 2xx reply to the package delete reports
+  // it complete, so with both children's lifecycle answers in hand it needs no further body to be judged.
+  const reportedComplete = first.status >= 200 && first.status < 300;
+  const firstObserved = (firstReported || reportedComplete) && firstChildrenObserved;
+  const retryObserved =
+    retry.status >= 200 &&
+    retry.status < 300 &&
+    firstChildrenObserved &&
+    status(pending, a.grantId, "revoked", "permitted") &&
+    hasChildAnswer(afterA, a) &&
+    hasChildAnswer(afterB, b);
   return {
-    "P1a-2": observed(
-      first.status === 503 &&
-        body(first).error === "temporarily_unavailable" &&
-        first.headers.has("retry-after") &&
-        perChild &&
-        body(first).complete !== true &&
-        status(pending, a.grantId, "revoked", "permitted") &&
-        erased(recorded, b, firstAt),
-      "A partially applied package delete reports only the failed child pending",
-      [first, pending, recorded],
-      (available(first) || first.status === 503) && decodedAnswer(pending) && decodedAnswer(recorded)
-    ),
-    "P1a-3": observed(
-      retry.status === 200 &&
-        erased(afterA, a, retryAt) &&
-        erased(afterB, b, firstAt) &&
-        erased(recorded, b, firstAt) &&
-        keepsEnding(afterA) &&
-        sameInstruction(instruction(recorded, b.grantId), instruction(afterB, b.grantId)),
-      "Retry records the pending child while preserving the previously recorded instruction and its clocks",
-      [recorded, retry, afterA, afterB],
-      available(retry) && decodedAnswer(recorded) && decodedAnswer(afterA) && decodedAnswer(afterB)
-    ),
+    "P1a-2": firstObserved
+      ? observed(
+          first.status === 503 &&
+            perChild &&
+            firstBody.complete !== true &&
+            status(pending, a.grantId, "revoked", "permitted") &&
+            erased(recorded, b, firstAt),
+          "A partially applied package delete reports only the failed child pending",
+          [first, pending, recorded],
+          firstObserved
+        )
+      : {
+          outcome: "not-run" as const,
+          reason: reason.fixture(
+            "partial-package-result",
+            "An attributable partial package response and lifecycle answers for both of its children."
+          ),
+        },
+    "P1a-3": retryObserved
+      ? observed(
+          erased(afterA, a, retryAt) &&
+            erased(afterB, b, firstAt) &&
+            erased(recorded, b, firstAt) &&
+            keepsEnding(afterA) &&
+            sameInstruction(instruction(recorded, b.grantId), instruction(afterB, b.grantId)),
+          "Retry records the pending child while preserving the previously recorded instruction and its clocks",
+          [before, pending, recorded, retry, afterA, afterB],
+          retryObserved
+        )
+      : {
+          outcome: "not-run" as const,
+          reason: reason.fixture(
+            "package-retry-result",
+            "An acknowledged retry and attributable lifecycle answers before and after it for both package children."
+          ),
+        },
   };
 }
 

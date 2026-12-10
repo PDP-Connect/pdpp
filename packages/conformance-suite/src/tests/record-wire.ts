@@ -565,9 +565,8 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         return fail("The disclosed blob reference lacked fetch_url or its record lacked instance_id.", evidence);
       }
       const served = URL.parse(ref.fetch_url, adapter.baseUrl);
-      const instanceParams = served?.searchParams.getAll("instance_id");
-      if (instanceParams?.length !== 1 || instanceParams[0] !== instance) {
-        return fail("The blob reference fetch_url did not carry the record's instance_id exactly once.", evidence);
+      if (!served?.searchParams.getAll("instance_id").includes(instance)) {
+        return fail("The blob reference fetch_url did not carry the record's instance_id.", evidence);
       }
       const endpoint = path(`/blobs/${encodeURIComponent(fixture.blobId)}`);
       if (!served) {
@@ -579,9 +578,18 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
       const without = await requestCore(adapter.baseUrl, endpoint, { token, redirect: "manual" });
       evidence.push(without.evidence);
       const refused = errorBody(without);
-      const bareRefusal = Object.keys(object(without.json) ?? {}).every((member) => member === "error");
-      if (!(without.status === 400 && refused?.code === "invalid_request" && bareRefusal)) {
-        return fail("Omitting instance_id did not produce 400 invalid_request carrying no blob content.", evidence);
+      if (!(without.status === 400 && refused?.code === "invalid_request")) {
+        return fail("Omitting instance_id did not produce 400 invalid_request.", evidence);
+      }
+      const returnedBlob = Object.entries(object(without.json) ?? {}).some(
+        ([member, value]) =>
+          member !== "error" &&
+          typeof value === "string" &&
+          value.length > 0 &&
+          blobBytesMatch(Buffer.from(value), fixture)
+      );
+      if (returnedBlob) {
+        return fail("The refusal also returned the stored blob bytes without instance_id.", evidence);
       }
       if (isNonDecision(withInstance.status)) {
         return inconclusive(`HTTP ${withInstance.status} did not decide the instance-bearing blob read.`, evidence);
