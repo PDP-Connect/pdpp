@@ -680,6 +680,7 @@ function judgeUnavailableContinuation(response: PdppResponse, evidence: readonly
 type Followed =
   | { readonly rows: Record<string, unknown>[] }
   | { readonly failure: string }
+  | { readonly expired: true }
   | { readonly unavailable: string };
 
 /** Follow page cursors until a terminal page, a violation, or an unobservable continuation. */
@@ -699,6 +700,11 @@ async function followToTerminal(
     evidence.push(response.evidence);
     const data = rows(response.json);
     const envelope = object(response.json);
+    // Core 315, 321 and 2599: a server that cannot keep the session's state fails it with 410 cursor_expired, and
+    // the client starts again from `beginning`. That is a path to follow, not a verdict.
+    if (isCursorExpired(response)) {
+      return { expired: true };
+    }
     const unavailable = continuationUnavailable(response);
     if (unavailable) {
       return { unavailable };
@@ -775,25 +781,61 @@ async function checkDeletionAfterPageOne(context: CaseContext, semantics: Fixtur
   const gone = await read.detail(victim);
   evidence.push(gone.evidence);
   // The later pages are judged whatever the direct read said: a record served after its deletion decides the case.
-  const followed = await followToTerminal(
-    context,
-    fixture,
-    { ...query, changes_since: "beginning" },
-    body.next_cursor,
-    writes.length,
-    evidence
-  );
-  if ("unavailable" in followed) {
+  const sessionQuery = { ...query, changes_since: "beginning" };
+  let followed = await followToTerminal(context, fixture, sessionQuery, body.next_cursor, writes.length, evidence);
+  let later: Record<string, unknown>[];
+  let fresh: Record<string, unknown>[] | undefined;
+  if ("expired" in followed) {
+    // Core 321: the client starts again from `beginning`. The fresh session is judged in place of the old one.
+    const restart = await ownerList(context, fixture, { ...sessionQuery, limit: String(writes.length) });
+    evidence.push(restart.evidence);
+    const restartBody = object(restart.json);
+    const restartRows = rows(restart.json);
+    if (restart.status !== 200 || !restartRows || restartBody?.has_more === undefined) {
+      return inconclusive(
+        `The server answered 410 cursor_expired, and a fresh beginning session then gave HTTP ${restart.status} instead of its records.`,
+        evidence
+      );
+    }
+    if (restartBody.has_more === false && typeof restartBody.next_changes_since !== "string") {
+      return fail("The terminal page of the fresh beginning session did not carry next_changes_since.", evidence);
+    }
+    followed =
+      restartBody.has_more === true && typeof restartBody.next_cursor === "string"
+        ? await followToTerminal(
+            context,
+            fixture,
+            { ...sessionQuery, limit: String(writes.length) },
+            restartBody.next_cursor,
+            writes.length,
+            evidence
+          )
+        : { rows: [] };
+    if ("expired" in followed || "unavailable" in followed) {
+      return inconclusive("The fresh beginning session could not be followed to its end.", evidence);
+    }
+    if ("failure" in followed) {
+      return fail(followed.failure, evidence);
+    }
+    fresh = [...restartRows, ...followed.rows];
+    later = fresh;
+  } else if ("unavailable" in followed) {
     return inconclusive(followed.unavailable, evidence);
-  }
-  if ("failure" in followed) {
+  } else if ("failure" in followed) {
     return fail(followed.failure, evidence);
+  } else {
+    later = followed.rows;
   }
-  const later = followed.rows;
   if (later.some((row) => row.id === victim)) {
-    return fail("A record deleted after page one was served on a later page of the same session.", evidence);
+    return fail(
+      fresh
+        ? "A record deleted after page one was served by a fresh beginning session started after cursor_expired."
+        : "A record deleted after page one was served on a later page of the same session.",
+      evidence
+    );
   }
-  const ids = [served, ...later.map((row) => String(row.id))];
+  // A restarted session serves the first record again itself, so its ids stand alone.
+  const ids = fresh ? later.map((row) => String(row.id)) : [served, ...later.map((row) => String(row.id))];
   if (gone.status !== 404) {
     return inconclusive("The deleted record was still directly readable, so the deletion was not committed.");
   }
