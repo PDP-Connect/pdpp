@@ -12,7 +12,7 @@ import { reason } from "../report/verdict.ts";
 type Document = Readonly<Record<string, unknown>>;
 type Change = (revision: string) => Document;
 
-const source = { id: "urn:pdpp:conformance:library", kind: "connector" };
+export const source = { id: "urn:pdpp:conformance:library", kind: "connector" };
 const display = { name: { EN: "Library", es: "Biblioteca" }, default_language: "en" };
 const schema = {
   $schema: "https://json-schema.org/draft/2020-12/schema",
@@ -42,7 +42,7 @@ const books = {
 };
 const history = { ...books, name: "checkout_history", semantics: "append_only" };
 
-function declaration(revision: string, changes: Document = {}): Document {
+export function declaration(revision: string, changes: Document = {}): Document {
   return structuredClone({
     protocol_version: "0.1.0",
     source,
@@ -54,7 +54,7 @@ function declaration(revision: string, changes: Document = {}): Document {
   });
 }
 
-const editBooks =
+export const editBooks =
   (changes: Document): Change =>
   (revision) =>
     declaration(revision, { streams: [{ ...books, ...changes }, history] });

@@ -1478,7 +1478,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const results = await Promise.all(
       applicable.map(async (vector) => {
         const result = await client.direct([selection()], { ui_locales: vector.locale });
-        const review = await reviewFrom(family, result, vector.language ? { language: vector.language } : {});
+        // The entry answers are part of what this vector's verdict rests on, so they are marked as deciding.
+        const review = await decidingRun(() =>
+          reviewFrom(family, result, vector.language ? { language: vector.language } : {})
+        );
         const expected = { member: "display.name", language: vector.tag, text: vector.label };
         const finished = await review.finish("approve", review.revision);
         const accepted = !!callback(finished, family.client)?.get("code");
@@ -1491,6 +1494,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
           : undefined;
         return {
           accepted,
+          locale: vector.locale,
+          entryRefusals: review.entryRefusals ?? [],
           expected,
           surfaces,
           directional:
@@ -1544,6 +1549,23 @@ export const AUTHORIZATION_REVIEW_CASES = [
           : language.outcome === "pass"
             ? observed("Localized consent and immutable approval record", false, "", `The retained consent evidence differed from the shown label (${describe("retained")}).`)
             : language;
+    // Core 1073: the request is a hint, "The AS ignores each tag it cannot parse", and the AS does not reject it for its
+    // language. An entry that refused a vector's request is a refusal of that duty at that entry, whatever the other entries did.
+    const refusedEntries = results.flatMap(({ locale, entryRefusals }) =>
+      entryRefusals.map(
+        ({ entry, status, errorCode }) =>
+          `${entry} answered HTTP ${status}${errorCode ? ` ${errorCode}` : ""} to a request with ui_locales "${locale}"`
+      )
+    );
+    const noRejection: AssertionOutcome =
+      refusedEntries.length > 0
+        ? observed(
+            "Each entry's answer to requests with unparseable or unsupported ui_locales tags",
+            false,
+            "",
+            `${refusedEntries.join("; ")}. Core 1073 has the AS ignore a tag it cannot parse and not reject the request for its language.`
+          )
+        : language;
     const direction = directionVerdict(
       results.some(({ directional }) => directional === false)
         ? false
@@ -1552,6 +1574,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     return {
       byRecord: {
         ...Object.fromEntries(LOCALIZED_DISPLAY_RECORDS.map((id) => [id, language])),
+        "AS-34b": noRejection,
         "AS-34c": binding,
         "AS-34d": binding,
         "7.2-12": binding,

@@ -41,6 +41,12 @@ export interface AuthorizationReview {
     readonly language: string | null;
     readonly mode: AuthorizationReviewTerms["accessMode"] | null;
   };
+  /**
+   * Entries other than the one that opened this review that refused the same client request, as the product answered them
+   * (for example an owner page's own request-push route). Absent when none refused. Each is judged apart from the entry the
+   * review came from.
+   */
+  readonly entryRefusals?: readonly { readonly entry: string; readonly errorCode?: string; readonly status: number }[];
   readonly earlierSteps?: readonly { readonly label: DeclarationLabel; readonly affectedChoice: boolean }[];
   /** Only for the authenticated reviewer. */
   readonly eligibilityExplanation?: string;
