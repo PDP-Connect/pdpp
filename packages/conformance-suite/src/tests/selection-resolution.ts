@@ -1482,9 +1482,15 @@ export const SELECTION_RESOLUTION_CASES = [
         return inconclusive(`The empty-stream authorization returned HTTP ${outcome.status}, which is not a decision.`);
       }
       const row = singleStream(grant?.streams);
+      // The window is judged as instants: how a bound is written (`:00Z` or `:00.000Z`) is another case's duty.
+      const window = object(row?.time_constraint);
+      const sameInstant = (issued: unknown, asked: string) => compareConsentTimes(issued, asked, "date-time") === 0;
       return row?.name === stream.name &&
         exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]) &&
-        isDeepStrictEqual(row.time_constraint, { field: FIXTURE.instantField, type: "date-time", ...ORDINARY_INSTANT_RANGE })
+        window?.field === FIXTURE.instantField &&
+        window.type === "date-time" &&
+        sameInstant(window.since, ORDINARY_INSTANT_RANGE.since) &&
+        sameInstant(window.until, ORDINARY_INSTANT_RANGE.until)
         ? pass(decisive(outcome))
         : fail(
             "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records."
