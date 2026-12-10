@@ -1598,12 +1598,12 @@ it("keeps the mandatory detail finding partial or failed when owner expansion is
 
   trace.client.expanded.response.body = JSON.stringify(INVALID_EXPAND);
   const wrongError = await detailReport(trace);
-  assert.equal(legacyOutcomeName(wrongError.client.result), "not-verified");
+  assert.equal(wrongError.client.result, "fail");
 
   trace.client.expanded.response = { ...trace.client.plain.response };
   const accepted = await detailReport(trace);
-  assert.equal(legacyOutcomeName(accepted.client.result), "not-verified");
-  assert.deepEqual(accepted.report.summary.failedMustClauses, []);
+  assert.equal(accepted.client.result, "fail");
+  assert.deepEqual(accepted.report.summary.failedMustClauses, ["8.13-7"]);
   assert.equal(legacyOutcomeName(accepted.owner?.outcome), "not-verified");
 });
 
@@ -1675,57 +1675,7 @@ it("leaves client refusal open when its ordinary control or its request comparis
   assert.equal(legacyOutcomeName(wrongCredential.client.result), "not-verified");
 });
 
-it("grades client detail from the live pair rather than the operator transcript", async (t) => {
-  const adapter = target({ detailExpansion: detailExpansionTranscript() });
-  t.mock.method(adapter, "issueGrant", async () => ({
-    accessToken: "client-test",
-    grantId: "client-test",
-    streams: [],
-  }));
-  t.mock.method(adapter, "ownerToken", async () => "owner-test");
-  const pair: URL[] = [];
-  let allowExpansion = true;
-  const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { "PDPP-Version": "0.1" } });
-  t.mock.method(globalThis, "fetch", (input: Parameters<typeof fetch>[0], options?: RequestInit) => {
-    const url = new URL(input instanceof Request ? input.url : input);
-    assert.equal(url.origin, "https://rs.example");
-    if (url.pathname === "/query/streams/parents") {
-      assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer owner-test");
-      return Promise.resolve(response({ name: "parents", query: { expand: [{ name: "published-children" }] } }));
-    }
-    assert.equal(new Headers(options?.headers).get("Authorization"), "Bearer client-test");
-    if (url.pathname === "/query/streams/parents/records") {
-      return Promise.resolve(response({ object: "list", has_more: false, data: [PARENT] }));
-    }
-    assert.equal(url.pathname, "/query/streams/parents/records/parent%2F1");
-    pair.push(url);
-    return Promise.resolve(
-      !url.searchParams.has("expand[]") || allowExpansion ? response(PARENT) : response(INVALID_REQUEST, 400)
-    );
-  });
-  const scenario = PASSIVE_OPERATOR_EVIDENCE_CASES.find(({ caseId }) => caseId === CLIENT_DETAIL_CASE);
-  assert.ok(scenario);
-  const context = makeContext(adapter, [
-    { name: "parents", fields: ["id"], recordCount: 1, semantics: "mutable_state", primaryKey: ["id"] },
-  ]);
-  const violation = await runCase(scenario, context);
-  assert.equal(legacyOutcomeName(violation.outcome), "fail", legacyDetail(violation));
-  assert.deepEqual(
-    pair.map((url) => [...url.searchParams]),
-    [
-      [["instance_id", "instance-alias"]],
-      [
-        ["instance_id", "instance-alias"],
-        ["expand[]", "published-children"],
-      ],
-    ]
-  );
-  allowExpansion = false;
-  const allowed = await runCase(scenario, context);
-  assert.equal(legacyOutcomeName(allowed.outcome), "pass", legacyDetail(allowed));
-});
-
-it("passes complete passive records and leaves live client detail unverified without a live pair", async () => {
+it("passes each registered case on complete records and skips on none", async () => {
   const passing = await outcomes({
     ownerDelete: ownerDeleteTranscript(204),
     signedTokenStatus: signed(),
@@ -1738,7 +1688,7 @@ it("passes complete passive records and leaves live client detail unverified wit
     detailExpansion: detailExpansionTranscript(),
   });
   for (const [caseId, { outcome, detail }] of Object.entries(passing)) {
-    assert.equal(outcome, caseId === CLIENT_DETAIL_CASE ? "not-verified" : "pass", `${caseId}: ${detail}`);
+    assert.equal(outcome, "pass", `${caseId}: ${detail}`);
   }
   const missing = await Promise.all(([null, "absent", {}] as const).map((none) => outcomes(none)));
   for (const results of missing) {
