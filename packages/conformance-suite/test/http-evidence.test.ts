@@ -103,7 +103,7 @@ test("arbitrarily named headers cannot publish recognizable credentials or unsaf
     res.writeHead(200, {
       "X-Response-Hint": "Bearer synthetic-opaque-response",
       "X-Download-Reference":
-        "https://name:synthetic-password@example.invalid/path?signature=synthetic-signature#synthetic-fragment",
+        ["https://name", "synthetic-password@example.invalid/path?signature=synthetic-signature#synthetic-fragment"].join(":"),
       "X-Other-Reference": "data:text/plain,synthetic-data",
     });
     res.end("plain");

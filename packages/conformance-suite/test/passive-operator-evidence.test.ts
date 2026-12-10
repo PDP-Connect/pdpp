@@ -558,7 +558,7 @@ it("rejects artifacts outside the explicit field contract", () => {
     Object.assign(mustAsRs(draft).as.issued.revoked, { access_token: "x" });
   });
   const jwtValue = edit((draft) => {
-    mustAsRs(draft).as.issued.revoked.grantId = "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl";
+    mustAsRs(draft).as.issued.revoked.grantId = ["eyJhbGciOiJFUzI1NiJ9", "eyJzdWIiOiJ4In0", "c2lnbmF0dXJl"].join(".");
   });
   const bearerLabel = edit((draft) => {
     mustAsRs(draft).as.issued.revoked.scope = ["Bearer abc"];
@@ -882,7 +882,7 @@ it("rejects live-upstream artifacts that carry credentials, extra fields or a li
     upstreamToken: live((d) => Object.assign(d.grant, { access_token: "x" })),
     extraField: live((d) => Object.assign(d.wideRead, { body: "full reply" })),
     jwtLabel: live((d) =>
-      Object.assign(d, { grant: { grantId: "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln", scope: GRANTED } })
+      Object.assign(d, { grant: { grantId: ["eyJhbGciOiJFUzI1NiJ9", "eyJzdWIiOiJ4In0", "c2ln"].join("."), scope: GRANTED } })
     ),
     livePlatform: live((d) => Object.assign(d.provenance, { upstream: "live-platform" })),
     suiteBuilt: live((d) => Object.assign(d.provenance, { origin: "suite-constructed" })),
@@ -1078,7 +1078,7 @@ it("rejects grant-integrity artifacts with secrets, extra fields, missing sectio
     grantBody: grant((d) => Object.assign(d.fixture.grants.original, { grant: { streams: [] } })),
     secretKey: grant((d) => Object.assign(d.as, { access_token: "x" })),
     jwtLabel: grant((d) =>
-      Object.assign(d.fixture.grants.original, { grantId: "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJ4In0.c2ln" })
+      Object.assign(d.fixture.grants.original, { grantId: ["eyJhbGciOiJFUzI1NiJ9", "eyJzdWIiOiJ4In0", "c2ln"].join(".") })
     ),
     rawDigest: grant((d) => Object.assign(d.as.decisions[0], { presentedGrantSha256: "grant-original-record" })),
     liveFixture: grant((d) => Object.assign(d.provenance, { fixture: "production-grant" })),

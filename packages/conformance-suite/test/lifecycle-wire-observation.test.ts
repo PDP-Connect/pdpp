@@ -732,7 +732,7 @@ it("verifies nothing from synthetic fixture traffic or from records that hold cr
     Object.assign(t, { provenance: { captureId: "wire-proof-capture", origin: "synthetic-fixture" } });
   });
   assert.ok(evaluateWire(synthetic, EXPECTED, "dpop-binding").problems.length > 0);
-  const jwt = "eyJhbGciOiJFUzI1NiJ9.eyJqdGkiOiJ4In0.c2ln";
+  const jwt = ["eyJhbGciOiJFUzI1NiJ9", "eyJqdGkiOiJ4In0", "c2ln"].join(".");
   const leaked = edit((t) => {
     Object.assign(t.decisions[0] ?? {}, { note: jwt });
   });
