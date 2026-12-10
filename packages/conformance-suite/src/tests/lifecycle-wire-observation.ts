@@ -11,12 +11,15 @@ import { request } from "../harness/http.ts";
 import type { LifecycleWireTrace, WireEvaluation, WireGroup } from "../harness/lifecycle-wire-trace.ts";
 import { evaluateWire } from "../harness/lifecycle-wire-trace.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { givenSelection } from "./client-observation.ts";
 import { registerHeldDataReadback } from "./held-data-readbacks.ts";
 import { deploymentCase, lifecycleProvenance, object } from "./lifecycle-case.ts";
 
+const DPOP_ALGORITHMS = "dpop_signing_alg_values_supported";
+const CLIENT_AUTH_METHODS = "token_endpoint_auth_methods_supported";
 const AUTHORITY_SCOPE = /(?:^| )(?:read|processing)(?: |$)/u;
 const SENTENCE_END = /\.$/u;
 
@@ -44,8 +47,73 @@ export function wireVerdict(evaluation: WireEvaluation) {
   return pass();
 }
 
+const JWT_ASSERTION_METHODS: ReadonlySet<unknown> = new Set(["private_key_jwt", "client_secret_jwt"]);
+
+/**
+ * Core 2660: an unsupported optional capability is reported not applicable, with metadata evidence. The DPoP
+ * groups need `dpop_signing_alg_values_supported`. The assertion group needs a JWT client-authentication method
+ * in `token_endpoint_auth_methods_supported`; an absent member means RFC 8414's default, client_secret_basic.
+ * Any other shape of the member is left to the existing path.
+ */
+function unsupportedCapability(
+  group: WireGroup,
+  metadata: { readonly json: unknown; readonly evidence: Evidence },
+  metadataUrl: string
+): CaseVerdict | undefined {
+  const wire = object(metadata.json);
+  if (group === "dpop-binding" || group === "dpop-checks") {
+    const algorithms = wire[DPOP_ALGORITHMS];
+    if (!(algorithms === undefined || (Array.isArray(algorithms) && algorithms.length === 0))) {
+      return undefined;
+    }
+    return notApplicable(
+      "Core 1713: the observed authorization-server metadata advertises no DPoP signing algorithm, so no token is bound to a key. Core 2660 applies.",
+      {
+        condition: { coreLine: 1713, condition: "The AS binds a token to a key under RFC 9449 (DPoP)" },
+        evidence: [
+          {
+            source: metadataUrl,
+            observation: `${DPOP_ALGORITHMS} is ${algorithms === undefined ? "absent" : "empty"} in the authorization-server metadata.`,
+          },
+        ],
+      },
+      [metadata.evidence]
+    );
+  }
+  if (group === "assertion") {
+    const methods = wire[CLIENT_AUTH_METHODS];
+    if (
+      !(methods === undefined || (Array.isArray(methods) && !methods.some((value) => JWT_ASSERTION_METHODS.has(value))))
+    ) {
+      return undefined;
+    }
+    return notApplicable(
+      "Core 1715: the observed authorization-server metadata advertises no JWT client-authentication method, so no client authenticates with a JWT assertion. Core 2660 applies.",
+      {
+        condition: {
+          coreLine: 1715,
+          condition: "The AS accepts client authentication with a JWT assertion (RFC 7523)",
+        },
+        evidence: [
+          {
+            source: metadataUrl,
+            observation: `${CLIENT_AUTH_METHODS} is ${methods === undefined ? "absent (RFC 8414 default client_secret_basic)" : JSON.stringify(methods)} in the authorization-server metadata; it lists neither private_key_jwt nor client_secret_jwt.`,
+          },
+        ],
+      },
+      [metadata.evidence]
+    );
+  }
+  return undefined;
+}
+
 const wireCase = (requirementId: string, suffix: string, assertion: string, group: WireGroup) =>
   deploymentCase(requirementId, suffix, assertion, "adapter-observed", async (fixture) => {
+    const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+    const absent = metadata.status === 200 ? unsupportedCapability(group, metadata, fixture.metadataUrl) : undefined;
+    if (absent) {
+      return absent;
+    }
     if (!fixture.wireTrace) {
       return notRun(
         reason.control(
@@ -54,7 +122,6 @@ const wireCase = (requirementId: string, suffix: string, assertion: string, grou
         )
       );
     }
-    const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     const wire = object(metadata.json);
     const { issuer, pdpp_grant_lifecycle_endpoint: published } = wire;
     if (metadata.status !== 200 || typeof issuer !== "string" || typeof published !== "string") {
