@@ -436,8 +436,10 @@ async function setupControl(fixture: SelectionFixture) {
 }
 
 /** The grant a field-only narrowing issues: the stream's requested time window is unchanged. */
+// The grant a client receives names the client's own handle for the instance, never the owner-side instance id, so the
+// control checks for one client-facing handle, as the plain-review cases do (Core 1429).
 const setupGrant = (grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture) =>
-  narrowedGrant(grant, fixture, undefined, DATE_RANGE);
+  narrowedGrant(grant, fixture, oneInstanceHandle, DATE_RANGE);
 const setupRow = (value: unknown, fixture: SelectionFixture) => exactRow(value, fixture, undefined, DATE_RANGE);
 
 /**
