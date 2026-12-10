@@ -52,10 +52,10 @@ export const OWNER_BLOB_SCOPE_CASE = defineCase(
       reason.fixture("independently-known-bytes-owner-blob", "Independently known bytes for the owner blob.")
     );
     const seen = new Observation("Owner blob fetch under independently scoped credentials", true);
-    const detail = (token: string, stream: string, id: string) =>
+    const detail = (token: string, stream: string, id: string, instanceId = blob.instanceId) =>
       seen.get(family, `/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, {
         token,
-        query: { instance_id: blob.instanceId },
+        query: { instance_id: instanceId },
       });
     const fetchBlob = (token: string) =>
       seen.raw(family, `${family.queryBase}/blobs/${encodeURIComponent(blob.id)}`, {
@@ -82,8 +82,19 @@ export const OWNER_BLOB_SCOPE_CASE = defineCase(
         "A known owner scope authorizing record reads and blob fetches."
       )
     );
+    // Only the dimensions the target arranged are judged. A server with one owner subject has no subject credential,
+    // and one whose owner token route offers no operation restriction has no operation credential; each missing arm is
+    // named in the observation, never counted as a pass.
+    const arranged = dimensions.filter((dimension) => scope.restrictions.some((arm) => arm.dimension === dimension));
+    established(
+      arranged.length > 0,
+      reason.fixture("independently-arranged-restriction", "An independently arranged owner restriction.")
+    );
+    for (const dimension of dimensions.filter((axis) => !arranged.includes(axis))) {
+      seen.cite(`No owner credential restricted by ${dimension} alone was arranged, so that scope was not exercised.`);
+    }
     const probes = await settleResourceRequests(
-      dimensions.map(async (dimension) => {
+      arranged.map(async (dimension) => {
         const restricted = needed(
           scope.restrictions.find((arm) => arm.dimension === dimension),
           reason.fixture("independently-arranged-restriction", `An independently arranged ${dimension} restriction.`)
@@ -98,7 +109,8 @@ export const OWNER_BLOB_SCOPE_CASE = defineCase(
                       restricted.operations.includes("record")
                     )
                   : scope.authorized.identity[axis] !== restricted.identity[axis];
-              return changed === (axis === dimension);
+              // A connection belongs to one source, so a credential for another source may name another connection too.
+              return (dimension === "source" && axis === "connection") || changed === (axis === dimension);
             }),
           reason.fixture("owner-blob-credential-changing-only", `An owner blob credential changing only ${dimension}.`)
         );
@@ -116,7 +128,7 @@ export const OWNER_BLOB_SCOPE_CASE = defineCase(
             restricted.control,
             reason.fixture("record-readable-alternate-scope", `A record readable in the alternate ${dimension} scope.`)
           );
-          const reply = await detail(restricted.token, control.stream, control.id);
+          const reply = await detail(restricted.token, control.stream, control.id, control.instanceId);
           established(
             decodedRecordReply(reply, control.id) && matchesResourceError(original, "not_found"),
             reason.fixture(
