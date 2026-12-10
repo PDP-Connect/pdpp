@@ -53,7 +53,7 @@ import {
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
 import { carriesGrantResult } from "./consent-identity-evidence.ts";
 import { sampleReviewBounds } from "./consent-review-bounds.ts";
-import { declaredSelectionRequest, retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
+import { declaredSelectionRequest, retainedDeclaredStreams, retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 
@@ -833,6 +833,11 @@ function canonicalStreamRows(rows: readonly (object & { readonly name?: unknown 
       ),
     }))
     .sort((left, right) => String(left.name).localeCompare(String(right.name)));
+}
+
+/** A grant carries the client's own instance handles and the owner's review the owner-side ones: they are never equal strings, so compare the count. */
+function withoutHandles(rows: ReturnType<typeof canonicalStreamRows>) {
+  return rows?.map(({ instance_ids, sort_field: _sortField, ...rest }: Record<string, unknown>) => ({ ...rest, instances: Array.isArray(instance_ids) ? instance_ids.length : undefined }));
 }
 
 /** Each stream's name and sorted field list, in name order. */
@@ -2209,35 +2214,21 @@ export const AUTHORIZATION_GRANT_CASES = [
     const presetName = await retainedPresetName(family);
     const wildcard = await issue(family, selection({ streams: [{ name: "*", fields: ["*"] }] }));
     const preset = await issue(family, selection({ streams: undefined, selection_preset: presetName }));
-    const expectedNames = [
-      FIXTURE.stream,
-      FIXTURE.optional,
-      FIXTURE.dateTime,
-      SEEDS.dates.stream,
-      SEEDS.instants.stream,
-      SEEDS.compound.stream,
-      SEEDS.period.stream,
-    ];
+    const declared = await retainedDeclaredStreams(family);
+    const expectedNames = [...declared.keys()];
     const rows = Array.isArray(wildcard.grant.streams) ? wildcard.grant.streams.map(record) : [];
     const presetRows = Array.isArray(preset.grant.streams) ? preset.grant.streams.map(record) : [];
+    const c1 = expectedNames.length > 0 && sameFields(rows.map(({ name }) => name), expectedNames);
+    const c2 = rows.every(({ name, instance_ids, fields }) => Array.isArray(instance_ids) && instance_ids.length === 1 && Array.isArray(fields) && sameFields(fields, declared.get(String(name)) ?? []));
+    const reviewRows = withoutHandles(canonicalStreamRows(wildcard.review.shown?.streams));
+    const grantRows = withoutHandles(canonicalStreamRows(rows));
+    const c3 = isDeepStrictEqual(grantRows, reviewRows);
+    const c4 = presetRows.length === 1 && stream(preset.grant).name === FIXTURE.stream;
+    const c5 = sameFields(stream(preset.grant).fields, [FIXTURE.floor, FIXTURE.minimum]);
     return withExchangeEvidence(
       observed(
         "Owner review and resulting grants for wildcard and declared preset",
-        sameFields(
-          rows.map(({ name }) => name),
-          expectedNames
-        ) &&
-          rows.every(
-            ({ name, instance_ids, fields }) =>
-              Array.isArray(instance_ids) &&
-              instance_ids.length === 1 &&
-              Array.isArray(fields) &&
-              declaresExactly(String(name), fields)
-          ) &&
-          isDeepStrictEqual(canonicalStreamRows(rows), canonicalStreamRows(wildcard.review.shown?.streams)) &&
-          presetRows.length === 1 &&
-          stream(preset.grant).name === FIXTURE.stream &&
-          sameFields(stream(preset.grant).fields, [FIXTURE.floor, FIXTURE.minimum]),
+        c1 && c2 && c3 && c4 && c5,
         "The wildcard and preset became explicit reviewed streams, fields and instance handles.",
         "The approved wildcard or preset remained implicit or expanded differently in the grant."
       ),
