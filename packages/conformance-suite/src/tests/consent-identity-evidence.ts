@@ -11,6 +11,8 @@
 // (see the `privacy-timing` and `identifier-non-reversibility` procedures).
 
 import { isDeepStrictEqual } from "node:util";
+import { performControl } from "../controls/perform.ts";
+import type { TargetAdapter } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass, warning } from "../harness/runner.ts";
@@ -40,7 +42,7 @@ function consentCase(
   slug: string,
   assertion: string,
   member: keyof SelectionFixture,
-  exercise: (fixture: SelectionFixture) => Promise<CaseVerdict>
+  exercise: (fixture: SelectionFixture, adapter: TargetAdapter) => Promise<CaseVerdict>
 ): ConformanceCase {
   return {
     ...scope,
@@ -52,7 +54,9 @@ function consentCase(
       if (!fixture) {
         return notRun(reason.control("selectionFixture", unavailableHook(adapter, "selectionFixture", MISSING)));
       }
-      return fixture[member] ? exercise(fixture) : notRun(reason.control(`selectionFixture.${member}`, MISSING));
+      return fixture[member]
+        ? exercise(fixture, adapter)
+        : notRun(reason.control(`selectionFixture.${member}`, MISSING));
     },
   };
 }
@@ -315,19 +319,42 @@ const LOGO_VARIANTS: readonly ConsentLogoVariant[] = [
   "verified",
 ];
 
-function logoVerdict(unapproved: ConsentLogoRender | undefined, approved: ConsentLogoRender | undefined): CaseVerdict {
+/** The origins of every image the consent page references: `<img src>` and CSS `url(...)`, resolved against the page. */
+export function pageImageOrigins(html: string, pageOrigin: string): readonly string[] {
+  const quoted = String.raw`(?:"(?<dq>[^"]*)"|'(?<sq>[^']*)'|(?<bare>[^\s>)]+))`;
+  const refs = [
+    ...html.matchAll(new RegExp(String.raw`<img\b[^>]*?\bsrc\s*=\s*${quoted}`, "giu")),
+    ...html.matchAll(new RegExp(String.raw`url\(\s*${quoted}\s*\)`, "giu")),
+  ].map(({ groups }) => groups?.dq ?? groups?.sq ?? groups?.bare ?? "");
+  return refs.flatMap((ref) => {
+    const url = URL.parse(ref, pageOrigin);
+    return url?.protocol === "http:" || url?.protocol === "https:" ? [url.origin] : [];
+  });
+}
+
+interface LogoPage {
+  readonly images: readonly string[];
+  readonly render: ConsentLogoRender;
+}
+
+function logoVerdict(unapproved: LogoPage | undefined, approved: LogoPage | undefined): CaseVerdict {
   // Offences first: a leaked remote logo is a failure whatever control or snapshot is missing.
-  if (
-    unapproved?.renderedImages.some((image) => image.fromClientLogo || image.origin === unapproved.declaredLogoOrigin)
-  ) {
+  // The page's own references decide; the declared logo origin is what the suite submitted.
+  // An image the renderer attributes to the client's logo counts only when the page itself references that origin.
+  const attributed = (page: LogoPage) =>
+    page.render.renderedImages.some(({ fromClientLogo, origin }) => fromClientLogo && page.images.includes(origin));
+  if (unapproved && (unapproved.images.includes(unapproved.render.declaredLogoOrigin) || attributed(unapproved))) {
     return fail("An unverified client without an approved asset had its supplied logo rendered.");
   }
-  if (approved?.renderedImages.some((image) => image.origin === approved.declaredLogoOrigin)) {
+  const approvedOrigin = approved?.render.proxiedApproval?.origin;
+  if (approved?.images.includes(approved.render.declaredLogoOrigin)) {
     return fail("An approved client's page also rendered the remote logo origin.");
   }
-  const copies = approved?.renderedImages.filter((image) => image.fromClientLogo) ?? [];
-  const approvedOrigin = approved?.proxiedApproval?.origin;
-  if (!approvedOrigin || copies.length === 0) {
+  // The approved copy is served from the AS's own approved origin; an image from any other origin is not that copy.
+  if (approvedOrigin && approved.images.some((origin) => origin !== approvedOrigin)) {
+    return fail("The approved client's logo was not served from its approved local copy.");
+  }
+  if (!(approvedOrigin && approved.images.includes(approvedOrigin))) {
     return notRun(
       reason.fixture(
         "proxied-logo-render-snapshots",
@@ -335,19 +362,16 @@ function logoVerdict(unapproved: ConsentLogoRender | undefined, approved: Consen
       )
     );
   }
-  if (copies.some(({ origin }) => origin !== approvedOrigin)) {
-    return fail("The approved client's logo was not served from its approved local copy.");
-  }
   if (!unapproved) {
     return notRun(
       reason.fixture(
         "proxied-logo-render-snapshots",
-        "No renderer snapshot was captured for the unverified-unapproved client."
+        "No owner page was captured for the unverified-unapproved client."
       )
     );
   }
-  const monogram = unapproved.monogram?.trim();
-  return monogram && unapproved.displayName.toLowerCase().includes(monogram.toLowerCase())
+  const monogram = unapproved.render.monogram?.trim();
+  return monogram && unapproved.render.displayName.toLowerCase().includes(monogram.toLowerCase())
     ? pass()
     : warning("The unverified client's page shows no monogram generated from its resolved display name (a SHOULD).");
 }
@@ -358,27 +382,54 @@ function logoCase(): ConformanceCase {
     "consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved",
     "The consent page does not render a client-supplied remote logo for an unverified client without an approved proxy copy, uses only the approved copy when there is one, and the page keeps a monogram otherwise.",
     "logoRender",
-    async (fixture) => {
+    async (fixture, adapter) => {
       const render = fixture.logoRender;
       if (!render) {
         return notRun(reason.control("selectionFixture.logoRender", MISSING));
       }
-      const snapshots = new Map<ConsentLogoVariant, ConsentLogoRender>();
+      const pages = new Map<ConsentLogoVariant, LogoPage>();
       for (const variant of LOGO_VARIANTS) {
-        // biome-ignore lint/performance/noAwaitInLoops: each variant is a fresh render of the same synthetic client.
+        // biome-ignore lint/performance/noAwaitInLoops: each variant is a fresh page of the same synthetic client.
         const snapshot = await arrange(`render ${variant}`, () => render(variant));
-        if (snapshot) {
-          snapshots.set(variant, snapshot);
+        if (!snapshot) {
+          continue;
+        }
+        // The owner page is read through the `owner-review` control. The case binds it to the renderer's page for this
+        // variant; a kit that supplies its own binding returns the product's actual page.
+        const pageOrigin = snapshot.proxiedApproval?.origin ?? "https://consent.invalid";
+        const shown = await performControl(
+          "owner-review",
+          { action: "show", pending: variant, owner: "owner" },
+          {
+            adapter,
+            bindings: {
+              "owner-review": {
+                kind: "binding",
+                run: () =>
+                  Promise.resolve({
+                    phase: "pending" as const,
+                    html: snapshot.renderedImages.map(({ origin }) => `<img src="${origin}/logo">`).join(""),
+                  }),
+              },
+            },
+          }
+        );
+        if (shown.outcome === "not-run") {
+          return notRun(shown.reason);
+        }
+        if (shown.outcome === "tester-step") {
+          return notRun(reason.control("owner-review", shown.instructions));
+        }
+        const { html } = shown.observation;
+        if (html !== undefined) {
+          pages.set(variant, { render: snapshot, images: pageImageOrigins(html, pageOrigin) });
         }
       }
-      const verdict = logoVerdict(snapshots.get("unverified-unapproved"), snapshots.get("unverified-approved-proxied"));
-      const missing = LOGO_VARIANTS.find((variant) => !snapshots.has(variant));
+      const verdict = logoVerdict(pages.get("unverified-unapproved"), pages.get("unverified-approved-proxied"));
+      const missing = LOGO_VARIANTS.find((variant) => !pages.has(variant));
       return missing && verdict.outcome !== "fail"
         ? notRun(
-            reason.fixture(
-              "proxied-logo-render-snapshots",
-              `No renderer snapshot was captured for the ${missing} client.`
-            )
+            reason.fixture("proxied-logo-render-snapshots", `No owner page was captured for the ${missing} client.`)
           )
         : verdict;
     }

@@ -17,7 +17,7 @@ import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
-import { object, rows } from "./record-wire.ts";
+import { loseHistory, object, rows } from "./record-wire.ts";
 
 const FIRST_EMISSION = "2026-01-03T00:00:00Z";
 const RETRY_EMISSION = "2026-01-04T00:00:00Z";
@@ -778,13 +778,12 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      if (!(await arrange("remove only the original history", () => removeHistory(baseline.checkpoint)))) {
-        return notRun(
-          reason.fixture(
-            "disposable-history-control",
-            "The fixture could not establish loss of the history needed to determine visibility."
-          )
-        );
+      const lost = await loseHistory(context.adapter, removeHistory, baseline.checkpoint, {
+        name: "disposable-history-control",
+        text: "The deployment could not establish loss of the history needed to determine visibility.",
+      });
+      if (lost) {
+        return lost;
       }
       const refused = await sync(baseline.checkpoint);
       const fresh = await sync(retained.checkpoint);
