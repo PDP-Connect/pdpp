@@ -97,3 +97,41 @@ test("a named legacy case reads the disposable adapter, and a launch failure is 
   assert.notEqual(result.outcome, "pass");
   assert.equal(seen.length, 1);
 });
+
+test("a case reads the streams the disposable server's arrangement returns, and a failed arrangement is a stop", async () => {
+  const log: string[] = [];
+  const seen: unknown[] = [];
+  const arranged = [{ name: "arranged" }] as never;
+  const target = (arrange: () => Promise<never>) =>
+    ({
+      baseUrl: "http://measured",
+      disposableTarget: {
+        matches: () => true,
+        open: () =>
+          Promise.resolve({
+            adapter: { baseUrl: "http://disposable" } as never,
+            streams: [],
+            arrange,
+            close: () => {
+              log.push("close");
+              return Promise.resolve();
+            },
+          }),
+      },
+    }) as never;
+  const legacy = {
+    caseId: "RS-9/on-disposable",
+    requirementId: "RS-9",
+    assertion: "synthetic",
+    run: ({ streams }: { streams: unknown }) => {
+      seen.push(streams);
+      return Promise.resolve({ outcome: "pass", evidence } as never);
+    },
+  } as never;
+  await runCase(legacy, makeContext(target(() => Promise.resolve(arranged)), []));
+  assert.deepEqual(seen, [arranged]);
+  const result = await runCase(legacy, makeContext(target(() => Promise.reject(new Error("restart failed"))), []));
+  assert.notEqual(result.outcome, "pass");
+  assert.equal(seen.length, 1);
+  assert.deepEqual(log, ["close", "close"]);
+});

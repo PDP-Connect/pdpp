@@ -160,6 +160,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
     // A case the target runs on its own disposable server reads that server's family, never the measured one.
     const opened = context.disposableTarget?.matches(testCase.caseId) ? await outsideCaseLog(() => context.disposableTarget!.open(testCase.caseId)) : undefined;
     try {
+      await opened?.arrange?.();
       const used = opened ? (opened.adapter.families?.[testCase.family] as FamilyAdapters[Kind] | undefined) : family;
       if (!used) {
         throw stop.control(`families.${testCase.family}`, "The disposable server supplies no such family adapter.");
@@ -818,10 +819,7 @@ async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: C
   }
   // This case runs on the target's own disposable server, never the measured one.
   const startedAt = Date.now();
-  let opened: Awaited<ReturnType<typeof disposable.open>>;
-  try {
-    opened = await outsideCaseLog(() => disposable.open(conformanceCase.caseId));
-  } catch (error) {
+  const unarranged = (error: unknown): CaseResult => {
     assertCaseScope(conformanceCase);
     return {
       caseId: conformanceCase.caseId,
@@ -832,9 +830,21 @@ async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: C
       ...resultOf(verdictOfThrown(error, conformanceCase.requirementId ?? conformanceCase.clauseId)),
       durationMs: Date.now() - startedAt,
     };
+  };
+  let opened: Awaited<ReturnType<typeof disposable.open>>;
+  try {
+    opened = await outsideCaseLog(() => disposable.open(conformanceCase.caseId));
+  } catch (error) {
+    return unarranged(error);
   }
   try {
-    return await runCaseOn(conformanceCase, { ...makeContext(opened.adapter, opened.streams), observationScope: {} });
+    let streams = opened.streams;
+    try {
+      streams = (await opened.arrange?.()) ?? streams;
+    } catch (error) {
+      return unarranged(error);
+    }
+    return await runCaseOn(conformanceCase, { ...makeContext(opened.adapter, streams), observationScope: {} });
   } finally {
     await opened.close();
   }
