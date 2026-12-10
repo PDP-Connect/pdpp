@@ -654,7 +654,45 @@ function companionDetail(
   return correlated?.length === 1 ? correlated[0] : undefined;
 }
 
-async function companionDecision(companion: CompanionAuthorization | undefined): Promise<AssertionOutcome> {
+/**
+ * Core 1333: without a companion binding the AS rejects a request with more than one data-access entry. Two entries the
+ * ordinary single-entry request already proved valid, answered `invalid_authorization_details`, show the deployment
+ * offers no companion binding for the owner to decide entry by entry. Undefined when the AS accepted them or answered
+ * otherwise, so the record stays Not run naming the missing control.
+ */
+async function noCompanionBinding(family: AuthorizationFamily): Promise<AssertionOutcome | undefined> {
+  const client = await oauth(family, family.client, await declaredSelectionRequest(family, selection()));
+  const { response } = await client.stage(
+    [selection(), selection({ streams: [optional] })],
+    {},
+    undefined,
+    null
+  );
+  const body = record(await response.clone().json().catch(() => undefined));
+  return response.status === 400 && body.error === "invalid_authorization_details"
+    ? {
+        outcome: "not-applicable",
+        condition: {
+          coreLine: 1333,
+          condition: "A companion binding, such as a grant package, defines a credential that covers several grants",
+        },
+        evidence: [
+          {
+            source: "An authorization request naming two data-access entries",
+            observation: "The AS answered HTTP 400 invalid_authorization_details, so it accepts one data-access entry per request and offers no companion binding that decides entries one by one.",
+          },
+        ],
+      }
+    : undefined;
+}
+
+async function companionDecision(
+  companion: CompanionAuthorization | undefined,
+  absent?: AssertionOutcome
+): Promise<AssertionOutcome> {
+  if (!companion && absent) {
+    return absent;
+  }
   const missing = missingCompanion(companion, "independent approval and decline of two details");
   const outcomes = await companion?.authorize([
     { detail: selection(), approve: true },
@@ -681,7 +719,13 @@ async function companionDecision(companion: CompanionAuthorization | undefined):
   );
 }
 
-async function companionLifecycles(companion: CompanionAuthorization | undefined): Promise<AssertionOutcome> {
+async function companionLifecycles(
+  companion: CompanionAuthorization | undefined,
+  absent?: AssertionOutcome
+): Promise<AssertionOutcome> {
+  if (!companion && absent) {
+    return absent;
+  }
   const missing = missingCompanion(companion, "two separately approved details and independent lifecycle reads");
   if (!companion) {
     return missing;
@@ -2902,6 +2946,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     const closed = await declined.review.finish("decline", declined.review.revision);
     const declinedCallback = callback(closed, family.client);
     const declineIssued = !!declinedCallback?.get("code");
+    const absent = family.companionAuthorization ? undefined : await noCompanionBinding(family);
     const identity = observed(
       "Grants issued by two independent approvals",
       firstId !== undefined && secondId !== undefined && firstId !== secondId,
@@ -2912,8 +2957,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       byRecord: {
         "AS-24a": declineIssued
           ? observed("One declined approval", false, "", "A declined approval still issued an authorization code.")
-          : await companionDecision(family.companionAuthorization),
-        "AS-24b": await companionLifecycles(family.companionAuthorization),
+          : await companionDecision(family.companionAuthorization, absent),
+        "AS-24b": await companionLifecycles(family.companionAuthorization, absent),
         "AS-24c": matchingTerms
           ? withExchangeEvidence(identity, evidence)
           : {
@@ -3183,15 +3228,25 @@ export const AUTHORIZATION_GRANT_CASES = [
         isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
         !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
       const records: Record<string, AssertionOutcome> = {
-        "7.4-1": distinct,
+        // With no representative approval and no ID Token, the identifiers a client receives are subject.id and the instance
+        // handles (Core 1431), which `noSignIn` compares; there is no grantor to compare, so that comparison decides.
+        "7.4-1": distinct.outcome === "not-run" && noSignIn ? noSignIn : distinct,
         "7.4-2": stableForOneClient
-          ? (grantorStability ?? {
+          ? (grantorStability ??
+            (noSignIn
+              ? observed(
+                  "Two grants for one client",
+                  true,
+                  "The grants name no grantors, so the identifiers the client receives are subject.id and the instance handles, and they are the same in its two grants.",
+                  ""
+                )
+              : {
               outcome: "not-run" as const,
               reason: reason.fixture(
                 "repeat-representative-grants",
                 "Stable subject and instance identifiers were observed; repeated representative grants are needed to observe grantor stability."
               ),
-            })
+            }))
           : observed(
               "Two grants for one client",
               false,

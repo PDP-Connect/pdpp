@@ -17,11 +17,12 @@ import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import { reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
 import {
+  capabilityAbsent,
   endedAsAnswered,
   entry,
   iso,
@@ -1137,10 +1138,8 @@ const historyLoss = lifecycleCase(
 
 const packageCase = (requirementId: string, suffix: string, assertion: string, run: LifecycleScenario) =>
   lifecycleCase(requirementId, suffix, assertion, "protocol-visible", (...inputs) => {
-    const support = inputs[2].capabilities?.packages;
-    return support?.supported === false && support.source.trim()
-      ? Promise.resolve(notRun(reason.input(INPUT.capability("packages"), `Packages are absent (${support.source}).`)))
-      : run(...inputs);
+    const absent = capabilityAbsent(inputs[2], "packages");
+    return absent ? Promise.resolve(absent) : run(...inputs);
   });
 
 async function packageDisconnect(

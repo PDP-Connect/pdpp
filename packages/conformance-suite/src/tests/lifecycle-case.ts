@@ -200,6 +200,19 @@ export function capabilityAbsent(
     return;
   }
   const source = redactCredentials(claim.source.trim());
+  if (name === "packages") {
+    // Core 1333: one credential covers several grants only under a companion binding such as a grant package. A deployment
+    // that declares no such binding has no package credential, so a duty about a package's children has nothing to bind to.
+    return notApplicable("Core line 1333: this deployment declares no grant package.", {
+      condition: {
+        coreLine: 1333,
+        condition: "A companion binding, such as a grant package, defines a credential that covers several grants",
+      },
+      evidence: [{ source, observation: "The lifecycle deployment declaration identifies grant packages as absent." }],
+      recordEvidenceGap:
+        "A deciding observation of a package credential; the declared absence leaves no package to observe.",
+    });
+  }
   if (name !== "device-code" && name !== "token-redelivery") {
     return notRun(reason.input(INPUT.capability(name), `The adapter declares ${name} absent (${source}).`));
   }
