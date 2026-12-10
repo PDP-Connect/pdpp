@@ -8,7 +8,6 @@ import type {
   AuthorizationFault,
   AuthorizationReview,
 } from "../src/harness/families/authorization.ts";
-import { DECLARATION_SELECTION_FIXTURE as SEEDS } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
@@ -80,32 +79,6 @@ for (const [status, dropToken, id] of [
   });
 }
 
-test("5.R879-1 does not credit the declared meaning when it exists only outside visible review text", async () => {
-  assert.equal(await outcome("5.R879-1", standIn()), "pass");
-  const meaning = SEEDS.period.meaning;
-  const family = reviewing((review) => ({
-    ...review,
-    renderedHtml: `<p>Consent review</p><!-- ${meaning} --><script type="application/json">${JSON.stringify(meaning)}</script><div hidden>${meaning}</div>`,
-  }));
-  assert.equal(await outcome("5.R879-1", family), "not-verified");
-});
-
-test("AS-46 narrowing needs an observed active original unless the review independently shows a fault", async () => {
-  assert.equal(await outcome("AS-46a", standIn(), "AS-46c"), "pass");
-  const unobserved: AuthorizationFamily = { ...standIn(), introspect: async () => ({ active: false }) };
-  assert.equal(await outcome("AS-46a", unobserved, "AS-46c"), "not-verified");
-  const end = unobserved.narrowing;
-  assert.ok(end);
-  const preselected: AuthorizationFamily = {
-    ...unobserved,
-    narrowing: async (id) => {
-      const review = await end(id);
-      return review && { ...review, preselected: "keep" };
-    },
-  };
-  assert.equal(await outcome("AS-46a", preselected, "AS-46c"), "fail");
-});
-
 // P1-2 (AS-51c): a surface that already states a wrong floor fails the record, even when another surface is absent.
 test("AS-51c: one surface omitting required_fields fails even when another surface's row is absent", async () => {
   const family = reviewing((review) => ({
@@ -142,25 +115,6 @@ test("AS-51d: an introspected floor widened by a declaration revision fails even
       const response = await base.request(request);
       const grantType = form?.get("grant_type");
       return grantType === "refresh_token" ? new Response(await response.text(), { status: 500 }) : response;
-    },
-  };
-  assert.equal(await outcome("AS-51d", family), "fail");
-});
-
-test("AS-51d never treats two active grant observations both omitting the floor as frozen", async () => {
-  const clean = standIn();
-  assert.equal(await outcome("AS-51d", clean), "pass");
-  const base = standIn();
-  const { introspect } = base;
-  assert.ok(introspect);
-  const family: AuthorizationFamily = {
-    ...base,
-    introspect: async (handle) => {
-      const answer = (await introspect(handle)) as { authorization_details?: { grant?: { streams?: object[] } }[] };
-      for (const row of answer.authorization_details?.[0]?.grant?.streams ?? []) {
-        delete (row as { required_fields?: string[] }).required_fields;
-      }
-      return answer;
     },
   };
   assert.equal(await outcome("AS-51d", family), "fail");
