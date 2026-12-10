@@ -72,8 +72,8 @@ export const assessedPartOf = (row: RecordResult | undefined): string | undefine
 
 /**
  * The verdict of a record whose case failed, after the level fold: a MUST or MUST NOT record Fails, a SHOULD departure
- * is a Warning, and a MAY or plain-statement record cannot Fail, so the observed behaviour is the suite's to re-file
- * under the governing MUST (an Error).
+ * is a Warning, a normative statement Fails like a MUST, and a MAY record cannot Fail, so the observed behaviour is the
+ * suite's to re-file under the governing MUST (an Error).
  */
 export function failedCaseVerdict(recordId: string): "fail" | "warning" | "error" {
   const found = CORE_RECORDS.find(({ id }) => id === recordId);
@@ -81,6 +81,7 @@ export function failedCaseVerdict(recordId: string): "fail" | "warning" | "error
   switch (found.level) {
     case "must":
     case "must-not":
+    case "normative-statement":
       return "fail";
     case "should":
     case "should-not":
