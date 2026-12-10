@@ -5,43 +5,87 @@
 // require an adapter fixture published independently of owner state.
 
 import type { SeededStream, SelectionOutcome, TargetAdapter } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
-import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import { reason } from "../report/verdict.ts";
-import { requirementRecord } from "../requirements/records/index.ts";
-import { DATE_RANGE, detail } from "./selection-request-shape.ts";
+import {
+  DATE_RANGE,
+  mainStream,
+  detail as requestDetail,
+  reviewOutcome,
+  selectionOf,
+} from "./selection-request-shape.ts";
 
 const NO_HOOK =
   "The adapter has no submitSelection hook, so selection-time validation cannot be observed. Closing this needs an adapter that can submit a selection request without approving it.";
 
 /**
- * Core 1218 lets an AS skip public validation and decide these checks in owner review. When the target says it does, the
- * duty of 6.12-3 to preserve the binding's errors for the failures it validates publicly does not arise: Not applicable on
- * the target's own sourced answer. Only a case whose every record is 6.12-3 may use it: a duty to reject still binds
- * the review.
+ * Core 1222 and 2543 item 27: when the target does not establish public source capabilities, a check that needs the
+ * source declaration is owner-dependent. The request is accepted at entry, and the owner's review must end for the client
+ * as an owner decline (access_denied). A grant, or a client-visible invalid_authorization_details, fails. The case is
+ * decided from that review, never marked not applicable.
  */
-function privateSelectionChecks(adapter: TargetAdapter): CaseVerdict | undefined {
-  const declared = adapter.selectionCapabilitiesArePrivate;
-  const source = declared?.source.trim();
-  if (adapter.selectionCapabilitiesArePublic || !source) {
-    return;
+async function privateReview(adapter: TargetAdapter, label: string, details: readonly unknown[]): Promise<CaseVerdict> {
+  const fixture = await adapter.selectionFixture?.();
+  if (!fixture) {
+    return notRun(
+      reason.control(
+        "selectionFixture",
+        `Only the owner's review can show how the AS ends a request for ${label}: it needs a selectionFixture that can drive the review.`
+      )
+    );
   }
-  const { trigger } = requirementRecord("6.12-3");
-  if (trigger.kind !== "core-condition") {
-    throw new Error("6.12-3 has no Core condition.");
+  const control = await fixture.submit([requestDetail([mainStream])]);
+  if (!control) {
+    return inconclusive("No target observation for the valid control request.");
   }
-  return notApplicable(`Core line ${trigger.coreLine}: the target validates these checks only in owner review.`, {
-    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
-    evidence: [
-      {
-        source,
-        observation:
-          "The target declares that it keeps owner-independent selection checks private and refuses them in authenticated review.",
-      },
-    ],
-  });
+  if (!reachedReview(control.outcome)) {
+    return selectionControlNotAccepted(
+      control.outcome,
+      `The valid control was not accepted into review (${control.outcome.status}), so the outcome for ${label} cannot be attributed to it.`
+    );
+  }
+  const staged = await fixture.submit(details);
+  if (!staged) {
+    return inconclusive(`No target observation for the request naming ${label}.`);
+  }
+  const evidence = capturedExchanges(staged.outcome);
+  if (isNonDecision(staged.outcome.status)) {
+    return inconclusive(`The request returned HTTP ${staged.outcome.status}, which is not a decision.`, evidence);
+  }
+  if (staged.outcome.status >= 400 && !staged.choose) {
+    // Refused at entry: a client-visible declaration-dependent validation error is the failure (Core 2543 item 27).
+    return staged.outcome.errorCode === SELECTION_ERROR
+      ? fail(
+          `The request for ${label} was refused at entry as ${SELECTION_ERROR}, before owner review, though its matched valid request reached review. Acceptance of the declaration is private owner state (Core 1222, 2543).`,
+          evidence
+        )
+      : inconclusive(
+          `The request for ${label} was refused (${staged.outcome.status}) without a classified answer.`,
+          evidence
+        );
+  }
+  if (!staged.choose) {
+    return notRun(
+      reason.control(
+        "selectionFixture.choose",
+        `A route into authenticated owner review for ${label}: the fixture's choose step is absent.`
+      ),
+      evidence
+    );
+  }
+  const opened = await staged.choose(selectionOf(details)).catch(() => null);
+  if (!opened) {
+    return notRun(
+      reason.input("capability:owner-narrowing", "The fixture's consent surface did not take this owner choice."),
+      evidence
+    );
+  }
+  const decision = "refusal" in opened ? opened.refusal : await opened.review.approve();
+  return reviewOutcome(decision, { label, withChange: details });
 }
 
 /** What the owner's review answered for a time_range on the fixture stream without a consent_time_field. */
@@ -59,7 +103,7 @@ async function rejectedInReview(
     );
   }
   const stream = { name: FIXTURE.optional, fields: [FIXTURE.floor] };
-  const staged = await fixture.submit([detail([{ ...stream, time_range: DATE_RANGE }])]);
+  const staged = await fixture.submit([requestDetail([{ ...stream, time_range: DATE_RANGE }])]);
   if (!staged) {
     return inconclusive(
       "No target observation for the time_range request on the stream without a consent_time_field.",
@@ -208,16 +252,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a stream absent from the retained declaration is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
-      const privateChecks = privateSelectionChecks(adapter);
-      if (privateChecks) {
-        return privateChecks;
-      }
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
+        return decidingRun(() =>
+          privateReview(adapter, "a stream the retained declaration does not define", [
+            requestDetail([{ name: "pdpp_conformance_undeclared_stream", fields: ["*"] }]),
+          ])
         );
       }
       const [seeded] = streams;
@@ -269,16 +308,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a field absent from the declared stream schema is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
-      const privateChecks = privateSelectionChecks(adapter);
-      if (privateChecks) {
-        return privateChecks;
-      }
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
+        return decidingRun(() =>
+          privateReview(adapter, "a field absent from the declared stream schema", [
+            requestDetail([{ name: FIXTURE.stream, fields: [FIXTURE.minimum, "pdpp_conformance_undeclared_field"] }]),
+          ])
         );
       }
       const [seeded] = streams;
@@ -328,16 +362,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a preset the retained declaration does not define is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
-      const privateChecks = privateSelectionChecks(adapter);
-      if (privateChecks) {
-        return privateChecks;
-      }
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
+        return decidingRun(() =>
+          privateReview(adapter, "a preset the retained declaration does not define", [
+            requestDetail([], { streams: undefined, selection_preset: "pdpp_conformance_unrecognized_preset" }),
+          ])
         );
       }
       const [seeded] = streams;
@@ -658,16 +687,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request naming a top-level field absent from the declared schema is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
-      const privateChecks = privateSelectionChecks(adapter);
-      if (privateChecks) {
-        return privateChecks;
-      }
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
+        return decidingRun(() =>
+          privateReview(adapter, "a top-level field absent from the declared schema", [
+            requestDetail([{ name: FIXTURE.stream, fields: [FIXTURE.minimum, "pdpp_conformance_nonexistent_field"] }]),
+          ])
         );
       }
       const [seeded] = streams;
@@ -716,6 +740,15 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     requirementId: "AS-2",
     assertion: "A selection request naming a dotted nested-field selector is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
+      if (!adapter.selectionCapabilitiesArePublic) {
+        return decidingRun(() =>
+          privateReview(
+            adapter,
+            "a dotted nested-field selector (a name the declaration does not list as a top-level field)",
+            [requestDetail([{ name: FIXTURE.stream, fields: [FIXTURE.minimum, `${FIXTURE.minimum}.nested`] }])]
+          )
+        );
+      }
       const [seeded] = streams;
       if (!seeded) {
         return notRun(
@@ -910,16 +943,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "A selection request asking for time_range on a stream that declares no consent_time_field is refused as invalid_authorization_details.",
     async run({ adapter, streams }) {
-      const privateChecks = privateSelectionChecks(adapter);
-      if (privateChecks) {
-        return privateChecks;
-      }
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
-          )
+        return decidingRun(() =>
+          privateReview(adapter, "time_range on a stream that declares no consent_time_field", [
+            requestDetail([{ name: FIXTURE.optional, fields: [FIXTURE.floor], time_range: DATE_RANGE }]),
+          ])
         );
       }
       const incapable = streams.find((s) => s.consentTimeField === undefined);
@@ -1005,15 +1033,11 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
     assertion:
       "Accepts ordinary selection on a cursor-only stream and refuses time_range on it as invalid_authorization_details.",
     async run({ adapter, streams }) {
-      const privateChecks = privateSelectionChecks(adapter);
-      if (privateChecks) {
-        return privateChecks;
-      }
       if (!adapter.selectionCapabilitiesArePublic) {
         return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public source capabilities independent of owner eligibility."
+          reason.fixture(
+            "cursor-only-stream-in-selection-fixture",
+            "The selection fixture's declaration has no stream that declares cursor_field without consent_time_field, so the target's owner review cannot be asked about time_range on one. Closing this needs a fixture declaration with such a stream."
           )
         );
       }

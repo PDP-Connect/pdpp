@@ -744,6 +744,15 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /**
+   * The owner's own list of the client grants held for this store (the deployment's ordinary owner route), read with
+   * `ownerToken`. `idsOf` reads the grant identifiers from that route's JSON body and returns undefined for a body that
+   * is not the list. A case that must show an owner read made no grant compares the list before and after the read.
+   */
+  readonly ownerGrantList?: {
+    readonly idsOf: (body: unknown) => readonly string[] | undefined;
+    readonly url: string;
+  };
+  /**
    * Complete inventory of profile token kinds implemented by this resource, independently of its advertised metadata.
    * An empty array states that the resource has only Core token kinds. Each profile probe uses a valid, authorized
    * fixture bearer and a protected, read-only path relative to queryBase.

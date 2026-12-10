@@ -18,7 +18,7 @@ import type { SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { PER_RECORD_LEGACY_CASES } from "../src/tests/case-judgements.ts";
-import { detail, mainStream, SELECTION_REQUEST_SHAPE_CASES } from "../src/tests/selection-request-shape.ts";
+import { dateTimeStream, detail, mainStream, SELECTION_REQUEST_SHAPE_CASES } from "../src/tests/selection-request-shape.ts";
 import {
   AUTHORIZATION_CODE,
   acceptingProbes,
@@ -209,14 +209,22 @@ const dependentVariant = (details: readonly unknown[]) => {
   const text = JSON.stringify(details);
   return (
     text.includes("never_declared") ||
+    text.includes(SELECTION_FIXTURE.outside) ||
     (text.includes("fixture_optional") && text.includes('"minimum"')) ||
-    text.includes('"until":"2026-01-21T00:00:00Z"')
+    text.includes('"until":"2026-01-21T00:00:00Z"') ||
+    // A lone date-time bound on the date stream, or a lone date bound on the date-time stream.
+    (text.includes(`"name":"${SELECTION_FIXTURE.stream}"`) && /"time_range":\{"since":"[^"]*T[^"]*"\}/u.test(text)) ||
+    (text.includes(`"name":"${SELECTION_FIXTURE.dateTime}"`) && /"time_range":\{"since":"\d{4}-\d\d-\d\d"\}/u.test(text))
   );
 };
 /** The valid requests every legacy case sends as its matched controls. */
 const VALID = new Set([
   JSON.stringify([detail([mainStream])]),
   JSON.stringify([detail([{ name: SELECTION_FIXTURE.optional, fields: [SELECTION_FIXTURE.floor] }])]),
+  // The matched controls of the two time-range cases: the same range without a minimum.
+  JSON.stringify([detail([{ ...mainStream, minimum: undefined }])]),
+  JSON.stringify([detail([{ ...dateTimeStream, minimum: undefined }])]),
+  JSON.stringify([detail([dateTimeStream])]),
 ]);
 
 /** A fixture whose valid requests behave as `control` says and whose invalid variants behave as stated. */
@@ -296,16 +304,9 @@ const FIELD_RECORDS = [...PUBLIC_FIELD, ...PRIVATE_FIELD] as const;
 const outcomeOf = (byRecord: Readonly<Record<string, { outcome?: string } | undefined>>, ids: readonly string[]) =>
   Object.fromEntries(ids.map((id) => [id, byRecord[id]?.outcome]));
 
-test("legacy field minima: an honest deferral passes the public records and leaves the private ones Not verified, naming the equivalence", async () => {
+test("legacy field minima: an honest deferral of the undeclared field and the field outside the ceiling passes: it ends like an owner decline", async () => {
   const { byRecord } = await legacyRecords(FIELD_MINIMA, legacyFixture("defers-and-refuses", { acceptance: "owner" }));
-  assert.deepEqual(
-    outcomeOf(byRecord, FIELD_RECORDS),
-    { ...same(PUBLIC_FIELD, "pass"), ...same(PRIVATE_FIELD, "not-verified") },
-    JSON.stringify(byRecord)
-  );
-  for (const id of PRIVATE_FIELD) {
-    assert.match(JSON.stringify(byRecord[id]), PRIVACY_EQUIVALENCE, id);
-  }
+  assert.deepEqual(outcomeOf(byRecord, FIELD_RECORDS), same(FIELD_RECORDS, "pass"), JSON.stringify(byRecord));
   assert.equal(byRecord["6.15-17"], undefined);
 });
 
@@ -313,7 +314,7 @@ test("legacy field minima: a client-visible error for the undeclared field besid
   const { byRecord } = await legacyRecords(FIELD_MINIMA, legacyFixture("leaks", { acceptance: "owner" }));
   assert.deepEqual(
     outcomeOf(byRecord, FIELD_RECORDS),
-    { ...same(PUBLIC_FIELD, "pass"), ...same(PRIVATE_FIELD, "fail") },
+    { "6.14-1": "fail", "6.15-1": "pass", "6.15-2": "fail", ...same(PRIVATE_FIELD, "fail") },
     JSON.stringify(byRecord)
   );
 });
@@ -339,19 +340,45 @@ test("legacy field minima: a code issued in review for the undeclared field fail
       same(PRIVATE_FIELD, "fail"),
       `${control}: ${JSON.stringify(byRecord)}`
     );
+    // The field outside the ceiling is deferred too, so an issuance for it fails 6.14-1 and 6.15-2 whatever the control did.
     assert.deepEqual(
       outcomeOf(byRecord, PUBLIC_FIELD),
-      same(PUBLIC_FIELD, control === undefined ? "pass" : "not-verified"),
+      { "6.14-1": "fail", "6.15-1": control === undefined ? "pass" : "not-verified", "6.15-2": "fail" },
       `${control}: ${JSON.stringify(byRecord)}`
     );
   }
 });
 
-test("legacy field minima: with no stated acceptance the dependent record is Not verified and the public records still decide", async () => {
+test("legacy field minima: with no stated acceptance and no public capabilities the check is private: a grant issued in review fails it", async () => {
   const { byRecord } = await legacyRecords(FIELD_MINIMA, legacyFixture("reaches-review", {}));
-  assert.equal(byRecord["6.15-3"]?.outcome, "not-verified", JSON.stringify(byRecord["6.15-3"]));
-  assert.match(JSON.stringify(byRecord["6.15-3"]), DECLARATION);
-  assert.deepEqual(outcomeOf(byRecord, PUBLIC_FIELD), same(PUBLIC_FIELD, "pass"), JSON.stringify(byRecord));
+  assert.equal(byRecord["6.15-3"]?.outcome, "fail", JSON.stringify(byRecord["6.15-3"]));
+  assert.equal(byRecord["6.15-1"]?.outcome, "pass", JSON.stringify(byRecord));
+});
+
+/** Run a legacy case on an adapter that does or does not establish public selection capabilities. */
+async function gated(caseId: string, fixture: SelectionFixture, capabilitiesArePublic: boolean) {
+  const verdict = await legacyCase(caseId).run({
+    adapter: {
+      ...(capabilitiesArePublic && { selectionCapabilitiesArePublic: true }),
+      selectionFixture: () => Promise.resolve(fixture),
+    },
+  } as never);
+  return verdict.outcome;
+}
+
+test("the declaration-dependent checks follow the public-capabilities gate: public refuses at entry, otherwise review ends in a decline", async () => {
+  const DATE_RANGE_CASE = "AS-27/date-time-range-shape";
+  const INSTANT_CASE = "AS-27/instant-time-range-shape";
+  for (const caseId of [DATE_RANGE_CASE, INSTANT_CASE]) {
+    // Public capabilities: the probe is refused at entry; a grant for it fails.
+    assert.equal(await gated(caseId, legacyFixture("leaks", {}), true), "pass", `${caseId} public refusal`);
+    assert.equal(await gated(caseId, legacyFixture("approves-in-review", {}), true), "fail", `${caseId} public grant`);
+    // Not established: accepted at entry, ended by the owner's review as access_denied.
+    assert.equal(await gated(caseId, legacyFixture("defers-and-refuses", {}), false), "pass", `${caseId} private decline`);
+    // A client-visible validation error beside an accepted control, or a grant, violates Core 1222.
+    assert.equal(await gated(caseId, legacyFixture("leaks", {}), false), "fail", `${caseId} private leak`);
+    assert.equal(await gated(caseId, legacyFixture("approves-in-review", {}), false), "fail", `${caseId} private grant`);
+  }
 });
 
 test("legacy field minima: a public variant that reaches review fails only the records it decides", async () => {
@@ -359,14 +386,14 @@ test("legacy field minima: a public variant that reaches review fails only the r
     FIELD_MINIMA,
     legacyFixture("defers-and-refuses", { acceptance: "owner", publicVariant: "reaches-review" })
   );
-  for (const id of ["6.14-1", "6.15-1", "6.15-2", "6.15-3"]) {
+  for (const id of ["6.15-1", "6.15-2", "6.15-3"]) {
     assert.equal(byRecord[id]?.outcome, "fail", `${id}: ${JSON.stringify(byRecord[id])}`);
   }
 });
 
 test("legacy untimed-stream minimum window decides 6.15-9 only: deferral reads Not verified, a leak beside its control fails it", async () => {
   const honest = await legacyRecords(UNTIMED_MINIMA, legacyFixture("defers-and-refuses", { acceptance: "owner" }));
-  assert.equal(honest.byRecord["6.15-9"]?.outcome, "not-verified", JSON.stringify(honest.byRecord));
+  assert.equal(honest.byRecord["6.15-9"]?.outcome, "pass", JSON.stringify(honest.byRecord));
   assert.equal(honest.byRecord["6.15-7"], undefined, "the untimed stream is not a wrong-bound-type probe");
   const leaking = await legacyRecords(UNTIMED_MINIMA, legacyFixture("leaks", { acceptance: "owner" }));
   assert.equal(leaking.byRecord["6.15-9"]?.outcome, "fail", JSON.stringify(leaking.byRecord));
@@ -376,7 +403,7 @@ test("legacy untimed-stream minimum window decides 6.15-9 only: deferral reads N
   );
   assert.equal(unmatched.byRecord["6.15-9"]?.outcome, "not-verified", JSON.stringify(unmatched.byRecord));
   const unstated = await legacyRecords(UNTIMED_MINIMA, legacyFixture("reaches-review", {}));
-  assert.equal(unstated.byRecord["6.15-9"]?.outcome, "not-verified", JSON.stringify(unstated.byRecord));
+  assert.equal(unstated.byRecord["6.15-9"]?.outcome, "fail", JSON.stringify(unstated.byRecord));
 });
 
 test("legacy untimed-stream minimum window: when acceptance is public, reaching review is the Fail it was", async () => {
@@ -390,13 +417,13 @@ const TIME_ALL = [...TIME_PUBLIC, ...TIME_PRIVATE] as const;
 const DATE_TIME_BOUND = /T/u;
 const PUBLIC_CAPABILITY = /publicly supports/u;
 const NO_PUBLIC_PROBE = /public probe/u;
-const NO_OBSERVATION = /No target observation/u;
+const NO_OBSERVATION = /no target observation/iu;
 
-test("legacy time-window minima: the public grammar records need no stated acceptance; the wrong-bound-type records do", async () => {
+test("legacy time-window minima: without public capabilities the wrong-bound-type probe is private, and a client-visible error beside its control fails", async () => {
   const unstated = await legacyRecords(TIME_MINIMA, legacyFixture("leaks", {}));
   assert.deepEqual(
     outcomeOf(unstated.byRecord, TIME_ALL),
-    { ...same(TIME_PUBLIC, "pass"), ...same(TIME_PRIVATE, "not-verified") },
+    { ...same(TIME_PUBLIC, "pass"), ...same(TIME_PRIVATE, "fail") },
     JSON.stringify(unstated.byRecord)
   );
   const reaching = await legacyRecords(TIME_MINIMA, legacyFixture("leaks", { publicVariant: "reaches-review" }));
@@ -409,7 +436,7 @@ test("legacy time-window minima: 6.15-7 is exercised with date-time bounds on th
   const honest = await legacyRecords(TIME_MINIMA, legacyFixture("defers-and-refuses", { acceptance: "owner" }));
   assert.deepEqual(
     outcomeOf(honest.byRecord, TIME_ALL),
-    { ...same(TIME_PUBLIC, "pass"), ...same(TIME_PRIVATE, "not-verified") },
+    same(TIME_ALL, "pass"),
     JSON.stringify(honest.byRecord)
   );
   const approving = await legacyRecords(TIME_MINIMA, legacyFixture("approves-in-review", { acceptance: "owner" }));
@@ -547,7 +574,14 @@ test("legacy: a record decided by several Not verified variants keeps every caus
   const unseen = {
     ...honest,
     submit: (details: readonly unknown[]) =>
-      JSON.stringify(details).includes(SELECTION_FIXTURE.outside) ? null : honest.submit(details),
+      JSON.stringify(details).includes(SELECTION_FIXTURE.outside)
+        ? null
+        : JSON.stringify(details).includes("never_declared")
+          ? ({
+              outcome: { status: 201, body: JSON.stringify({ request_uri: "urn:fixture" }) },
+              choose: () => Promise.resolve({ refusal: { outcome: { status: 200, body: "{}" } } }),
+            } as never)
+          : honest.submit(details),
   } as unknown as SelectionFixture;
   const { byRecord } = await legacyRecords(FIELD_MINIMA, unseen);
   const record = byRecord["6.15-16"] as { cause?: string; detail?: string } | undefined;

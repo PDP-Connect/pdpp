@@ -275,9 +275,13 @@ export {
 } from "./harness/runner.ts";
 export type {
   DisclosureStatement,
+  LockedOwnerChoice,
+  LockedOwnerControl,
   OwnerSelection,
+  OwnerSelectionResult,
   SelectionDecision,
   SelectionFixture,
+  SelectionSubmission,
 } from "./harness/selection-fixture.ts";
 export { DECLARATION_SELECTION_FIXTURE, SELECTION_FIXTURE } from "./harness/selection-fixture.ts";
 export type { SeparatedIntrospectionFixture } from "./harness/separated-introspection.ts";

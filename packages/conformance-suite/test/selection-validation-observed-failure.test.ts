@@ -179,20 +179,75 @@ it("a declared-field refusal fails when explicit field support is independently 
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
-for (const caseId of [
+// Core 1222, 2543 item 27: without public source capabilities a declaration-dependent check is judged in owner review.
+const PRIVATE_CASES = [
+  "AS-2/undeclared-stream-refused",
+  "AS-2/undeclared-field-refused",
+  "AS-2/unrecognized-preset-refused",
+  "AS-2/nonexistent-field-refused",
+  "AS-2/dotted-nested-field-refused",
   "AS-2/time-range-without-consent-time-field-refused",
-  "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
-  "AS-2/declared-field-accepted",
-]) {
-  it(`a private-checks declaration does not make ${caseId} not applicable`, async () => {
-    const adapter: TargetAdapter = new SelfTestAdapter();
-    Object.assign(adapter, { selectionCapabilitiesArePrivate: { source: "free-form worksheet text" } });
-    adapter.submitSelection = async () => INVALID;
-    const result = await run(caseId, [plain, capable, incapable], adapter);
-    assert.notEqual(legacyOutcomeName(result.outcome), "not-applicable", legacyDetail(result));
-    assert.notEqual(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+] as const;
+const ACCESS_DENIED: SelectionOutcome = { status: 400, errorCode: "access_denied" };
+const stagedThenGranted = {
+  submit: async () => ({
+    outcome: ACCEPTED,
+    choose: async () => ({
+      review: {
+        shown: {},
+        approve: async () => ({ outcome: { status: 200 }, issuance: [{ grant: { grant_id: "g-1" } }] }),
+      },
+    }),
+  }),
+} as unknown as SelectionFixture;
+const privateAdapter = (fixture: SelectionFixture | undefined) => {
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  Object.assign(adapter, {
+    selectionCapabilitiesArePublic: false,
+    selectionCapabilitiesArePrivate: { source: "worksheet" },
+  });
+  adapter.submitSelection = async () => ACCEPTED;
+  if (fixture) {
+    adapter.selectionFixture = async () => fixture;
+  }
+  return adapter;
+};
+const privateOutcome = async (caseId: string, fixture: SelectionFixture | undefined) =>
+  legacyOutcomeName((await run(caseId, [plain, capable, incapable], privateAdapter(fixture))).outcome);
+
+for (const caseId of PRIVATE_CASES) {
+  it(`${caseId} without public capabilities passes when review ends in access_denied, never not-applicable`, async () => {
+    assert.equal(await privateOutcome(caseId, stagedThenAnswered(ACCESS_DENIED)), "pass");
+  });
+  it(`${caseId} without public capabilities fails on a grant or a client-visible invalid_authorization_details`, async () => {
+    assert.equal(await privateOutcome(caseId, stagedThenGranted), "fail");
+    assert.equal(await privateOutcome(caseId, stagedThenAnswered(INVALID)), "fail");
+  });
+  it(`${caseId} without public capabilities fails on a refusal at entry beside an accepted control`, async () => {
+    const answers = [{ outcome: ACCEPTED }, { outcome: INVALID }];
+    const fixture = {
+      submit: async () => answers.shift(),
+    } as unknown as SelectionFixture;
+    assert.equal(await privateOutcome(caseId, fixture), "fail");
+  });
+  it(`${caseId} without public capabilities is not decided, not not-applicable, with no fixture`, async () => {
+    assert.equal(await privateOutcome(caseId, undefined), "not-verified");
   });
 }
+
+it("the cursor-only time_range case without public capabilities is not run for want of a cursor-only fixture stream", async () => {
+  const outcome = await privateOutcome(
+    "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
+    stagedThenAnswered(ACCESS_DENIED)
+  );
+  assert.equal(outcome, "not-verified");
+});
+
+it("a faulty public target still fails the dotted-nested-field case", async () => {
+  const { adapter } = scripted(acceptsBogusFieldsButNeedsRequired);
+  const faulty = await run("AS-2/dotted-nested-field-refused", [required], adapter);
+  assert.equal(legacyOutcomeName(faulty.outcome), "fail", legacyDetail(faulty));
+});
 
 // Core 1200 requires the rejection but not its stage: a request staged into review is judged by the review's answer.
 const TIME_RANGE_CASE = "AS-2/time-range-without-consent-time-field-refused";

@@ -318,6 +318,8 @@ async function judgeHorizonAttempt(family: ResourcesFamily, read: ReadAttempt) {
   await remove(reinserted);
   await upsert(reinserted, WITHHELD);
   // Reuse two keys across instances so a global key sort necessarily interleaves them.
+  // Under a one-instance grant (the server refused fan-in), a second instance's rows are never served to this client,
+  // so writing them tests nothing the grant can read; the freeze duty is judged on the first instance alone.
   const peerKeys = horizonPeerKeys(secondStored, issuedFor.fanInRefused, ordinary, records.added);
   for (const id of peerKeys) {
     // biome-ignore lint/performance/noAwaitInLoops: fixture writes advance the same store's revisions.

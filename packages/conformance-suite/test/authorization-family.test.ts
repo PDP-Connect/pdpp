@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
 import type {
   AuthorizationFault,
@@ -1210,6 +1211,58 @@ test("5.10-4 is not credited from re-admission alone when the registry cannot re
     assert.notEqual(result.outcome, "pass", JSON.stringify(result));
   }
 });
+
+/** A registry that serves no readback and acknowledges each accepted declaration with a digest of the bytes first accepted for its key. */
+function acknowledgingRegistry(behavior: "keeps" | "replaces" | "accepts-different" | "names-submission") {
+  const stand = createAuthorizationStandIn();
+  assert.ok(stand.declarations);
+  const { read: _read, ...base } = stand.declarations;
+  const held = new Map<string, { content: string; digest: string }>();
+  const digestOf = (bytes: string) => createHash("sha256").update(bytes).digest("hex");
+  return {
+    ...stand,
+    declarations: {
+      ...base,
+      submit: async (document: Readonly<Record<string, unknown>>) => {
+        const bytes = JSON.stringify(document);
+        const content = JSON.stringify(Object.fromEntries(Object.entries(document).sort()));
+        const key = String((document.source as { id: string }).id) + String(document.declaration_version);
+        const prior = held.get(key);
+        if (prior && prior.content !== content && behavior !== "accepts-different") {
+          if (behavior === "replaces") {
+            held.set(key, { content, digest: digestOf(bytes) });
+          }
+          return { accepted: false, status: 400, errorCode: "declaration_equivocation", body: {} };
+        }
+        const retained = prior && prior.content === content && behavior !== "names-submission" ? prior : { content, digest: digestOf(bytes) };
+        if (!prior || behavior === "accepts-different") {
+          held.set(key, retained);
+        }
+        return { accepted: true, status: 200, body: {}, retainedDigest: retained.digest };
+      },
+    },
+  };
+}
+
+for (const [behavior, expected] of [
+  ["keeps", "pass"],
+  ["replaces", "fail"],
+  ["accepts-different", "fail"],
+  ["names-submission", "not-verified"],
+] as const) {
+  test(`5.10-4 from acknowledgments alone: a registry that ${behavior} gives ${expected}`, async () => {
+    const results = await runLegacyFamilyAssertions(caseNamed("5.10-4/authorization-family-declaration-equivocation"), {
+      families: { authorization: acknowledgingRegistry(behavior) },
+    });
+    const outcomes = Object.fromEntries(results.map((row) => [row.caseId.split("@").at(-1), row.outcome]));
+    assert.equal(outcomes["5.10-4"] ?? results[0]?.outcome, expected, JSON.stringify(results));
+    // A lower version kept as its own revision is shown by the same acknowledgments; one that names the submission is not.
+    assert.equal(outcomes["5.10-4-mn"], behavior === "keeps" ? "pass" : outcomes["5.10-4-mn"], JSON.stringify(results));
+    if (behavior === "names-submission") {
+      assert.equal(outcomes["5.10-4-mn"], "not-verified", JSON.stringify(results));
+    }
+  });
+}
 
 // The owner's narrowing is Core 1250 MAY. A product whose owner page does not carry the edit through still owes the
 // minimum duties on the plain review, and the records whose subject is the narrowing are not run rather than failed.

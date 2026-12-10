@@ -442,9 +442,9 @@ function ownedBy(response: RedirectResponse, callback: string, requireQueryResul
     if (target.origin !== registered.origin || target.pathname !== registered.pathname) {
       return false;
     }
-    const matched = [...target.searchParams].filter(
-      ([name]) => registered.searchParams.has(name) || !OAUTH_CALLBACK_PARAMETERS.has(name)
-    );
+    // Registered query pairs belong to the callback; new parameter names belong
+    // to the response, including authorization response extensions.
+    const matched = [...target.searchParams].filter(([name]) => registered.searchParams.has(name));
     if (requireQueryResult) {
       const fragment = new URLSearchParams(target.hash.slice(1));
       for (const name of OAUTH_CALLBACK_PARAMETERS) {

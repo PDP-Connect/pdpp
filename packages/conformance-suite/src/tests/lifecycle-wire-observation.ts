@@ -4,6 +4,8 @@
 // Cases that read a deployment's own sanitized lifecycle records. They send no
 // request. See `harness/lifecycle-wire-trace.ts` for what counts as evidence.
 
+import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { ClientUnderTest, CoreClientFixture } from "../harness/client-adapter.ts";
 import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../harness/client-oauth.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
@@ -305,11 +307,103 @@ async function observeRecovery(fixture: LifecycleFixture): Promise<CaseVerdict> 
 /** A pass from live requests describes the deployment that answered them, not records the operator supplied. */
 const LIVE_PROBE_NOTE = "This Pass describes the answers the deployment gave to the requests the suite sent, as cited.";
 
+/**
+ * The active P4b path (Core 2783): after a revocation that recorded `keep` took effect, a retry with the same, now
+ * revoked, credential that carries a different disposition (`delete`) must authorize nothing new. Every step is an
+ * ordinary request: the revocation (RFC 7009) with its refresh token, the same revocation again with `delete`, and a
+ * lifecycle query before and after the retry. The verdict rests on the two lifecycle answers: the grant stays
+ * revoked with held data permitted and no erasure instruction appears. Whatever the retry itself answers is cited,
+ * never judged: Core lets the AS finish only a matching retry and says nothing of how it refuses another.
+ */
+async function observeRevocationRetry(fixture: LifecycleFixture): Promise<CaseVerdict> {
+  const { revokeToken } = fixture;
+  if (!revokeToken) {
+    return lifecycleControlGap(fixture, ["revokeToken"], "No control revokes a token through the ordinary route.");
+  }
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  const { pdpp_grant_lifecycle_endpoint: published } = object(metadata.json);
+  if (metadata.status !== 200 || typeof published !== "string") {
+    return inconclusive("RFC 8414 metadata did not publish the lifecycle endpoint.");
+  }
+  const endpoint = new URL(published, fixture.metadataUrl).href;
+  const grant = await fixture.issue({ client: "fixture-a" });
+  if (!grant) {
+    return notRun(reason.fixture("issued-grant", "An ordinary grant issued by the deployment."));
+  }
+  const refresh = grant.refreshToken;
+  if (!refresh) {
+    return notRun(
+      reason.fixture("refresh-credential", "An issued refresh credential, the credential a revocation retry reuses.")
+    );
+  }
+  const query = () =>
+    decidingRun(() =>
+      request(fixture.metadataUrl, endpoint, {
+        method: "POST",
+        headers: { "Content-Type": FORM },
+        body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }).toString(),
+      })
+    );
+  const answerOf = (reply: Awaited<ReturnType<typeof query>>) => {
+    const rows = object(reply.json).grants;
+    return reply.status === 200 && Array.isArray(rows) && rows.length === 1 ? object(rows[0]) : {};
+  };
+  const exchanges: Evidence[] = [];
+  const keepStatus = await decidingRun(() => revokeToken(refresh, "refresh_token", { disposition: "keep" }));
+  if (keepStatus === null || keepStatus >= 500 || isNonDecision(keepStatus)) {
+    return inconclusive(`The revocation that conveys keep gave no decision (HTTP ${keepStatus}).`);
+  }
+  if (keepStatus !== 200) {
+    return fail(
+      `The revocation with the current refresh token that conveys keep was refused with HTTP ${keepStatus}, so no revocation took effect for the retry to follow.`
+    );
+  }
+  const before = await query();
+  exchanges.push(before.evidence);
+  const beforeAnswer = answerOf(before);
+  if (before.status >= 500 || isNonDecision(before.status)) {
+    return inconclusive(`The lifecycle query after the revocation gave no decision (HTTP ${before.status}).`, exchanges);
+  }
+  if (beforeAnswer.read_state !== "revoked" || beforeAnswer.held_data !== "permitted") {
+    return inconclusive(
+      "The lifecycle answer after the keep revocation did not show the grant revoked with held data permitted, so a later change could not be read against it.",
+      exchanges
+    );
+  }
+  const retried = await decidingRun(() =>
+    revokeToken(refresh, "refresh_token", { disposition: "delete" }).catch(() => null)
+  );
+  const after = await query();
+  exchanges.push(after.evidence);
+  if (after.status >= 500 || isNonDecision(after.status)) {
+    return inconclusive(`The lifecycle query after the retry gave no decision (HTTP ${after.status}).`, exchanges);
+  }
+  const afterAnswer = answerOf(after);
+  if (afterAnswer.held_data === "erase" || afterAnswer.erasure !== undefined) {
+    return fail(
+      `A retry with the revoked credential that carried delete (answered HTTP ${retried}) authorized a new disposition: the grant now answers held_data ${String(afterAnswer.held_data)} with an erasure instruction.`,
+      exchanges
+    );
+  }
+  if (
+    afterAnswer.read_state !== "revoked" ||
+    afterAnswer.held_data !== "permitted" ||
+    !isDeepStrictEqual(afterAnswer.erasure, beforeAnswer.erasure)
+  ) {
+    return inconclusive(
+      "The lifecycle answer after the retry no longer showed the grant revoked with held data permitted.",
+      exchanges
+    );
+  }
+  return { ...pass(exchanges), observation: { kind: "protocol-visible", provenanceNote: LIVE_PROBE_NOTE } };
+}
+
 /** The groups a deployment can be checked on by an ordinary request when it supplies no passive records. */
 const ACTIVE_PROBES: Partial<Record<WireGroup, (fixture: LifecycleFixture) => Promise<CaseVerdict>>> = {
   "invalid-request": observeInvalidRequests,
   "disabled-token": observeDisabledToken,
   recovery: observeRecovery,
+  "revocation-retry": observeRevocationRetry,
 };
 
 const wireCase = (

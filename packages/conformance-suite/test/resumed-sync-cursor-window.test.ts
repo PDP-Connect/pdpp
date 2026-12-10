@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import type { ResourcesFamily, ResourceWrite } from "../src/harness/families/resources.ts";
 import { compareCodePoints } from "../src/harness/record-order.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { resourceData } from "../src/harness/standins/resources-data.ts";
 import { HORIZON_RECORDS, horizonCase } from "../src/tests/resource-family-sync-horizons.ts";
 
@@ -24,6 +25,8 @@ interface Options {
   readonly windowMs?: number;
   readonly contradict?: boolean;
   readonly noReset?: boolean;
+  /** The server refuses a grant listing two instances (Core 1184, 1398), so the case reads one instance alone. */
+  readonly fanInRefused?: boolean;
 }
 
 /** An in-process HTTP stand-in: no service, target, token or network. */
@@ -63,7 +66,7 @@ function fixture(t: TestContext, options: Options) {
     }
     if (since === id("h0") && cursor === id("one")) {
       calls.push("one");
-      assert.equal(writes, 11, "the original post-page-one race must still run");
+      assert.equal(writes, options.fanInRefused ? 9 : 11, "the original post-page-one race must still run");
       assert.equal(stored.has(key(instances.first, deleted)), false);
       assert.notEqual(frozen?.get(key(instances.first, ordinary)), stored.get(key(instances.first, ordinary)));
       return Promise.resolve(list([live(instances.first, ordinary, options.contradict
@@ -78,7 +81,7 @@ function fixture(t: TestContext, options: Options) {
       return Promise.resolve(list([], false, undefined, id("h1")));
     }
     const next = [
-      ...[ordinary, records.added].map((record) =>
+      ...(options.fanInRefused ? [] : [ordinary, records.added]).map((record) =>
         live(instances.second, record, stored.get(key(instances.second, record)))),
       ...[ordinary, reinserted, records.added].map((record) =>
         live(instances.first, record, stored.get(key(instances.first, record)))),
@@ -100,7 +103,10 @@ function fixture(t: TestContext, options: Options) {
     resource: "http://fixture.invalid",
     protectedUrl: "http://fixture.invalid/v1/streams",
     fixture: { cast: seeded.cast, streams: seeded.streamFixtures, sourceId: "fixture", blobs: [] },
-    grant: () => Promise.resolve({ grantId: "synthetic", token: "" }),
+    grant: (selections) =>
+      options.fanInRefused && selections.some(({ instanceIds }) => instanceIds.length > 1)
+        ? Promise.reject(new ProductAnswer("authorization.review", { status: 400, body: { error: "unsupported_instance_fan_in" } }))
+        : Promise.resolve({ grantId: "synthetic", token: "" }),
     controls: {
       write(change: ResourceWrite) {
         assert.equal(change.stream, streams.primary);
@@ -186,4 +192,20 @@ test("without a fixture reset or a new isolated instance, no second session star
   const standIn = fixture(t, { expiry: "once", noReset: true });
   assert.ok((await standIn.run()).every((row) => row.outcome === "inconclusive" && row.reason.code === "rerun"));
   assert.deepEqual(standIn.calls, expired);
+});
+
+test("a one-instance grant judges the freeze on the first instance: 8.L2255a passes, only the two-instance order stays open", async (t) => {
+  const standIn = fixture(t, { fanInRefused: true });
+  const observations = await standIn.run();
+  const outcomes = Object.fromEntries(HORIZON_RECORDS.map((id, index) => [id, observations[index]?.outcome]));
+  assert.equal(outcomes["8.L2255a"], "pass");
+  assert.equal(outcomes["8.12-17"], "pass");
+  assert.notEqual(outcomes["8.L2245e"], "pass");
+  assert.deepEqual(standIn.calls, completed);
+});
+
+test("a one-instance grant still fails 8.L2255a when a later page replaces a pinned record", async (t) => {
+  const standIn = fixture(t, { fanInRefused: true, contradict: true });
+  const observations = await standIn.run();
+  assert.equal(observations[HORIZON_RECORDS.indexOf("8.L2255a")]?.outcome, "fail");
 });

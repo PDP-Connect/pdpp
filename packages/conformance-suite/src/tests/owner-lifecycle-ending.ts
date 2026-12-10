@@ -4,7 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { redactCredentials } from "../harness/adapter.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { CaseStop } from "../harness/case-stop.ts";
+import { CaseStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleDisposition, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
@@ -502,27 +502,44 @@ const afterEnding = ownerCase(
         "A single-use grant with a successful resource disclosure"
       )
     );
-    await fixture.advanceTo(deleted.tokenExpiresAt + MINUTE);
-    const before = await query(deleted);
-    needOwnerEvidence(
-      status(before, deleted.grantId, "window_closed", "permitted"),
-      reason.fixture("consumed-single-use-grant-with-held-data", "A consumed single-use grant with held data")
+    // The product's own clock closes the single-use window; the suite waits for it only when the deployment lets it
+    // (a bounded real wait). On a deployment that leaves the clock alone the grant is consumed by its read and is
+    // ended with its window still open: the dispositions are judged all the same, and the window is not observed.
+    let windowObserved = true;
+    try {
+      await fixture.advanceTo(deleted.tokenExpiresAt + MINUTE);
+    } catch (error) {
+      if (stopOutcomeOf(error)?.reason.code !== "control:lifecycleDeployment.open.advanceTo") {
+        throw error;
+      }
+      windowObserved = false;
+    }
+    if (windowObserved) {
+      const before = await decidingRun(() => query(deleted));
+      needOwnerEvidence(
+        status(before, deleted.grantId, "window_closed", "permitted"),
+        reason.fixture("consumed-single-use-grant-with-held-data", "A consumed single-use grant with held data")
+      );
+    }
+    const action = await decidingRun(() =>
+      endingSurface(fixture, "interactive").submit(
+        { clientId: kept.clientId },
+        { [kept.grantId]: "keep", [deleted.grantId]: "delete" }
+      )
     );
-    const action = await endingSurface(fixture, "interactive").submit(
-      { clientId: kept.clientId },
-      { [kept.grantId]: "keep", [deleted.grantId]: "delete" }
-    );
-    const [a, b] = await Promise.all([query(kept), query(deleted)]);
+    const [a, b] = await decidingRun(() => Promise.all([query(kept), query(deleted)]));
     const sentAt = fixture.now();
-    await fixture.ownerErase(kept.grantId, "now");
+    await decidingRun(() => fixture.ownerErase(kept.grantId, "now"));
     const erasureWindow = { sentAt, receivedAt: fixture.now() };
-    const later = await query(kept);
+    const later = await decidingRun(() => query(kept));
     return {
       "P1-3": observed(
         action.status === 200 &&
           status(a, kept.grantId, "revoked", "permitted") &&
           status(b, deleted.grantId, "revoked", "erase"),
-        "A mixed disconnect revokes both grants with each chosen held-data disposition",
+        windowObserved
+          ? "A mixed disconnect revokes both grants with each chosen held-data disposition"
+          : "A mixed disconnect revokes a continuous grant and a consumed single-use grant with their chosen dispositions. Single-use window: not run (window not waited out).",
         [action, a, b],
         available(action) && decodedAnswer(a) && decodedAnswer(b)
       ),

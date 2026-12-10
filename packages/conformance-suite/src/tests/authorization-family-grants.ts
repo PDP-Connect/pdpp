@@ -1251,6 +1251,23 @@ const narrowingSubjectNotRun = (): AssertionOutcome => ({
   ),
 });
 
+/** AS-30b judges a refusal or the exact fields the owner reviewed; a missing review is not a pass. */
+export function belowFloorCheck(input: {
+  readonly floor: readonly string[];
+  readonly issued: boolean;
+  readonly issuedFields?: readonly string[] | undefined;
+  readonly reviewedFields?: readonly string[] | undefined;
+  readonly refused?: boolean;
+  readonly notCarried?: boolean;
+}): boolean | undefined | "narrowing" {
+  if (input.issued) {
+    if (!input.floor.every((field) => input.issuedFields?.includes(field))) return false;
+    return input.reviewedFields === undefined ? undefined : sameFields(input.issuedFields, input.reviewedFields);
+  }
+  if (input.notCarried) return "narrowing";
+  return input.refused ? true : undefined;
+}
+
 /** The below-minimum time probe: a real issuance decides; with no carried valid control it is the narrowing step. */
 function timeProbeOf(
   seen: boolean | undefined | "narrowing",
@@ -3289,9 +3306,14 @@ export const AUTHORIZATION_GRANT_CASES = [
         const belowResult = await checkedStage(detail, {
           streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.floor, FIXTURE.removable] } },
         });
-        const belowFloorResult = await checkedStage(detail, {
-          streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.minimum] } },
-        });
+        let belowFloorResult: Awaited<ReturnType<typeof attempt>> | undefined;
+        try {
+          belowFloorResult = await decidingRun(() =>
+            attempt(family, detail, { streams: { [FIXTURE.stream]: { ...chosen, fields: [FIXTURE.minimum] } } })
+          );
+        } catch (error) {
+          if (stopOutcomeOf(error) === undefined) throw error;
+        }
         const overResult = await checkedStage(detail, {
           streams: { [FIXTURE.stream]: { ...chosen, fields: [...chosen.fields, FIXTURE.outside] } },
         });
@@ -3375,9 +3397,29 @@ export const AUTHORIZATION_GRANT_CASES = [
         };
         // The below-minimum time probe has no valid control to compare with when the product did not carry that control.
         const timeProbe: Check = timeProbeOf(await probe(timeResult), timeResult.code, timeControlNotCarried);
-        const [overProbe, belowFloorProbe, belowProbe, noStreamsProbe, requiredDeclinedProbe] = [
+        const floorResult = belowFloorResult;
+        let belowFloorProbe: Check = NARROWING;
+        if (floorResult) {
+          const issuedRow = (Array.isArray(floorResult.grant.streams) ? floorResult.grant.streams : [])
+            .map(record)
+            .find((row) => row.name === FIXTURE.stream);
+          const shown = floorResult.review.shown?.streams?.find((row) => row.name === FIXTURE.stream);
+          const response = floorResult.approval;
+          const approvalError = !floorResult.issued && !floorResult.query && response && [400, 403].includes(response.status)
+            ? record(await response.clone().json().catch(() => undefined)).error
+            : undefined;
+          belowFloorProbe = belowFloorCheck({
+            floor: [FIXTURE.floor],
+            issued: floorResult.issued,
+            issuedFields: issuedRow ? fieldsList(issuedRow) : undefined,
+            reviewedFields: Array.isArray(shown?.fields) ? shown.fields : undefined,
+            refused: refused({ query: floorResult.query, code: floorResult.query?.get("code") }) === true ||
+              (typeof approvalError === "string" && REFUSAL_ERRORS.has(approvalError)),
+            notCarried: await approvalNotCarried(floorResult),
+          });
+        }
+        const [overProbe, belowProbe, noStreamsProbe, requiredDeclinedProbe] = [
           await probe(overResult),
-          await probe(belowFloorResult),
           await probe(belowResult),
           await probe(noStreamsResult),
           await probe(requiredDeclinedResult),
@@ -3421,9 +3463,9 @@ export const AUTHORIZATION_GRANT_CASES = [
                     })
             ),
             "AS-30b": decideMinima(
-              "Approved fields and time, and the ceiling and schema-floor refusals",
-              "The sampled issued fields and time stayed within their limits, and ceiling/floor violations did not issue.",
-              "The issued selection exceeded its field/time ceiling or lost the schema floor, or a ceiling/floor violation issued.",
+              "Approved fields and time, the field ceiling, and the schema floor",
+              "The baseline grant stayed within its limits; the ceiling held; the below-floor choice was refused or the issued fields preserved the floor and matched the approved review.",
+              "The baseline grant exceeded its limits or a ceiling violation issued, or the below-floor grant omitted a floor field or differed from the approved review.",
               issued && requiredRow ? withinCeiling(requiredRow) : undefined,
               overProbe,
               belowFloorProbe
@@ -4167,14 +4209,35 @@ export const AUTHORIZATION_GRANT_CASES = [
       { fields: [FIXTURE.outside] },
       { time_range: { since: MINIMUM_RANGE.since } },
     ];
-    const sentProbes = await Promise.all(
-      bad.map((minimum) => sendEach([selection({ streams: [{ ...required, minimum }] })]))
+    // The requests the malformed-minimum records rest on: kept whatever the case made before them.
+    const sentProbes = await decidingRun(() =>
+      Promise.all(bad.map((minimum) => sendEach([selection({ streams: [{ ...required, minimum }] })])))
     );
-    const observedRefusals = await decideSentRefusals(family, sentControl, sentProbes);
-    const malformed = refusalOutcome(
+    // A minimum field outside the request ceiling needs the source declaration to be judged invalid. Core 1222 and 2543
+    // item 27: unless the target establishes that its acceptance is public, that check is private owner state, so the
+    // request must reach owner review and end like an owner decline, never as a client-visible validation error.
+    const outsideCeiling = 4;
+    const acceptance = family.declarationAcceptance ?? {
+      scope: "owner" as const,
+      source: "The target does not establish that its declaration acceptance is public",
+    };
+    const dependent = new Map<number, DeferralObservation | undefined>([[outsideCeiling, undefined]]);
+    if (acceptance.scope === "owner") {
+      dependent.set(
+        outsideCeiling,
+        await decidingRun(() =>
+          observeDeferral(family, sentProbes[outsideCeiling] ?? [], sentControl, "A minimum field outside the request ceiling")
+        )
+      );
+    }
+    const publicProbes = sentProbes.map((row, index) => (acceptance.scope === "owner" && index === outsideCeiling ? [] : row));
+    const observedRefusals = await decidingRun(() => decideSentRefusals(family, sentControl, publicProbes));
+    const malformed = judgeRefusals(
       observedRefusals.decisions,
       bad.map((_, index) => index),
-      "Requests with malformed minimum syntax, after an accepted control"
+      "Requests with malformed minimum syntax, after an accepted control",
+      acceptance,
+      dependent
     );
     return {
       byRecord: {

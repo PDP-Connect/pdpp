@@ -28,6 +28,7 @@ import {
   rows,
   servedHandle,
 } from "./resource-family-kit.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { active, awaitCacheLapse, open, openOrLocal, read } from "./resource-family-separated.ts";
 
 type Reader = ReturnType<typeof reader>;
@@ -69,10 +70,12 @@ function ownerCase(
     get: Reader;
     owner: string;
   }) => Promise<void>,
-  aging: Aging = "real-wait"
+  aging: Aging = "real-wait",
+  /** For a co-located target with no separated fixture: the case judges the product's own answers to ordinary requests. */
+  local?: (probe: { family: ResourcesFamily; seen: Observation; get: Reader; owner: string }) => Promise<void>
 ) {
   return defineCase(slug, [id], async (family) => {
-    const facet = await open(family);
+    const facet = local ? await openOrLocal(family) : await open(family);
     const owner = needed(
       family.ownerToken,
       reason.control(
@@ -81,7 +84,11 @@ function ownerCase(
       )
     );
     const seen = new Observation("Authenticated owner authorization and protected HTTP reads", true);
-    await inspect({ family, facet, seen, get: reader(family, facet, seen, aging), owner });
+    if (facet === undefined && local) {
+      await decidingRun(() => local({ family, seen, get: reader(family, facet, seen, aging), owner }));
+    } else if (facet) {
+      await inspect({ family, facet, seen, get: reader(family, facet, seen, aging), owner });
+    }
     return seen.sampledOutcome(`${id}/${slug}`, sample);
   });
 }
@@ -391,7 +398,39 @@ const noSyntheticGrant = ownerCase(
     );
   },
   // Blocked: the verdict rests on the resource server's internal authorization-path trace, which is not on the wire.
-  "fixture-clock"
+  "fixture-clock",
+  // A co-located target is judged on what the owner sees: the read is served with no client grant, and the owner's own
+  // list of client grants is the same before and after it (Core 1960: the read neither requires nor synthesizes one).
+  async ({ family, seen, get, owner }) => {
+    const list = needed(
+      family.ownerGrantList,
+      reason.control("resources.ownerGrantList", "The owner's own list of the client grants held for this store")
+    );
+    const idsAt = async () => {
+      const response = await seen.raw(family, list.url, { token: owner });
+      return { response, ids: response.status === 200 ? list.idsOf(response.json) : undefined };
+    };
+    const before = await idsAt();
+    const exchange = await get(owner, "/streams");
+    const after = await idsAt();
+    established(
+      before.ids !== undefined && after.ids !== undefined,
+      reason.fixture(
+        "owner-grant-list-decoded",
+        "A decoded owner list of the client grants held for the store, read before and after the owner read"
+      )
+    );
+    const known = new Set(before.ids);
+    const created = (after.ids ?? []).filter((id) => !known.has(id));
+    seen.expect(
+      decodedStreamListReply(exchange.response) &&
+        dataOf(exchange.response).some(({ name }) => name === family.fixture.cast.streams.primary) &&
+        created.length === 0,
+      "The owner listed their streams with no client grant, and the owner's list of client grants gained none through the read.",
+      `The owner read failed, or the owner's list of client grants gained ${created.length} grant(s) through it.`,
+      [before.response, exchange.response, after.response]
+    );
+  }
 );
 
 interface Witness {
