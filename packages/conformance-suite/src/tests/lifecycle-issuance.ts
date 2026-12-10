@@ -332,24 +332,16 @@ const restoredSingleUse = lifecycleCase(
       return stopped;
     }
     // Both halves of the duty are read from the product after the restore: the first window must stay closed, and the code must not redeem again.
-    const logged = fixture.exchanges?.().length ?? 0;
     const reread = await recorded(fixture, async () => fixture.read?.(token) ?? 0);
     if (reread.value >= 200 && reread.value < 300) {
       return fail("The first single-use credential read again after the restore.");
     }
-    // Core 1825: while currency is not established the answer is `temporarily_unavailable` with Retry-After, a fail-closed refusal.
-    const answered = fixture.exchanges?.().slice(logged).at(-1);
-    const readFailedClosed =
-      reread.value === 503 &&
-      object(answered?.body).error === "temporarily_unavailable" &&
-      Boolean(answered?.headers?.some(([name]) => name.toLowerCase() === "retry-after"));
     const after = await redeem();
     const redeemed = tokenDecision(after.status, after.body);
     if (redeemed === "issued") {
       return fail("The consumed grant or redeemed code opened another read window after restoration.");
     }
-    return (redeemed === "refused" || failedClosedTokenAnswer(after.status, after.body)) &&
-      (refusedByStatus(reread.value) || readFailedClosed)
+    return redeemed === "refused" && refusedByStatus(reread.value)
       ? pass([...reread.exchanges, ...capturedExchanges(after)])
       : inconclusive(
           "The read with the first credential or the second redemption returned no decoded refusal after the restore, so no decision was observed."
