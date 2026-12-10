@@ -508,7 +508,13 @@ export interface LifecycleDeployment extends DeploymentObservation {
   readonly capabilities?: Readonly<
     Partial<
       Record<
-        "packages" | "device-code" | "token-redelivery" | "introspection-cache" | "signed-blobs",
+        "packages"
+        | "device-code"
+        | "token-redelivery"
+        | "introspection-cache"
+        | "signed-blobs"
+        | "lifecycle-replica"
+        | "lifecycle-compaction",
         {
           readonly supported: boolean;
           readonly source: string;
@@ -529,5 +535,10 @@ export interface LifecycleDeployment extends DeploymentObservation {
   readonly proseReadings?: ProseReadings;
   /** Narrow the declared probe labels to the surfaces and failure domains of one assertion. */
   observationFor?: (caseId: string) => Omit<DeploymentObservation, "adapterId">;
-  open: (time: number) => Promise<LifecycleFixture | null>;
+  /**
+   * Open a disposable fixture. `lifetimes` asks the deployment to start its own server with those short lifetimes (see
+   * {@link DeploymentLifetimes}); a case asks for it only when the product runs on its real clock and the case waits a
+   * lifetime out.
+   */
+  open: (time: number, lifetimes?: DeploymentLifetimes) => Promise<LifecycleFixture | null>;
 }

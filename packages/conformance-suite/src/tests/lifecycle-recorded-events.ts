@@ -20,6 +20,7 @@ import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { WireObject } from "./lifecycle-case.ts";
 import { failedClosedAfterRestore } from "./lifecycle-issuance.ts";
 import {
+  capabilityAbsent,
   entry,
   issuedExchange,
   lifecycleCase,
@@ -87,7 +88,11 @@ const inFlightTakeover = lifecycleCase(
   "D1-in-flight-introspection-rechecks-history-at-takeover",
   "An AS introspection request decided on a promoted replica includes revocations acknowledged while the decision was pending.",
   "adapter-observed",
-  async (fixture) => {
+  async (fixture, _query, deployment) => {
+    const absent = capabilityAbsent(deployment, "lifecycle-replica");
+    if (absent) {
+      return absent;
+    }
     if (!(fixture.freezeLifecycleReplica && fixture.holdIntrospectionDecision && fixture.introspect)) {
       return lifecycleControlGap(
         fixture,

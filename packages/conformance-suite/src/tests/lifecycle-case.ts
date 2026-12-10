@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { isStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import { performControl } from "../controls/perform.ts";
 import type { RestorePath } from "../controls/v1.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
@@ -10,6 +11,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { capturedExchanges, isNonDecision, request } from "../harness/http.ts";
 import type { CapturedExchange, CapturedRequest } from "../harness/http-evidence-shape.ts";
 import type {
+  DeploymentLifetimes,
   FrozenLifecycleReplica,
   LifecycleDeployment,
   LifecycleFixture,
@@ -19,7 +21,7 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { inconclusive, notApplicable, notRun, suiteError } from "../harness/runner.ts";
 import type { CaseObservation, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
-import { DAY, T0 } from "./held-data.ts";
+import { DAY, HOUR as VIRTUAL_HOUR, T0 } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
 export const object = (value: unknown): WireObject =>
@@ -33,6 +35,34 @@ export const time = (value: unknown): number => (typeof value === "string" ? Dat
  */
 export const REAL_HOUR = 3_000;
 export const realTimeClock = () => ({ T0: Date.now(), HOUR: REAL_HOUR });
+
+/**
+ * The instants a lifecycle case orders its steps by. A kit that moves a virtual clock (advanceTo accepts the fixed T0)
+ * gets the fixed T0 and one-hour steps, and the case keeps judging exact fixture times. A kit that runs the product on
+ * its real clock refuses an instant before it opened, so the case starts at now and each step waits a few real seconds
+ * (see realTimeClock): the product stamps every time from its own clock and the case judges the times the product
+ * answered. The probe moves nothing on the real kit: it is refused, and the refusal selects the real path.
+ */
+export interface LifecycleClock {
+  readonly T0: number;
+  readonly HOUR: number;
+  /** True when the product runs on its real clock and each `advance` is a real wait. */
+  readonly real: boolean;
+}
+
+export async function lifecycleClock(fixture: LifecycleFixture): Promise<LifecycleClock> {
+  try {
+    await fixture.advanceTo(T0);
+    return { T0, HOUR: VIRTUAL_HOUR, real: false };
+  } catch (error) {
+    const stopped = isStop(error) ? stopOutcomeOf(error) : undefined;
+    if (stopped?.outcome === "not-run" && stopped.reason.code.startsWith("control:")) {
+      return { ...realTimeClock(), real: true };
+    }
+    throw error;
+  }
+}
+
 
 export type LifecycleClient = (
   grant: LifecycleGrantFixture,
@@ -191,6 +221,27 @@ export function lifecycleControlGap(
   return notRun(reason.control(`lifecycleDeployment.open.${missing}`, text));
 }
 
+/**
+ * Features Core states only for a deployment that has them. The case is Not applicable only when the adapter declares
+ * the feature absent with the product code that shows it (the declared `source`), and the Core sentence itself names
+ * the feature as the condition. What Core still requires of the deployment is decided by the cases that do not need it.
+ */
+const OPTIONAL_LIFECYCLE_FEATURE = {
+  "lifecycle-replica": {
+    feature: "a replica of its authorization history",
+    coreLine: 1820,
+    condition:
+      "A replica or restored store may be unable to show that it includes those events (the replica half of the sentence)",
+    gap: "A deciding observation of a restored store (the other half of the sentence), which the restore cases make; no replica exists to observe here.",
+  },
+  "lifecycle-compaction": {
+    feature: "compaction of resolved history",
+    coreLine: 1829,
+    condition: "It MAY compact resolved history to minimal terminal records (these records MUST NOT contain deleted source data)",
+    gap: "A deciding observation of the terminal records the AS keeps without compaction; none are compacted here.",
+  },
+} as const;
+
 export function capabilityAbsent(
   deployment: LifecycleDeployment,
   name: keyof NonNullable<LifecycleDeployment["capabilities"]>
@@ -200,6 +251,14 @@ export function capabilityAbsent(
     return;
   }
   const source = redactCredentials(claim.source.trim());
+  const optional = OPTIONAL_LIFECYCLE_FEATURE[name as keyof typeof OPTIONAL_LIFECYCLE_FEATURE];
+  if (optional) {
+    return notApplicable(`Core line ${optional.coreLine}: this deployment declares ${optional.feature} absent.`, {
+      condition: { coreLine: optional.coreLine, condition: optional.condition },
+      evidence: [{ source, observation: `The lifecycle deployment declaration identifies ${optional.feature} as absent, citing the product code above.` }],
+      recordEvidenceGap: optional.gap,
+    });
+  }
   if (name !== "device-code" && name !== "token-redelivery") {
     return notRun(reason.input(INPUT.capability(name), `The adapter declares ${name} absent (${source}).`));
   }
@@ -235,8 +294,11 @@ export function lifecycleCase(
   assertion: string,
   kind: "protocol-visible" | "adapter-observed",
   run: LifecycleScenario,
-  /** `restores`: the restore path the case takes. The case ends at once on a path the deployment does not declare detected. */
-  options?: { readonly restores?: RestorePath }
+  /**
+   * `restores`: the restore path the case takes. The case ends at once on a path the deployment does not declare detected.
+   * `lifetimes`: short lifetimes a case that waits one out on the product's real clock asks the deployment to start with.
+   */
+  options?: { readonly restores?: RestorePath; readonly lifetimes?: DeploymentLifetimes }
 ): ConformanceCase {
   return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment, adapter) => {
     const undetected = options?.restores && restorePathGate(deployment, options.restores);
@@ -278,7 +340,7 @@ export function lifecycleCase(
     return verdict.outcome === "pass" && !verdict.evidence?.length && decided
       ? { ...verdict, evidence: [decided] }
       : verdict;
-  });
+  }, options?.lifetimes && { lifetimes: options.lifetimes });
 }
 
 /**
@@ -364,7 +426,13 @@ export function deploymentCase(
   suffix: string,
   assertion: string,
   kind: "protocol-visible" | "adapter-observed",
-  run: (fixture: LifecycleFixture, deployment: LifecycleDeployment, adapter: TargetAdapter) => Promise<CaseVerdict>
+  run: (fixture: LifecycleFixture, deployment: LifecycleDeployment, adapter: TargetAdapter) => Promise<CaseVerdict>,
+  /**
+   * `lifetimes`: for a deployment whose product runs on its real clock (it refuses the fixed T0), the case reopens a
+   * fixture started with these short lifetimes so the wait it needs is a few minutes, not the product's ordinary hour.
+   * A deployment that moves a virtual clock keeps the ordinary fixture.
+   */
+  options?: { readonly lifetimes?: DeploymentLifetimes }
 ): ConformanceCase {
   const caseId = `${requirementId}/${suffix}`;
   return {
@@ -394,7 +462,14 @@ export function deploymentCase(
           ...(gaps && { unverified: gaps }),
         },
       };
-      const fixture = await deployment.open(T0);
+      let fixture = await deployment.open(T0);
+      if (fixture && options?.lifetimes && (await lifecycleClock(fixture)).real) {
+        // Cleanup of the ordinary fixture cannot decide the case; the reopened one is the one judged.
+        await Promise.resolve()
+          .then(() => fixture?.close())
+          .catch(() => undefined);
+        fixture = await deployment.open(T0, options.lifetimes);
+      }
       if (!fixture) {
         return {
           ...notRun(
