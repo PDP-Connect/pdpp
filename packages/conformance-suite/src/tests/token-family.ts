@@ -250,6 +250,12 @@ interface CapturingTokenFamily extends TokenLifecycleFamily {
   readonly capture: TokenFamilyCapture;
 }
 
+/** A transport that sends each request through the target's own client entry. */
+function entryFetch(entry: (request: Request) => Promise<Response>): typeof fetch {
+  return ((input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+    entry(new Request(input, init))) as typeof fetch;
+}
+
 async function oauth(family: CapturingTokenFamily) {
   const { capture } = family;
   const metadata = capture.response(
@@ -369,10 +375,11 @@ async function oauth(family: CapturingTokenFamily) {
       return { status: pushed.status, error: text(object(pushed.json).error) };
     }
     const response = capture.response(
-      "GET authorization endpoint",
+      "First answer to a two-detail authorization request",
       await request(family.metadataUrl, endpoint("authorization_endpoint"), {
         query: parameters,
         redirect: "manual",
+        ...(family.request && { fetch: entryFetch(family.request) }),
       })
     );
     const location = response.headers.get("location");
@@ -3022,6 +3029,50 @@ const malformedLifecycleRequests = defineCase("7.21-5", "lifecycle-malformed-req
   };
 });
 
+/**
+ * Core 1716 (7.21-15, 7.21-16): a token disabled before it was ever presented to the lifecycle operation is refused
+ * there as invalid_token (Core 1739), while a token of another grant that was not disabled is still accepted.
+ */
+const disabledNeverPresented = defineCase(
+  "7.21-15",
+  "token-family-disabled-never-presented-token-is-refused",
+  async (family) => {
+    const disable = needed(
+      family.controls?.disableLifecycleToken,
+      reason.control("tokens.controls.disableLifecycleToken", "Synthetic disable control for a lifecycle token")
+    );
+    const as = await oauth(family);
+    const { capture } = family;
+    const disabledGrant = await issue(family, as);
+    const control = await issue(family, as);
+    await disable(disabledGrant.token);
+    const refused = await as.lifecycle(disabledGrant.id, disabledGrant.token);
+    const accepted = lifecycleObservation(await as.lifecycle(control.id, control.token), control.id);
+    if (!(accepted.decoded && accepted.bound)) {
+      const record = unresolved(
+        "Lifecycle query with a token disabled before first use",
+        "A decoded lifecycle answer for a second, undisabled token of another grant"
+      );
+      return { byRecord: { "7.21-15": capture.attach(record, "lifecycle"), "7.21-16": capture.attach(record, "lifecycle") } };
+    }
+    const decision = replyDecision(refused, refused.status === 401 && object(refused.json).error === "invalid_token");
+    const outcome = () =>
+      capture.attach(
+        judgement(
+          "Lifecycle query with a token disabled before its first use",
+          decision,
+          "The token disabled before its first presentation got 401 invalid_token, and an undisabled token of another grant was accepted.",
+          "The token disabled before its first presentation did not get 401 invalid_token.",
+          "A decoded answer to the disabled token"
+        ),
+        "lifecycle"
+      );
+    return { byRecord: { "7.21-15": outcome(), "7.21-16": outcome() } };
+  },
+  ["7.21-16"],
+  "per-record"
+);
+
 /** Recovery stays open to a client whose lifecycle token was disabled: the exchange succeeds and the recovery token reads nothing. */
 const recoveryOpenAfterDisable = defineCase(
   "7-1717-0",
@@ -4037,6 +4088,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   requestErrors,
   malformedLifecycleRequests,
   recoveryOpenAfterDisable,
+  disabledNeverPresented,
   recoveryTokenScope,
   lifecycleAnswerAndFirstEnding,
   exactRecoveryResponse,
