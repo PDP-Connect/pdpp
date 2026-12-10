@@ -1930,9 +1930,14 @@ export interface TargetAdapter {
 /** A launcher-built server for the cases `matches` names; see `TargetAdapter.disposableTarget`. */
 export interface DisposableTarget {
   readonly matches: (caseId: string) => boolean;
-  readonly open: () => Promise<{
+  readonly open: (caseId: string) => Promise<{
     readonly adapter: TargetAdapter;
     readonly streams: readonly SeededStream[];
+    /**
+     * Steps the case rests on that change the server's declaration (publish, restart, a metadata read). They run inside
+     * the case, so their exchanges are among the case's own. Returns the streams as the product now publishes them.
+     */
+    readonly arrange?: () => Promise<readonly SeededStream[]>;
     readonly close: () => Promise<void>;
   }>;
 }
