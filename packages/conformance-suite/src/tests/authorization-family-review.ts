@@ -336,8 +336,10 @@ async function comparison(
   stopBeforeReview = false,
   statusInventory?: AuthorizationPrivacyStatusInventory,
   /**
-   * A request that only the declaration makes invalid, sent for an owner whose state is unchanged: the owner approves it
-   * (it is not an ordinary decline), and a refusal the owner review itself answers is an observation, not a stop.
+   * A refusal the owner review itself answers is an observation, not a stop. Two callers set it: a request that only the
+   * declaration makes invalid, sent for an owner whose state is unchanged (the owner approves it; it is not an ordinary
+   * decline), and the no-instance arm of a protected-owner-state comparison, whose sibling arms review the same request
+   * on the same source, so the review's answer is the product's answer to that owner state.
    */
   variant = false
 ) {
@@ -1811,7 +1813,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
     for (const entry of entries) {
       // biome-ignore lint/performance/noAwaitInLoops: The paired exchanges share one owner fixture.
       const { first: trial, mask } = await decidingRun(() => controlPair(family, entry, matchDetail));
-      const ineligible = await decidingRun(() => comparison(family, "no-instance", entry, matchDetail));
+      const ineligible = await decidingRun(() =>
+        comparison(family, "no-instance", entry, matchDetail, false, undefined, true)
+      );
       unproven ||= !mask.stable;
       matchedEntries &&=
         trial.pre.prior.status === 302 &&
@@ -1923,7 +1927,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // advisory and the review may decline one). Both arms select the same fields directly.
     const matchDetail = viewlessMatchingDetail();
     const { first: decline, mask } = await decidingRun(() => controlPair(family, "direct", matchDetail));
-    const ineligible = await decidingRun(() => comparison(family, "no-instance", "direct", matchDetail));
+    // The no-instance arm's review answer is the product's answer to that owner state (its sibling arm reviews the same
+    // request on the same source), so a review that answers an error is compared, not set aside as unattributable.
+    const ineligible = await decidingRun(() =>
+      comparison(family, "no-instance", "direct", matchDetail, false, undefined, true)
+    );
     return pairVerdict(
       observed(
         "Paired in-process client exchanges timed with the monotonic clock",
@@ -1932,7 +1940,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
           samePre(mask, decline, ineligible) &&
           sameTerminal(mask, decline, ineligible),
         `Status, headers, body, callback and transaction observations match. In-process staging ${decline.stagedMs.toFixed(2)}/${ineligible.stagedMs.toFixed(2)} ms and completion ${decline.completedMs.toFixed(2)}/${ineligible.completedMs.toFixed(2)} ms (decline/ineligible).`,
-        "The client observed a difference between ineligibility and ordinary owner refusal."
+        ineligible.reviewRefusedStatus === undefined
+          ? "The client observed a difference between ineligibility and ordinary owner refusal."
+          : `For the owner with no eligible instance, the owner's review answered HTTP ${ineligible.reviewRefusedStatus} and no review was shown. The client received no authorization response, where an ordinary owner refusal returns an access_denied callback (Core 1235).`
       ),
       !mask.stable
     );
