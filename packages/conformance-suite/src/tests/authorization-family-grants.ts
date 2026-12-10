@@ -3200,15 +3200,25 @@ export const AUTHORIZATION_GRANT_CASES = [
         isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
         !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
       const records: Record<string, AssertionOutcome> = {
-        "7.4-1": distinct,
+        // With no representative approval and no ID Token, the identifiers a client receives are subject.id and the instance
+        // handles (Core 1431), which `noSignIn` compares; there is no grantor to compare, so that comparison decides.
+        "7.4-1": distinct.outcome === "not-run" && noSignIn ? noSignIn : distinct,
         "7.4-2": stableForOneClient
-          ? (grantorStability ?? {
+          ? (grantorStability ??
+            (noSignIn
+              ? observed(
+                  "Two grants for one client",
+                  true,
+                  "The grants name no grantors, so the identifiers the client receives are subject.id and the instance handles, and they are the same in its two grants.",
+                  ""
+                )
+              : {
               outcome: "not-run" as const,
               reason: reason.fixture(
                 "repeat-representative-grants",
                 "Stable subject and instance identifiers were observed; repeated representative grants are needed to observe grantor stability."
               ),
-            })
+            }))
           : observed(
               "Two grants for one client",
               false,
