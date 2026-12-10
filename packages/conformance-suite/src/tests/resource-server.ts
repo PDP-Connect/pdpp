@@ -18,7 +18,7 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { BlobFixture, GrantRequest, SeededStream, TargetAdapter } from "../harness/adapter.ts";
-import { stopOutcomeOf } from "../harness/case-stop.ts";
+import { isStop, stopEvidence, stopOutcomeOf } from "../harness/case-stop.ts";
 import { REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
 import type { PdppBytesResponse, PdppResponse } from "../harness/http.ts";
 import {
@@ -781,6 +781,96 @@ async function refusalVerdict(
 }
 
 /** The direct response advertises byte ranges when the same blob honours a Range request. */
+/**
+ * A live record of the seeded stream as Core serves it: the response envelope names the stream and a non-empty
+ * instance (Core "Response records"), and the record's primary-key data fields equal its canonical id (Core "Record
+ * identity"), so a canned or other-stream row cannot stand in for the owner's own record.
+ */
+function isOwnedLiveRecord(row: Record<string, unknown>, stream: SeededStream): boolean {
+  const data = object(row.data);
+  if (
+    row.object !== "record" ||
+    row.deleted === true ||
+    typeof row.id !== "string" ||
+    row.id.length === 0 ||
+    row.stream !== stream.name ||
+    typeof row.instance_id !== "string" ||
+    row.instance_id.length === 0 ||
+    !data
+  ) {
+    return false;
+  }
+  const key = stream.primaryKey ?? [];
+  if (key.length === 0) {
+    return Object.keys(data).length > 0;
+  }
+  if (key.some((field) => data[field] === undefined || data[field] === null)) {
+    return false;
+  }
+  return key.length > 1 || String(data[key[0] as string]) === row.id;
+}
+
+/** RS-13 after metadata advertises support: one scoped owner read of a seeded stream must return a live record. */
+async function ownerSelfExportVerdict(
+  { adapter, streams, path }: Pick<CaseContext, "adapter" | "streams" | "path">,
+  targetRoute: (route: string) => URL | undefined,
+  evidence: Evidence[]
+): Promise<CaseVerdict> {
+  const stream = streams.find(({ recordCount }) => recordCount >= 1);
+  if (!stream) {
+    return notRun(reason.fixture("seeded-owner-records", "A stream with at least one seeded owner record."), evidence);
+  }
+  const recordsUrl = targetRoute(path(`/streams/${encodeURIComponent(stream.name)}/records`));
+  if (!recordsUrl) {
+    return notRun(
+      reason.fixture("self-export-query-base", "The assessed origin's seeded owner record-list route."),
+      evidence
+    );
+  }
+  const owner = await adapter.ownerToken();
+  if (!owner) {
+    return notRun(
+      reason.control("ownerToken", "A seeded-subject owner token to check the advertised support."),
+      evidence
+    );
+  }
+  let response: PdppResponse;
+  try {
+    response = await requestCore(adapter.baseUrl, recordsUrl.href, {
+      token: owner,
+      ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
+    });
+  } catch (error) {
+    if (isStop(error)) {
+      const stopped = stopOutcomeOf(error);
+      if (stopped.outcome === "inconclusive") {
+        return { outcome: "inconclusive", reason: stopped.reason, evidence: [...evidence, ...stopEvidence(error)] };
+      }
+    }
+    throw error;
+  }
+  evidence.push(response.evidence);
+  if (isNonDecision(response.status)) {
+    return inconclusive(`HTTP ${response.status} did not decide the scoped owner-token record-list read.`, evidence);
+  }
+  if (response.status !== 200) {
+    return fail(
+      `The resource server advertises owner self-export, but the scoped owner-token read returned HTTP ${response.status}.`,
+      evidence
+    );
+  }
+  const page = object(response.json);
+  const records = rows(page);
+  // RS-13 asks only that the owner read its own records; the record object's other fields belong to other checks.
+  if (page?.object !== "list" || !records) {
+    return fail("Advertised owner self-export returned 200 without a Core record-list response.", evidence);
+  }
+  if (!records.some((row) => isOwnedLiveRecord(row, stream))) {
+    return fail("Advertised owner self-export returned no live record for the seeded stream.", evidence);
+  }
+  return pass(evidence);
+}
+
 async function checkRangeAdvertisement({ adapter, path }: CaseContext): Promise<CaseVerdict> {
   const fixture = await adapter.blobFixture?.();
   if (!fixture) {
@@ -3084,21 +3174,49 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       ) {
         return notRun(reason.fixture("self-export-metadata", "The assessed origin's protected-resource metadata URL."));
       }
-      const metadata = await request(adapter.baseUrl, metadataUrl.href, { redirect: "manual" }).catch(() => undefined);
-      const availableMetadata =
-        metadata?.status === 200 && resolveResponseLink(metadata, "") === metadataUrl.href
-          ? object(metadata.json)
-          : undefined;
-      const supported = availableMetadata?.pdpp_self_export_supported;
-      const evidence = metadata ? [metadata.evidence] : [];
-      if (typeof supported !== "boolean") {
+      const metadata = await request(adapter.baseUrl, metadataUrl.href, { redirect: "manual" });
+      const evidence = [metadata.evidence];
+      if (isNonDecision(metadata.status)) {
+        return inconclusive(`HTTP ${metadata.status} did not decide the protected-resource metadata check.`, evidence);
+      }
+      if (metadata.status !== 200) {
         return notRun(
-          reason.fixture(
-            "self-export-metadata",
-            "A boolean pdpp_self_export_supported from the assessed resource server."
+          reason.productAnswered(
+            "protectedResourceMetadata",
+            `The protected-resource metadata route returned HTTP ${metadata.status}; RS-16 judges publication.`
           ),
           evidence
         );
+      }
+      const availableMetadata = object(metadata.json);
+      const resource = availableMetadata?.resource;
+      // Invert the suite's RFC 9728 route, not the document's self-asserted identity.
+      const assessedResource = new URL(`${metadataUrl.origin}${metadataUrl.pathname.slice(metadataPath.length)}`).href;
+      if (
+        resolveResponseLink(metadata, "") !== metadataUrl.href ||
+        typeof resource !== "string" ||
+        URL.parse(resource)?.href !== assessedResource
+      ) {
+        return notRun(
+          reason.fixture(
+            "self-export-metadata-resource",
+            "Metadata that identifies the assessed resource at its own URL."
+          ),
+          evidence
+        );
+      }
+      if (!(availableMetadata && Object.hasOwn(availableMetadata, "pdpp_self_export_supported"))) {
+        return notRun(
+          reason.productAnswered(
+            "protectedResourceMetadata",
+            "The metadata omitted pdpp_self_export_supported; RS-16 judges required member presence."
+          ),
+          evidence
+        );
+      }
+      const supported = availableMetadata.pdpp_self_export_supported;
+      if (typeof supported !== "boolean") {
+        return fail("Protected-resource metadata must publish pdpp_self_export_supported as a boolean.", evidence);
       }
       if (!supported) {
         return warning(
@@ -3106,61 +3224,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
-      const [stream] = streams;
-      if (!stream) {
-        return notRun(reason.fixture("seeded-streams", "The adapter seeded no streams."), evidence);
-      }
-      const recordsUrl = targetRoute(path(`/streams/${encodeURIComponent(stream.name)}/records`));
-      if (!recordsUrl) {
-        return notRun(
-          reason.fixture("self-export-query-base", "The assessed origin's seeded owner record-list route."),
-          evidence
-        );
-      }
-      const owner = await adapter.ownerToken();
-      if (!owner) {
-        return notRun(
-          reason.control("ownerToken", "A seeded-subject owner token to check the advertised support."),
-          evidence
-        );
-      }
-      const response = await requestCore(adapter.baseUrl, recordsUrl.href, {
-        token: owner,
-        ...(adapter.ownerReadParams ? { query: { ...adapter.ownerReadParams } } : {}),
-      }).catch((error: unknown) => {
-        if (stopOutcomeOf(error)?.outcome === "inconclusive") {
-          return;
-        }
-        throw error;
-      });
-      if (response) {
-        evidence.push(response.evidence);
-      }
-      if (!response || isNonDecision(response.status)) {
-        return notRun(reason.fixture("self-export-owner-list", "A decisive owner-token record-list reply."), evidence);
-      }
-      if (response.status !== 200) {
-        return fail(
-          `The resource server advertises owner self-export, but the scoped owner-token read returned HTTP ${response.status}.`,
-          evidence
-        );
-      }
-      const page = object(response.json);
-      const records = rows(page);
-      // RS-13 asks only that the owner read its own records; the record object's other fields belong to other checks.
-      if (page?.object !== "list" || !records) {
-        return fail("Advertised owner self-export returned 200 without a Core record-list response.", evidence);
-      }
-      if (!records.some((row) => row.object === "record" && row.deleted !== true && object(row.data))) {
-        return notRun(
-          reason.fixture(
-            "seeded-owner-records",
-            "A nonempty owner record list; this reply did not show a live seeded record."
-          ),
-          evidence
-        );
-      }
-      return pass(evidence);
+      return ownerSelfExportVerdict({ adapter, streams, path }, targetRoute, evidence);
     },
   },
 

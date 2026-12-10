@@ -342,7 +342,7 @@ const instancesCase: FamilyCase<"resources"> = {
           "8.10-1":
             shape.outcome === "fail"
               ? {
-                  outcome: "not-run",
+                  outcome: "not-run" as const,
                   reason: reason.input("optional-freshness-array", "A decoded optional freshness array (Core 2175)"),
                 }
               : shape,
@@ -412,7 +412,7 @@ const instancesCase: FamilyCase<"resources"> = {
       const keys = Object.keys(decided[0] ?? {});
       return {
         byRecord: Object.fromEntries(
-          keys.map((key) => [key, joinOutcomes(decided.map((record) => record[key] as AssertionOutcome))])
+          keys.map((key) => [key, joinOutcomes(decided.map((record) => (record as Record<string, AssertionOutcome>)[key] as AssertionOutcome))])
         ),
       };
     }
