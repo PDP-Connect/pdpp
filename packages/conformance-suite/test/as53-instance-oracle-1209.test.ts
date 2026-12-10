@@ -10,7 +10,7 @@ import {
   type SelectionFixture,
   type SelectionInstanceBinding,
 } from "../src/harness/selection-fixture.ts";
-import { DATA_ACCESS, MINIMUM_RANGE, PURPOSE_CODE, RETENTION } from "../src/tests/selection-request-shape.ts";
+import { DATA_ACCESS, DATE_RANGE, PURPOSE_CODE, RETENTION } from "../src/tests/selection-request-shape.ts";
 import { SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts";
 
 const id = "AS-53/required-ineligible-stream-denies-and-optional-is-unapproved";
@@ -37,7 +37,7 @@ const main = {
   fields: [FIXTURE.floor, FIXTURE.minimum],
   required_fields: [FIXTURE.floor],
   instance_ids: [alias],
-  time_constraint: { field: FIXTURE.timeField, type: "date", ...MINIMUM_RANGE },
+  time_constraint: { field: FIXTURE.timeField, type: "date", ...DATE_RANGE },
 };
 
 function issued(rows: readonly object[], instanceBindings?: readonly SelectionInstanceBinding[]): SelectionDecision {

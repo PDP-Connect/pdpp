@@ -370,7 +370,7 @@ function optionalIneligibleGrantVerdict(
   refusedRequired: SelectionOutcome
 ): CaseVerdict {
   const grant = grantFrom(decision);
-  if (!narrowedGrant(grant, fixture, (value) => soleInstanceHandle(value) !== undefined)) {
+  if (!narrowedGrant(grant, fixture, (value) => soleInstanceHandle(value) !== undefined, DATE_RANGE)) {
     return fail("The optional result granted an ineligible stream or changed the approved disclosure.");
   }
   const observed = observedOwnerInstance(grant, fixture.clientId, decision.instanceBindings);
@@ -2073,7 +2073,9 @@ export const SELECTION_RESOLUTION_CASES = [
     "required-ineligible-stream-denies-and-optional-is-unapproved",
     "An eligible optional stream can be issued. Once ineligible, its required detail is denied and a successful optional result omits it.",
     async (fixture) => {
-      const keepBoth = { streams: [exactMinimum, optional] };
+      // The owner keeps both streams with the request's own time window: the claim is about eligibility, so no date
+      // narrowing is set up (the owner page of this kind of target offers a date-time control for a date field).
+      const keepBoth = { streams: [fieldMinimum, optional] };
       const mustKeepBoth = detail([required, { ...optional, necessity: "required" }]);
       const control = await finish(await select(fixture, mustKeepBoth, keepBoth));
       if ("verdict" in control) {
