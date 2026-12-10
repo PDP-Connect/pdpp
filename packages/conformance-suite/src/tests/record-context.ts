@@ -21,7 +21,7 @@
 
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { SeededStream, TargetAdapter } from "../harness/adapter.ts";
+import type { IssuedGrant, SeededStream, TargetAdapter } from "../harness/adapter.ts";
 import { isStop } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
@@ -391,7 +391,7 @@ async function clientContexts(context: CaseContext, family: Family) {
       })
     : null;
   const origin: Caller = {
-    allowed: declaredRows(primary),
+    allowed: clientRows(primary, original),
     path: recordsPath(context, primary.name),
     query: { fields: firstField, order: "desc" },
     token: original.accessToken,
@@ -409,7 +409,12 @@ async function clientContexts(context: CaseContext, family: Family) {
     variants.push({ label: "an added changes_since=beginning", query: { changes_since: "beginning" } });
   }
   if (other && other.grantId !== original.grantId && other.accessToken !== original.accessToken) {
-    variants.unshift({ binding: true, label: "another independently issued grant", token: other.accessToken });
+    variants.unshift({
+      allowed: clientRows(primary, other),
+      binding: true,
+      label: "another independently issued grant",
+      token: other.accessToken,
+    });
   } else {
     bindingNotConstructed.push("another independently issued grant over the same stream and fields");
   }
@@ -417,14 +422,14 @@ async function clientContexts(context: CaseContext, family: Family) {
     both && secondStream
       ? {
           origin: {
-            allowed: declaredRows(primary),
+            allowed: clientRows(primary, both),
             path: recordsPath(context, primary.name),
             query: { order: "desc" },
             token: both.accessToken,
           } satisfies Caller,
           variants: [
             {
-              allowed: declaredRows(secondStream),
+              allowed: clientRows(secondStream, both),
               label: "another stream under the same grant",
               path: recordsPath(context, secondStream.name),
             },
@@ -495,6 +500,29 @@ function declaredRows(stream: SeededStream): (row: Row) => boolean {
     (stream.disposableOwnerRecords ?? []).map((record) => `${record.id}\u0000${record.instanceId}`)
   );
   return (row) => row.stream === stream.name && declared.has(identity(row));
+}
+
+/**
+ * The rows a client grant may return from a disposable stream, under the identities the client sees. A client reads a
+ * connection under its own handle, not the owner's connection id that `disposableOwnerRecords` carries, so the owner
+ * identities cannot be compared directly. The grant's `beginningSyncInventory` (independent fixture state, client-visible
+ * identities) names the handle and, for its own stream, every row. For another stream under the same grant the declared
+ * ids are kept and only the grant's one handle replaces the owner's connection id. A row with an undeclared id, another
+ * stream or another handle is still refused. Without an inventory the owner identities stand, as before.
+ */
+export function clientRows(stream: SeededStream, grant: IssuedGrant): (row: Row) => boolean {
+  const inventory = grant.beginningSyncInventory;
+  if (inventory?.stream === stream.name) {
+    const visible = new Set(inventory.records.map((record) => `${record.id}\u0000${record.instanceId}`));
+    return (row) => row.stream === stream.name && visible.has(identity(row));
+  }
+  const handles = new Set((inventory?.records ?? []).map((record) => record.instanceId));
+  const [handle] = [...handles];
+  if (handles.size !== 1 || handle === undefined) {
+    return declaredRows(stream);
+  }
+  const ids = new Set((stream.disposableOwnerRecords ?? []).map((record) => record.id));
+  return (row) => row.stream === stream.name && row.instance_id === handle && typeof row.id === "string" && ids.has(row.id);
 }
 
 /**

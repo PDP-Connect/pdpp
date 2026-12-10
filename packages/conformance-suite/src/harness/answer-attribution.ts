@@ -174,6 +174,11 @@ export type SentRequest =
       readonly grammarFinding?: string;
       /** The suite proved that this review step is resolving a selection in the retained declaration. */
       readonly reviewResolution?: "declared-selection";
+      /**
+       * The request names a preset or a suggested view by the id the retained declaration gives it (proved against that
+       * declaration). A preset is a duty on the product (Core 782, 1096, 1244); a view is advisory (Core 916).
+       */
+      readonly declaredName?: "preset" | "view";
     }
   | { readonly kind: "owner-dependent"; readonly when: "owner-dependent" | "local-policy" }
   | { readonly kind: "invalid"; readonly recordId: string; readonly control: ProbeControl };
@@ -415,7 +420,23 @@ function reviewRefusalClass(request: SentRequest, answer: DecodedAnswer): Reques
   ) {
     return "owner-review-resolution";
   }
+  // Core 782 gives each preset an `id` and 1244 requires the review to expand a declared preset: a refusal of a request
+  // that names one by that id breaks the duty whatever error code the product gave.
+  if (request.kind === "valid" && request.declaredName === "preset" && answer.kind === "refused-in-review") {
+    return "owner-review-resolution";
+  }
   return "owner-review";
+}
+
+/** A suggested view the product declined at review: named by its declared id, request otherwise valid and translated as asked. */
+function viewDeclined(request: SentRequest, translation: Translation): boolean {
+  return (
+    request.kind === "valid" &&
+    request.declaredName === "view" &&
+    request.grammarFinding === undefined &&
+    translation.kind !== "mismatch" &&
+    translation.kind !== "unreported"
+  );
 }
 
 /** A registry member and suite-owned evidence are both needed: a status alone cannot prove a duty. */
@@ -457,6 +478,12 @@ export function attributeProductAnswer(answer: ProductAnswer): Attribution | und
     }
   );
   const requestClass = ownerReview ? reviewRefusalClass(attribution.request, decoded) : member.requestClass;
+  if (ownerReview && viewDeclined(attribution.request, attribution.translation)) {
+    return stop.input(
+      "capability:suggested-view-declined",
+      "The owner review refused a request that names a suggested view by its declared id. Core 916 makes views advisory: the authorization server is authoritative for which selections it will resolve, so this refusal is not a violation."
+    ).outcome;
+  }
   if (
     ownerReview &&
     requestClass === "owner-review" &&

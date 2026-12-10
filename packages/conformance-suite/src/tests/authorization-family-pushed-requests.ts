@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { stop } from "../harness/case-stop.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { INPUT } from "../report/verdict.ts";
@@ -96,7 +97,7 @@ export const AUTHORIZATION_PUSHED_REQUEST_CASES: readonly FamilyCase<"authorizat
     }
     return observed(
       "RFC 8414 metadata and a pushed request",
-      await accepted(await client.push([selection()])),
+      await accepted(await decidingRun(() => client.push([selection()]))),
       "The metadata publishes a pushed authorization endpoint and it accepted an ordinary selection.",
       "The advertised pushed authorization endpoint refused an ordinary valid selection."
     );

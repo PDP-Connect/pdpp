@@ -74,7 +74,7 @@ function passiveCase<S extends Section>(
     observation: { kind: "adapter-observed" },
     async run(context: CaseContext) {
       const { adapter } = context;
-      const evidence = await arrange("passiveOperatorEvidence", async () => adapter.passiveOperatorEvidence?.());
+      const evidence = await arrange("passiveOperatorEvidence", async () => adapter.passiveOperatorEvidence?.(section));
       const records = evidence?.[section];
       return records
         ? evidenceVerdict(evaluate(records as NonNullable<PassiveOperatorEvidence[S]>, context))

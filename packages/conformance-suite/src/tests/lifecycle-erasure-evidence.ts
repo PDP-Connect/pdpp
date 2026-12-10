@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
@@ -40,7 +41,8 @@ const recordedStages = lifecycleCase(
     }
     const ownerRow = async () =>
       (await review("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
-    const recorded = await evidence.instruction(grant.grantId);
+    // The case rests on the instruction record reads and the lifecycle answers and reports it drives, each a deciding exchange.
+    const recorded = await decidingRun(() => evidence.instruction(grant.grantId));
     if (
       recorded?.acceptedAt !== T0 ||
       recorded.firstReturnedAt !== undefined ||
@@ -51,7 +53,7 @@ const recordedStages = lifecycleCase(
       );
     }
     await fixture.advanceTo(T0 + HOUR);
-    const firstReply = await query(grant);
+    const firstReply = await decidingRun(() => query(grant));
     if (!hasLifecycleAnswer(firstReply, grant)) {
       return inconclusive("The first lifecycle response did not contain a decoded answer.");
     }
@@ -73,7 +75,7 @@ const recordedStages = lifecycleCase(
     const completedAt = T0 + 4 * HOUR;
     await fixture.advanceTo(T0 + 2 * DAY);
     const event = (report: string, at: number) => ({ report, instruction_id: instructionId, reported_at: iso(at) });
-    const received = await query(grant, event("received", receiptAt), token);
+    const received = await decidingRun(() => query(grant, event("received", receiptAt), token));
     if (isNonDecision(received.status)) {
       return inconclusive(`Receipt report returned non-decision status ${received.status}.`);
     }
@@ -83,15 +85,17 @@ const recordedStages = lifecycleCase(
     if (received.status !== 200 || (await ownerRow())?.stage !== "receipt-reported") {
       return fail("The owner saw no reported receipt after an authenticated, delayed receipt report.");
     }
-    const retained = await query(
-      grant,
-      {
-        ...event("retained", exceptionAt),
-        retained_until: "unknown",
-        retention_basis: "synthetic obligation",
-        retention_scope: "invoice subset",
-      },
-      token
+    const retained = await decidingRun(() =>
+      query(
+        grant,
+        {
+          ...event("retained", exceptionAt),
+          retained_until: "unknown",
+          retention_basis: "synthetic obligation",
+          retention_scope: "invoice subset",
+        },
+        token
+      )
     );
     if (isNonDecision(retained.status)) {
       return inconclusive(`Retention report returned non-decision status ${retained.status}.`);
@@ -102,14 +106,14 @@ const recordedStages = lifecycleCase(
     if (retained.status !== 200 || (await ownerRow())?.stage !== "retained") {
       return fail("The owner saw no distinct legal-retention stage after the exception report.");
     }
-    const complete = await query(grant, event("completed", completedAt), token);
+    const complete = await decidingRun(() => query(grant, event("completed", completedAt), token));
     if (isNonDecision(complete.status)) {
       return inconclusive(`Completion report returned non-decision status ${complete.status}.`);
     }
     if (complete.status === 200 && !hasLifecycleAnswer(complete, grant)) {
       return inconclusive("Completion report returned no decoded lifecycle answer.");
     }
-    const after = await evidence.instruction(grant.grantId);
+    const after = await decidingRun(() => evidence.instruction(grant.grantId));
     return complete.status === 200 &&
       (await ownerRow())?.stage === "completed" &&
       after?.acceptedAt === T0 &&
@@ -204,6 +208,16 @@ const durabilityNotices = lifecycleCase(
     // The statement is read after an ordinary owner action. Core 1828 requires it of the AS whatever its history state, so no history is removed.
     const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
     const view = await notice();
+    // The adapter read the owner surfaces and found no statement on any of them. The reads are recorded with the case.
+    if (view && "absent" in view) {
+      return view.ownerSurfacesRead.length === 0
+        ? notRun(
+            reason.fixture("owner-surface-read-for-durability-statement", "The adapter named no owner surface it read.")
+          )
+        : fail(
+            "Core 1828: the owner is not shown the durability the AS provides. No owner surface read carried a durability description."
+          );
+    }
     // A claim that history survives the loss of its only disk is wrong whatever else was captured.
     if (view?.historyDisks === 1 && view.claimsSurvivalOfHistoryDiskLoss) {
       return fail("The owner statement misstated disk loss, undetected rollback, or original read propagation limits.");

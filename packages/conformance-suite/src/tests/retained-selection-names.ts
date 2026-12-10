@@ -76,6 +76,49 @@ export async function declaredSelectionRequest(
   const declaration = await declarationInput(family)?.catch(() => undefined);
   return isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision) &&
     namesOnlyDeclaredSelections(declaration, request, fieldWildcardCounts)
-    ? { kind: "valid", reviewResolution: "declared-selection" }
+    ? { kind: "valid", reviewResolution: "declared-selection", ...declaredName(request) }
+    : undefined;
+}
+
+const object = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+
+/** Whether a detail names a preset or a suggested view by id. A preset takes precedence: it carries the stronger duty. */
+function declaredName(detail: unknown): { readonly declaredName?: "preset" | "view" } {
+  const named = object(detail);
+  if (typeof named?.selection_preset === "string") {
+    return { declaredName: "preset" };
+  }
+  const streams = Array.isArray(named?.streams) ? named.streams : [];
+  return streams.some((stream) => typeof object(stream)?.view === "string") ? { declaredName: "view" } : {};
+}
+
+/**
+ * What the suite knows about a request that names a preset or a view: proved against the retained declaration, so an
+ * undeclared name is left unmarked. The declaration is read once per family.
+ */
+const declarationReads = new WeakMap<object, Promise<unknown>>();
+export async function declaredNameRequest(
+  family: DeclarationReader,
+  details: readonly unknown[]
+): Promise<Extract<SentRequest, { kind: "valid" }> | undefined> {
+  const named = details.map(declaredName);
+  const kind = named.some(({ declaredName: n }) => n === "preset")
+    ? "preset"
+    : named.find(({ declaredName: n }) => n !== undefined)?.declaredName;
+  if (kind === undefined) {
+    return undefined;
+  }
+  let read = declarationReads.get(family);
+  if (!read) {
+    read = Promise.resolve(declarationInput(family)).catch(() => undefined);
+    declarationReads.set(family, read);
+  }
+  const declaration = await read;
+  return isRetainedDeclaration(declaration, FIXTURE.source, FIXTURE.revision) &&
+    details.every(
+      (detail, at) => named[at]?.declaredName === undefined || namesOnlyDeclaredSelections(declaration, detail)
+    )
+    ? { kind: "valid", declaredName: kind }
     : undefined;
 }
