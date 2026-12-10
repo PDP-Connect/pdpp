@@ -122,7 +122,8 @@ const CASES: readonly ConformanceCase[] = [
 function caseById(caseId: string): ConformanceCase {
   const found = CASES.find((c) => c.caseId === caseId);
   assert.ok(found, `No case with id ${caseId}`);
-  return found;
+  // RS-26 is out of the run by the maintainers' decision (appliesWhen is false); its source is still exercised here.
+  return caseId.startsWith("RS-26/") ? { ...found, appliesWhen: undefined } : found;
 }
 
 it("RS-1 fan-in uses default descending key order when the temporal sort field is not granted", async () => {

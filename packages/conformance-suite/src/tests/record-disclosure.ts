@@ -81,6 +81,10 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
     requirementId: "RS-26",
+    // Out of the run by the maintainers' decision (Tim, 2026-12-10): Core 288 has no machine-readable channel for a
+    // projection whose meaning needs a withheld unit (Core 817 is prose only). See the conformance lead's
+    // coverage-gaps.md, section "For the spec owners". The case stays in the source.
+    appliesWhen: () => false,
     assertion:
       "A numeric amount with essential unit context is refused when only the amount is requested and the grant withholds its unit.",
     async run({ adapter, path }) {
