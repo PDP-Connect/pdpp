@@ -255,6 +255,8 @@ const LEFT_OPEN: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "7-1748-6": ["7-1714-0/"], // A stale write echo hides the positive authenticated disposition control.
   "AS-25": ["AS-25/token-family-retired-refresh-disposition-after-interruption@S10-revocation-12b"],
   "AS-39": ["S10-revocation-4/", "S10-revocation-5/", "P4-5/"],
+  // The recovery case first confirms the disabled token is refused with 401 invalid_token; D3-1 breaks that refusal, so the case is not run.
+  "D3-1": ["7-1717-0/token-family-recovery-open-after-token-disable"],
   "P5-2": ["AS-25/"],
   "P8-3": ["AS-40/"],
   "S10-revocation-9": ["AS-25/"],
