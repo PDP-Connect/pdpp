@@ -68,6 +68,17 @@ export function open(family: ResourcesFamily): Promise<Facet> {
   );
 }
 
+/**
+ * The separated fixture when the target has one; otherwise `undefined` for a target that is not declared separated,
+ * so the case judges the product's own answers to ordinary requests (Core 1957, 2730: a local equivalent is
+ * acceptable for co-located deployments). A target declared separated without a fixture still stops here.
+ */
+export function openOrLocal(family: ResourcesFamily): Promise<Facet | undefined> {
+  return family.openSeparatedResources || family.resourceTopology === "separated"
+    ? open(family)
+    : Promise.resolve(undefined);
+}
+
 function detailPath(family: ResourcesFamily): string {
   const { records, streams } = family.fixture.cast;
   return `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(records.shared)}`;
@@ -85,8 +96,8 @@ function recordGrant(family: ResourcesFamily, both = false): Promise<ResourceGra
   ]);
 }
 
-function ownerToken(family: ResourcesFamily, facet: Facet): string {
-  established(facet.ownerSelfExport !== false, reason.fixture("self-export", SELF_EXPORT));
+function ownerToken(family: ResourcesFamily, facet: Facet | undefined): string {
+  established(facet?.ownerSelfExport !== false, reason.fixture("self-export", SELF_EXPORT));
   return needed(
     family.ownerToken,
     reason.control("resources.ownerToken", "An issued owner bearer for the separated resource fixture")
@@ -117,7 +128,7 @@ interface Exchange {
 
 export async function read(
   family: ResourcesFamily,
-  facet: Facet,
+  facet: Facet | undefined,
   seen: Observation,
   token: string,
   options: {
@@ -144,17 +155,17 @@ export async function read(
   } else if (unsupportedVersion) {
     version = "9000.1.0";
   }
-  const handle = facet.requests().length;
-  const cursor = facet.calls().length;
+  const handle = facet?.requests().length ?? 0;
+  const cursor = facet?.calls().length ?? 0;
   const response = await seen.get(family, path, {
     ...(!basic && { token }),
     headers: { [VERSION]: version, ...(basic && { Authorization: `Basic ${token}` }) },
     query,
     ...(unsupportedVersion && { observeVersion: true }),
   });
-  const requests = facet.requests().slice(handle);
+  const requests = facet?.requests().slice(handle) ?? [];
   const [protectedRequest] = requests;
-  if (requireTrace) {
+  if (requireTrace && facet) {
     established(
       (!isNonDecision(response.status) || (response.status === 302 && path.startsWith("/blobs/"))) &&
         requests.length === 1 &&
@@ -166,10 +177,7 @@ export async function read(
       )
     );
   }
-  const calls = facet
-    .calls()
-    .slice(cursor)
-    .filter(({ inbound }) => inbound === protectedRequest?.inbound);
+  const calls = (facet?.calls().slice(cursor) ?? []).filter(({ inbound }) => inbound === protectedRequest?.inbound);
   for (const call of calls) {
     seen.cite(describeLookup(call));
   }
@@ -468,15 +476,17 @@ const kinds = defineCase("separated-introspection-selects-token-kind", ["8.L1958
 });
 
 const bearer = defineCase("separated-owner-and-client-use-bearer-format", ["8.L2028b"], async (family) => {
-  const facet = await open(family);
+  const facet = await openOrLocal(family);
   const probe = (kind: "owner" | "client") => {
     const seen = phase(`RFC 6750 bearer format for the ${kind} token`);
     return observeLeg(seen, async () => {
       const token = kind === "owner" ? ownerToken(family, facet) : (await recordGrant(family)).token;
-      await facet.advance(MAX_AGE + 1);
+      await facet?.advance(MAX_AGE + 1);
       const valid = await read(family, facet, seen, token);
       const other = await read(family, facet, seen, token, { basic: true, requireTrace: false });
-      active(valid, kind, `the active ${kind} context for the Bearer request`);
+      if (facet) {
+        active(valid, kind, `the active ${kind} context for the Bearer request`);
+      }
       check(
         seen,
         family,
