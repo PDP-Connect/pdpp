@@ -843,9 +843,24 @@ const unknownParameters = defineCase(
         )
       );
     }
+    // Core 2526: a client-token read rejects `view`. A refusal of an unpublished name shows nothing about a published
+    // one, so the probe names a view the owner's own stream metadata publishes; when it publishes none, every view
+    // name is unknown to the target and the refusal of any one covers the rule.
+    const ownerViews = new Observation("Owner stream metadata, for the views the stream publishes", true);
+    const ownerRead = family.ownerToken
+      ? await ownerViews.get(family, `/streams/${encodeURIComponent(names.primary)}`, { token: family.ownerToken })
+      : undefined;
+    const published = ownerRead && ownerRead.status === 200 ? object(ownerRead.json).views : undefined;
+    const publishedView = Array.isArray(published)
+      ? published.map((entry) => object(entry).id).find((id): id is string => typeof id === "string")
+      : undefined;
+    const viewsKnown = Array.isArray(published) && (published.length === 0 || publishedView !== undefined);
+    if (ownerRead && viewsKnown) {
+      viewProbe.adopt(ownerViews, ownerRead);
+    }
     for (const query of [
       { bogus: "1" },
-      { view: "basic" },
+      { view: publishedView ?? "basic" },
       { "expand[]": "folder" },
       { "expand_limit[folder]": "1" },
     ]) {
@@ -883,7 +898,17 @@ const unknownParameters = defineCase(
         "8.L2230b": whole,
         "8.L2224a": expandProbe.outcome(),
         "8.L2225a": expandLimitProbe.outcome(),
-        ...(viewOutcome.outcome === "fail" ? { "8.L2222a": viewOutcome } : {}),
+        "8.L2222a":
+          viewOutcome.outcome === "fail" || viewsKnown
+            ? viewOutcome
+            : viewProbe.unobservable(
+                family.ownerToken
+                  ? reason.fixture(
+                      "published-stream-views",
+                      "The views the stream publishes in its owner metadata, so the probe names a valid view and its refusal covers the rule."
+                    )
+                  : reason.control("resources.ownerToken", "An owner token to read the views the stream publishes.")
+              ),
       },
     };
   }

@@ -78,9 +78,9 @@ function unsupportedCapability(
       return undefined;
     }
     return notApplicable(
-      "Core 1713: the observed authorization-server metadata advertises no DPoP signing algorithm, so no token is bound to a key. Core 2660 applies.",
+      "Core 1715: the observed authorization-server metadata advertises no DPoP signing algorithm, so the AS accepts no DPoP proof. Core 2660 applies.",
       {
-        condition: { coreLine: 1713, condition: "The AS binds a token to a key under RFC 9449 (DPoP)" },
+        condition: { coreLine: 1715, condition: "A DPoP proof" },
         evidence: [
           {
             source: metadataUrl,
@@ -101,10 +101,7 @@ function unsupportedCapability(
     return notApplicable(
       "Core 1715: the observed authorization-server metadata advertises no JWT client-authentication method, so no client authenticates with a JWT assertion. Core 2660 applies.",
       {
-        condition: {
-          coreLine: 1715,
-          condition: "The AS accepts client authentication with a JWT assertion (RFC 7523)",
-        },
+        condition: { coreLine: 1715, condition: "A client that authenticates with a JWT assertion" },
         evidence: [
           {
             source: metadataUrl,

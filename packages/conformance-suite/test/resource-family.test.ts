@@ -393,7 +393,7 @@ test("RS-10 accepts an HTTP 400 for an unknown parameter or unsupported view wit
     assert.equal(results.find(({ caseId }) => caseId.includes("@8.L2230b"))?.outcome, "pass");
     assert.equal(
       legacyOutcomeName(results.find(({ caseId }) => caseId.includes("@8.L2222a"))?.outcome),
-      "not-verified"
+      "pass"
     );
   } finally {
     await front.close();

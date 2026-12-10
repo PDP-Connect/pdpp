@@ -337,8 +337,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the probe shows a client-token expansion request is refused with 400 invalid_request; that refusal comes before declaration lookup is not visible on the wire, since a server that checks the declaration first returns the same reply",
     "8.L2334c":
       "the probe shows client-token expansion is refused; the owner-token half (owner reads support expand[]) needs an owner read, which this case does not make, and the refusal-before-lookup order is not visible on the wire",
-    "8.L2222a":
-      "the probe names the view 'basic', which the target may not publish; a 400 for an unknown view does not show that a valid view is refused on a client read, and the names the target publishes need an owner read this case does not make. An accepted view still fails this record",
   },
   "RS-9a/filter-rejected-before-declaration": {
     "RS-9a-lookup-order":
