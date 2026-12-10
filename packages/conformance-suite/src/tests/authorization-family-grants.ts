@@ -2485,7 +2485,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           }
           return observed(source, true, success, "");
         };
-        return {
+        const decided = {
           byRecord: {
             "AS-30a": decideMinima(
               "Resolved terms in the valid final owner review",
@@ -2601,6 +2601,25 @@ export const AUTHORIZATION_GRANT_CASES = [
               timeProbe
             ),
           },
+        };
+        // A 409 stale_review on the field-only approval of the review just opened for it decides neither a grant nor a
+        // denial: every record that rests on that approval stays undecided. The in-minimum time record has its own control.
+        const staleApproval =
+          !approved.issued &&
+          !approved.query &&
+          approved.approval?.status === 409 &&
+          record(await approved.approval.clone().json().catch(() => undefined)).error === "stale_review";
+        if (!staleApproval) {
+          return decided;
+        }
+        const undecided: AssertionOutcome = {
+          outcome: "inconclusive",
+          reason: reason.rerun("A decided answer for the owner's approval; the target answered 409 stale_review on a fresh review."),
+        };
+        return {
+          byRecord: Object.fromEntries(
+            Object.entries(decided.byRecord).map(([id, outcome]) => [id, id === "6.15-10" ? outcome : undecided])
+          ),
         };
       }
     ),
