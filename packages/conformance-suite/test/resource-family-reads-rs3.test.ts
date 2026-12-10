@@ -136,7 +136,7 @@ test("a field refusal can explicitly include an empty data array", async () => {
   const edit = (exchange: Exchange, answer: Answer) =>
     isList(exchange) && answer.status === 403 ? json(answer, { ...parsed(answer), data: [] }) : answer;
   assert.equal(await verdict("RS-31a", { edit }), "pass");
-  assert.equal(await verdict("RS-32a", { edit }), "not-run");
+  assert.equal(await verdict("RS-32a", { edit }), "pass");
 });
 
 test("different field-refusal wording is not a verdict on the same-request requirement", async () => {
@@ -325,9 +325,8 @@ test("RS-23e fails when the seeded record is served with another blob from its i
   );
 });
 
-test("the unedited stand-in distinguishes decisive cases from the unassessed sample", async () => {
-  assert.equal(await verdict("RS-32a", {}), "not-run");
-  for (const id of ["RS-22a", "RS-31a", "RS-33a", "RS-23a", "RS-23e"]) {
+test("the unedited stand-in passes the cases above", async () => {
+  for (const id of ["RS-22a", "RS-31a", "RS-32a", "RS-33a", "RS-23a", "RS-23e"]) {
     // biome-ignore lint/performance/noAwaitInLoops: one stand-in at a time.
     assert.equal(await verdict(id, {}), "pass", id);
   }

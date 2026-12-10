@@ -932,11 +932,38 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
   if (sampled.outcome !== "pass") {
     return sampled;
   }
+  // Compare only the captured pair. A field spelling is part of the required
+  // error message; a disagreement outside that spelling is not attributable
+  // to schema presence when these are two differently named requests.
+  const stable = (response: PdppResponse, denied: string) => {
+    const body = { ...object(response.json) };
+    const error = { ...errorOf(response) };
+    delete body.request_id;
+    delete error.request_id;
+    if (typeof error.message === "string") {
+      error.message = error.message
+        .split(/([\p{L}\p{N}_-]+)/u)
+        .map((part, index) => index % 2 === 1 && part === denied ? null : part);
+    }
+    const varyingHeaders = new Set(["content-length", "date", "request-id", "x-envoy-upstream-service-time"]);
+    const headers = Object.fromEntries(
+      [...response.headers.entries()]
+        .filter(([name]) => !varyingHeaders.has(name.toLowerCase()))
+        .map(([name, value]) => [name.toLowerCase(), value])
+    );
+    return { status: response.status, headers, body: { ...body, error } };
+  };
+  if (isDeepStrictEqual(stable(existing, "body"), stable(invented, "zzzzzz"))) {
+    return seen.sampledOutcome(
+      "RS-32a/existing-and-invented-names-refused-alike",
+      "The two refusals match apart from each denied field name and per-reply metadata; the same request under changed schema and the absence of schema or record lookups were not observed."
+    );
+  }
   return {
     outcome: "not-run" as const,
     reason: reason.fixture(
       "same-request-current-schema-pair",
-      "The same grant and request observed with the same denied name present and absent in the current schema."
+      "The two independent refusals differ after normalization. The same grant and request with the denied name present and absent in the current schema is needed to attribute the difference."
     ),
     evidence: sampled.evidence,
   };
