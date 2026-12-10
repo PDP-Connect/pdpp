@@ -80,7 +80,7 @@ export function restorePathGate(deployment: LifecycleDeployment, path: RestorePa
  * with `restoreFrom: "backup"` (Core 1817-1828, D1, D1a). The case binds the control to the fixture's declared
  * backup and restore members; a kit that supplies its own `restart` binding or tester step needs no such members.
  * Returns undefined once the deployment is restarted from that backup, otherwise the Not run verdict that names what
- * is missing. It judges nothing: the case reads the product's answers after the restart.
+ * is missing. The calling case declares `restores: "backup"` on `lifecycleCase`, which applies Core 1814 first. It judges nothing: the case reads the product's answers after the restart.
  */
 export async function restoreFromBackup(
   fixture: LifecycleFixture,
@@ -89,10 +89,6 @@ export async function restoreFromBackup(
   backup: string,
   terminalEvent: string
 ): Promise<CaseVerdict | undefined> {
-  const undetected = restorePathGate(deployment, "backup");
-  if (undetected) {
-    return undetected;
-  }
   const { restoreMain } = fixture;
   const performed = await performControl(
     "restart",
@@ -178,53 +174,20 @@ export function lifecycleEndpoint(advertised: unknown): URL | null {
   return endpoint && !endpoint.username && !endpoint.password && !advertised.includes("#") ? endpoint : null;
 }
 
-class UndetectedRestore extends Error {
-  constructor(readonly verdict: CaseVerdict) {
-    super("The restore is not a path the deployment declares detected.");
-  }
-}
-
-/**
- * Run a scenario with the fixture's `restoreMain` (a whole-store backup restore) held to {@link restorePathGate}: the
- * scenario ends with that verdict at the moment it would restore, before the restore happens, so no case needs its own
- * branch. A fixture with no `restoreMain` is passed through.
- */
-async function runBeforeUndetectedRestore(
-  fixture: LifecycleFixture,
-  deployment: LifecycleDeployment,
-  scenario: (gated: LifecycleFixture) => Promise<CaseVerdict>
-): Promise<CaseVerdict> {
-  const { restoreMain } = fixture;
-  const gated: LifecycleFixture = restoreMain
-    ? {
-        ...fixture,
-        restoreMain: async (snapshot) => {
-          const undetected = restorePathGate(deployment, "backup");
-          if (undetected) {
-            throw new UndetectedRestore(undetected);
-          }
-          return restoreMain(snapshot);
-        },
-      }
-    : fixture;
-  try {
-    return await scenario(gated);
-  } catch (error) {
-    if (error instanceof UndetectedRestore) {
-      return error.verdict;
-    }
-    throw error;
-  }
-}
-
 export function lifecycleCase(
   requirementId: string,
   suffix: string,
   assertion: string,
   kind: "protocol-visible" | "adapter-observed",
-  run: LifecycleScenario
+  run: LifecycleScenario,
+  /** `restores`: the restore path the case takes. The case ends at once on a path the deployment does not declare detected. */
+  options?: { readonly restores?: RestorePath }
 ): ConformanceCase {
   return deploymentCase(requirementId, suffix, assertion, kind, async (fixture, deployment, adapter) => {
+    const undetected = options?.restores && restorePathGate(deployment, options.restores);
+    if (undetected) {
+      return undetected;
+    }
     const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
     const endpoint = lifecycleEndpoint(object(metadata.json).pdpp_grant_lifecycle_endpoint);
     if (metadata.status !== 200 || !endpoint) {
@@ -255,9 +218,7 @@ export function lifecycleCase(
       last = { evidence: response.evidence, logged: fixture.exchanges?.().length ?? 0 };
       return response;
     };
-    const verdict = await runBeforeUndetectedRestore(fixture, deployment, (gated) =>
-      run(gated, lifecycle, deployment, object(metadata.json), adapter)
-    );
+    const verdict = await run(fixture, lifecycle, deployment, object(metadata.json), adapter);
     const decided = last?.logged === (fixture.exchanges?.().length ?? 0) ? last.evidence : undefined;
     return verdict.outcome === "pass" && !verdict.evidence?.length && decided
       ? { ...verdict, evidence: [decided] }

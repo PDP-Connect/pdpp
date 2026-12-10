@@ -92,7 +92,8 @@ const survivesRestore = lifecycleCase(
       matchesInstruction(expired, instruction, grant.expiresAt)
       ? pass()
       : fail("The restored advance election did not preserve the original instruction or expiry.");
-  }
+  },
+  { restores: "backup" }
 );
 
 const becomesImmediate = lifecycleCase(
