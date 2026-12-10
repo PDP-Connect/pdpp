@@ -31,6 +31,7 @@
 // on absence of evidence.
 
 import type { TargetAdapter } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, requestCore } from "../harness/http.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
@@ -413,14 +414,6 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
     assertion:
       "An unrecognized view URI is treated as an opaque identifier: it is refused as undefined, never parsed or matched against a similar known view.",
     async run({ adapter, streams }) {
-      if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.control(
-            "selectionCapabilitiesArePublic",
-            "The adapter has not established public view capabilities independent of owner eligibility."
-          )
-        );
-      }
       const declared = await firstDeclaredView(adapter);
       if (!declared) {
         return notRun(reason.control("view", NO_VIEW_HOOK));
@@ -442,16 +435,30 @@ export const VIEW_CASES: readonly ConformanceCase[] = [
       // it and resolves to the real view — granting access the owner never
       // approved under a name the AS does not recognize.
       const opaque = `https://pdpp.dev/views/${declared.view}/v2#${declared.view}`;
-      const control = await adapter.submitSelection?.({
-        streams: [{ name: declared.stream, view: declared.view }],
-      });
-      const outcome = await adapter.submitSelection?.({
-        streams: [{ name: declared.stream, view: opaque }],
-      });
+      const { control, outcome } = await decidingRun(async () => ({
+        control: await adapter.submitSelection?.({
+          streams: [{ name: declared.stream, view: declared.view }],
+        }),
+        outcome: await adapter.submitSelection?.({
+          streams: [{ name: declared.stream, view: opaque }],
+        }),
+      }));
       if (!outcome) {
         return notRun(reason.control("selection", NO_SELECTION_HOOK));
       }
       const evidence = capturedExchanges(outcome);
+      if (!adapter.selectionCapabilitiesArePublic && reachedReview(outcome)) {
+        // Whether a view exists can depend on the owner's private state, so an AS may accept the request into owner
+        // review and refuse the view there (Core 1220, 1230). That is not a grant: what the review does with the
+        // identifier is not observed through this request, so it neither fails nor passes the duty.
+        return notRun(
+          reason.control(
+            "selectionFixture.choose",
+            `A route into the owner's review of the unrecognized view URI: the target accepted the request into review (HTTP ${outcome.status}) and this deployment's view names are not public, so its refusal, if any, is the owner review's.`
+          ),
+          evidence
+        );
+      }
       if (outcome.status >= 200 && outcome.status < 300) {
         return fail(
           `A selection naming the unrecognized view URI '${opaque}' was accepted (${outcome.status}). Core Section 5: implementations MUST treat unrecognized view URIs as opaque identifiers. This URI merely CONTAINS the name of the real view '${declared.view}'; resolving it means the server parsed an identifier it was required to treat as opaque, and issued a grant for a view nobody defined.`,

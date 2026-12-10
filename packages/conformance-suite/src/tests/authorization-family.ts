@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { parse as parseLanguageTag } from "bcp-47";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import type { StopOutcome } from "../harness/case-stop.ts";
 import { stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
@@ -10,6 +11,7 @@ import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts"
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { isProductAnswerNonDecision, ProductAnswer } from "../harness/product-answer.ts";
+import { CaseStop } from "../harness/stop.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
@@ -81,6 +83,9 @@ const AS_27F_RECORDS = [
  * product's refusal of a step Core requires, so it fails. Only an answer that decides nothing (408, 429, 5xx, no
  * answer) stays undecided.
  */
+/** How the kit words the stop when the owner page disables Approve and states its reason. */
+const OWNER_PAGE_DISABLED_APPROVE = "The owner page disabled Approve:";
+
 async function issueBounded(family: AuthorizationFamily, detail: Detail) {
   const refused = (what: string): { refusal: AssertionOutcome } => ({
     refusal: observed(
@@ -91,13 +96,21 @@ async function issueBounded(family: AuthorizationFamily, detail: Detail) {
     ),
   });
   try {
-    const result = await issue(family, detail);
+    const result = await decidingRun(() => issue(family, detail));
     const error = result.query?.get("error");
     if (!result.issued && error) {
       return refused(`The owner's decision on the Core-valid request ended in the refusal ${error}.`);
     }
     return result;
   } catch (error) {
+    // The owner's page showed the request and disabled Approve, saying why: the page the product served is the answer.
+    if (
+      error instanceof CaseStop &&
+      error.outcome.reason.code === "control:owner-decision.page" &&
+      error.outcome.reason.text.startsWith(OWNER_PAGE_DISABLED_APPROVE)
+    ) {
+      return refused(`${error.outcome.reason.text.slice(0, 300)}`);
+    }
     if (
       error instanceof ProductAnswer &&
       error.member === "authorization.review" &&

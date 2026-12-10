@@ -3,6 +3,7 @@
 
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
@@ -536,13 +537,20 @@ function requestShape(
       let control: CaseVerdict | undefined;
       for (const valid of [validDetail, ...additionalControls]) {
         // biome-ignore lint/performance/noAwaitInLoops: Each control uses a separate transaction on the same fixture.
-        control ??= typeof valid === "function" ? await valid(fixture) : await validateControl(fixture, valid);
+        control ??= await decidingRun(() =>
+          typeof valid === "function" ? valid(fixture) : validateControl(fixture, valid)
+        );
       }
       const verdicts: CaseVerdict[] = [];
       for (const variation of variants) {
         // biome-ignore lint/performance/noAwaitInLoops: Each comparison starts a fresh transaction on the same fixture.
-        const observation = await observeVariation(fixture, variation);
-        verdicts.push(await variantVerdict(observation, variation, fixture, control));
+        // The request, the owner's review of it and the owner's decision are what the verdict rests on.
+        verdicts.push(
+          await decidingRun(async () => {
+            const observation = await observeVariation(fixture, variation);
+            return variantVerdict(observation, variation, fixture, control);
+          })
+        );
       }
       const overall = combine(verdicts.length > 0 ? verdicts : [control ?? pass()]);
       if (!records) {
@@ -676,7 +684,14 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
     [
       variant("a range without bounds", { time_range: {}, minimum: undefined }),
       variant("an impossible calendar date", { time_range: { since: "2026-02-29" }, minimum: undefined }),
-      variant("a date-time bound on a date field", { time_range: { since: INSTANT_RANGE.since }, minimum: undefined }),
+      // Only the retained consent_time_field's format (a date, in the declaration) makes this bound the wrong type, and
+      // acceptance of the declaration can be private owner state (Core 1202, 1222): its matched valid request is the
+      // date-bounded request with no minimum, as for the date-time bounds of AS-53.
+      variant(
+        "a date-time bound on a date field",
+        { time_range: { since: INSTANT_RANGE.since }, minimum: undefined },
+        [detail([{ ...mainStream, minimum: undefined }])]
+      ),
       variant("equal bounds", { time_range: { since: DATE_RANGE.since, until: DATE_RANGE.since }, minimum: undefined }),
       variant("reversed bounds", {
         time_range: { since: DATE_RANGE.until, until: DATE_RANGE.since },
@@ -694,6 +709,9 @@ export const SELECTION_REQUEST_SHAPE_CASES = [
     [detail([dateTimeStream])],
     [
       {
+        // Only the retained consent_time_field's format (a date-time, in the declaration) makes this bound the wrong
+        // type: its matched valid request is the same stream with its date-time range and no minimum.
+        declarationDependent: { control: [detail([{ ...dateTimeStream, minimum: undefined }])] },
         label: "a date bound on a date-time field",
         withChange: [detail([{ ...dateTimeStream, time_range: { since: DATE_RANGE.since }, minimum: undefined }])],
       },
