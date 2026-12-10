@@ -146,6 +146,16 @@ function successTimes(entries: readonly unknown[]) {
     .sort((a, b) => byName(String(a.instanceId), String(b.instanceId)));
 }
 
+/** The scope comparison needs a value on both reads; null is a valid published value. */
+export function compareObservedSuccessTimes(later: readonly unknown[], earlier: readonly unknown[]): boolean | undefined {
+  const after = successTimes(later);
+  const before = successTimes(earlier);
+  if (!after.some(({ value }) => value !== undefined) || !before.some(({ value }) => value !== undefined)) {
+    return undefined;
+  }
+  return isDeepStrictEqual(after, before);
+}
+
 /** The RFC 9728 metadata URL of a resource identifier. */
 function metadataUrlOf(resource: string): string {
   const url = new URL(resource);
@@ -598,7 +608,11 @@ const granularityCase: FamilyCase<"resources"> = {
             outside.unresolved("A second client records page that carries a freshness array");
             return;
           }
-          const same = isDeepStrictEqual(successTimes(later), successTimes(earlier));
+          const same = compareObservedSuccessTimes(later, earlier);
+          if (same === undefined) {
+            outside.unresolved("A last_success_at value on both client records reads");
+            return;
+          }
           const step = granularity ?? LEAST_GRANULARITY;
           // A published value may advance only when an interval ends; across a boundary a change proves nothing.
           if (!same && floorTo(receivedAt, step) !== floorTo(afterAt, step)) {
