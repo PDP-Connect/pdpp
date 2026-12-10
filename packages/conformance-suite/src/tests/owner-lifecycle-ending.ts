@@ -233,7 +233,6 @@ const ownerChoices = ownerCase(
         status(endedAnswer, ended.grantId, "revoked", "permitted") &&
         // Setup can stop after issuing a processing grant. Its absence from our evidence is not a bad roster.
         ("outcome" in processing || list(body(extendedReview).grants).length === 3 + processing.grants.length) &&
-        [liveRow, consumedRow, c].every(hasChoices) &&
         liveRow.effect === "end-grant" &&
         consumedRow.effect === "record-disposition" &&
         c.effect === "record-disposition" &&
@@ -259,19 +258,50 @@ const ownerChoices = ownerCase(
       completeRoster = joinOwnerOutcomes([
         roleRoster,
         observed(
-          processing.grants.every((grantId) => {
-            const row = ownerRow(extendedReview, grantId);
-            return hasChoices(row) && row.effect === "end-grant";
-          }),
+          processing.grants.every((grantId) => ownerRow(extendedReview, grantId).effect === "end-grant"),
           "Disconnect distinguishes active grants from grants with held data and includes each issued processing grant",
           [extendedReview],
           decodedOwner(extendedReview)
         ),
       ]);
     }
-    return { ...coreReview, "AS-41b": completeRoster };
+    // AS-41b is Core's one-line summary of 7.15-2 (the complete affected set, Core 1566) and 7.15-10 (neither choice
+    // preselected, Core 1576). A statement cannot fail by itself, so a departure is filed under the MUST that carries it.
+    const everyRow = [
+      liveRow,
+      consumedRow,
+      c,
+      ...("outcome" in processing ? [] : processing.grants.map((id) => ownerRow(extendedReview, id))),
+    ];
+    const choicesOffered = observed(
+      everyRow.every(hasChoices),
+      "Disconnect offers keep and delete on every listed grant with neither preselected",
+      [extendedReview],
+      decodedOwner(extendedReview)
+    );
+    return { ...coreReview, "AS-41b": filedUnderMust(completeRoster, choicesOffered) };
   }
 );
+
+/**
+ * File an observed departure under the MUST that governs it, so AS-41b ends in a named outcome and not a suite error.
+ * The affected set (7.15-2) is judged first; the unselected choices (7.15-10) next. Nothing else changes the outcome.
+ */
+function filedUnderMust(roster: AssertionOutcome, choices: AssertionOutcome): AssertionOutcome {
+  for (const [outcome, recordId] of [
+    [roster, "7.15-2"],
+    [choices, "7.15-10"],
+  ] as const) {
+    if (outcome.outcome === "fail") {
+      return {
+        outcome: "not-run",
+        reason: reason.blockedBy(recordId, outcome.detail),
+        violation: { recordId, detail: outcome.detail, evidence: outcome.evidence },
+      };
+    }
+  }
+  return roster.outcome === "pass" ? joinOwnerOutcomes([roster, choices]) : roster;
+}
 
 const choices = {
   ...ownerChoices,
