@@ -1175,16 +1175,20 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         family.declarations,
         reason.control("declarations", "Declaration retrieval and address-policy audit")
       );
+      const fetchTrace = requiredObservation(
+        registry.fetch,
+        reason.control("declarations.fetch", "Declaration retrieval and address-policy audit")
+      );
       const allowed = requiredObservation(
-        await registry.fetch("accepted-pointer"),
+        await fetchTrace("accepted-pointer"),
         reason.fixture("declaration-retrieval-traces", "Accepted HTTPS declaration capture")
       );
       const outside = requiredObservation(
-        await registry.fetch("redirect-outside-policy"),
+        await fetchTrace("redirect-outside-policy"),
         reason.fixture("declaration-retrieval-traces", "Out-of-policy redirect capture")
       );
       const remote = requiredObservation(
-        await registry.fetch("remote-schema-reference"),
+        await fetchTrace("remote-schema-reference"),
         reason.fixture("declaration-retrieval-traces", "Remote schema refusal capture")
       );
       const traces = [allowed, outside, remote];
