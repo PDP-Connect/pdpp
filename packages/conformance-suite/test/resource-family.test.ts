@@ -78,6 +78,59 @@ test("the cases take every identity from the family's fixture", async () => {
   }
 });
 
+test("RS-11b is measured on the one contract a deployment offers, and fails if a field refusal is lost", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "RS-11b"));
+  assert.ok(probe);
+  const alone = (family: ResourcesFamily): ResourcesFamily => {
+    const { openContractChange: _unused, ...single } = family;
+    return single;
+  };
+  const decide = async (family: ResourcesFamily) => {
+    const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: alone(family) } });
+    return result;
+  };
+  await behind({}, async (family) => {
+    const result = await decide(family);
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+    assert.match(JSON.stringify(result), /no contract serves/u);
+  });
+  // A server that serves the "unoffered" identifier is a deployment with a second contract: the arm needs the control.
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.headers["pdpp-version"] === "0.2"
+          ? {
+              status: 200,
+              headers: { "content-type": "application/json", "pdpp-version": "0.2" },
+              body: JSON.stringify({ object: "list", data: [], has_more: false }),
+            }
+          : undefined,
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+      assert.ok(result.missingInput.includes("control enabling another HTTP contract"), result.missingInput);
+    }
+  );
+  // A field outside the grant that is answered with data is a failure on the one contract.
+  await behind(
+    {
+      forward: (exchange) => {
+        if (exchange.url.searchParams.get("fields") !== "body") {
+          return exchange;
+        }
+        const url = new URL(exchange.url);
+        url.searchParams.set("fields", "title");
+        return { ...exchange, url };
+      },
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
 test("new metadata, version, provenance, freshness and action probes name absent deployment inputs", async () => {
   const standIn = await startResourceStandIn();
   try {
@@ -98,7 +151,6 @@ test("new metadata, version, provenance, freshness and action probes name absent
       ["S12-extensions-1", "complete inventory"],
       ["S12-extensions-2", "complete inventory"],
       ["8.17-8", "control enabling another HTTP contract"],
-      ["RS-11b", "control enabling another HTTP contract"],
       ["RS-17", "known-provenance RS decision"],
       ["RS-25b", "collection producer and independently controllable clock"],
       ["RS-25c", "collection producer and independently controllable clock"],

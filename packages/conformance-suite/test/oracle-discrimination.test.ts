@@ -3691,10 +3691,11 @@ describe("8.10-12: a client record list's freshness entries carry no staleness v
 });
 
 describe("history-loss cases under the restore ruling", () => {
-  it("4.4-7 ends Not run naming restart.backup and asks for no history edit", async () => {
+  it("4.4-7 ends Not run without an observed empty instance, and asks for no history edit", async () => {
+    // The whole-store copy is the fixture's own control (record-operator.ts checkUnavailableHistory), so a target that
+    // supplies no operator fixture is Not run at the instance it cannot observe, before any history is touched.
     const result = await runWireFixture("4.4-7/unavailable-history-refuses-the-original-checkpoint", () => undefined);
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.match(legacyDetail(result), /restart/u);
-    assert.match(legacyDetail(result), /chosen moment/u);
+    assert.match(legacyDetail(result), /empty mutable-state instance/u);
   });
 });

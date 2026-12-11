@@ -160,3 +160,17 @@ test("a deployed adapter cannot pass an exchange assertion based on a bare in-pr
   const result = await runCase(probe, makeContext(adapter, [stream]));
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", result.detail ?? result.outcome);
 });
+
+test("7-1718-0 passes on an inspected store holding digests only, fails on a retained raw token, and stays open with no inspection", async () => {
+  const storage = (change: Parameters<typeof verdicts>[1]) => verdicts("7-1718-0", change);
+  const duties = (value: Awaited<ReturnType<NonNullable<TokenLifecycleFamily["capturedLifecycleDuties"]>>>) =>
+    (family: TokenLifecycleFamily): TokenLifecycleFamily => ({ ...family, capturedLifecycleDuties: async () => value });
+  const digests = await storage(duties({ storage: { inspected: 4, representation: "digests-only" } }));
+  assert.equal(digests["7-1718-0"]?.outcome, "pass");
+  const raw = await storage(duties({ storage: { inspected: 4, representation: "raw-token-retained" } }));
+  assert.equal(raw["7-1718-0"]?.outcome, "fail");
+  const none = await storage(duties(null));
+  assert.equal(legacyOutcomeName(none["7-1718-0"]?.outcome), "not-verified");
+  const empty = await storage(duties({ storage: { inspected: 0, representation: "digests-only" } }));
+  assert.notEqual(empty["7-1718-0"]?.outcome, "pass");
+});
