@@ -291,8 +291,20 @@ const durability = ownerCase(
     const { failNextInstructionWrite: failNext, reopenInstructions: reopen } = fixture.ownerHistory;
     const domains = fixture.ownerHistory.captures?.instructionFailureDomains;
     if (!(failNext && reopen && domains?.length)) {
-      // A target that offers no way to make a storage write fail is measured on what an ordinary restart shows.
-      return { "AS-42a": await acknowledgementSurvivesRestart(fixture, query) };
+      const persistence = await acknowledgementSurvivesRestart(fixture, query);
+      return {
+        "AS-42a":
+          persistence.outcome === "pass"
+            ? {
+                outcome: "not-run" as const,
+                reason: reason.fixture(
+                  "acknowledgment-durability-order",
+                  "The instruction survived restart, but no evidence established that durable recording preceded the acknowledgment."
+                ),
+                evidence: persistence.evidence,
+              }
+            : persistence,
+      };
     }
     const surface = needOwnerEvidence(
       fixture.ownerHistory.endingSurfaces.find(({ kind }) => kind === "interactive"),
