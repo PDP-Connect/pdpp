@@ -170,6 +170,12 @@ for (const status of [429, 503]) {
 
 test("an admitted PAR receipt without correlated review is not a valid AS-27c control", async () => {
   const result = await familyCase("-public-validation-error-only-for-public-invalidity", async (request) => {
+    // The receipt names no stored request: opening it shows a page that is neither a review nor a refusal. Since
+    // 87f15ea7ce the case reads each control's final answer, and the stand-in would answer the unknown request_uri with
+    // invalid_request_uri, a refusal of the valid control.
+    if (new URL(request.url).searchParams.get("request_uri") === "urn:synthetic:no-review") {
+      return new Response("<p>Sign in to continue.</p>", { status: 200, headers: { "content-type": "text/html" } });
+    }
     const params = await submitted(request);
     const selection = params?.get("authorization_details");
     const detail = selection ? JSON.parse(selection)[0] : null;
