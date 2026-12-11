@@ -60,6 +60,15 @@ const sorted = (ids: readonly string[]) => ids.toSorted((a, b) => a.localeCompar
  * A second client or owner the fixture cannot provide ends only the shapes that name it. The rest of the case still
  * judges the constructible shapes. Any other stop (a failed setup step) still ends the case.
  */
+/** Missing independently observed ownership contrasts cannot establish the entire record. */
+export function missingRecoveryOwnershipEvidence(foreignClient: boolean, otherOwner: boolean) {
+  if (foreignClient && otherOwner) return null;
+  return notRun(reason.fixture(
+    "recovery-independent-owner-client-contrasts",
+    "An independently observed different-client grant and different-owner grant are both required for this decision."
+  ));
+}
+
 async function issueIfProvided(
   fixture: LifecycleFixture,
   options: Parameters<LifecycleFixture["issue"]>[0]
@@ -189,6 +198,8 @@ const requestShapes = lifecycleCase(
         return fail("A malformed, mixed, foreign, or unknown recovery request was not refused generically.");
       }
     }
+    const coverage = missingRecoveryOwnershipEvidence(Boolean(otherClient), Boolean(otherOwner));
+    if (coverage) return coverage;
     return noDecision
       ? inconclusive("A recovery request got no decision (no status, timeout, throttle or service error).")
       : pass(capturedExchanges(...staged));
