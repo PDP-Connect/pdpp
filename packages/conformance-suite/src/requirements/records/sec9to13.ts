@@ -3749,7 +3749,13 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    // The P7 row's own premise (Core 2673: the AS ends a grant because the client is compromised) is the optional ending of 2777.
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2777,
+      condition: "The AS MAY also end a grant for a security reason",
+      capability: "security-ending",
+    },
     text: "The owner surface shows the ending and its reason and offers the disposition.",
   },
   {
@@ -3759,7 +3765,13 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    // The P7 row's own premise (Core 2673: the AS ends a grant because the client is compromised) is the optional ending of 2777.
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2777,
+      condition: "The AS MAY also end a grant for a security reason",
+      capability: "security-ending",
+    },
     text: "Choosing `delete` makes the answer `erase`.",
   },
   {
