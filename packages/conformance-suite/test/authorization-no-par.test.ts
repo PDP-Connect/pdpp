@@ -12,7 +12,6 @@ import {
   ALSO_OBSERVED_BY,
   chooseCaseResult,
   isNotObservableOnStandIn,
-  KNOWN_DETECTION_GAPS,
   ownerAcceptsDeclarationForCase,
   policyExpiryForCase,
   READS_ANOTHER_SURFACE,
@@ -120,12 +119,7 @@ for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATIO
       const baseline = judgesNone || isNotObservableOnStandIn(testCase.caseId) ? "not-verified" : "pass";
       const unobservableOutcome =
         UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) === true ? "not-verified" : baseline;
-      // An open row: the case leaves this fault passing (see KNOWN_DETECTION_GAPS).
-      const expected = KNOWN_DETECTION_GAPS[fault]?.includes(testCase.caseId)
-        ? "pass"
-        : observes
-          ? "fail"
-          : unobservableOutcome;
+      const expected = observes ? "fail" : unobservableOutcome;
       assert.equal(result.outcome, expected, `${testCase.caseId}: ${JSON.stringify(result)}`);
     }
   });
