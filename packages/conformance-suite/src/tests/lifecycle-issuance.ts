@@ -220,7 +220,7 @@ const restoredWrite = lifecycleCase(
   "D1a-restored-token-cannot-authenticate-lifecycle-write",
   "D1a. A lifecycle write is rejected when only a stale snapshot would make its covering credential current.",
   "protocol-visible",
-  async (fixture, query) => {
+  async (fixture, query, deployment, _metadata, adapter) => {
     if (!(fixture.captureMain && fixture.restoreMain && fixture.introspect)) {
       return lifecycleControlGap(
         fixture,
@@ -236,7 +236,10 @@ const restoredWrite = lifecycleCase(
     if (!(await revokeForRestore(fixture, grant))) {
       return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
     }
-    await fixture.restoreMain(snapshot);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, grant.grantId, "database-only");
+    if (stopped) {
+      return stopped;
+    }
     const attempt = await query(grant, { pdpp_disposition: "delete" });
     const answer = entry(attempt, grant);
     if (answer.error === undefined && typeof object(answer.erasure).instruction_id === "string") {
@@ -274,7 +277,7 @@ const restoredWrite = lifecycleCase(
           attempt.evidence,
         ]);
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 const restoredPackageFanout = lifecycleCase(
@@ -306,7 +309,7 @@ const restoredPackageFanout = lifecycleCase(
     if (!(await revokeForRestore(fixture, child))) {
       return notRun(reason.fixture("acknowledged-child-revocation", "The child revocation was not acknowledged."));
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, child.grantId);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, child.grantId, "database-only");
     if (stopped) {
       return stopped;
     }
@@ -328,7 +331,7 @@ const restoredPackageFanout = lifecycleCase(
       ? pass(exchanges)
       : inconclusive("The fan-out read after the restore was neither served nor refused with a client error.");
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 const restoredSingleUse = lifecycleCase(

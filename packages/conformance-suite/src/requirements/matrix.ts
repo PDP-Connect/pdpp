@@ -9606,12 +9606,12 @@ const SECTION_7: readonly ClauseEntry[] = [
       "authorization-server": {
         scope: "sample",
         reason:
-          "Completion withheld until every grant ending is recorded is judged on a two-child package; other bulk actions are more instances.",
+          "Completion withheld until every grant ending is recorded is judged on an owner's three-grant disconnect whose write for one grant is interrupted; other bulk actions are more instances.",
       },
     },
-    caseIds: ["AS-44/P1a-partial-package-delete-preserves-recorded-clocks"],
+    caseIds: ["AS-44/P1a-partial-multi-grant-action-records-each-grant"],
     gapNote:
-      "A two-child package disconnect demonstrates distinct pending and recorded outcomes. Other bulk owner actions remain unverified.",
+      "A three-grant owner disconnect with one interrupted write demonstrates distinct pending and recorded outcomes. Other bulk owner actions remain unverified.",
   },
   {
     clauseId: "7.23-28",
@@ -9626,11 +9626,11 @@ const SECTION_7: readonly ClauseEntry[] = [
       "authorization-server": {
         scope: "sample",
         reason:
-          "Partial results identifying recorded or pending grants are judged on one package; other partial responses are more instances.",
+          "Partial results identifying recorded or pending grants are judged on one three-grant owner disconnect; other partial responses are more instances.",
       },
     },
-    caseIds: ["AS-44/P1a-partial-package-delete-preserves-recorded-clocks"],
-    gapNote: "A two-child package disconnect is exercised. Other partial multi-grant responses remain unverified.",
+    caseIds: ["AS-44/P1a-partial-multi-grant-action-records-each-grant"],
+    gapNote: "A three-grant owner disconnect with one interrupted write is exercised. Other partial multi-grant responses remain unverified.",
   },
   {
     clauseId: "7.23-29",
@@ -9763,16 +9763,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "sample",
-        reason:
-          "A restore after compaction preserving rollback refusal is judged; replay and later issuance are more instances.",
-      },
-    },
-    caseIds: ["AS-44/resolved-compaction-preserves-rollback-enforcement"],
+    caseIds: [],
     gapNote:
-      "One declared restore after compaction and a durable reopen preserve the completed event and read refusal. Replay, later issuance and other compaction and restore paths remain unverified.",
+      "The sentence is a permission (MAY): no target can fail it. The duty it attaches to compaction is record 7.23-36b, which has its own conditional trigger and cases.",
   },
   {
     clauseId: "7.23-37",
