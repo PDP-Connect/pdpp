@@ -25,7 +25,7 @@ import { ProductAnswer } from "../harness/product-answer.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness/shown-value.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
@@ -1169,6 +1169,22 @@ async function idTokenIssued(family: AuthorizationFamily, identity: Authorizatio
   }
 }
 
+/**
+ * An observed pass whose clause also has a part no exchange on this deployment can show: the case keeps the pass as it was
+ * measured and leaves the record Not run for the part only the implementer can state (a statement slot). A failure, or an
+ * outcome that was never a pass, is returned as it was.
+ */
+function withStatementPart(outcome: AssertionOutcome, statementPart: string): AssertionOutcome {
+  return outcome.outcome === "pass"
+    ? {
+        outcome: "not-run" as const,
+        reason: reason.input(INPUT.statementList, statementPart),
+        evidence: outcome.evidence,
+        observedPass: true as const,
+      }
+    : outcome;
+}
+
 /** Core 1431 and 2545: compare the same authenticated person's observed ID Token subject across client sectors. */
 function pairwiseIdToken(
   distinct: AssertionOutcome,
@@ -1179,7 +1195,13 @@ function pairwiseIdToken(
     return distinct;
   }
   if (noSignIn && !first && !other) {
-    return noSignIn;
+    // Measured: the grants name no grantors, the OpenID Connect token responses of both clients carried no ID Token, and
+    // subject.id and the instance handles differ between the clients. No exchange here can have a representative approve,
+    // so no grantors[].id and no ID Token sub was ever issued to compare: that part is the implementer's to state.
+    return withStatementPart(
+      noSignIn,
+      "The AS's account of the identifiers it would give a client for a grantor and in an ID Token, which no exchange here can show: it offers no representative approval and the sampled OpenID Connect token responses carried no ID Token. The case observed the subject.id and instance handles, which differed between the two clients."
+    );
   }
   const left = first?.authenticated;
   const right = other?.authenticated;
@@ -3691,43 +3713,61 @@ export const AUTHORIZATION_GRANT_CASES = [
               "",
               "A client's subject or instance identifier changed between its two grants."
             ),
-        // Core 1429: never reassigned to another subject, grantor or instance. This issuer holds one subject, so that arm is
-        // the one subject's identifier staying the same; the other arm is the client's handles for two instances of two
-        // sources, each the same every time and neither the other's.
+        // Core 1429: never reassigned to another subject, grantor or instance. This issuer holds one subject and one issuer, so
+        // the case measures the client arm only: the client's subject identifier and instance handles stay the same in its
+        // two grants. Whether an identifier follows the subject and the issuer is a statement (withStatementPart); the
+        // handle a control reports for a second source's instance can fail the record but never passes it.
         "7.4-2b": !stableForOneClient
           ? observed("Two client-facing grant series", false, "", "A client's subject or instance identifier changed between its two grants.")
-          : scope.otherSourceHandle === undefined
-            ? {
-                outcome: "not-run" as const,
-                reason: reason.fixture(
-                  "multi-source-subject",
-                  "The client's handle for an instance of a second source the owner holds, to show a handle is never given to another instance."
-                ),
-              }
-            : observed(
+          : scope.otherSourceHandle && !(scope.otherSourceHandle.stable && scope.otherSourceHandle.distinct)
+            ? observed(
                 "Two client-facing grant series and a second source's instance",
-                scope.otherSourceHandle.stable && scope.otherSourceHandle.distinct,
-                "The client's subject identifier and its handle for the fixture source's instance are the same in its two grants, and its handle for an instance of a second source is the same each time it asks and is not the first instance's handle. The issuer holds one subject.",
+                false,
+                "",
                 "A client's handle for an instance changed, or was also given to a second instance."
+              )
+            : withStatementPart(
+                observed(
+                  "Two client-facing grant series",
+                  true,
+                  "The client's subject identifier and its instance handles are the same in its two grants.",
+                  ""
+                ),
+                "The AS's account that an identifier is never given to another subject, grantor or instance, naming a test that changes only the subject or the issuer: the exchange holds one subject on one issuer. The case observed the client's subject identifier and instance handles staying the same across its two grants."
               ),
         "7-1398-5": !instancePairwise
           ? observed("Two client-facing grant series", false, "", "An instance handle is not pairwise for the grant's client.")
-          : scope.sameInstanceInEveryStream === undefined || scope.otherSourceHandle === undefined
+          : scope.sameInstanceInEveryStream === undefined
             ? {
                 outcome: "not-run" as const,
                 reason: reason.fixture(
                   "multi-source-subject",
-                  "More than one source and stream under one subject: a grant of two streams of one source and the client's handle for an instance of a second source."
+                  "More than one stream of one source under one subject: a grant of two streams of one source."
                 ),
               }
-            : observed(
-                "Grants and owner reviews for two streams of one source and a second source's instance",
-                scope.sameInstanceInEveryStream && scope.otherSourceHandle.distinct,
-                "A client's handles are the same in its two grants and differ for a second client, both streams of one grant name the same instance handles, and the handle of an instance of a second source differs from the first source's. The issuer holds one subject.",
-                scope.sameInstanceInEveryStream
-                  ? "A handle was shared by an instance of the fixture source and an instance of a second source."
-                  : "Two streams of one source named different instance handles."
-              ),
+            : !scope.sameInstanceInEveryStream
+              ? observed(
+                  "Grants and owner reviews for two streams of one source",
+                  false,
+                  "",
+                  "Two streams of one source named different instance handles."
+                )
+              : scope.otherSourceHandle && !scope.otherSourceHandle.distinct
+                ? observed(
+                    "Grants for two streams of one source and a second source's instance",
+                    false,
+                    "",
+                    "A handle was shared by an instance of the fixture source and an instance of a second source."
+                  )
+                : withStatementPart(
+                    observed(
+                      "Grants and owner reviews for two streams of one source",
+                      true,
+                      "A client's handles are the same in its two grants and differ for a second client, and both streams of one grant name the same instance handles.",
+                      ""
+                    ),
+                    "The AS's account that a handle is scoped to issuer, subject and client and is unique across sources, naming a test that changes only the subject, the instance or the issuer: the exchange holds one subject, one issuer and one source's handles. The case observed the client's handles staying the same across its grants, differing for a second client, and the same in every stream of one source."
+                  ),
         "AS-29a": pairwiseIdToken(distinct, representatives, noSignIn),
         "AS-29b": observed(
           "Two client-facing grant series",
