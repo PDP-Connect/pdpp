@@ -512,8 +512,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "resource-server": {
-        scope: "distinct",
-        reason: "Equality is sampled, but the distinct ordering signal for a hidden change is unchecked.",
+        scope: "statement",
+        reason:
+          "Whether a token's order or equality reflects a change outside the grant depends on how the token is built; the implementer must state the token construction, as for 4.4-1.",
       },
     },
     caseIds: ["4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation"],
@@ -10395,9 +10396,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "resource-server": {
-        scope: "distinct",
+        scope: "statement",
         reason:
-          "A co-located sparse read after an independent change to the current declaration, to show the local set does not come from it.",
+          "Whether the co-located RS read the current declaration for the required set is internal; the implementer must state where the set comes from.",
       },
     },
     caseIds: ["8.3-11/co-located-sparse-read-follows-the-local-required-field-set"],
