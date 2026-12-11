@@ -7073,19 +7073,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "Open the disconnect review with one active grant and one already-ended grant; check the wording separates grants to end from ended grants with dispositions.",
-      },
-    },
     caseIds: [
       "AS-41/P1-owner-withdrawal-requires-each-disposition",
       "AS-46/P9-decommission-distinguishes-four-disposition-stages",
     ],
     gapNote:
-      "Continuous, consumed, offered and already-ended grants are exercised. The explicit wording that distinguishes planned endings from dispositions for ended grants remains unverified.",
+      "The disconnect review lists a live grant and an already-ended grant before the final step and states, per grant, that the action ends the first and records a disposition for the second.",
   },
   {
     clauseId: "7.15-3",

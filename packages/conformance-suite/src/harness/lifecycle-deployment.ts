@@ -41,6 +41,9 @@ export interface LifecycleOwnerView {
     readonly choices: readonly string[];
     readonly selected?: string;
     readonly reason?: string;
+    /** What the review says the owner's action does to this grant: `end` for a grant it will end, `record` for an ended
+     * grant whose held-data disposition it will record. Omit when the review does not say. */
+    readonly effect?: "end" | "record";
     /** Owner-visible disposition status (Core §7, Ending paths and AS records and owner statements).
      * Sent, receipt-reported, completed and retained identify recorded progress for this grant.
      * Report only the stage actually visible after reopen. A pending or offered choice is still unresolved. */
