@@ -435,15 +435,11 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "sample",
-        reason: "Same disclosure_unavailable refusal for other dependencies and detail reads.",
-      },
-    },
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
+    // No case: the maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26, Core 2605) holds the test that asked for
+    // this refusal, because Core names no declared channel by which an RS knows a projection's meaning needs a withheld field.
+    caseIds: [],
     gapNote:
-      "Uses an independently established amount/unit dependency on a client list read. Other dependencies and detail reads require separate fixtures.",
+      "The test asked for a refusal Core does not define: no Core text lets an RS know that one field's meaning depends on another. Waits on the maintainers (lead/maintainers-list-1211.md).",
   },
   {
     clauseId: "4.3-8",
@@ -454,12 +450,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "resource-server": { scope: "sample", reason: "Same no-repair rule on other disclosure surfaces." },
-    },
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
+    // No case: same maintainers' entry as 4.3-7 (legacy:RS-26). The no-nulls, no-fabrication half stays in family RS-26a.
+    caseIds: [],
     gapNote:
-      "Checks refusal on the restricted amount read, including a mutant that exposes the unit. Other disclosure surfaces are unobserved.",
+      "The test asked for a refusal Core does not define (see 4.3-7). Waits on the maintainers (lead/maintainers-list-1211.md).",
   },
   {
     clauseId: "4.4-0",
