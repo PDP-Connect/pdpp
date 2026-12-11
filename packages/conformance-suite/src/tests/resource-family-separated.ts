@@ -1030,7 +1030,14 @@ function issuedPreset(grant: ResourceGrant, preset: string, stream: string, fiel
   );
 }
 
+/**
+ * The grant's preset label and frozen fields as the resource server held them for one read. A separated deployment shows
+ * them in the authenticated introspection reply that read caused. A co-located one makes no such lookup, so the issued
+ * grant record it returned (checked by `issuedPreset` against the same label, fields and declaration revision) is the
+ * local equivalent (Core 1957, 2730), and the read's own projection shows the fields the RS applied.
+ */
 function presetContext(
+  facet: Facet | undefined,
   exchange: Exchange,
   grant: ResourceGrant,
   preset: string,
@@ -1038,6 +1045,9 @@ function presetContext(
   name: string,
   fields: readonly string[]
 ) {
+  if (!facet) {
+    return;
+  }
   const context = active(exchange, "client", "the issued grant's preset label and frozen fields");
   established(
     context.grantId === grant.grantId &&
@@ -1054,16 +1064,17 @@ function presetContext(
 const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change", ["7-1387-5"], async (family) => {
   // Core 1387, 1407 and 1317 hold on a co-located RS too, so the separated fixture is not required. The case judges the
   // client read only once a changed preset is shown in effect: the issued grant must name the revised declaration.
+  // A separated fixture supplies the two preset controls on its facet; a co-located deployment supplies them on the family.
   const facet = await openOrLocal(family);
   const publish = needed(
-    facet?.publishPreset,
+    facet?.publishPreset ?? family.publishPreset,
     reason.fixture(
       "preset-change-in-effect",
       "A source preset change shown in effect by a declaration or metadata read before the client read"
     )
   );
   const issue = needed(
-    facet?.grantFromPreset,
+    facet?.grantFromPreset ?? family.grantFromPreset,
     reason.fixture(
       "preset-change-in-effect",
       "A grant issued from the revised preset, showing the change in effect before the client read"
@@ -1081,7 +1092,7 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
   const original = await issue(preset);
   const originalVersion = issuedPreset(original, preset, name, originalFields);
   const before = await read(family, facet, seen, original.token);
-  presetContext(before, original, preset, originalVersion, name, originalFields);
+  presetContext(facet, before, original, preset, originalVersion, name, originalFields);
   const priorData = object(object(before.response.json).data);
   established(
     detail(family, before.response) && priorData.title === titles.sharedFirst && !("body" in priorData),
@@ -1099,7 +1110,7 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
     reason.fixture("separately-issued-grant-revised-preset", "A separately issued grant from the revised preset")
   );
   const fresh = await read(family, facet, seen, current.token);
-  presetContext(fresh, current, preset, currentVersion, name, currentFields);
+  presetContext(facet, fresh, current, preset, currentVersion, name, currentFields);
   const currentData = object(object(fresh.response.json).data);
   established(
     detail(family, fresh.response) && typeof currentData.body === "string" && !("title" in currentData),
@@ -1112,7 +1123,7 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
   // The original grant was read before the revision; read it again only after any cached lookup has lapsed.
   await awaitCacheLapse(original.token);
   const after = await read(family, facet, seen, original.token);
-  presetContext(after, original, preset, originalVersion, name, originalFields);
+  presetContext(facet, after, original, preset, originalVersion, name, originalFields);
   const laterData = object(object(after.response.json).data);
   check(
     seen,

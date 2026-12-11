@@ -764,6 +764,16 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   }[];
   /** An ordinary protected endpoint for testing the authentication challenge. */
   readonly protectedUrl: string;
+  /**
+   * For a co-located deployment, which has no separated fixture: issue an ordinary grant by selecting a preset from the
+   * published declaration. Same duty as the introspection facet's `grantFromPreset`; the facet's is used when present.
+   */
+  readonly grantFromPreset?: (name: string) => Promise<ResourceGrant>;
+  /**
+   * For a co-located deployment: publish a revision that replaces the named preset in the real source declaration,
+   * through the operator's normal registration path. Same duty as the facet's `publishPreset`.
+   */
+  readonly publishPreset?: (name: string, streams: readonly ResourceStreamSelection[]) => Promise<void>;
   /** Publish a new declaration through the operator's normal registration path, preserving the source identity and its records. */
   readonly publishTimeRevision?: (revision: ResourceTimeRevision) => Promise<void>;
   /** Absolute URL the Core endpoint paths extend, as the adapter declares it (no trailing slash). */

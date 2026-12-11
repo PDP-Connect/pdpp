@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
@@ -96,6 +97,47 @@ for (const [probe, sibling, fault] of [
     assert.match(missing.missingInput, MISSING_RS_INPUT);
   });
 }
+
+// A co-located deployment has no introspection facet: it supplies the two preset controls on the family, and the case
+// judges the read from the issued grant record and the read's own projection (Core 1387, 1407, 1317).
+test(`${preset.caseId} judges a co-located deployment from family preset controls`, async (t) => {
+  const colocated = async (separated?: "resolve-live-preset") => {
+    const peer = await startResourceStandIn(undefined, undefined, {
+      positiveCacheSeconds: SHORT_CACHE_SECONDS,
+      ...(separated && { separated }),
+    });
+    t.after(peer.close);
+    const facet = await peer.openSeparatedResources?.();
+    assert.ok(facet?.publishPreset && facet.grantFromPreset);
+    const { openSeparatedResources: _fixture, ...rest }: ResourcesFamily = peer;
+    return {
+      ...rest,
+      resourceTopology: "co-located" as const,
+      publishPreset: facet.publishPreset,
+      grantFromPreset: facet.grantFromPreset,
+    };
+  };
+  const run = async (resources: ResourcesFamily) => {
+    const [result] = await runLegacyFamilyAssertions(preset, { families: { resources } });
+    return result;
+  };
+
+  const passing = await run(await colocated());
+  assert.equal(passing?.outcome, "pass", JSON.stringify(passing));
+  assert.ok(
+    passing.testedOn?.some(({ exchanges }) => exchanges.length > 0),
+    JSON.stringify(passing)
+  );
+
+  const failed = await run(await colocated("resolve-live-preset"));
+  assert.equal(failed?.outcome, "fail", JSON.stringify(failed));
+
+  const { publishPreset: _publish, ...withoutPublish } = await colocated();
+  const missing = await run(withoutPublish);
+  assert.equal(missing?.outcome, "not-verified", JSON.stringify(missing));
+  assert.equal(missing.cause, "target");
+  assert.match(missing.missingInput, MISSING_RS_INPUT);
+});
 
 test("6.R1041-1 is Not applicable when issuer metadata advertises no public pre-registration and publishes no entry", async () => {
   const scenario = AUTHORIZATION_CASES.find(({ requirements }) =>
