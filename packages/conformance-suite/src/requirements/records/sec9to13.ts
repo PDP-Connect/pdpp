@@ -1341,7 +1341,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2562, condition: "On security revocation" },
     text: "On security revocation, shows the owner the ending and its reason and offers the disposition.",
   },
   {
