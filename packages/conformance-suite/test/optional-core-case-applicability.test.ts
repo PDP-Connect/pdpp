@@ -7,7 +7,9 @@ import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { TokenLifecycleFamily } from "../src/harness/families/tokens.ts";
+import { createServer } from "node:http";
 import type { PdppResponse } from "../src/harness/http.ts";
+import { request } from "../src/harness/http.ts";
 import { runFamilyAssertions, type CaseContext } from "../src/harness/runner.ts";
 import { parseApplicabilityDeclarations, SECURITY_ENDING_CONDITION } from "../src/requirements/applicability.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
@@ -16,49 +18,101 @@ import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { processingIssuanceAvailability } from "../src/tests/processing-profiles.ts";
 import { REPRESENTATIVE_APPROVAL_CASES } from "../src/tests/representative-approval.ts";
 
-const issuer = "https://issuer.example/tenant";
-const metadataUrl = "https://issuer.example/.well-known/oauth-authorization-server/tenant";
-function metadata(json: Record<string, unknown>, requestUrl = metadataUrl): PdppResponse {
-  return {
-    status: 200,
-    json,
-    evidence: {
-      request: { method: "GET", url: requestUrl, headers: [] },
-      response: { status: 200, headers: [], trailers: [], body: json },
-    },
-  } as unknown as PdppResponse;
+// The metadata is fetched from a real local server, as the case fetches it from the target: the published evidence
+// URL is redacted to a placeholder origin, so only the wire URL says which request was sent.
+async function served<T>(
+  json: (origin: string) => Record<string, unknown>,
+  use: (get: (path: string) => Promise<PdppResponse>, origin: string) => Promise<T>
+): Promise<T> {
+  const server = createServer((_, res) => {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(json(`http://127.0.0.1:${(server.address() as { port: number }).port}`)));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  try {
+    return await use((path) => request(origin, path), origin);
+  } finally {
+    server.close();
+  }
 }
 
-test("AS-37 reports sourced absence on every issuance duty; malformed or foreign input is not absence", () => {
-  for (const doc of [{ issuer }, { issuer, pdpp_processing_permissions_supported: [] }]) {
-    const result = processingIssuanceAvailability(metadata(doc), metadataUrl);
-    assert.equal(result?.outcome, "not-applicable");
-    for (const id of ["AS-37a", "AS-37b", "AS-37c", "AS-37d", "AS-37e"]) {
-      const { trigger } = requirementRecord(id);
-      assert.notEqual(trigger.kind, "unconditional");
-      if (trigger.kind === "unconditional") throw new Error("Expected the processing condition");
-      const verdict: object | undefined = result?.byRecord?.[id];
-      type Declared = { readonly condition?: unknown; readonly evidence?: readonly { readonly source?: string }[] };
-      const declared: Declared | undefined = verdict && "applicability" in verdict ? (verdict.applicability as Declared | undefined) : undefined;
-      assert.deepEqual(declared?.condition, {
-        coreLine: trigger.coreLine, condition: trigger.condition,
-      });
-      assert.equal(declared?.evidence?.[0]?.source, metadataUrl);
-    }
+test("AS-37 reports sourced absence on every issuance duty; malformed or foreign input is not absence", async () => {
+  for (const extra of [{}, { pdpp_processing_permissions_supported: [] }]) {
+    await served(
+      (origin) => ({ issuer: `${origin}/tenant`, ...extra }),
+      async (get, origin) => {
+        const metadataUrl = `${origin}/.well-known/oauth-authorization-server/tenant`;
+        const response = await get("/.well-known/oauth-authorization-server/tenant");
+        assert.notEqual(response.evidence.request.url, metadataUrl, "the published URL is redacted");
+        const result = processingIssuanceAvailability(response, metadataUrl);
+        assert.equal(result?.outcome, "not-applicable");
+        for (const id of ["AS-37a", "AS-37b", "AS-37c", "AS-37d", "AS-37e"]) {
+          const { trigger } = requirementRecord(id);
+          assert.notEqual(trigger.kind, "unconditional");
+          if (trigger.kind === "unconditional") throw new Error("Expected the processing condition");
+          const verdict: object | undefined = result?.byRecord?.[id];
+          type Declared = { readonly condition?: unknown; readonly evidence?: readonly { readonly source?: string }[] };
+          const declared: Declared | undefined =
+            verdict && "applicability" in verdict ? (verdict.applicability as Declared | undefined) : undefined;
+          assert.deepEqual(declared?.condition, { coreLine: trigger.coreLine, condition: trigger.condition });
+          assert.equal(declared?.evidence?.[0]?.source, metadataUrl);
+        }
+      }
+    );
   }
-  assert.equal(processingIssuanceAvailability(metadata({ issuer: "https://other.example/tenant" }), metadataUrl)?.outcome, "not-run");
-  assert.equal(processingIssuanceAvailability(metadata({ issuer, pdpp_processing_permissions_supported: false }), metadataUrl)?.outcome, "not-run");
-  assert.equal(processingIssuanceAvailability(metadata({ issuer }, "https://other.example/metadata"), metadataUrl)?.outcome, "not-run");
+  await served(
+    () => ({ issuer: "https://other.example/tenant" }),
+    async (get, origin) => {
+      const response = await get("/.well-known/oauth-authorization-server/tenant");
+      const metadataUrl = `${origin}/.well-known/oauth-authorization-server/tenant`;
+      assert.equal(processingIssuanceAvailability(response, metadataUrl)?.outcome, "not-run");
+    }
+  );
+  await served(
+    (origin) => ({ issuer: `${origin}/tenant`, pdpp_processing_permissions_supported: false }),
+    async (get, origin) => {
+      const response = await get("/.well-known/oauth-authorization-server/tenant");
+      const metadataUrl = `${origin}/.well-known/oauth-authorization-server/tenant`;
+      assert.equal(processingIssuanceAvailability(response, metadataUrl)?.outcome, "not-run");
+    }
+  );
+  // Metadata read from another URL than the one the assessed server publishes decides nothing.
+  await served(
+    (origin) => ({ issuer: `${origin}/tenant` }),
+    async (get, origin) => {
+      const response = await get("/other-metadata");
+      const metadataUrl = `${origin}/.well-known/oauth-authorization-server/tenant`;
+      assert.equal(processingIssuanceAvailability(response, metadataUrl)?.outcome, "not-run");
+    }
+  );
 });
 
-test("AS-37 rejects the contradictory profile inventory and allows the existing case on observed support", () => {
-  assert.equal(processingIssuanceAvailability(metadata({ issuer }), metadataUrl, {
-    source: "Assessed deployment's profile inventory",
-    profiles: ["urn:example:profile"],
-  })?.outcome, "fail");
-  assert.equal(processingIssuanceAvailability(metadata({
-    issuer, pdpp_processing_permissions_supported: ["urn:example:processing"],
-  }), metadataUrl), undefined);
+test("AS-37 rejects the contradictory profile inventory and allows the existing case on observed support", async () => {
+  await served(
+    (origin) => ({ issuer: `${origin}/tenant` }),
+    async (get, origin) => {
+      const response = await get("/.well-known/oauth-authorization-server/tenant");
+      const metadataUrl = `${origin}/.well-known/oauth-authorization-server/tenant`;
+      assert.equal(
+        processingIssuanceAvailability(response, metadataUrl, {
+          source: "Assessed deployment's profile inventory",
+          profiles: ["urn:example:profile"],
+        })?.outcome,
+        "fail"
+      );
+    }
+  );
+  await served(
+    (origin) => ({ issuer: `${origin}/tenant`, pdpp_processing_permissions_supported: ["urn:example:processing"] }),
+    async (get, origin) => {
+      const response = await get("/.well-known/oauth-authorization-server/tenant");
+      assert.equal(
+        processingIssuanceAvailability(response, `${origin}/.well-known/oauth-authorization-server/tenant`),
+        undefined
+      );
+    }
+  );
 });
 
 const asCaptured = (supported: boolean, observedSupported: boolean) => {
