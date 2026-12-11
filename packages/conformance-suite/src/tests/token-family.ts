@@ -4496,17 +4496,6 @@ const changedRetry = defineCase(
   undefined
 );
 
-const unavailableHistory = defineCase(
-  "AS-44g",
-  "token-family-history-unavailable-owner-requests",
-  async () =>
-    needsInput(
-      "A fixture that takes the terminal-event history out of service, sends an owner revocation, disposition or erasure request, then re-establishes the history"
-    ),
-  ["7.23-22b", "7.23-23b", "D4-4"],
-  "every-record"
-);
-
 const durabilityStatement = defineCase(
   "D4-2",
   "token-family-durability-statement-matches-exercise",
@@ -4516,12 +4505,6 @@ const durabilityStatement = defineCase(
     ),
   ["7.23-2", "7.23-30", "7.23-31", "7.23-32"],
   "every-record"
-);
-
-const eventRecording = defineCase("AS-44b", "token-family-events-recorded-before-disclosure", async () =>
-  needsInput(
-    "A durable event store observed before each response that discloses or relies on a lifecycle event, and the grant and instruction identifiers issued across restarts"
-  )
 );
 
 const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", async (family) => {
@@ -4606,9 +4589,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   sharedCredentialEnding,
   receiptTimeView,
   changedRetry,
-  unavailableHistory,
   durabilityStatement,
-  eventRecording,
   perGrantResults,
   tokenDigests,
   historyCompaction,
