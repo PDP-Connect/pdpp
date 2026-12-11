@@ -48,6 +48,7 @@ import { assessGovernanceReview } from "./governance-review.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
 import { profileClaimReceipt } from "./profile-scope.ts";
 import type {
+  AbsentPathEvidence,
   AssessmentCounts,
   AssessmentReport,
   CapabilityBasis,
@@ -158,6 +159,16 @@ export interface AssertionEvidence {
 
 export type EvidenceOfCondition = readonly [AssertionEvidence, ...AssertionEvidence[]];
 
+/**
+ * An issuance or enforcement path the deployment declares absent and the run measured absent: the AS's own discovery
+ * document does not offer it, and the AS refused a request made on it. Only a case that observed both may carry this.
+ */
+export interface DeclaredAbsentPath {
+  readonly discovery: AssertionEvidence;
+  readonly path: string;
+  readonly refusal: AssertionEvidence;
+}
+
 /** A precondition duty another record owns, observed violated while this case set up. */
 export interface BlockingViolation {
   readonly detail: string;
@@ -185,6 +196,12 @@ export type DecidedAssertionOutcome = ObservationProvenance &
         readonly outcome: "not-applicable";
         readonly condition: CoreCondition;
         readonly evidence: EvidenceOfCondition;
+        /**
+         * Set when the condition is not this record's trigger but the case measured an absent path (see
+         * {@link DeclaredAbsentPath}). It decides nothing for the record: the record's other cases decide it, and with
+         * none the record is Not run. `gap` names what the record still needs.
+         */
+        readonly absentPath?: DeclaredAbsentPath & { readonly gap: string };
         /** The exchanges the absence of the condition rests on, private pack only; never part of an assessment view. */
         readonly exchanges?: readonly Evidence[];
       }
@@ -383,13 +400,14 @@ interface SelectedExtras {
   readonly evidenceMode?: EvidenceMode;
   readonly examples?: readonly TestedExample[];
   readonly violations?: readonly RecordViolation[];
+  readonly absentPaths?: readonly AbsentPathEvidence[];
 }
 
 function selectedRecord(
   record: RequirementRecord,
   caseIds: readonly string[],
   contributions: readonly [Contribution, ...Contribution[]],
-  { accountModel, evidenceMode = "observed", examples = [], violations = [] }: SelectedExtras = {}
+  { accountModel, evidenceMode = "observed", examples = [], violations = [], absentPaths = [] }: SelectedExtras = {}
 ): SelectedRecord {
   const decided = worstVerdict(contributions.map((contribution) => contribution.verdict) as [Verdict, ...Verdict[]]);
   const { verdict, reasons } = foldLevel(
@@ -406,6 +424,7 @@ function selectedRecord(
     evidenceMode: evidenceModeOf(reasons, evidenceMode),
     ...(verdict === "pass" && sampledPass(examples)),
     ...(violations.length > 0 && { violations }),
+    ...(absentPaths.length > 0 && { absentPaths }),
     ...(accountModel && { accountModel }),
   };
 }
@@ -501,16 +520,42 @@ function recordFromReading(
   const [head, ...tail] = contributions;
   if (!head) {
     // Every case stood outside its trigger, or no case ran. An empty set is never Pass.
-    const [first] = results;
-    return first?.outcome === "not-applicable"
-      ? capabilityRecord(record, caseIds, first.condition, first.evidence, "observation")
+    const stood = results.flatMap((result) => (result.outcome === "not-applicable" ? [result] : []));
+    const [first] = stood.filter((result) => !result.absentPath);
+    if (first) {
+      return capabilityRecord(record, caseIds, first.condition, first.evidence, "observation");
+    }
+    // Every case that stood outside its trigger measured an absent path, which decides nothing for this record.
+    const [absent] = stood;
+    return absent?.absentPath
+      ? selectedRecord(
+          record,
+          caseIds,
+          [{ verdict: "not-run", reason: reason.fixture("deciding-observation", absent.absentPath.gap) }],
+          { absentPaths: absentPathsOf(results) }
+        )
       : selectedRecord(record, caseIds, [suiteFault(`No case decided ${record.id}`)]);
   }
   const violations = results.flatMap((result) =>
     result.outcome === "fail" ? [{ caseId: result.caseId, detail: result.detail, evidence: result.evidence }] : []
   );
   const examples = results.flatMap((result) => (result.outcome === "pass" ? (result.testedOn ?? []) : []));
-  return selectedRecord(record, caseIds, [head, ...tail], { examples, violations });
+  return selectedRecord(record, caseIds, [head, ...tail], { examples, violations, absentPaths: absentPathsOf(results) });
+}
+
+/** The paths a record's cases measured absent, with the discovery and the refusal that showed it. */
+function absentPathsOf(results: readonly AssessedAssertion[]): readonly AbsentPathEvidence[] {
+  return results.flatMap((result) =>
+    result.outcome === "not-applicable" && result.absentPath
+      ? [
+          {
+            caseId: result.caseId,
+            path: result.absentPath.path,
+            evidence: [result.absentPath.discovery, result.absentPath.refusal] as const,
+          },
+        ]
+      : []
+  );
 }
 
 interface AssessContext {
@@ -1044,6 +1089,10 @@ function plannedOutcomeProblem(item: AssertionPlanItem, result: AssertionOutcome
         ? `A screened statement for ${item.caseId}`
         : undefined;
     case "not-applicable":
+      if (result.absentPath) {
+        // Measured absent path: outside this record's trigger on purpose; it decides nothing for the record.
+        return undefined;
+      }
       if (trigger.kind === "unconditional") {
         return `A verdict for the unconditional duty ${item.caseId}; no absence condition applies.`;
       }
@@ -1236,6 +1285,8 @@ export interface CaseApplicability {
   readonly evidence?: readonly AssertionEvidence[];
   /** A narrower case was inapplicable; name the independent observation still needed for the wider record. */
   readonly recordEvidenceGap?: string;
+  /** The case measured the path it covers absent: discovery does not offer it and a request on it was refused. */
+  readonly declaredAbsentPath?: DeclaredAbsentPath;
 }
 
 /**
