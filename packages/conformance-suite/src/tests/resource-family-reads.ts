@@ -45,7 +45,6 @@ const sameSet = (a: readonly string[], b: readonly string[]) => {
   const [left, right] = [sorted(a), sorted(b)];
   return left.length === right.length && left.every((value, index) => value === right[index]);
 };
-const keys = (value: unknown) => Object.keys(object(value));
 const ids = (response: PdppResponse) => dataOf(response).map((row) => String(row.id));
 
 const timeByType = defineCase("time-bounds-follow-the-frozen-type", ["RS-22a", "7-1402-8"], async (family) => {
@@ -731,24 +730,75 @@ const blobInstance = defineCase(
   }
 );
 
-const noNulls = defineCase("withheld-members-are-absent", ["RS-26a", "4.3-3", "4.7-20"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client projection", true);
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-  ]);
-  const list = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "100" } });
-  seen.expectResponse(
-    list,
-    list.status === 200 &&
-      dataOf(list).length > 0 &&
-      dataOf(list).every((row) => keys(row.data).every((field) => field === "id" || field === "title")),
-    "Disclosed data held only granted members, with nothing standing in for withheld ones.",
-    "A record carried members beyond the grant.",
-    "A protocol decision for the list resource-server reply"
-  );
-  return seen.outcome();
-});
+type KnownProjection = { readonly id: string; readonly title: string; readonly instance: string };
+
+const dataObject = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+/** Compare a normal, captured grant projection to the independently seeded row. */
+export function observesExactKnownProjection(
+  payload: unknown,
+  expected: KnownProjection,
+  kind: "list" | "record"
+): boolean {
+  if (!dataObject(payload) || payload.object !== kind) return false;
+  const exact = (row: Record<string, unknown>) =>
+    row.id === expected.id && row.instance_id === expected.instance &&
+    isDeepStrictEqual(row.data, { id: expected.id, title: expected.title });
+  if (kind === "record") return exact(payload);
+  if (!Array.isArray(payload.data) || typeof payload.has_more !== "boolean") return false;
+  const rows: unknown[] = payload.data;
+  return rows.every((row) => dataObject(row) && dataObject(row.data) &&
+      Object.keys(row.data).every((name) => name === "id" || name === "title")) &&
+    rows.filter((row) => dataObject(row) && row.id === expected.id &&
+      row.instance_id === expected.instance).length === 1 &&
+    rows.some((row) => dataObject(row) && exact(row));
+}
+
+const noNulls: FamilyCase<"resources"> = {
+  ...defineCase("withheld-members-are-absent", ["RS-26a", "4.3-3", "4.7-20"], async (family) => {
+    const { instances, records, titles, streams } = family.fixture.cast;
+    established(!!records.shared && !!titles.sharedFirst?.trim(), reason.fixture(
+      "known-projected-list-and-detail-record",
+      "An independently seeded record with its nonempty title. A source-missing optional field is a separate observation.",
+    ));
+    const grant = await grantOf(family, [
+      { name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    const handle = servedHandle(grant, instances.first);
+    const expected = { id: records.shared, title: titles.sharedFirst, instance: handle };
+    const seen = new Observation("The known record's normal list and detail projection", true);
+    const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+    const list = await seen.get(family, path, { token: grant.token, query: { limit: "100" } });
+    const detail = await seen.get(family, `${path}/${encodeURIComponent(records.shared)}`, {
+      token: grant.token, query: instanceQuery(family, handle),
+    });
+    for (const [kind, response] of [["list", list], ["record", detail]] as const) {
+      seen.expectResponse(
+        response,
+        response.status === 200 && observesExactKnownProjection(response.json, expected, kind),
+        "The known record preserved its exact granted data without any withheld placeholders.",
+        "The known record was missing, changed or carried an ungranted data member.",
+        "An attributable decision for the normal resource-server projection"
+      );
+    }
+    const projection = seen.outcome();
+    return {
+      byRecord: {
+        "RS-26a": projection,
+        "4.3-3": projection,
+        "4.7-20": {
+          outcome: "not-run",
+          reason: reason.fixture(
+            "independent-evidence-item-projection",
+            "A bound evidence item with independently observed granted and withheld fields. A source profile label or normal data response is not that witness.",
+          ),
+        },
+      },
+    };
+  }),
+  verdict: "per-record",
+};
 
 const requiredFloor = defineCase(
   "required-fields-survive-narrowing",
