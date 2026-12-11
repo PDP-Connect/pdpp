@@ -221,10 +221,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "AS-46d":
       "needs an ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows; the family has no owner path to request erasure for an ended grant",
   },
-  "AS-21a/authorization-family-invalid-persisted-state-fails-closed": {
-    "7-1477-1":
-      "a MUST NOT about rebuilding missing facts from current configuration: the stand-in's configuration does not change between the persisted load and the read, so no exchange shows a rebuild from a changed configuration",
-  },
   "AS-48a/authorization-family-retrieval-policy-audit": {
     "AS-48b":
       "needs the operator's per-hop policy decision for each redirect and the final URL (URL, decision, time), correlated to the fixture's redirect events; the client wire shows only the outcome",

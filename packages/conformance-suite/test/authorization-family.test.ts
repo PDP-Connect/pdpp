@@ -52,8 +52,6 @@ const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
 const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   // Core 2515: PAR admission does not correlate resolution and issuance to the same retained declaration.
   "AS-2a/authorization-family-public-capabilities": ["AS-2b", "AS-2c", "AS-2d"],
-  // Core 1477: a MUST NOT about rebuilding facts from current configuration; the stand-in's configuration does not change between load and read.
-  "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ["7-1477-1"],
   // Core 1403: the fixture holds one eligible instance, so no request pairs resources with several handles (AS-11b, 7-1403-5).
   "AS-11a/authorization-family-canonical-resource-keys": ["7-1403-5", "AS-11b"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],

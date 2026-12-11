@@ -576,6 +576,8 @@ export function createAuthorizationStandIn(
   let now = startTime;
   let running = true;
   let stateReadable = true;
+  // Grants whose stored copy lost its client binding (loadStateMissingBindingFact); a clean load forgets them.
+  const unboundGrants = new Set<string>();
   let fault: AuthorizationFault | undefined;
   let eligibility: OwnerEligibility = "eligible";
   let currentDeclaration = source;
@@ -1068,6 +1070,10 @@ export function createAuthorizationStandIn(
         }
         return issued;
       };
+      // A reader that does not rebuild a missing binding from configuration no longer honours such a grant's token.
+      if (fault !== "AS-21a" && response.authorization_details.some(({ grant }) => unboundGrants.has(grant.grant_id))) {
+        return { active: false };
+      }
       const authorization_details = response.authorization_details.map(({ type, grant }) => ({
         type,
         grant: {
@@ -1527,6 +1533,7 @@ export function createAuthorizationStandIn(
           return stateReadable;
         }
         grants.clear();
+        unboundGrants.clear();
         for (const { id } of clients) {
           grants.set(id, createFixtureGrants(clock, clientCredentials({ clientId: id })));
         }
@@ -1545,6 +1552,10 @@ export function createAuthorizationStandIn(
         registeredIdentity = { names: {}, trusted: false };
         declarationLabel = undefined;
         stateReadable = true;
+        return true;
+      },
+      async loadStateMissingBindingFact(grantId) {
+        unboundGrants.add(grantId);
         return true;
       },
       async identityClient(state) {

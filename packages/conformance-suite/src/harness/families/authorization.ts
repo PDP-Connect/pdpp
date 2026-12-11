@@ -131,6 +131,13 @@ export interface AuthorizationControls extends FamilyControls {
    * its own operator log gave. A refusal to serve is not an outage: the target must have said why.
    */
   readonly loadAuthorizationState: (state: unknown) => Promise<boolean | PersistedStateRefusal>;
+  /**
+   * Take the fact that binds one issued grant to its client out of the stored copy of that grant, leave the deployment's
+   * current configuration as it is (it still names the client), start the server on that state, and report whether the
+   * reader accepted it, as `loadAuthorizationState` does. The grant was issued through the ordinary routes first. A target
+   * without it leaves the duty not to rebuild a missing binding fact from configuration (Core 1477) Not run.
+   */
+  readonly loadStateMissingBindingFact?: (grantId: string) => Promise<boolean | PersistedStateRefusal>;
   /** Changes synthetic eligibility without publishing public capabilities. */
   readonly publishNextDeclaration: () => Promise<{ readonly version: string; readonly addedField: string }>;
   /**
