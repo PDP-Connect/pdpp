@@ -149,3 +149,21 @@ export function readStatementPeriod(text: string, period: StatementPeriod): Temp
     ? { outcome: "pass" }
     : { outcome: "unrecognised" };
 }
+
+/**
+ * Read an owner review's explanation for the statement of whose day a date is (Core 5.6-9). The duty names one fact,
+ * the field's declared meaning, so the rest of the explanation (the bounds, what a matched record can hold, records
+ * that leave the window) is other duties' and cannot make this one unreadable. The review may quote the meaning inside
+ * a longer sentence, as the page does for a statement period. A text that carries a wrong meaning fails; one that
+ * carries neither is left to a person.
+ */
+export function readDateMeaning(
+  text: string,
+  meaning: string,
+  wrongMeanings: readonly string[]
+): TemporalReading {
+  if (wrongMeanings.some((wrong) => text.includes(wrong))) {
+    return { outcome: "fail", detail: "The owner review gave a date meaning other than the one the declaration states." };
+  }
+  return text.includes(meaning) ? { outcome: "pass" } : { outcome: "unrecognised" };
+}
