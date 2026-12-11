@@ -597,6 +597,21 @@ export type ResourceProcessingRequest = (
   permission: string
 ) => Promise<PdppResponse>;
 
+/**
+ * A second server run by a different owner, for a deployment that serves exactly one owner per server. It is a separate
+ * throwaway server with its own owner credential and its own records; the first server's owner has no part in it.
+ */
+export interface OtherOwnerServer {
+  /** Absolute URL the other server's Core endpoint paths extend (no trailing slash). */
+  readonly queryBase: string;
+  /** An owner bearer the other server issued to its own owner. */
+  readonly ownerToken: string;
+  /** A stream in which the other owner's own read lists records. */
+  readonly stream: string;
+  /** The ids the other owner's own read lists in `stream`, or null when that read listed none. */
+  readonly recordIds: () => Promise<readonly string[] | null>;
+}
+
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
   readonly authorizationServerInventory?: readonly string[] | "not-enumerable";
@@ -741,6 +756,17 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   }) => Promise<SignedBlobIntrospectionFacet>;
   /** Open independently inventoried resources with an isolated horizon-retention clock and loss control. */
   readonly openSyncHistory?: () => Promise<ResourceSyncHistory>;
+  /**
+   * Declared by a deployment that serves one subject per server: its owner is the one subject, and no route adds a
+   * second to a running server. With `openOtherOwnerServer` it lets the suite judge owner isolation across two servers.
+   */
+  readonly ownerSubjects?: "single";
+  /**
+   * For a co-located single-subject deployment: a second throwaway server run by a different owner, offered only when
+   * the product's own introspection shows that owner's credential is unknown here and names a different subject.
+   * Null when no such server can be offered.
+   */
+  readonly openOtherOwnerServer?: () => Promise<OtherOwnerServer | null>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /**
