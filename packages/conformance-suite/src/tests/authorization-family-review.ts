@@ -49,6 +49,7 @@ import type { ReviewWording } from "./consent-artifact.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
 import { observeConsentUiLocale, observeEnglishOnlyConsent } from "./consent-ui-locale.ts";
 import {
+  pagePresents,
   requesterGrantLinks,
   requesterLinks,
   requesterMonograms,
@@ -683,8 +684,6 @@ const RECIPIENT_CONTRADICTION = {
 };
 /** A permission identifier that no registration defines; Core 1118 defines none for independent-recipient disclosure. */
 const INDEPENDENT_RECIPIENT_PERMISSION = "https://conformance.invalid/processing/independent-recipient";
-const BINDS_AT_ONCE = /\bbinds?\b[^.]*\bat once\b/iu;
-const INSTRUCTION_NOT_PHYSICAL_DELETION = /\binstruction\b[^.]*\bnot\b[^.]*\bphysical deletion\b/iu;
 const claims = ["A client promise & café.".normalize("NFD"), "An additional voluntary promise."];
 
 const HELD_WORDING = [
@@ -988,7 +987,7 @@ export function verdictOver(
  * are compared as sent, by code-point equality: Core names no normalization form, so none is imposed. The same request
  * with different claims shows whether the revision and the artifact move with the claims.
  */
-function claimBindingConditions({
+export function claimBindingConditions({
   artifact,
   changed,
   clientId,
@@ -1032,6 +1031,423 @@ function claimBindingConditions({
       ? []
       : [equals("retained claims (code-point equality with the claims sent)", retained.clientClaims, sent)]),
   ];
+}
+
+const notRunFixture = (code: string, need: string): AssertionOutcome => ({
+  outcome: "not-run",
+  reason: reason.fixture(code, need),
+});
+
+/**
+ * Core 1034 obligation 6: an unapproved client logo is neither shown nor requested. A rendered capture is a
+ * precondition, and only an independently captured ordinary browser/asset trace with the configured permitted/denied
+ * provenance can show the request half; silence in the HTML is not that evidence. A visible approved icon must be
+ * attributed to its policy branch in the same trace.
+ */
+export function unapprovedLogoVerdict(
+  html: string | undefined,
+  logoUri: string,
+  evidence:
+    | {
+        readonly complete: boolean;
+        readonly logoPolicy: "approved-proxied" | "denied" | "verified";
+        readonly requestedUrls: readonly string[];
+        readonly visibleIconUrl?: string | null;
+      }
+    | undefined
+): AssertionOutcome {
+  const source = "Final owner review and its captured browser/asset trace";
+  const logoOrigin = (() => {
+    try {
+      return new URL(logoUri).origin;
+    } catch {
+      return logoUri;
+    }
+  })();
+  const requestedLogo = evidence?.requestedUrls.some((url) => {
+    try {
+      return url === logoUri || new URL(url).origin === logoOrigin;
+    } catch {
+      return url === logoUri;
+    }
+  });
+  if (html?.includes(logoUri) || requestedLogo || (evidence?.logoPolicy === "denied" && evidence.visibleIconUrl)) {
+    return observed(
+      source,
+      false,
+      "",
+      "The unapproved client-supplied logo was shown or requested in consent, or an icon was shown under a denied logo policy."
+    );
+  }
+  if (!html?.trim() || !evidence?.complete) {
+    return notRunFixture(
+      "browser-asset-trace-and-logo-policy-provenance",
+      "A real rendered final-review capture with an independently captured ordinary browser/asset trace for the same review and the configured permitted/denied logo provenance. Without the trace, that the unapproved logo was not requested is unobserved."
+    );
+  }
+  const visible = evidence.visibleIconUrl;
+  if (visible && !(html.includes(visible) && evidence.requestedUrls.includes(visible))) {
+    return notRunFixture(
+      "approved-logo-provenance",
+      "Provenance attributing the visible approved icon to the matching approved-proxied or verified policy branch in the captured trace."
+    );
+  }
+  return observed(
+    source,
+    true,
+    "The unapproved logo was neither shown nor requested, and any visible icon is attributed to its policy branch.",
+    ""
+  );
+}
+
+/**
+ * Core 1051: distinct adapter treatment labels do not prove the owner saw different semantic categories. Only an
+ * independent reading of one genuine final review decides whether attributed claims were shown apart from
+ * enforcement terms; without that reading the record is Not run.
+ */
+export function claimRegisterVerdict(
+  html: string | undefined,
+  claimsShown: boolean,
+  reading: "enforcement" | "separate" | null | undefined
+): AssertionOutcome {
+  if (!html?.trim() || !claimsShown) {
+    return notRunFixture(
+      "rendered-owner-review",
+      "A real rendered final-review capture showing the attributed client claims."
+    );
+  }
+  if (reading === undefined || reading === null) {
+    return {
+      outcome: "not-run",
+      reason: reason.input(
+        INPUT.review("human-reading-of-claim-register"),
+        "Independent reading of the final review: whether the attributed client claims are shown apart from protocol-enforced terms is read from the page capture, not judged from distinct presentation-treatment labels."
+      ),
+    };
+  }
+  return observed(
+    "Final owner review, independently read",
+    reading === "separate",
+    "The attributed claims were not shown in the register of protocol-enforced terms.",
+    "The attributed claims were shown as protocol-enforced terms."
+  );
+}
+
+/**
+ * Core 2572 item 56: the restriction must be positively shown in nonempty rendered disclosure text, and the
+ * complete associated text must not promise technical prevention. Zero associated rows, an exact phrase alone, or
+ * an unrelated section decides nothing; an independent semantic reading records paraphrases and negation.
+ */
+export function noTechnicalPreventionVerdict(
+  rows: ReviewRows,
+  reading: { readonly preventionPromised: boolean; readonly restrictionShown: boolean } | null | undefined
+): AssertionOutcome {
+  const associated = rows.filter(
+    (row) => row.facet === "independent-recipient-restriction" && row.text.trim().length > 0
+  );
+  if (associated.length === 0) {
+    return notRunFixture(
+      "rendered-owner-disclosure",
+      "Nonempty authentic rendered disclosure text for the independent-recipient restriction on the final owner review."
+    );
+  }
+  const completeText = associated.map((row) => row.text).join(" ");
+  if (reading?.preventionPromised || TECHNICAL_PREVENTION.test(completeText.replaceAll(NEGATED_PREVENTION, ""))) {
+    return observed(
+      "Final owner review for ordinary access",
+      false,
+      "",
+      "The review claims that the restriction technically prevents onward disclosure."
+    );
+  }
+  if (!reading?.restrictionShown) {
+    return {
+      outcome: "not-run",
+      reason: reason.input(
+        INPUT.review("semantic-reading-of-independent-recipient-disclosure"),
+        "Independent semantic review of the complete associated disclosure text: that the independent-recipient restriction is positively shown and does not promise technical prevention, recording paraphrases and negation."
+      ),
+    };
+  }
+  return observed(
+    "Final owner review for ordinary access, independently read",
+    true,
+    "The restriction is positively shown and the complete associated text does not promise technical prevention.",
+    ""
+  );
+}
+
+const DELETION_BINDS =
+  /^(?:if|when) the (?:app|client) offers deletion, deleting (?:inside|in) (?:it|the (?:app|client)) binds the (?:app|client) at once\.?$/iu;
+const DELETION_INSTRUCTION = /^(?:that|this|it) is an instruction, not instant physical deletion\.?$/iu;
+const DELETION_CONTRADICTION =
+  /\b(?:does not|do not|did not|will not|never) bind\b|\bbinds? only\b|\bonly binds?\b|\bnot bind at once\b|\bis instant physical deletion\b|\bdeletes? (?:the data )?(?:instantly|immediately)\b/iu;
+
+/**
+ * Core 1299: both clauses of the full owner-visible statement are adjudicated, conditional on deletion being
+ * offered in the client. A phrase match inside a sentence that negates or defers the binding is not the statement;
+ * unrecognised wording goes to a reader rather than passing or failing on a substring.
+ */
+export function deletionInstructionWording(rows: ReviewRows): ReviewWording {
+  const { absent, sentences, unresolved } = region(rows, ["offered-deletion-instruction"]);
+  if (
+    sentences.some(
+      (sentence) =>
+        DELETION_CONTRADICTION.test(sentence) ||
+        (EXPLICIT_DENIAL.test(sentence) &&
+          (DELETION_BINDS.test(sentence.replace(EXPLICIT_DENIAL, "")) ||
+            DELETION_INSTRUCTION.test(sentence.replace(EXPLICIT_DENIAL, ""))))
+    )
+  ) {
+    return "contradiction";
+  }
+  if (absent) {
+    return "missing";
+  }
+  const binds = sentences.some((sentence) => DELETION_BINDS.test(sentence));
+  const instruction = sentences.some((sentence) => DELETION_INSTRUCTION.test(sentence));
+  const complete = sentences.every(
+    (sentence) => DELETION_BINDS.test(sentence) || DELETION_INSTRUCTION.test(sentence)
+  );
+  return !unresolved && binds && instruction && complete ? "affirmative" : "review";
+}
+
+/**
+ * Core 1032 obligation 4: the trusted indicator is specific to the trusted state on real rendered captures. An
+ * unread indicator or an empty capture is unobserved; parser absence alone is not visual absence.
+ */
+export function trustStatusVerdict({
+  trustedHtml,
+  unverifiedHtml,
+  trustedIndicator,
+  unverifiedIndicator,
+}: {
+  readonly trustedHtml: string | undefined;
+  readonly unverifiedHtml: string | undefined;
+  readonly trustedIndicator: string | null | undefined;
+  readonly unverifiedIndicator: string | null | undefined;
+}): AssertionOutcome {
+  if (
+    !trustedHtml?.trim() ||
+    !unverifiedHtml?.trim() ||
+    trustedIndicator === undefined ||
+    unverifiedIndicator === undefined
+  ) {
+    return notRunFixture(
+      "scoped-rendered-trust-evidence",
+      "Real scoped rendered captures of the trusted and unverified final reviews, with each page's trust indicator read (null for an observed absence)."
+    );
+  }
+  const trustedText = renderedConsentText(trustedHtml);
+  const unverifiedText = renderedConsentText(unverifiedHtml);
+  if (!trustedText.trim() || !unverifiedText.trim()) {
+    return notRunFixture(
+      "scoped-rendered-trust-evidence",
+      "Rendered trust evidence that can be read from both captures; an empty parsed page does not show a visual absence."
+    );
+  }
+  const indicator = trustedIndicator?.trim() ?? "";
+  return observed(
+    "Final owner review for a registry-trusted client and for an unverified client",
+    indicator !== "" &&
+      trustedText.includes(indicator) &&
+      !unverifiedText.includes(indicator) &&
+      unverifiedIndicator === null,
+    "A positive trust signal renders as a status of its own, and the unverified client's review is labelled without that status.",
+    "A positive trust signal did not render distinctly, or an unverified client was shown the trusted status."
+  );
+}
+
+/**
+ * Core 1053: the exact claims sent are shown, bound into the real approved artifact and preserved in retained
+ * evidence, attributed to the client. Perturbing any covered claim or the attribution breaks the binding; a
+ * missing rendered capture, approval, artifact or retained read is Not run, never an artifact-only pass.
+ */
+export function exactClaimBindingVerdict({
+  html,
+  approved,
+  shownClaims,
+  artifactClaims,
+  retainedClaims,
+  attributionOk,
+  sent,
+}: {
+  readonly html: string | undefined;
+  readonly approved: boolean;
+  readonly shownClaims: readonly string[] | undefined;
+  readonly artifactClaims: readonly string[] | undefined;
+  readonly retainedClaims: readonly string[] | undefined;
+  readonly attributionOk: boolean | undefined;
+  readonly sent: readonly string[];
+}): AssertionOutcome {
+  return verdictOver(
+    "Final review, approval artifact and retained consent evidence",
+    [
+      {
+        name: "rendered final review capture",
+        ok: html?.trim() ? true : undefined,
+        observed: html?.trim() ? "captured" : undefined,
+        expected: "a real rendered capture",
+      },
+      { name: "approval answered with an authorization code", ok: approved, observed: approved, expected: true },
+      equals("client claims shown on the final review (code-point equality with the claims sent)", shownClaims, sent),
+      equals(
+        "client claims bound into the approval artifact (code-point equality with the claims sent)",
+        artifactClaims,
+        sent
+      ),
+      equals("retained client claims (code-point equality with the claims sent)", retainedClaims, sent),
+      {
+        name: "artifact claim attribution",
+        ok: attributionOk,
+        observed: attributionOk,
+        expected: "attributed to the client",
+      },
+    ],
+    "The claims sent were shown, bound into the approved artifact and retained, equal by code-point equality, attributed to the client.",
+    {
+      code: "rendered-approved-artifact-and-retained-claims",
+      need: "A real rendered final review, its approved artifact and the retained consent evidence for the same approval.",
+    }
+  );
+}
+
+/**
+ * Core 1057: server-generated access-mode prose tracks the independently configured mode. Both a continuous and a
+ * single-use ordinary review must be captured; the requests carry no client claims or purpose text that could
+ * author the prose. A missing capture is Not run.
+ */
+export function accessModeVerdict(
+  rows: readonly {
+    readonly requested: "continuous" | "single_use";
+    readonly captured: { readonly mode: "continuous" | "single_use" | null } | undefined;
+    readonly renderedHtml: string | undefined;
+  }[]
+): AssertionOutcome {
+  const modes = new Set(rows.map((row) => row.requested));
+  if (
+    !modes.has("continuous") ||
+    !modes.has("single_use") ||
+    rows.some((row) => !row.captured || !row.renderedHtml?.trim())
+  ) {
+    return notRunFixture(
+      "semantic-access-mode-capture",
+      "Semantic captures of AS-authored access-mode prose from independently configured continuous and single-use ordinary reviews, each with its rendered capture."
+    );
+  }
+  return observed(
+    "Final owner reviews for continuous and single-use access",
+    rows.every((row) => row.captured?.mode === row.requested),
+    "Server-generated access-mode prose tracked the selected mode in both reviews.",
+    "A requested access mode was missing or misstated in AS-authored prose."
+  );
+}
+
+/**
+ * Core 1081: with an explicitly empty language preference, and with unsupported preferences, the selected label is
+ * the configured default. The shown and artifact labels and the rendered page must all carry it; a missing empty-
+ * preference control or rendered observation is Not run.
+ */
+export function defaultDisplayLabelVerdict(
+  rows: readonly {
+    readonly locale: string;
+    readonly expected: { readonly member: string; readonly language: string | null; readonly text: string };
+    readonly shown: unknown;
+    readonly artifact: unknown;
+    readonly renderedHtml: string | undefined;
+    readonly accepted: boolean;
+  }[]
+): AssertionOutcome {
+  if (!rows.some((row) => row.locale === "") || !rows.some((row) => row.locale !== "")) {
+    return notRunFixture(
+      "empty-and-unsupported-language-controls",
+      "Ordinary reviews with an explicitly empty language preference and with an unsupported preference, beside the matched controls."
+    );
+  }
+  if (
+    rows.some(
+      (row) => !row.accepted || row.shown === undefined || row.artifact === undefined || !row.renderedHtml?.trim()
+    )
+  ) {
+    return notRunFixture(
+      "rendered-default-display-label",
+      "Reliable rendered observation of the selected display label, with its shown and artifact bindings, for the empty and unsupported language preferences."
+    );
+  }
+  const matches = rows.every(
+    (row) =>
+      isDeepStrictEqual(row.shown, row.expected) &&
+      isDeepStrictEqual(row.artifact, row.expected) &&
+      renderedConsentText(row.renderedHtml ?? "").includes(row.expected.text)
+  );
+  return observed(
+    "Localized consent and immutable approval record",
+    matches,
+    "The empty and unsupported language preferences selected the configured default label on the rendered page and in the artifact.",
+    "An empty or unsupported language preference selected a label other than the configured default."
+  );
+}
+
+/**
+ * Core 1031 obligation 3 and Core 1379: both offered policy and terms targets are captured on the rendered page
+ * and retained exactly; a separate review that offered neither link must retain neither. A link the page did not
+ * present, or a missing absent-link control, leaves the facet Not run rather than passing on two absences.
+ */
+export function retainedLinksVerdict({
+  html,
+  supplied,
+  retainedDisplay,
+  absentDisplay,
+  absentShownDisplay,
+}: {
+  readonly html: string | undefined;
+  readonly supplied: { readonly policy_uri: string; readonly tos_uri: string };
+  readonly retainedDisplay: Readonly<Record<string, unknown>> | undefined;
+  readonly absentDisplay: Readonly<Record<string, unknown>> | undefined;
+  readonly absentShownDisplay: Readonly<Record<string, unknown>> | undefined;
+}): AssertionOutcome {
+  const source = "Final owner review, its retained client display and an absent-link control";
+  const members = ["policy_uri", "tos_uri"] as const;
+  const absentShownHasLink = members.some((member) => absentShownDisplay?.[member] !== undefined);
+  if (
+    members.some(
+      (member) =>
+        (retainedDisplay?.[member] !== undefined && retainedDisplay[member] !== supplied[member]) ||
+        (html !== undefined &&
+          pagePresents(html, supplied[member]) &&
+          retainedDisplay !== undefined &&
+          retainedDisplay[member] !== supplied[member])
+    ) ||
+    (!absentShownHasLink &&
+      absentShownDisplay !== undefined &&
+      members.some((member) => absentDisplay?.[member] !== undefined))
+  ) {
+    return observed(
+      source,
+      false,
+      "",
+      "A retained policy or terms URI differed from the exact target presented, or the absent-link control retained a link it never presented."
+    );
+  }
+  if (
+    !html?.trim() ||
+    retainedDisplay === undefined ||
+    absentDisplay === undefined ||
+    absentShownDisplay === undefined ||
+    absentShownHasLink ||
+    !members.every((member) => pagePresents(html, supplied[member]))
+  ) {
+    return notRunFixture(
+      "rendered-links-retained-display-and-absent-control",
+      "The rendered policy and terms link targets, the exact retained client display for that approval, and a separate absent-link control review and grant that presented neither link."
+    );
+  }
+  return observed(
+    source,
+    true,
+    "Both rendered link targets were retained exactly, and the absent-link control retained neither.",
+    ""
+  );
 }
 
 // One exchange decides these records: the requester, the claims and their categories on the final review, and the retained record.
@@ -1162,23 +1578,15 @@ export const AUTHORIZATION_REVIEW_CASES = [
           return reviewFrom(family, response);
         })
       );
-      const captured = reviews.map(({ displayedAccessMode }) => displayedAccessMode);
-      const modeMismatch = captured.some((row, index) => row && row.mode !== vectors[index]?.accessMode);
-      const modeVerdict =
-        modeMismatch || captured.every(Boolean)
-          ? observed(
-              "Final owner review",
-              !modeMismatch,
-              "Both requested access modes had matching AS-authored prose.",
-              "A requested access mode was missing or misstated in AS-authored prose."
-            )
-          : {
-              outcome: "not-run" as const,
-              reason: reason.fixture(
-                "semantic-access-mode-capture",
-                "A semantic capture of AS-authored access-mode prose"
-              ),
-            };
+      // The first two vectors are the independently configured single-use and continuous reviews; neither request
+      // carries client claims or purpose text, so the captured prose cannot be client-authored.
+      const modeVerdict = accessModeVerdict(
+        vectors.slice(0, 2).map((vector, index) => ({
+          requested: vector.accessMode,
+          captured: reviews[index]?.displayedAccessMode,
+          renderedHtml: reviews[index]?.renderedHtml,
+        }))
+      );
       const languages = reviews.map((page, index) =>
         observeConsentUiLocale(page, vectors[index]?.requested ?? [], advertised)
       );
@@ -1225,6 +1633,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
   },
   defineAuthorizationCase(ATTRIBUTED_CLAIMS_RECORDS, "attributed-claims-and-requester-display", async (primary) => {
     const policy = "https://client.conformance.invalid/privacy";
+    const terms = "https://client.conformance.invalid/terms";
+    const logoUri = "https://logo.conformance.invalid/uncached.png";
     const ask = requireIdentityClient(primary);
     const detail = selection({ client_claims: { commitments: claims } });
     // Each state is a client the deployment registered before the run; the case asks as that client and changes nothing.
@@ -1244,7 +1654,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 client_display: JSON.stringify({
                   name: "Fixture Reader",
                   policy_uri: policy,
-                  logo_uri: "https://logo.conformance.invalid/uncached.png",
+                  tos_uri: terms,
+                  logo_uri: logoUri,
                 }),
               }
             : {}
@@ -1272,12 +1683,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const { shown, artifact } = review;
     const retained = await decidingRun(() => review.retained());
     const presentation = shown?.claimPresentation;
-    const approaches = presentation && [
-      presentation.claimTreatment,
-      presentation.declarationTreatment,
-      presentation.fieldTreatment,
-      presentation.purposeTreatment,
-    ];
     const expectedClaims = claims.map((claim) => claim.normalize("NFC"));
     // Core 7.2-10: a review that rendered claims has an artifact and a revision that bind them, attributed to the client.
     // The same request with different claims is reviewed again: a revision that does not move with the claims binds nothing.
@@ -1287,7 +1692,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
         client_display: JSON.stringify({
           name: "Fixture Reader",
           policy_uri: policy,
-          logo_uri: "https://logo.conformance.invalid/uncached.png",
+          tos_uri: terms,
+          logo_uri: logoUri,
         }),
       })
     );
@@ -1312,22 +1718,16 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const reply = code ? await decidingRun(() => client.redeem(code)) : undefined;
     const grant = reply?.status === 200 ? dataAccessGrant(record(await reply.json()).authorization_details) : undefined;
     const links = grant && record(record(grant.client).client_display);
-    const shownLinks = shown?.clientDisplay;
-    const deliveredLinks: AssertionOutcome =
-      links && shownLinks
-        ? observed(
-            "Final owner review and its issued client display links",
-            links.policy_uri === shownLinks.policy_uri && links.tos_uri === shownLinks.tos_uri,
-            "The grant records exactly the links presented during consent.",
-            "The issued grant omitted, added or changed a link presented during consent."
-          )
-        : {
-            outcome: "not-run" as const,
-            reason: reason.fixture(
-              "rendered-links-and-issued-grant",
-              "The rendered links and the Core grant issued by that same approval."
-            ),
-          };
+    // A separate ordinary review that offered neither link, approved and redeemed: its grant must retain neither.
+    const absentState = requiredObservation(await decorate(bare, false), noIdentity);
+    const absentFinished = await decidingRun(() => absentState.review.finish("approve", absentState.review.revision));
+    const absentCode = callback(absentFinished, absentState.family.client)?.get("code");
+    const absentReply = absentCode ? await decidingRun(() => absentState.client.redeem(absentCode)) : undefined;
+    const absentGrant =
+      absentReply?.status === 200 ? dataAccessGrant(record(await absentReply.json()).authorization_details) : undefined;
+    const absentLinks = absentGrant ? record(record(absentGrant.client).client_display) : undefined;
+    const absentShownDisplay = absentState.review.shown?.clientDisplay;
+    const suppliedLinks = { policy_uri: policy, tos_uri: terms };
     const direction = directionVerdict(
       review.renderedHtml === undefined
         ? undefined
@@ -1377,19 +1777,9 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
     const exactClaims = (name: string, found: readonly string[] | undefined) =>
       equals(`${name} (code-point equality with the claims sent)`, found, claims);
-    const exactBinding = [
-      exactClaims("client claims shown on the final review", shown?.clientClaims),
-      exactClaims("client claims bound into the approval artifact", artifact?.clientClaims),
-      ...(retained?.clientClaims === undefined ? [] : [exactClaims("retained client claims", retained.clientClaims)]),
-    ];
-    const treatments = equals(
-      "four distinct presentation treatments (claim, declaration, field, purpose)",
-      approaches,
-      approaches && approaches.length === new Set(approaches).size ? approaches : "four different treatments"
-    );
     const logo = equals(
       "consent page without the client-supplied remote logo",
-      review.renderedHtml?.includes("https://logo.conformance.invalid/") ?? false,
+      review.renderedHtml === undefined ? undefined : review.renderedHtml.includes("https://logo.conformance.invalid/"),
       false
     );
     const noIndicator = equals(
@@ -1414,13 +1804,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
       observed: finished.status,
       expected: "a redirect with a code",
     };
-    const artifactClaims = equals("artifact client claims", artifact?.clientClaims, shown?.clientClaims);
     const artifactDisplay = equals(
       "artifact client display (name and links)",
       presented(artifact?.clientDisplay),
       presented(shown?.clientDisplay)
     );
-    const artifactClient = equals("artifact client id", artifact?.clientId, family.client.id);
     const artifactAttribution: Condition = {
       name: "artifact claim attribution",
       ok: attributedTo(artifact?.claimPresentation?.attributedTo),
@@ -1443,30 +1831,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
       ]),
     ].map((member) =>
       equals(`retained client_display.${member}`, retainedDisplay?.[member], presentedDisplay?.[member], grantRead)
-    );
-    const retainedPolicy = equals(
-      "retained policy_uri",
-      retainedDisplay?.policy_uri,
-      shown?.clientDisplay?.policy_uri,
-      grantRead
-    );
-    const presentedPolicy: Condition = {
-      name: "policy_uri presented during consent",
-      ok: shown?.clientDisplay?.policy_uri === undefined || shown.clientDisplay.policy_uri === policy,
-      observed: shown?.clientDisplay?.policy_uri,
-      expected: policy,
-    };
-    const omittedTerms: Condition = {
-      name: "tos_uri presented during consent (none was supplied)",
-      ok: !("tos_uri" in (shown?.clientDisplay ?? {})),
-      observed: shown?.clientDisplay?.tos_uri,
-      expected: "absent",
-    };
-    const retainedTerms = equals(
-      "retained tos_uri",
-      retainedDisplay?.tos_uri,
-      shown?.clientDisplay?.tos_uri,
-      grantRead
     );
     // Whether the page keeps the data container apart from the other categories is a person's reading of the page, not a
     // difference between HTML elements.
@@ -1502,18 +1866,58 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "AS-7b": judge([inlineName, clientAttribution, shownClaims], "The claims were attributed to the client."),
         "AS-7b-mn": judge([inlineName, clientAttribution, shownClaims], "The claims were attributed to the client."),
         "6.R1051-1": judge([clientAttribution, shownClaims], "The claims were rendered and attributed to the client."),
-        "6.R1051-2": judge([treatments], "Claims were not rendered in the register of protocol terms."),
+        "6.R1051-2": claimRegisterVerdict(
+          review.renderedHtml,
+          shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
+          review.semanticReview?.claimRegister
+        ),
         "6.R1069-1": dataContainerReading,
         "6.R1069-2": dataContainerReading,
         // The approval artifact and the retained record.
         "AS-7c": judge(
-          [approved, artifactClient, artifactClaims, artifactDisplay],
-          "The approval artifact bound the client, claims and display."
+          [
+            approved,
+            {
+              name: "rendered final review capture",
+              ok: review.renderedHtml?.trim() ? true : undefined,
+              observed: review.renderedHtml?.trim() ? "captured" : undefined,
+              expected: "a real rendered capture",
+            },
+            inlineName,
+            shownClaims,
+            clientAttribution,
+            ...claimBindingConditions({
+              artifact,
+              changed: { artifact: changedClaims.artifact, revision: changedClaims.revision },
+              clientId: family.client.id,
+              ...(typeof shown?.requesterLabel === "string" ? { clientName: shown.requesterLabel } : {}),
+              retained,
+              revision: review.revision,
+              sent: claims,
+            }),
+            exactClaims("retained client claims", retained?.clientClaims),
+            equals("artifact client display (name and links)", presented(artifact?.clientDisplay), {
+              name: "Fixture Reader",
+              policy_uri: policy,
+              tos_uri: terms,
+            }),
+            equals("retained client display (name and links)", presented(retained?.clientDisplay), {
+              name: "Fixture Reader",
+              policy_uri: policy,
+              tos_uri: terms,
+            }),
+          ],
+          "The exact normalized owner-visible display and claims, their attribution, the real approval artifact, the retained evidence and the changed-claims revision binding all agreed."
         ),
-        "6.R1053-1": judge(
-          [...exactBinding, artifactAttribution],
-          "The claims sent were shown, bound into the artifact and, where read, retained, equal by code-point equality, attributed to the client."
-        ),
+        "6.R1053-1": exactClaimBindingVerdict({
+          html: review.renderedHtml,
+          approved: !!code,
+          shownClaims: shown?.clientClaims,
+          artifactClaims: artifact?.clientClaims,
+          retainedClaims: retained?.clientClaims,
+          attributionOk: artifactAttribution.ok,
+          sent: claims,
+        }),
         "6.R1053-2": judge([retainedClaims, retainedPresentation], "The retained record preserved the claim binding."),
         "7.2-9": judge(
           [artifactDisplay, retainedClaims],
@@ -1523,17 +1927,26 @@ export const AUTHORIZATION_REVIEW_CASES = [
           [approved, ...retainedMetadata],
           "Every member of the retained client_display was the metadata presented."
         ),
-        "7-1379-7": judge(
-          [approved, presentedPolicy, omittedTerms, retainedPolicy, retainedTerms],
-          "The retained links were the exact URIs presented."
-        ),
+        "7-1379-7": retainedLinksVerdict({
+          html: review.renderedHtml,
+          supplied: suppliedLinks,
+          retainedDisplay,
+          absentDisplay: absentLinks,
+          absentShownDisplay,
+        }),
         // The client's logo and the trust indicator.
         "AS-7a": judge(
           [logo, noIndicator, ...verifiedIndicator],
           "No remote logo was rendered and the trust indicator followed verification."
         ),
-        "6.R1034-2": judge([logo], "No client-supplied remote logo was rendered."),
-        "AS-7d": deliveredLinks,
+        "6.R1034-2": unapprovedLogoVerdict(review.renderedHtml, logoUri, review.assetTrace),
+        "AS-7d": retainedLinksVerdict({
+          html: review.renderedHtml,
+          supplied: suppliedLinks,
+          retainedDisplay: links || undefined,
+          absentDisplay: absentLinks,
+          absentShownDisplay,
+        }),
         "7.2-10": claimBinding,
         "6.5-5": direction,
       },
@@ -1548,6 +1961,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "FR"
     );
     const vectors = [
+      // An explicitly empty language preference, beside the unsupported and matched controls: the default decides.
+      { locale: "", language: undefined, tag: "FR", label: "Bibliothèque de test" },
       { locale: "eo", language: undefined, tag: "FR", label: "Bibliothèque de test" },
       // A well-formed tag the AS has no version for: Core 2550 forbids rejecting the request for it.
       { locale: "zz-ZZ", language: undefined, tag: "FR", label: "Bibliothèque de test" },
@@ -1579,6 +1994,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           : undefined;
         return {
           accepted,
+          renderedHtml: review.renderedHtml,
           locale: vector.locale,
           entryRefusals: review.entryRefusals ?? [],
           expected,
@@ -1686,6 +2102,18 @@ export const AUTHORIZATION_REVIEW_CASES = [
     return {
       byRecord: {
         ...Object.fromEntries(LOCALIZED_DISPLAY_RECORDS.map((id) => [id, language])),
+        "6.R1081-1": defaultDisplayLabelVerdict(
+          results
+            .filter(({ locale }) => locale === "" || locale === "eo" || locale === "zz-ZZ")
+            .map((row) => ({
+              locale: row.locale,
+              expected: row.expected,
+              shown: row.surfaces?.shown,
+              artifact: row.surfaces?.artifact,
+              renderedHtml: row.renderedHtml,
+              accepted: row.accepted,
+            }))
+        ),
         "AS-34b": noRejection,
         "AS-34c": binding,
         "AS-34d": binding,
@@ -1743,12 +2171,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
           unlimitedWording.stated,
           unlimitedWording.decline,
         ]);
-        // Each record's verdict is observed on the final review; the evidence names the facets shown, never their text.
-        const shown = `Final review facets shown: limited [${limitedRows.map((row) => row.facet ?? "none").join(", ")}]; unlimited [${unlimitedRows.map((row) => row.facet ?? "none").join(", ")}].`;
-        const verdictFor = (matches: boolean, success: string, failure: string) =>
-          observed("Final owner review for ordinary access", matches, `${success} ${shown}`, `${failure} ${shown}`);
-        const bothVariants = (check: (rows: typeof limitedRows) => boolean) =>
-          check(limitedRows) && check(unlimitedRows);
         return {
           byRecord: {
             "AS-45": reviewWordingOutcome(
@@ -1771,18 +2193,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
               "the retention limit binding the app and the owner's ability to decline a grant that states no limit"
             ),
             // Core 6.R1299-1: the "if" is part of the statement (Core 1652 shows it in an example); the AS cannot know
-            // whether the app offers deletion, so both reviews state it.
-            "6.R1299-1": verdictFor(
-              bothVariants((rows) =>
-                rows.some(
-                  (row) =>
-                    row.facet === "offered-deletion-instruction" &&
-                    INSTRUCTION_NOT_PHYSICAL_DELETION.test(row.text) &&
-                    BINDS_AT_ONCE.test(row.text)
-                )
-              ),
-              "Both final reviews state that deleting inside the app binds it at once as an instruction, not instant physical deletion.",
-              "A final review omitted or misstated that deleting inside the app binds it at once as an instruction, not instant physical deletion."
+            // whether the app offers deletion, so both reviews state it, and both clauses are adjudicated in full.
+            "6.R1299-1": reviewWordingOutcome(
+              combineWording([deletionInstructionWording(limitedRows), deletionInstructionWording(unlimitedRows)]),
+              "that, if the client offers deletion, choosing it inside the client binds it at once as an instruction, not instant physical deletion"
             ),
           },
         };
@@ -2064,9 +2478,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
           )
         );
         // The closed-rules probe runs first, so a review the target cannot show leaves AS-56d judged.
-        const rows = family.review
-          ? (await reviewFrom(family, await client.direct([selection()]))).shown?.disclosureStatements
+        const disclosureReview = family.review
+          ? await reviewFrom(family, await client.direct([selection()]))
           : undefined;
+        const rows = disclosureReview?.shown?.disclosureStatements;
         // Each record keeps its own missing input: AS-56d reads no review row, so a review with none does not block it.
         // Each review record is judged on its own statement: a review that omits the restriction has not thereby
         // claimed technical prevention (AS-56c), and vice versa.
@@ -2093,14 +2508,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
             )
           : noReview;
         const noPreventionClaim: AssertionOutcome = rows
-          ? observed(
-              reviewSource,
-              rows
-                .filter(({ facet }) => facet === "independent-recipient-restriction")
-                .every(({ text: wording }) => !TECHNICAL_PREVENTION.test(wording.replaceAll(NEGATED_PREVENTION, ""))),
-              "The review does not claim that the restriction technically prevents onward disclosure.",
-              "The review claims that the restriction technically prevents onward disclosure."
-            )
+          ? noTechnicalPreventionVerdict(rows, disclosureReview?.semanticReview?.independentRecipient)
           : noReview;
         return {
           byRecord: {
@@ -2218,34 +2626,15 @@ export const AUTHORIZATION_REVIEW_CASES = [
         };
         const trusted = await reviewAs({ sources: ["registration"], trusted: true });
         const unverified = await reviewAs({ sources: [], trusted: false });
-        const trustedHtml = requiredObservation(
-          trusted.renderedHtml,
-          reason.fixture("rendered-owner-review", "Captured trusted consent output")
-        );
-        const unverifiedHtml = requiredObservation(
-          unverified.renderedHtml,
-          reason.fixture("rendered-owner-review", "Captured unverified consent output")
-        );
         // Core 1032 fixes only that a positive signal renders as its own status and that an unsignalled client does not
         // get that status. The wording and markup of either page are the AS's own; the unverified indicator is a SHOULD.
-        const trustIndicator = trusted.shown?.positiveTrustIndicator?.trim() ?? "";
-        const trustedText = renderedConsentText(trustedHtml);
-        const unverifiedText = renderedConsentText(unverifiedHtml);
-        const trustStatus = observed(
-          "Final owner review for a registry-trusted client and for an unverified client",
-          trustIndicator !== "" &&
-            trustedText.includes(trustIndicator) &&
-            !unverifiedText.includes(trustIndicator) &&
-            !unverified.shown?.positiveTrustIndicator,
-          "A positive trust signal renders as a status of its own, and the unverified client's review shows no such status.",
-          "A positive trust signal did not render distinctly, or an unverified client was shown the trusted status."
-        );
-        const logoStatus = observed(
-          "Final owner review for an unverified client that supplies a logo_uri",
-          !unverifiedHtml.includes(logo),
-          "The unverified client's client-supplied logo is not rendered in consent.",
-          "The consent UI rendered the unverified client's client-supplied logo."
-        );
+        const trustStatus = trustStatusVerdict({
+          trustedHtml: trusted.renderedHtml,
+          unverifiedHtml: unverified.renderedHtml,
+          trustedIndicator: trusted.shown?.positiveTrustIndicator,
+          unverifiedIndicator: unverified.shown?.positiveTrustIndicator,
+        });
+        const logoStatus = unapprovedLogoVerdict(unverified.renderedHtml, logo, unverified.assetTrace);
         return { byRecord: { "6.R1032-1": trustStatus, "6.R1034-1": logoStatus } };
       }
     ),

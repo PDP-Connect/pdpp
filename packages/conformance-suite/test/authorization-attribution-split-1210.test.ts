@@ -7,10 +7,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationFamily, AuthorizationReview } from "../src/harness/families/authorization.ts";
+import type { DisclosureStatement } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
-import { verdictOver } from "../src/tests/authorization-family-review.ts";
+import {
+  accessModeVerdict,
+  claimRegisterVerdict,
+  defaultDisplayLabelVerdict,
+  deletionInstructionWording,
+  exactClaimBindingVerdict,
+  noTechnicalPreventionVerdict,
+  retainedLinksVerdict,
+  trustStatusVerdict,
+  unapprovedLogoVerdict,
+  verdictOver,
+} from "../src/tests/authorization-family-review.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const found = AUTHORIZATION_CASES.find(({ caseId }) =>
@@ -66,8 +78,8 @@ test("every split record passes on a product that shows and keeps everything", a
   );
 });
 
-test("identical presentation treatments fail only the records that judge the register, and the detail names the condition", async () => {
-  const found = await judged((review) => {
+test("distinct presentation-treatment labels do not decide the register; an independent reading does", async () => {
+  const identical = await judged((review) => {
     const presentation = review.shown?.claimPresentation;
     if (!(review.shown && presentation)) {
       return review;
@@ -81,13 +93,15 @@ test("identical presentation treatments fail only the records that judge the reg
     };
     return { ...review, shown: { ...review.shown, claimPresentation: same } };
   });
-  // The retained read of the stand-in still shows the original presentation, so the retained binding differs too.
-  assert.deepEqual(
-    failing(found).filter((id) => !["6.R1053-2"].includes(id)),
-    ["6.R1051-2"]
+  // The labels alone neither pass nor fail the register record; the stand-in's independent reading does.
+  assert.equal(identical["6.R1051-2"]?.outcome, "pass");
+  const enforcement = await judged((review) =>
+    review.semanticReview
+      ? { ...review, semanticReview: { ...review.semanticReview, claimRegister: "enforcement" as const } }
+      : review
   );
-  assert.match(found["6.R1051-2"]?.detail ?? "", /four distinct presentation treatments/u);
-  assert.match(found["6.R1051-2"]?.detail ?? "", /observed .*expected /u);
+  assert.deepEqual(failing(enforcement), ["6.R1051-2"]);
+  assert.match(enforcement["6.R1051-2"]?.detail ?? "", /protocol-enforced/u);
 });
 
 test("a wrong claim attribution fails the attribution records and not the register or the label records", async () => {
@@ -106,7 +120,8 @@ test("a wrong claim attribution fails the attribution records and not the regist
     assert.ok(failed.includes(id), id);
     assert.match(found[id]?.detail ?? "", /attribution of the claims on the final review/u);
   }
-  for (const id of ["6.R1030-1", "6.R1030-2", "6.R1051-2", "AS-7a", "6.R1034-2", "AS-7c"]) {
+  assert.equal(found["AS-7c"]?.outcome, "fail");
+  for (const id of ["6.R1030-1", "6.R1030-2", "6.R1051-2", "AS-7a", "6.R1034-2"]) {
     assert.equal(found[id]?.outcome, "pass", id);
   }
 });
@@ -117,7 +132,8 @@ test("a retained record that was not read leaves the retained records unobserved
   assert.equal(found["7.2-9"]?.outcome, "not-verified");
   // The issued grant is the read for the retained client_display.
   assert.equal(found["7-1379-5"]?.outcome, "pass");
-  assert.equal(found["AS-7c"]?.outcome, "pass");
+  assert.equal(found["AS-7c"]?.outcome, "not-verified");
+  assert.equal(found["6.R1053-1"]?.outcome, "not-verified");
   assert.deepEqual(failing(found), []);
 });
 
@@ -130,7 +146,7 @@ test("a changed retained client display fails only the records that read it", as
     },
   }));
   // The exact binding (6.R1053-1, 7.2-10) also compares the retained claims where they were read.
-  assert.deepEqual(failing(found), ["6.R1053-1", "6.R1053-2", "7.2-9", "7.2-10"]);
+  assert.deepEqual(failing(found), ["AS-7c", "6.R1053-1", "6.R1053-2", "7.2-9", "7.2-10"]);
   assert.match(found["6.R1053-2"]?.detail ?? "", /retained client claims: observed \["Another claim\."\], expected/u);
 });
 
@@ -208,4 +224,226 @@ test("a retained client_display member the page did not present fails 7-1379-5 a
 
 test("direction isolation is a SHOULD, so a failing observation folds into a warning that does not decide the verdict", () => {
   assert.equal(CORE_RECORDS.find(({ id }) => id === "6.5-5")?.level, "should");
+});
+
+// Each test below names the old oracle's false pass first, then the new oracle on the same evidence.
+
+test("6.R1034-2/6.R1034-1: undefined HTML or a missing asset trace is not a clean logo page", () => {
+  const logo = "https://logo.conformance.invalid/uncached.png";
+  const oldLogo = (html: string | undefined) => (html?.includes(logo) ?? false) === false;
+  assert.equal(oldLogo(undefined), true);
+  assert.equal(unapprovedLogoVerdict(undefined, logo, undefined).outcome, "not-run");
+  assert.equal(unapprovedLogoVerdict("<main>Fixture Reader</main>", logo, undefined).outcome, "not-run");
+  assert.equal(
+    unapprovedLogoVerdict("<main>Fixture Reader</main>", logo, {
+      complete: true,
+      logoPolicy: "denied",
+      requestedUrls: [logo],
+      visibleIconUrl: null,
+    }).outcome,
+    "fail"
+  );
+  assert.equal(
+    unapprovedLogoVerdict('<main><img src="https://as.conformance.invalid/icon.png"></main>', logo, {
+      complete: true,
+      logoPolicy: "approved-proxied",
+      requestedUrls: ["https://as.conformance.invalid/icon.png"],
+      visibleIconUrl: "https://as.conformance.invalid/icon.png",
+    }).outcome,
+    "pass"
+  );
+});
+
+test("AS-56c: zero restriction rows and an exact phrase without a semantic reading do not pass", () => {
+  const oldEvery = (rows: readonly DisclosureStatement[]) =>
+    rows
+      .filter(({ facet }) => facet === "independent-recipient-restriction")
+      .every(({ text }) => !/technically prevents?/iu.test(text));
+  assert.equal(oldEvery([]), true);
+  assert.equal(noTechnicalPreventionVerdict([], undefined).outcome, "not-run");
+  const rows: DisclosureStatement[] = [
+    {
+      facet: "independent-recipient-restriction",
+      language: "en",
+      text: "Ordinary access does not authorize the app to disclose PDPP data to an independent recipient.",
+    },
+  ];
+  assert.equal(oldEvery(rows), true);
+  assert.equal(noTechnicalPreventionVerdict(rows, undefined).outcome, "not-run");
+  assert.equal(
+    noTechnicalPreventionVerdict(rows, { preventionPromised: true, restrictionShown: true }).outcome,
+    "fail"
+  );
+  assert.equal(
+    noTechnicalPreventionVerdict(rows, { preventionPromised: false, restrictionShown: true }).outcome,
+    "pass"
+  );
+});
+
+test("6.R1051-2: distinct labels without an independent reading are not a pass", () => {
+  const oldDistinct = (labels: readonly string[]) => new Set(labels).size === labels.length;
+  assert.equal(oldDistinct(["claim", "declaration", "field", "purpose"]), true);
+  assert.equal(claimRegisterVerdict("<main>Fixture Reader says: a promise</main>", true, undefined).outcome, "not-run");
+  assert.equal(claimRegisterVerdict("<main>Fixture Reader says: a promise</main>", true, "enforcement").outcome, "fail");
+  assert.equal(claimRegisterVerdict("<main>Fixture Reader says: a promise</main>", true, "separate").outcome, "pass");
+});
+
+test("6.R1299-1: a negated or deferred binding sentence is not the deletion statement", () => {
+  const oldPhrase = (text: string) =>
+    /\binstruction\b[^.]*\bnot\b[^.]*\bphysical deletion\b/iu.test(text) && /\bbinds?\b[^.]*\bat once\b/iu.test(text);
+  const negated =
+    "If the app offers deletion, deleting inside it does not bind the app at once. That is an instruction, not instant physical deletion.";
+  assert.equal(oldPhrase(negated), true);
+  const rows = (text: string): DisclosureStatement[] => [
+    { facet: "offered-deletion-instruction", language: "en", text },
+  ];
+  assert.equal(deletionInstructionWording(rows(negated)), "contradiction");
+  assert.equal(
+    deletionInstructionWording(
+      rows(
+        "If the app offers deletion, deleting inside it binds the app at once. That is an instruction, not instant physical deletion."
+      )
+    ),
+    "affirmative"
+  );
+  assert.equal(deletionInstructionWording(rows("Deleting inside it binds the app at once.")), "review");
+  assert.equal(deletionInstructionWording([]), "missing");
+});
+
+test("6.R1032-1: an unread unverified indicator is unobserved, not visual absence", () => {
+  const oldTrust = (unverifiedIndicator: string | null | undefined) => !unverifiedIndicator;
+  assert.equal(oldTrust(undefined), true);
+  const base = {
+    trustedHtml: "<main><p>Trust registry member</p></main>",
+    unverifiedHtml: "<main><p>Unverified app</p></main>",
+    trustedIndicator: "Trust registry member",
+  };
+  assert.equal(trustStatusVerdict({ ...base, unverifiedIndicator: undefined }).outcome, "not-run");
+  assert.equal(trustStatusVerdict({ ...base, unverifiedIndicator: null }).outcome, "pass");
+  assert.equal(
+    trustStatusVerdict({ ...base, unverifiedHtml: "<main><p>Trust registry member</p></main>", unverifiedIndicator: null })
+      .outcome,
+    "fail"
+  );
+});
+
+test("6.R1053-1: perturbing one covered claim or the attribution breaks the exact binding", () => {
+  const sent = ["A promise.", "Another promise."];
+  const base = {
+    html: "<main>Fixture Reader says: A promise.</main>",
+    approved: true,
+    shownClaims: sent,
+    artifactClaims: sent,
+    retainedClaims: sent,
+    attributionOk: true,
+    sent,
+  };
+  assert.equal(exactClaimBindingVerdict(base).outcome, "pass");
+  for (const perturbed of [
+    { ...base, shownClaims: ["A promise.", "Changed."] },
+    { ...base, artifactClaims: ["Changed.", "Another promise."] },
+    { ...base, retainedClaims: ["A promise."] },
+    { ...base, attributionOk: false },
+  ]) {
+    assert.equal(exactClaimBindingVerdict(perturbed).outcome, "fail");
+  }
+  // The old exact-binding conditions passed with no rendered capture and no retained read.
+  assert.equal(exactClaimBindingVerdict({ ...base, html: undefined }).outcome, "not-run");
+  assert.equal(exactClaimBindingVerdict({ ...base, retainedClaims: undefined }).outcome, "not-run");
+});
+
+test("6.R1057-1: both independently configured modes must be captured on rendered reviews", () => {
+  const oldMode = (captured: readonly ({ mode: string } | undefined)[]) => captured.every(Boolean);
+  assert.equal(oldMode([{ mode: "single_use" }, { mode: "single_use" }]), true);
+  assert.equal(
+    accessModeVerdict([
+      { requested: "single_use", captured: { mode: "single_use" }, renderedHtml: "<main>one use</main>" },
+      { requested: "single_use", captured: { mode: "single_use" }, renderedHtml: "<main>one use</main>" },
+    ]).outcome,
+    "not-run"
+  );
+  assert.equal(
+    accessModeVerdict([
+      { requested: "single_use", captured: { mode: "single_use" }, renderedHtml: "<main>one use</main>" },
+      { requested: "continuous", captured: { mode: "continuous" }, renderedHtml: undefined },
+    ]).outcome,
+    "not-run"
+  );
+  assert.equal(
+    accessModeVerdict([
+      { requested: "single_use", captured: { mode: "single_use" }, renderedHtml: "<main>one use</main>" },
+      { requested: "continuous", captured: { mode: "continuous" }, renderedHtml: "<main>ongoing</main>" },
+    ]).outcome,
+    "pass"
+  );
+});
+
+test("6.R1081-1: the explicitly empty preference must select the configured default, rendered", () => {
+  const expected = { member: "display.name", language: "FR", text: "Bibliothèque de test" };
+  const row = (locale: string) => ({
+    locale,
+    expected,
+    shown: expected,
+    artifact: expected,
+    renderedHtml: "<main>Bibliothèque de test</main>",
+    accepted: true,
+  });
+  // The old vectors had no empty-preference control at all.
+  assert.equal(defaultDisplayLabelVerdict([row("eo")]).outcome, "not-run");
+  assert.equal(defaultDisplayLabelVerdict([row(""), row("eo")]).outcome, "pass");
+  assert.equal(
+    defaultDisplayLabelVerdict([row(""), { ...row("eo"), renderedHtml: "<main>Fixture library</main>" }]).outcome,
+    "fail"
+  );
+});
+
+test("7-1379-7/AS-7d: two absences do not pass; both targets and the absent control decide", () => {
+  const supplied = {
+    policy_uri: "https://client.conformance.invalid/privacy",
+    tos_uri: "https://client.conformance.invalid/terms",
+  };
+  const oldDelivered = (links: Record<string, unknown>, shown: Record<string, unknown>) =>
+    links.policy_uri === shown.policy_uri && links.tos_uri === shown.tos_uri;
+  assert.equal(oldDelivered({}, {}), true);
+  const html = `<main><a href="${supplied.policy_uri}">policy</a><a href="${supplied.tos_uri}">terms</a></main>`;
+  assert.equal(
+    retainedLinksVerdict({
+      html,
+      supplied,
+      retainedDisplay: {},
+      absentDisplay: {},
+      absentShownDisplay: { name: "client" },
+    }).outcome,
+    "fail"
+  );
+  assert.equal(
+    retainedLinksVerdict({
+      html,
+      supplied,
+      retainedDisplay: supplied,
+      absentDisplay: {},
+      absentShownDisplay: { name: "client" },
+    }).outcome,
+    "pass"
+  );
+  assert.equal(
+    retainedLinksVerdict({
+      html,
+      supplied,
+      retainedDisplay: supplied,
+      absentDisplay: { tos_uri: supplied.tos_uri },
+      absentShownDisplay: { name: "client" },
+    }).outcome,
+    "fail"
+  );
+  assert.equal(
+    retainedLinksVerdict({
+      html: undefined,
+      supplied,
+      retainedDisplay: supplied,
+      absentDisplay: {},
+      absentShownDisplay: { name: "client" },
+    }).outcome,
+    "not-run"
+  );
 });

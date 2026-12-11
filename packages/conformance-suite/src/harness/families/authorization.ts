@@ -47,6 +47,29 @@ export interface AuthorizationReview {
    * review came from.
    */
   readonly entryRefusals?: readonly { readonly entry: string; readonly errorCode?: string; readonly status: number }[];
+  /**
+   * Independently captured ordinary browser/asset trace for this review, with the configured logo policy branch.
+   * `complete` is true only when the capture covers the whole review surface; `requestedUrls` is every asset the
+   * browser or server requested for it, and `visibleIconUrl` is the icon actually shown, or null when none was.
+   * Omit when no such trace was captured: a rendered page alone cannot show a logo was not requested.
+   */
+  readonly assetTrace?: {
+    readonly complete: boolean;
+    readonly logoPolicy: "approved-proxied" | "denied" | "verified";
+    readonly requestedUrls: readonly string[];
+    readonly visibleIconUrl?: string | null;
+  };
+  /**
+   * Independent semantic reading of the captured final review, recorded by a reader of the page rather than derived
+   * from adapter labels or exact phrases. Omit a member when no such reading was made.
+   */
+  readonly semanticReview?: {
+    readonly claimRegister?: "enforcement" | "separate" | null;
+    readonly independentRecipient?: {
+      readonly preventionPromised: boolean;
+      readonly restrictionShown: boolean;
+    } | null;
+  };
   readonly earlierSteps?: readonly { readonly label: DeclarationLabel; readonly affectedChoice: boolean }[];
   /** Only for the authenticated reviewer. */
   readonly eligibilityExplanation?: string;

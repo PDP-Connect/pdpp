@@ -1339,7 +1339,12 @@ export function createAuthorizationStandIn(
             }
           : {}),
         ...(rendered
-          ? { renderedHtml: rendered.renderedHtml + nullableNotice, displayedAccessMode: rendered.displayedAccessMode }
+          ? {
+              renderedHtml: rendered.renderedHtml + nullableNotice,
+              displayedAccessMode: rendered.displayedAccessMode,
+              assetTrace: rendered.assetTrace,
+              semanticReview: rendered.semanticReview,
+            }
           : {}),
         ...(!rendered && authorized
           ? {

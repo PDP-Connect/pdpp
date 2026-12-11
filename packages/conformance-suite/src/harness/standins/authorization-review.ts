@@ -386,6 +386,17 @@ export function renderReview(
     shown,
     renderedHtml: renderReviewHtml(shown, links, !resolvedName, fault, logo, copy, language),
     displayedAccessMode: { language: copy === null ? null : language.toLowerCase(), mode: accessMode },
+    // The stand-in's own capture: a complete asset trace for the page it rendered, and a semantic reading of it.
+    assetTrace: {
+      complete: true,
+      logoPolicy: trusted ? ("verified" as const) : ("denied" as const),
+      requestedUrls: logo === undefined ? [] : [logo],
+      visibleIconUrl: logo ?? null,
+    },
+    semanticReview: {
+      claimRegister: fault === "6.R1069-2" ? ("enforcement" as const) : ("separate" as const),
+      independentRecipient: { preventionPromised: false, restrictionShown: fault !== "AS-56a" },
+    },
   };
 }
 

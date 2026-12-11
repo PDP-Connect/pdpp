@@ -40,7 +40,7 @@ const ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", 
 const decodeEntities = (text: string) => text.replaceAll(/&(?:amp|lt|gt|quot|#39);/gu, (entity) => ENTITIES[entity] ?? entity);
 
 /** The exact URI appears on the rendered owner page as visible text or as a link target. */
-function pagePresents(html: string, uri: string): boolean {
+export function pagePresents(html: string, uri: string): boolean {
   const live = html.replaceAll(/<!--[\s\S]*?-->|<(script|style)\b[\s\S]*?<\/\1>/giu, "");
   if (renderedConsentText(live).includes(uri)) {
     return true;
