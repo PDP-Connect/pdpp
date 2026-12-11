@@ -24,17 +24,13 @@ const TRUST_CASE = "6.R1032-1/authorization-family-trust-signal-and-logo-renderi
 const CLOSED: Readonly<Record<string, Closed>> = {
   "6.R1023-1": { caseId: "AS-50a/authorization-family-hosted-identity-and-policy", fault: "AS-50a" },
   "6.R1032-1": { caseId: TRUST_CASE, fault: "6.R1032-1" },
+  "6.R1033-1-m": { caseId: TRUST_CASE, fault: "6.R1033-1-m" },
+  "6.R1033-2": { caseId: TRUST_CASE, fault: "6.R1033-2" },
   "6.R1034-1": { caseId: TRUST_CASE, fault: "6.R1034-2" },
   "S11-data-minimization-2": {
     caseId: "S11-data-minimization-2/authorization-family-requested-streams-and-fields-displayed",
     fault: "S11-data-minimization-2",
   },
-};
-
-/** Cited with a reason, not judged: the case reads the record and leaves it Not verified. */
-const UNJUDGED: Readonly<Record<string, string>> = {
-  "6.R1033-1-m": TRUST_CASE,
-  "6.R1033-2": TRUST_CASE,
 };
 
 function caseNamed(caseId: string) {
@@ -62,17 +58,6 @@ test("each closed record is cited by a case that judges it", () => {
       `${caseId} cites ${record}`
     );
     assert.equal(testCase.unjudged?.[record], undefined, `${caseId} judges ${record}`);
-  }
-});
-
-test("each domain-control atom is cited with a reason and stays Not verified", () => {
-  for (const [record, caseId] of Object.entries(UNJUDGED)) {
-    const testCase = caseNamed(caseId);
-    assert.ok(
-      testCase.requirements.some(({ id }) => id === record),
-      `${caseId} cites ${record}`
-    );
-    assert.ok(testCase.unjudged?.[record], `${caseId} names why ${record} is not judged`);
   }
 });
 
@@ -107,15 +92,6 @@ test("5.R879-1 passes on the declared meaning and leaves a review without it Not
   stand.fault("5.R879-1");
   const omitted = await runFamilyAssertions(caseNamed(caseId), { families: { authorization: stand } });
   assert.equal(resultFor(omitted, caseId, "5.R879-1").outcome, "not-run");
-});
-
-test("the domain-control atoms are not reported as suite gaps", () => {
-  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
-  for (const record of Object.keys(UNJUDGED)) {
-    const entry = plan.entries.find(({ record: { id } }) => id === record);
-    assert.ok(entry, record);
-    assert.notEqual(entry.kind, "gap", record);
-  }
 });
 
 test("the assessment plan no longer lists the closed records as suite gaps", () => {

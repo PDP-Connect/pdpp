@@ -1327,7 +1327,13 @@ export function createAuthorizationStandIn(
           });
       const pairwiseSubject = fault === "AS-29a" ? subject : pairwise("subject", subject, clientId);
       const subjectId = elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : pairwiseSubject;
-      const identity = clientId === client.id ? registeredIdentity : undefined;
+      // A hosted client whose document the AS fetched and found to name its own address is verified by domain control.
+      const identity =
+        clientId === client.id
+          ? registeredIdentity
+          : clientId === hostedClients.valid.id
+            ? { names: {}, trusted: false, verifiedDomain: new URL(clientId).hostname }
+            : undefined;
       const rendered =
         terms &&
         renderReview(

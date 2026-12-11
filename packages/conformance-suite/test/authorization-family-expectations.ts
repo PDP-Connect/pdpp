@@ -113,6 +113,9 @@ export const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> 
 // AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such
 // grant to inspect. A refusal alone also does not reveal whether the cause was local policy or registry membership.
 export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
+  // The fault refuses the valid hosted client, so the verified-domain review the trust case reads for 6.R1033-1-m and
+  // 6.R1033-2 does not exist; those two records read Not run, which AS-50a (the admission itself) fails.
+  "AS-50a": ["6.R1032-1/authorization-family-trust-signal-and-logo-rendering"],
   // c9e17090d8: a same-owner repeat that the product answered differently decides nothing, so the fault that varies the answer
   // per request leaves AS-57a Not verified rather than failed.
   "AS-57a": ["AS-57a/authorization-family-matched-private-selection-variants"],
