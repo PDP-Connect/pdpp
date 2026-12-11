@@ -285,7 +285,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
      * membership, 5.10-4 equivocation) require it and are Not run without it. It never stands in for an input.
      */
     readonly read?: (source: string, revision: string) => Promise<unknown>;
-    readonly fetch: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
+    /** Offered only by a target whose AS retrieves declarations from a pointer; a target that retrieves none omits it. */
+    readonly fetch?: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
   };
   /**
    * What the target claims about the deployment under assessment, and where the claim comes

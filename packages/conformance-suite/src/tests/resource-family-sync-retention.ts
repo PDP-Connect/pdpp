@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed } from "../harness/case-stop.ts";
+import { arrange } from "../harness/runner.ts";
 import type { ResourceSyncHistory, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
@@ -285,7 +286,17 @@ const horizonRetention = defineCase(
   "unexpired-sync-horizons-and-controlled-history-loss",
   ["RS-20b"],
   async (family) => {
-    const fixture = await history(family);
+    const fixture = await history(family, true);
+    // An unbounded horizon never ages, so the only history loss left is the operator's whole-store restore.
+    if (!Number.isFinite(fixture.retentionSeconds)) {
+      needed(
+        fixture.wholeStore,
+        reason.control(
+          "restart",
+          "Losing history needs a whole-store backup taken before the checkpoint and restored afterwards; the deployment offers no such control. Partial history loss is not allowed under the restore ruling."
+        )
+      );
+    }
     const owner = needed(
       family.ownerToken,
       reason.control("resources.ownerToken", "The target supplies no owner credential for horizon-retention checks.")
@@ -308,32 +319,57 @@ const horizonRetention = defineCase(
     const { token } = grant;
     const client = { stream: streams.primary, token };
     const currentOwner = { stream: streams.primary, token: owner };
-    const contexts = [
-      client,
-      { ...client, query: { fields: "title", order: "asc" } },
-      currentOwner,
-      {
-        ...currentOwner,
-        query: { fields: "id,title", "filter[created_at][gte]": "2026-01-01T00:00:00Z", order: "asc" },
-      },
-      { ...currentOwner, query: { view } },
-    ];
-    // A client's rows name the handle its grant serves (Core 1429); an owner's rows name the owner's own instance.
-    const handles = [
-      servedHandle(grant, instances.first),
-      servedHandle(grant, instances.first),
-      ...Array.from({ length: 3 }, () => instances.first),
-    ];
     const seen = new Observation("Unexpired retained and explicitly pruned visibility horizons", true);
+    // An owner read may take a range filter only on a field the stream's current metadata declares (Core 2241, 2234);
+    // where it declares none, that context does not exist and the others still judge the horizon.
+    const metadata = await seen.get(family, `/streams/${encodeURIComponent(streams.primary)}`, { token: owner });
+    const rangeOperators = object(object(object(metadata.json).query).range_filters).created_at;
+    const rangeDeclared = metadata.status === 200 && Array.isArray(rangeOperators) && rangeOperators.includes("gte");
+    if (metadata.status === 200 && !rangeDeclared) {
+      seen.expect(
+        true,
+        `The range filter context does not apply: the owner metadata of ${streams.primary} declares no created_at range filter, and Core 2241 says range filters "apply only to fields declared in \`query.range_filters\`".`,
+        "",
+        [metadata]
+      );
+    }
+    // A client's rows name the handle its grant serves (Core 1429); an owner's rows name the owner's own instance.
+    const clientHandle = servedHandle(grant, instances.first);
+    const entries: readonly { readonly context: Context; readonly handle: string }[] = [
+      { context: client, handle: clientHandle },
+      { context: { ...client, query: { fields: "title", order: "asc" } }, handle: clientHandle },
+      { context: currentOwner, handle: instances.first },
+      ...(rangeDeclared
+        ? [
+            {
+              context: {
+                ...currentOwner,
+                query: { fields: "id,title", "filter[created_at][gte]": "2026-01-01T00:00:00Z", order: "asc" },
+              },
+              handle: instances.first,
+            },
+          ]
+        : []),
+      { context: { ...currentOwner, query: { view } }, handle: instances.first },
+    ];
+    const contexts = entries.map((entry) => entry.context);
+    const handles = entries.map((entry) => entry.handle);
     const scope = { kind: "patch", stream: streams.primary, instanceId: instances.first, id: records.shared } as const;
     const opening = () => settleResourceRequests(contexts.map((context) => walk(family, seen, context, "beginning")));
     const start = fixture.now();
     const keep = await opening();
+    // A whole-store copy taken after the retained horizons and before the later ones is a store that holds the retained
+    // horizons and never held the later ones (Core 315, 2599).
+    const { wholeStore } = fixture;
+    const backup = wholeStore ? await arrange("copy the whole store", () => wholeStore.capture()) : undefined;
     const titleAtLostHorizon = "Visible title at the later horizon";
     await write({ ...scope, data: { title: titleAtLostHorizon } });
     const lose = await opening();
     const title = "Visible title after the later horizon";
-    await write({ ...scope, data: { title } });
+    // The restore removes this write with the rest of the later history, so it is made again after the restore.
+    if (!wholeStore) {
+      await write({ ...scope, data: { title } });
+    }
     const pairs = contexts.map((context, index) => {
       const kept = keep[index];
       const lost = lose[index];
@@ -361,7 +397,10 @@ const horizonRetention = defineCase(
       );
       return { context, retainedToken, lostToken };
     });
-    await fixture.advance(fixture.retentionSeconds - 2);
+    // An unbounded horizon has no window to age: only a finite one is advanced.
+    if (Number.isFinite(fixture.retentionSeconds)) {
+      await fixture.advance(fixture.retentionSeconds - 2);
+    }
     established(
       fixture.now() - start < fixture.retentionSeconds,
       reason.fixture(
@@ -369,11 +408,23 @@ const horizonRetention = defineCase(
         "Retained horizons remaining inside their independently declared retention window."
       )
     );
-    await settleResourceRequests(pairs.map(({ lostToken }) => fixture.loseHistory(lostToken)));
+    if (wholeStore && backup !== undefined) {
+      await arrange("restore the whole store copy", () => wholeStore.restore(backup));
+    } else {
+      await settleResourceRequests(pairs.map(({ lostToken }) => fixture.loseHistory(lostToken)));
+    }
+    // After a restore the later checkpoints are read first: a write now would give the restored store a horizon of the
+    // same number, which is not the history the later checkpoints named.
+    const lostReads = wholeStore
+      ? await settleResourceRequests(pairs.map(({ context, lostToken }) => read(family, seen, context, lostToken)))
+      : undefined;
+    if (wholeStore) {
+      await write({ ...scope, data: { title } });
+    }
     const trials = await settleResourceRequests(
-      pairs.map(async ({ context, retainedToken, lostToken }) => ({
+      pairs.map(async ({ context, retainedToken, lostToken }, index) => ({
         retained: await walk(family, seen, context, retainedToken),
-        lost: await read(family, seen, context, lostToken),
+        lost: lostReads?.[index] ?? (await read(family, seen, context, lostToken)),
       }))
     );
     for (const [index, { retained, lost }] of trials.entries()) {
@@ -396,12 +447,20 @@ const horizonRetention = defineCase(
       seen.expectResponse(
         lost,
         matchesResourceError(lost, "cursor_expired"),
-        "The separately pruned horizon returned 410 cursor_expired.",
-        "The server did not refuse the separately pruned horizon as 410 cursor_expired.",
-        "a resume from the pruned horizon"
+        wholeStore
+          ? "The horizon the restored store never held returned 410 cursor_expired."
+          : "The separately pruned horizon returned 410 cursor_expired.",
+        wholeStore
+          ? "The server did not refuse the horizon the restored store never held as 410 cursor_expired."
+          : "The server did not refuse the separately pruned horizon as 410 cursor_expired.",
+        wholeStore ? "a resume from the horizon the restored store lost" : "a resume from the pruned horizon"
       );
     }
-    seen.cite("The clock remained inside retention while the operator pruned only the later checkpoints.");
+    seen.cite(
+      wholeStore
+        ? "The operator restored a whole-store copy taken after the retained horizons and before the later ones, with the retention window unaged."
+        : "The clock remained inside retention while the operator pruned only the later checkpoints."
+    );
     return seen.outcome();
   }
 );

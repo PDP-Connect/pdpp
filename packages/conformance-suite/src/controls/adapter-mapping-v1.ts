@@ -51,6 +51,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   introspectionCredentials: "clients",
   issueGrant: "suite fixture",
   issueGrantByAuthorizationCode: "suite fixture",
+  fanInSelectionAttempt: "suite fixture",
   issueMultiInstanceGrant: "suite fixture",
   issueRefreshableGrant: "suite fixture",
   lifecycleDeployment: "deployment",

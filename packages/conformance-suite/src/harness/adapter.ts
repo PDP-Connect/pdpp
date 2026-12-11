@@ -54,6 +54,7 @@ import type { SelectionFixture } from "./selection-fixture.ts";
 import type { SeparatedIntrospectionFixture } from "./separated-introspection.ts";
 import type { SignedTokenStatusEvidence } from "./signed-token-status.ts";
 import type { SyncExpansionTranscript } from "./sync-expansion-transcript.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { WithheldRecordCapture } from "./withheld-record-evidence.ts";
 
 /** Operator-held records for the passive cases. Each section is independent. */
@@ -590,6 +591,15 @@ export interface FieldRefusalFixture {
    */
   readonly stageSchema: (present: boolean) => Promise<readonly string[] | null>;
   readonly stream: string;
+  /**
+   * Publish a current declaration that no longer declares the fixture stream (`true`), or the full declaration again
+   * (`false`), through the deployment's ordinary declaration route. Preserve the grant, record and client. Return the
+   * stream names the product reports as retained for the fixture source, or null when it did not accept the change.
+   * Offer it when no `readTrace` exists: a read of the withdrawn stream that the product answers with a not-found
+   * refusal shows that the declaration lookup has an effect on the wire, so a field refusal that still answers 403
+   * shows the refusal came first.
+   */
+  readonly withdrawStream?: (withdrawn: boolean) => Promise<readonly string[] | null>;
 }
 
 export type SignedBlobDeadline = "cache" | "introspection" | "token" | "grant";
@@ -655,6 +665,11 @@ export interface ResourceReferenceFixture {
   readonly sync?: {
     readonly deleteTarget: () => Promise<boolean>;
     readonly restoreTarget: () => Promise<boolean>;
+    /**
+     * The operator's whole-store backup and restore of this throwaway deployment (Core 601). Supply only when the
+     * fixture runs on a deployment the operator may stop and start. A case that needs lost history ends Not run without it.
+     */
+    readonly wholeStore?: WholeStoreBackup;
   };
   readonly target: {
     readonly sourceId: string;
@@ -742,6 +757,18 @@ export interface AuthorizationPrivacyFixture {
     readonly ineligible: AuthorizationPrivacyTranscript;
     readonly withHint: AuthorizationPrivacyTranscript;
   };
+  /**
+   * prompt=none sent to each supported entry point with no owner session, for a deployment that offers no noninteractive
+   * authorization (it never reads `prompt`). Per entry point: two identical ordinary requests with no `prompt` (the
+   * product's own per-transaction values show in how those two differ), then the same request with prompt=none and
+   * with prompt=none plus a login_hint. Used only when `noninteractive` is absent. No adapter correlation labels.
+   */
+  readonly promptProbes?: readonly {
+    readonly control: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
+    readonly entryPoint: string;
+    readonly promptNone: AuthorizationPrivacyTranscript;
+    readonly promptNoneWithHint: AuthorizationPrivacyTranscript;
+  }[];
   /** Ordinary authenticated-client PAR captures before an owner has authenticated. */
   readonly pushed?: {
     readonly eligible: AuthorizationPrivacyTranscript;
@@ -1218,6 +1245,33 @@ export interface MultiInstanceFixture {
   readonly stream: string;
 }
 
+/** The grant ids an owner's own grant listing showed, with the exchange that read it. */
+export interface OwnerGrantListing {
+  /** The owner's grant-list exchange. */
+  readonly evidence: Evidence;
+  /** Every grant id that exchange listed. */
+  readonly grantIds: readonly string[];
+}
+
+/**
+ * One ordinary owner-side attempt to authorize a single stream over more than one connected instance, made on a
+ * disposable instance, and what the owner's grant list showed before and after it. A target that refuses such a
+ * selection supplies it so a fan-in case can show that no grant can list several handles for a stream (Core 2336
+ * ties the duty to "the grant lists more than one handle for the stream").
+ */
+export interface FanInSelectionAttempt {
+  /** The instance handles the selection listed for `stream`: at least two, all distinct. */
+  readonly instanceIds: readonly string[];
+  /** The owner's grant listing read immediately after the refusal. */
+  readonly grantsAfter: OwnerGrantListing;
+  /** The owner's grant listing read immediately before the attempt. */
+  readonly grantsBefore: OwnerGrantListing;
+  /** The exchange in which the authorization server refused the selection. */
+  readonly refusal: Evidence;
+  /** The stream the selection named. */
+  readonly stream: string;
+}
+
 export interface TargetReviewIdentity {
   /** SHA-256 of a credential-free manifest binding the adapter and the fixture used by the run. */
   readonly adapterFixtureSha256: string;
@@ -1539,6 +1593,14 @@ export interface TargetAdapter {
    * fan-in behaviour.
    */
   issueMultiInstanceGrant?: () => Promise<MultiInstanceFixture | null>;
+
+  /**
+   * Try, on a disposable instance and through the ordinary owner authorization routes, to authorize one stream over
+   * two connected instances, and report the refusal with the owner's grant list read before and after. Optional: a
+   * target that issues a fan-in grant supplies it through `issueMultiInstanceGrant` and needs no attempt; a target that
+   * cannot try returns null. The fan-in single-record case uses it only when no grant lists two handles.
+   */
+  fanInSelectionAttempt?: () => Promise<FanInSelectionAttempt | null>;
 
   /**
    * Issue a grant that carries a refresh token, for the AS-20 family oracle.
