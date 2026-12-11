@@ -44,16 +44,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       "Adapter evidence of the display text and language an earlier consent step showed, to compare with the final re-display and the retained consent evidence."
     ),
   },
-  "AS-11a/authorization-family-canonical-resource-keys": {
-    "AS-11b": reason.fixture(
-      "two-eligible-instances",
-      "Two independently observed eligible instances on one stream, to name in one valid resources request."
-    ),
-    "7-1403-5": reason.fixture(
-      "two-eligible-instances",
-      "Two independently observed eligible instances on one stream, to name in one valid resources request."
-    ),
-  },
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
     "AS-28b": reason.fixture(
       "relative-time-label-clock",
