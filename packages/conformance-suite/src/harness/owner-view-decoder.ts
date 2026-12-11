@@ -39,6 +39,52 @@ export interface OwnerViewDeclaration {
 /** The suite's built-in declaration: the product answers { grants: [{ grantId, stage, ... }] } itself. */
 export const BUILT_IN_OWNER_VIEW = "built-in { grants: [{ grantId, … }] } and { reports: […] } shapes" as const;
 
+const reservedPart = new Set(["__proto__", "prototype", "constructor"]);
+
+function pathParts(path: string, allowRoot: boolean): readonly string[] | undefined {
+  if (path === "") return allowRoot ? [] : undefined;
+  const parts = path.split(".");
+  return parts.every((part) => part !== "" && !reservedPart.has(part) &&
+    (!/^\d+$/u.test(part) || part === "0" || !part.startsWith("0"))) ? parts : undefined;
+}
+
+function overlaps(a: readonly string[], b: readonly string[]): boolean {
+  const shared = Math.min(a.length, b.length);
+  return a.slice(0, shared).every((part, index) => part === b[index]);
+}
+
+/** One captured source (or a subtree of it) cannot supply multiple independent facts. */
+function uniqueBindings(
+  fields: Readonly<Record<string, FactPath>>,
+  collectionPaths: readonly (readonly string[])[]
+): boolean {
+  const sources: (readonly string[])[] = [...collectionPaths];
+  const destinations: (readonly string[])[] = [];
+  for (const [name, field] of Object.entries(fields)) {
+    const from = typeof field === "string" ? field : field?.path;
+    const source = typeof from === "string" ? pathParts(from, true) : undefined;
+    const destination = pathParts(name, false);
+    if (!source || !destination || sources.some((other) => overlaps(source, other)) ||
+        destinations.some((other) => overlaps(destination, other))) return false;
+    sources.push(source);
+    destinations.push(destination);
+  }
+  return true;
+}
+
+function declarationHasUniqueBindings(declaration: OwnerViewDeclaration): boolean {
+  const paths: (readonly string[])[] = [];
+  for (const [label, collection] of [["grants", declaration.grants], ["reports", declaration.reports]] as const) {
+    if (!collection) continue;
+    const path = pathParts(collection.path, true);
+    if (!path || paths.some((other) => overlaps(path, other)) ||
+        !uniqueBindings(collection.facts, []) ||
+        Object.keys(declaration.top ?? {}).some((key) => key === label || key.startsWith(label + "."))) return false;
+    paths.push(path);
+  }
+  return uniqueBindings(declaration.top ?? {}, paths);
+}
+
 const MISSING = Symbol("missing");
 
 export function resolvePath(value: unknown, path: string): unknown {
@@ -114,9 +160,14 @@ export interface DecodedOwnerView {
   readonly json: Readonly<Record<string, unknown>>;
   /** Declared facts whose path found nothing in the product's answer. Each fails the case that judges it. */
   readonly missing: readonly string[];
+  /** The declaration structurally reused a source or overlapped mapped facts. */
+  readonly invalidBinding?: true;
 }
 
 export function decodeOwnerView(declaration: OwnerViewDeclaration, raw: unknown): DecodedOwnerView {
+  if (!declarationHasUniqueBindings(declaration)) {
+    return { json: {}, missing: [], invalidBinding: true };
+  }
   const missing: string[] = [];
   const json: Record<string, unknown> = {};
   for (const [name, fact] of Object.entries(declaration.top ?? {})) {

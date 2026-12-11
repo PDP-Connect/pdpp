@@ -132,9 +132,9 @@ function decodeOwnerAnswer(snapshot: PdppResponse, declarations: Parameters<type
   }
   const declaration = declarationFor(declarations, requestUrlOnWire(snapshot.evidence));
   if (declaration) {
-    const { json, missing } = decodeOwnerView(declaration, snapshot.json);
+    const { json, missing, invalidBinding } = decodeOwnerView(declaration, snapshot.json);
     decodedBodies.set(snapshot, json);
-    decodeProblems.set(snapshot, { missing, undeclared: false });
+    decodeProblems.set(snapshot, { missing, undeclared: invalidBinding === true });
     return;
   }
   const raw = object(snapshot.json);
@@ -263,7 +263,7 @@ export function undeclaredView(replies: readonly PdppResponse[], description: st
         outcome: "not-run",
         reason: reason.input(
           "ownerLifecycleView",
-          `A declared decoder (captures.ownerLifecycleView) mapping the product's owner answer to the facts for ${description}.`
+          `A declared decoder (captures.ownerLifecycleView) with distinct captured sources for the facts for ${description}.`
         ),
       } as const)
     : undefined;
