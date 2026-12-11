@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed } from "../harness/case-stop.ts";
 import type {
   OwnerScopeWitness,
@@ -28,7 +29,6 @@ import {
   rows,
   servedHandle,
 } from "./resource-family-kit.ts";
-import { decidingRun } from "../harness/case-exchanges.ts";
 import {
   colocatedSingleSubject,
   type IsolationRead,
@@ -382,6 +382,89 @@ const ownerScope = ownerCase(
       correct && decodedRecordReply(permitted.response, scope.inside) && ownerOperationRefused(forbidden.response),
       "The protected reads respected each independently authenticated owner scope.",
       "The owner read crossed a subject, source, connection or operation boundary."
+    );
+  },
+  "real-wait",
+  // A co-located target has no separated fixture, so the case judges what the owner's own credentials do on ordinary
+  // requests. Only the owner scopes the deployment can issue are judged (the way 8.L2362a judges them): a credential for
+  // one connection alone and one for another source alone. Each reads its own record, and on the same store cannot read
+  // the record the full owner reads. A deployment whose owner route names one subject and offers no operation restriction
+  // has no second subject to cross and no narrower operation to exceed; the case says so and judges the rest.
+  async ({ family, seen, get, owner }) => {
+    const { cast } = family.fixture;
+    const scope = needed(
+      family.fixture.ownerQuery?.blobScope,
+      reason.fixture(
+        "owner-query-scope-credentials",
+        "Owner credentials that differ from the store's owner in one scope dimension, each with a record it reads"
+      )
+    );
+    const target = needed(
+      family.fixture.blobs.find(({ recordId }) => recordId === cast.records.blobbed),
+      reason.fixture("owner-readable-record-of-the-store", "A record of the store that its full owner reads")
+    );
+    const { primary } = cast.streams;
+    const list = recordPath(primary);
+    const detail = (token: string, stream: string, id: string, instanceId = target.instanceId) =>
+      get(token, detailPath(stream, id), { instance_id: instanceId });
+    const baseline = await detail(owner, primary, target.recordId);
+    established(
+      decodedRecordReply(baseline.response, target.recordId),
+      reason.fixture("owner-readable-record-of-the-store", "A record of the store that its full owner reads")
+    );
+    const baselineList = await get(owner, list, { limit: "100" });
+    established(
+      decodedListReply(baselineList.response) && dataOf(baselineList.response).some(({ id }) => id === target.recordId),
+      reason.fixture(
+        "owner-list-of-the-store",
+        "A list of the store's stream that its full owner reads and finds the record in"
+      )
+    );
+    const arms = scope.restrictions.filter(({ dimension }) => dimension === "connection" || dimension === "source");
+    established(
+      arms.length > 0,
+      reason.fixture(
+        "owner-credential-restricted-in-one-dimension",
+        "An owner credential restricted to one connection or one source"
+      )
+    );
+    const ownerExchange = family.fixture.ownerQuery?.ownerSubjectExchange;
+    const missing = ["subject", "operation"].filter(
+      (axis) => !scope.restrictions.some(({ dimension }) => dimension === axis)
+    );
+    if (ownerExchange && missing.length > 0) {
+      await ownerExchange();
+      seen.expect(
+        true,
+        `The ${missing.join(" and ")} scope was not exercised (single-owner-subject): the recorded owner-credential exchange takes only a source and a connection and returns one bearer, so the owner has one subject and no operation restriction to narrow or exceed.`,
+        ""
+      );
+    }
+    let readable = true;
+    for (const arm of arms) {
+      const control = needed(
+        arm.control,
+        reason.fixture("record-readable-alternate-scope", `A record readable in the alternate ${arm.dimension} scope.`)
+      );
+      // biome-ignore lint/performance/noAwaitInLoops: one shared capture associates exactly one request at a time.
+      const own = await detail(arm.token, control.stream, control.id, control.instanceId);
+      const crossed = await detail(arm.token, primary, target.recordId);
+      const listed = await get(arm.token, recordPath(control.stream), { limit: "100" });
+      const ids = dataOf(listed.response).map(({ id }) => id);
+      // The list is the second operation under this credential: it works, holds the record of its own scope and, when it
+      // lists the store's own stream, leaves out the record that only the full owner's scope holds.
+      readable =
+        readable &&
+        decodedRecordReply(own.response, control.id) &&
+        matchesResourceError(crossed.response, "not_found") &&
+        decodedListReply(listed.response) &&
+        ids.includes(control.id) &&
+        (control.stream !== primary || !ids.includes(target.recordId));
+    }
+    seen.expect(
+      readable,
+      `Each owner credential restricted to one ${arms.map(({ dimension }) => dimension).join(" or ")} read its own record and the list of its own scope, and none read the record of the full owner's scope.`,
+      "An owner credential restricted to one source or connection could not read its own scope, or read the record of another scope."
     );
   }
 );

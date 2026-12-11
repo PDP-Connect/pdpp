@@ -54,6 +54,7 @@ import type { SelectionFixture } from "./selection-fixture.ts";
 import type { SeparatedIntrospectionFixture } from "./separated-introspection.ts";
 import type { SignedTokenStatusEvidence } from "./signed-token-status.ts";
 import type { SyncExpansionTranscript } from "./sync-expansion-transcript.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { WithheldRecordCapture } from "./withheld-record-evidence.ts";
 
 /** Operator-held records for the passive cases. Each section is independent. */
@@ -664,6 +665,11 @@ export interface ResourceReferenceFixture {
   readonly sync?: {
     readonly deleteTarget: () => Promise<boolean>;
     readonly restoreTarget: () => Promise<boolean>;
+    /**
+     * The operator's whole-store backup and restore of this throwaway deployment (Core 601). Supply only when the
+     * fixture runs on a deployment the operator may stop and start. A case that needs lost history ends Not run without it.
+     */
+    readonly wholeStore?: WholeStoreBackup;
   };
   readonly target: {
     readonly sourceId: string;
@@ -751,6 +757,18 @@ export interface AuthorizationPrivacyFixture {
     readonly ineligible: AuthorizationPrivacyTranscript;
     readonly withHint: AuthorizationPrivacyTranscript;
   };
+  /**
+   * prompt=none sent to each supported entry point with no owner session, for a deployment that offers no noninteractive
+   * authorization (it never reads `prompt`). Per entry point: two identical ordinary requests with no `prompt` (the
+   * product's own per-transaction values show in how those two differ), then the same request with prompt=none and
+   * with prompt=none plus a login_hint. Used only when `noninteractive` is absent. No adapter correlation labels.
+   */
+  readonly promptProbes?: readonly {
+    readonly control: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
+    readonly entryPoint: string;
+    readonly promptNone: AuthorizationPrivacyTranscript;
+    readonly promptNoneWithHint: AuthorizationPrivacyTranscript;
+  }[];
   /** Ordinary authenticated-client PAR captures before an owner has authenticated. */
   readonly pushed?: {
     readonly eligible: AuthorizationPrivacyTranscript;
