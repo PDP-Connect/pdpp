@@ -140,12 +140,48 @@ export function screenAssessment(
   };
 }
 
-const SOURCE_CITATION = /(?:\bsrc\/[\w./[\]-]+(?::\d+(?:[,-]\d+)*)?|\b[\w./[\]-]+\.[a-z][\w-]*:\d+(?:[,-]\d+)*)/iu;
+/**
+ * The one definition of a private source citation: a source path with an optional line number, or any file name followed
+ * by a line. The website's `pdpp:refresh` scan (vana-website scripts/pdpp-refresh.mjs) refuses a report with any string
+ * that matches, and uses this same pattern.
+ */
+export const SOURCE_CITATION =
+  /(?:\bsrc\/[\w./[\]-]+(?::\d+(?:[,-]\d+)*)?|\b[\w./[\]-]+\.[a-z][\w-]*:\d+(?:[,-]\d+)*)/iu;
+const CITATION_WITHHELD = "[code reference withheld]";
+// A citation with the line ranges and further line numbers that follow it ("file.ts:156\u2013169", "file.ts:496-642,762").
+const CITATION_SPANS = new RegExp(`(?:${SOURCE_CITATION.source})(?:[,\u2013\u2014-]\\d+)*`, "giu");
 const WITHHELD = "code-level evidence withheld (reviewer not recorded)";
 const PRIVATE_EVIDENCE = "code-level evidence held by the reviewer";
 
-/** A public projection, not an attestation: no reviewer is inferred from authorship. */
+/**
+ * Every string in the value with each source citation replaced. Applied last to the public view, so no channel (evidence
+ * text, a record's reasons, a declaration's reason, a signed or refused statement) carries a citation, whatever field it
+ * sits in.
+ */
+function withoutSourceCitations<T>(value: T): T {
+  if (typeof value === "string") {
+    const withheld = (span: string) => (span.endsWith(".") ? `${CITATION_WITHHELD}.` : CITATION_WITHHELD);
+    return value.replace(CITATION_SPANS, withheld) as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map(withoutSourceCitations) as T;
+  }
+  if (typeof value === "object" && value !== null) {
+    return Object.fromEntries(Object.entries(value).map(([key, field]) => [key, withoutSourceCitations(field)])) as T;
+  }
+  return value;
+}
+
+/**
+ * A public projection, not an attestation: no reviewer is inferred from authorship. A signed statement keeps its
+ * citations in the signed text and in the private view; here each citation is replaced, so the signature in this view
+ * covers the private text, not the text shown.
+ */
 export function publicAssessmentReport(report: AssessmentReport): AssessmentReport {
+  return withoutSourceCitations(projectPublicAssessment(report));
+}
+
+function projectPublicAssessment(report: AssessmentReport): AssessmentReport {
   const statement = report.implementationStatement;
   const reviewer = statement?.reviewer?.trim();
   const notice = statement
