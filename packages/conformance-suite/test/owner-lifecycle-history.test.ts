@@ -165,7 +165,7 @@ const mutations: readonly {
     fault: "infer-client-receipt",
     fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-6"],
   },
-  { fault: "hide-unreported-receipt", fails: ["D5-6"] },
+  { fault: "hide-unreported-receipt", fails: ["P9-2", "7-1748-1", "AS-42d", "D5-4", "D5-6"] },
   { fault: "deadline-from-acceptance", fails: ["AS-43b", "D5-4", "D5-5"] },
   { fault: "deadline-from-first-return", fails: ["AS-43b", "D5-5"] },
   { fault: "deadline-before-receipt", fails: ["C4-4", "AS-43b", "AS-43c", "D5-3", "D5-6"] },
