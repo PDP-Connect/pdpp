@@ -599,7 +599,6 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       family.declarations,
       reason.control("declarations", "Operator declaration admission control")
     );
-    const read = readBack(registry);
     // Both documents carry the same fresh declaration_version, so the view field is the only member that differs.
     // The out-of-schema document goes first: a refused revision leaves its version free for the control.
     const withView = (field: string) => ({
@@ -609,25 +608,36 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     });
     const outside = await registry.admit(withView("outside"));
     const valid = await registry.admit(withView("title"));
-    // Only the view is compared: Core does not bind the rest of the served document to the submitted one here.
-    const served = record(await read(source.id, "view-field-membership"));
-    const servedStream = Array.isArray(served.streams) ? record(served.streams[0]) : {};
-    const retained = isDeepStrictEqual(servedStream.views, withView("title").streams[0]?.views);
-    // AS-12 is a refusal duty: an admitted out-of-schema view breaks it whatever the control did. A valid view that
-    // is not admitted and read back unchanged shows no refusal that the missing field caused.
+    // Core 916 makes a declared view a publisher's suggestion, and Core 2525 forbids only the AS defining a view with
+    // fields absent from the schema. Core lists the declarations an AS must reject (required, display.fields, time
+    // fields) and a view is not among them. Admitting the suggestion therefore breaks nothing: an AS that keeps the
+    // document as accepted (5.10-4 requires it) and defines no such view conforms. Whether it defines one is judged on
+    // the views it publishes and resolves (AS-12/view-within-declared-schema), not on admission, so this case reaches a
+    // verdict only when the target refuses the suggestion.
     if (outside === "accepted") {
-      return observed("Declaration admission", false, "", "A view naming a field absent from the schema was admitted.");
+      return {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "owner-view-definition",
+          "The target admitted the out-of-schema view as a publisher's suggestion, which Core 916 permits. Admission shows no view defined by the AS; the AS-12 duty is judged on its published and resolved views."
+        ),
+      };
     }
-    if (valid !== "accepted" || !retained) {
-      const detail = `A valid view the target admits and reads back unchanged: the control was ${valid}${valid === "accepted" ? " but read back changed" : ""}, so the refusal of the out-of-schema view cannot be attributed to its missing field`;
-      return valid === "accepted"
-        ? { outcome: "not-run", reason: reason.fixture("retained-declaration-readback", detail) }
-        : { outcome: "inconclusive", reason: reason.rerun(detail) };
+    // The control differs from the refused document only in the view's field, so its admission is what attributes the
+    // refusal to that field. Its readback is not part of this duty: a target may serve no readback for a source it did
+    // not boot with (the Vana kit's reader reports none), and retention of an accepted revision is judged by 5.10-4.
+    if (valid !== "accepted") {
+      return {
+        outcome: "inconclusive",
+        reason: reason.rerun(
+          `A valid view the target admits: the control was ${valid}, so the refusal of the out-of-schema view cannot be attributed to its missing field`
+        ),
+      };
     }
     return observed(
-      "Declaration acceptance and readback",
+      "Declaration admission of a view naming a field outside the schema",
       outside === "rejected",
-      "The valid view was retained, and a view naming a nonexistent field was refused.",
+      "A view naming a nonexistent field was refused, and the same declaration with a view naming a schema field was admitted.",
       `A view naming a field absent from the schema was answered ${outside}, not refused.`
     );
   }),
