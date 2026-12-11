@@ -438,6 +438,13 @@ export interface SelectionSubmission {
    * never locks a control; the case then uses `choose`.
    */
   readonly chooseOrLocked?: (choice?: OwnerSelection) => Promise<OwnerSelectionResult | LockedOwnerChoice | null>;
+  /**
+   * `choose`, except that a choice the owner's page does not offer (a declined required stream, a window bound past the
+   * page's own limits, a bound the page's control cannot spell) is made on the server's owner route instead of stopping the
+   * case. The same route and request body a production owner surface sends; the server's own answer decides the case.
+   * Omit when the surface has one route only; the case then uses `choose`.
+   */
+  readonly chooseRouted?: (choice?: OwnerSelection) => Promise<OwnerSelectionResult | null>;
   readonly outcome: SelectionOutcome;
   /** The request actually observed at submission, when captured. Never include request header values. */
   readonly sent?: CapturedRequest;

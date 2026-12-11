@@ -159,7 +159,9 @@ export async function select(
   /** Omit to approve the staged review as presented, with no owner narrowing. */
   choice: OwnerSelection | undefined,
   options?: Parameters<SelectionFixture["submit"]>[1],
-  undecidedWithoutReview = false
+  undecidedWithoutReview = false,
+  /** The case's choice is one the owner's page does not offer: make it on the server's owner route (`chooseRouted`). */
+  routed = false
 ): Promise<
   | (OwnerSelectionResult & {
       readonly streamChoices: StreamChoices | undefined;
@@ -170,7 +172,7 @@ export async function select(
 > {
   // This case does not decide what a locked control means, so the target's own `choose` answers: it keeps the fields the page
   // locks as Required and stops only when the owner's choice cannot be made on the page at all.
-  const observed = await selectOrLocked(fixture, payload, choice, options, undecidedWithoutReview, false);
+  const observed = await selectOrLocked(fixture, payload, choice, options, undecidedWithoutReview, false, routed);
   if ("locked" in observed) {
     // A case that does not decide on a locked control cannot carry this owner choice out: the page offers no such control.
     const [first] = observed.locked;
@@ -193,7 +195,8 @@ export async function selectOrLocked(
   choice: OwnerSelection | undefined,
   options?: Parameters<SelectionFixture["submit"]>[1],
   undecidedWithoutReview = false,
-  decidesLock = true
+  decidesLock = true,
+  routed = false
 ): Promise<
   | (OwnerSelectionResult & {
       readonly streamChoices: StreamChoices | undefined;
@@ -243,7 +246,9 @@ export async function selectOrLocked(
     return { verdict: inconclusive("The valid selection produced no decoded owner-review decision.") } as const;
   }
   const { streamChoices } = staged;
-  const result = await ((decidesLock ? staged.chooseOrLocked : undefined) ?? staged.choose)(choice);
+  const result = await ((routed ? staged.chooseRouted : undefined) ??
+    (decidesLock ? staged.chooseOrLocked : undefined) ??
+    staged.choose)(choice);
   if (result && "locked" in result) {
     return { locked: result.locked, submitted: selectionSubmissionOutcome(staged) };
   }
@@ -682,7 +687,12 @@ export function combineArms(observed: CaseVerdict, refusal: CaseVerdict): CaseVe
   return observed.outcome === "not-applicable" ? refusal : observed;
 }
 
-function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection, timeSubject = false) {
+/**
+ * `routed`: the owner's choice is one the page does not offer (it cannot decline a required stream, and it bounds a
+ * required stream's window at the minimum). The refusal arm makes it on the server's owner route, the one Account's own
+ * consent transport sends owner choices to, so the server's own answer decides the case. The control arm stays on the page.
+ */
+function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection, timeSubject = false, routed = false) {
   const exercise = async (fixture: SelectionFixture): Promise<CaseVerdict> => {
     // Only the time-minimum case is about a date narrowing; the others set up with fields alone. The fields-only
     // control is the inclusion arm: its approval and token exchange are the exchanges its verdict rests on.
@@ -735,7 +745,9 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
         ? narrowingSubjectNotRun(decisive(control.decision.outcome))
         : fail("The matched authorization meeting the minimum did not issue the expected grant.", decisive(control.decision.outcome));
     }
-    const arm = timeSubject ? await select(fixture, both, choice) : await selectOrLocked(fixture, both, choice);
+    const arm = timeSubject
+      ? await select(fixture, both, choice, undefined, false, routed)
+      : await selectOrLocked(fixture, both, choice, undefined, false, true, routed);
     if ("locked" in arm) {
       return lockedRefusalArm(arm.locked, decisive(control.decision.outcome));
     }
@@ -1842,7 +1854,9 @@ export const SELECTION_RESOLUTION_CASES = [
   requiredRefusal(
     "declining-required-stream-refuses-detail",
     "An owner who keeps only the optional stream receives access_denied for the detail containing a declined required stream.",
-    { streams: [optional] }
+    { streams: [optional] },
+    false,
+    true
   ),
   selectionCase(
     "AS-53",
@@ -1914,6 +1928,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "unmet-required-time-minimum-denies",
     "An owner selection excluding part of a required stream's minimum time window ends in access_denied.",
     { streams: [{ ...exactMinimum, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } }] },
+    true,
     true
   ),
   selectionCase(
@@ -2305,7 +2320,7 @@ export const SELECTION_RESOLUTION_CASES = [
       };
       const request = detail([stream]);
       const chooseWindow = (timeRange: typeof instantMinimum) =>
-        select(fixture, request, { streams: [{ name: stream.name, fields: stream.fields, timeRange }] });
+        select(fixture, request, { streams: [{ name: stream.name, fields: stream.fields, timeRange }] }, undefined, false, true);
       const control = await finish(await chooseWindow(instantMinimum));
       if ("verdict" in control) {
         return control.verdict;
