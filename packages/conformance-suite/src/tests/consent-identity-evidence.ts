@@ -569,7 +569,9 @@ function earlierStepCase(): ConformanceCase {
       }
       const { review, decision } = result;
       const earlier = review?.earlierSteps?.filter((step) => step.affectedChoice);
-      if (!(review?.earlierSteps && decision.retained)) {
+      // The retained display values read back through an owner route, else the retained terms' own list.
+      const retainedLabels = decision.retainedDisplay ?? decision.retained?.earlierDeclarationLabels;
+      if (!(review?.earlierSteps && retainedLabels)) {
         return notRun(
           reason.fixture(
             "earlier-review-and-retained-consent",
@@ -586,7 +588,7 @@ function earlierStepCase(): ConformanceCase {
         );
       }
       const missing = earlier.filter(({ label }) => {
-        const retained = decision.retained?.earlierDeclarationLabels?.some((entry) => sameLabel(entry, label));
+        const retained = retainedLabels.some((entry) => sameLabel(entry, label));
         const again =
           sameLabel(review.shown.declarationLabel, label) &&
           sameLabel(review.artifact?.declarationLabel, label) &&

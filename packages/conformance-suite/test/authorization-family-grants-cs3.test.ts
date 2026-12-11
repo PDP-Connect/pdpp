@@ -557,3 +557,19 @@ test("AS-28 does not credit a negated statement about records leaving the time w
   assert.equal(await outcome("AS-28a", family, "AS-28d"), "fail");
   assert.equal(await outcome("AS-28a", family, "AS-28a"), "pass");
 });
+
+// 7.2-13: a target that reads retained display values back through an owner route supplies them as `retainedDisplay`.
+test("7.2-13: the retained display values an owner route returned decide whether earlier text was kept", async () => {
+  const kept = reviewing((review) => ({
+    ...review,
+    retained: () => Promise.resolve(null),
+    retainedDisplay: async () => (review.earlierSteps ?? []).map(({ label }) => label),
+  }));
+  assert.equal(await outcome("7.2-13", kept), "pass");
+  const dropped = reviewing((review) => ({
+    ...review,
+    retained: () => Promise.resolve(null),
+    retainedDisplay: async () => [],
+  }));
+  assert.equal(await outcome("7.2-13", dropped), "fail");
+});
