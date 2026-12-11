@@ -245,7 +245,7 @@ test("AS-46: a reissued grant with a single field outside the old grant is not n
       return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
     },
   };
-  assert.equal(await outcome("AS-46a", family, "AS-46c"), "fail");
+  assert.equal(await outcome("AS-46c", family, "AS-46c"), "fail");
 });
 
 // P2 (7.2-13): with no earlier step that affected a choice there is nothing to bind; that is a missing fixture, not a failure.

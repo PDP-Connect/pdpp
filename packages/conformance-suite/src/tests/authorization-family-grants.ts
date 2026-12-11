@@ -4253,7 +4253,7 @@ export const AUTHORIZATION_GRANT_CASES = [
   ),
 
   defineAuthorizationCase(
-    ["AS-46a", "AS-46b", "AS-46c", "AS-46d"],
+    ["AS-46c"],
     "narrowing-by-revoke-and-reissue",
     async (family) => {
       const start = requiredObservation(

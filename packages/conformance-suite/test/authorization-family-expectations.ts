@@ -171,27 +171,27 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The dedicated expiry case sees the issued expiry omitted or changed independently of AS-3a's delivery duty.
   "7.3-4": [EXPIRY_CASE],
   "6.16-13": [ALL_LISTED_TERMS],
-  // The fixture's historical AS-46a switch removes the narrowing disposition disclosure
-  // in Core 2562; it is witnessed under AS-46c, not the security-revocation duty AS-46a.
-  "AS-46a": [
-    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+  // The fixture's historical narrowing switch removes the narrowing disposition disclosure
+  // in Core 2562; it is witnessed under AS-46c.
+  "AS-46c": [
+    "AS-46c/authorization-family-narrowing-by-revoke-and-reissue",
     "7.12-2/authorization-family-narrowing-explains-delete",
     "P3-1/authorization-family-prefinal-narrowing-disposition-effects",
   ],
   "P3-1": [
-    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "AS-46c/authorization-family-narrowing-by-revoke-and-reissue",
     "7.12-3/authorization-family-narrowing-explains-keep",
   ],
-  "7.12-1": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  "7.12-1": ["AS-46c/authorization-family-narrowing-by-revoke-and-reissue"],
   "7.12-2": [
-    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "AS-46c/authorization-family-narrowing-by-revoke-and-reissue",
     "P3-1/authorization-family-prefinal-narrowing-disposition-effects",
   ],
   "7.12-3": [
-    "AS-46a/authorization-family-narrowing-by-revoke-and-reissue",
+    "AS-46c/authorization-family-narrowing-by-revoke-and-reissue",
     "P3-1/authorization-family-prefinal-narrowing-disposition-effects",
   ],
-  "7.15-10": ["AS-46a/authorization-family-narrowing-by-revoke-and-reissue"],
+  "7.15-10": ["AS-46c/authorization-family-narrowing-by-revoke-and-reissue"],
   // The AS-14a fault accepts an unsupported permission, which the AS-33 metadata case refuses (Core 6.9).
   // AS-56d states the same closed rules as an independent-recipient permission request, which the fault accepts.
   "AS-14a": [

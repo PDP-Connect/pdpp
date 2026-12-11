@@ -56,7 +56,6 @@ const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
   // Core 2545: the representative exchange observes AS-29a; AS-29b's reversal clause is not probed.
   "AS-29a/authorization-family-pairwise-identifiers": ["7-1398-5", "7.4-2b", "AS-29b", "AS-29c", "AS-29d"],
   "AS-34a/authorization-family-localized-display-binding": ["AS-34d"],
-  "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": ["AS-46a", "AS-46b", "AS-46d"],
   "AS-48a/authorization-family-retrieval-policy-audit": ["AS-48b", "AS-48c"],
 };
 const expectedUnjudged = (testCase: FamilyCase<"authorization">) => EXPECTED_UNJUDGED[testCase.caseId] ?? [];

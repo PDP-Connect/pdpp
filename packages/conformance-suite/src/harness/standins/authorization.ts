@@ -1116,7 +1116,7 @@ export function createAuthorizationStandIn(
             ? NARROWING_DISCLOSURES.keep.incomplete
             : NARROWING_DISCLOSURES.keep.complete,
         delete:
-          fault === "AS-46a" || fault === "7.12-2"
+          fault === "AS-46c" || fault === "7.12-2"
             ? NARROWING_DISCLOSURES.delete.incomplete
             : NARROWING_DISCLOSURES.delete.complete,
         async finish(disposition) {
