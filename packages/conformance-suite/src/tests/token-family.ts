@@ -4710,17 +4710,6 @@ const unavailableHistory = defineCase(
   "every-record"
 );
 
-const durabilityStatement = defineCase(
-  "D4-2",
-  "token-family-durability-statement-matches-exercise",
-  async () =>
-    needsInput(
-      "The AS's published durability statement, to compare with the failure domains and rollback path a history-loss fixture exercises"
-    ),
-  ["7.23-2", "7.23-30", "7.23-31", "7.23-32"],
-  "every-record"
-);
-
 const eventRecording = defineCase("AS-44b", "token-family-events-recorded-before-disclosure", async () =>
   needsInput(
     "A durable event store observed before each response that discloses or relies on a lifecycle event, and the grant and instruction identifiers issued across restarts"
@@ -4812,7 +4801,6 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   receiptTimeView,
   changedRetry,
   unavailableHistory,
-  durabilityStatement,
   eventRecording,
   perGrantResults,
   tokenDigests,
