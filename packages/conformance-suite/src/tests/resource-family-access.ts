@@ -805,6 +805,55 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS
       "A protocol decision for the response resource-server reply"
     );
   }
+  // Core 2234 covers every client-token request carrying a filter, not only the plain list: the sync shape of the
+  // same endpoint and a single-record read are separate code paths a product may serve while refusing the plain
+  // list, so each is probed beside the populated control above.
+  const sync = await seen.get(family, `/streams/${names.primary}/records`, {
+    token,
+    query: { changes_since: "beginning", "filter[title]": "x" },
+  });
+  seen.expectResponse(
+    sync,
+    sync.status === 400 && errorOf(sync).code === "invalid_request",
+    "filter[title] beside changes_since was rejected as invalid_request.",
+    `filter[title] beside changes_since returned ${sync.status}; Core requires 400 invalid_request for every client-token request carrying a filter.`,
+    "A protocol decision for the sync-shape resource-server reply"
+  );
+  const [first] = dataOf(ordinary);
+  const single = await seen.get(
+    family,
+    `/streams/${names.primary}/records/${encodeURIComponent(String(first?.id))}`,
+    {
+      token,
+      query: {
+        ...instanceQuery(family, typeof first?.instance_id === "string" ? first.instance_id : instances.first),
+        "filter[id][gte]": "x",
+      },
+    }
+  );
+  seen.expectResponse(
+    single,
+    single.status === 400 && errorOf(single).code === "invalid_request",
+    "filter[id][gte] on a single-record read was rejected as invalid_request.",
+    `filter[id][gte] on a single-record read returned ${single.status}; Core requires 400 invalid_request for every client-token request carrying a filter.`,
+    "A protocol decision for the single-record resource-server reply"
+  );
+  // Boundary evidence for the order: beside a filter, an undeclared `fields` name can only draw unknown_field if
+  // the declaration was consulted before the filter was refused. A grant-first field_not_granted answer consults
+  // no declaration, so it is not a violation; unknown_field, or serving the request, is.
+  const boundary = await seen.get(family, `/streams/${names.primary}/records`, {
+    token,
+    query: { fields: "no_such_field", "filter[title]": "x" },
+  });
+  const boundaryCode = errorOf(boundary).code;
+  seen.expectResponse(
+    boundary,
+    (boundary.status === 400 && boundaryCode === "invalid_request") ||
+      (boundary.status === 403 && boundaryCode === "field_not_granted"),
+    "A filter beside an undeclared fields name was refused without a declaration answer.",
+    `A filter beside an undeclared fields name returned ${boundary.status} ${String(boundaryCode ?? "")}; an unknown_field answer shows the declaration was consulted before the filter was refused.`,
+    "A protocol decision for the boundary resource-server reply"
+  );
   return seen.outcome();
 });
 
