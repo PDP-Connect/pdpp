@@ -279,14 +279,30 @@ function promptNotRead(probes: NonNullable<AuthorizationPrivacyFixture["promptPr
       );
     }
   }
+  const evidence = probes.map((probe) => ({
+    source: probe.entryPoint,
+    observation: `prompt=none (and with login_hint) answered HTTP ${probe.promptNone.status}/${probe.promptNoneWithHint.status} like the ordinary request (HTTP ${probe.control[0].status}) outside the members that vary between two identical ordinary requests; no credential issued.`,
+  }));
   return notApplicable(
     "No entry point reads prompt: prompt=none, with and without a login_hint, and no owner session got the same answer as an ordinary request and issued no credential, so no request is handled as noninteractive.",
     {
       condition: NONINTERACTIVE_CONDITION,
-      evidence: probes.map((probe) => ({
-        source: probe.entryPoint,
-        observation: `prompt=none (and with login_hint) answered HTTP ${probe.promptNone.status}/${probe.promptNoneWithHint.status} like the ordinary request (HTTP ${probe.control[0].status}) outside the members that vary between two identical ordinary requests; no credential issued.`,
-      })),
+      evidence,
+      // A record whose sentence names every entry point (Core 1232) is not decided by the absence of one: the
+      // measured absence is carried beside it and the record's own cases decide it.
+      recordEvidenceGap:
+        "A statement of every supported authorization entry point; no entry point here handles a noninteractive request, which leaves the other entry points to that statement.",
+      declaredAbsentPath: {
+        path: "noninteractive-authorization",
+        discovery: {
+          source: "prompt=none requests",
+          observation: "No entry point answered prompt=none differently from an ordinary request.",
+        },
+        refusal: {
+          source: "prompt=none requests, with and without login_hint, and no owner session",
+          observation: "Each answered like an ordinary request and issued no credential.",
+        },
+      },
     }
   );
 }
