@@ -260,6 +260,7 @@ export type {
   UnrecognizedSemanticsFixture,
 } from "./harness/record-operator-fixture.ts";
 export type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./harness/representative-approval.ts";
+export type { WholeStoreBackup } from "./harness/whole-store-backup.ts";
 export { revisedResourceSource } from "./harness/resource-declaration-fixture.ts";
 export type {
   CaseContext,
