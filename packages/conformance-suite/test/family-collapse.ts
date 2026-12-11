@@ -27,7 +27,11 @@ export async function collapsedFamilyCase(
     return { ...only, caseId: testCase.caseId };
   }
   // An undecided record states what it lacks, in the old `missingInput` or in the typed reason.
-  const judged = results.filter((result) => !UNOBSERVED.test(lacking(result)));
+  // A record Not applicable under its own Core condition (a duty that arises only where a feature is served) does not
+  // turn the case's other records into a non-pass.
+  const unobserved = results.filter((result) => !UNOBSERVED.test(lacking(result)));
+  const applicable = unobserved.filter(({ outcome }) => outcome !== "not-applicable");
+  const judged = applicable.length > 0 ? applicable : unobserved;
   const chosen =
     judged.find(({ outcome }) => outcome === "fail") ?? judged.find(({ outcome }) => outcome !== "pass") ?? judged[0];
   if (chosen === undefined) {

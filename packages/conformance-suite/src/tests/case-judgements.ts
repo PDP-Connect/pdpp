@@ -126,10 +126,7 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     ],
     sample: "Token and grant expiration as the binding signed-URL deadlines.",
   },
-  "RS-26b": {
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
-    sample: "A numeric amount that cannot be disclosed independently of its withheld unit.",
-  },
+  // RS-26b has no case: maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26). See SKIPPED_RECORD_DISCLOSURE_CASES.
   "RS-25d": {
     caseIds: ["RS-25/freshness-snapshot-survives-collection-between-sync-pages"],
     sample: "A sync continuation after collection, with a separately opened session that shows the new freshness.",
