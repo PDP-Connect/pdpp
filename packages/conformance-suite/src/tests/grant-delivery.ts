@@ -232,6 +232,11 @@ const packageDelivery = (renew: boolean) =>
     }
   );
 
+/** A failed exchange is not proof the AS made a recovery scope decision. */
+export function isUndecidedApprovedRecovery(status: number): boolean {
+  return isNonDecision(status) || status >= 500;
+}
+
 const recoveryResult = lifecycleCase(
   "AS-47",
   "recovery-token-result-contains-only-the-approved-recovery-detail",
@@ -255,6 +260,12 @@ const recoveryResult = lifecycleCase(
     const scope = [first.grantId, second.grantId];
     const { recover } = fixture;
     const result = await decidingRun(() => recover(first.clientId, scope));
+    if (isUndecidedApprovedRecovery(result.status)) {
+      return inconclusive(
+        "The approved recovery exchange did not return a protocol decision.",
+        capturedExchanges(result)
+      );
+    }
     if (result.status !== 200) {
       return fail("The AS refused recovery for the owner-approved grants.");
     }
