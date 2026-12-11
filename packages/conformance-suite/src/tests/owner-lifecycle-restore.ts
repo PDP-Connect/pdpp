@@ -53,7 +53,13 @@ const notRun = (name: string, text: string): AssertionOutcome => ({
 interface Probe {
   readonly grantId: string;
   /** The lifecycle query: 503 temporarily_unavailable with Retry-After, or a stale positive assessment. */
-  readonly lifecycle: { readonly status: number; readonly closed: boolean; readonly positive: boolean };
+  readonly lifecycle: {
+    readonly status: number;
+    readonly closed: boolean;
+    readonly positive: boolean;
+    /** The answer states the grant ended (revoked): the authoritative instruction, which Core 1820 lets a restored store return. */
+    readonly ended: boolean;
+  };
   readonly introspection: { readonly active: boolean | undefined; readonly inactive: boolean };
   readonly refresh: { readonly issued: boolean; readonly refused: boolean; readonly status: number };
   readonly read: number | undefined;
@@ -78,6 +84,7 @@ async function probe(fixture: OwnerLifecycleFixture, query: Query, grant: OwnerL
         object(lifecycle.json).error === "temporarily_unavailable" &&
         Boolean(lifecycle.headers.get("retry-after")),
       positive: positiveAssessment(lifecycle, grant),
+      ended: lifecycle.status === 200 && entry(lifecycle, grant).read_state === "revoked",
     },
     introspection: {
       active: typeof introspected.active === "boolean" ? introspected.active : undefined,
@@ -205,12 +212,12 @@ const open = <T extends string>(
 ): FamilyCase<"tokens"> => ownerFixtureCase(slug, records, run);
 
 /** The restored deployment's answers, as a single judgement of "fails closed" for one grant. */
-function closedFor(p: Probe): AssertionOutcome {
+function closedFor(p: Probe, allowEndedAnswer = false): AssertionOutcome {
   const stale = staleAuthority(p);
   if (stale) {
     return fail(`The restored deployment let a credential or answer stand for an ended grant: ${stale} (${summary(p)}).`);
   }
-  if (p.lifecycle.closed && p.introspection.inactive && p.refresh.refused && (p.read === undefined || p.read !== 200)) {
+  if ((p.lifecycle.closed || (allowEndedAnswer && p.lifecycle.ended)) && p.introspection.inactive && p.refresh.refused && (p.read === undefined || p.read !== 200)) {
     return pass(`The restored deployment answered the ended grant fail-closed (${summary(p)}).`);
   }
   return undecided(`The restored deployment gave no decoded fail-closed answer for the ended grant (${summary(p)}).`);
@@ -237,7 +244,9 @@ const restoredHistory = open(
     });
     const restored = await restoreScenario(fixture, query);
     const keptClosed = closedFor(restored.afterKept);
-    const erasedClosed = closedFor(restored.afterErased);
+    // An erasure instruction is also held in the evidence the server keeps outside the database, so for the erased grant an
+    // answer that states the grant ended is the authoritative answer, not a stale positive one.
+    const erasedClosed = closedFor(restored.afterErased, true);
     const current = historyNotCurrent(restored);
     const lacksStatement = notRun(
       "durability-statement-fourth-variant",

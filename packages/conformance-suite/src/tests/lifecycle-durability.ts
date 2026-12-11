@@ -1179,8 +1179,12 @@ const historyLoss = lifecycleCase(
         );
       }
       // Neither answer authorized anything, but a refusal not decoded decides nothing. Later observed failures still win.
+      // Core 1825: a refresh answered `temporarily_unavailable` with no credential is the fail-closed refusal, counted
+      // beside the owner's history read that shows the history is not current.
+      const closed =
+        exchanged === "refused" ? undefined : await failedClosedAfterRestore(fixture, exchange.status, exchange.tokenResponseBody);
       const undecided =
-        exchanged !== "refused" ||
+        !(exchanged === "refused" || closed?.decided) ||
         !(introspection.active === false || introspection.error === "temporarily_unavailable");
       const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
       const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
