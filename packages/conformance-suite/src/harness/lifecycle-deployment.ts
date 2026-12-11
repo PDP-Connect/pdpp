@@ -111,6 +111,13 @@ export interface LifecycleErasureEvidence {
     readonly grantId: string;
     readonly statements: readonly string[];
   } | null>;
+  /**
+   * Independent review of the exact words the owner's delete surface showed for one grant, which the case's own
+   * check could not match to Core 1652's statements. Return true when the words state what Core 1652 requires for
+   * `delete` and contradict none of it, false for an observed omission or contradiction, and null when no review of
+   * exactly these words exists. The target's claim of conformance does not stand in for the review.
+   */
+  reviewOwnerDeleteNotice?: (grantId: string, renderedText: string) => Promise<boolean | null>;
   ownerNotice?: (grantId: string) => Promise<{
     readonly grantId: string;
     readonly coveredFields: readonly string[];

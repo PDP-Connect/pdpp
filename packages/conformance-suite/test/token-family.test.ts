@@ -483,6 +483,56 @@ test("lifecycle retention evidence is scoped to each record's observed replies",
   }
 });
 
+/** The family with its controlled clock removed, as a deployment without a movable clock presents it. */
+function withoutClock(family: TokenLifecycleFamily): TokenLifecycleFamily {
+  const { advanceTo: _advanceTo, ...controls } = family.controls ?? {};
+  return { ...family, controls };
+}
+
+test("without a controlled clock the long-interval records keep their observed pass and wait for the operator's statement", async () => {
+  const results = await runWithFetchRewrite(
+    "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed",
+    () => undefined,
+    withoutClock,
+    true
+  );
+  const byRecord = new Map(results.map((result) => [result.caseId.split("@")[1], result]));
+  assert.equal(byRecord.get("AS-44i")?.outcome, "pass");
+  for (const id of ["7.23-34", "7.23-35"]) {
+    const result = byRecord.get(id);
+    assert.ok(result, id);
+    assert.equal(result.outcome, "not-run", JSON.stringify(result));
+    assert.ok(result.outcome === "not-run" && "observedPass" in result && result.observedPass === true, id);
+    assert.equal(result.outcome === "not-run" && result.reason.code, "input:statement-list", id);
+    assert.ok(result.outcome === "not-run" && result.evidence && result.evidence.length > 0, id);
+  }
+});
+
+test("without a controlled clock a lost erasure instruction still fails 7.23-35", async () => {
+  let queries = 0;
+  const results = await runWithFetchRewrite(
+    "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed",
+    async (url, _request, response) => {
+      if (url.pathname !== "/grant-lifecycle") {
+        return;
+      }
+      queries += 1;
+      if (queries !== 2) {
+        return;
+      }
+      const body = object(await response.json());
+      const grants = Array.isArray(body.grants) ? [...body.grants] : [];
+      const { erasure: _lost, ...rest } = object(grants[0]);
+      return new Response(JSON.stringify({ ...body, grants: [rest] }), { status: response.status, headers: response.headers });
+    },
+    withoutClock,
+    true
+  );
+  const own = results.find((result) => result.caseId.endsWith("@7.23-35"));
+  assert.ok(own);
+  assert.notEqual(own.outcome, "not-run", JSON.stringify(own));
+});
+
 test("an undecodable lifecycle HTTP response does not decide a lifecycle refusal", async () => {
   let queries = 0;
   const result = await runWithFetchRewrite(

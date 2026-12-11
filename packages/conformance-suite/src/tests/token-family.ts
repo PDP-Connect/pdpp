@@ -22,7 +22,7 @@ import { arrange } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import type { TestedExample } from "../report/tested-example.ts";
 import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
-import { isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
+import { INPUT, isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
 import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
@@ -2503,7 +2503,8 @@ const bindingsKept = defineCase(
     );
     // Core 2560 asks the AS to keep an ended grant's bindings while erasure is owed. The 400-day horizon is the upper
     // limit of that duty, not what is observed: without a controlled clock the bindings are read again after a further
-    // action of the same client, and the long-interval records (7.23-34, 7.23-35) stay unrun.
+    // action of the same client, and the long-interval records (7.23-34, 7.23-35) wait for the operator's statement of
+    // the retention period (driver ruling 12-11: no clock is moved).
     const advance = family.controls?.advanceTo;
     const as = await oauth(family);
     const granted = await issue(family, as);
@@ -2543,10 +2544,21 @@ const bindingsKept = defineCase(
         : missing;
       return { byRecord: { "AS-44i": retention, "7.23-34": missing, "7.23-35": missing } };
     }
-    const noClock = (): AssertionOutcome => ({
-      outcome: "not-run",
-      reason: reason.control("tokens.controls.advanceTo", "Controlled clock for a long interval"),
-    });
+    // Without a controlled clock the part this case can see is read after a further action of the same client. Core 1829
+    // sets no interval to wait out, and the retention period the AS keeps is the operator's to state: the record stays
+    // Not run for that statement, with the observed pass kept as it was measured. A failure stands as it was observed.
+    const retentionStatement = (outcome: AssertionOutcome): AssertionOutcome =>
+      outcome.outcome === "pass"
+        ? {
+            outcome: "not-run",
+            reason: reason.input(
+              INPUT.statementList,
+              "The retention period the AS keeps for an ended grant's bindings and erasure instruction. The case read them again only after a further action of the same client, not after a long interval."
+            ),
+            evidence: outcome.evidence,
+            observedPass: true,
+          }
+        : outcome;
     const answer = after.answer ?? {};
     const firstErasure = object(before.erasure);
     const lateErasure = object(answer.erasure);
@@ -2577,23 +2589,31 @@ const bindingsKept = defineCase(
           ),
           "lifecycle"
         ),
-        "7.23-34": advance === undefined ? noClock() : capture.attach(
-          observed(
-            "Lifecycle grant binding after a long interval",
-            after.bound,
-            "The lifecycle answer remained bound to the requested grant.",
-            "The lifecycle answer lost or changed the requested grant binding."
-          ),
-          "late-lifecycle"
+        "7.23-34": (advance === undefined ? retentionStatement : (outcome: AssertionOutcome) => outcome)(
+          capture.attach(
+            observed(
+              advance === undefined
+                ? "Lifecycle grant binding after a further action of the same client"
+                : "Lifecycle grant binding after a long interval",
+              after.bound,
+              "The lifecycle answer remained bound to the requested grant.",
+              "The lifecycle answer lost or changed the requested grant binding."
+            ),
+            "late-lifecycle"
+          )
         ),
-        "7.23-35": advance === undefined ? noClock() : capture.attach(
-          observed(
-            "Erasure instruction after a long interval",
-            sameErasure,
-            "The AS retained the same erasure instruction.",
-            "The AS lost or changed the erasure instruction while no completion was reported."
-          ),
-          "lifecycle"
+        "7.23-35": (advance === undefined ? retentionStatement : (outcome: AssertionOutcome) => outcome)(
+          capture.attach(
+            observed(
+              advance === undefined
+                ? "Erasure instruction after a further action of the same client"
+                : "Erasure instruction after a long interval",
+              sameErasure,
+              "The AS retained the same erasure instruction.",
+              "The AS lost or changed the erasure instruction while no completion was reported."
+            ),
+            "lifecycle"
+          )
         ),
       },
     };
