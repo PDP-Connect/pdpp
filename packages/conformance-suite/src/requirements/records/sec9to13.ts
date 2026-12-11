@@ -2458,7 +2458,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2607, condition: "Delivers an `evidence` item" },
     text: "Delivers an `evidence` item only when it implements the item's type, the proof is valid over the served values and authenticates the attester, the item's record binding verifies for the caller, and the item does not widen the disclosure.",
   },
   {
@@ -2478,7 +2478,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2607, condition: "Delivers an `evidence` item" },
     text: "Adds no member to an item, delivers no item with an unresolved local reference, never passes an unchecked item through, and marks no item as verified or unverified.",
   },
   {
@@ -2498,7 +2498,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2607, condition: "Delivers evidence on owner-token reads" },
     text: "Delivers evidence on owner-token reads only for types whose profile supports them.",
   },
   {
