@@ -1345,6 +1345,17 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
       assert.match(legacyDetail(result), LOCATION_PATTERN);
     });
 
+    it("reports the signed-link deadline records not applicable from a direct blob 200, and not from a redirect", async () => {
+      for (const kind of ["token", "grant"] as const) {
+        const caseId = `RS-18/loopback-signed-url-expires-by-${kind}-deadline`;
+        const direct = await runBlobCase("correct", false, caseId);
+        assert.equal(direct.outcome, "not-applicable", legacyDetail(direct));
+        assert.equal(direct.byRecord?.["RS-18d"]?.outcome, "not-applicable");
+        const redirected = await runBlobCase("redirect-valid", false, caseId);
+        assert.equal(redirected.outcome, "not-run", legacyDetail(redirected));
+      }
+    });
+
     it("is unsupported, not passed, for a direct 200", async () => {
       const result = await runBlobCase("correct", false, CASE_ID);
       assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));

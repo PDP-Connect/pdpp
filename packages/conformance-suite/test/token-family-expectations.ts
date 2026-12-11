@@ -70,8 +70,6 @@ export const UNJUDGED_BY_DESIGN = [
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21b",
   "AS-35/token-family-continuous-token-finite-expiration@8.L2000b",
   "AS-10/token-family-first-single-use-window@7.L1483-1",
-  "8.L1995a/token-family-introspection-response-members@8.L2002b",
-  "8.L1995a/token-family-introspection-response-members@8.L2006a",
   "8.L1995a/token-family-introspection-response-members@AS-18a",
 ];
 /** Assertions whose Core condition is absent on a clean run: the token has an expiration, so the no-expiration duty is not triggered. */
@@ -158,9 +156,9 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "7-1717-0": ["7-1717-0"],
   "D3-2": ["D3-2"],
   "7-1748-6": ["7-1748-6"],
-  "S10-token-security-6": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "S10-token-security-6"],
+  "S10-token-security-6": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "8.L2006a", "S10-token-security-6"],
   // Without an expiration a continuous token is a SHOULD fail (Core 1484). The refresh-issued token is the S10-token-security-6 record.
-  "AS-35": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "S10-token-security-6"],
+  "AS-35": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "8.L2006a", "S10-token-security-6"],
   "AS-10": ["8.L2000a"],
   // Omitting grant_id from introspection is a shape defect the member records decide; it is not a token bound to another grant, so the AS-9 binding case stays Not verified (Core 2028, 2522).
   "AS-9": ["8.L1999a", "8.L2028a"],
@@ -170,10 +168,12 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "8.L1996a": ["8.L1996a"],
   "8.L1998a": ["8.L1998a"],
   // Bindings are judged on the resource server's channel only; the client channel is AS-18b.
-  "8.L2002a": ["8.L2002a"],
-  "8.L2001a": ["8.L2001a", "AS-32"],
+  "8.L2002a": ["8.L2002a", "8.L2006a"],
+  // The owner's bindings are a separate observation; a missing one fails its record and the complete-context record.
+  "8.L2002b": ["8.L2002b", "8.L2006a"],
+  "8.L2001a": ["8.L2001a", "8.L2006a", "AS-32"],
   // A grant that lost members is also not the complete client-visible grant 8.L2001a now requires (Core 2001).
-  "8.L2028a": ["8.L2028a", "8.L2001a", "AS-32"],
+  "8.L2028a": ["8.L2028a", "8.L2001a", "8.L2006a", "AS-32"],
   // Core 2014 repeats Core 2534: the one client-channel observation judges both records.
   "AS-18b": ["AS-18b", "8.3-18"],
   // Introspection that reports a revoked self-contained token active breaks every case that revokes and then introspects.
@@ -196,7 +196,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
     "P5-4",
   ],
   "S10-token-security-7": ["S10-token-security-7"],
-  "S10-token-security-8": ["S10-token-security-8"],
+  // The introspection response without an expiry is also not the complete context the RS enforces from (Core 2006).
+  "S10-token-security-8": ["S10-token-security-8", "8.L2006a"],
   // The token still reports its expiration through introspection, so it has a finite expiration (AS-35, Core 1484 and 2551
   // hold); only the response's missing expires_in (S10-token-security-9) and its disagreement with exp (-7) fail.
   "S10-token-security-9": ["S10-token-security-6", "S10-token-security-7", "S10-token-security-9"],
