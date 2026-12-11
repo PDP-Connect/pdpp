@@ -1,0 +1,116 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { request } from "../harness/http.ts";
+import type { IssuancePath, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
+import { notApplicable, notRun } from "../harness/runner.ts";
+import type { AssertionEvidence, DeclaredAbsentPath } from "../report/result.ts";
+import { INPUT, reason } from "../report/verdict.ts";
+import { object, tokenDecision } from "./lifecycle-case.ts";
+
+const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+const FORM = { "Content-Type": "application/x-www-form-urlencoded" } as const;
+
+interface Measured {
+  readonly discovery: AssertionEvidence;
+  readonly refusal: AssertionEvidence;
+}
+
+/** What the AS's own metadata says it offers on the token endpoint, or undefined when it could not be read. */
+async function tokenDiscovery(fixture: LifecycleFixture) {
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  const document = object(metadata.json);
+  const endpoint = typeof document.token_endpoint === "string" ? URL.parse(document.token_endpoint) : null;
+  const grants = document.grant_types_supported;
+  if (metadata.status !== 200 || !endpoint || !Array.isArray(grants) || !grants.every((g) => typeof g === "string")) {
+    return undefined;
+  }
+  return { endpoint, grants: grants as readonly string[], document };
+}
+
+/** The token endpoint refuses a grant type the metadata does not list: a decoded OAuth refusal that issued nothing. */
+async function deviceCodeRefusal(fixture: LifecycleFixture): Promise<Measured | "offered" | undefined> {
+  const found = await tokenDiscovery(fixture);
+  if (!found) {
+    return undefined;
+  }
+  if (found.grants.includes(DEVICE_GRANT) || typeof found.document.device_authorization_endpoint === "string") {
+    return "offered";
+  }
+  const reply = await request(fixture.metadataUrl, found.endpoint.href, {
+    method: "POST",
+    headers: FORM,
+    body: new URLSearchParams({ grant_type: DEVICE_GRANT, device_code: "conformance-absent-path-probe" }).toString(),
+  });
+  const error = object(reply.json).error;
+  if (reply.status < 400 || reply.status >= 500 || tokenDecision(reply.status, reply.json) !== "refused" || error !== "unsupported_grant_type") {
+    return undefined;
+  }
+  return {
+    discovery: {
+      source: fixture.metadataUrl,
+      observation: `The AS metadata lists grant types [${found.grants.join(", ")}] and no device authorization endpoint.`,
+    },
+    refusal: {
+      source: `POST ${reply.evidence.request.url}`,
+      observation: `A device-code grant request answered HTTP ${reply.status} ${String(error)} and issued no credential.`,
+    },
+  };
+}
+
+/** A code already redeemed cannot be exchanged again: no route delivers a minted token a second time. */
+async function redeliveryRefusal(fixture: LifecycleFixture): Promise<Measured | undefined> {
+  const found = await tokenDiscovery(fixture);
+  const staged = await fixture.stageAuthorizationCode?.();
+  if (!(found && staged)) {
+    return undefined;
+  }
+  const first = await staged.attempt();
+  if (first.status !== 200 || tokenDecision(first.status, first.body) !== "issued") {
+    return undefined;
+  }
+  const second = await staged.attempt();
+  if (second.status < 400 || second.status >= 500 || tokenDecision(second.status, second.body) !== "refused") {
+    return undefined;
+  }
+  return {
+    discovery: {
+      source: fixture.metadataUrl,
+      observation: `The AS metadata lists grant types [${found.grants.join(", ")}]; none delivers a token that was already minted.`,
+    },
+    refusal: {
+      source: `POST ${found.endpoint.href} (second exchange of one authorization code)`,
+      observation: `The first exchange issued a credential; the second answered HTTP ${second.status} ${String(object(second.body).error)} and issued none.`,
+    },
+  };
+}
+
+/**
+ * An issuance path the deployment declares absent, now measured: the AS's own metadata does not offer it and the AS
+ * refuses a request on it. The declaration alone never makes the path an absent one: with no measured refusal the
+ * verdict stays the declared Not applicable, which decides no record whose trigger it does not match. A path the
+ * metadata does offer contradicts the declaration and is Not run.
+ */
+export async function measuredAbsentPath(
+  fixture: LifecycleFixture,
+  path: Extract<IssuancePath, "device-code" | "token-redelivery">,
+  declared: CaseVerdict
+): Promise<CaseVerdict> {
+  if (declared.outcome !== "not-applicable") {
+    return declared;
+  }
+  const measured = path === "device-code" ? await deviceCodeRefusal(fixture) : await redeliveryRefusal(fixture);
+  if (measured === "offered") {
+    return notRun(reason.input(INPUT.capability(path), `The deployment declares ${path} absent, but its AS metadata offers it.`));
+  }
+  if (!measured) {
+    return declared;
+  }
+  const declaredAbsentPath: DeclaredAbsentPath = { path, discovery: measured.discovery, refusal: measured.refusal };
+  return notApplicable(declared.detail, {
+    ...declared.applicability,
+    declaredAbsentPath,
+    evidence: [...(declared.applicability.evidence ?? []), measured.discovery, measured.refusal],
+  });
+}

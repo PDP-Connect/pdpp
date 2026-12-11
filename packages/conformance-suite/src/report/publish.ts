@@ -173,8 +173,19 @@ export function publicAssessmentReport(report: AssessmentReport): AssessmentRepo
     switch (assertion.outcome) {
       case "pass":
       case "fail":
-      case "not-applicable":
         return { ...assertion, evidence: mapEvidence(assertion.evidence, projectEvidence) };
+      case "not-applicable":
+        return {
+          ...assertion,
+          evidence: mapEvidence(assertion.evidence, projectEvidence),
+          ...(assertion.absentPath && {
+            absentPath: {
+              ...assertion.absentPath,
+              discovery: projectEvidence(assertion.absentPath.discovery),
+              refusal: projectEvidence(assertion.absentPath.refusal),
+            },
+          }),
+        };
       case "inconclusive":
         return assertion.evidence ? { ...assertion, evidence: assertion.evidence.map(projectEvidence) } : assertion;
       case "not-run":
@@ -209,6 +220,12 @@ export function publicAssessmentReport(report: AssessmentReport): AssessmentRepo
             violations: row.violations.map((violation) => ({
               ...violation,
               evidence: mapEvidence(violation.evidence, projectEvidence),
+            })),
+          }),
+          ...(row.absentPaths && {
+            absentPaths: row.absentPaths.map((absent) => ({
+              ...absent,
+              evidence: mapEvidence(absent.evidence, projectEvidence),
             })),
           }),
         };
