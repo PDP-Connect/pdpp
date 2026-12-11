@@ -329,6 +329,13 @@ it("the crash-and-retry case states P4-7, and leaves S10-revocation-16 and -17 t
     assert.ok(result?.outcome === "not-verified" && result.cause === "target", JSON.stringify(result));
     assert.match(result.missingInput, statement, id);
   }
+  // The observed pass on the part the case can see stays as measured, so a signed statement may close only the remainder.
+  const plannedAs = legacyAssertionResults(plan, [await runCase(scenario, makeContext(createTarget(), []))]);
+  for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
+    const item = plannedAs.find((entry) => entry.caseId === `${caseId}@${id}`);
+    assert.ok(item?.outcome === "not-run" && "observedPass" in item && item.observedPass === true, `${id}: ${JSON.stringify(item)}`);
+    assert.equal(item.reason.code, "input:statement-list", id);
+  }
   const discarded = await outcomes(createTarget("discard-retained-request-on-restart"));
   assert.equal(legacyOutcomeName(discarded["P4-7"]?.outcome), "fail", JSON.stringify(discarded["P4-7"]));
   // Without the crash seams the case names them for every record, as the target's to supply.

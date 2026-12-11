@@ -1297,7 +1297,7 @@ export type TypedCaseVerdict = { readonly evidence?: readonly Evidence[] } & (
   | { readonly outcome: "warning"; readonly reason: Reason<"should-departure"> }
   | { readonly outcome: "inconclusive"; readonly reason: Reason<RerunCode> }
   | { readonly outcome: "not-run"; readonly reason: Reason<BlockedByCode>; readonly violation: BlockingViolation }
-  | { readonly outcome: "not-run"; readonly reason: Reason<NeedCode> }
+  | { readonly outcome: "not-run"; readonly reason: Reason<NeedCode>; readonly observedPass?: true }
   | { readonly outcome: "error"; readonly reason: Reason<ErrorCode> }
 );
 
@@ -1306,6 +1306,7 @@ export interface CaseVerdictForRecord {
   readonly applicability?: CaseApplicability;
   readonly detail?: string;
   readonly evidence?: readonly Evidence[];
+  readonly observedPass?: true;
   readonly outcome: Outcome;
   /** The typed reason of a Warning, Inconclusive, Not run or Error outcome. Absent for the others. */
   readonly reason?: Reason;

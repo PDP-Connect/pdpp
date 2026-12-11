@@ -391,9 +391,11 @@ export function createFixtureGrants(
     }
     const read = faultEnabled("S10-token-security-14") ? { ...family.state } : family.state;
     return () => {
+      // The fault issues from its earlier read only when the grant ended in the gap: the late token is then not tied to the ending.
+      const state = read !== family.state && family.state.ending ? read : family.state;
       // S10-token-security-13 hands back the presented credential: nothing rotates, so the family keeps the same credential.
       const { authorization_details, ...tokens } = accessResult(
-        read,
+        state,
         family,
         faultEnabled("S10-token-security-13") ? token : undefined
       );

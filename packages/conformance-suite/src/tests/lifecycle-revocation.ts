@@ -181,10 +181,25 @@ const RETENTION_STATEMENT =
 const ORDERING_STATEMENT =
   "The implementer's statement of the transaction ordering that records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it: no exchange shows internal write order";
 
+/**
+ * What the retry shows is that the interrupted request completed with its disposition and its original receipt time.
+ * When it did, that observed pass stays as measured and only the internal remainder is left to a statement; otherwise
+ * the record keeps the need it had (a failure of the observable part is P4-7's).
+ */
+const statementRemainder = (p47: CaseVerdict, remainder: string): CaseVerdict =>
+  p47.outcome === "pass"
+    ? {
+        outcome: "not-run",
+        reason: reason.input(INPUT.statementList, remainder),
+        observedPass: true,
+        ...(p47.evidence && { evidence: p47.evidence }),
+      }
+    : notRun(reason.input(INPUT.implementationStatement, remainder));
+
 const crashRecords = (p47: CaseVerdict, retention: string, ordering: string): Record<string, CaseVerdict> => ({
   "P4-7": p47,
-  "S10-revocation-16": notRun(reason.input(INPUT.implementationStatement, retention)),
-  "S10-revocation-17": notRun(reason.input(INPUT.implementationStatement, ordering)),
+  "S10-revocation-16": statementRemainder(p47, retention),
+  "S10-revocation-17": statementRemainder(p47, ordering),
 });
 
 /** One reason for every record when the case stopped before the variant ran. */

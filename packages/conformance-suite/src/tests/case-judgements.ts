@@ -194,8 +194,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // records they decide (7-1403-4, 7-1403-5, 7-1376-4) carry no entry here; an entry would force every-record.
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
   "AS-29a/authorization-family-pairwise-identifiers": {
-    "AS-29b":
-      "the exchange sees two grants of one client keep the same subject.id and instance handles, but not whether a client can reverse the identifier; no probe derives the internal identifier from the client's value. A shared or changed identifier still fails this record",
     "AS-29c":
       "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the pairwise sample does not independently validate which person authenticated on the target",
     "AS-29d":

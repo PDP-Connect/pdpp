@@ -37,10 +37,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
     ),
   },
   "AS-29a/authorization-family-pairwise-identifiers": {
-    "AS-29b": reason.input(
-      INPUT.statementList,
-      "The AS's account of how it derives each identifier; no exchange shows a client cannot reverse one."
-    ),
     "AS-29c": reason.fixture(
       "login-and-id-token",
       "A controlled representative login and the signed ID Token issued to it."

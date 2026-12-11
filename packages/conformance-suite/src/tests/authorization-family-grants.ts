@@ -27,6 +27,7 @@ import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
+import { statementResidue } from "./statement-residue.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
 import {
@@ -3818,11 +3819,16 @@ export const AUTHORIZATION_GRANT_CASES = [
                     "The AS's account that a handle is scoped to issuer, subject and client and is unique across sources, naming a test that changes only the subject, the instance or the issuer: the exchange holds one subject, one issuer and one source's handles. The case observed the client's handles staying the same across its grants, differing for a second client, and the same in every stream of one source."
                   ),
         "AS-29a": pairwiseIdToken(distinct, representatives, noSignIn),
-        "AS-29b": observed(
-          "Two client-facing grant series",
-          stableForOneClient,
-          "The subject and instance identifiers of one client are the same in its two grants.",
-          "A client's subject or instance identifier changed between its two grants."
+        // Stability for one client is observed here; that no identifier is reassigned and that a client cannot reverse one
+        // is the AS's own account of how it derives them, which no exchange shows.
+        "AS-29b": statementResidue(
+          observed(
+            "Two client-facing grant series",
+            stableForOneClient,
+            "The subject and instance identifiers of one client are the same in its two grants.",
+            "A client's subject or instance identifier changed between its two grants."
+          ),
+          "The AS's account of how it derives each identifier and never reassigns one; no exchange shows a client cannot reverse one."
         ),
         "7-1378-6": observed(
           "Two client-facing grant series",
