@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { localFrozenFloor } from "./separated-local-sepb.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
@@ -82,6 +83,20 @@ const recordCondition = (id: string): CoreCondition => {
 
 /** The Core condition 8.3-10 states for the separated RS: a co-located deployment's evidence shows it false. */
 const separatedFloorCondition = (): CoreCondition => recordCondition("8.3-10");
+
+/**
+ * The co-located route for the sparse floor duty (8.3-16 and its siblings): the product's own answer to a sparse read under
+ * a grant whose frozen floor is empty. 8.3-10 states the separated RS only, so it keeps the Not applicable the topology
+ * evidence gives; every other record of the case takes the measured verdict.
+ */
+async function localSparseFloor(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const verdict = await localFrozenFloor(adapter);
+  const gate = separatedGate(
+    { capabilities: adapter.capabilities, ...(adapter.applicability ? { applicability: adapter.applicability } : {}) },
+    separatedFloorCondition()
+  );
+  return gate?.outcome === "not-applicable" ? { ...verdict, byRecord: { "8.3-10": gate } } : verdict;
+}
 
 /**
  * Whether a case with a local-equivalent route should take it. A separated-introspection fixture alone does not show
@@ -1052,7 +1067,8 @@ export const SEPARATED_INTROSPECTION_CASES = [
     "separated-sparse-read-follows-frozen-introspected-floor",
     "Sample: change the current schema's required-field floor for a sparse separated list only; the same frozen grant still governs the result. Does not test other fallback inputs or read surfaces.",
     frozenProjection,
-    separatedFloorCondition()
+    separatedFloorCondition(),
+    localSparseFloor
   ),
   capturedRead(
     { requirementId: "RS-30" },

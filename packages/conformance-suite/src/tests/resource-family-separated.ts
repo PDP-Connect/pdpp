@@ -41,6 +41,7 @@ import {
 } from "./resource-family-kit.ts";
 import { kindDecision, lifetimeDecision } from "./resource-family-local-validation.ts";
 import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
+import { localBindings, localEquivalentUse, localTokenKinds, localVersions, takesLocalRoute } from "./separated-local-sepb.ts";
 
 const OPEN =
   "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export.";
@@ -282,7 +283,9 @@ const authority = defineCase(
           "RS-3a": observedConditionAbsent("RS-3a", colocated),
           "S10-token-security-1": observedConditionAbsent("S10-token-security-1", colocated),
           "S10-token-security-2": observedConditionAbsent("S10-token-security-2", colocated),
-          "RS-3b": missing("Target exposes no correlated local-equivalent lookup and resource reply."),
+          "RS-3b": takesLocalRoute(family)
+            ? await localEquivalentUse(family)
+            : missing("Target exposes no correlated local-equivalent lookup and resource reply."),
         },
       };
     }
@@ -472,6 +475,9 @@ const kinds = defineCase("separated-introspection-selects-token-kind", ["8.L1958
   if (local?.kinds) {
     return { byRecord: { "8.L1958a": kindDecision(local.kinds) } };
   }
+  if (takesLocalRoute(family)) {
+    return { byRecord: await localTokenKinds(family) };
+  }
   const facet = await open(family);
   const distinction = await branches(family, facet);
   const unknown = phase("An active introspection reply carrying an unrecognized Core token kind");
@@ -520,6 +526,9 @@ const versions = defineCase(
   "separated-grant-declaration-and-http-versions-are-independent",
   ["7-1469-1"],
   async (family) => {
+    if (takesLocalRoute(family)) {
+      return localVersions(family);
+    }
     const facet = await open(family);
     const seen = phase("Three independent version inputs on a separated resource read");
     return observeLeg(seen, async () => {
@@ -803,11 +812,13 @@ const bindings = defineCase(
   async (family, context) => {
     const colocated = topologyEvidence(context, "co-located");
     if (!family.openSeparatedResources && family.resourceTopology !== "separated" && colocated) {
+      const local = takesLocalRoute(family) ? await localBindings(family) : undefined;
       return {
         byRecord: {
           "RS-24a": observedConditionAbsent("RS-24a", colocated),
-          "RS-24b": missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),
-          "RS-24c": missing("Target exposes no local-equivalent capture for omitted owner bindings."),
+          "RS-24b":
+            local?.["RS-24b"] ?? missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),
+          "RS-24c": local?.["RS-24c"] ?? missing("Target exposes no local-equivalent capture for omitted owner bindings."),
         },
       };
     }
