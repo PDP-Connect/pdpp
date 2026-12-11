@@ -109,6 +109,21 @@ describe("a control read that is no decoded page is not a working read", () => {
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
   });
 
+  const refusesOdd = (_url: URL, bearer: string) => (bearer === "odd" ? refusal(403, "forbidden") : SERVED);
+  it(`${KIND} says "isolated control" in the result when the adapter made the token by an outside fault`, async () => {
+    const result = await drive(KIND, refusesOdd, {
+      tokenWithIntrospectedKind: () =>
+        Promise.resolve({ accessToken: "odd", isolatedControl: "the stopped server's stored token kind was changed" }),
+    } as never);
+    assert.equal(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result));
+    assert.match(JSON.stringify(result), /\(isolated control\)/);
+  });
+  it(`${KIND} carries no "isolated control" label when the adapter reports none`, async () => {
+    const result = await drive(KIND, refusesOdd, kindHook as never);
+    assert.equal(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result));
+    assert.doesNotMatch(JSON.stringify(result), /isolated control/);
+  });
+
   const VERSION = "RS-11/unsupported-grant-schema-version-rejected";
   const versionHook = {
     grantWithSchemaVersion: (version: string) =>
