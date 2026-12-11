@@ -856,6 +856,17 @@ async function ownerSelfExportVerdict(
   return pass(evidence);
 }
 
+/** Decide only from a separate, coherent ordinary range response. */
+export function gradeRangeAdvertisement(
+  rangeStatus: number,
+  advertisesBytes: boolean,
+  coherentPartial: boolean
+): "pass" | "fail" | "inconclusive" | "not-run" {
+  if (rangeStatus === 200 && !advertisesBytes) return "not-run";
+  if (rangeStatus !== 206) return "inconclusive";
+  return coherentPartial && advertisesBytes ? "pass" : "fail";
+}
+
 async function checkRangeAdvertisement({ adapter, path }: CaseContext): Promise<CaseVerdict> {
   const fixture = await adapter.blobFixture?.();
   if (!fixture) {
@@ -893,36 +904,23 @@ async function checkRangeAdvertisement({ adapter, path }: CaseContext): Promise<
     headers: { Range: `bytes=0-${length - 1}` },
   });
   const evidence = [full.evidence, ranged.evidence];
-  if (ranged.status !== 206) {
-    const advertisesBytes = (full.headers.get("accept-ranges") ?? "")
-      .toLowerCase()
-      .split(",")
-      .some((value) => value.trim() === "bytes");
-    if (ranged.status === 200 && !advertisesBytes) {
-      // Core 8.L2370: Accept-Ranges is owed "if range requests are supported". A direct 200 to a
-      // Range request, with no Accept-Ranges: bytes, is the same answer on every run: the target
-      // does not claim range support, so the conditional duty is met without being triggered.
-      const verdict = pass(evidence);
-      return { ...verdict, byRecord: { "8.L2370a": verdict } };
-    }
-    return inconclusive(
-      `The target answered a Range request with ${ranged.status}${advertisesBytes ? " while advertising Accept-Ranges: bytes" : ""}, so it does not demonstrate range support and the Accept-Ranges obligation does not arise.`,
-      evidence
-    );
-  }
-  if (!Buffer.from(ranged.body).equals(Buffer.from(fixture.rawBytes.subarray(0, length)))) {
-    return fail(`A 206 answer to bytes=0-${length - 1} did not carry the first ${length} stored bytes.`, evidence);
-  }
-  const advertised = (full.headers.get("accept-ranges") ?? "")
-    .toLowerCase()
-    .split(",")
-    .map((value) => value.trim());
-  const verdict = advertised.includes("bytes")
-    ? pass(evidence)
-    : fail(
-        `The blob honoured a Range request but its direct response carries Accept-Ranges "${full.headers.get("accept-ranges") ?? ""}".`,
-        evidence
-      );
+  const advertisesBytes = (full.headers.get("accept-ranges") ?? "")
+    .toLowerCase().split(",").some((value) => value.trim() === "bytes");
+  const coherentPartial =
+    Buffer.from(full.body).equals(Buffer.from(fixture.rawBytes)) &&
+    ranged.headers.get("content-range") === `bytes 0-${length - 1}/${fixture.rawBytes.length}` &&
+    Buffer.from(ranged.body).equals(Buffer.from(fixture.rawBytes.subarray(0, length)));
+  const grade = gradeRangeAdvertisement(ranged.status, advertisesBytes, coherentPartial);
+  const verdict =
+    grade === "not-run"
+      ? notRun(reason.fixture("range-support-not-observed", "An ordinary coherent partial response or independent proof that ranges are not supported."), evidence)
+      : grade === "inconclusive"
+        ? inconclusive("The full response and the separate range response did not establish consistent support.", evidence)
+        : grade === "fail"
+          ? fail(coherentPartial
+            ? "The blob honoured the range but its full response did not advertise Accept-Ranges: bytes."
+            : "The partial response bytes or Content-Range did not match the independently stored blob.", evidence)
+          : pass(evidence);
   return { ...verdict, byRecord: { "8.L2370a": verdict } };
 }
 

@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { reason } from "../report/verdict.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { ResourceCast, ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -282,6 +283,23 @@ function dateSamples(
   };
 }
 
+/** Require independent rank evidence that can actually distinguish the two orders. */
+export function distinguishesKeyOrderFromDateOrder(
+  keys: readonly Identity[],
+  dates: readonly Identity[]
+): boolean {
+  const handles = new Set(keys.map(([instance]) => instance));
+  if (handles.size < 2) return false;
+  let differs = false;
+  for (const instance of handles) {
+    const keyRank = keys.filter(([handle]) => handle === instance).map(([, key]) => key);
+    const timeRank = dates.filter(([handle, key]) => handle === instance && keyRank.includes(key)).map(([, key]) => key);
+    if (keyRank.length < 2 || timeRank.length !== keyRank.length || new Set(timeRank).size !== keyRank.length) return false;
+    differs ||= keyRank.some((key, index) => key !== timeRank[index]);
+  }
+  return differs;
+}
+
 export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
   ...defineCase(
     "list-order-follows-the-frozen-sort-field",
@@ -341,7 +359,19 @@ export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
             : undefined;
         judged.push({
           "RS-33a": fallback,
-          "8.L2245d": allDirections,
+          "8.L2245d":
+            allDirections.outcome === "pass" &&
+              !distinguishesKeyOrderFromDateOrder(
+                expected ?? [], witness(family.fixture.cast, orders.time, byKey, covered) ?? []
+              )
+              ? {
+                  outcome: "not-run",
+                  reason: reason.fixture(
+                    "independent-fallback-key-order-contrast",
+                    "At least two records per independently authorized instance, with an independent date order that differs from key order."
+                  ),
+                }
+              : allDirections,
           "8.L2220a": direction,
           ...(date && {
             "8.L2245b": date.dates,
