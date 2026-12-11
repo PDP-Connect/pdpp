@@ -364,12 +364,9 @@ const mixedFields = defineCase("mixed-fields-refusal-before-lookups", ["8.L2420b
   );
 });
 
-const identicalFields = storageCase(
-  "RS-32b",
-  "identical-outside-field-before-lookups",
-  "field-lookup",
-  "a reversible current-schema change and correlated traces for the same protected request",
-  async (probe, seen) => {
+const tracedFieldOrder = (probe: Probe) => {
+  const seen = new Observation("a reversible current-schema change and correlated traces for the same protected request", true);
+  return (async () => {
     const setField = needed(
       probe.setLookupField,
       reason.control("resources.setLookupField", "A control changing presence of the same field in the current schema")
@@ -418,8 +415,92 @@ const identicalFields = storageCase(
       "One of the identical protected reads reached a lookup boundary or lacked the field refusal."
     );
     return seen.outcome();
+  })();
+};
+
+const FIELD_ORDER_NEED =
+  "a field-lookup probe with correlated traces, or a withdrawStream control that withdraws and restores the primary stream's declaration";
+
+/**
+ * The refusal order shown by exchanges when no lookup trace exists. Each lookup is put in a state where it would
+ * change the answer, and a control read shows it does: an absent record answers 404 on a granted detail read, and a
+ * withdrawn stream declaration makes a granted list read fail. The same reads with an outside field must still answer
+ * the field refusal, and the list refusal must equal the one given before the withdrawal.
+ */
+async function exchangeFieldOrder(family: ResourcesFamily) {
+  const withdraw = needed(
+    family.withdrawStream,
+    reason.control("resources.openFailureProbe", `Target exposes no openFailureProbe field-lookup control with ${FIELD_ORDER_NEED}.`)
+  );
+  const seen = new Observation("An outside-field read with the record absent and the stream declaration withdrawn", true);
+  const stream = family.fixture.cast.streams.primary;
+  const { token } = await readGrant(family);
+  await liveList(seen, family, token, { fields: "title" });
+  const outside = `title,${MIXED_INVENTED_FIELD}`;
+  const refusal = (reply: PdppResponse) => {
+    const { request_id: _id, ...error } = errorOf(reply);
+    const { request_id: _bodyId, error: _error, ...body } = object(reply.json);
+    return { status: reply.status, error, body };
+  };
+  const baseline = await seen.get(family, listPath(family), { token, query: { fields: outside } });
+
+  // Record data: the record is absent, so a lookup that ran first would answer 404.
+  const detail = `${listPath(family)}/${encodeURIComponent(`absent-${crypto.randomUUID()}`)}`;
+  const looked = await seen.get(family, detail, { token, query: { fields: "title" } });
+  established(
+    looked.status === 404 && errorOf(looked).code === "not_found",
+    reason.fixture("absent-record-lookup-control", "A granted detail read of an absent record that answers 404 not_found")
+  );
+  const refusedAbsent = await seen.get(family, detail, { token, query: { fields: outside } });
+  for (const reply of [baseline, looked, refusedAbsent]) {
+    seen.cite(describeResourceExchange(reply));
   }
-);
+  seen.expect(
+    fullError(refusedAbsent, "field_not_granted"),
+    "An outside field on an absent record was refused as an outside field, before any record lookup.",
+    "An outside field on an absent record did not get the field refusal, so the record was looked up first."
+  );
+
+  // Source schema: the stream is not declared, so a lookup that ran first would answer an error.
+  const retained = await withdraw(stream, true);
+  try {
+    established(
+      retained !== null && !retained.includes(stream),
+      reason.fixture("withdrawn-stream-declaration", "The product reporting the primary stream withdrawn from its retained declaration")
+    );
+    const unreadable = await seen.get(family, listPath(family), { token, query: { fields: "title" } });
+    established(
+      !isNonDecision(unreadable.status) && unreadable.status >= 400 && errorOf(unreadable).code !== "field_not_granted",
+      reason.fixture(
+        "withdrawn-declaration-lookup-control",
+        "A granted list read that fails once the stream declaration is withdrawn"
+      )
+    );
+    const refused = await seen.get(family, listPath(family), { token, query: { fields: outside } });
+    seen.cite(describeResourceExchange(unreadable));
+    seen.cite(describeResourceExchange(refused));
+    seen.expect(
+      fullError(refused, "field_not_granted") && isDeepStrictEqual(refusal(refused), refusal(baseline)),
+      "The outside-field refusal was the same with the stream declaration withdrawn, so no source-schema lookup came first.",
+      "The outside-field refusal changed when the stream declaration was withdrawn, so the declaration was looked up first."
+    );
+  } finally {
+    await withdraw(stream, false).catch(() => undefined);
+  }
+  return seen.outcome();
+}
+
+const identicalFields = defineCase("identical-outside-field-before-lookups", ["RS-32b"], async (family) => {
+  const probe = await family.openFailureProbe?.("field-lookup").catch(() => undefined);
+  if (!probe) {
+    return await exchangeFieldOrder(family);
+  }
+  try {
+    return await tracedFieldOrder(probe);
+  } finally {
+    await probe.close();
+  }
+});
 
 /**
  * A condition a Core 0.1 client read cannot reach because Core refuses the request that would make it. The case sends

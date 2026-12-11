@@ -590,6 +590,15 @@ export interface FieldRefusalFixture {
    */
   readonly stageSchema: (present: boolean) => Promise<readonly string[] | null>;
   readonly stream: string;
+  /**
+   * Publish a current declaration that no longer declares the fixture stream (`true`), or the full declaration again
+   * (`false`), through the deployment's ordinary declaration route. Preserve the grant, record and client. Return the
+   * stream names the product reports as retained for the fixture source, or null when it did not accept the change.
+   * Offer it when no `readTrace` exists: a read of the withdrawn stream that the product answers with a not-found
+   * refusal shows that the declaration lookup has an effect on the wire, so a field refusal that still answers 403
+   * shows the refusal came first.
+   */
+  readonly withdrawStream?: (withdrawn: boolean) => Promise<readonly string[] | null>;
 }
 
 export type SignedBlobDeadline = "cache" | "introspection" | "token" | "grant";
