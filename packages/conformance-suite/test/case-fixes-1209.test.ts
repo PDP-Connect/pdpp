@@ -118,7 +118,9 @@ const keysIn = (details: string): string[] =>
 // the client whoever owns the declaration. Only the arity check, which needs the declared primary_key, waits for the owner's review.
 const SPELLING = (details: string): boolean =>
   keysIn(details).some(
-    (key) => key.includes("\n") || (JSON.parse(key) as unknown[]).some((component) => typeof component !== "string")
+    (key) =>
+      JSON.stringify(JSON.parse(key)) !== key ||
+      (JSON.parse(key) as unknown[]).some((component) => typeof component !== "string")
   );
 
 test("AS-11a and AS-11c: an owner-scoped server that refuses the spelling in public and checks key arity in review is not failed for it", async () => {
@@ -315,4 +317,18 @@ test("6.13-1: a wildcard expanded to exactly the seeded streams still passes whe
   const seededDeclarations = SEEDED.map((stream) => ({ ...stream, expectedUnnarrowedWildcardFields: ["id"] }));
   const result = await wildcardOutcome(expanding(SEEDED.map(({ name }) => name)), seededDeclarations);
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+// A server that compares a key with its canonical form only when the string starts with "[" accepts the same key with
+// whitespace before the array: well formed, noncanonical (Core 2524, AS item 11), and refused by no other check.
+test("AS-11c: a server that accepts a noncanonical key with leading whitespace fails", async () => {
+  const refusesOnlyBracketKeys = (details: string): boolean =>
+    keysIn(details).some(
+      (key) =>
+        key.startsWith("[") &&
+        (JSON.stringify(JSON.parse(key)) !== key ||
+          (JSON.parse(key) as unknown[]).some((component) => typeof component !== "string"))
+    );
+  const records = await recordsOf(KEYS, refusing(family(OWNER), refusesOnlyBracketKeys));
+  assert.equal(legacyOutcomeName(records["AS-11c"]?.outcome), "fail", reason(records["AS-11c"]));
 });
