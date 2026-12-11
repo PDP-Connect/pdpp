@@ -1,0 +1,64 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { deleteNoticeReviewed } from "../src/tests/owner-notice-observation.ts";
+
+// The owner's delete statements as a target worded them: every statement Core 1652 requires, in other words than the
+// case's own patterns look for, so the case's check leaves the record Not run.
+const STATEMENTS = [
+  "The app must stop using covered data as soon as practicable after it receives this request: within 48 hours after the request takes effect if it receives it by then, and at once if it receives it later.",
+  "It must delete covered data within 30 days of receiving the request, or earlier when a record reaches its retention limit.",
+  "The app learns of this request only when it gets an answer from your server. While the app runs, it tries daily to check with your server, but a try is not a received request, and there is no maximum delivery delay.",
+  "An app that is not running does not check, and learns of this request only when it next runs and checks.",
+  "If your server is offline, the app cannot learn of the request until your server answers.",
+  "If your server never answers again before the app receives this request, the app may keep using the data for the approved purpose until its retention limit.",
+  "If the app offers deletion, deleting inside it binds the app at once. That is an instruction, not instant physical deletion.",
+  "The request covers all data the app received under this grant, its derivatives, and copies held by parties acting for the app and in backups. Learned model parameters, data made non-identifiable before the request, copies acquired independently under another grant, and legally required copies may remain.",
+  "These are duties of a conforming app, not proof of remote deletion."
+];
+
+const owner = { statements: STATEMENTS };
+
+test("a delete notice the case's check cannot match is Not run without a review", async () => {
+  const result = await deleteNoticeReviewed(owner, "grant-1");
+  assert.equal(result.outcome, "not-run");
+  assert.equal(result.outcome === "not-run" && result.reason.code, "input:review:owner-notice");
+});
+
+test("an independent review of the exact words decides what the check left Not run", async () => {
+  const seen: string[] = [];
+  const pass = await deleteNoticeReviewed(owner, "grant-1", undefined, async (grantId, text) => {
+    seen.push(`${grantId}\n${text}`);
+    return true;
+  });
+  assert.equal(pass.outcome, "pass");
+  assert.deepEqual(seen, [`grant-1\n${STATEMENTS.join("\n")}`]);
+  const fail = await deleteNoticeReviewed(owner, "grant-1", undefined, async () => false);
+  assert.equal(fail.outcome, "fail");
+  const unreviewed = await deleteNoticeReviewed(owner, "grant-1", undefined, async () => null);
+  assert.equal(unreviewed.outcome, "not-run");
+});
+
+test("a review never overrules a contradiction the check found, and is not asked", async () => {
+  let asked = false;
+  const contrary = { statements: [...STATEMENTS, "The app need not stop using covered data."] };
+  const result = await deleteNoticeReviewed(contrary, "grant-1", undefined, async () => {
+    asked = true;
+    return true;
+  });
+  assert.equal(result.outcome, "fail");
+  assert.equal(asked, false);
+});
+
+test("an empty or missing delete section is never sent for review", async () => {
+  let asked = false;
+  const review = async () => {
+    asked = true;
+    return true;
+  };
+  assert.equal((await deleteNoticeReviewed({ statements: [""] }, "grant-1", undefined, review)).outcome, "fail");
+  assert.equal((await deleteNoticeReviewed(undefined, "grant-1", undefined, review)).outcome, "not-run");
+  assert.equal(asked, false);
+});
