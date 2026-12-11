@@ -94,6 +94,8 @@ const mutations: readonly {
   { fault: "preselect-disposition", fails: ["P1-1", "AS-41b", "P7-2", "7.15-4b", "P9-1"] },
   // A live grant shown as an ended one (Core 1566): the affected set names the wrong role.
   { fault: "record-for-live-grant", fails: ["AS-41b"] },
+  // A window_closed grant shown as record-disposition (Core 1483, 1566): the roster names the wrong role.
+  { fault: "record-for-window-closed-grant", fails: ["AS-41b"] },
   { fault: "omit-single-use", fails: ["P1-1", "7.15-11", "AS-41b"], unverified: ["7.15-12"] },
   { fault: "omit-retention-limit", fails: ["7.15-11"] },
   { fault: "omit-delete-scope", fails: [], unverified: ["7.15-12", "AS-43a"] },
@@ -185,6 +187,7 @@ const FILED_UNDER: Partial<Record<OwnerLifecycleFault, string>> = {
   "preselect-disposition": "7.15-10",
   "omit-single-use": "7.15-2",
   "record-for-live-grant": "7.15-2",
+  "record-for-window-closed-grant": "7.15-2",
   "apply-one-choice-to-all": "7.15-2",
   "immediate-keeps-active": "7.15-2",
 };

@@ -4,7 +4,12 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { expectedEffect, retentionLimitShown } from "../src/tests/owner-keep-terms.ts";
+import {
+  expectedEffect,
+  isLiveRoleObserved,
+  keepTermsShown,
+  retentionLimitShown,
+} from "../src/tests/owner-keep-terms.ts";
 
 const limited = { max_duration: "P17D", on_expiry: "delete" };
 const SERVED_LIMIT =
@@ -30,6 +35,36 @@ test("a grant issued without retention must be shown as having no limit", () => 
   assert.equal(retentionLimitShown(SERVED_NO_LIMIT, undefined), true);
   assert.equal(retentionLimitShown(SERVED_LIMIT, undefined), false);
   assert.equal(retentionLimitShown("The app may keep the data.", undefined), false);
+});
+
+test("served retention text that negates the expiry action does not state it", () => {
+  assert.equal(
+    retentionLimitShown("The app may keep each record for at most 17 days, then must not delete it.", limited),
+    false
+  );
+  assert.equal(
+    retentionLimitShown("The app may keep each record for at most 17 days. Do not delete it.", limited),
+    false
+  );
+  assert.equal(
+    retentionLimitShown(
+      "The app may keep each record for at most 17 days, then must make it non-identifiable.",
+      { ...limited, on_expiry: "anonymize" }
+    ),
+    true
+  );
+  assert.equal(
+    retentionLimitShown("The app may keep each record for at most 17 days, then must not make it non-identifiable.", {
+      ...limited,
+      on_expiry: "anonymize",
+    }),
+    false
+  );
+});
+
+test("an unknown on_expiry is unobserved, not a pass", () => {
+  assert.equal(retentionLimitShown(SERVED_LIMIT, { ...limited, on_expiry: "archive" }), false);
+  assert.equal(retentionLimitShown(SERVED_LIMIT, { max_duration: "P17D" }), false);
 });
 
 test("a product that omits the retention limit still fails", () => {
@@ -73,6 +108,66 @@ test("captured review: keep terms and limit are served as text the parser reads"
   );
   // The same capture with the limit sentence removed fails.
   assert.equal(retentionLimitShown(undefined, { max_duration: "P17D", on_expiry: "delete" }), false);
+});
+
+test("captured review: the surviving-use parser reads the capture's surviving_use text", () => {
+  // The capture serves no typed flags. Its surviving_use states both terms as sentences:
+  // "keep using it only for the approved purpose" and "It may not give it to an independent
+  // recipient." Each term is therefore observed as text, and the parser must accept it.
+  for (const grant of shown) {
+    assert.equal(
+      keepTermsShown(
+        { purpose: grant.purpose_code, ordinarySurvivingUse: grant.options.keep.surviving_use },
+        grant.purpose_code
+      ),
+      true,
+      `${grant.grant_id} ${grant.read_state}`
+    );
+  }
+});
+
+test("keep terms omitted as flags and as text fail; either observation alone passes", () => {
+  const purpose = "https://pdpp.dev/purpose/personalization";
+  const served = {
+    purpose,
+    allowsNewUse: false,
+    independentRecipientDisclosure: false,
+    ordinarySurvivingUse:
+      "The app may keep the data it already received and keep using it only for the approved purpose. It may not give it to an independent recipient.",
+  };
+  assert.equal(keepTermsShown(served, purpose), true);
+  // Typed flags alone observe each term, with no independent-recipient sentence served.
+  assert.equal(
+    keepTermsShown(
+      { ...served, ordinarySurvivingUse: "Use only for the approved purpose within the grant retention limit." },
+      purpose
+    ),
+    true
+  );
+  // Delete both flags and the independent-recipient sentence: that term is shown neither way.
+  const { allowsNewUse: _newUse, independentRecipientDisclosure: _recipient, ...withoutFlags } = served;
+  assert.equal(
+    keepTermsShown(
+      {
+        ...withoutFlags,
+        ordinarySurvivingUse:
+          "The app may keep the data it already received and keep using it only for the approved purpose.",
+      },
+      purpose
+    ),
+    false
+  );
+  // A flag set true contradicts its term however the text reads.
+  assert.equal(keepTermsShown({ ...served, allowsNewUse: true }, purpose), false);
+  assert.equal(keepTermsShown({ ...served, independentRecipientDisclosure: true }, purpose), false);
+});
+
+test("only a still-active live grant observes a live end-grant row", () => {
+  assert.equal(isLiveRoleObserved("active"), true);
+  assert.equal(isLiveRoleObserved("expired"), false);
+  assert.equal(isLiveRoleObserved("window_closed"), false);
+  assert.equal(isLiveRoleObserved("revoked"), false);
+  assert.equal(isLiveRoleObserved(undefined), false);
 });
 
 test("captured review: the role served for each read state is the one the suite expects", () => {

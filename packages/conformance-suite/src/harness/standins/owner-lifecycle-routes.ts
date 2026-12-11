@@ -64,7 +64,11 @@ function endingRow(state: Row, hasFault: HasFault) {
     grantId: grant.grant_id,
     readState: status.read_state,
     effect:
-      "ended_at" in status || (hasFault("record-for-live-grant") && status.read_state === "active")
+      "ended_at" in status ||
+      (hasFault("record-for-live-grant") && status.read_state === "active") ||
+      // A closed window ends read access only (Core 1483); showing it as record-disposition
+      // claims an ending that never happened.
+      (hasFault("record-for-window-closed-grant") && status.read_state === "window_closed")
         ? "record-disposition"
         : "end-grant",
     choices: ["keep", "delete"],

@@ -10,7 +10,7 @@ import type { LifecycleDisposition, LifecycleGrantFixture } from "../harness/lif
 import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { expectedEffect, retentionLimitShown } from "./owner-keep-terms.ts";
+import { expectedEffect, isLiveRoleObserved, keepTermsShown, retentionLimitShown } from "./owner-keep-terms.ts";
 import {
   answer,
   available,
@@ -102,27 +102,6 @@ const endingSurface = (fixture: OwnerHistoryFixture, kind: "programmatic" | "int
 
 const COMPROMISED = /\bcompromis(?:e|ed)\b/iu;
 const NOT_COMPROMISED = /(?:not|never) (?:been )?compromised/iu;
-const ORDINARY_USE = /approved purpose/iu;
-const USE_LIMIT = /(?:only|within|limited to)/iu;
-
-/**
- * Core 1576: keep shows the surviving-use terms. The purpose is the issued one and the text names the approved purpose
- * and a limit on the use. The typed flags are judged when the deployment serves them; a deployment that serves only
- * display text is not failed for flags it never sent, and none is filled in for it.
- */
-function keepTermsShown(keep: Record<string, unknown>, issuedPurpose: unknown): boolean {
-  const text = keep.ordinarySurvivingUse;
-  return (
-    typeof issuedPurpose === "string" &&
-    keep.purpose === issuedPurpose &&
-    (keep.allowsNewUse === undefined || keep.allowsNewUse === false) &&
-    (keep.independentRecipientDisclosure === undefined || keep.independentRecipientDisclosure === false) &&
-    typeof text === "string" &&
-    ORDINARY_USE.test(text) &&
-    USE_LIMIT.test(text)
-  );
-}
-
 function withoutProcessing(outcome: ReturnType<typeof observed>, fixture: OwnerHistoryFixture, lacks: string) {
   if (outcome.outcome !== "pass") {
     return outcome;
@@ -239,7 +218,7 @@ const ownerChoices = ownerCase(
                 retentionLimitShown(terms.retention, activeArtifact.artifact.retention) &&
                 keepTermsShown(unbounded, consumedArtifact.artifact.purpose_code) &&
                 retentionLimitShown(unbounded.retention, consumedArtifact.artifact.retention),
-              "Keep discloses each surviving purpose and the issued retention ceiling or its absence",
+              "Keep discloses each surviving purpose and the issued retention ceiling or its absence (Core 1576: \"For `keep`, the AS MUST show the surviving-use terms and the retention limit\")",
               [activeArtifact.reply, consumedArtifact.reply, response],
               decodedOwner(response)
             )
@@ -277,8 +256,9 @@ const ownerChoices = ownerCase(
     const processing = await ownerProcessingControls(fixture);
     // The role each grant must have comes from the read state the suite observes for it, not from how it was made.
     // Core 1483: "The end of the window ends read access only." A consumed grant whose window closed is still to be ended.
+    const liveReadState = answer(await query(active), active.grantId).read_state as string | undefined;
     const observedRoles = {
-      live: expectedEffect(answer(await query(active), active.grantId).read_state as string | undefined),
+      live: expectedEffect(liveReadState),
       consumed: expectedEffect(answer(await query(consumed), consumed.grantId).read_state as string | undefined),
     };
     const extendedReview = await review({ clientId: active.clientId });
@@ -338,7 +318,22 @@ const ownerChoices = ownerCase(
       [extendedReview],
       decodedOwner(extendedReview)
     );
-    return { ...coreReview, "AS-41b": filedUnderMust(completeRoster, choicesOffered) };
+    const as41b = filedUnderMust(completeRoster, choicesOffered);
+    // A live grant that expired by role time matches a record-disposition row, so a pass here
+    // would not have observed a live end-grant row. Report not-run naming why; a failure stands.
+    return {
+      ...coreReview,
+      "AS-41b":
+        as41b.outcome === "pass" && !isLiveRoleObserved(liveReadState)
+          ? ({
+              outcome: "not-run",
+              reason: reason.fixture(
+                "live-grant-active-at-role-judgement",
+                `A live grant still active when its roster role is judged; the live grant was observed as ${liveReadState ?? "unknown"}, so no live end-grant row was observed.`
+              ),
+            } as const)
+          : as41b,
+    };
   },
   // The single-use window closes when its access token ends, so this case asks the deployment to start with a short
   // access-token lifetime and waits it out on the real clock. Two minutes leaves the case its reads before the end

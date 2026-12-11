@@ -29,10 +29,65 @@ export function retentionLimitShown(shown: unknown, issued: unknown): boolean {
   }
   const days = /^P(\d+)D$/u.exec(duration)?.[1];
   const span = days ? `${days} days` : duration.toLowerCase();
-  const anonymizes = /non-identifiable/u.test(text);
+  const anonymizes = statesAction(text, /non-identifiable/u);
+  // An on_expiry the suite does not know is unobserved, not a pass: no served sentence can be
+  // checked against an action that was never named.
   const action =
-    onExpiry === "anonymize" ? anonymizes : onExpiry === "delete" ? !anonymizes && /delete/u.test(text) : true;
+    onExpiry === "anonymize" ? anonymizes : onExpiry === "delete" ? !anonymizes && statesAction(text, /delete/u) : false;
   return text.includes(`at most ${span}`) && action;
+}
+
+/**
+ * Whether the served text states an action, as opposed to negating it. "then must delete it" states
+ * deletion; "then do not delete it" and "must not delete it" do not, however many times the word
+ * appears. A sentence that negates the action anywhere before naming it does not state it.
+ */
+function statesAction(text: string, action: RegExp): boolean {
+  return text
+    .split(/[.;]/u)
+    .some((sentence) => {
+      const at = sentence.search(action);
+      return at >= 0 && !/(?:\bnot\b|\bnever\b|\bno\b|n't)/u.test(sentence.slice(0, at));
+    });
+}
+
+const APPROVED_PURPOSE = /approved purpose/iu;
+const USE_LIMIT = /(?:only|within|limited to)/iu;
+const NO_NEW_USE =
+  /(?:only|within|limited to)[^.]*approved purpose|approved purpose only|no new use|(?:may not|must not|do not|never)[^.]*\bnew use\b/iu;
+const NO_INDEPENDENT_RECIPIENT =
+  /(?:may not|must not|do not|never|no)[^.]*independent recipient|independent recipient[^.]*(?:may not|must not|never|not)/iu;
+
+/**
+ * Core 1576: "For `keep`, the AS MUST show the surviving-use terms and the retention limit."
+ * Each surviving-use term must be observed: the no-new-use term and the no-independent-recipient
+ * term are each shown either by the typed flag equal to false or by a served sentence that states
+ * it. A term shown neither way fails; absence is not a pass, and a typed flag set true contradicts
+ * the term however the text reads. The purpose is the issued one and the text names the approved
+ * purpose and a limit on the use.
+ */
+export function keepTermsShown(keep: Record<string, unknown>, issuedPurpose: unknown): boolean {
+  const text = typeof keep.ordinarySurvivingUse === "string" ? keep.ordinarySurvivingUse : "";
+  return (
+    typeof issuedPurpose === "string" &&
+    keep.purpose === issuedPurpose &&
+    keep.allowsNewUse !== true &&
+    (keep.allowsNewUse === false || NO_NEW_USE.test(text)) &&
+    keep.independentRecipientDisclosure !== true &&
+    (keep.independentRecipientDisclosure === false || NO_INDEPENDENT_RECIPIENT.test(text)) &&
+    APPROVED_PURPOSE.test(text) &&
+    USE_LIMIT.test(text)
+  );
+}
+
+/**
+ * Whether the grant a case issued as its live grant is still active when its roster role is
+ * judged, so an end-grant row for a live grant was actually observed. A live grant that expired
+ * (or otherwise ended) by then can match a record-disposition row and pass without that
+ * observation, so the caller reports not-run naming the observed state instead of a pass.
+ */
+export function isLiveRoleObserved(observedReadState: string | undefined): boolean {
+  return observedReadState === "active";
 }
 
 /**
