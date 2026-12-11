@@ -71,7 +71,15 @@ test("a declared date meaning quoted inside the page's longer sentence passes", 
   assert.equal(readDateMeaning(BUDGET_PAGE, BUDGET, []).outcome, "pass");
 });
 test("the declared meaning as a sentence of its own passes", () => {
-  assert.equal(readDateMeaning(`Includes records in the window.\n${BUDGET}`, BUDGET, []).outcome, "pass");
+  assert.equal(readDateMeaning(`${BUDGET} ${TAIL}`, BUDGET, []).outcome, "pass");
+});
+test("a sentence the review adds about the date, beyond the known window notices, is left to a person", () => {
+  assert.equal(readDateMeaning(`${BUDGET_PAGE} This selection also uses the account's date rules.`, BUDGET, []).outcome, "unrecognised");
+});
+test("the page's date attribution with no declared meaning passes, read without case or final stop", () => {
+  const page = `seed_budget: records whose \`budget_day\` date (the date the source records) is at or after January 10, 2026 (included). ${TAIL}`;
+  assert.equal(readDateMeaning(page, SOURCE_DATE, [BUDGET]).outcome, "pass");
+  assert.equal(readDateMeaning(BUDGET_PAGE, SOURCE_DATE, [BUDGET]).outcome, "fail");
 });
 test("a text with no date meaning is left to a person", () => {
   assert.equal(readDateMeaning(TAIL, BUDGET, []).outcome, "unrecognised");
