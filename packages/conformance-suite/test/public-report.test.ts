@@ -140,3 +140,77 @@ test("a source statement with no recorded reviewer does not acquire an attributi
   assert.ok(markdown.includes("code-level evidence withheld"));
   assert.doesNotMatch(markdown, PRIVATE_LOCATIONS);
 });
+
+// The website's pdpp:refresh scan (vana-website scripts/pdpp-refresh.mjs, SOURCE_CITATION), copied exactly. The suite's
+// definition must stay equal to it, or a report the suite calls public is refused by the site.
+const SITE_SOURCE_CITATION = /(?:\bsrc\/[\w./[\]-]+(?::\d+(?:[,-]\d+)*)?|\b[\w./[\]-]+\.[a-z][\w-]*:\d+(?:[,-]\d+)*)/iu;
+
+function* strings(value: unknown, path: string): Generator<readonly [string, string]> {
+  if (typeof value === "string") yield [path, value];
+  else if (Array.isArray(value)) for (const [i, item] of value.entries()) yield* strings(item, `${path}[${i}]`);
+  else if (typeof value === "object" && value !== null) {
+    for (const [key, item] of Object.entries(value)) yield* strings(item, `${path}.${key}`);
+  }
+}
+
+const citations = (value: unknown) => [...strings(value, "$")].filter(([, text]) => SITE_SOURCE_CITATION.test(text));
+
+test("the suite's source citation definition is the website's", () => {
+  assert.equal(publish.SOURCE_CITATION.source, SITE_SOURCE_CITATION.source);
+  assert.equal(publish.SOURCE_CITATION.flags, SITE_SOURCE_CITATION.flags);
+});
+
+test("the public view carries no source citation in observations, reasons, or signed and refused statements", () => {
+  const base = assessment(REVIEWER);
+  const cited = "The adapter declares packages absent (packages/core/src/pdpp-http/pdpp-auth.ts:1098: one grant each).";
+  const statementText =
+    "A session expires below the floor (packages/core/src/localdb/query.ts:529–571,744–767). Test at packages/server/src/localdb/replace-public.test.ts:156–169 and src/routes/pdpp-records.ts.";
+  const statement = {
+    kind: "self-signed",
+    requirementIds: ["CL-1"],
+    signer: "Synthetic signer",
+    statement: statementText,
+    issuedAt: "2026-12-11T00:00:00Z",
+    expiresAt: "2027-03-11T00:00:00Z",
+    subjectSha256: "a".repeat(64),
+    signature: "c2lnbmF0dXJl",
+  };
+  const full = {
+    ...base,
+    required: base.required.map((item) => ({
+      ...item,
+      evidence: [{ source: DIRECT_SOURCE, observation: "Only fetch is apps/account/src/lib/owner.ts:296 here." }],
+      reason: { code: "input:capability:packages", text: cited },
+    })),
+    records: base.records.map((row) =>
+      row.state === "not-applicable" && "evidence" in row.basis
+        ? {
+            ...row,
+            basis: {
+              ...row.basis,
+              evidence: [
+                { source: DIRECT_SOURCE, observation: "answers from stored instances (src/routes/pdpp-records.ts)" },
+              ],
+            },
+          }
+        : row.state === "selected"
+          ? { ...row, reasons: [{ code: "input:capability:packages", text: cited }] }
+          : row
+    ),
+    signedStatements: [statement],
+    refused: [{ statement, refusals: [{ reason: "executable-observation-required", detail: `see ${statementText}` }] }],
+  } as unknown as AssessmentReport;
+  assert.ok(citations(full).length >= 5, "the fixture must carry citations in every channel");
+  const baseline = JSON.stringify(full);
+  const projected = publish.publicAssessmentReport(full);
+  assert.deepEqual(citations(projected), []);
+  assert.deepEqual(citations(JSON.parse(JSON.stringify(projected))), []);
+  assert.equal(JSON.stringify(full), baseline);
+  assert.ok(citations(full).length > 0, "the private view keeps its citations");
+  const shown = projected as unknown as { signedStatements: { statement: string; signature: string }[] };
+  assert.match(
+    shown.signedStatements[0]?.statement ?? "",
+    /^A session expires below the floor \(\[code reference withheld\]\)\. Test at \[code reference withheld\] and \[code reference withheld\]\.$/u
+  );
+  assert.equal(shown.signedStatements[0]?.signature, "c2lnbmF0dXJl");
+});
