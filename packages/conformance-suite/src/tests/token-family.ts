@@ -918,14 +918,14 @@ async function singleUseWindowDecision(
     bearerInvalidToken(read.headers.get("WWW-Authenticate") ?? "") &&
     // Core 2434: `authentication_error`, or `grant_expired` (type `authentication_error`) when the RS knows the cause.
     ["authentication_error", "grant_expired"].includes(String(object(object(readBody).error).code));
+  // Core 1483 and 2740: the replay of a redeemed code is refused with invalid_grant and issues no token. The error
+  // body names no grant (RFC 6749 5.2), so the refusal is decided by this run's own replay of the consumed code.
   const issuanceBody = object(again?.json);
-  const replayDetails = rows(issuanceBody.authorization_details);
-  const replayGrant = object(object(replayDetails[0]).grant);
   const reissued =
     !!again && again.status >= 200 && again.status < 300 && typeof issuanceBody.access_token === "string";
   const issuanceRefused =
-    !!again && again.status === 400 && issuanceBody.error === "invalid_grant" && replayGrant.grant_id === granted.id;
-  if (readServed || (reissued && replayGrant.grant_id === granted.id)) {
+    !!again && again.status === 400 && issuanceBody.error === "invalid_grant" && !("access_token" in issuanceBody);
+  if (readServed || reissued) {
     return observed(
       "Single-use read, introspection and a second issuance attempt across the original token deadline",
       false,
@@ -941,13 +941,19 @@ async function singleUseWindowDecision(
   if (after.active !== false || !(readRefused || readServed) || !issuanceRefused) {
     return unresolved(
       "Single-use token after its deadline",
-      "A decoded inactive status, token refusal and grant-bound invalid_grant issuance refusal"
+      "A decoded inactive status, token refusal and invalid_grant refusal of the repeated redemption"
     );
   }
-  return unresolved(
-    "Single-use grant consumption",
-    "An issuance decision independently bound to the consumed grant, plus atomic first-token consumption and refresh-family behavior"
-  );
+  // Contrast: a fresh code for a fresh grant still redeems here, so a server that refuses every redemption is not
+  // credited with the refusal above.
+  const contrast = await as.exchange([family.ordinaryDetail]).catch(() => undefined);
+  if (contrast?.status !== 200 || typeof object(contrast.json).access_token !== "string") {
+    return unresolved(
+      "Fresh authorization code redemption beside the refused replay",
+      "A fresh code for a fresh grant that redeems with success in the same run"
+    );
+  }
+  return unresolved("Single-use grant consumption", "Atomic first-token consumption and refresh-family behavior");
 }
 
 const singleUseWindow = defineCase(
