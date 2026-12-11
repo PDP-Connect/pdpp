@@ -507,6 +507,32 @@ export function callbackBoundVerdict(
     : verdict;
 }
 
+/**
+ * Words that put a time bound relative to now ("last month", "3 days ago", "in two weeks"). The absence of every one of them
+ * in the owner-visible time wording and page text is the observation that no relative label was shown (Core 2544).
+ */
+const RELATIVE_LABEL_CUES =
+  /\b(?:ago|yesterday|today|tonight|tomorrow|from now|last\s+(?:week|month|year|day|quarter|\d+)|next\s+(?:week|month|year|day|quarter)|this\s+(?:week|month|year|quarter)|(?:past|previous|coming|following)\s+(?:\d+\s+|few\s+)?(?:day|week|month|year|hour)s?|(?:in|within|for)\s+(?:the\s+)?(?:next\s+|last\s+|past\s+)?(?:\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|few)\s+(?:day|week|month|year|hour|minute)s?)\b/iu;
+
+export function relativeLabelVerdict(ownerShown: string, source: string): AssertionOutcome {
+  const label = RELATIVE_LABEL_CUES.exec(ownerShown)?.[0];
+  if (label !== undefined) {
+    return {
+      outcome: "not-run" as const,
+      reason: reason.input(
+        "review:relative-time-label",
+        `A reading of whether the review's relative wording (${JSON.stringify(label)}) is a relative label for the time bounds, and whether the AS verified it for them: the owner-visible text carries it.`
+      ),
+    };
+  }
+  return observed(
+    source,
+    true,
+    "The owner-visible time wording and rendered review carry no relative label for the bounds, so none was shown unverified.",
+    ""
+  );
+}
+
 /** One fact a per-record case reads: it holds, fails, or cannot be read for want of an input. */
 type Part = { readonly ok: boolean; readonly name?: string } | { readonly missing: string };
 /** `name` says which fact this is, so a failing record names the one that did not hold. */
@@ -3003,8 +3029,11 @@ export const AUTHORIZATION_GRANT_CASES = [
         (terms) =>
           isDeepStrictEqual(decisionMembers(terms, artifact ?? undefined), artifact && decisionMembers(artifact))
       ),
-      fromRetained("the final review equals the retained consent evidence", (terms) =>
-        isDeepStrictEqual(terms, retained)
+      fromRetained(
+        `the final review equals the retained consent evidence in the members Core 1411 lists and the bound display text${
+          output && retained ? differingMembers(decisionMembers(output, retained), decisionMembers(retained)) : ""
+        }`,
+        (terms) => isDeepStrictEqual(decisionMembers(terms, retained ?? undefined), retained && decisionMembers(retained))
       ),
     ];
     const bound = (success: string, failure: string, ...more: Part[]) =>
@@ -3265,7 +3294,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           "The time explanation of the final owner review for a time-bounded continuous request"
         ),
       };
-      return { byRecord: { "AS-28a": missing, "AS-28c": missing, "AS-28d": missing } };
+      return { byRecord: { "AS-28a": missing, "AS-28b": missing, "AS-28c": missing, "AS-28d": missing } };
     }
     const source = "Final owner review of a time-bounded continuous request";
     // AS-28c and AS-28d read what the owner is shown: the review's time explanation and the rendered consent page of the
@@ -3314,6 +3343,9 @@ export const AUTHORIZATION_GRANT_CASES = [
     return {
       byRecord: {
         "AS-28a": reviewedBounds(wording, source),
+        // Core 2544: a relative label is shown only when verified for the bounds. A review whose time wording and rendered
+        // page carry no relative label shows none, so there is no unverified label to find; a possible label is read by a person.
+        "AS-28b": relativeLabelVerdict(ownerShown, source),
         // A matching phrase is positive evidence only. Core asks for the disclosure, not set wording, so other words go to a human reader.
         "AS-28c": disclosureOutcome(
           "outside",
@@ -4075,9 +4107,9 @@ export const AUTHORIZATION_GRANT_CASES = [
       });
       const FINAL_REVIEW = "The terms the final owner review shows for the current request";
       const changed = !grantTerms || (shown !== null && !(purposeOf(shown) && retentionOf(shown)));
-      // Core 1274: retained evidence of the terms and their version. The `retained` read is a control the target
-      // supplies, not an answer the product gives on a route, so it never decides: no product route read here shows
-      // the consent evidence, and that clause stays Not verified.
+      // Core 2547 (AS 31): the consent evidence retains the identity and version of the terms the purpose and retention
+      // resolved from. The owner's read of the grant's consent record is the product's route for it.
+      const retained = await control.review.retained();
       let termsPreserved: AssertionOutcome;
       if (changed) {
         termsPreserved = observed(
@@ -4088,9 +4120,15 @@ export const AUTHORIZATION_GRANT_CASES = [
         );
       } else if (shown === null) {
         termsPreserved = missing(FINAL_REVIEW);
+      } else if (retained === null) {
+        termsPreserved = missing("The retained consent evidence for the approved request");
       } else {
-        termsPreserved = missing(
-          "The retained consent evidence for the approved request (no product route shows it; the review and the grant carry the requested terms)"
+        const identity = retained.recipientTerms;
+        termsPreserved = observed(
+          "Retained consent evidence of the approved request",
+          !!identity?.id && !!identity.version && purposeOf(retained) && retentionOf(retained),
+          "The retained consent evidence identifies the terms and their version and binds the requested purpose and retention.",
+          `The retained consent evidence did not identify the terms and their version, or did not bind the requested purpose and retention (terms ${JSON.stringify(identity ?? null)}).`
         );
       }
       const { renderedHtml: html } = control.review;
@@ -4582,7 +4620,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     };
   }),
 
-  defineAuthorizationCase(["7.2-13"], "earlier-consent-text-retained", async (family) => {
+  perRecordCase(["7.2-13", "AS-34d"], "earlier-consent-text-retained", async (family) => {
     const issued = await issue(family, selection(), {
       streams: { [FIXTURE.stream]: { fields: [FIXTURE.floor, FIXTURE.minimum] } },
     });
@@ -4605,7 +4643,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         "An earlier step whose declaration wording affected the owner's choice"
       )
     );
-    return observed(
+    // One exchange decides both: Core 1411's earlier-step rule (7.2-13) and AS item 34's record of earlier display text (AS-34d).
+    const verdict = observed(
       "Earlier choice step, final review and retained approval",
       selected.every(({ label }) =>
         earlierChoiceLabelBound(
@@ -4619,6 +4658,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       "Earlier declaration wording that affected the owner's choice remains bound to the approval.",
       "An earlier choice used declaration wording absent from both binding and consent evidence."
     );
+    return { byRecord: { "7.2-13": verdict, "AS-34d": verdict } };
   }),
 ];
 

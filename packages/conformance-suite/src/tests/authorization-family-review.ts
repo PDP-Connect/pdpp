@@ -1145,6 +1145,36 @@ export function claimRegisterVerdict(
 }
 
 /**
+ * Core 1069: the final owner review keeps the data container distinct from the protocol-enforced terms, the structured
+ * policy declarations and the client-authored claims, and does not flatten them into one undifferentiated surface. Only a
+ * reading of one genuine rendered final review decides it, never a difference between HTML elements; without a reading
+ * the record is Not run.
+ */
+export function dataContainerVerdict(
+  html: string | undefined,
+  reading: "distinct" | "merged" | null | undefined
+): AssertionOutcome {
+  if (!html?.trim()) {
+    return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the data container.");
+  }
+  if (reading === undefined || reading === null) {
+    return {
+      outcome: "not-run",
+      reason: reason.input(
+        INPUT.review("human-reading-of-data-container"),
+        "Human reading of data container: whether the final owner review keeps the data container distinct from the other categories is read from the page capture (the final review page in the run's pages folder), not judged from a difference between HTML elements."
+      ),
+    };
+  }
+  return observed(
+    "Final owner review, independently read",
+    reading === "distinct",
+    "The data container was kept distinct from the other consent categories.",
+    "The data container was flattened into one undifferentiated consent surface with the other categories."
+  );
+}
+
+/**
  * Core 2572 item 56: the restriction must be positively shown in nonempty rendered disclosure text, and the
  * complete associated text must not promise technical prevention. Zero associated rows, an exact phrase alone, or
  * an unrelated section decides nothing; an independent semantic reading records paraphrases and negation.
@@ -1353,6 +1383,7 @@ export function exactClaimBindingVerdict({
   artifactClaims,
   retainedClaims,
   attributionOk,
+  retainedAttributionOk,
   sent,
 }: {
   readonly html: string | undefined;
@@ -1361,6 +1392,8 @@ export function exactClaimBindingVerdict({
   readonly artifactClaims: readonly string[] | undefined;
   readonly retainedClaims: readonly string[] | undefined;
   readonly attributionOk: boolean | undefined;
+  /** Whether the retained record attributes the claims to the client, read from the record; undefined when it keeps none. */
+  readonly retainedAttributionOk?: boolean | undefined;
   readonly sent: readonly string[];
 }): AssertionOutcome {
   return verdictOver(
@@ -1384,6 +1417,12 @@ export function exactClaimBindingVerdict({
         name: "artifact claim attribution",
         ok: attributionOk,
         observed: attributionOk,
+        expected: "attributed to the client",
+      },
+      {
+        name: "retained claim attribution",
+        ok: retainedAttributionOk,
+        observed: retainedAttributionOk,
         expected: "attributed to the client",
       },
     ],
@@ -1588,7 +1627,6 @@ const LOCALIZED_DISPLAY_RECORDS = [
   "AS-34a",
   "AS-34b",
   "AS-34c",
-  "AS-34d",
   "6.R1077-1",
   "6.R1079-1",
   "6.R1081-1",
@@ -1899,7 +1937,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
       expected: `${shown?.requesterLabel ?? "the requester's name"} or ${family.client.id}`,
     };
     const retainedClaims = equals("retained client claims", retained?.clientClaims, shown?.clientClaims);
-    const retainedPresentation = equals("retained claim presentation", retained?.claimPresentation, presentation);
+    // The retained record keeps the claims and who they are attributed to; the page's visual treatments are not retained.
+    const retainedAttribution: Condition = {
+      name: "retained claim attribution",
+      ok: attributedTo(retained?.claimAttribution),
+      observed: retained?.claimAttribution,
+      expected: `${shown?.requesterLabel ?? "the requester's name"} or ${family.client.id}`,
+    };
     const grantRead = retainedDisplay !== undefined;
     // Every member the grant retained in client_display is compared with what the page presented, and so is every member the
     // page presented: a logo the grant kept when the page showed a monogram is a difference.
@@ -1916,14 +1960,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
       equals(`retained client_display.${member}`, retainedDisplay?.[member], presentedDisplay?.[member], grantRead)
     );
     // Whether the page keeps the data container apart from the other categories is a person's reading of the page, not a
-    // difference between HTML elements.
-    const dataContainerReading: AssertionOutcome = {
-      outcome: "not-run" as const,
-      reason: reason.input(
-        INPUT.review("human-reading-of-data-container"),
-        "Human reading of data container: whether the final owner review keeps the data container distinct from the other categories is read from the page capture (the final review page in the run's pages folder), not judged from a difference between HTML elements."
-      ),
-    };
+    // difference between HTML elements. Without that reading the record is Not run.
+    const dataContainerReading = dataContainerVerdict(review.renderedHtml, review.semanticReview?.dataContainer);
     const source = "Final owner consent, approval artifact and retained record";
     const judge = (conditions: readonly Condition[], success: string) =>
       verdictOver(source, conditions, success, {
@@ -1979,6 +2017,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
               sent: claims,
             }),
             exactClaims("retained client claims", retained?.clientClaims),
+            retainedAttribution,
             // Core 7 (final approval artifact) binds the client display actually rendered on the final review. Core 1031
             // obligation 3 only says the AS SHOULD present policy_uri and tos_uri, so a link the page did not render is
             // not owed in the artifact (and Core 1031 forbids recording it); whether the links were presented is AS-7d's
@@ -2005,9 +2044,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
           artifactClaims: artifact?.clientClaims,
           retainedClaims: retained?.clientClaims,
           attributionOk: artifactAttribution.ok,
+          retainedAttributionOk: retainedAttribution.ok,
           sent: claims,
         }),
-        "6.R1053-2": judge([retainedClaims, retainedPresentation], "The retained record preserved the claim binding."),
+        "6.R1053-2": judge(
+          [retainedClaims, retainedAttribution],
+          "The retained record preserved the claims and their client attribution."
+        ),
         "7.2-9": judge(
           [artifactDisplay, retainedClaims],
           "The artifact bound the display and the retained record kept the claims."
@@ -2205,7 +2248,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
         ),
         "AS-34b": noRejection,
         "AS-34c": binding,
-        "AS-34d": binding,
         "7.2-12": binding,
         "6.5-5": direction,
       },

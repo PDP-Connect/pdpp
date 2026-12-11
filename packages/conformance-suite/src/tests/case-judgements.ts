@@ -174,10 +174,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "7-1403-5":
       "the clause is that resources appear only when instance_ids has exactly one handle; the fixture's one eligible instance never asks for resources with several, so a stream listing one handle does not show it. A stream that lists resources with other than one handle still fails this record",
   },
-  "AS-34a/authorization-family-localized-display-binding": {
-    "AS-34d":
-      "needs adapter evidence of display text an earlier consent step showed (its text and language), to compare with the final re-display and the retained consent evidence; a client-side grant cannot show what an earlier step displayed",
-  },
   "6.12-29/authorization-family-equivalent-refusal-transcripts": ALL,
   // AS-3a, AS-16a and AS-31a state each cited record's own outcome in their case (verdict "per-record"),
   // so the grant-shape records they decide need no entry here.
@@ -188,10 +184,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // AS-11a and AS-24a state each cited record's own outcome in their case (verdict "per-record"), so the grant
   // records they decide (7-1403-4, 7-1403-5, 7-1376-4) carry no entry here; an entry would force every-record.
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
-  "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
-    "AS-28b":
-      "needs a rendered relative label (such as 'last month') with a frozen clock and time zone to compare against the exact bounds shown, and an owner artifact or adapter record that the AS verified the label for those bounds; no review the family reads shows a label, and without one there is no positive evidence either way",
-  },
   "AS-29a/authorization-family-pairwise-identifiers": {
     "7.4-2b":
       "the exchange shows one client keeps its subject and instance identifiers across two grants; it cannot show the AS never reassigns an identifier to another subject, because the family holds one subject. A changed identifier still fails this record",

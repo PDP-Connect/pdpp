@@ -11,11 +11,13 @@ import type { DisclosureStatement } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { relativeLabelVerdict } from "../src/tests/authorization-family-grants.ts";
 import {
   accessModeVerdict,
   claimRegisterVerdict,
   defaultDisplayLabelVerdict,
   deletionInstructionWording,
+  dataContainerVerdict,
   exactClaimBindingVerdict,
   noTechnicalPreventionVerdict,
   retainedLinksVerdict,
@@ -368,6 +370,7 @@ test("6.R1053-1: perturbing one covered claim or the attribution breaks the exac
     artifactClaims: sent,
     retainedClaims: sent,
     attributionOk: true,
+    retainedAttributionOk: true,
     sent,
   };
   assert.equal(exactClaimBindingVerdict(base).outcome, "pass");
@@ -376,6 +379,7 @@ test("6.R1053-1: perturbing one covered claim or the attribution breaks the exac
     { ...base, artifactClaims: ["Changed.", "Another promise."] },
     { ...base, retainedClaims: ["A promise."] },
     { ...base, attributionOk: false },
+    { ...base, retainedAttributionOk: false },
   ]) {
     assert.equal(exactClaimBindingVerdict(perturbed).outcome, "fail");
   }
@@ -478,4 +482,23 @@ test("7-1379-7/AS-7d: two absences do not pass; both targets and the absent cont
     }).outcome,
     "not-run"
   );
+});
+
+test("6.R1069: the data container is judged only from a reading of a rendered review", () => {
+  const html = "<main>Data requested</main>";
+  assert.equal(dataContainerVerdict(undefined, "distinct").outcome, "not-run");
+  assert.equal(dataContainerVerdict(html, undefined).outcome, "not-run");
+  assert.equal(dataContainerVerdict(html, null).outcome, "not-run");
+  assert.equal(dataContainerVerdict(html, "distinct").outcome, "pass");
+  assert.equal(dataContainerVerdict(html, "merged").outcome, "fail");
+});
+
+test("AS-28b: a review with no relative wording shows no relative label; relative wording goes to a reader", () => {
+  assert.equal(
+    relativeLabelVerdict("Records since 2030-01-02 (inclusive) until 2030-03-04 (exclusive). Access ends 2027-12-11T22:01:53.855Z", "review").outcome,
+    "pass"
+  );
+  for (const wording of ["Records from last month", "Records from 3 days ago", "Access ends in two weeks", "within the next 30 days"]) {
+    assert.equal(relativeLabelVerdict(wording, "review").outcome, "not-run", wording);
+  }
 });
