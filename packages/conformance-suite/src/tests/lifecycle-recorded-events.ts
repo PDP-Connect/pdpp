@@ -158,6 +158,14 @@ const inFlightTakeover = lifecycleCase(
   }
 );
 
+/** Refusing issuance verifies fail-closed behavior, not continued uniqueness after issuance resumes. */
+export function noPostRestoreAllocation(evidence: readonly Evidence[]): CaseVerdict {
+  return notRun(
+    reason.fixture("post-restore-allocation-not-observed", "Refusal was observed, but no new grant and instruction ID were measured."),
+    evidence
+  );
+}
+
 const identifierAllocation = lifecycleCase(
   "AS-44",
   "D1-ids-are-not-reused-after-restore",
@@ -211,7 +219,7 @@ const identifierAllocation = lifecycleCase(
         // The leg after history is current again: the owner's declared recovery, the history read, then a new grant.
         const recovery = await recoverRestoredHistory(fixture);
         if (!recovery) {
-          return pass(closedEvidence);
+          return noPostRestoreAllocation(closedEvidence);
         }
         closedEvidence = [...closedEvidence, ...recovery.evidence];
         if (!recovery.recovered) {
