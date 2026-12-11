@@ -22,7 +22,7 @@ import { arrange } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import type { TestedExample } from "../report/tested-example.ts";
 import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
-import { isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
+import { INPUT, isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
 import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
@@ -2503,7 +2503,8 @@ const bindingsKept = defineCase(
     );
     // Core 2560 asks the AS to keep an ended grant's bindings while erasure is owed. The 400-day horizon is the upper
     // limit of that duty, not what is observed: without a controlled clock the bindings are read again after a further
-    // action of the same client, and the long-interval records (7.23-34, 7.23-35) stay unrun.
+    // action of the same client, and the long-interval records (7.23-34, 7.23-35) wait for the operator's statement of
+    // the retention period (driver ruling 12-11: no clock is moved).
     const advance = family.controls?.advanceTo;
     const as = await oauth(family);
     const granted = await issue(family, as);
@@ -2543,10 +2544,21 @@ const bindingsKept = defineCase(
         : missing;
       return { byRecord: { "AS-44i": retention, "7.23-34": missing, "7.23-35": missing } };
     }
-    const noClock = (): AssertionOutcome => ({
-      outcome: "not-run",
-      reason: reason.control("tokens.controls.advanceTo", "Controlled clock for a long interval"),
-    });
+    // Without a controlled clock the part this case can see is read after a further action of the same client. Core 1829
+    // sets no interval to wait out, and the retention period the AS keeps is the operator's to state: the record stays
+    // Not run for that statement, with the observed pass kept as it was measured. A failure stands as it was observed.
+    const retentionStatement = (outcome: AssertionOutcome): AssertionOutcome =>
+      outcome.outcome === "pass"
+        ? {
+            outcome: "not-run",
+            reason: reason.input(
+              INPUT.statementList,
+              "The retention period the AS keeps for an ended grant's bindings and erasure instruction. The case read them again only after a further action of the same client, not after a long interval."
+            ),
+            evidence: outcome.evidence,
+            observedPass: true,
+          }
+        : outcome;
     const answer = after.answer ?? {};
     const firstErasure = object(before.erasure);
     const lateErasure = object(answer.erasure);
@@ -2577,23 +2589,31 @@ const bindingsKept = defineCase(
           ),
           "lifecycle"
         ),
-        "7.23-34": advance === undefined ? noClock() : capture.attach(
-          observed(
-            "Lifecycle grant binding after a long interval",
-            after.bound,
-            "The lifecycle answer remained bound to the requested grant.",
-            "The lifecycle answer lost or changed the requested grant binding."
-          ),
-          "late-lifecycle"
+        "7.23-34": (advance === undefined ? retentionStatement : (outcome: AssertionOutcome) => outcome)(
+          capture.attach(
+            observed(
+              advance === undefined
+                ? "Lifecycle grant binding after a further action of the same client"
+                : "Lifecycle grant binding after a long interval",
+              after.bound,
+              "The lifecycle answer remained bound to the requested grant.",
+              "The lifecycle answer lost or changed the requested grant binding."
+            ),
+            "late-lifecycle"
+          )
         ),
-        "7.23-35": advance === undefined ? noClock() : capture.attach(
-          observed(
-            "Erasure instruction after a long interval",
-            sameErasure,
-            "The AS retained the same erasure instruction.",
-            "The AS lost or changed the erasure instruction while no completion was reported."
-          ),
-          "lifecycle"
+        "7.23-35": (advance === undefined ? retentionStatement : (outcome: AssertionOutcome) => outcome)(
+          capture.attach(
+            observed(
+              advance === undefined
+                ? "Erasure instruction after a further action of the same client"
+                : "Erasure instruction after a long interval",
+              sameErasure,
+              "The AS retained the same erasure instruction.",
+              "The AS lost or changed the erasure instruction while no completion was reported."
+            ),
+            "lifecycle"
+          )
         ),
       },
     };
@@ -3946,6 +3966,68 @@ export function issuedIntrospectionGrantMatches(
     isDeepStrictEqual(detail.grant, issued);
 }
 
+const OWNER_BINDING_KEYS = ["instance_id", "rs_instance", "source_id"] as const;
+
+/**
+ * Core 2002 for an owner token: the RS-channel introspection of an owner token carries one
+ * `{ source_id, instance_id, rs_instance }` entry for each instance in the owner's connection scope, named by the
+ * owner's own handle. The comparison list comes from an owner route other than introspection.
+ */
+async function ownerScopeObservation(family: TokenLifecycleFamily): Promise<{
+  readonly bindings: AssertionOutcome;
+  readonly context: AssertionOutcome;
+}> {
+  const source = "Token introspection for an owner token";
+  const scope = await family.ownerIntrospectionScope?.().catch(() => undefined);
+  if (!scope) {
+    const need: AssertionOutcome = {
+      outcome: "not-run",
+      reason: reason.control(
+        "tokens.ownerIntrospectionScope",
+        "An owner token to introspect on the resource server's channel, with the owner's own connection list read by a route other than introspection."
+      ),
+    };
+    return { bindings: need, context: need };
+  }
+  const status = tokenObservation(await family.introspect(scope.token).catch(() => undefined));
+  const { body } = status;
+  const decoded = Object.keys(body).length > 0 && (status.status === undefined || status.status === 200);
+  if (!decoded || body.active !== true) {
+    const absent = unresolved(source, "An active, decoded introspection response for the owner token");
+    return { bindings: absent, context: absent };
+  }
+  const listed = [...scope.connectionIds];
+  if (listed.length === 0 || new Set(listed).size !== listed.length) {
+    const absent = unresolved(source, "The owner's own non-empty list of distinct connections in the token's scope");
+    return { bindings: absent, context: absent };
+  }
+  const entries = Array.isArray(body.pdpp_instance_bindings) ? body.pdpp_instance_bindings.map(object) : undefined;
+  const shaped =
+    entries !== undefined &&
+    entries.every(
+      (entry) =>
+        Object.keys(entry).sort().join(",") === OWNER_BINDING_KEYS.join(",") &&
+        OWNER_BINDING_KEYS.every((key) => typeof entry[key] === "string" && entry[key] !== "")
+    );
+  const exact =
+    entries !== undefined &&
+    entries.length === listed.length &&
+    listed.every((id) => entries.filter((entry) => entry.instance_id === id && entry.source_id === scope.sourceId).length === 1);
+  const bindings = observed(
+    source,
+    body.pdpp_token_kind === "owner" && shaped && exact,
+    "The owner token's introspection carried exactly one complete binding, under the owner's own handle, for each connection the owner lists in its scope.",
+    "The owner token's introspection did not carry exactly one {source_id, instance_id, rs_instance} entry, under the owner's own handle, for each connection the owner lists in its scope."
+  );
+  const context = observed(
+    source,
+    bindings.outcome === "pass" && text(body.subject_id) !== undefined,
+    "The owner token's introspection carried its subject and one binding for each connection in its scope.",
+    "The owner token's introspection lacked its subject or the bindings for its connection scope."
+  );
+  return { bindings, context };
+}
+
 /**
  * 8.L1995a and its siblings: the members an introspection response carries, each judged on one positive
  * response. The RS-facing bindings are judged on this same RS-channel answer for 8.L2002a only; AS-18b is
@@ -3969,6 +4051,7 @@ const introspectionMembers = defineCase(
         ? observed(source, matches, success, failure)
         : unresolved(source, "A decoded introspection response for the issued token");
     const ROUTE = ["Token introspection"] as const;
+    const ownerScope = await ownerScopeObservation(family);
     // These two Core records describe the same client-facing duty (lines 2014 and 2534).
     const clientBindings = capture.attach(await bindingsToClient(family, granted), "case", ROUTE);
     return {
@@ -4034,6 +4117,24 @@ const introspectionMembers = defineCase(
           ROUTE
         ),
         "8.L2002a": capture.attach(clientBindingEntries(source, decoded, body, granted.grant), "case", ROUTE),
+        "8.L2002b": ownerScope.bindings,
+        // The context the RS enforces a request from: expiry, subject, the grant's constraints and the instance
+        // bindings, each judged against what the AS issued (the grant and handles it froze) or the owner's own list.
+        "8.L2006a": allOutcomes("Token introspection context", "The introspection responses for a client token and an owner token each carried the context the resource server enforces a request from.", [
+          member(
+            Number.isSafeInteger(body.exp) && Number(body.exp) > 0 && text(body.subject_id) !== undefined,
+            "The client token's introspection carried its expiry and its subject.",
+            "The client token's introspection lacked its expiry or its subject."
+          ),
+          ...[
+            issuedIntrospectionGrantMatches(granted.grant, details) === true &&
+              grantSchemaViolations(object(details[0]).grant).length === 0
+              ? observed(source, true, "The authorization detail carried the exact issued grant.", "")
+              : observed(source, false, "", "The authorization detail did not carry the exact issued grant."),
+          ],
+          clientBindingEntries(source, decoded, body, granted.grant),
+          ownerScope.context,
+        ]),
         "AS-18b": clientBindings,
         "8.3-18": clientBindings,
         "S10-token-security-3": capture.attach(await selfContainedRevocation(family, granted), "case", ROUTE),

@@ -75,6 +75,12 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     ],
     sample: "Independent grants and changed requested fields only; stream, order and opening inputs are separate.",
   },
+  // The delivery lead-in is judged by the served reads alone. The binding cases below it need a delivered mapping item
+  // and an independent verifier; they judge 4.7-3 and 4.7-8, not whether an item was delivered.
+  "4.7-28": {
+    caseIds: ["RS-28/served-evidence-stays-inside-record-envelope"],
+    sample: "Client-token list and detail reads of one populated stream; no read delivered an evidence item.",
+  },
   "4.2-1a": {
     caseIds: [
       "4.2-1/append-only-retry-preserves-record-and-history",
@@ -168,12 +174,6 @@ const ALL = {} as const;
 /** The case id (or its assertion-free prefix) mapped to the records its verdict leaves unobserved. */
 export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "6.6-6/authorization-family-closed-detail-members": ALL,
-  "AS-11a/authorization-family-canonical-resource-keys": {
-    "AS-11b":
-      "needs an otherwise valid resources request naming two independently observed eligible instances on one stream",
-    "7-1403-5":
-      "the clause is that resources appear only when instance_ids has exactly one handle; the fixture's one eligible instance never asks for resources with several, so a stream listing one handle does not show it. A stream that lists resources with other than one handle still fails this record",
-  },
   "6.12-29/authorization-family-equivalent-refusal-transcripts": ALL,
   // AS-3a, AS-16a and AS-31a state each cited record's own outcome in their case (verdict "per-record"),
   // so the grant-shape records they decide need no entry here.
@@ -316,21 +316,9 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   // Query surface: one client-token read per refused parameter. The probes decide the refusal; the order of the
   // refusal against declaration lookup is not visible on the wire, so each such clause stays Not verified.
-  "RS-10/unknown-parameters-and-shapes-rejected": {
-    "8.L2259a":
-      "the probe shows a client-token expansion request is refused with 400 invalid_request; that refusal comes before declaration lookup is not visible on the wire, since a server that checks the declaration first returns the same reply",
-    "8.L2334c":
-      "the probe shows client-token expansion is refused; the owner-token half (owner reads support expand[]) needs an owner read, which this case does not make, and the refusal-before-lookup order is not visible on the wire",
-  },
   "RS-9a/filter-rejected-before-declaration": {
     "RS-9a-lookup-order":
       "the probe shows a client filter on an undeclared field and on a declared field, exact and range, is refused with 400 invalid_request beside a served unfiltered list; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
-  },
-  "RS-15a/client-stream-metadata-is-a-grant-projection": {
-    "RS-15b":
-      "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
-    "RS-15c":
-      "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
   },
   "RS-13/owner-reads-records-without-a-grant": ALL,
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,

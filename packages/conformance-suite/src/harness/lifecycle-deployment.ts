@@ -41,6 +41,9 @@ export interface LifecycleOwnerView {
     readonly choices: readonly string[];
     readonly selected?: string;
     readonly reason?: string;
+    /** What the review says the owner's action does to this grant: `end` for a grant it will end, `record` for an ended
+     * grant whose held-data disposition it will record. Omit when the review does not say. */
+    readonly effect?: "end" | "record";
     /** Owner-visible disposition status (Core §7, Ending paths and AS records and owner statements).
      * Sent, receipt-reported, completed and retained identify recorded progress for this grant.
      * Report only the stage actually visible after reopen. A pending or offered choice is still unresolved. */
@@ -111,6 +114,13 @@ export interface LifecycleErasureEvidence {
     readonly grantId: string;
     readonly statements: readonly string[];
   } | null>;
+  /**
+   * Independent review of the exact words the owner's delete surface showed for one grant, which the case's own
+   * check could not match to Core 1652's statements. Return true when the words state what Core 1652 requires for
+   * `delete` and contradict none of it, false for an observed omission or contradiction, and null when no review of
+   * exactly these words exists. The target's claim of conformance does not stand in for the review.
+   */
+  reviewOwnerDeleteNotice?: (grantId: string, renderedText: string) => Promise<boolean | null>;
   ownerNotice?: (grantId: string) => Promise<{
     readonly grantId: string;
     readonly coveredFields: readonly string[];

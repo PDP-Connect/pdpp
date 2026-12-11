@@ -7073,19 +7073,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "Open the disconnect review with one active grant and one already-ended grant; check the wording separates grants to end from ended grants with dispositions.",
-      },
-    },
     caseIds: [
       "AS-41/P1-owner-withdrawal-requires-each-disposition",
       "AS-46/P9-decommission-distinguishes-four-disposition-stages",
     ],
     gapNote:
-      "Continuous, consumed, offered and already-ended grants are exercised. The explicit wording that distinguishes planned endings from dispositions for ended grants remains unverified.",
+      "The disconnect review lists a live grant and an already-ended grant before the final step and states, per grant, that the action ends the first and records a disposition for the second.",
   },
   {
     clauseId: "7.15-3",
@@ -7271,16 +7264,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "After recording an advance election, request a processing-authority issuance before the original end; expect it to succeed.",
-      },
-    },
     caseIds: ["AS-42/advance-election-survives-declared-restore-until-original-ending"],
     gapNote:
-      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. Real client use and supported processing issuance remain unverified.",
+      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. Processing issuance is judged only when the authorization-server metadata advertises a processing permission; with none advertised (Core 1144) the case reads the processing arm as not applicable (Core 2660) and keeps the ordinary arm's verdict.",
   },
   {
     clauseId: "7.15-15",
@@ -8017,15 +8003,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason: "Ordinary retention outage notices leave the distinct consequences for a processing grant unchecked.",
-      },
-    },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
     gapNote:
-      "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The consequences for processing grants and other owner surfaces remain unverified.",
+      "The ordinary delete surface describes both finite and unlimited retention during a permanent outage. The processing-grant consequence is judged only when the authorization-server metadata advertises a processing permission; with none advertised (Core 1144) the case reads that arm as not applicable (Core 2660).",
   },
   {
     clauseId: "7.18-28",

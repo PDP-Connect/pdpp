@@ -57,6 +57,7 @@ const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
 const BASIC = /^Basic (?<token>[^\s]+)$/iu;
 const HOP_HEADERS = new Set(["connection", "content-length", "transfer-encoding", "date", "keep-alive"]);
 const PRODUCER_PATH = /^\/v1\/ingest\/(?<stream>[^/]+)$/u;
+const STREAM_METADATA_PATH = /^\/v1\/streams\/[^/]+$/u;
 const RECORD_PATH = /^\/v1\/streams\/(?<stream>[^/]+)\/records\/(?<id>[^/]+)$/u;
 
 const object = (value: unknown): Record<string, unknown> =>
@@ -106,6 +107,7 @@ export type RevisionFault =
   | "uses-live-version"
   | "revalidates-on-detail"
   | "uses-live-time-field"
+  | "metadata-uses-live-declaration"
   | "widens-live-fields";
 
 export async function startResourceStandIn(
@@ -907,6 +909,9 @@ export async function startResourceStandIn(
     if (revisionFault === "uses-live-version" && path.endsWith("/streams")) {
       const reply = await call({});
       return jsonReply(reply.status, { ...object(parseJson(reply.body)), data: [] }, reply.headers);
+    }
+    if (revisionFault === "metadata-uses-live-declaration" && newBearer && STREAM_METADATA_PATH.test(path)) {
+      return call({ token: newBearer });
     }
     if (revisionFault === "revalidates-on-detail" && newBearer && RECORD_PATH.test(path)) {
       return call({ token: newBearer });

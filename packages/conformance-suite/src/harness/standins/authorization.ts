@@ -1648,6 +1648,10 @@ export function createAuthorizationStandIn(
       async setDeclarationLabel(label) {
         declarationLabel = label;
       },
+      // The handle this client holds for the instance of a second source the owner holds: stable, and not the fixture source's.
+      async otherSourceInstance(clientId) {
+        return pairwise("instance", "other-source:instance-a", clientId);
+      },
       async setIdentifierElection(clientId, election) {
         if (
           !clients.some(({ id }) => id === clientId) ||

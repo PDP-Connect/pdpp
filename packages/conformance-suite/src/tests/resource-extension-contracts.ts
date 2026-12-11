@@ -1,10 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual as equal } from "node:util";
-import { established, needed } from "../harness/case-stop.ts";
+import { CaseStop, established, needed } from "../harness/case-stop.ts";
 import { EVIDENCE_PROFILE_V1 } from "../harness/evidence-profile-fixture.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { isNonDecision } from "../harness/http.ts";
@@ -25,6 +25,7 @@ import {
   Observation,
   object,
   rows,
+  servedHandle,
 } from "./resource-family-kit.ts";
 
 const PROFILE_RECORD_TITLE = "Independently attested extension control";
@@ -106,6 +107,65 @@ async function deployment(target: ResourcesFamily, configuration: Configuration)
         : "A deployment inventory naming the pinned optional evidence-discovery fixture profile"
     )
   );
+}
+
+const REGISTERED_EVIDENCE_CONTROL = "control:openExtensionDeployment.registered-evidence";
+
+/**
+ * The registered-evidence deployment, or undefined when the target says it offers none. A target that offers none
+ * stays undecided unless its own published metadata names no extension profile (see `corePublishedOnly`).
+ */
+async function registeredDeployment(target: ResourcesFamily) {
+  try {
+    return await deployment(target, "registered-evidence");
+  } catch (error) {
+    if (error instanceof CaseStop && error.outcome.reason.code === REGISTERED_EVIDENCE_CONTROL) {
+      return undefined;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Whether the deployment's own published metadata names no extension profile: the resource metadata omits
+ * `capabilities` (Core 2056) and the authorization server metadata that it names lists no profile, extension,
+ * processing permission or non-Core authorization detail type. Both documents are the product's answers, so a Core-only
+ * deployment is shown by what it publishes and not by what its operator says. Returns the metadata exchanges when it
+ * shows none, and records the leg it could not settle on `seen` otherwise.
+ */
+async function corePublishedOnly(family: ResourcesFamily, seen: Observation) {
+  const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
+  if (isNonDecision(metadata.status)) {
+    seen.unresolved("The deployment's protected resource metadata");
+    return undefined;
+  }
+  const document = object(metadata.json);
+  const issuer = rows(document.authorization_servers).find((entry): entry is string => typeof entry === "string");
+  const asMetadata =
+    metadata.status === 200 && issuer !== undefined
+      ? await seen.raw(family, authorizationServerMetadataUrl(issuer))
+      : undefined;
+  const asDocument = asMetadata?.status === 200 ? object(asMetadata.json) : undefined;
+  if (metadata.status !== 200 || !asMetadata || !asDocument || Object.keys(asDocument).length === 0) {
+    seen.lacks(
+      reason.fixture(
+        "installed-profile-not-derivable",
+        "The resource metadata and the authorization server's RFC 8414 metadata that it names, to show that no extension profile is published"
+      )
+    );
+    return undefined;
+  }
+  const published = publishedExtensions(document, asDocument);
+  if (published.length > 0) {
+    seen.lacks(
+      reason.control(
+        "openExtensionDeployment.registered-evidence",
+        `The deployment publishes extension profiles (${JSON.stringify(published)}) but offers no deployment with the registered evidence profile`
+      )
+    );
+    return undefined;
+  }
+  return [metadata, asMetadata] as const;
 }
 
 export async function exerciseProfile(
@@ -343,8 +403,86 @@ const discovery = defineCase(
   }
 );
 
+/**
+ * A deployment that publishes no extension profile has only Core's shapes in play (Core 2060: "It does not let a
+ * resource server add members where this specification fixes an exact shape, such as the client tombstone or an
+ * evidence item"). Its ordinary answers decide the exactness: a client tombstone after a producer deletion carries exactly
+ * Core's members, and no read served an evidence item whose shape could be widened.
+ */
+async function coreTombstoneShape(target: ResourcesFamily) {
+  const { family, close } = await deployment(target, "core-only");
+  try {
+    const seen = new Observation("Exact Core response shapes of a deployment that publishes no extension profile", true);
+    const published = await corePublishedOnly(family, seen);
+    const write = family.controls?.write;
+    if (!write) {
+      seen.lacks(
+        reason.control("resources.controls.write", "A record write and deletion for a resumed sync client tombstone")
+      );
+    }
+    if (!(published && write)) {
+      return seen.outcome();
+    }
+    const { streams, instances } = family.fixture.cast;
+    const stream = streams.primary;
+    const instanceId = instances.first;
+    const grant = await grantOf(family, [{ name: stream, fields: ["id", "title"], instanceIds: [instanceId] }]);
+    const handle = servedHandle(grant, instanceId);
+    const path = `/streams/${encodeURIComponent(stream)}/records`;
+    const { token } = grant;
+    const id = randomUUID();
+    const read = (changes_since: string) =>
+      seen.get(family, path, { token, query: { changes_since, fields: "title", limit: "100" } });
+    const isRecord = (row: Readonly<Record<string, unknown>>) =>
+      row.id === id && row.stream === stream && row.instance_id === handle && row.object === "record";
+    await write({ kind: "upsert", stream, instanceId, id, data: { id, title: "Core shape control" } });
+    const first = await read("beginning").finally(() => write({ kind: "remove", stream, instanceId, id }));
+    const live = dataOf(first).find(isRecord);
+    const checkpoint = object(first.json).next_changes_since;
+    if (!(decodedListReply(first) && live && live.deleted !== true && typeof checkpoint === "string" && checkpoint)) {
+      return seen.unobservable(
+        reason.fixture(
+          "opening-sync-checkpoint-served-profile",
+          "An opening sync checkpoint that served the control record"
+        )
+      );
+    }
+    if (Object.hasOwn(live, "evidence") && !(Array.isArray(live.evidence) && live.evidence.length === 0)) {
+      return seen.unobservable(
+        reason.fixture("served-evidence-item-registered-profile", "A served evidence item of the registered profile")
+      );
+    }
+    const next = await read(checkpoint);
+    const tombstone = dataOf(next).find((row) => isRecord(row) && row.deleted === true);
+    if (!(decodedListReply(next) && tombstone)) {
+      return seen.unobservable(
+        reason.fixture(
+          "resumed-sync-response-containing-exact",
+          "A resumed sync response containing the exact removed record's tombstone"
+        )
+      );
+    }
+    seen.expect(
+      equal(Object.keys(tombstone).sort(compareCodePoints), CLIENT_TOMBSTONE),
+      "The metadata publishes no extension profile, the live record served no evidence item, and the client tombstone kept exactly Core's members.",
+      "The client tombstone carried members outside Core's exact shape.",
+      [...published, first, next]
+    );
+    return seen.sampledOutcome(
+      "8.L2060c/profile-keeps-exact-tombstone-and-evidence-shapes",
+      "Client tombstone of a record deleted by its producer, in a deployment whose published metadata names no extension profile; no evidence item was served"
+    );
+  } finally {
+    await close();
+  }
+}
+
 const exactShapes = defineCase("profile-keeps-exact-tombstone-and-evidence-shapes", ["8.L2060c"], async (target) => {
-  const { family, close } = await deployment(target, "registered-evidence");
+  const registered = await registeredDeployment(target);
+  if (!registered) {
+    return coreTombstoneShape(target);
+  }
+  const { family, close } = registered;
   try {
     const seen = new Observation("Exact Core response shapes with a registered extension active", true);
     const {
@@ -496,28 +634,35 @@ const projection = defineCase(
   async (target) => {
     const plain = await deployment(target, "core-only");
     try {
-      const enabled = await deployment(target, "registered-evidence");
+      const enabled = await registeredDeployment(target);
       try {
         const seen = new Observation(
-          "The same frozen grant boundaries in Core-only and profile-enabled deployments",
+          enabled
+            ? "The same frozen grant boundaries in Core-only and profile-enabled deployments"
+            : "The frozen grant boundaries of a deployment that publishes no extension profile",
           true
         );
-        const {
-          captures: [capture],
-        } = await exerciseProfile(enabled.family, seen);
-        const { detail } = needed(
-          capture?.verified ? capture : undefined,
-          reason.fixture(
-            "independently-verified-operation-enabled-optional",
-            "An independently verified operation on the enabled optional profile"
-          )
-        );
+        // Core 2060: an extension "does not let a resource server exceed a projection limit ... or skip any rule that
+        // requires it to reject input". A deployment with no extension profile is held to the same limits by Core itself,
+        // so its own answers decide them once its published metadata shows that none is installed.
+        const published = enabled ? undefined : await corePublishedOnly(plain.family, seen);
+        if (!(enabled || published)) {
+          return seen.outcome();
+        }
+        const capture = enabled ? (await exerciseProfile(enabled.family, seen)).captures[0] : undefined;
+        const detail = enabled
+          ? needed(
+              capture?.verified ? capture : undefined,
+              reason.fixture(
+                "independently-verified-operation-enabled-optional",
+                "An independently verified operation on the enabled optional profile"
+              )
+            ).detail
+          : undefined;
         const core = await projectionArm(plain.family, seen);
-        const companion = await projectionArm(enabled.family, seen);
-        for (const [label, arm] of [
-          ["Core-only", core],
-          ["Profile enabled", companion],
-        ] as const) {
+        const companion = enabled ? await projectionArm(enabled.family, seen) : undefined;
+        const arms = [["Core-only", core] as const, ...(companion ? ([["Profile enabled", companion]] as const) : [])];
+        for (const [label, arm] of arms) {
           const { metadataBefore, metadata, permitted, ungranted, filter, unknown, frozen, fields, name, id, title } =
             arm;
           const closed = new Set([
@@ -569,15 +714,17 @@ const projection = defineCase(
               [ungranted, filter, unknown].every((reply) => !Object.hasOwn(object(reply.json), "data")),
             `${label} kept the metadata frozen, projected the grant and refused all three mandatory rejection probes.`,
             `${label} widened frozen metadata or field disclosure, or skipped a mandatory input refusal.`,
-            [detail, ...replies]
+            [...(detail ? [detail] : []), ...(published ?? []), ...replies]
           );
         }
         return seen.sampledOutcome(
           "8.L2060d/profile-preserves-frozen-projection-and-required-refusals",
-          "Frozen client stream metadata across a declaration revision, sparse granted record list, and rejected excessive fields, request-time filtering and unknown query member"
+          enabled
+            ? "Frozen client stream metadata across a declaration revision, sparse granted record list, and rejected excessive fields, request-time filtering and unknown query member"
+            : "Frozen client stream metadata across a declaration revision, sparse granted record list, and rejected excessive fields, request-time filtering and unknown query member, in a deployment whose published metadata names no extension profile"
         );
       } finally {
-        await enabled.close();
+        await enabled?.close();
       }
     } finally {
       await plain.close();

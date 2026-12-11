@@ -1286,6 +1286,10 @@ export function noTechnicalPreventionVerdict(
 const DELETION_BINDS =
   /^(?:if|when) the (?:app|client) offers deletion, deleting (?:inside|in) (?:it|the (?:app|client)) binds the (?:app|client) at once\.?$/iu;
 const DELETION_INSTRUCTION = /^(?:that|this|it) is an instruction, not instant physical deletion\.?$/iu;
+// Core 1299's own single sentence: "if the client offers deletion, choosing it inside the client binds the client at once
+// as an instruction, but is not instant physical deletion".
+const DELETION_AS_CORE_SENTENCE =
+  /^(?:if|when) the (?:app|client) offers deletion, choosing it inside (?:it|the (?:app|client)) binds the (?:app|client) at once as an instruction, but (?:it )?is not instant physical deletion\.?$/iu;
 const DELETION_CONTRADICTION =
   /\b(?:does not|do not|did not|will not|never) bind\b|\bbinds? only\b|\bonly binds?\b|\bnot bind at once\b|\bis instant physical deletion\b|\bdeletes? (?:the data )?(?:instantly|immediately)\b/iu;
 
@@ -1310,10 +1314,13 @@ export function deletionInstructionWording(rows: ReviewRows): ReviewWording {
   if (absent) {
     return "missing";
   }
-  const binds = sentences.some((sentence) => DELETION_BINDS.test(sentence));
-  const instruction = sentences.some((sentence) => DELETION_INSTRUCTION.test(sentence));
+  const binds = sentences.some((sentence) => DELETION_BINDS.test(sentence) || DELETION_AS_CORE_SENTENCE.test(sentence));
+  const instruction = sentences.some(
+    (sentence) => DELETION_INSTRUCTION.test(sentence) || DELETION_AS_CORE_SENTENCE.test(sentence)
+  );
   const complete = sentences.every(
-    (sentence) => DELETION_BINDS.test(sentence) || DELETION_INSTRUCTION.test(sentence)
+    (sentence) =>
+      DELETION_BINDS.test(sentence) || DELETION_INSTRUCTION.test(sentence) || DELETION_AS_CORE_SENTENCE.test(sentence)
   );
   return !unresolved && binds && instruction && complete ? "affirmative" : "review";
 }

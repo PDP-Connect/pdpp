@@ -556,7 +556,7 @@ export function legacyAssertionResults(
           },
         ];
       case "not-applicable": {
-        const { condition, recordEvidenceGap } = result.applicability ?? {};
+        const { condition, recordEvidenceGap, declaredAbsentPath } = result.applicability ?? {};
         const [first, ...rest] = result.applicability?.evidence ?? [];
         const { trigger } = item.requirement;
         const applies =
@@ -565,6 +565,19 @@ export function legacyAssertionResults(
           trigger.kind !== "unconditional" &&
           condition.coreLine === trigger.coreLine &&
           condition.condition === trigger.condition;
+        // A narrower case that measured its own path absent (discovery does not offer it, a request on it was
+        // refused) stands outside this record's trigger: it decides nothing here, and the record's other cases do.
+        if (!applies && condition && first && recordEvidenceGap && declaredAbsentPath) {
+          return [
+            {
+              caseId: item.caseId,
+              outcome: "not-applicable",
+              condition,
+              evidence: [first, ...rest],
+              absentPath: { ...declaredAbsentPath, gap: recordEvidenceGap },
+            },
+          ];
+        }
         return applies
           ? [{ caseId: item.caseId, outcome: "not-applicable", condition, evidence: [first, ...rest] }]
           : [

@@ -11,6 +11,7 @@ import { INPUT, reason } from "../report/verdict.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import { judgeDeleteProse } from "./owner-delete-prose.ts";
+import { processingArmVerdict } from "./processing-arm.ts";
 import { labelHistoryLossVerdict, loseNewestHistory } from "./lifecycle-durability.ts";
 import { judgeProseReading } from "./prose-reading.ts";
 import {
@@ -188,7 +189,9 @@ async function judgeProseNotices(
   ];
   // Core 1652 and Erasure "AS records and owner statements" require each statement: a missing one fails the case.
   const failing = verdicts.find((verdict) => verdict.kind !== "ok");
-  return failing ? fail(failing.detail) : pass();
+  // Core 1652 states the processing-grant outage consequence only for a grant with a processing permission, which an AS
+  // that supports none cannot issue (Core 1144, 2660).
+  return failing ? fail(failing.detail) : ((await processingArmVerdict(fixture)) ?? pass());
 }
 
 const erasureNotices = lifecycleCase(
@@ -246,9 +249,12 @@ const erasureNotices = lifecycleCase(
     if (wrong(first, finite.grantId, 7) || wrong(second, indefinite.grantId, null)) {
       return fail("The owner received incorrect scope, delivery, exception or permanent-outage terms.");
     }
-    return first && second
-      ? pass()
-      : notRun(reason.fixture("paired-owner-delete-captures", "The adapter could not capture both delete surfaces."));
+    if (!(first && second)) {
+      return notRun(reason.fixture("paired-owner-delete-captures", "The adapter could not capture both delete surfaces."));
+    }
+    // Core 1652 states the processing-grant outage consequence only for a grant with a processing permission, which an AS
+    // that supports none cannot issue (Core 1144, 2660).
+    return (await processingArmVerdict(fixture)) ?? pass();
   }
 );
 

@@ -19,6 +19,7 @@ export const LIFECYCLE_PROOFS = [
   ["upgrade-requires-fresh-consent-for-unlinked-family", "infer-missing-family-link"],
   ["P1-owner-withdrawal-requires-each-disposition", "preselect-disposition"],
   ["P1-owner-withdrawal-requires-each-disposition", "default-omitted-disposition"],
+  ["P1-owner-withdrawal-requires-each-disposition", "ended-grant-shown-as-ending"],
   ["P1-withdrawal-records-each-owner-disposition", "one-disposition-overrides-other"],
   ["C1a-admits-lifecycle-query-per-retry-interval", "rate-limit-too-long"],
   ["P1-keep-then-owner-erasure", "withdrawal-erases"],

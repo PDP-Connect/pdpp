@@ -5,21 +5,20 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { assessPairwiseGrantorPresence } from "../src/tests/authorization-family-grants.ts";
 
-test("a clean ordinary response does not substitute for independently observed representative evidence", () => {
-  const result = assessPairwiseGrantorPresence([{}, {}], undefined);
-  assert.equal(result.outcome, "not-run");
-  assert.equal(result.outcome === "not-run" && result.reason.code, "fixture:representative-grant-presence");
+test("grants the subject approved that omit grantors satisfy Core 1390", () => {
+  const result = assessPairwiseGrantorPresence([{}, {}, {}]);
+  assert.equal(result.outcome, "pass");
+  assert.match(JSON.stringify(result), /Each of the 3 grants the subject approved omits grantors/u);
 });
 
-test("grantors on any subject-approved grant is a failure even without a representative sample", () => {
+test("grantors on any subject-approved grant is a failure", () => {
   for (const malformedOrdinary of [{ grantors: [] }, { grantors: null }, { grantors: [{ id: "synthetic-grantor" }] }]) {
-    assert.equal(assessPairwiseGrantorPresence([{}, malformedOrdinary], undefined).outcome, "fail");
+    assert.equal(assessPairwiseGrantorPresence([{}, malformedOrdinary]).outcome, "fail");
   }
 });
 
-test("a positive pair does not erase a contradiction in another observed ordinary grant", () => {
-  const representative = { grantors: [{ id: "synthetic-grantor" }] };
-  assert.equal(assessPairwiseGrantorPresence([{}], representative).outcome, "pass");
-  assert.equal(assessPairwiseGrantorPresence([{ grantors: [] }], representative).outcome, "fail");
-  assert.equal(assessPairwiseGrantorPresence([], representative).outcome, "not-run");
+test("no observed grant decides nothing", () => {
+  const result = assessPairwiseGrantorPresence([]);
+  assert.equal(result.outcome, "not-run");
+  assert.equal(result.outcome === "not-run" && result.reason.code, "fixture:issued-grant-observation");
 });
