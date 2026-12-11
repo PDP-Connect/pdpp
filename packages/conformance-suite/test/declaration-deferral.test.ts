@@ -137,7 +137,7 @@ test("a review that issues a code for what the declaration cannot support fails 
   assert.match(reason(results["6.11-14"]), AUTHORIZATION_CODE);
 });
 
-test("5.3-7 fails under a leak and under an approval in review; AS-2a, which takes public evidence only, stays Not verified", async () => {
+test("5.3-7 fails under a leak and under an approval in review; AS-2a, which takes public evidence only, still passes on its public probe", async () => {
   for (const acceptanceFault of ["leaks-error", "approves-in-review"] as const) {
     const options = { ...OWNER, acceptanceFault };
     // biome-ignore lint/performance/noAwaitInLoops: Each fault is its own run; the order does not matter.
@@ -145,7 +145,7 @@ test("5.3-7 fails under a leak and under an approval in review; AS-2a, which tak
       recordsOf(CAPABILITIES, family(options)),
       recordsOf(UNSUPPORTED, family(options)),
     ]);
-    assert.equal(capabilities["AS-2a"]?.outcome, "not-verified", acceptanceFault);
+    assert.equal(capabilities["AS-2a"]?.outcome, "pass", acceptanceFault);
     assert.equal(unsupported["5.3-7"]?.outcome, "fail", acceptanceFault);
   }
 });
