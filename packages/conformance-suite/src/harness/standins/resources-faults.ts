@@ -329,6 +329,8 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "sync-sorts-by-key-before-instance": horizonFault("sync-sorts-by-key-before-instance"),
   // These faults act inside the owner's query engine, before a reply exists.
   "8.L2222b": () => undefined,
+  // A target that offers no owner filters refuses every filter key before it reaches the engine's predicates.
+  "owner-filters-not-offered": () => undefined,
   "8.L2235a": () => undefined,
   "8.L2236a": () => undefined,
   "8.L2236b": () => undefined,
