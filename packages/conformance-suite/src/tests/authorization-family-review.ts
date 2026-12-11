@@ -1071,7 +1071,9 @@ export function unapprovedLogoVerdict(
       return url === logoUri;
     }
   });
-  if (html?.includes(logoUri) || requestedLogo || (evidence?.logoPolicy === "denied" && evidence.visibleIconUrl)) {
+  const shownUnapproved = evidence?.visibleIconUrl === logoUri ||
+    (evidence?.logoPolicy === "denied" && Boolean(evidence.visibleIconUrl));
+  if (requestedLogo || shownUnapproved) {
     return observed(
       source,
       false,
@@ -1083,6 +1085,14 @@ export function unapprovedLogoVerdict(
     return notRunFixture(
       "browser-asset-trace-and-logo-policy-provenance",
       "A real rendered final-review capture with an independently captured ordinary browser/asset trace for the same review and the configured permitted/denied logo provenance. Without the trace, that the unapproved logo was not requested is unobserved."
+    );
+  }
+  // A URL in comments, inert markup or an embedded state object is not proof it was shown.
+  // A captured mention that disagrees with an empty visible/requested trace needs a better observation.
+  if (html.includes(logoUri)) {
+    return notRunFixture(
+      "rendered-logo-visibility",
+      "A reading of the final owner review that establishes whether the unapproved URL occurs in a visible asset."
     );
   }
   const visible = evidence.visibleIconUrl;
