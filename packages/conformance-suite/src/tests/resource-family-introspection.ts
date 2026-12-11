@@ -1001,7 +1001,8 @@ async function peerClientRead(
 }
 
 export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
-  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "8.L2014c"], async (family) => {
+  // Core 2603: "In a separated deployment, resolves every handle through `pdpp_instance_bindings`."
+  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "8.L2014c", "RS-24a"], async (family) => {
     const { instances, streams } = family.fixture.cast;
     const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
     // The owner leg uses the cooperating AS of the ordinary deployment; the peer binds the RS to another AS after it.
@@ -1030,6 +1031,10 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
           "A client list read with a missing binding."
         ),
         "8.L2014c": owner,
+        "RS-24a": seen.sampledOutcome(
+          "RS-24a/separated-reads-need-introspected-bindings",
+          "The separated client list refuses a missing binding; only that handle case is sampled."
+        ),
       },
     };
   }),
