@@ -2204,6 +2204,43 @@ it("passes with the adapter's deciding reads kept as unmarked evidence, not appe
   }
 });
 
+it("keeps the adapter's grant-integrity trial reads as unmarked evidence, not appended", async () => {
+  const server = createServer((_request, response) => {
+    response.setHeader("content-type", "application/json");
+    response.end("{}");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const live = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  try {
+    const adapter = Object.defineProperties(target("absent"), {
+      passiveOperatorEvidence: {
+        configurable: true,
+        enumerable: true,
+        value: async () => {
+          await fetch(`${live}/records?grant=corrupted`);
+          return { grantIntegrity: integrity() };
+        },
+      },
+    });
+    for (const caseId of [
+      "AS-3/corrupted-grant-record-not-accepted-wider-than-original",
+      "RS-2/corrupted-grant-record-discloses-nothing-beyond-original",
+    ]) {
+      const scenario = PASSIVE_OPERATOR_EVIDENCE_CASES.find((item) => item.caseId === caseId);
+      assert.ok(scenario, caseId);
+      // biome-ignore lint/performance/noAwaitInLoops: Cases run in order on one adapter.
+      const result = await runCase(scenario, makeContext(adapter, []));
+      assert.equal(result.outcome, "pass", `${caseId} ${JSON.stringify(result)}`);
+      const rows = "evidence" in result ? (result.evidence ?? []) : [];
+      assert.equal(rows.length, 1, caseId);
+      assert.ok(rows.every((row) => !row.appended), caseId);
+    }
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 /** The product fails the second page of the session read across the delete with 410, then a restart is read. */
 function expiredWithheldCapture(reinserted: boolean, code: string | null | false = "cursor_expired") {
   const kept = withheldCapture(reinserted);

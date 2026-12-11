@@ -18,6 +18,7 @@ import { ObservedConformanceFailure } from "../harness/observed-conformance-fail
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
+import { SECURITY_ENDING_CONDITION, securityEndingDecision } from "../requirements/applicability.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
@@ -772,7 +773,27 @@ const securityRevocation = lifecycleCase(
   "P7-security-revocation-offers-later-disposition",
   "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, _deployment, _metadata, adapter) => {
+    // Core 2777: the AS MAY end a grant for a security reason. A digest-matched declaration that this deployment never does
+    // leaves nothing for P7 to describe; a declaration the run contradicts, or one that cannot be read, decides nothing.
+    const declared = securityEndingDecision(adapter.applicability?.securityEnding);
+    if (declared.kind === "missing") {
+      return notRun(
+        reason.input(
+          INPUT.capability("security-ending"),
+          "A digest-matched observation of whether this deployment supports an AS-initiated security ending."
+        )
+      );
+    }
+    if (declared.kind === "contradicted") {
+      return fail("The observed security-ending capability contradicts the deployment's declaration.");
+    }
+    if (declared.kind === "absent") {
+      return notApplicable(
+        "The deployment declares no AS-initiated security ending, so no ending exists for P7 to present or offer a disposition for.",
+        { condition: SECURITY_ENDING_CONDITION, evidence: declared.evidence }
+      );
+    }
     if (!(fixture.securityRevoke && fixture.ownerReview)) {
       return lifecycleControlGap(
         fixture,
