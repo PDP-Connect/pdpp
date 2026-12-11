@@ -2222,6 +2222,16 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       ];
       const evidence: Evidence[] = [control.evidence];
       const served: string[] = [];
+      const labelled = (verdict: CaseVerdict): CaseVerdict =>
+        probe.isolatedControl
+          ? {
+              ...verdict,
+              observation: {
+                kind: "adapter-observed",
+                provenanceNote: `The unrecognized token kind was produced by a controlled stored-state fault (isolated control): ${probe.isolatedControl}`,
+              },
+            }
+          : verdict;
       for (const operation of operations) {
         // biome-ignore lint/performance/noAwaitInLoops: each probe is a separate authorization decision against shared target state.
         const response = await requestCore(adapter.baseUrl, path(operation.suffix), { token: probe.accessToken });
@@ -2231,12 +2241,12 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         }
       }
       if (served.length > 0) {
-        return fail(
+        return labelled(fail(
           `A token whose introspection reports the unrecognized kind 'pdpp-conformance-unknown-kind' was not refused with an authorization error: ${served.join(", ")}. Core Section 8 "Token kind extensibility": an RS receiving a \`pdpp_token_kind\` it does not recognize MUST treat the token as unauthorized for all operations defined in this specification. Serving it means applying the rules of a kind this token is not, to permissions this specification never defined.`,
           evidence
-        );
+        ));
       }
-      return pass(evidence);
+      return labelled(pass(evidence));
     },
   },
 
