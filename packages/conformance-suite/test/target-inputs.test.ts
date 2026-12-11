@@ -106,7 +106,10 @@ describe("target inputs", () => {
     );
     assert.equal(failed.find(({ caseId }) => caseId.endsWith(id))?.outcome, "fail");
     // A case that decided nothing leaves the plain need, with no pass to keep.
-    const undecided = await runFamilyAssertions(build({ outcome: "inconclusive", detail: "no list", evidence }), adapter);
+    const undecided = await runFamilyAssertions(
+      build({ outcome: "inconclusive", detail: "no list", evidence }),
+      adapter
+    );
     const rest = undecided.find(({ caseId }) => caseId.endsWith(id)) as unknown as Record<string, unknown>;
     assert.equal(rest.outcome, "not-run");
     assert.equal(rest.observedPass, undefined);
