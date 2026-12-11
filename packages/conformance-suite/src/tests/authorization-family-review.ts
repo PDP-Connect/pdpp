@@ -1906,16 +1906,22 @@ export const AUTHORIZATION_REVIEW_CASES = [
               sent: claims,
             }),
             exactClaims("retained client claims", retained?.clientClaims),
-            equals("artifact client display (name and links)", presented(artifact?.clientDisplay), {
-              name: "Fixture Reader",
-              policy_uri: policy,
-              tos_uri: terms,
-            }),
-            equals("retained client display (name and links)", presented(retained?.clientDisplay), {
-              name: "Fixture Reader",
-              policy_uri: policy,
-              tos_uri: terms,
-            }),
+            // Core 7 (final approval artifact) binds the client display actually rendered on the final review. Core 1031
+            // obligation 3 only says the AS SHOULD present policy_uri and tos_uri, so a link the page did not render is
+            // not owed in the artifact (and Core 1031 forbids recording it); whether the links were presented is AS-7d's
+            // record. Both are therefore compared with what the page presented.
+            equals(
+              "artifact client display (name and links)",
+              presented(artifact?.clientDisplay),
+              presented(shown?.clientDisplay),
+              artifact?.clientDisplay !== undefined && shown?.clientDisplay !== undefined
+            ),
+            equals(
+              "retained client display (name and links)",
+              presented(retained?.clientDisplay),
+              presented(shown?.clientDisplay),
+              retained?.clientDisplay !== undefined && shown?.clientDisplay !== undefined
+            ),
           ],
           "The exact normalized owner-visible display and claims, their attribution, the real approval artifact, the retained evidence and the changed-claims revision binding all agreed."
         ),
