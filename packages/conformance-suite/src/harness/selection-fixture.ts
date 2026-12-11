@@ -39,6 +39,8 @@ export const DECLARATION_SELECTION_FIXTURE = {
   instants: { stream: "fixture_sort_instants", cursor: "edited_at", consent: "created_at", format: "date-time" },
   period: { stream: "fixture_statements", field: "statement_day", meaning: "The statement's posted day." },
   compound: { stream: "fixture_editions", key: ["id", "edition"], components: ["Catalogue A", "Second"] },
+  /** Declares a cursor field and no consent_time_field: a time_range on it is refused. Provisioned beside the other streams. */
+  cursorOnly: { stream: "fixture_cursor_only", cursor: "updated_marker" },
   fieldFloor: {
     stream: "fixture_required_editions",
     primaryKey: ["entry_id"],
