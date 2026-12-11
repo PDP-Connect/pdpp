@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { request } from "../harness/http.ts";
-import type { IssuancePath, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
+import type { IssuancePath, LifecycleDeployment, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { notApplicable, notRun } from "../harness/runner.ts";
 import type { AssertionEvidence, DeclaredAbsentPath } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
-import { object, tokenDecision } from "./lifecycle-case.ts";
+import { capabilityAbsent, object, tokenDecision } from "./lifecycle-case.ts";
 
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const FORM = { "Content-Type": "application/x-www-form-urlencoded" } as const;
@@ -112,5 +112,55 @@ export async function measuredAbsentPath(
     ...declared.applicability,
     declaredAbsentPath,
     evidence: [...(declared.applicability.evidence ?? []), measured.discovery, measured.refusal],
+  });
+}
+
+/**
+ * A replica case on a deployment that declares no replica of its authorization history. The case is Not applicable by the
+ * declaration, and the absence is carried as a declared absent path: it decides nothing for a record whose Core sentence
+ * reads "a restore or failover" (the restore cases decide that), and it never stands as a pass. The AS's own metadata is
+ * read for a replica or failover endpoint; one that is advertised contradicts the declaration and the case is Not run.
+ * No ordinary request can show that a replica does not exist, so the refusal half names the declaration and the product
+ * code it cites, and says so: it is declared, not observable.
+ */
+export async function replicaAbsent(
+  fixture: LifecycleFixture,
+  deployment: LifecycleDeployment
+): Promise<CaseVerdict | undefined> {
+  if (!capabilityAbsent(deployment, "lifecycle-replica")) {
+    return undefined;
+  }
+  const declared = deployment.capabilities?.["lifecycle-replica"]?.source ?? "";
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  if (metadata.status !== 200) {
+    return notRun(
+      reason.input(
+        INPUT.capability("lifecycle-replica"),
+        `A replica is declared absent, but the AS metadata that would show it was not read (HTTP ${metadata.status}).`
+      )
+    );
+  }
+  const advertised = Object.entries(object(metadata.json)).find(([key, value]) =>
+    /replica|failover/iu.test(`${key} ${typeof value === "string" ? value : ""}`)
+  );
+  if (advertised) {
+    return notRun(
+      reason.input(
+        INPUT.capability("lifecycle-replica"),
+        `A replica is declared absent, but the AS metadata advertises ${advertised[0]}.`
+      )
+    );
+  }
+  return capabilityAbsent(deployment, "lifecycle-replica", {
+    path: "replica or failover of the authorization history",
+    discovery: {
+      source: fixture.metadataUrl,
+      observation: "The AS metadata document names no replica or failover endpoint.",
+    },
+    refusal: {
+      source: declared,
+      observation:
+        "Declared, not observable: no ordinary request can show that no replica exists. The deployment declares it keeps none and cites the product code above.",
+    },
   });
 }
