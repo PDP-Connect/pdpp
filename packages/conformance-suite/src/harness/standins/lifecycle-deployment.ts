@@ -52,6 +52,7 @@ export type LifecycleDefect =
   | "restore-adopts-stale-election"
   | "convey-stamps-arrival"
   | "forget-pending-delete"
+  | "ack-unrecorded-pending"
   | "package-delete-skips-ended-child"
   | "package-retry-resets-clocks"
   | "package-records-wrong-instruction-clocks"
@@ -342,6 +343,8 @@ export function createLifecycleDeployment(
       const durable = new Map<string, Grant>();
       const terminalRecords = new Map<string, unknown>();
       let failEvidence = false;
+      let failPending = false;
+      let pendingWriteFailed = false;
       let servingInstance = "primary";
       let generation = 0;
       let replica: { history: Map<string, Grant>; sequence: number } | undefined;
@@ -1037,6 +1040,14 @@ export function createLifecycleDeployment(
           let precedingGrantId: string | undefined;
           // An ending accepted while the history is not current is held, and the acknowledged position does not move.
           const held = Boolean(authoritativeHistory) || !current();
+          if (failPending && held) {
+            failPending = false;
+            pendingWriteFailed = true;
+            // The record of the request cannot be written. The fault: the request is acknowledged all the same.
+            return defect === "ack-unrecorded-pending"
+              ? { acknowledged: false, status: 200 }
+              : { acknowledged: false, status: 503 };
+          }
           for (const id of ids) {
             if (id === interrupted?.grantId) {
               pendingEnds.add(id);
@@ -1115,6 +1126,13 @@ export function createLifecycleDeployment(
               instruction: { id: grant.erasure.id ?? `erasure-${id}`, acceptedAt: grant.erasure.accepted },
             }),
           };
+        },
+        async failNextPendingActionWrite() {
+          failPending = true;
+          pendingWriteFailed = false;
+        },
+        async observePendingActionWriteFailure() {
+          return pendingWriteFailed;
         },
         async failNextTerminalEvidenceWrite() {
           failEvidence = true;
