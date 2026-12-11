@@ -865,6 +865,11 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "AS-44/D4-owner-notice-states-pending-and-no-authority",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds the served notice contradicts the no-tokens-or-processing-authority clause fails the case",
+  },
+  {
     caseId: "AS-15/rendered-client-claims-bound-with-attribution",
     proof:
       "f35-consent-review-model.test.ts: edited commitments or claims attributed to another name in the rendered review",

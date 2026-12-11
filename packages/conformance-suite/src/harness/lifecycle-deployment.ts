@@ -364,6 +364,16 @@ export interface LifecycleFixture {
    * write can take effect. Observe the boundary separately.
    */
   failNextChildWrite?: (grantId: string, mode?: "interrupt") => Promise<void>;
+  /**
+   * Make the product's record of the next owner action taken while its history is unavailable fail to write, for that one
+   * request only. The fault is made from outside the product (the file the record is kept in), never by product code.
+   */
+  failNextPendingActionWrite?: () => Promise<void>;
+  /**
+   * True when, for the request after `failNextPendingActionWrite`, the operator's own tracer shows the product's write of
+   * that record failing as made. False when it shows no such failure, and then the request decided nothing.
+   */
+  observePendingActionWriteFailure?: () => Promise<boolean>;
   /** Cause the next terminal-event currency/durability evidence write to fail before it can be acknowledged. */
   failNextTerminalEvidenceWrite?: () => Promise<void>;
   /** Freeze a disposable replica at its current history without changing the authoritative service. */

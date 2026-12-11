@@ -261,3 +261,28 @@ it("7.23-25: with no statement for an unavailable history the case is not run; w
   );
   assert.equal(wrong.name, "fail", wrong.detail);
 });
+
+const EFFECTS = "D4-owner-notice-states-pending-and-no-authority";
+const EFFECT_CLAUSES = ["action-recorded-and-pending", "issues-no-tokens-or-processing-authority", "returns-no-positive-assessments"];
+
+it("7.23-24: a reader who affirms the pending and no-authority clauses gives pass; a contradiction fails; no served statement is not run", async () => {
+  const decided = await word(
+    target(notice(DURABILITY_PROSE, PENDING_PROSE), { [PENDING]: reading(PENDING_PROSE, EFFECT_CLAUSES) }),
+    EFFECTS
+  );
+  assert.equal(decided.name, "pass", decided.detail);
+  const wrong = await word(
+    target(notice(DURABILITY_PROSE, PENDING_PROSE), {
+      [PENDING]: reading(PENDING_PROSE, EFFECT_CLAUSES, { finding: { "issues-no-tokens-or-processing-authority": "contradicted" } }),
+    }),
+    EFFECTS
+  );
+  assert.equal(wrong.name, "fail", wrong.detail);
+  const missing = await word(
+    target(notice(DURABILITY_PROSE, PENDING_PROSE), { [PENDING]: reading(PENDING_PROSE, EFFECT_CLAUSES.slice(0, 2)) }),
+    EFFECTS
+  );
+  assert.equal(missing.name, "not-verified", missing.detail);
+  const none = await word(target(notice(DURABILITY_PROSE), { [PENDING]: reading(PENDING_PROSE, EFFECT_CLAUSES) }), EFFECTS);
+  assert.equal(none.name, "not-verified", none.detail);
+});
