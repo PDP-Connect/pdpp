@@ -58,12 +58,26 @@ interface OwnerSortRead extends OperatorRead {
   readonly stream: string;
 }
 
+interface OwnerSortClientRead {
+  /** The original issued grant for the credential used by this captured read. */
+  readonly grant: unknown;
+  readonly asc: OwnerSortRead;
+}
+
 interface OwnerListSortCapture {
-  readonly client: {
-    /** The original issued grant for the credential used by this captured read. */
-    readonly grant: unknown;
-    readonly asc: OwnerSortRead;
-  };
+  /**
+   * The historical client control: one grant over both instances, or, for a deployment whose authorization server
+   * issues no grant over more than one instance of a stream, one grant per instance (`grants[i]` covers `instances[i]`).
+   */
+  readonly client:
+    | {
+        /** The original issued grant for the credential used by this captured read. */
+        readonly grant: unknown;
+        readonly asc: OwnerSortRead;
+      }
+    | {
+        readonly grants: readonly [OwnerSortClientRead, OwnerSortClientRead];
+      };
   /** Current accepted declaration facts, obtained from serving configuration independently of the lists. */
   readonly currentDeclaration: {
     readonly sourceId: string;
