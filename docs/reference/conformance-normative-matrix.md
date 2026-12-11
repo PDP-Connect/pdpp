@@ -50,7 +50,7 @@ Clauses enumerated: **792**.
 | Without a case · executable-coverage | **4** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **483** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **481** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,7 +58,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 374 | 97 | 252 | 25 |
+| authorization-server | 374 | 99 | 250 | 25 |
 | resource-server | 201 | 25 | 170 | 6 |
 | client | 132 | 44 | 86 | 2 |
 
@@ -827,8 +827,8 @@ Meets Lifecycle durability: records terminal events before acknowledging them, i
 | `7.23-20` | 1825 | MUST | black-box-http | `AS-44/D1-main-store-restore-never-revives-erased-grant`<br>`AS-44/D1a-no-authorization-code-issuance-from-restored-history`<br>`AS-44/D1a-no-device-code-issuance-from-restored-history`<br>`AS-44/D1a-no-token-redelivery-issuance-from-restored-history`<br>`AS-44/D1a-restored-token-cannot-authenticate-lifecycle-write`<br>`AS-44/D4-history-loss-pends-owner-action-and-fails-closed` | authorization-server · distinct. The issuance and lifecycle probes leave the separate prohibition on issuing processing authority unchecked.<br>The suite exercises stale restore and history loss over selected lifecycle and issuance paths. Profile issuance and additional failure domains remain unverified. | [durability-restore-enforcement](#durability-restore-enforcement) |
 | `7.23-21` | 1825 | MUST | black-box-http | `AS-44/D1-main-store-restore-never-revives-erased-grant` | — | — |
 | `7.23-22` | 1826 | MUST | client-capture | `AS-44/D4-history-loss-pends-owner-action-and-fails-closed` | authorization-server · sample. Owner revocation accepted during history loss is judged on one route; other routes are more instances.<br>Pending owner revocation with delete is exercised during main-store history loss. Other owner routes and declared loss paths remain unverified. | [durability-pending-owner-actions](#durability-pending-owner-actions) |
-| `7.23-23` | 1826 | MUST | client-capture | `AS-44/D4-history-loss-pends-owner-action-and-fails-closed` | authorization-server · distinct. The first recovered answer checks application order but does not establish durability before the initial acknowledgement.<br>The first recovered answer reflects the pending owner action. Interruption before initial acknowledgement and other persistence domains remain unverified. | [durability-pending-owner-actions](#durability-pending-owner-actions) |
-| `7.23-24` | 1826 | MUST | client-capture | `AS-44/D4-history-loss-pends-owner-action-and-fails-closed` | authorization-server · distinct. The pending owner stage is shown, but the notice's required explanation of token, processing and assessment effects is unchecked.<br>The pending owner stage is observed. The wording of the full implications for reads, processing and assessments remains review evidence. | [durability-pending-owner-actions](#durability-pending-owner-actions) |
+| `7.23-23` | 1826 | MUST | client-capture | `AS-44/D4-history-loss-pends-owner-action-and-fails-closed`<br>`AS-44/D4-pending-action-record-failure-is-not-acknowledged` | The first recovered answer reflects the pending owner action, and a request whose record failed to write is refused or kept, never acknowledged and lost. Other persistence domains remain unverified. | — |
+| `7.23-24` | 1826 | MUST | client-capture | `AS-44/D4-history-loss-pends-owner-action-and-fails-closed`<br>`AS-44/D4-owner-notice-states-pending-and-no-authority` | The pending owner stage is observed, and a reader of the served notice affirms that it says the action is recorded and pending and that no tokens, processing authority or positive assessments are issued meanwhile. | — |
 | `7.23-25` | 1826 | MUST | adapter-observed | `AS-44/D4-owner-explains-read-propagation-while-history-unavailable` | authorization-server · sample. The structured owner statement naming bounds is judged on one surface; other surfaces are more instances.<br>Under pending history loss, the structured owner statement names the bound and original cache and read deadlines. Other owner surfaces and unstructured wording remain unverified. | [durability-restore-enforcement](#durability-restore-enforcement) |
 | `7.23-26` | 1827 | MUST | adapter-observed | `AS-44/P1a-partial-multi-grant-action-records-each-grant` | authorization-server · sample. A durable result per grant in a three-grant disconnect is judged on one interruption; other owner actions are more instances.<br>Exercises one witnessed interruption of a combined ending and disposition in a three-grant disconnect, using keep and delete, owner readback, and lifecycle results after reopen and retry. It accepts either durable outcome of the unacknowledged write. Other owner actions, separate writes for one grant, and interruptions that prevent owner readback remain unverified. | [durability-pending-owner-actions](#durability-pending-owner-actions) |
 | `7.23-27` | 1827 | MUST | black-box-http | `AS-44/P1a-partial-multi-grant-action-records-each-grant` | authorization-server · sample. Completion withheld until every grant ending is recorded is judged on an owner's three-grant disconnect whose write for one grant is interrupted; other bulk actions are more instances.<br>A three-grant owner disconnect with one interrupted write demonstrates distinct pending and recorded outcomes. Other bulk owner actions remain unverified. | [durability-pending-owner-actions](#durability-pending-owner-actions) |
@@ -4118,8 +4118,6 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Record which histories are missing, all affected grants and the independently observed recovery boundary.
 
 - [`7.23-22` (line 1826)](../../packages/conformance-suite/spec/spec-core.md#lifecycle-durability) — authorization-server (the condition the clause states holds)
-- [`7.23-23` (line 1826)](../../packages/conformance-suite/spec/spec-core.md#lifecycle-durability) — authorization-server
-- [`7.23-24` (line 1826)](../../packages/conformance-suite/spec/spec-core.md#lifecycle-durability) — authorization-server
 - [`7.23-26` (line 1827)](../../packages/conformance-suite/spec/spec-core.md#lifecycle-durability) — authorization-server (the condition the clause states holds)
 - [`7.23-27` (line 1827)](../../packages/conformance-suite/spec/spec-core.md#lifecycle-durability) — authorization-server
 - [`7.23-28` (line 1827)](../../packages/conformance-suite/spec/spec-core.md#lifecycle-durability) — authorization-server

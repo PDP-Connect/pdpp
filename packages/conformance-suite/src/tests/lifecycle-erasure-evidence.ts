@@ -4,7 +4,7 @@
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import { isNonDecision } from "../harness/http.ts";
-import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -407,26 +407,41 @@ const singleDiskClaim = lifecycleCase(
   }
 );
 
+/**
+ * The owner's notice for a history that is unavailable (Core 1826). It is served only while the history is unavailable.
+ * The product's own words are served with the durability words and are read as served; where none came, the history is
+ * lost the way the D4 case loses it (an ordinary backup restore on the disposable instance) and the owner's history is
+ * read again.
+ */
+async function readPendingNotice(
+  fixture: LifecycleFixture,
+  deployment: LifecycleDeployment,
+  adapter: Parameters<typeof loseNewestHistory>[1]
+) {
+  let read = await readDurabilityNotice(fixture);
+  let variant: string | undefined;
+  if (read.view && "prose" in read.view && !read.view.pending) {
+    const lost = await loseNewestHistory(fixture, adapter, deployment);
+    if ("stopped" in lost) {
+      return { stopped: lost.stopped };
+    }
+    variant = lost.variant;
+    read = await readDurabilityNotice(fixture);
+  }
+  return { ...read, variant };
+}
+
 const readPropagation = lifecycleCase(
   "AS-44",
   "D4-owner-explains-read-propagation-while-history-unavailable",
   "While history is unavailable the owner is told read access ends within the bounded propagation period and a cached result permits reads only within its original lifetime and deadline.",
   "adapter-observed",
   async (fixture, _query, deployment, _metadata, adapter) => {
-    let read = await readDurabilityNotice(fixture);
-    let variant: string | undefined;
-    // Core 1826: the statement for a history that is unavailable is served only while it is. The product's own words
-    // are served with the durability words and are read as served; where none came, the history is lost the way the D4
-    // case loses it (an ordinary backup restore on the disposable instance) and the owner's history is read again.
-    if (read.view && "prose" in read.view && !read.view.pending) {
-      const lost = await loseNewestHistory(fixture, adapter, deployment);
-      if ("stopped" in lost) {
-        return lost.stopped;
-      }
-      variant = lost.variant;
-      read = await readDurabilityNotice(fixture);
+    const read = await readPendingNotice(fixture, deployment, adapter);
+    if ("stopped" in read) {
+      return read.stopped;
     }
-    const { view, verdict } = read;
+    const { view, verdict, variant } = read;
     if (!view) {
       return verdict;
     }
@@ -460,6 +475,49 @@ const readPropagation = lifecycleCase(
       view.propagationBoundMs <= 60_000
       ? pass()
       : fail("The owner statement misstated the original read propagation limits.");
+  }
+);
+
+const pendingEffects = lifecycleCase(
+  "AS-44",
+  "D4-owner-notice-states-pending-and-no-authority",
+  "While history is unavailable the owner is shown that the action is recorded and pending, and that the AS issues no tokens or processing authority and returns no positive assessments meanwhile.",
+  "adapter-observed",
+  async (fixture, _query, deployment, _metadata, adapter) => {
+    const read = await readPendingNotice(fixture, deployment, adapter);
+    if ("stopped" in read) {
+      return read.stopped;
+    }
+    const { view, verdict, variant } = read;
+    if (!view) {
+      return verdict;
+    }
+    if (!("prose" in view) || !view.pending) {
+      return notRun(
+        reason.fixture(
+          "owner-statement-while-history-unavailable",
+          "The owner surface served no statement for a history that is unavailable, and the case cannot make history unavailable."
+        )
+      );
+    }
+    const decided = judgeProseReading({
+      name: PENDING_READING,
+      core: "Core 1826",
+      lines: view.pending,
+      reading: deployment.proseReadings?.[PENDING_READING],
+      clauses: [
+        { id: "action-recorded-and-pending", text: "says the owner's action is recorded and pending" },
+        {
+          id: "issues-no-tokens-or-processing-authority",
+          text: "says the AS issues no tokens or processing authority for the affected grants meanwhile",
+        },
+        {
+          id: "returns-no-positive-assessments",
+          text: "says the AS returns no positive assessments for the affected grants meanwhile",
+        },
+      ],
+    });
+    return variant ? labelHistoryLossVerdict(decided, variant) : decided;
   }
 );
 
@@ -656,6 +714,7 @@ export const LIFECYCLE_ERASURE_EVIDENCE_CASES = [
   durabilityNotices,
   singleDiskClaim,
   readPropagation,
+  pendingEffects,
   compactionRestore,
   terminalPayload,
 ] as const;

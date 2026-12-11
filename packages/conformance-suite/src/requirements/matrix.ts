@@ -9522,16 +9522,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "client-capture",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "The first recovered answer checks application order but does not establish durability before the initial acknowledgement.",
-      },
-    },
-    caseIds: ["AS-44/D4-history-loss-pends-owner-action-and-fails-closed"],
+    caseIds: [
+      "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
+      "AS-44/D4-pending-action-record-failure-is-not-acknowledged",
+    ],
     gapNote:
-      "The first recovered answer reflects the pending owner action. Interruption before initial acknowledgement and other persistence domains remain unverified.",
+      "The first recovered answer reflects the pending owner action, and a request whose record failed to write is refused or kept, never acknowledged and lost. Other persistence domains remain unverified.",
   },
   {
     clauseId: "7.23-24",
@@ -9542,16 +9538,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "client-capture",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "The pending owner stage is shown, but the notice's required explanation of token, processing and assessment effects is unchecked.",
-      },
-    },
-    caseIds: ["AS-44/D4-history-loss-pends-owner-action-and-fails-closed"],
+    caseIds: [
+      "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
+      "AS-44/D4-owner-notice-states-pending-and-no-authority",
+    ],
     gapNote:
-      "The pending owner stage is observed. The wording of the full implications for reads, processing and assessments remains review evidence.",
+      "The pending owner stage is observed, and a reader of the served notice affirms that it says the action is recorded and pending and that no tokens, processing authority or positive assessments are issued meanwhile.",
   },
   {
     clauseId: "7.23-25",
