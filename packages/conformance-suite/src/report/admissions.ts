@@ -9,10 +9,11 @@ import { inapplicabilityProblem } from "../requirements/declared-outcomes.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
 import { screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
+import { publicAssessmentReport, publicEvidenceForm, withoutSourceCitations } from "./publish.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
 import { assessPlan, buildAssessmentPlan } from "./plan.ts";
 import type { NotApplicableRecord, RecordResult } from "./record-result.ts";
-import type { AssessedAssertion, AssessmentReport } from "./result.ts";
+import type { AssertionEvidence, AssessedAssertion, AssessmentReport } from "./result.ts";
 import { kindOf } from "./verdict.ts";
 
 export type AdmissionRole = "source-declaration" | "client" | "authorization-server" | "resource-server";
@@ -197,6 +198,26 @@ function observedPart(entry: PlannedRecord, byCase: ReturnType<typeof indexedAss
 }
 
 /**
+ * The row's condition and evidence are the declaration's: exactly, or, in a public view, as the one public form shows the
+ * declaration's evidence (publish.ts). A private row has to equal the declaration exactly; a public row has to equal what
+ * the public view makes of it, so a changed claim or source still fails on either view.
+ */
+function reportedBasisIsDeclared(
+  reported: { readonly condition: unknown; readonly evidence: unknown },
+  declaration: { readonly condition: unknown; readonly evidence: readonly AssertionEvidence[] },
+  report: AssessmentReport
+): boolean {
+  if (isDeepStrictEqual(reported, { condition: declaration.condition, evidence: declaration.evidence })) {
+    return true;
+  }
+  const form = publicEvidenceForm(report);
+  return isDeepStrictEqual(reported, {
+    condition: withoutSourceCitations(declaration.condition),
+    evidence: declaration.evidence.map((item) => form.basis(item, false)),
+  });
+}
+
+/**
  * A record whose target declaration shows its Core condition false. It completes the record as the report's exit code
  * already does, when the declaration cites that record's own Core condition with sourced evidence, the report carries
  * exactly that declaration, and no case of the record observed a pass or a failure the declaration would contradict.
@@ -204,7 +225,8 @@ function observedPart(entry: PlannedRecord, byCase: ReturnType<typeof indexedAss
 function declaredInapplicable(
   entry: PlannedRecord,
   row: RecordResult,
-  byCase: ReturnType<typeof indexedAssertions>
+  byCase: ReturnType<typeof indexedAssertions>,
+  report: AssessmentReport
 ): boolean {
   if (entry.kind !== "declared" || entry.declaration.kind !== "not-applicable") {
     return false;
@@ -220,10 +242,7 @@ function declaredInapplicable(
   return (
     reported?.shownBy === "declaration" &&
     inapplicabilityProblem(record, { recordId: record.id, ...declaration }) === undefined &&
-    isDeepStrictEqual(
-      { condition: reported.condition, evidence: reported.evidence },
-      { condition: declaration.condition, evidence: declaration.evidence }
-    ) &&
+    reportedBasisIsDeclared({ condition: reported.condition, evidence: reported.evidence }, declaration, report) &&
     !contradicted
   );
 }
@@ -243,13 +262,14 @@ const isErratumWarning = (row: RecordResult): boolean =>
 function notApplicableStanding(
   entry: PlannedRecord,
   row: NotApplicableRecord,
-  byCase: ReturnType<typeof indexedAssertions>
+  byCase: ReturnType<typeof indexedAssertions>,
+  report: AssessmentReport
 ): Standing | undefined {
   if (row.basis.code === "role:data-holder") {
     return entry.kind === "declared" || entry.kind === "scoped" ? "other-party" : "missing";
   }
   if ("shownBy" in row.basis && row.basis.shownBy === "declaration") {
-    return declaredInapplicable(entry, row, byCase) ? "own" : "missing";
+    return declaredInapplicable(entry, row, byCase, report) ? "own" : "missing";
   }
   return undefined;
 }
@@ -265,11 +285,12 @@ function standing(
   entry: PlannedRecord,
   row: RecordResult,
   byCase: ReturnType<typeof indexedAssertions>,
-  reviewed: ReadonlySet<string>
+  reviewed: ReadonlySet<string>,
+  report: AssessmentReport
 ): Standing {
   const { id } = entry.record;
   if (row.state === "not-applicable") {
-    const settled = notApplicableStanding(entry, row, byCase);
+    const settled = notApplicableStanding(entry, row, byCase, report);
     if (settled) {
       return settled;
     }
@@ -306,7 +327,7 @@ function assessRequired(
       row &&
       isDeepStrictEqual(row.record, entry.record) &&
       !(row.state === "selected" && row.verdict === "fail");
-    grouped[sound ? standing(entry, row, byCase, reviewed) : "missing"].push(id);
+    grouped[sound ? standing(entry, row, byCase, reviewed, report) : "missing"].push(id);
   }
   return {
     missing: grouped.missing,
@@ -553,8 +574,15 @@ function verifyReportSummary(report: AssessmentReport, plan: AssessmentPlan): bo
       signedStatements: report.signedStatements,
       ...(report.suite && { suite: report.suite }),
     });
+    // A private report's records equal the rebuilt ones. A public report's records equal what the one public view makes of
+    // them (publish.ts), so the check rebuilds from the plan and projects the same way; it accepts no other difference.
+    const publicRecords = () =>
+      publicAssessmentReport({
+        ...rebuilt,
+        ...(report.implementationStatement && { implementationStatement: report.implementationStatement }),
+      }).records;
     return (
-      isDeepStrictEqual(rebuilt.records, report.records) &&
+      (isDeepStrictEqual(rebuilt.records, report.records) || isDeepStrictEqual(publicRecords(), report.records)) &&
       rebuilt.assessmentVersion === report.assessmentVersion &&
       isDeepStrictEqual(rebuilt.counts, report.counts) &&
       rebuilt.exitCode === report.exitCode
@@ -665,7 +693,7 @@ export function assessAdmissions(
           return [];
         }
         const row = report.records.find(({ record }) => record.id === id);
-        return row && standing(entry, row, byCase, screened.covered) === "pending-statement" ? [id] : [];
+        return row && standing(entry, row, byCase, screened.covered, report) === "pending-statement" ? [id] : [];
       });
       const pendingStatements = [...required.pendingStatements, ...advisoryPending];
       registered.push(...roleBlockers(role, report, intake));
