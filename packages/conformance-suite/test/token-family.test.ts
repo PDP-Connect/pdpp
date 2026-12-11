@@ -638,7 +638,7 @@ test("an active token at its deadline fails before a later read can throw", asyn
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
-test("a second code redemption for a different grant does not fail the single-use rule", async () => {
+test("a 2xx replay with an access token fails AS-10 whatever grant id its body names", async () => {
   let redemptions = 0;
   const result = await runWithFetchRewrite(
     "AS-10/token-family-first-single-use-window",
@@ -666,10 +666,10 @@ test("a second code redemption for a different grant does not fail the single-us
     }
   );
   assert.equal(redemptions, 2);
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
-test("an unbound invalid_grant replay does not earn AS-10 credit", async () => {
+test("a plain invalid_grant replay leaves AS-10 unresolved on atomic consumption, not failed", async () => {
   let redemptions = 0;
   const result = await runWithFetchRewrite("AS-10/token-family-first-single-use-window", async (url, request) => {
     if (url.pathname !== "/token") {
@@ -1765,7 +1765,12 @@ test("an introspection expiry that is not later than issuance does not show a fi
 // The case redeems the same authorization code a second time and judges what the AS decides.
 const SINGLE_USE_CASE = "AS-10/token-family-first-single-use-window";
 
-async function runSingleUseWithRedemptions(onRepeat: (first: Response) => Response) {
+const JSON_HEADERS = { "content-type": "application/json" };
+
+async function runSingleUseWithRedemptions(
+  onRepeat: (first: Response) => Response,
+  onFresh?: (response: Response) => Response
+) {
   const testCase = TOKEN_LIFECYCLE_CASES.find((candidate) => candidate.caseId === SINGLE_USE_CASE);
   assert.ok(testCase, SINGLE_USE_CASE);
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, { clock: () => now });
@@ -1784,7 +1789,7 @@ async function runSingleUseWithRedemptions(onRepeat: (first: Response) => Respon
     }
     const response = await realFetch(input, init);
     first.set(code, response.clone());
-    return response;
+    return first.size > 1 && onFresh ? onFresh(response) : response;
   };
   try {
     return await runCaseResult(testCase, { families: { tokens: peer.tokenLifecycle } });
@@ -1797,6 +1802,26 @@ async function runSingleUseWithRedemptions(onRepeat: (first: Response) => Respon
 test("AS-10 fails an AS that issues a second access token against the consumed single-use grant", async () => {
   const result = await runSingleUseWithRedemptions((earlier) => earlier);
   assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("AS-10 does not fail a plain invalid_grant replay refusal that carries no grant id", async () => {
+  const result = await runSingleUseWithRedemptions(
+    () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400, headers: JSON_HEADERS })
+  );
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  const missing = result.outcome === "not-verified" ? result.missingInput : "";
+  assert.match(missing, /atomic first-token consumption/iu, missing);
+  assert.doesNotMatch(missing, /grant-bound|independently bound/iu, missing);
+});
+
+test("AS-10 leaves the issuance part unresolved when the fresh contrast code is refused too", async () => {
+  const result = await runSingleUseWithRedemptions(
+    () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400, headers: JSON_HEADERS }),
+    () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400, headers: JSON_HEADERS })
+  );
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  const missing = result.outcome === "not-verified" ? result.missingInput : "";
+  assert.match(missing, /fresh grant/iu, missing);
 });
 
 test("AS-10 is Not verified, not failed, when the second issuance attempt gets no decision", async () => {
