@@ -13,6 +13,7 @@
 // another case, or a new one, must observe it.
 
 import type { FamilyAdapters } from "../harness/family.ts";
+import { REPRESENTATIVE_APPROVAL_CASE_RECORDS } from "../requirements/representative-case-records.ts";
 import type { CaseVerdict, FamilyCase } from "../harness/runner.ts";
 import type { CaseVerdictForRecord } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
@@ -66,6 +67,7 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
 
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
 export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly string[]; sample?: string }>> = {
+  ...Object.fromEntries(Object.entries(REPRESENTATIVE_APPROVAL_CASE_RECORDS).map(([caseId, id]) => [id, { caseIds: [caseId] }])),
   "4.7-23": {
     caseIds: [
       "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
