@@ -613,10 +613,20 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     const served = record(await read(source.id, "view-field-membership"));
     const servedStream = Array.isArray(served.streams) ? record(served.streams[0]) : {};
     const retained = isDeepStrictEqual(servedStream.views, withView("title").streams[0]?.views);
-    // AS-12 is a refusal duty: an admitted out-of-schema view breaks it whatever the control did. A valid view that
-    // is not admitted and read back unchanged shows no refusal that the missing field caused.
+    // Core 916 makes a declared view a publisher's suggestion, and Core 2525 forbids only the AS defining a view with
+    // fields absent from the schema. Core lists the declarations an AS must reject (required, display.fields, time
+    // fields) and a view is not among them. Admitting the suggestion therefore breaks nothing: an AS that keeps the
+    // document as accepted (5.10-4 requires it) and defines no such view conforms. Whether it defines one is judged on
+    // the views it publishes and resolves (AS-12/view-within-declared-schema), not on admission, so this case reaches a
+    // verdict only when the target refuses the suggestion.
     if (outside === "accepted") {
-      return observed("Declaration admission", false, "", "A view naming a field absent from the schema was admitted.");
+      return {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "owner-view-definition",
+          "The target admitted the out-of-schema view as a publisher's suggestion, which Core 916 permits. Admission shows no view defined by the AS; the AS-12 duty is judged on its published and resolved views."
+        ),
+      };
     }
     if (valid !== "accepted" || !retained) {
       const detail = `A valid view the target admits and reads back unchanged: the control was ${valid}${valid === "accepted" ? " but read back changed" : ""}, so the refusal of the out-of-schema view cannot be attributed to its missing field`;

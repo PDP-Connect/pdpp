@@ -173,7 +173,7 @@ test("the retention-form refusal is Not verified when the P7D control is refused
   }
 });
 
-test("AS-12 is Not verified when the valid view is not admitted, and fails when the outside view is", async () => {
+test("AS-12 is Not verified when the valid view is not admitted, and is not failed by admitting the outside suggestion", async () => {
   const run = (admit: (document: unknown) => "accepted" | "rejected", read: unknown) =>
     authorizationCase("AS-12/authorization-family-declared-view-field-membership").run({
       declarations: {
@@ -189,7 +189,7 @@ test("AS-12 is Not verified when the valid view is not admitted, and fails when 
     JSON.stringify(refusesAll)
   );
   const admitsOutside = await run((document) => (view(document) === "outside" ? "accepted" : "rejected"), undefined);
-  assert.ok("outcome" in admitsOutside && admitsOutside.outcome === "fail", JSON.stringify(admitsOutside));
+  assert.ok("outcome" in admitsOutside && admitsOutside.outcome === "not-run", JSON.stringify(admitsOutside));
 });
 
 test("AS-12 admits the control and the outside view at one declaration_version and judges only the view", async () => {
@@ -218,8 +218,8 @@ test("AS-12 admits the control and the outside view at one declaration_version a
   assert.ok("outcome" in conforming && conforming.outcome === "pass", JSON.stringify(conforming));
   assert.equal(new Set(versions).size, 1);
   stored.clear();
-  const faulty = await run(true);
-  assert.ok("outcome" in faulty && faulty.outcome === "fail", JSON.stringify(faulty));
+  const advisory = await run(true);
+  assert.ok("outcome" in advisory && advisory.outcome === "not-run", JSON.stringify(advisory));
 });
 
 /** A legacy selection fixture: the control is refused, and each variant is answered by `variant`. */
