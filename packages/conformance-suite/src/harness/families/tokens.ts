@@ -21,7 +21,8 @@ export type TokenRoute =
   | "Token introspection"
   | "Owner approval callback"
   | "Owner erasure confirmation"
-  | "Owner action ending grants";
+  | "Owner action ending grants"
+  | "Credential store inspection";
 
 interface Capture {
   readonly decoded: boolean;
@@ -87,6 +88,15 @@ export class TokenFamilyCapture {
       route: "Owner action ending grants",
       decoded: listed !== undefined && typeof result?.complete === "boolean",
       observation: `HTTP ${status}; result complete=${String(result?.complete)}; grants listed=${String(listed)}.`,
+    });
+  }
+
+  /** An authorized inspection of the credential store: only how many credentials were inspected and how they were kept. */
+  storageInspection(storage: NonNullable<CapturedLifecycleDuties["storage"]>): void {
+    this.exchanges.push({
+      route: "Credential store inspection",
+      decoded: Number.isSafeInteger(storage.inspected) && storage.inspected > 0,
+      observation: `Credentials inspected=${storage.inspected}; representation=${storage.representation}.`,
     });
   }
 
