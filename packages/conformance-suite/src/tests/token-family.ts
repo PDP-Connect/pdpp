@@ -1947,6 +1947,20 @@ function combinedStatedLifetime(first: AssertionOutcome, successor: AssertionOut
   return first;
 }
 
+export function continuousRenewalWitness(
+  expiry: AssertionOutcome,
+  renewal: AssertionOutcome,
+  successor: AssertionOutcome | undefined
+): AssertionOutcome {
+  const decided = [expiry, renewal, successor].filter((value) => value !== undefined);
+  return decided.find(({ outcome }) => outcome === "fail") ??
+    decided.find(({ outcome }) => outcome !== "pass") ??
+    (successor ?? {
+      outcome: "not-run",
+      reason: reason.fixture("renewal-expiry-witness", "Independently observed finite expiry of the renewed access token."),
+    });
+}
+
 const finiteExpiration = defineCase(
   "AS-35",
   "token-family-continuous-token-finite-expiration",
@@ -1997,7 +2011,7 @@ const finiteExpiration = defineCase(
     return {
       byRecord: {
         "AS-35": expiry,
-        "7-1484-4": expiry,
+        "7-1484-4": continuousRenewalWitness(expiry, renewed, successorExpiry),
         "AS-35b": sentence,
         "7-1484-4b": sentence,
         ...expiryFields,
@@ -3805,6 +3819,17 @@ function clientBindingEntries(
   );
 }
 
+/** Match the Core single-grant answer to the actual grant issued by the AS. */
+export function issuedIntrospectionGrantMatches(
+  issued: Readonly<Record<string, unknown>>,
+  details: readonly unknown[]
+): boolean | undefined {
+  if (!text(issued.grant_id)) return undefined;
+  const detail = object(details[0]);
+  return details.length === 1 && detail.type === "https://pdpp.dev/data-access" &&
+    isDeepStrictEqual(detail.grant, issued);
+}
+
 /**
  * 8.L1995a and its siblings: the members an introspection response carries, each judged on one positive
  * response. The RS-facing bindings are judged on this same RS-channel answer for 8.L2002a only; AS-18b is
@@ -3869,13 +3894,17 @@ const introspectionMembers = defineCase(
           ROUTE
         ),
         "8.L2001a": capture.attach(
-          member(
-            details.length === 1 &&
-              object(details[0]).type === "https://pdpp.dev/data-access" &&
-              grantSchemaViolations(object(details[0]).grant).length === 0,
-            "The Core token's one authorization_details element carried its complete client-visible grant schema.",
-            "The Core token's authorization_details did not carry one complete client-visible Core grant."
-          ),
+          issuedIntrospectionGrantMatches(granted.grant, details) === undefined
+            ? {
+                outcome: "not-run",
+                reason: reason.fixture("issued-client-grant-identity", "The issued Core grant to compare with its introspection detail."),
+              }
+            : member(
+                issuedIntrospectionGrantMatches(granted.grant, details) === true &&
+                  grantSchemaViolations(object(details[0]).grant).length === 0,
+                "The one Core authorization detail carried the exact client-visible grant that was issued.",
+                "The authorization detail was missing, repeated, malformed, or differed from the issued Core grant."
+              ),
           "case",
           ROUTE
         ),
