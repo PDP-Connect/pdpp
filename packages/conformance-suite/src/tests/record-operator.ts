@@ -632,6 +632,64 @@ function checkWindowExitDelta(
       );
 }
 
+/**
+ * The state a previously usable horizon needs is lost by restoring a whole-store copy taken before the horizon's records
+ * were written (Core 315, 321, 2599). The restored store never held that horizon, so the checkpoint names history it
+ * does not have.
+ */
+async function checkUnavailableHistory(context: CaseContext) {
+  const arranged = await openEmptyOperator(context, "mutable_state");
+  if (!arranged) {
+    return notRun(
+      reason.control(
+        "seed",
+        "Requires an independently observed empty mutable-state instance using the normal producer path."
+      )
+    );
+  }
+  const { fixture, read } = arranged;
+  const { wholeStore } = fixture;
+  if (!wholeStore) {
+    return notRun(
+      reason.control(
+        "restart",
+        "Losing history needs a whole-store backup taken before the checkpoint and restored afterwards; the deployment offers no such control. Partial history loss is not allowed under the restore ruling."
+      )
+    );
+  }
+  const backup = await arrange("copy the whole store", () => wholeStore.capture());
+  const original = sample(fixture.stream, "original");
+  if ((await arrange("insert the original record", () => fixture.write(original))) !== "accepted") {
+    return notRun(
+      reason.productAnswered("recordOperatorFixture.write", "The fixture did not accept its initial valid record.")
+    );
+  }
+  const opened = await read.sync("beginning");
+  const baseline = terminal(opened);
+  const evidence = [opened.evidence];
+  if (!baseline?.records.some((row) => row.id === original.key)) {
+    return inconclusive("A complete opening session that includes the record written after the copy.", evidence);
+  }
+  const usable = await read.sync(baseline.checkpoint);
+  evidence.push(usable.evidence);
+  if (!terminal(usable)) {
+    return inconclusive("A completed session from the checkpoint while its history was still held.", evidence);
+  }
+  await arrange("restore the whole store copy", () => wholeStore.restore(backup));
+  const lost = await read.sync(baseline.checkpoint);
+  evidence.push(lost.evidence);
+  if (isCursorExpired(lost)) {
+    return pass(evidence);
+  }
+  if (isNonDecision(lost.status)) {
+    return inconclusive(`HTTP ${lost.status} did not decide the checkpoint presented after the restore.`, evidence);
+  }
+  return fail(
+    "The checkpoint was accepted after the store lost the history it named, instead of returning 410 cursor_expired.",
+    evidence
+  );
+}
+
 export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-7/consent-time-update-outside-window-emits-tombstone",
@@ -739,14 +797,6 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
     clauseId: "4.4-7",
     observation: { kind: "adapter-observed" },
     assertion: "Losing the state needed for a previously usable horizon returns 410 cursor_expired.",
-    run: () =>
-      Promise.resolve(
-        notRun(
-          reason.control(
-            "restart",
-            "A whole-store backup taken before the checkpoint needs restart.backup at a chosen moment; the deployment offers no such control. Partial history loss is not allowed under the restore ruling."
-          )
-        )
-      ),
+    run: checkUnavailableHistory,
   },
 ];

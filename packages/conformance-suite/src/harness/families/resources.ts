@@ -12,6 +12,7 @@ import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
 import type { ResourceCollectionTimeline } from "../resource-collection.ts";
 import type { ProvenanceClass, ResourceProvenanceProbe } from "../resource-provenance.ts";
 import type { ResourceReviewReceipts } from "../resource-review-receipts.ts";
+import type { WholeStoreBackup } from "../whole-store-backup.ts";
 
 /** Selects a fixture exchange without changing its Core query parameters. */
 export const RESOURCE_PROBE_HEADER = "x-pdpp-conformance-control";
@@ -540,6 +541,11 @@ export interface ResourceSyncHistory {
   readonly loseHistory: (checkpoint: string) => void | Promise<void>;
   readonly now: () => number;
   readonly retentionSeconds: number;
+  /**
+   * The operator's whole-store backup and restore of a throwaway deployment. When present, a case loses history by
+   * restoring a copy taken before the checkpoints it later presents (Core 315, 2599) instead of pruning one baseline.
+   */
+  readonly wholeStore?: WholeStoreBackup;
 }
 
 export type ResourceFailureKind =
