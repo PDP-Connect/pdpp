@@ -4154,14 +4154,12 @@ const SECTION_6: readonly ClauseEntry[] = [
         reason: "Other public invalidities are other instances of the same error-binding duty.",
       },
     },
-    caseIds: [
-      "AS-2/undeclared-stream-refused",
-      "AS-2/undeclared-field-refused",
-      "AS-2/unrecognized-preset-refused",
-      "AS-2/nonexistent-field-refused",
-    ],
+    // The four AS-2 declaration cases refuse a stream, field or preset the declaration lacks. Where acceptance is private
+    // they run in authenticated review and measure 6.12-8 (below); where capabilities are public they measure AS-2a. Neither
+    // shows that the binding's required error is preserved for an ordinary public invalidity, which is what this clause says.
+    caseIds: [],
     gapNote:
-      "Requires independently public source capabilities. The unmapped AS-2/declared-field-accepted case is a positive staging control. Private eligibility and other public invalidities are unobserved.",
+      "No case measures it yet: it needs a protocol-validation control, before the declaration-dependent cases, that sends ordinary public-invalid detail grammar with valid client, redirect and resource setup and requires each supported binding's exact structured error. The AS-2 declaration cases do not stand in for it.",
   },
   {
     clauseId: "6.12-4",
@@ -4263,9 +4261,13 @@ const SECTION_6: readonly ClauseEntry[] = [
     caseIds: [
       "AS-53/required-ineligible-stream-denies-and-optional-is-unapproved",
       "AS-54/private-ineligibility-looks-like-owner-decline",
+      "AS-2/undeclared-stream-refused",
+      "AS-2/undeclared-field-refused",
+      "AS-2/unrecognized-preset-refused",
+      "AS-2/nonexistent-field-refused",
     ],
     gapNote:
-      "Covers a synthetic unavailable instance. Repeat with an unavailable source and a privately accepted declaration whose stream capability does not match the valid request.",
+      "Covers a synthetic unavailable instance, and a stream, field or preset the declaration lacks sent where acceptance is private (the AS-2 cases refuse entry-time invalid_authorization_details as a failure there). Repeat with an unavailable source and a privately accepted declaration whose stream capability does not match the valid request.",
   },
   {
     clauseId: "6.12-9",
