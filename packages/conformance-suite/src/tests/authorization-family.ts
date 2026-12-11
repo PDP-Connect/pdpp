@@ -504,6 +504,15 @@ const publicRegistration = defineAuthorizationCase(
   }
 );
 
+/** An issued time constraint must witness the exact bounds the fixture supplied. */
+export function preservesRequestedBounds(
+  issued: Readonly<Record<string, unknown>>,
+  requested: Readonly<Record<string, string>>
+): boolean {
+  return Object.keys(requested).length > 0 &&
+    ["since", "until"].every((bound) => issued[bound] === requested[bound]);
+}
+
 export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   publicRegistration,
   pushedRequestBinding,
@@ -963,9 +972,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             evidence
           );
         const constraints = [onDate, onInstant];
-        // A bound the issued constraint carries must equal the bound the client sent: a converted or rounded one differs.
-        const boundsKept = (issued: Readonly<Record<string, unknown>>, requested: Readonly<Record<string, string>>) =>
-          Object.entries(requested).every(([bound, value]) => issued[bound] === undefined || issued[bound] === value);
+        // A missing bound does not witness a request that explicitly supplied it.
         // Core 2543: "Each bound has that type." A bound the AS narrowed or restated is still of that type.
         const DATE_BOUND = /^\d{4}-\d{2}-\d{2}$/u;
         const DATE_TIME_BOUND = /^\d{4}-\d{2}-\d{2}t\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:z|[+-]\d{2}:\d{2})$/iu;
@@ -981,13 +988,13 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           ).time_constraint
         );
         const keptExactly =
-          boundsKept(onDate, DATE_RANGE) &&
-          boundsKept(onInstant, INSTANT_RANGE) &&
-          boundsKept(onHourWide, SUB_MILLISECOND_HOUR_RANGE);
+          preservesRequestedBounds(onDate, DATE_RANGE) &&
+          preservesRequestedBounds(onInstant, INSTANT_RANGE) &&
+          preservesRequestedBounds(onHourWide, SUB_MILLISECOND_HOUR_RANGE);
         const boundsSuccess =
           "Each issued bound is the bound the client sent, with its zone and fractional digits unchanged.";
         const boundsFailure =
-          "An issued bound differs from the bound the client sent: it was converted to another zone or rounded.";
+          "An issued bound is missing or differs from the exact bound the client sent.";
         return {
           byRecord: {
             "AS-27f": verdictOf(
@@ -1007,11 +1014,12 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             "6.R1262-4": verdictOf(keptExactly, boundsSuccess, boundsFailure),
             // Core 7-1402-4: the frozen { field, type, since?, until? } names only those members and its declared field.
             "7-1402-4": verdictOf(
-              constraints.every((constraint) =>
-                Object.keys(constraint).every((member) => ["field", "type", "since", "until"].includes(member))
-              ) &&
-                onDate.field === FIXTURE.timeField &&
-                onInstant.field === FIXTURE.instantField,
+              keptExactly &&
+                constraints.every((constraint) =>
+                  Object.keys(constraint).every((member) => ["field", "type", "since", "until"].includes(member))
+                ) &&
+                onDate.field === FIXTURE.timeField && onDate.type === "date" &&
+                onInstant.field === FIXTURE.instantField && onInstant.type === "date-time",
               "Each issued time_constraint is the frozen { field, type, since, until } of its declared time field.",
               "An issued time_constraint has a member beyond field, type, since and until, or names another field."
             ),
@@ -1034,14 +1042,15 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             ),
             // Core 7-1402-7: each bound has the constraint's type.
             "7-1402-7": verdictOf(
-              [
+              keptExactly && [
                 { constraint: onDate, type: "date" },
                 { constraint: onInstant, type: "date-time" },
               ].every(({ constraint, type }) =>
+                constraint.type === type &&
                 [constraint.since, constraint.until].every((bound) => bound === undefined || boundMatches(bound, type))
               ),
               "Each issued bound has the type of its time_constraint.",
-              "An issued bound does not have the type of its time_constraint."
+              "A requested bound is missing, changed, or does not have the declared constraint type."
             ),
           },
         };
