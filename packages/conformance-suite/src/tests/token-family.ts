@@ -4698,17 +4698,6 @@ const changedRetry = defineCase(
   undefined
 );
 
-const restoredHistory = defineCase(
-  "AS-44a",
-  "token-family-restored-history-fails-closed",
-  async () =>
-    needsInput(
-      "A restore fixture: the terminal-event history restored from a backup or with a lost suffix, through a declared restore path, followed by lifecycle queries, introspection and refresh"
-    ),
-  ["AS-44d", "AS-44e", "D4-1", "D4-3", "D4-6", "D4-7", "D4-8", "D4-9", "D4-10"],
-  "every-record"
-);
-
 const unavailableHistory = defineCase(
   "AS-44g",
   "token-family-history-unavailable-owner-requests",
@@ -4717,17 +4706,6 @@ const unavailableHistory = defineCase(
       "A fixture that takes the terminal-event history out of service, sends an owner revocation, disposition or erasure request, then re-establishes the history"
     ),
   ["7.23-22b", "7.23-23b", "D4-4"],
-  "every-record"
-);
-
-const restoreAcrossPaths = defineCase(
-  "D1-1",
-  "token-family-restore-across-issuance-paths",
-  async () =>
-    needsInput(
-      "A restore fixture: a backup in which an acknowledged revocation's grant and tokens are live, restored, then refresh, code and device exchanges, minted-token re-delivery, a package fan-out call, a lifecycle write and introspection"
-    ),
-  ["D1-2", "D1-4", "D1a-1", "D1a-2", "D1a-3", "D1a-4", "D1a-6", "D1a-8"],
   "every-record"
 );
 
@@ -4830,9 +4808,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   sharedCredentialEnding,
   receiptTimeView,
   changedRetry,
-  restoredHistory,
   unavailableHistory,
-  restoreAcrossPaths,
   durabilityStatement,
   eventRecording,
   perGrantResults,

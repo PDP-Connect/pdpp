@@ -1096,12 +1096,37 @@ async function firstRecoveredAnswer(
   }
 }
 
+/**
+ * The history loses its newest part (Core 2689, second variant). Where the deployment declares a backup and a restore,
+ * the owner ends a scratch grant through the ordinary route, so the evidence moves ahead, and the operator restores the
+ * backup taken just before: the grant under test is still in the restored history, which is behind the evidence. A grant
+ * is not lost with it, so an owner action accepted meanwhile can be applied to it when the history is back. Without those
+ * controls the deployment's own `loseHistory` is used. Returns the Not run verdict when the restore cannot be made.
+ */
+async function loseNewestHistory(
+  fixture: LifecycleFixture,
+  adapter: Parameters<typeof restoreFromBackup>[1],
+  deployment: LifecycleDeployment
+): Promise<CaseVerdict | undefined> {
+  const { captureMain, issue, ownerEnd, loseHistory } = fixture;
+  if (!(captureMain && fixture.restoreMain)) {
+    await loseHistory?.();
+    return undefined;
+  }
+  const snapshot = await captureMain();
+  const scratch = await issue({});
+  if (!(scratch && (await ownerEnd([scratch.grantId], { [scratch.grantId]: "keep" })).acknowledged)) {
+    return notRun(reason.fixture("acknowledged-scratch-ending", "A scratch grant ended through the ordinary route to move the evidence ahead."));
+  }
+  return await restoreFromBackup(fixture, adapter, deployment, snapshot, scratch.grantId, "database-only");
+}
+
 const historyLoss = lifecycleCase(
   "AS-44",
   "D4-history-loss-pends-owner-action-and-fails-closed",
   "D4. During a detected history loss the AS fails closed, records the owner's pending revocation and applies it before the first recovered answer.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, deployment, _metadata, adapter) => {
     const { loseHistory, restoreAuthoritativeHistory, ownerReview, exchangeRefresh, introspect } = fixture;
     if (!(loseHistory && restoreAuthoritativeHistory && ownerReview && exchangeRefresh && introspect)) {
       return lifecycleControlGap(
@@ -1124,7 +1149,10 @@ const historyLoss = lifecycleCase(
     // On the product's real clock the loss happens now; the ending the owner's pending action gets lies between now
     // and the moment history is back.
     const lossAt = clock.real ? Date.now() : clock.T0 + 2 * clock.HOUR;
-    await loseHistory();
+    const stopped = await loseNewestHistory(fixture, adapter, deployment);
+    if (stopped) {
+      return stopped;
+    }
     const unavailable = await query(grant);
     const unavailableVerdict =
       unavailable.status === 503 &&
@@ -1151,8 +1179,12 @@ const historyLoss = lifecycleCase(
         );
       }
       // Neither answer authorized anything, but a refusal not decoded decides nothing. Later observed failures still win.
+      // Core 1825: a refresh answered `temporarily_unavailable` with no credential is the fail-closed refusal, counted
+      // beside the owner's history read that shows the history is not current.
+      const closed =
+        exchanged === "refused" ? undefined : await failedClosedAfterRestore(fixture, exchange.status, exchange.tokenResponseBody);
       const undecided =
-        exchanged !== "refused" ||
+        !(exchanged === "refused" || closed?.decided) ||
         !(introspection.active === false || introspection.error === "temporarily_unavailable");
       const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
       const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
