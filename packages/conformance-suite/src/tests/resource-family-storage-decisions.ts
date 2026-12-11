@@ -298,7 +298,7 @@ async function expiredByRestore(family: ResourcesFamily) {
   seen.cite(describeResourceExchange(resumed));
   seen.cite(describeResourceExchange(fresh));
   seen.cite(
-    "The operator restored a whole-store copy taken before the checkpoint was issued, so the history it names was lost."
+    "The 410 was produced by controlled history loss (isolated control): the operator restored a whole-store copy taken before the checkpoint was issued. This product does not expire checkpoints by age; deleting the connection answers instance_unavailable first, and only an owner source reset erases history (pdpp-records-sqlite-store.ts:1593, 1893)."
   );
   return judgeEnvelope(seen, reply, "cursor_expired");
 }
