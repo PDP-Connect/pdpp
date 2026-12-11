@@ -176,6 +176,13 @@ describe("RS-32a staged-schema case: an observed wrong denial wins over an uncon
     const result = await runStaged((present) => (present ? [allowed, denied[0]] : [allowed]), right);
     assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
+  it("passes when the other denied field stays declared in both states and only the changed field moves", async () => {
+    const result = await runStaged(
+      (present) => (present ? [allowed, denied[1], denied[0]] : [allowed, denied[1]]),
+      right
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  });
   it("leaves the case unverified when the product's schema never changed, whatever the arranging step reports", async () => {
     const result = await runStaged(() => [allowed], right);
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
