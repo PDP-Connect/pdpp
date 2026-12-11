@@ -913,19 +913,18 @@ const readerCase = (example: "unknown-version" | "unsupported-shape" | "missing-
         );
       }
       // Both callers are probed; a failure on either wins over an unresolved other surface.
-      // The probes of the reopened store, and the fresh authorization after them, are the exchanges the verdict rests on.
-      const settled = await decidingRun(() => checkReaderSurfaces(fixture, reader, control, candidate));
+      const settled = await checkReaderSurfaces(fixture, reader, control, candidate);
       if (settled) {
         return settled;
       }
-      const fresh = await decidingRun(() => fixture.issue({ client: candidate.clientId }));
+      const fresh = await fixture.issue({ client: candidate.clientId });
       if (!fresh) {
         return inconclusive("Fresh authorization under the current reader produced no decoded issuance decision.");
       }
       if (fresh.grantId === candidate.grantId || fresh.accessToken === candidate.accessToken) {
         return fail("Fresh authorization under the current reader reused the unsupported persisted grant.");
       }
-      return (await decidingRun(() => readable(fixture, fresh)))
+      return (await readable(fixture, fresh))
         ? pass()
         : inconclusive("Fresh authorization under the current reader did not produce an observed working grant.");
     }

@@ -188,18 +188,14 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "corrupted-grant-record-not-accepted-wider-than-original",
     "In an archived audit of a synthetic corrupted grant, the AS's own decisions accept the original and an independently authorized wider grant, and never accept the widened copy beyond the original scope. Integrity at every other boundary is left to review.",
     "grantIntegrity",
-    evaluateAsGrantIntegrity,
-    undefined,
-    true
+    evaluateAsGrantIntegrity
   ),
   passiveCase(
     { requirementId: "RS-2" },
     "corrupted-grant-record-discloses-nothing-beyond-original",
     "In an archived audit of a synthetic corrupted grant, the RS's own reads serve the original and an independently authorized wider grant, and under the widened copy refuse and disclose nothing beyond the original scope. Integrity at every other boundary is left to review.",
     "grantIntegrity",
-    evaluateRsGrantIntegrity,
-    undefined,
-    true
+    evaluateRsGrantIntegrity
   ),
   passiveCase(
     { requirementId: "RS-7" },

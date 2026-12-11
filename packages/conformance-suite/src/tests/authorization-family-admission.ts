@@ -675,21 +675,16 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         text(before.body.access_token),
         reason.fixture("issued-grant-observation", "Previously issued access token")
       );
-      // The exchanges made from here on (the introspections, the fresh authorization, and the target's answers while it
-      // started on the damaged store) are the ones the verdict rests on.
-      const { active } = record(await decidingRun(() => introspect(previous)));
-      const wrongVersion = await decidingRun(() => load({ version: "unsupported", grants: [before.grant] }));
+      const { active } = record(await introspect(previous));
+      const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
       // A target that refuses by not serving gives no route or introspection to probe: nothing was introspected or
       // handled, and its own diagnostic says the state was refused.
       const noService = typeof wrongVersion === "object";
-      const route = noService
-        ? undefined
-        : await restoredRouteDecision(await decidingRun(() => client.submit([selection()])));
-      const blockedRead = noService ? false : record(await decidingRun(() => introspect(previous))).active;
-      const wrongShape = await decidingRun(() => load({ version: "0.1", grants: "malformed" }));
-      const recovered = await decidingRun(() => load({ version: "0.1", grants: [] }));
-      const afterRecovery = record(await decidingRun(() => introspect(previous))).active;
-      const fresh = await decidingRun(() => issue(family, selection()));
+      const route = noService ? undefined : await restoredRouteDecision(await client.submit([selection()]));
+      const blockedRead = noService ? false : record(await introspect(previous)).active;
+      const wrongShape = await load({ version: "0.1", grants: "malformed" });
+      const recovered = await load({ version: "0.1", grants: [] });
+      const fresh = await issue(family, selection());
       const refused = (loaded: boolean | { readonly diagnostic: string }) => loaded !== true;
       const diagnostics = [wrongVersion, wrongShape]
         .flatMap((loaded) => (typeof loaded === "object" ? [loaded.diagnostic] : []))
@@ -702,7 +697,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
           blockedRead === false &&
           refused(wrongShape) &&
           recovered === true &&
-          afterRecovery === false &&
+          record(await introspect(previous)).active === false &&
           fresh.response?.status === 200 &&
           fresh.grant.grant_id !== before.grant.grant_id,
         `Unsupported version and malformed state fail closed${diagnostics ? ` (target diagnostic: ${diagnostics})` : ""}, and a clean replacement requires fresh consent.`,
@@ -721,15 +716,14 @@ export const AUTHORIZATION_ADMISSION_CASES = [
               text(fresh.body.access_token),
               reason.fixture("issued-grant-observation", "Freshly issued access token")
             );
-            const activeBefore = record(await decidingRun(() => introspect(issued))).active === true;
+            const activeBefore = record(await introspect(issued)).active === true;
             const grantId = requiredObservation(
               text(fresh.grant.grant_id),
               reason.fixture("issued-grant-observation", "Freshly issued grant id")
             );
-            const loaded = await decidingRun(() => dropBinding(grantId));
-            const stillActive =
-              typeof loaded === "object" ? false : record(await decidingRun(() => introspect(issued))).active === true;
-            const kept = await decidingRun(() => load({ version: "0.1", grants: [] }));
+            const loaded = await dropBinding(grantId);
+            const stillActive = typeof loaded === "object" ? false : record(await introspect(issued)).active === true;
+            const kept = await load({ version: "0.1", grants: [] });
             return observed(
               "The grant's introspection before and after its stored binding fact was removed",
               activeBefore && !stillActive && kept === true,
