@@ -1391,7 +1391,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 942,
+      condition: "When retrieving a declaration",
+      capability: "declaration-retrieval",
+    },
     text: "Retrieves declarations over HTTPS without ambient credentials.",
   },
   {
@@ -1401,7 +1406,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 942,
+      condition: "When retrieving a declaration",
+      capability: "declaration-retrieval",
+    },
     text: "Validates every redirect and final URL against its accepted pointer and network policy.",
   },
   {
@@ -1411,7 +1421,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 942,
+      condition: "When retrieving a declaration",
+      capability: "declaration-retrieval",
+    },
     text: "Validates the destination immediately before each connection and connects only to that validated address.",
   },
   {
@@ -1421,7 +1436,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 942,
+      condition: "When retrieving a declaration",
+      capability: "declaration-retrieval",
+    },
     text: "Rejects automatic remote-schema retrieval and fails closed on any failed check, as Section 5 requires.",
   },
   {

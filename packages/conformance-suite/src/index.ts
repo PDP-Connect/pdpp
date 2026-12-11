@@ -281,6 +281,7 @@ export {
   suiteError,
 } from "./harness/runner.ts";
 export type {
+  DeclarationActivity,
   DisclosureStatement,
   LockedOwnerChoice,
   LockedOwnerControl,
