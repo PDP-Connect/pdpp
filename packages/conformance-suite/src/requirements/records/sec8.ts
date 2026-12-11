@@ -3086,7 +3086,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Too many requests.",
-    trigger: { kind: "unconditional" },
+    // Core 2431 is the error table's answer to "Too many requests". Core never requires an RS to limit requests
+    // (Core 1023 only lets a server "rate-limit the client"), so the answer arises where the RS limits.
+    trigger: { kind: "core-condition", coreLine: 2431, condition: "Too many requests" },
   },
   {
     id: "8.L2431b",
@@ -3096,7 +3098,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Includes `Retry-After` header.",
-    trigger: { kind: "unconditional" },
+    // Core 2431 is the error table's answer to "Too many requests". Core never requires an RS to limit requests
+    // (Core 1023 only lets a server "rate-limit the client"), so the answer arises where the RS limits.
+    trigger: { kind: "core-condition", coreLine: 2431, condition: "Too many requests" },
   },
   {
     id: "8.L2432a",

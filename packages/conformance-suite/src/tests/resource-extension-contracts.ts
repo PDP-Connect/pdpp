@@ -4,13 +4,16 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual as equal } from "node:util";
-import { CaseStop, established, needed } from "../harness/case-stop.ts";
+import { CaseStop, established, isStop, needed } from "../harness/case-stop.ts";
 import { EVIDENCE_PROFILE_V1 } from "../harness/evidence-profile-fixture.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
+import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import { EVIDENCE_DISCOVERY_MEMBER, EVIDENCE_DISCOVERY_SHA256 } from "../harness/resource-extension.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { openProfileControls, verifiesChain } from "./profile-evidence-controls.ts";
 import { evidenceFault } from "./record-wire.ts";
 import { protectedResourceMetadataUrl } from "./resource-family-access.ts";
@@ -684,7 +687,9 @@ const projection = defineCase(
             continue;
           }
           const required = frozen?.required_fields;
-          if (!Array.isArray(required) || !required.every((field) => typeof field === "string" && fields.includes(field))) {
+          if (
+            !(Array.isArray(required) && required.every((field) => typeof field === "string" && fields.includes(field)))
+          ) {
             seen.unresolved(`${label} original grant's frozen required fields for sparse projection`);
             continue;
           }
@@ -783,13 +788,82 @@ async function grantScopeArm(target: Awaited<ReturnType<typeof deployment>>, see
   };
 }
 
+/**
+ * Core 2896 binds the duty "via extensions". A deployment that implements no extension profile has no extension that
+ * could change what a grant authorizes. The absence is observed twice: the operator's inventory names no installed
+ * profile, and neither the resource metadata nor the authorization-server metadata publishes one (the same derivation
+ * 8.L2056a uses). It applies only where the deployment cannot be provisioned with an extension to compare against;
+ * any other state leaves the duty to the case below, and this returns undefined for it.
+ */
+async function whenNoExtensionProfile(
+  plain: Awaited<ReturnType<typeof deployment>>
+): Promise<AssertionOutcome | undefined> {
+  const { family, installedProfiles } = plain;
+  {
+    if (installedProfiles.length > 0) {
+      return undefined;
+    }
+    const seen = new Observation("Published metadata of a deployment with no extension profile", true);
+    const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
+    const document = object(metadata.json);
+    const issuer = rows(document.authorization_servers).find((entry): entry is string => typeof entry === "string");
+    if (metadata.status !== 200 || document.resource !== family.resource || issuer === undefined) {
+      return undefined;
+    }
+    const asMetadata = await seen.raw(family, authorizationServerMetadataUrl(issuer));
+    const asDocument = object(asMetadata.json);
+    if (asMetadata.status !== 200 || Object.keys(asDocument).length === 0) {
+      return undefined;
+    }
+    if (publishedExtensions(document, asDocument).length > 0) {
+      return undefined;
+    }
+    const { trigger } = requirementRecord("S12-extensions-1");
+    if (trigger.kind !== "optional-capability") {
+      throw new Error("S12-extensions-1 no longer conditions on extensions.");
+    }
+    const label = (reply: PdppResponse) => `${reply.evidence.request.method} ${reply.evidence.request.url}`;
+    return {
+      outcome: "not-applicable",
+      condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+      evidence: [
+        {
+          source: "Deployment inventory of installed extension profiles",
+          observation: "The operator inventory named no installed extension profile.",
+        },
+        {
+          source: label(metadata),
+          observation:
+            "The protected resource metadata published no `capabilities` member and no profile or extension list.",
+        },
+        {
+          source: label(asMetadata),
+          observation:
+            "The authorization-server metadata published no processing permission, no authorization detail type outside Core and no profile or extension list: no extension profile is implemented (measured).",
+        },
+      ],
+      exchanges: [metadata.evidence, asMetadata.evidence],
+    };
+  }
+}
+
 const grantMeaning = defineCase(
   "extension-leaves-core-read-and-processing-authority-as-issued",
   ["S12-extensions-1"],
   async (target) => {
     const plain = await deployment(target, "core-only");
     try {
-      const enabled = await deployment(target, "registered-evidence");
+      let enabled: Awaited<ReturnType<typeof deployment>>;
+      try {
+        enabled = await deployment(target, "registered-evidence");
+      } catch (error) {
+        // A deployment that cannot be provisioned with an extension has none for the grant to be changed by.
+        const absent = isStop(error) ? await whenNoExtensionProfile(plain) : undefined;
+        if (absent) {
+          return absent;
+        }
+        throw error;
+      }
       try {
         const seen = new Observation(
           "Restricted Core grants with and without an independently observed optional capability",

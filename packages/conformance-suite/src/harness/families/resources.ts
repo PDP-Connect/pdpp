@@ -885,6 +885,7 @@ export type ResourceFault =
   | "7-1398-7"
   | "7-1403-6"
   | "owner-filters-not-offered"
+  | "owner-expansions-not-offered"
   | OwnerQueryFault
   | "8.L1957a"
   | "8.3-1"
@@ -1055,6 +1056,7 @@ export const RESOURCE_FAULTS = [
   "7-1403-6",
   ...OWNER_QUERY_FAULTS,
   "owner-filters-not-offered",
+  "owner-expansions-not-offered",
   "8.L1957a",
   "8.3-1",
   "8.L2006b",

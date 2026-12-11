@@ -435,15 +435,11 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "sample",
-        reason: "Same disclosure_unavailable refusal for other dependencies and detail reads.",
-      },
-    },
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
+    // No case: the maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26, Core 2605) holds the test that asked for
+    // this refusal, because Core names no declared channel by which an RS knows a projection's meaning needs a withheld field.
+    caseIds: [],
     gapNote:
-      "Uses an independently established amount/unit dependency on a client list read. Other dependencies and detail reads require separate fixtures.",
+      "The test asked for a refusal Core does not define: no Core text lets an RS know that one field's meaning depends on another. Waits on the maintainers (lead/maintainers-list-1211.md).",
   },
   {
     clauseId: "4.3-8",
@@ -454,12 +450,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "resource-server": { scope: "sample", reason: "Same no-repair rule on other disclosure surfaces." },
-    },
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
+    // No case: same maintainers' entry as 4.3-7 (legacy:RS-26). The no-nulls, no-fabrication half stays in family RS-26a.
+    caseIds: [],
     gapNote:
-      "Checks refusal on the restricted amount read, including a mutant that exposes the unit. Other disclosure surfaces are unobserved.",
+      "The test asked for a refusal Core does not define (see 4.3-7). Waits on the maintainers (lead/maintainers-list-1211.md).",
   },
   {
     clauseId: "4.4-0",
@@ -4149,18 +4143,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "sample",
-        reason: "Other public invalidities are other instances of the same error-binding duty.",
-      },
-    },
-    // The four AS-2 declaration cases refuse a stream, field or preset the declaration lacks. Where acceptance is private
-    // they run in authenticated review and measure 6.12-8 (below); where capabilities are public they measure AS-2a. Neither
-    // shows that the binding's required error is preserved for an ordinary public invalidity, which is what this clause says.
+    // The family case AS-2a/authorization-family-public-capabilities decides this one: a request invalid in its own grammar
+    // (an empty field list), sent before owner authentication with a matched valid control, is refused as
+    // invalid_authorization_details at each supported entry point. The AS-2 declaration cases are not its evidence.
     caseIds: [],
     gapNote:
-      "No case measures it yet: it needs a protocol-validation control, before the declaration-dependent cases, that sends ordinary public-invalid detail grammar with valid client, redirect and resource setup and requires each supported binding's exact structured error. The AS-2 declaration cases do not stand in for it.",
+      "Exercises one public-invalid request grammar. Unknown client, invalid redirect and other public invalidities are other instances of the same error-binding duty and are unobserved here.",
   },
   {
     clauseId: "6.12-4",
@@ -4450,7 +4438,6 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
     ],
     gapNote:
@@ -4728,7 +4715,6 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
     ],
     gapNote:
@@ -4793,7 +4779,6 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
       "AS-52/private-review-finishes-before-client-denial",
     ],
@@ -6169,12 +6154,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-32/token-response-element-count",
       "AS-32/refresh-result-preserves-immutable-grant",
-      "AS-32/package-token-result-contains-distinct-immutable-grants",
-      "AS-32/package-refresh-preserves-distinct-immutable-grants",
       "AS-32/wildcard-token-response-carries-one-result",
     ],
     gapNote:
-      "Counts complete results on Core code issuance, ordinary refresh and a two-child companion package. Other supported issuance and companion paths remain unobserved. The wildcard trial also counts the result for a single wildcard field selection.",
+      "Counts complete results on Core code issuance and ordinary refresh, and for one wildcard field selection. The multi-grant credential is Core 1423's own conditional case (7.3-9, 7.3-10: \"For a credential that a companion binding defines to cover several grants\"); those records carry the package cases. An AS that refuses a request with two data-access details (7.0-1, 7.0-2; Core 1333) is decided here by its single-grant results.",
   },
   {
     clauseId: "7.3-2",
@@ -6194,12 +6177,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-32/token-response-carries-granted-authorization-details",
       "AS-32/refresh-result-preserves-immutable-grant",
-      "AS-32/package-token-result-contains-distinct-immutable-grants",
-      "AS-32/package-refresh-preserves-distinct-immutable-grants",
       "AS-32/wildcard-token-grant-preserves-approved-fields",
     ],
     gapNote:
-      "Checks the grant shape and complete comparison with observed issued grant facts across refresh and a companion package. Profile-defined terms and other supported issuance paths remain unobserved. The wildcard trial compares fields with the unnarrowed owner review.",
+      "Checks the grant shape and complete comparison with observed issued grant facts across code issuance, refresh and a wildcard selection. The multi-grant credential is Core 1423's own conditional case (7.3-9, 7.3-10: \"For a credential that a companion binding defines to cover several grants\"); those records carry the package cases. An AS that refuses a request with two data-access details (7.0-1, 7.0-2; Core 1333) is decided here by its single-grant results.",
   },
   {
     clauseId: "7.3-3",
@@ -6219,11 +6200,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-32/token-response-carries-granted-authorization-details",
       "AS-32/refresh-result-preserves-immutable-grant",
-      "AS-32/package-token-result-contains-distinct-immutable-grants",
-      "AS-32/package-refresh-preserves-distinct-immutable-grants",
     ],
     gapNote:
-      "Rejects observed lossy summaries or changed grants in ordinary refresh and companion issuance. Other issuance and profile-defined result paths remain unobserved.",
+      "Rejects observed lossy summaries or changed grants in code issuance and ordinary refresh. The multi-grant credential is Core 1423's own conditional case (7.3-9, 7.3-10: \"For a credential that a companion binding defines to cover several grants\"); those records carry the package cases. An AS that refuses a request with two data-access details (7.0-1, 7.0-2; Core 1333) is decided here by its single-grant results.",
   },
   {
     clauseId: "7.3-4",
@@ -6412,10 +6391,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-32/token-response-agrees-with-authenticated-rs",
       "AS-32/refresh-result-preserves-immutable-grant",
-      "AS-32/package-refresh-preserves-distinct-immutable-grants",
     ],
     gapNote:
-      "Compares the original facts with authenticated introspection after ordinary refresh and the exercised package refresh. Other companion or initial issuance paths remain unobserved.",
+      "Compares the original facts with authenticated introspection after code issuance and ordinary refresh. The multi-grant credential is Core 1423's own conditional case (7.3-9, 7.3-10: \"For a credential that a companion binding defines to cover several grants\"); those records carry the package cases. An AS that refuses a request with two data-access details (7.0-1, 7.0-2; Core 1333) is decided here by its single-grant results.",
   },
   {
     clauseId: "7.3-13",

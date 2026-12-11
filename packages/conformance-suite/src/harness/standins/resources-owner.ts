@@ -154,6 +154,9 @@ function predicates(query: URLSearchParams, stream: OwnerStream, fault: Resource
 // Core 2224–2225, 2243 and 2259. A listed relation alone does not authorize expansion.
 function expansions(query: URLSearchParams, stream: OwnerStream, fault: ResourceFault | undefined): Expansion[] {
   const selected = query.getAll("expand[]");
+  if (fault === "owner-expansions-not-offered" && selected.length > 0) {
+    throw new QueryError("invalid_expand", "expand[]");
+  }
   const requestedLimits = new Map<string, number>();
   for (const [key, value] of query) {
     const name = LIMIT.exec(key)?.groups?.relation;
@@ -607,9 +610,11 @@ export function ownerReads(
       const pool = fault === "8.L2236a" && path.name === scopeProbeStream ? records : scoped;
       const rows = pool.filter(({ stream: name }) => name === path.name);
       if (path.kind === "stream") {
+        const { expand: _declared, ...query } = stream.query;
         return ok({
           object: "stream_metadata",
           ...stream,
+          ...(fault === "owner-expansions-not-offered" && { query }),
           primary_key: ["id"],
           selection: { fields: true, resources: false },
         });
