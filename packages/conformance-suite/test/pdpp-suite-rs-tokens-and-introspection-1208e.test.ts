@@ -25,6 +25,7 @@ const HTTP_REPLY = /HTTP 200/u;
 const LOOKUP = /RS-to-AS introspection|peer authorization server served/u;
 const PROTECTED_READ = /GET .* → HTTP/u;
 const MISSING_SEPARATED = /Target exposes no separated resource fixture/u;
+const MISSING_GRANT_LIST = /owner's own list of the client grants/u;
 
 test("the resource plan judges omitted owner bindings on the list response", () => {
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
@@ -425,9 +426,19 @@ for (const [id, sibling] of Object.entries(scopeSiblings) as [keyof typeof scope
     assert.equal(other.outcome, "pass", JSON.stringify(other));
     const { openSeparatedResources: _open, ...withoutControl } = clean;
     const missing = await decide(id, withoutControl);
-    if (id === "8.L1959c") {
-      // Without a separated fixture the case judges the product's own list, detail, sync and blob answers.
+    if (id === "8.L1959c" || id === "8.L1960a") {
+      // Without a separated fixture the case judges the product's own list, detail, sync and blob answers, or the
+      // owner credentials the target arranged for one connection and one source (8.L1960a).
       assert.equal(missing.outcome, "pass", JSON.stringify(missing));
+      return;
+    }
+    if (id === "8.L1960b") {
+      // The co-located form needs the owner's own list of the client grants; the stand-in supplies none.
+      assert.equal(missing.outcome, "not-verified");
+      if (missing.outcome === "not-verified") {
+        assert.equal(missing.cause, "target");
+        assert.match(missing.missingInput, MISSING_GRANT_LIST);
+      }
       return;
     }
     assert.equal(missing.outcome, "not-verified");
