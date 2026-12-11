@@ -40,6 +40,9 @@ import { OBSERVED_SOURCE_SNAPSHOT_CASES } from "./source-observed-snapshots.ts";
 import { PROVIDER_NATIVE_SOURCE_CASES } from "./source-provider-native.ts";
 import { RESERVED_SOURCE_NAME_CASES } from "./source-reserved-names.ts";
 import { withTargetInputs } from "./target-inputs.ts";
+import { NOTEST_N2_02_CASES } from "./notest-n2-02-1211.ts";
+import { NOTEST_N2_05_CASES } from "./notest-n2-05-1211.ts";
+import { NOTEST_VAC_04_CASES } from "./notest-vac-04-1211.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 import { V1_10_SOURCE_ARTIFACT_CASES } from "./v1-10-migrate-sourceartifacts.ts";
 
@@ -49,7 +52,7 @@ import { V1_10_SOURCE_ARTIFACT_CASES } from "./v1-10-migrate-sourceartifacts.ts"
  * and each reports the missing family adapter as a named input.
  */
 export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
-  authorization: AUTHORIZATION_CASES,
+  authorization: [...AUTHORIZATION_CASES, ...NOTEST_VAC_04_CASES],
   heldData: [
     ...HELD_DATA_FAMILY_CASES,
     ...HOSTED_CLIENT_PROTOCOL_CASES,
@@ -74,6 +77,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...RESOURCE_GRANT_METADATA_CASES,
     ...FAILURE_PROBE_CASES,
     ...STORAGE_DECISION_CASES,
+    ...NOTEST_N2_05_CASES,
   ],
   sourceArtifacts: [
     ...SOURCE_ARTIFACT_CASES,
@@ -91,6 +95,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...OWNER_INSTRUCTION_CASES,
     ...OWNER_REPORT_CASES,
     ...OWNER_PACKAGE_CASES,
+    ...NOTEST_N2_02_CASES,
   ],
 };
 
