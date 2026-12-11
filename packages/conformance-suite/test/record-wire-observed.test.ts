@@ -260,3 +260,50 @@ it("a sparse read judges the stored null alone when the product could not store 
   const dropped = await runAgainstScript(scenario(SPARSE), sparseOwnRead({}, { id: "x" }), nullOnlyFixture);
   assert.equal(legacyOutcomeName(dropped.outcome), "fail", legacyDetail(dropped));
 });
+
+const SERVED_EVIDENCE = "RS-28/served-evidence-stays-inside-record-envelope";
+const evidenceStream: SeededStream = { ...STREAM, fields: ["a"], recordCount: 1 };
+const servedRow = { object: "record", id: "r1", instance_id: "i1", stream: "s", data: { a: 1 } };
+const evidenceItem = {
+  id: "item",
+  type: "https://fixture.invalid/evidence",
+  attester: { role: "source", id: "attester" },
+  covers: ["/a"],
+  proof: { digest: "shape-only" },
+};
+const evidenceTarget = (): Partial<TargetAdapter> => ({
+  issueGrant: () => Promise.resolve({ accessToken: "client", grantId: "g", streams: [] }),
+});
+const evidenceReads =
+  (row: Record<string, unknown>): Script =>
+  (request) =>
+    request.path === "/v1/streams/s/records"
+      ? jsonReply({ object: "list", data: [row], has_more: false })
+      : request.path === "/v1/streams/s/records/r1"
+        ? jsonReply(row)
+        : null;
+
+it("4.7-28 passes when no sampled client read delivers an evidence item, with or without an empty member", async () => {
+  for (const row of [servedRow, { ...servedRow, evidence: [] }]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each scripted server closes before the next starts.
+    const result = await runAgainstScript(scenario(SERVED_EVIDENCE), evidenceReads(row), evidenceTarget, [
+      evidenceStream,
+    ]);
+    assert.equal(result.byRecord?.["4.7-28"]?.outcome, "pass", legacyDetail(result));
+  }
+});
+
+it("4.7-28 is a suite error once a sampled read delivers an item, whose checks this case cannot make", async () => {
+  const result = await runAgainstScript(
+    scenario(SERVED_EVIDENCE),
+    evidenceReads({ ...servedRow, evidence: [evidenceItem] }),
+    evidenceTarget,
+    [evidenceStream]
+  );
+  assert.equal(result.byRecord?.["4.7-28"]?.outcome, "error", legacyDetail(result));
+});
+
+it("4.7-28 does not pass when the list read did not decide", async () => {
+  const result = await runAgainstScript(scenario(SERVED_EVIDENCE), () => null, evidenceTarget, [evidenceStream]);
+  assert.notEqual(result.byRecord?.["4.7-28"]?.outcome, "pass", legacyDetail(result));
+});

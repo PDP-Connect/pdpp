@@ -75,6 +75,12 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     ],
     sample: "Independent grants and changed requested fields only; stream, order and opening inputs are separate.",
   },
+  // The delivery lead-in is judged by the served reads alone. The binding cases below it need a delivered mapping item
+  // and an independent verifier; they judge 4.7-3 and 4.7-8, not whether an item was delivered.
+  "4.7-28": {
+    caseIds: ["RS-28/served-evidence-stays-inside-record-envelope"],
+    sample: "Client-token list and detail reads of one populated stream; no read delivered an evidence item.",
+  },
   "4.2-1a": {
     caseIds: [
       "4.2-1/append-only-retry-preserves-record-and-history",
