@@ -184,10 +184,10 @@ async function run(testCase: FamilyCase<"resources">, fault?: ResourceFault) {
   }
 }
 
-test("the clean stand-in passes all 19 owner-query records registered in the resource-server plan", async () => {
+test("the clean stand-in passes all 20 owner-query records registered in the resource-server plan", async () => {
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
   const records = OWNER_QUERY_CASES.flatMap(({ requirements }) => requirements.map(({ id }) => id));
-  assert.equal(new Set(records).size, 19);
+  assert.equal(new Set(records).size, 20);
   for (const id of records) {
     const entry = plan.entries.find(({ record }) => record.id === id);
     assert.ok(entry);

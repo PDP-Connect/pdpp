@@ -42,6 +42,9 @@ export const DEFAULT_NAMES: ResourceNames = {
   titles: { sharedFirst: "Alpha", sharedSecond: "Alpha in b" },
 };
 
+/** Two keys that differ only where code point order and UTF-16 code unit order disagree. */
+export const CODE_POINT_KEYS = { bmp: "cp-\uFF5E", supplementary: "cp-\u{10000}" } as const;
+
 export interface ResourceData {
   readonly blob: ClientFixtureBlob;
   readonly cast: ResourceCast;
@@ -143,6 +146,12 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
     simple(streams.related, instances.first, "f1", "Inbox", "name"),
     simple(streams.related, instances.first, "f2", "Work", "name"),
     simple(streams.related, instances.second, "f1", "Inbox in b", "name"),
+    // The same two keys in both instances, which differ only at one position: U+FF5E is a BMP character and U+10000 a
+    // supplementary one, so they order one way by Unicode code point and the other by UTF-16 code unit (Core 2245).
+    ...both.flatMap((instance) => [
+      simple(streams.related, instance, CODE_POINT_KEYS.bmp, "BMP key", "name"),
+      simple(streams.related, instance, CODE_POINT_KEYS.supplementary, "Supplementary key", "name"),
+    ]),
     simple(streams.unrelated, instances.first, "t1", "urgent", "label"),
     simple(streams.moments, instances.first, "m1", "2016-12-31T23:59:60Z", "at"),
     simple(streams.moments, instances.first, "m2", "2016-12-30T23:59:60Z", "at"),
