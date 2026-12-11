@@ -7,6 +7,7 @@ import {
   decodedListReply,
   defineCase,
   grantOf,
+  grantsOf,
   Observation,
   resourceDecision,
   servedHandle,
@@ -55,33 +56,42 @@ const fanIn = defineCase("fan-in-requires-explicit-handles", ["7-1398-7"], async
     records: { shared },
   } = family.fixture.cast;
   const seen = new Observation("The same record key under two grant scopes", true);
+  // The server may refuse a grant that lists two instances of one stream (unsupported_instance_fan_in): Core 1398 says
+  // handles authorize fan-in only when explicitly listed, which does not oblige the AS to offer fan-in. On that named
+  // refusal each handle is read under its own grant, which lists it alone, and the broad grant is not arranged.
   const grants = await Promise.all(
-    [[first], [first, second]].map(async (requested) => ({
-      requested,
-      grant: await grantOf(family, [{ name: primary, fields: ["id", "title"], instanceIds: requested }]),
-    }))
+    [[first], [first, second]].map((requested) =>
+      grantsOf(family, [{ name: primary, fields: ["id", "title"], instanceIds: requested }])
+    )
   );
-  for (const { requested, grant } of grants) {
-    const { token } = grant;
-    const handles = requested.map((instance) => servedHandle(grant, instance));
-    // biome-ignore lint/performance/noAwaitInLoops: Preserve the narrow and broad grant observations in order.
-    const reply = await seen.get(family, `/streams/${encodeURIComponent(primary)}/records`, {
-      token,
-      query: { limit: LIMIT.fanIn },
-    });
-    const found = dataOf(reply)
-      .filter((entry) => entry.id === shared)
-      .map((entry) => entry.instance_id);
-    seen.expectDecision(
-      resourceDecision(
-        reply,
-        () => found.length === handles.length && handles.every((handle) => found.includes(handle)),
-        "a decoded stream listing",
-        decodedListReply(reply)
-      ),
-      "The shared key appeared for each explicitly listed instance, and no other.",
-      "The shared key did not match the grant's explicit instance handles."
-    );
+  for (const { fanInRefused, issued } of grants) {
+    if (fanInRefused) {
+      seen.cite(
+        'The grant listing both instances of one stream was refused with unsupported_instance_fan_in. That leg does not apply: Core 1398 says "Multiple handles authorize fan-in only when explicitly listed", and it does not oblige the AS to offer fan-in. Each instance was read under its own grant instead.'
+      );
+    }
+    for (const { grant, selections } of issued) {
+      const { token } = grant;
+      const handles = (selections[0]?.instanceIds ?? []).map((instance) => servedHandle(grant, instance));
+      // biome-ignore lint/performance/noAwaitInLoops: Preserve the narrow and broad grant observations in order.
+      const reply = await seen.get(family, `/streams/${encodeURIComponent(primary)}/records`, {
+        token,
+        query: { limit: LIMIT.fanIn },
+      });
+      const found = dataOf(reply)
+        .filter((entry) => entry.id === shared)
+        .map((entry) => entry.instance_id);
+      seen.expectDecision(
+        resourceDecision(
+          reply,
+          () => found.length === handles.length && handles.every((handle) => found.includes(handle)),
+          "a decoded stream listing",
+          decodedListReply(reply)
+        ),
+        "The shared key appeared for each explicitly listed instance, and no other.",
+        "The shared key did not match the grant's explicit instance handles."
+      );
+    }
   }
   return seen.outcome();
 });
