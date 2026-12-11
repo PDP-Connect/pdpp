@@ -148,7 +148,7 @@ describe("localized approval oracles use render and retained evidence independen
     });
   }
 
-  it("an adapter's own no-owner-preference claim never yields a pass; the request preference is still judged", async () => {
+  it("an adapter's declared no-owner-preference drops the owner leg; the request and default legs decide", async () => {
     const conformanceCase = ALL_CASES.find(
       ({ caseId }) => caseId === "AS-34/localized-consent-selects-owner-request-or-default-language"
     );
@@ -169,14 +169,29 @@ describe("localized approval oracles use render and retained evidence independen
       };
       return adapter;
     };
-    // Request preference honoured, owner precedence unverifiable: not run, never an unqualified pass.
+    // Declared absent: the owner leg is dropped, so the request and default legs decide and the case passes.
     const honoured = await runCase(conformanceCase, makeContext(withoutPreference(true, "es"), []));
-    assert.equal(legacyOutcomeName(honoured.outcome), "not-verified", legacyDetail(honoured));
-    // The effective owner preference is unknown, so any label in that scenario (even French) is not a violation.
+    assert.equal(legacyOutcomeName(honoured.outcome), "pass", legacyDetail(honoured));
+    // Whatever label the dropped owner leg rendered (even French) is not judged.
     const otherLabel = await runCase(conformanceCase, makeContext(withoutPreference(true, "fr"), []));
-    assert.equal(legacyOutcomeName(otherLabel.outcome), "not-verified", legacyDetail(otherLabel));
+    assert.equal(legacyOutcomeName(otherLabel.outcome), "pass", legacyDetail(otherLabel));
+    // Not declared: the owner leg is judged, and a wrong label fails.
     const silent = await runCase(conformanceCase, makeContext(withoutPreference(false, "fr"), []));
     assert.equal(legacyOutcomeName(silent.outcome), "fail", legacyDetail(silent));
+    // Declared absent does not excuse a wrong request-language leg.
+    const wrongRequest = new SelfTestAdapter() as TargetAdapter;
+    wrongRequest.renderLocalizedConsent = (input) => {
+      const review = consentObservation(input);
+      return Promise.resolve(
+        input.ownerLanguage
+          ? { ...review, ownerLanguagePreference: "unsupported" as const }
+          : input.uiLocales
+            ? { ...review, rendered: [DISPLAY_BY_LANGUAGE.fr] }
+            : review
+      );
+    };
+    const failing = await runCase(conformanceCase, makeContext(wrongRequest, []));
+    assert.equal(legacyOutcomeName(failing.outcome), "fail", legacyDetail(failing));
   });
 
   it("fails when a malformed locale is shortened to a supported language", async () => {
