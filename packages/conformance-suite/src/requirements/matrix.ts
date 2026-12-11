@@ -4148,18 +4148,12 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "sample",
-        reason: "Other public invalidities are other instances of the same error-binding duty.",
-      },
-    },
-    // The four AS-2 declaration cases refuse a stream, field or preset the declaration lacks. Where acceptance is private
-    // they run in authenticated review and measure 6.12-8 (below); where capabilities are public they measure AS-2a. Neither
-    // shows that the binding's required error is preserved for an ordinary public invalidity, which is what this clause says.
+    // The family case AS-2a/authorization-family-public-capabilities decides this one: a request invalid in its own grammar
+    // (an empty field list), sent before owner authentication with a matched valid control, is refused as
+    // invalid_authorization_details at each supported entry point. The AS-2 declaration cases are not its evidence.
     caseIds: [],
     gapNote:
-      "No case measures it yet: it needs a protocol-validation control, before the declaration-dependent cases, that sends ordinary public-invalid detail grammar with valid client, redirect and resource setup and requires each supported binding's exact structured error. The AS-2 declaration cases do not stand in for it.",
+      "Exercises one public-invalid request grammar. Unknown client, invalid redirect and other public invalidities are other instances of the same error-binding duty and are unobserved here.",
   },
   {
     clauseId: "6.12-4",
@@ -4449,7 +4443,6 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
     ],
     gapNote:
@@ -4727,7 +4720,6 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
     ],
     gapNote:
@@ -4789,7 +4781,6 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
       "AS-52/private-review-finishes-before-client-denial",
     ],
