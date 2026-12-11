@@ -886,12 +886,41 @@ const requiredFloor = defineCase(
       "A sparse request changed the stored projection or returned an unrequested member.",
       "A protocol decision for the list resource-server reply"
     );
+    const complete = object(baseline.json).has_more === false && object(list.json).has_more === false;
+    if (complete) {
+      seen.expectResponse(
+        list,
+        list.status === 200 && preservesProjectedRecordIds([...originalById.keys()], dataOf(list)),
+        "Changing projected fields preserved every record in the complete list.",
+        "Changing projected fields omitted, duplicated, or added a record in the complete list.",
+        "A response showing whether the complete sparse list preserved record membership"
+      );
+    } else {
+      seen.lacks(
+        reason.fixture(
+          "complete-sparse-and-baseline-lists",
+          "Complete membership in both lists is required to confirm that projection kept every record."
+        )
+      );
+    }
     return seen.sampledOutcome(
       "RS-30c/required-fields-survive-narrowing",
       "Record data in a sparse client list, compared with the fixture-required fields and the stored members visible before narrowing; does not exercise evidence items or declaration changes."
     );
   }
 );
+
+export function preservesProjectedRecordIds(
+  baselineIds: readonly unknown[],
+  records: readonly Readonly<Record<string, unknown>>[]
+): boolean {
+  const returnedIds = new Set(records.map((record) => record.id));
+  return (
+    records.length === baselineIds.length &&
+    returnedIds.size === baselineIds.length &&
+    baselineIds.every((id) => typeof id === "string" && returnedIds.has(id))
+  );
+}
 
 const noReturnedRecords = (response: PdppResponse): boolean => {
   const { data } = object(response.json);
