@@ -1610,7 +1610,7 @@ function observeMetadataMembers(
 
 const clientMetadata = defineCase(
   "client-stream-metadata-is-a-grant-projection",
-  ["RS-15a", "8.L2110a", "8.L2110b", "8.L2110c", "8.L2110d", "8.L2110f", "RS-15b", "RS-15c"],
+  ["RS-15a", "8.L2110a", "8.L2110b", "8.L2110c", "8.L2110d", "8.L2110f", "RS-15b"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const read = new Observation("Stream metadata read with a client token", true);
@@ -1696,6 +1696,8 @@ const clientMetadata = defineCase(
         "8.L2110c": cursorOmission,
         "8.L2110d": capabilityOmission,
         "8.L2110f": nature,
+        // The capability half of Core 2594; the declaration-change half is judged by the declaration-revision case.
+        "RS-15b": capabilityOmission,
       },
     };
   }

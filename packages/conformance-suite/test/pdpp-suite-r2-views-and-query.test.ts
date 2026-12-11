@@ -34,8 +34,6 @@ const JUDGED: Readonly<Record<string, string>> = {
 /** Records a case cites whose unobserved clause is named, so they stay Not verified with that reason. */
 const NAMED: Readonly<Record<string, string>> = {
   "RS-9a-lookup-order": "RS-9a/filter-rejected-before-declaration",
-  "RS-15b": "RS-15a/client-stream-metadata-is-a-grant-projection",
-  "RS-15c": "RS-15a/client-stream-metadata-is-a-grant-projection",
 };
 
 const caseOf = (caseId: string) => {
