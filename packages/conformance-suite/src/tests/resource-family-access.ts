@@ -19,7 +19,7 @@ import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import {
   dataOf,
@@ -384,7 +384,13 @@ const enforcement = {
       byRecord: {
         "8.L1959b": streamOutcome,
         "8.L1962a": filterOutcome,
-        "RS-2a": joinOutcomes([streamOutcome, filterOutcome, instanceOutcome]),
+        // The legs above and the paired grants of RS-2b read stream membership, the instance handle, the fields
+        // allowlist and the resources filter. The frozen time_constraint, required_fields and sort_field bind every
+        // client request, which only the implementer can state across all routes: the pass stays an observed pass.
+        "RS-2a": withStatementPart(
+          joinOutcomes([streamOutcome, filterOutcome, instanceOutcome]),
+          "That the frozen time_constraint, required_fields and sort_field also bind every client request on every route. The case read stream membership, the instance handle, the fields allowlist and the resources filter."
+        ),
       },
     };
   }),
@@ -1279,6 +1285,18 @@ function versionFieldRefusal(response: PdppResponse): boolean {
   );
 }
 
+/** An observed pass keeps its evidence and leaves the record Not run for the part only the implementer can state. */
+function withStatementPart(outcome: AssertionOutcome, statementPart: string): AssertionOutcome {
+  return outcome.outcome === "pass"
+    ? {
+        outcome: "not-run" as const,
+        reason: reason.input(INPUT.statementList, statementPart),
+        evidence: outcome.evidence,
+        observedPass: true as const,
+      }
+    : outcome;
+}
+
 const versioning = defineCase(
   "version-selection-and-rejection",
   [
@@ -1531,6 +1549,13 @@ const versioning = defineCase(
         "8.L2482a": absentOutcome,
         "8.L2482c": joinOutcomes([exactOutcome, alternate.outcome()]),
         "8.L2482e": identity.outcome(),
+        // Core 2498: no identifier other than 0.1 is served as 0.1 (the alias probes and the exact selection above);
+        // that everything served under 0.1 is Core 0.1 piece by piece is the other records' work and the
+        // implementer's to state, so the pass stays an observed pass with the statement part open.
+        "8.L2498c": withStatementPart(
+          joinOutcomes([identity.outcome(), exactOutcome]),
+          "That the whole HTTP contract the server serves under PDPP-Version 0.1 is Core 0.1, and that no other contract is served under that identifier. The case read the alias identifiers and the exact selection only."
+        ),
         "8.L2417a": aliasCode.sampledOutcome(caseId, "Refusals of unsupported HTTP contract identifiers"),
         "8.L2417b": aliasParam.outcome(),
         "8.L2417c": aliasFallback.outcome(),
