@@ -41,6 +41,7 @@ import {
 } from "./resource-family-kit.ts";
 import { kindDecision, lifetimeDecision } from "./resource-family-local-validation.ts";
 import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
+import { whenNoExtensionValue } from "./unknown-extension-absence.ts";
 
 const OPEN =
   "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export.";
@@ -1140,6 +1141,10 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
 });
 
 const unknownExtension = defineCase("unknown-extension-does-not-change-core-read", ["7-1391-5"], async (family) => {
+  const absent = await whenNoExtensionValue(family);
+  if (absent) {
+    return absent;
+  }
   const facet = await open(family);
   const present = needed(
     facet.presentUnknownExtension,

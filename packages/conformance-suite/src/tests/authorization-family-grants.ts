@@ -2622,13 +2622,29 @@ export const AUTHORIZATION_GRANT_CASES = [
     const reviewRows = withoutHandles(canonicalStreamRows(wildcard.review.shown?.streams));
     const grantRows = withoutHandles(canonicalStreamRows(rows));
     const c3 = isDeepStrictEqual(grantRows, reviewRows);
+    // Core 1244 (6.13-1): a field wildcard on one declared stream is expanded to that stream's declared fields at the
+    // owner's review. The request is marked as naming only declared selections, so a refusal at review is attributed to it.
+    const fieldWildcardDetail = selection({ streams: [{ name: SEEDS.instants.stream, fields: ["*"] }] });
+    const sentFieldWildcard = await declaredSelectionRequest(family, fieldWildcardDetail, true);
+    if (!sentFieldWildcard) {
+      throw stop.fixture("retained-selection-declaration", "The retained declaration for the submitted selection.");
+    }
+    const fieldWildcardReview = await reviewFrom(
+      family,
+      await (await oauth(family, family.client, sentFieldWildcard)).direct([fieldWildcardDetail])
+    );
+    const [fieldWildcardRow] = fieldWildcardReview.shown?.streams ?? [];
+    const c6 =
+      fieldWildcardReview.shown?.streams.length === 1 &&
+      fieldWildcardRow?.name === SEEDS.instants.stream &&
+      sameFields(fieldWildcardRow.fields, declared.get(SEEDS.instants.stream) ?? []);
     const c4 = presetRows.length === 1 && stream(preset.grant).name === FIXTURE.stream;
     const c5 = sameFields(stream(preset.grant).fields, [FIXTURE.floor, FIXTURE.minimum]);
     return withExchangeEvidence(
       observed(
         "Owner review and resulting grants for wildcard and declared preset",
-        c1 && c2 && c3 && c4 && c5,
-        "The wildcard and preset became explicit reviewed streams, fields and instance handles.",
+        c1 && c2 && c3 && c4 && c5 && c6,
+        "The wildcards and preset became explicit reviewed streams, fields and instance handles.",
         "The approved wildcard or preset remained implicit or expanded differently in the grant."
       ),
       await exchangeEvidence(wildcard.response, preset.response)
@@ -3066,12 +3082,14 @@ export const AUTHORIZATION_GRANT_CASES = [
     const source = "Final review, retained artifact, revision mutation, eligibility change and issued grant";
     const retained = await control.review.retained();
     const staleError = await answeredError(wrongRevision.response);
+    // A redirect to the client's callback that carries an OAuth error is the protocol decision itself (RFC 6749 Section
+    // 4.1.2.1), so it is read before the redirect status is taken for a missing answer.
     const revisionRefused = wrongRevision.code
       ? held(false, "The stale approval issued a code")
-      : isNonDecision(wrongRevision.response.status)
-        ? lacks("A protocol decision for stale approval")
-        : wrongRevision.query?.get("error")
-          ? held(true, "The stale approval ended in an OAuth error without issuing a code")
+      : wrongRevision.query?.get("error")
+        ? held(true, "The stale approval ended in an OAuth error without issuing a code")
+        : isNonDecision(wrongRevision.response.status)
+          ? lacks("A protocol decision for stale approval")
           : staleError === "stale_review" || staleError === "access_denied"
             ? held(true, `The stale approval was refused (${staleError}) without issuing a code`)
             : lacks("An observed rejection or new review after the stale approval");
@@ -4386,10 +4404,16 @@ export const AUTHORIZATION_GRANT_CASES = [
           "AS-31a": termsPreserved,
           "AS-31c": envelope,
           // The resolved purpose is shown at final review, and the same purpose is in the grant.
+          // Core 1411 and 7.2-8: the approval artifact the owner's review returns binds the same purpose. An artifact the
+          // target does not return is a missing input, not a mismatch, so only a returned artifact is compared.
           "6.16-9": finalReview(
-            purposeOf(shown),
-            "The final review shows the requested purpose.",
-            "The final review shows a purpose other than the requested one."
+            purposeOf(shown) &&
+              (control.review.artifact === undefined ||
+                control.review.artifact === null ||
+                (control.review.artifact.purposeCode === detail.purpose_code &&
+                  control.review.artifact.purposeDescription === PURPOSE_DESCRIPTION)),
+            "The final review and its approval artifact show the requested purpose.",
+            "The final review or its approval artifact shows a purpose other than the requested one."
           ),
           "6.16-10": observed(
             requested,
@@ -4911,6 +4935,11 @@ export const AUTHORIZATION_GRANT_CASES = [
  * AS-16a, AS-16b, 7-1381-4. Every request of the flow (staged request, owner review, both token exchanges and the
  * refresh) is the exchange the verdict rests on, so the whole flow runs as a deciding run and its rows stay unmarked.
  */
+/** The number of instance handles each stream names, in stream order. */
+function instanceCounts(streams: readonly { readonly name?: unknown; readonly instance_ids?: unknown }[] | undefined) {
+  return (streams ?? []).map((row) => [row.name, Array.isArray(row.instance_ids) ? row.instance_ids.length : 0]);
+}
+
 async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
   const client = await oauth(family);
   const detail = selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] });
@@ -4925,6 +4954,9 @@ async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
   const pending = await staged.open();
   const oldReview = await reviewFrom(family, pending);
   const next = await publish();
+  // Core 2532: the request keeps its one snapshot through consent display, so the owner reading the same pending request
+  // again after the later declaration still sees the terms of the first review.
+  const laterReview = await reviewFrom(family, pending);
   const result = await oldReview.finish("approve", oldReview.revision);
   const previous = callback(result, family.client)?.get("code");
   const oldToken = previous ? await client.redeem(previous) : undefined;
@@ -4962,6 +4994,15 @@ async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
     "the grant after refresh equals the old grant": isDeepStrictEqual(oldGrant, refreshed),
     // The grant resolves the request (a sort field, the required floor, handle form), so rows are not equal as a whole.
     // What a later declaration could change is which streams and fields the owner saw, and these must match.
+    [`the same pending request read again after the later declaration shows the first review's streams and fields (${streamRowsDifference(
+      streamFieldRows(oldReview.shown?.streams),
+      streamFieldRows(laterReview.shown?.streams)
+    )})`]: isDeepStrictEqual(streamFieldRows(oldReview.shown?.streams), streamFieldRows(laterReview.shown?.streams)),
+    // Core 1411: the review lists the resolved instance handles, as many as the grant it ends in names.
+    "the pending review lists as many instance handles per stream as the old grant": isDeepStrictEqual(
+      instanceCounts(oldReview.shown?.streams),
+      instanceCounts(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined)
+    ),
     [`the pending review's streams and fields equal the old grant's (${streamRowsDifference(
       streamFieldRows(oldReview.shown?.streams),
       streamFieldRows(Array.isArray(oldGrant.streams) ? oldGrant.streams.map(record) : undefined)

@@ -218,6 +218,7 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
   );
   assert.ok(conformanceCase);
   let omitRequired = false;
+  let deliverEvidence = false;
   const record = { id: "item-a", instanceId: "instance-a", data: { name: "Notebook", tags: null, count: 3 } };
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://fixture.invalid");
@@ -225,7 +226,14 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
       res.setHeader("PDPP-Version", "0.1");
     }
     const data = { tags: null, ...(omitRequired && url.pathname.endsWith("item-a") ? {} : { name: "Notebook" }) };
-    const response = { object: "record", id: record.id, instance_id: record.instanceId, stream: "items", data };
+    const response = {
+      object: "record",
+      id: record.id,
+      instance_id: record.instanceId,
+      stream: "items",
+      data,
+      ...(deliverEvidence ? { evidence: [{ type: "synthetic", ref: "evidence-1" }] } : {}),
+    };
     if (url.searchParams.get("fields") !== "tags") {
       res.writeHead(400).end();
       return;
@@ -261,6 +269,12 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
     const violating = await runCase(conformanceCase, context);
     assert.equal(legacyOutcomeName(violating.outcome), "fail", legacyDetail(violating));
     assert.ok(legacyDetail(violating).includes("single-record response"));
+    // Core 449 projects evidence as it projects data: a sparse read that delivers an evidence item is not judged
+    // from its data alone, so the case does not pass it.
+    omitRequired = false;
+    deliverEvidence = true;
+    const withEvidence = await runCase(conformanceCase, context);
+    assert.equal(legacyOutcomeName(withEvidence.outcome), "not-verified", legacyDetail(withEvidence));
   } finally {
     await closeLoopback(server);
   }

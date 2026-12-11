@@ -10,7 +10,7 @@ import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { object, rows } from "./record-wire.ts";
+import { deliversEvidenceItem, object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
 const historyLossControl = reason.control(
@@ -81,6 +81,15 @@ function hasIndependentSparseWitness(
   );
 }
 
+/**
+ * Core 449 applies the effective projection to record `data` and evidence. A sparse row that carries an evidence item
+ * needs the profile's own witness to judge that half, so the case reports it unjudged instead of passing the data half.
+ */
+const EVIDENCE_PROJECTION_UNJUDGED = reason.fixture(
+  "evidence-profile-witness",
+  "A sparse read delivered an evidence item, and no profile witness shows what the projection should have kept of it."
+);
+
 async function checkSparseChange(context: CaseContext, fixture: SparseProjectionFixture) {
   const { adapter, path } = context;
   const { grant, stream, record, requestedField, requiredFields, omittedField, sync } = fixture;
@@ -124,6 +133,10 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
       [opening.evidence]
     );
   }
+  const evidenceSeen = (rowsSeen: readonly Record<string, unknown>[]) => rowsSeen.some(deliversEvidenceItem);
+  if (evidenceSeen(opened ? [opened] : [])) {
+    return notRun(EVIDENCE_PROJECTION_UNJUDGED);
+  }
   const evidence = [opening.evidence];
   let cursor = initial.checkpoint;
   for (const [field, eligible] of [
@@ -154,6 +167,9 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
       );
     }
     const matching = closed.data.filter((row) => matches(row, record.id, record.instanceId));
+    if (evidenceSeen(matching)) {
+      return notRun(EVIDENCE_PROJECTION_UNJUDGED);
+    }
     if (!sparseDeltaMatches(matching, expectedData, eligible)) {
       return fail(
         eligible

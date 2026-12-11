@@ -95,7 +95,7 @@ export function evidenceFault(record: JsonObject): string | undefined {
 }
 
 /** An empty array means the same as no member (Core 416); anything else on a served record is a delivered item. */
-const deliversEvidenceItem = (row: JsonObject): boolean =>
+export const deliversEvidenceItem = (row: Readonly<Record<string, unknown>>): boolean =>
   Object.hasOwn(row, "evidence") && !(Array.isArray(row.evidence) && row.evidence.length === 0);
 
 /** Observe item-local rules without awarding profile validation from the served JSON shape. */
