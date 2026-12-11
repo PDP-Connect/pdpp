@@ -135,14 +135,6 @@ const window = lifecycleCase(
         reason.fixture("read-introspection-controls", "No decoded normal-read observation and introspection control.")
       );
     }
-    const seconds = fixture.lifetimes?.accessTokenSeconds;
-    if (!usableLifetime(seconds)) {
-      return missingLifetime(
-        "accessTokenSeconds",
-        "the first access token must end within a few seconds of issuance so the case can wait past it."
-      );
-    }
-    const lifetimeMs = seconds * 1000;
     const startedAt = Date.now();
     const first = await fixture.issue({ accessMode: "single_use" });
     const issuedAt = Date.now();
@@ -151,6 +143,15 @@ const window = lifecycleCase(
         reason.fixture("single-use-first-token", "No witnessed first token for a single-use grant.")
       );
     }
+    // The kit shares the access-token lifetime only once an issuance has witnessed it, so the gate follows the issuance.
+    const seconds = fixture.lifetimes?.accessTokenSeconds;
+    if (!usableLifetime(seconds)) {
+      return missingLifetime(
+        "accessTokenSeconds",
+        "the first access token must end within a few seconds of issuance so the case can wait past it."
+      );
+    }
+    const lifetimeMs = seconds * 1000;
     const initial = object(await fixture.introspect(first.accessToken));
     const initialRead = await fixture.readObservation(first.accessToken);
     if (

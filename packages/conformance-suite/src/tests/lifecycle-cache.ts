@@ -322,6 +322,10 @@ const tokenExpiry = lifecycleCase(
     if (!probe) {
       return notRun(reason.control("introspectionProbe", "No introspection probe on the RS read path."));
     }
+    const startedAt = Date.now();
+    const grant = await fixture.issue({});
+    const issuedAt = Date.now();
+    // The kit shares the access-token lifetime only once an issuance has witnessed it, so the gate follows the issuance.
     const tokenSeconds = fixture.lifetimes?.accessTokenSeconds;
     if (!usableLifetime(tokenSeconds)) {
       return missingLifetime("accessTokenSeconds", "the access token must end within a few seconds of issuance.");
@@ -333,9 +337,6 @@ const tokenExpiry = lifecycleCase(
         "the cache must outlast the token lifetime, or there is no cached result left to outlive the token."
       );
     }
-    const startedAt = Date.now();
-    const grant = await fixture.issue({});
-    const issuedAt = Date.now();
     if (!(grant && (await probe.read(grant.accessToken, "records")).authorized)) {
       return inconclusive("No successful record read to warm the positive cache before token expiry.");
     }
