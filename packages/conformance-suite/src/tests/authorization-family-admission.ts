@@ -1323,7 +1323,8 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         outcome: "inconclusive" as const,
         reason: reason.rerun("Terminal decisions that distinguish hosted identity refusal from local policy denial."),
       };
-      if (invalidReason === "invalid_client" && policyDenial(policyReason)) {
+      // Core 1023 and item 50 name no error code for the identity refusal: it is any refusal that is not the policy denial.
+      if (invalidReason !== undefined && !policyDenial(invalidReason) && policyDenial(policyReason)) {
         distinguished = observed(
           evidenceSource,
           true,

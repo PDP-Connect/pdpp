@@ -237,6 +237,115 @@ async function prepare({ adapter, path }: CaseContext) {
   return { fixture, control, deny: () => read([fixture.grantedField, ...fixture.deniedFields].join(",")) };
 }
 
+const EXCHANGE_ORDER_NOTE =
+  "Lookup order shown by exchanges: a read that needs the record or the declaration answers not-found, and the same read with an outside field still answers the field refusal.";
+
+/**
+ * Show from exchanges alone that the field refusal comes before the record-data and source-schema lookups (Core RS
+ * item 32). Each lookup is given a state in which it would change the answer, and a control read proves it does:
+ *  - record data: a detail read of a record the store does not hold answers 404 `not_found`; the same read with an
+ *    outside field must still answer the field refusal.
+ *  - source schema: after the fixture stream's declaration is withdrawn through the ordinary declaration route, a
+ *    granted-only read answers an error; the same read with an outside field must still answer the same refusal as
+ *    before the withdrawal.
+ * A state whose control read shows no effect proves nothing, so the case is Not run for it, never a pass.
+ */
+async function orderByExchanges(
+  { adapter, path }: CaseContext,
+  prepared: Exclude<Awaited<ReturnType<typeof prepare>>, { verdict: CaseVerdict }>,
+  baseline: PdppResponse,
+  earlier: readonly Evidence[]
+): Promise<CaseVerdict> {
+  const { fixture, deny } = prepared;
+  const withdraw = fixture.withdrawStream;
+  if (!withdraw) {
+    return notRun(reason.control("fieldRefusalFixture.withdrawStream", "A declaration withdrawal control."), earlier);
+  }
+  const evidence = [...earlier];
+  const token = fixture.grant.accessToken;
+  const streamPath = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
+  const detail = (id: string, fields: readonly string[]) =>
+    requestCore(adapter.baseUrl, `${streamPath}/${encodeURIComponent(id)}`, {
+      token,
+      query: { fields: fields.join(",") },
+      redirect: "manual",
+    });
+  const isNotFound = (response: PdppResponse) => response.status === 404 && errorBody(response)?.code === "not_found";
+
+  // Record data: the record does not exist, so a lookup that ran first would answer not-found.
+  const absentId = `pdpp_fixture_absent_${crypto.randomUUID()}`;
+  const lookedUp = await detail(absentId, [fixture.grantedField]);
+  evidence.push(lookedUp.evidence);
+  if (isNonDecision(lookedUp.status)) {
+    return inconclusive(`The absent-record control read answered ${lookedUp.status}, which decides nothing.`, evidence);
+  }
+  if (!isNotFound(lookedUp)) {
+    return notRun(
+      reason.fixture(
+        "absent-record-lookup-control",
+        "A granted-only detail read of a record the store does not hold did not answer 404 not_found, so the record lookup has no visible effect to order against."
+      ),
+      evidence
+    );
+  }
+  const refusedAbsent = await detail(absentId, [fixture.grantedField, ...fixture.deniedFields]);
+  evidence.push(refusedAbsent.evidence);
+  const absentFault = denialFault(refusedAbsent, fixture);
+  if (absentFault) {
+    return fail(`With the record absent: ${absentFault}`, evidence);
+  }
+
+  // Source schema: the stream is no longer declared, so a lookup that ran first would answer not-found.
+  const withdrawn = await arrange("withdraw the fixture stream declaration", () => withdraw(true));
+  try {
+    if (!withdrawn || withdrawn.includes(fixture.stream)) {
+      return notRun(
+        reason.fixture(
+          "withdrawn-stream-declaration",
+          "The product did not report the fixture stream as withdrawn from its retained declaration."
+        ),
+        evidence
+      );
+    }
+    const unreadable = await requestCore(adapter.baseUrl, streamPath, {
+      token,
+      query: { fields: fixture.grantedField, limit: "100" },
+      redirect: "manual",
+    });
+    evidence.push(unreadable.evidence);
+    if (isNonDecision(unreadable.status)) {
+      return inconclusive(
+        `The withdrawn-declaration control read answered ${unreadable.status}, which decides nothing.`,
+        evidence
+      );
+    }
+    if (unreadable.status < 400 || errorBody(unreadable)?.code === "field_not_granted") {
+      return notRun(
+        reason.fixture(
+          "withdrawn-declaration-lookup-control",
+          "A granted-only read after the declaration was withdrawn still succeeded, so the declaration lookup has no visible effect to order against."
+        ),
+        evidence
+      );
+    }
+    const refused = await deny();
+    evidence.push(refused.evidence);
+    const fault = denialFault(refused, fixture);
+    if (fault) {
+      return fail(`With the stream's declaration withdrawn: ${fault}`, evidence);
+    }
+    if (compareDenials(baseline) !== compareDenials(refused)) {
+      return fail(
+        "The denial status, headers or body changed when the stream's declaration was withdrawn, so the declaration was consulted before the refusal.",
+        evidence
+      );
+    }
+  } finally {
+    await withdraw(false).catch(() => undefined);
+  }
+  return { ...pass(evidence), observation: { kind: "protocol-visible", provenanceNote: EXCHANGE_ORDER_NOTE } };
+}
+
 export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-31/mixed-fieldset-refuses-the-whole-read",
@@ -372,13 +481,15 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       }
       const { readTrace } = fixture;
       if (!readTrace) {
-        return notRun(
-          reason.control(
-            "fieldRefusalFixture.readTrace",
-            "Requires independently instrumented schema and record-data boundaries on the fixture deployment."
-          ),
-          evidence
-        );
+        return fixture.withdrawStream
+          ? await orderByExchanges(context, prepared, response, evidence)
+          : notRun(
+              reason.control(
+                "fieldRefusalFixture.readTrace",
+                "Requires independently instrumented schema and record-data boundaries on the fixture deployment, or fieldRefusalFixture.withdrawStream to show the order from exchanges."
+              ),
+              evidence
+            );
       }
       const controlId = control.headers.get("request-id");
       const denialId = response.headers.get("request-id");

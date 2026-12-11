@@ -75,6 +75,31 @@ test("malformed hosted identity gives a credible refusal without a fixed HTTP st
   assert.equal(result["AS-50b"], "pass");
 });
 
+test("a malformed hosted identity refused as invalid_request stays distinct from a policy denial (Core 1023, item 50)", async () => {
+  const result = await familyCase("-hosted-identity-and-policy", async (request, base) => {
+    const params = await submitted(request);
+    if (params && params.get("client_id") === base.hostedClients?.invalid.id) {
+      return Response.json({ error: "invalid_request" }, { status: 400 });
+    }
+    if (params && params.get("client_id") === base.hostedClients?.policyDenied.id) {
+      return Response.json({ error: "unauthorized_client" }, { status: 400 });
+    }
+    return null;
+  });
+  assert.equal(result["AS-50b"], "pass");
+});
+
+test("a malformed hosted identity refused with the policy-denial code is a misclassification", async () => {
+  const result = await familyCase("-hosted-identity-and-policy", async (request, base) => {
+    const params = await submitted(request);
+    if (params && params.get("client_id") === base.hostedClients?.invalid.id) {
+      return Response.json({ error: "unauthorized_client" }, { status: 400 });
+    }
+    return null;
+  });
+  assert.equal(result["AS-50b"], "fail");
+});
+
 test("optional AS policy for whitespace-only descriptions does not decide the omission probe", async () => {
   const result = await familyCase("-extension-purpose", async (request) => {
     const query = await submitted(request);
