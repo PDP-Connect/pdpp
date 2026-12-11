@@ -2327,7 +2327,11 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     text: "An identity hint MUST NOT satisfy it.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      condition: "When a noninteractive request cannot proceed without owner authentication or review",
+      coreLine: 1234,
+      kind: "core-condition",
+    },
   },
   {
     coreLine: 1236,
