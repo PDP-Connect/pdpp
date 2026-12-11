@@ -803,7 +803,7 @@ function checkTemporalWording(
     return notRun(
       reason.input(
         "review:owner-temporal-explanation",
-        "The owner temporal wording needs a human judgement of the wording: Human review must judge the complete alternative temporal wording."
+        `The owner temporal wording needs a human judgement of the wording: Human review must judge the complete alternative temporal wording. Shown: ${JSON.stringify(text)}`
       )
     );
   }
