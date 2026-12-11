@@ -20,7 +20,8 @@ import type {
   RepresentativeRefusalTrace,
 } from "../harness/representative-approval.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
+import { declaredApprovalAbsence, REPRESENTATIVE_APPROVAL_CONDITION } from "../requirements/applicability.ts";
 import { reason } from "../report/verdict.ts";
 import { object, selectionCase } from "./selection-resolution.ts";
 
@@ -247,7 +248,7 @@ export function evaluateRefusal(trace: RepresentativeRefusalTrace): CaseVerdict 
   return pass();
 }
 
-export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = [
+const REPRESENTATIVE_CASES: readonly ConformanceCase[] = [
   approvalCase(
     "each-listed-grantor-approves-the-same-final-revision-before-issuance",
     "The AS lists exactly the authenticated grantors whose approvals it accepted, each approving one immutable final review revision that the artifact and retained evidence also bind, and issues the grant only after the last approval.",
@@ -295,3 +296,23 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = [
     }
   ),
 ];
+
+export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = REPRESENTATIVE_CASES.map((testCase) => ({
+  ...testCase,
+  async run(context) {
+    const declared = declaredApprovalAbsence(context.adapter.applicability, "representative-approval");
+    if (!declared) return testCase.run(context);
+    const fixture = await context.adapter.selectionFixture?.();
+    const trace = await fixture?.representativeApproval?.();
+    if (trace && Object.hasOwn(trace.grant, "grantors")) {
+      return fail(
+        "The target declared representative approval absent, but issued a grant with grantors; the grantors member contradicts the declaration of absence.",
+        capturedExchanges(trace.exchange)
+      );
+    }
+    return notApplicable("The assessed deployment does not support representative approval.", {
+      condition: REPRESENTATIVE_APPROVAL_CONDITION,
+      evidence: [{ source: `${declared.kind}: ${declared.source}`, observation: `Verified no representative approval (Core 1453; evidence SHA-256 ${declared.sha256}).` }],
+    });
+  },
+}));

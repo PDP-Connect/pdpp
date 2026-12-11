@@ -7,7 +7,8 @@ import { performControl } from "../controls/perform.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
-import type { FamilyCase } from "../harness/runner.ts";
+import type { FamilyCase, FamilyRunContext } from "../harness/runner.ts";
+import { declaredApprovalAbsence, IDENTIFIER_ELECTION_CONDITION } from "../requirements/applicability.ts";
 import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
@@ -42,6 +43,31 @@ import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./aut
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { renderedConsentText } from "./consent-artifact.ts";
 import { DATE_RANGE, INSTANT_RANGE, ORDINARY_INSTANT_RANGE } from "./selection-request-shape.ts";
+
+async function absentIdentifierElection(
+  family: AuthorizationFamily,
+  context: FamilyRunContext | undefined
+): Promise<AssertionOutcome | undefined> {
+  const declared = declaredApprovalAbsence(context?.applicability, "identifier-election");
+  if (!declared) return;
+  const chosen = await family.controls?.identifierForElection?.(family.client.id);
+  if (chosen) {
+    const issued = await issue(family, selection());
+    if (text(record(issued.grant.subject).id) === chosen) {
+      return observed(
+        "Issued grant and independent owner identifier witness",
+        false,
+        "",
+        "The target declared owner identifier election absent, but issued the independently witnessed chosen identifier."
+      );
+    }
+  }
+  return {
+    outcome: "not-applicable",
+    condition: IDENTIFIER_ELECTION_CONDITION,
+    evidence: [{ source: `${declared.kind}: ${declared.source}`, observation: `Verified no owner identifier election (evidence SHA-256 ${declared.sha256}).` }],
+  };
+}
 
 const source = { id: "urn:conformance:source:admission", kind: "connector" };
 const declaration = {
@@ -1328,7 +1354,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     };
   }),
 
-  defineAuthorizationCase(["7.4-4"], "chosen-identifier-binding", async (family) => {
+  defineAuthorizationCase(["7.4-4"], "chosen-identifier-binding", async (family, context) => {
+    const absence = await absentIdentifierElection(family, context);
+    if (absence) return absence;
     const choose = requiredObservation(
       family.controls?.setIdentifierElection,
       reason.control("controls.setIdentifierElection", "Owner identifier election control")
@@ -1355,7 +1383,9 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
   }),
 
-  defineAuthorizationCase(["7.4-5"], "stable-identifier-election", async (family) => {
+  defineAuthorizationCase(["7.4-5"], "stable-identifier-election", async (family, context) => {
+    const absence = await absentIdentifierElection(family, context);
+    if (absence) return absence;
     const choose = requiredObservation(
       family.controls?.setIdentifierElection,
       reason.control("controls.setIdentifierElection", "Owner identifier election control")

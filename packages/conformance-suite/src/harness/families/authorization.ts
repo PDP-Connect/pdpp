@@ -128,7 +128,7 @@ export interface AuthorizationControls extends FamilyControls {
    */
   readonly setLocalizedDeclarationName?: (names: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>;
   readonly setEligibility: (eligibility: OwnerEligibility) => Promise<void>;
-  readonly setIdentifierElection: (clientId: string, election: IdentifierElection) => Promise<boolean>;
+  readonly setIdentifierElection?: (clientId: string, election: IdentifierElection) => Promise<boolean>;
   readonly setSecondInstance: () => Promise<void>;
 }
 

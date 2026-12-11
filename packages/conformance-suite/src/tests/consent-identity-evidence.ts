@@ -14,7 +14,8 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notRun, pass, warning } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notApplicable, notRun, pass, warning } from "../harness/runner.ts";
+import { declaredApprovalAbsence, IDENTIFIER_ELECTION_CONDITION } from "../requirements/applicability.ts";
 import type {
   ConsentLogoRender,
   ConsentLogoVariant,
@@ -50,6 +51,30 @@ function consentCase(
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
       const fixture = await adapter.selectionFixture?.();
+      const declared = member === "identifierElection"
+        ? declaredApprovalAbsence(adapter.applicability, "identifier-election")
+        : undefined;
+      if (declared) {
+        if (fixture?.identifierElection && await fixture.identifierElection.begin("chosen") === "chosen") {
+          const submitted = await approvedSubject(fixture);
+          if ("verdict" in submitted) {
+            return submitted.verdict;
+          }
+          const retained = object(submitted.decision.retained);
+          const identifier = object(retained?.subject_identifier);
+          if (identifier?.kind === "chosen" && identifier.id === submitted.subject) {
+            return fail(
+              "The target declared identifier election absent, but issued and retained an owner-chosen identifier: the exact retained identifier is marked chosen and matches the issued grant.",
+            );
+          }
+          return notRun(reason.fixture("independent-chosen-identifier", "The fixture accepted the election, but there is no independent retained marker proving the issued identifier is chosen."));
+
+        }
+        return notApplicable("The assessed deployment offers no owner identifier election.", {
+          condition: IDENTIFIER_ELECTION_CONDITION,
+          evidence: [{ source: `${declared.kind}: ${declared.source}`, observation: `Verified no owner identifier election (evidence SHA-256 ${declared.sha256}).` }],
+        });
+      }
       if (!fixture) {
         return notRun(reason.control("selectionFixture", unavailableHook(adapter, "selectionFixture", MISSING)));
       }

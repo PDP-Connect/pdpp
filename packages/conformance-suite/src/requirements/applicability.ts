@@ -32,9 +32,46 @@ export type TopologyDeclaration =
   | { readonly state: "co-located"; readonly evidence: readonly TopologyEvidence[] }
   | { readonly state: "unknown" };
 
+export type ApprovalCapability = "identifier-election" | "representative-approval";
+
+export interface ApprovalCapabilityDeclaration {
+  readonly supported: boolean;
+  /** Identifies the assessed deployment's own role manifest or verified metadata. */
+  readonly kind: "role-manifest" | "verified-metadata";
+  readonly source: string;
+  readonly sha256: string;
+  readonly observedSupported: boolean;
+}
+
 export interface ApplicabilityDeclarations {
   readonly topology?: TopologyDeclaration;
+  readonly approvalCapabilities?: Partial<Record<ApprovalCapability, ApprovalCapabilityDeclaration>>;
 }
+
+/** Bare fixture absence and unsourced flags are not enough to decide applicability. */
+export function declaredApprovalAbsence(
+  declarations: ApplicabilityDeclarations | undefined,
+  capability: ApprovalCapability
+): ApprovalCapabilityDeclaration | undefined {
+  const declared = declarations?.approvalCapabilities?.[capability];
+  return declared?.supported === false &&
+    (declared.kind === "role-manifest" || declared.kind === "verified-metadata") &&
+    typeof declared.source === "string" &&
+    declared.source.trim().length > 0 &&
+    declared.observedSupported === false &&
+    typeof declared.sha256 === "string" && digest.test(declared.sha256)
+    ? declared
+    : undefined;
+}
+
+export const IDENTIFIER_ELECTION_CONDITION: CoreCondition = {
+  coreLine: 1433,
+  condition: "only when the owner explicitly chooses to disclose it to that client",
+};
+export const REPRESENTATIVE_APPROVAL_CONDITION: CoreCondition = {
+  coreLine: 1443,
+  condition: "An authorization server that issues a grant with `grantors`",
+};
 
 export type TopologyCondition = "separated-deployment" | "co-located-deployment";
 
@@ -186,15 +223,42 @@ export function parseApplicabilityDeclarations(value: unknown): ApplicabilityDec
       ? (candidate as Record<string, unknown>)
       : undefined;
   const root = object(value);
-  if (!root || Object.keys(root).some((key) => key !== "topology")) {
-    throw new Error("Applicability declarations accept only `topology`.");
+  if (!root || Object.keys(root).some((key) => key !== "topology" && key !== "approvalCapabilities")) {
+    throw new Error("Applicability declarations accept only topology or sourced approvalCapabilities.");
   }
+  let approvalCapabilities: Partial<Record<ApprovalCapability, ApprovalCapabilityDeclaration>> | undefined;
+  if (root.approvalCapabilities !== undefined) {
+    const capabilities = object(root.approvalCapabilities);
+    if (!capabilities || Object.keys(capabilities).some((key) => key !== "identifier-election" && key !== "representative-approval")) {
+      throw new Error("Unknown approval capability declaration.");
+    }
+    approvalCapabilities = {};
+    for (const capability of ["identifier-election", "representative-approval"] as const) {
+      if (!Object.hasOwn(capabilities, capability)) continue;
+      const item = object(capabilities[capability]);
+      if (!item || typeof item.supported !== "boolean" || !nonBlank(item.source) ||
+        (item.kind !== "role-manifest" && item.kind !== "verified-metadata")) {
+        throw new Error("An approval capability needs a supported boolean and a role manifest or verified metadata source.");
+      }
+      if (item.observedSupported !== item.supported || typeof item.sha256 !== "string" || !digest.test(item.sha256)) {
+        throw new Error("An approval capability needs a matching observed value and the evidence document SHA-256.");
+      }
+      approvalCapabilities[capability] = {
+        supported: item.supported,
+        observedSupported: item.supported,
+        kind: item.kind,
+        source: item.source,
+        sha256: item.sha256,
+      };
+    }
+  }
+  const approvals = approvalCapabilities ? { approvalCapabilities } : {};
   if (root.topology === undefined) {
-    return {};
+    return approvals;
   }
   const topology = object(root.topology);
   if (topology?.state === "unknown") {
-    return { topology: { state: "unknown" } };
+    return { ...approvals, topology: { state: "unknown" } };
   }
   if ((topology?.state !== "separated" && topology?.state !== "co-located") || !Array.isArray(topology.evidence)) {
     throw new Error("A topology declaration needs a state (separated, co-located or unknown) and its evidence.");
@@ -213,5 +277,5 @@ export function parseApplicabilityDeclarations(value: unknown): ApplicabilityDec
       ...(typeof entry.sha256 === "string" && { sha256: entry.sha256 }),
     };
   });
-  return { topology: { state: topology.state, evidence } };
+  return { ...approvals, topology: { state: topology.state, evidence } };
 }

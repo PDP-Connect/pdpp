@@ -16,11 +16,11 @@ const CLEAN = { version: "0.1", grants: [] };
 it("loading a clean state forgets who was granted, so an identifier election can change again", async () => {
   const family = createAuthorizationStandIn();
   const { controls } = family;
-  assert.ok(controls);
+  assert.ok(controls?.setIdentifierElection);
   await issue(family, selection());
-  assert.equal(await controls.setIdentifierElection(family.client.id, "chosen"), false, "refused once granted");
+  assert.equal(await controls.setIdentifierElection?.(family.client.id, "chosen"), false, "refused once granted");
   assert.equal(await controls.loadAuthorizationState(CLEAN), true);
-  assert.equal(await controls.setIdentifierElection(family.client.id, "chosen"), true, "no grant after reload");
+  assert.equal(await controls.setIdentifierElection?.(family.client.id, "chosen"), true, "no grant after reload");
 });
 
 it("loading a clean state restores the original declaration, instance set and eligibility", async () => {
