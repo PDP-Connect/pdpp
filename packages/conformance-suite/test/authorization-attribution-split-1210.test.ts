@@ -150,20 +150,21 @@ test("a changed retained client display fails only the records that read it", as
   assert.match(found["6.R1053-2"]?.detail ?? "", /retained client claims: observed \["Another claim\."\], expected/u);
 });
 
-const nameOnly = (display: Readonly<Record<string, unknown>> | undefined) => display && { name: display.name };
+const nameOnly = (display: Readonly<Record<string, unknown>> | undefined): { clientDisplay?: Record<string, unknown> } =>
+  display ? { clientDisplay: { name: display.name } } : {};
 
 test("AS-7c binds the client display the page rendered: a page that rendered no policy or terms link is not owed one", async () => {
   const noLinks = (review: AuthorizationReview): AuthorizationReview => ({
     ...review,
-    ...(review.shown ? { shown: { ...review.shown, clientDisplay: nameOnly(review.shown.clientDisplay) } } : {}),
-    ...(review.artifact ? { artifact: { ...review.artifact, clientDisplay: nameOnly(review.artifact.clientDisplay) } } : {}),
+    ...(review.shown ? { shown: { ...review.shown, ...nameOnly(review.shown.clientDisplay) } } : {}),
+    ...(review.artifact ? { artifact: { ...review.artifact, ...nameOnly(review.artifact.clientDisplay) } } : {}),
     retained: async () => {
       const kept = await review.retained();
-      return kept && { ...kept, clientDisplay: nameOnly(kept.clientDisplay) };
+      return kept && { ...kept, ...nameOnly(kept.clientDisplay) };
     },
   });
   const found = await judged(noLinks);
-  assert.equal(found["AS-7c"]?.outcome, "pass", found["AS-7c"]?.detail);
+  assert.equal(found["AS-7c"]?.outcome, "pass", found["AS-7c"]?.detail ?? "");
   // A link the artifact kept that the page never showed is still a difference.
   const extra = await judged((review) => {
     const base = noLinks(review);
