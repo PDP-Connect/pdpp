@@ -1173,7 +1173,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "resource-server",
     text: "A resource server MUST NOT interpret an unrecognized grant `source.kind` as a known provenance class.",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 1112, condition: "an unrecognized grant `source.kind`" },
   },
   {
     coreLine: 1112,
