@@ -896,6 +896,54 @@ const INSTANT_CONTRADICTIONS = [
 ];
 const INSTANT_BOUND_LINE = /^Includes events (?<edge>at or after|before) (?<value>\S+)\.$/u;
 
+const DATE_TIME_TOKEN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/gu;
+const NOTE_AFTER = /^\s*\([^()]*\)/u;
+
+/**
+ * Core 5.R879 lets the AS phrase the owner explanation its own way. When the exact sentences are absent, read the wording
+ * by what it says about the two instants: each bound is the approved instant (compared as an instant, so another offset
+ * or spelling of it counts), the start is "at or after" and included, the end is "before" and not included. A bound
+ * that names another instant, an included end, an excluded start or a rolling window fails; wording this reader does
+ * not recognise stays with a person.
+ */
+export function readInstantBounds(text: string, requireMeaning: boolean): CaseVerdict | undefined {
+  if (ROLLING_WINDOW === text || /\brolling\b|\b(?:last|past|previous) \d+ (?:days?|weeks?|months?)\b/iu.test(text)) {
+    return fail("The owner review described the date-time window as rolling.");
+  }
+  const tokens = [...text.matchAll(DATE_TIME_TOKEN)];
+  if (tokens.length !== 2 || (requireMeaning && !text.includes(INSTANT_MEANING))) {
+    return undefined;
+  }
+  const [first, second] = tokens as [RegExpMatchArray, RegExpMatchArray];
+  for (const [token, bound] of [
+    [first, INSTANT_RANGE.since],
+    [second, INSTANT_RANGE.until],
+  ] as const) {
+    const order = compareConsentTimes(token[0], bound, "date-time");
+    if (order === undefined) {
+      return undefined;
+    }
+    if (order !== 0) {
+      return fail("The displayed date-time bound differs from the exact approved instant.");
+    }
+  }
+  const through = (token: RegExpMatchArray) => {
+    const end = (token.index ?? 0) + token[0].length;
+    return end + (NOTE_AFTER.exec(text.slice(end))?.[0].length ?? 0);
+  };
+  const startSegment = text.slice(0, through(first));
+  const endSegment = text.slice(through(first), through(second));
+  const NOT_INCLUDED = /\bnot included\b|\bexclusive\b|\bexcluding\b/iu;
+  const INCLUDED = /\(included\)|\binclusive\b|\bincluded\b|\bthrough\b/iu;
+  if (!/\b(?:at or after|on or after)\b/iu.test(startSegment) || !/\bbefore\b/iu.test(endSegment)) {
+    return undefined;
+  }
+  if (NOT_INCLUDED.test(startSegment) || (INCLUDED.test(endSegment) && !NOT_INCLUDED.test(endSegment))) {
+    return fail("The owner review did not state the inclusive start and exclusive end of the date-time window.");
+  }
+  return INCLUDED.test(startSegment) || /\bat or after\b/iu.test(startSegment) ? pass() : undefined;
+}
+
 function instantWording(
   terms: SelectionReviewTerms | undefined,
   witness: readonly Evidence[],
@@ -919,9 +967,15 @@ function instantWording(
     const order = compareConsentTimes(match.value, bound, "date-time");
     return order !== undefined && order !== 0;
   });
-  return misstated
-    ? fail("The displayed date-time bound differs from the exact approved instant.")
-    : checkTemporalWording(text, witness, expected, INSTANT_CONTRADICTIONS, [INSTANT_MEANING]);
+  if (misstated) {
+    return fail("The displayed date-time bound differs from the exact approved instant.");
+  }
+  const exact = checkTemporalWording(text, witness, expected, INSTANT_CONTRADICTIONS, [INSTANT_MEANING]);
+  if (!(isUndecidedOutcome(exact) && text)) {
+    return exact;
+  }
+  const reading = readInstantBounds(text, expected.includes(INSTANT_MEANING));
+  return reading?.outcome === "pass" ? pass(witness) : (reading ?? exact);
 }
 
 async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
@@ -973,9 +1027,12 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
   if (bindingFault?.outcome === "fail") {
     return bindingFault;
   }
+  // The artifact preserves the bounds as terms (checked above); it need not carry an owner explanation of its own.
   const wording = [
     ["final review", shown, [INSTANT_MEANING, INSTANT_START, INSTANT_END]],
-    ["approval artifact", artifact, [INSTANT_START, INSTANT_END]],
+    ...(artifact?.timeExplanation === undefined
+      ? []
+      : [["approval artifact", artifact, [INSTANT_START, INSTANT_END]] as const]),
   ] as const;
   let missing: CaseVerdict | undefined = bindingFault;
   const witness = decisive(result.decision.outcome);
