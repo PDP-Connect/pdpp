@@ -10,9 +10,9 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionResult } from "../src/report/result.ts";
-import { reason } from "../src/report/verdict.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 
+const evidence = [{ source: "case/a", observation: "The server answered as the clause requires." }];
 const INSTANT = "AS-28/instant-review-and-artifact-preserve-exact-boundaries";
 const RETAINED_BINDINGS = "7.2-14";
 
@@ -28,7 +28,7 @@ it("the retained leg of the instant-review case is a statement-scoped part of 7.
   const { plan, items, record } = legacyItems();
   assert.equal(items.length, 1, "the case is linked once to the retained-bindings record");
   assert.equal(items[0]?.legacy?.partial?.scope, "statement");
-  const passed: AssertionResult[] = plan.cases.map(({ caseId }) => ({ caseId, outcome: "pass" }));
+  const passed: AssertionResult[] = plan.cases.map(({ caseId }) => ({ caseId, outcome: "pass", evidence }));
   const report = assessPlan({ subject: { id: "s", version: "1", limits: [] }, plan, results: passed });
   const mine = report.required.filter(({ requirement }) => requirement.id === record.id);
   const residue = mine.find(({ caseId }) => caseId === items[0]?.caseId);
@@ -41,8 +41,8 @@ it("a failing instant-review case still fails the record: a statement never hide
   const { plan, items, record } = legacyItems();
   const failed: AssertionResult[] = plan.cases.map(({ caseId }) =>
     caseId === items[0]?.caseId
-      ? { caseId, outcome: "fail", reason: reason.violation("The issued grant changed the date-time bound.") }
-      : { caseId, outcome: "pass" }
+      ? { caseId, outcome: "fail", detail: "The issued grant changed the date-time bound.", evidence }
+      : { caseId, outcome: "pass", evidence }
   );
   const report = assessPlan({ subject: { id: "s", version: "1", limits: [] }, plan, results: failed });
   const fails = report.required.filter(
