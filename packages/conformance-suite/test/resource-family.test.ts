@@ -131,6 +131,40 @@ test("RS-11b is measured on the one contract a deployment offers, and fails if a
   );
 });
 
+test("RS-27a is measured with a refused action request where no provider action is offered", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "RS-27a"));
+  assert.ok(probe);
+  const decide = async (family: ResourcesFamily) => {
+    const { openProviderAction: _unused, ...plain } = family;
+    const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: plain } });
+    return result;
+  };
+  await behind({}, async (family) => {
+    const result = await decide(family);
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+  });
+  // A read that stops working once the action request has been refused is a failure.
+  let acted = false;
+  await behind(
+    {
+      answer: (exchange) => {
+        acted ||= exchange.method === "DELETE";
+        return acted && exchange.method === "GET" && exchange.url.pathname.includes("/records/")
+          ? {
+              status: 403,
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ error: { type: "permission_error", code: "grant_invalid", message: "x" } }),
+            }
+          : undefined;
+      },
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
 test("new metadata, version, provenance, freshness and action probes name absent deployment inputs", async () => {
   const standIn = await startResourceStandIn();
   try {
@@ -154,7 +188,6 @@ test("new metadata, version, provenance, freshness and action probes name absent
       ["RS-17", "known-provenance RS decision"],
       ["RS-25b", "collection producer and independently controllable clock"],
       ["RS-25c", "collection producer and independently controllable clock"],
-      ["RS-27a", "independently issued action permission and data grant"],
       ["RS-27b", "independently issued action permission and data grant"],
     ] as const;
     for (const [record, missing] of cases) {
