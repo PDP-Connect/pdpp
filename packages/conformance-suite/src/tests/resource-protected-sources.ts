@@ -78,10 +78,89 @@ export function listsResource(document: unknown, identifier: string): boolean {
   );
 }
 
+/** The `resource_metadata` pointer of a Bearer challenge, or undefined. */
+function challengePointer(header: string | null): string | undefined {
+  return /resource_metadata="([^"]+)"/u.exec(header ?? "")?.[1];
+}
+
+/**
+ * Core 2038 over what the deployment serves, with no control. Each served source is asked for a protected resource
+ * without a token. The challenges name the metadata documents the deployment publishes: one when it has one resource
+ * identifier, several when it has several. Each document must be bound to its own identifier and list no source's
+ * identifier but its own, so a deployment with one identifier meets the duty with one document, and a deployment with
+ * several is measured document by document.
+ */
+async function measuredFromServedSources(
+  family: ResourcesFamily,
+  probes: NonNullable<ResourcesFamily["servedSourceProbes"]>
+) {
+  const served = await probes();
+  if (new Set(served.map(({ sourceId }) => sourceId)).size < 2) {
+    return new Observation("Protected source metadata").unobservable(
+      reason.fixture(
+        "two-served-sources",
+        "Two sources the deployment serves, each named by a protected request, to compare their metadata"
+      )
+    );
+  }
+  const seen = new Observation("Challenge and metadata document of each served source");
+  const challenged = await Promise.all(
+    served.map(async (probe) => ({
+      probe,
+      reply: await seen.get(family, probe.path, { query: { ...probe.query } }),
+    }))
+  );
+  const pointers = new Map<string, readonly (typeof challenged)[number][]>();
+  for (const entry of challenged) {
+    const pointer = challengePointer(entry.reply.headers.get("www-authenticate"));
+    seen.expectResponse(
+      entry.reply,
+      entry.reply.status === 401 && pointer !== undefined,
+      "A served source's tokenless request was challenged with a metadata pointer.",
+      "A served source's tokenless request carried no 401 challenge naming a metadata document.",
+      "A decision for a served source's tokenless request"
+    );
+    if (pointer !== undefined) {
+      pointers.set(pointer, [...(pointers.get(pointer) ?? []), entry]);
+    }
+  }
+  if (pointers.size === 0 || seen.failed || seen.undecided) {
+    return seen.outcome();
+  }
+  const documents = await Promise.all(
+    [...pointers.keys()].map(async (url) => ({ url, reply: await seen.raw(family, url) }))
+  );
+  for (const { url, reply } of documents) {
+    const resource = object(reply.json).resource;
+    const bound = typeof resource === "string" && protectedResourceMetadataUrl(resource) === url;
+    const foreign = served.some(
+      ({ sourceId }) => sourceId !== resource && listsResource(reply.json, sourceId)
+    );
+    seen.expectResponse(
+      reply,
+      reply.status === 200 && bound && !foreign,
+      pointers.size === 1
+        ? "Every served source answered with the one metadata document of the deployment's one resource identifier, which names that identifier and lists no source."
+        : "Each served source's metadata document is bound to its own resource identifier and lists no other.",
+      bound
+        ? "A metadata document listed served sources as resources instead of being one document per resource identifier."
+        : "A served source's metadata document was not bound to the resource identifier its challenge pointed at.",
+      "A decision for a served source's metadata document"
+    );
+  }
+  return seen.sampledOutcome(
+    "8.L2038b/each-protected-source-has-its-own-resource-metadata",
+    "A tokenless challenge and one RFC 9728 metadata document for every served source"
+  );
+}
+
 export const PROTECTED_SOURCES_CASE = defineCase(
   "each-protected-source-has-its-own-resource-metadata",
   ["8.L2038b"],
   async (target) => {
+    if (!target.openProtectedSources && target.servedSourceProbes) {
+      return measuredFromServedSources(target, target.servedSourceProbes);
+    }
     const open = needed(
       target.openProtectedSources,
       reason.control(
