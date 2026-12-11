@@ -1173,29 +1173,69 @@ function pairwiseIdToken(
   );
 }
 
-/** Classify only grant documents already observed. Never acquire a second identity here. */
-export function assessPairwiseGrantorPresence(ordinary: readonly Detail[], representative: Detail | undefined): AssertionOutcome {
+/**
+ * Core 1398: an instance handle "is unique across sources" and "names the same instance in every stream of its source".
+ * Both are read from ordinary routes of one subject: one grant of two streams of the fixture source, and the client's
+ * handle for an instance of a second source the owner holds. A part the run could not obtain is undefined, never assumed.
+ */
+async function instanceHandleScope(family: AuthorizationFamily, fixtureHandles: readonly string[]) {
+  const twoStreams = await (async () => {
+    try {
+      const result = await decidingRun(() => attempt(family, selection({ streams: [plain, optional] })));
+      if (!result.issued) {
+        return undefined;
+      }
+      const rows = Array.isArray(result.grant.streams) ? result.grant.streams.map(record) : [];
+      return rows.length >= 2 && rows.every((row) => Array.isArray(row.instance_ids) && row.instance_ids.length > 0)
+        ? rows.map((row) => row.instance_ids)
+        : undefined;
+    } catch (error) {
+      if (error instanceof CaseStop && error.outcome.outcome !== "error") {
+        return undefined;
+      }
+      throw error;
+    }
+  })();
+  const otherSource = await family.controls?.otherSourceInstance?.(family.client.id);
+  const otherSourceAgain = otherSource ? await family.controls?.otherSourceInstance?.(family.client.id) : undefined;
+  return {
+    /** Every stream of the one source names the same handles. */
+    sameInstanceInEveryStream: twoStreams ? twoStreams.every((ids) => isDeepStrictEqual(ids, twoStreams[0])) : undefined,
+    /** The second source's handle is not the fixture source's, and the client is given the same one each time it asks. */
+    otherSourceHandle: otherSource
+      ? { distinct: !fixtureHandles.includes(otherSource), stable: otherSource === otherSourceAgain }
+      : undefined,
+  };
+}
+
+/**
+ * Core 1390: `grantors` is "Present only when representatives approved on the subject's behalf", and "Absence means the
+ * subject approved". Every grant read here came from an ordinary approval by the owner, the subject. A grant that names
+ * grantors anyway breaks the rule, whatever else was observed. When none does, the rule holds for each grant read; the
+ * representative-approved grant is not needed to show that a subject-approved grant omits `grantors`.
+ */
+export function assessPairwiseGrantorPresence(ordinary: readonly Detail[]): AssertionOutcome {
   if (ordinary.some(grant => Object.hasOwn(grant, "grantors"))) {
     return observed("Subject-approved grant", false, "", "A grant names grantors although the subject approved it.");
   }
-  if (ordinary.length === 0 || !representative) {
+  if (ordinary.length === 0) {
     return {
       outcome: "not-run",
-      reason: reason.fixture("representative-grant-presence", "A correlated subject-approved grant and an independently observed representative-approved grant for Core 1390's grantor presence distinction."),
+      reason: reason.fixture("issued-grant-observation", "A grant the subject approved."),
     };
   }
   return observed(
-    "Ordinary and representative grants",
-    grantorIds(representative).length > 0,
-    "The subject-approved grants omit grantors, and the representative-approved grant lists them.",
-    "The corresponding representative-approved grant does not list grantors.",
+    "Subject-approved grants",
+    true,
+    `${ordinary.length === 1 ? "The grant the subject approved omits" : `Each of the ${ordinary.length} grants the subject approved omits`} grantors.`,
+    ""
   );
 }
 /**
- * The representative records of the pairwise exchange, from the subject-approved grant and the representative grants
+ * The representative records of the pairwise exchange, from the representative grants
  * `[first client, first client again, second client]`. A record is observed only when the grants it reads were issued.
  */
-function representativeOutcomes(ordinary: Detail, [first, again, other]: readonly RepresentativeGrant[]) {
+function representativeOutcomes([first, again, other]: readonly RepresentativeGrant[]) {
   const outcomes: Record<string, AssertionOutcome> = {};
   if (first?.issued && again?.issued && other?.issued) {
     const firstIds = grantorIds(first.grant);
@@ -1211,7 +1251,6 @@ function representativeOutcomes(ordinary: Detail, [first, again, other]: readonl
       "A grantors[].id changed for one client or matched a second client's."
     );
   }
-  outcomes["7-1390-4"] = assessPairwiseGrantorPresence([ordinary], first?.issued ? first.grant : undefined);
   return outcomes;
 }
 
@@ -3418,7 +3457,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         const instanceShared = [first, again].some((result) => result.issued && instanceSharedWithOther(result.grant));
         return {
           byRecord: {
-            "7-1390-4": assessPairwiseGrantorPresence([first, again, separate].flatMap(row => row.issued ? [row.grant] : []), undefined),
+            "7-1390-4": assessPairwiseGrantorPresence([first, again, separate].flatMap((row) => (row.issued ? [row.grant] : []))),
             "AS-29a": observed("Two client-facing grant series", false, "", failure),
             "7.4-1": observed(
               "Two client-facing grant series",
@@ -3460,7 +3499,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             await tryRepresentativeGrant(family, other),
           ]
         : [];
-      const representedRecords = representativeOutcomes(first.grant, representatives);
+      const representedRecords = representativeOutcomes(representatives);
       const distinct = distinctAcrossClients(first.grant, separate.grant, representatives);
       const grantorStability = representativeStability(representatives);
       // An AS with no representative approval issues no `grantors`, and one whose token responses carry no ID Token
@@ -3495,6 +3534,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         Array.isArray(stream(first.grant).instance_ids) &&
         isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
         !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
+      const scope = await instanceHandleScope(family, handlesOf(first.grant));
       const records: Record<string, AssertionOutcome> = {
         // With no representative approval and no ID Token, the identifiers a client receives are subject.id and the instance
         // handles (Core 1431), which `noSignIn` compares; there is no grantor to compare, so that comparison decides.
@@ -3521,18 +3561,43 @@ export const AUTHORIZATION_GRANT_CASES = [
               "",
               "A client's subject or instance identifier changed between its two grants."
             ),
-        "7.4-2b": observed(
-          "Two client-facing grant series",
-          stableForOneClient,
-          "The subject and instance identifiers of one client are the same in its two grants.",
-          "A client's subject or instance identifier changed between its two grants."
-        ),
-        "7-1398-5": observed(
-          "Two client-facing grant series",
-          instancePairwise,
-          "A client's instance handles are the same in its two grants and differ for a second client.",
-          "An instance handle is not pairwise for the grant's client."
-        ),
+        // Core 1429: never reassigned to another subject, grantor or instance. This issuer holds one subject, so that arm is
+        // the one subject's identifier staying the same; the other arm is the client's handles for two instances of two
+        // sources, each the same every time and neither the other's.
+        "7.4-2b": !stableForOneClient
+          ? observed("Two client-facing grant series", false, "", "A client's subject or instance identifier changed between its two grants.")
+          : scope.otherSourceHandle === undefined
+            ? {
+                outcome: "not-run" as const,
+                reason: reason.fixture(
+                  "multi-source-subject",
+                  "The client's handle for an instance of a second source the owner holds, to show a handle is never given to another instance."
+                ),
+              }
+            : observed(
+                "Two client-facing grant series and a second source's instance",
+                scope.otherSourceHandle.stable && scope.otherSourceHandle.distinct,
+                "The client's subject identifier and its handle for the fixture source's instance are the same in its two grants, and its handle for an instance of a second source is the same each time it asks and is not the first instance's handle. The issuer holds one subject.",
+                "A client's handle for an instance changed, or was also given to a second instance."
+              ),
+        "7-1398-5": !instancePairwise
+          ? observed("Two client-facing grant series", false, "", "An instance handle is not pairwise for the grant's client.")
+          : scope.sameInstanceInEveryStream === undefined || scope.otherSourceHandle === undefined
+            ? {
+                outcome: "not-run" as const,
+                reason: reason.fixture(
+                  "multi-source-subject",
+                  "More than one source and stream under one subject: a grant of two streams of one source and the client's handle for an instance of a second source."
+                ),
+              }
+            : observed(
+                "Grants and owner reviews for two streams of one source and a second source's instance",
+                scope.sameInstanceInEveryStream && scope.otherSourceHandle.distinct,
+                "A client's handles are the same in its two grants and differ for a second client, both streams of one grant name the same instance handles, and the handle of an instance of a second source differs from the first source's. The issuer holds one subject.",
+                scope.sameInstanceInEveryStream
+                  ? "A handle was shared by an instance of the fixture source and an instance of a second source."
+                  : "Two streams of one source named different instance handles."
+              ),
         "AS-29a": pairwiseIdToken(distinct, representatives, noSignIn),
         "AS-29b": observed(
           "Two client-facing grant series",
@@ -3550,7 +3615,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         ),
         ...representedRecords,
         "AS-29e": internalHiding,
-        "7-1390-4": assessPairwiseGrantorPresence([first.grant, again.grant, separate.grant], representatives[0]?.issued ? representatives[0].grant : undefined),
+        "7-1390-4": assessPairwiseGrantorPresence([first.grant, again.grant, separate.grant]),
       };
       if (!sectorsDiffer) {
         for (const id of ["7.4-1", "7-1398-5", "AS-29a", "7-1378-6"]) {
