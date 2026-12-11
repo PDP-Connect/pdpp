@@ -210,6 +210,7 @@ test("an absent advertisement cites the planned trigger of the record each case 
   for (const [caseId, record] of [
     ["AS-36/processing-approval", "6.8-20"],
     ["AS-43/processing-owner-stop-time", "7.18-20"],
+    ["AS-37/processing-issuance", "AS-37a"],
   ] as const) {
     const testCase = PROCESSING_PROFILE_CASES.find((entry) => entry.caseId === caseId);
     assert.ok(testCase, caseId);
@@ -221,7 +222,6 @@ test("an absent advertisement cites the planned trigger of the record each case 
   }
   // No planned trigger to cite, or one the metadata does not answer: the case keeps its declared-inventory Not run.
   for (const caseId of [
-    "AS-37/processing-issuance",
     "CL-18/processing-request",
     "CL-19/processing-ending",
     "RS-29/processing-credential-read",

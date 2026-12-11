@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomUUID } from "node:crypto";
-import { request } from "../harness/http.ts";
+import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
+import type { PdppResponse } from "../harness/http.ts";
+import { capturedExchanges, request } from "../harness/http.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type {
   ProcessingProfilePin,
@@ -14,6 +16,7 @@ import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runn
 import type { ProcessingSupportEvidence } from "../report/profile-scope.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { requirementById } from "../requirements/catalog.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { processingAdvertisementAbsent, processingNotApplicable } from "./authorization-profile-absence.ts";
 import { deploymentCase, object } from "./lifecycle-case.ts";
 import type { ProfileAssertion } from "./processing-trials.ts";
@@ -176,8 +179,8 @@ export const PROCESSING_PROFILE_CASES = PROFILE_ASSERTIONS.map((assertion) =>
 /**
  * The Core record whose planned trigger a case's absent-advertisement outcome cites. A case lists only a record whose
  * trigger the observation answers: AS-36's approval records are conditioned on a processing permission in a detail
- * (Core 1154), and AS-43's stop-time record on a grant carrying a processing permission (Core 1650). AS-37's records
- * (revocation, expiry, erasure) and the cases with no such record stay Not run.
+ * (Core 1154), and AS-43's stop-time record on a grant carrying a processing permission (Core 1650).
+ * The five AS-37 records share their own support condition and are gated together below.
  */
 const REPORTED_UNDER: Readonly<Record<string, string>> = {
   "AS-36/processing-approval": "6.8-20",
@@ -188,12 +191,76 @@ const REPORTED_UNDER: Readonly<Record<string, string>> = {
   "AS-36/training-consent-expiry": "6.10-2",
 };
 
+const PROCESSING_ISSUANCE_DUTIES = ["AS-37a", "AS-37b", "AS-37c", "AS-37d", "AS-37e"] as const;
+
+/** Reads only this issuer's ordinary metadata. Undefined means the actual supported case still runs. */
+export function processingIssuanceAvailability(
+  response: PdppResponse,
+  metadataUrl: string,
+  claims?: ProcessingSupportEvidence
+): CaseVerdict | undefined {
+  const document = object(response.json);
+  const issuer = typeof document.issuer === "string" ? URL.parse(document.issuer) : null;
+  const expected = issuer && new URL(
+    FIXTURE_AS_PATHS.metadata + issuer.pathname.replace(/\/$/u, ""),
+    issuer.origin
+  ).href;
+  const metadataEvidence = capturedExchanges(response);
+  if (response.status !== 200 || !expected || expected !== metadataUrl ||
+      response.evidence.request.url !== expected) {
+    return notRun(reason.fixture(
+      "attributable-processing-metadata",
+      "The assessed authorization server's own decoded RFC 8414 metadata response."
+    ), metadataEvidence);
+  }
+
+  const advertised = document.pdpp_processing_permissions_supported;
+  // This wire member is an array (Core 1144). A bare boolean false is malformed, not evidence of absence.
+  if (advertised !== undefined &&
+      (!Array.isArray(advertised) ||
+       !advertised.every((entry) => typeof entry === "string" && URL.canParse(entry)) ||
+       new Set(advertised).size !== advertised.length)) {
+    return notRun(reason.fixture(
+      "decoded-processing-permission-inventory",
+      "A missing member or an array of distinct permission identifiers, as Core 1144 defines."
+    ), metadataEvidence);
+  }
+  if (Array.isArray(advertised) && advertised.length > 0) return;
+  if (claims?.source.trim() && claims.profiles.length > 0) {
+    return fail("The target reports an implemented processing profile, but its own metadata advertises none.", metadataEvidence);
+  }
+
+  const evidence = [{
+    source: expected,
+    observation: "The issuer's RFC 8414 metadata advertises no processing permission: the member is absent or empty (Core 1144).",
+  }] as const;
+  const decide = (id: typeof PROCESSING_ISSUANCE_DUTIES[number]) => {
+    const { trigger } = requirementRecord(id);
+    if (trigger.kind === "unconditional") throw new Error(`AS-37 record ${id} needs its processing condition.`);
+    return {
+      ...notApplicable("This AS supports no processing permission.", {
+        condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+        evidence,
+      }),
+      evidence: metadataEvidence,
+    };
+  };
+  return {
+    ...decide("AS-37a"),
+    byRecord: Object.fromEntries(PROCESSING_ISSUANCE_DUTIES.map((id) => [id, decide(id)])),
+  };
+}
+
 async function assessAdvertisedProfiles(
   assertion: (typeof PROFILE_ASSERTIONS)[number],
   fixture: LifecycleFixture,
   claims: ProcessingSupportEvidence | undefined
 ): Promise<CaseVerdict> {
   const metadataResponse = await request(fixture.metadataUrl, fixture.metadataUrl);
+  if (assertion.requirement === "AS-37" && assertion.slug === "processing-issuance") {
+    const gate = processingIssuanceAvailability(metadataResponse, fixture.metadataUrl, claims);
+    if (gate) return gate;
+  }
   if (
     metadataResponse.status === 200 &&
     metadataResponse.json &&

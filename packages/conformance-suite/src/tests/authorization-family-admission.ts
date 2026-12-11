@@ -15,6 +15,7 @@ import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { issue, stage } from "./authorization-family-grants.ts";
 import {
   acceptanceOutcome,
@@ -763,7 +764,36 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "7-1390-11",
       ],
       "same-revision-representative-approval",
-      async (family) => {
+      async (family, context) => {
+        const declaration = context?.applicability?.approvalCapabilities?.["representative-approval"];
+        const absence = declaredApprovalAbsence(context?.applicability, "representative-approval");
+        if (declaration?.supported === false) {
+          const missing: AssertionOutcome = {
+            outcome: "not-run",
+            reason: reason.fixture(
+              "sourced-representative-approval-capability",
+              "Sourced evidence of absence or an independently observed representative-approval control."
+            ),
+          };
+          const ids = [
+            "AS-23a", "AS-23b", "AS-23c", "7.5-1a", "7.5-1b", "7.5-1c",
+            "7.5-1d", "7.5-1e", "7.5-1f", "7-1390-5", "7-1390-8", "7-1390-11",
+          ];
+          const entries = ids.map((id): readonly [string, AssertionOutcome] => {
+            const { trigger } = requirementRecord(id);
+            if (!absence || trigger.kind !== "optional-capability" ||
+                trigger.capability !== "representative-approval") return [id, missing];
+            return [id, {
+              outcome: "not-applicable",
+              condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+              evidence: [{
+                source: `${absence.kind}: ${absence.source}`,
+                observation: `No representative approval (Core 1453; evidence SHA-256 ${absence.sha256}).`,
+              }],
+            }];
+          });
+          return { byRecord: Object.fromEntries(entries) };
+        }
         const sessions = requiredObservation(
           family.representativeSessions,
           reason.control(

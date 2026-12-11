@@ -7,6 +7,7 @@
 // (conformance-report-model §1, §2): a role manifest or verified metadata. Everything
 // else is Not run, naming the evidence that would settle it.
 
+import { createHash } from "node:crypto";
 import type { AssertionEvidence } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -43,7 +44,47 @@ export interface ApprovalCapabilityDeclaration {
   readonly observedSupported: boolean;
 }
 
+/** Captured role/metadata document for the optional AS-initiated security ending. */
+export interface SecurityEndingDeclaration extends ApprovalCapabilityDeclaration {
+  /** Exact captured JSON bytes (UTF-8), containing a boolean `security-ending` member. */
+  readonly document: string;
+}
+
+/** Validate the content, not just the spelling of the digest or source label. */
+export function securityEndingEvidence(value: unknown): SecurityEndingDeclaration | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const entry = value as Partial<SecurityEndingDeclaration>;
+  const { supported, kind, source, sha256, observedSupported, document } = entry;
+  if (
+    typeof supported !== "boolean" ||
+    (kind !== "role-manifest" && kind !== "verified-metadata") ||
+    !nonBlank(source) ||
+    typeof observedSupported !== "boolean" ||
+    typeof sha256 !== "string" ||
+    !digest.test(sha256) ||
+    typeof document !== "string" ||
+    document.length > 16_384 ||
+    createHash("sha256").update(document, "utf8").digest("hex") !== sha256
+  ) return;
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(document) as unknown;
+  } catch {
+    return;
+  }
+  if (!decoded || typeof decoded !== "object" || Array.isArray(decoded) ||
+      !Object.hasOwn(decoded, "security-ending") ||
+      (decoded as Record<string, unknown>)["security-ending"] !== observedSupported) return;
+  return { supported, kind, source, sha256, observedSupported, document };
+}
+
+export const SECURITY_ENDING_CONDITION: CoreCondition = {
+  coreLine: 2777,
+  condition: "The AS MAY also end a grant for a security reason",
+};
+
 export interface ApplicabilityDeclarations {
+  readonly securityEnding?: SecurityEndingDeclaration;
   readonly topology?: TopologyDeclaration;
   readonly approvalCapabilities?: Partial<Record<ApprovalCapability, ApprovalCapabilityDeclaration>>;
 }
@@ -223,8 +264,8 @@ export function parseApplicabilityDeclarations(value: unknown): ApplicabilityDec
       ? (candidate as Record<string, unknown>)
       : undefined;
   const root = object(value);
-  if (!root || Object.keys(root).some((key) => key !== "topology" && key !== "approvalCapabilities")) {
-    throw new Error("Applicability declarations accept only topology or sourced approvalCapabilities.");
+  if (!root || Object.keys(root).some((key) => key !== "topology" && key !== "approvalCapabilities" && key !== "securityEnding")) {
+    throw new Error("Applicability declarations accept only topology, sourced approvalCapabilities or sourced securityEnding.");
   }
   let approvalCapabilities: Partial<Record<ApprovalCapability, ApprovalCapabilityDeclaration>> | undefined;
   if (root.approvalCapabilities !== undefined) {
@@ -252,7 +293,14 @@ export function parseApplicabilityDeclarations(value: unknown): ApplicabilityDec
       };
     }
   }
-  const approvals = approvalCapabilities ? { approvalCapabilities } : {};
+  const securityEnding = securityEndingEvidence(root.securityEnding);
+  if (root.securityEnding !== undefined && !securityEnding) {
+    throw new Error("A securityEnding declaration needs a sourced, digest-matched observation document.");
+  }
+  const approvals = {
+    ...(approvalCapabilities && { approvalCapabilities }),
+    ...(securityEnding && { securityEnding }),
+  };
   if (root.topology === undefined) {
     return approvals;
   }

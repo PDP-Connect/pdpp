@@ -23,6 +23,7 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { declaredApprovalAbsence, REPRESENTATIVE_APPROVAL_CONDITION } from "../requirements/applicability.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { object, selectionCase } from "./selection-resolution.ts";
 
 const SENTENCE = /[.!?;\n]+/u;
@@ -301,7 +302,15 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = REPRESE
   ...testCase,
   async run(context) {
     const declared = declaredApprovalAbsence(context.adapter.applicability, "representative-approval");
-    if (!declared) return testCase.run(context);
+    if (!declared) {
+      if (context.adapter.applicability?.approvalCapabilities?.["representative-approval"]?.supported === false) {
+        return notRun(reason.fixture(
+          "sourced-representative-approval-capability",
+          "A sourced, digest-identified observation of representative approval support."
+        ));
+      }
+      return testCase.run(context);
+    }
     const fixture = await context.adapter.selectionFixture?.();
     const trace = await fixture?.representativeApproval?.();
     if (trace && Object.hasOwn(trace.grant, "grantors")) {
@@ -310,9 +319,23 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = REPRESE
         capturedExchanges(trace.exchange)
       );
     }
-    return notApplicable("The assessed deployment does not support representative approval.", {
-      condition: REPRESENTATIVE_APPROVAL_CONDITION,
-      evidence: [{ source: `${declared.kind}: ${declared.source}`, observation: `Verified no representative approval (Core 1453; evidence SHA-256 ${declared.sha256}).` }],
-    });
+    const evidence = [{
+      source: `${declared.kind}: ${declared.source}`,
+      observation: `Verified no representative approval (Core 1453; evidence SHA-256 ${declared.sha256}).`,
+    }] as const;
+    return {
+      ...notApplicable("The assessed deployment does not support representative approval.", {
+        condition: REPRESENTATIVE_APPROVAL_CONDITION,
+        evidence,
+      }),
+      byRecord: Object.fromEntries(["AS-23a", "AS-23b", "AS-23c"].flatMap((id) => {
+        const { trigger } = requirementRecord(id);
+        if (trigger.kind !== "optional-capability" || trigger.capability !== "representative-approval") return [];
+        return [[id, notApplicable("Representative approval is not supported.", {
+          condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+          evidence,
+        })] as const];
+      })),
+    };
   },
 }));

@@ -6,10 +6,12 @@ import { redactCredentials } from "../harness/adapter.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { CaseStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
+import type { FamilyCase } from "../harness/runner.ts";
 import type { LifecycleDisposition, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
+import { SECURITY_ENDING_CONDITION, securityEndingEvidence } from "../requirements/applicability.ts";
 import { expectedEffect, isLiveRoleObserved, keepTermsShown, retentionLimitShown } from "./owner-keep-terms.ts";
 import {
   answer,
@@ -637,6 +639,43 @@ const securityEnding = ownerCase(
   }
 );
 
+/** Applicability uses only captured declarations; the existing fixture is untouched on the supported path. */
+function withSecurityEndingApplicability(probe: FamilyCase<"tokens">): FamilyCase<"tokens"> {
+  return {
+    ...probe,
+    async run(family, context) {
+      const declared = context?.applicability?.securityEnding;
+      if (declared === undefined) return probe.run(family, context);
+      const captured = securityEndingEvidence(declared);
+      if (captured?.supported === true && captured.observedSupported) return probe.run(family, context);
+      const missing: AssertionOutcome = {
+        outcome: "not-run",
+        reason: reason.input(
+          INPUT.capability("security-ending"),
+          "A digest-matched observation of whether this deployment supports an AS-initiated security ending."
+        ),
+      };
+      let ending: AssertionOutcome = missing;
+      if (captured) {
+        const evidence = [{
+          source: `${captured.kind}: ${captured.source}`,
+          observation: `Security-ending support observed as ${captured.observedSupported} (evidence SHA-256 ${captured.sha256}).`,
+        }] as const;
+        ending = captured.supported !== captured.observedSupported
+          ? {
+              outcome: "fail",
+              detail: "The observed security-ending capability contradicts the deployment's declaration.",
+              evidence,
+            }
+          : { outcome: "not-applicable", condition: SECURITY_ENDING_CONDITION, evidence };
+      }
+      return {
+        byRecord: { "P7-1": ending, "P7-2": missing, "7.15-4b": missing, "P7-3": missing },
+      };
+    },
+  };
+}
+
 const immediate = ownerCase("immediate-erasure-ends-active-grant", ["AS-42b"], async (fixture, query) => {
   const grant = await issue(fixture);
   const before = await fixture.ownerHistory.read(grant);
@@ -867,7 +906,7 @@ export const OWNER_ENDING_CASES = [
   choices,
   noDefault,
   afterEnding,
-  securityEnding,
+  withSecurityEndingApplicability(securityEnding),
   immediate,
   disclosure,
   decommission,

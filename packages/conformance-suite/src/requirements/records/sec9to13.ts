@@ -3734,7 +3734,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2777,
+      condition: "The AS MAY also end a grant for a security reason",
+      capability: "security-ending",
+    },
     text: "No erasure instruction exists, and the answer is `permitted`.",
   },
   {
