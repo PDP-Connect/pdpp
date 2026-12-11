@@ -642,7 +642,8 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
   }),
 
-  defineAuthorizationCase(
+  {
+    ...defineAuthorizationCase(
     ["AS-21a", "AS-21b", "7-1477-0", "7-1477-1", "7-1477-2"],
     "invalid-persisted-state-fails-closed",
     async (family) => {
@@ -662,32 +663,78 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       );
       const { active } = record(await introspect(previous));
       const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
-      const blockedRoutes = await client.submit([selection()]);
-      const route = await restoredRouteDecision(blockedRoutes);
-      const blockedRead = record(await introspect(previous)).active;
+      // A target that refuses by not serving gives no route or introspection to probe: nothing was introspected or
+      // handled, and its own diagnostic says the state was refused.
+      const noService = typeof wrongVersion === "object";
+      const route = noService ? undefined : await restoredRouteDecision(await client.submit([selection()]));
+      const blockedRead = noService ? false : record(await introspect(previous)).active;
       const wrongShape = await load({ version: "0.1", grants: "malformed" });
       const recovered = await load({ version: "0.1", grants: [] });
       const fresh = await issue(family, selection());
+      const refused = (loaded: boolean | { readonly diagnostic: string }) => loaded !== true;
+      const diagnostics = [wrongVersion, wrongShape]
+        .flatMap((loaded) => (typeof loaded === "object" ? [loaded.diagnostic] : []))
+        .join(" | ");
       const verdict = observed(
         "Restored authorization state, request handling and introspection",
         active === true &&
-          !wrongVersion &&
-          route.decision !== "accepted" &&
+          refused(wrongVersion) &&
+          route?.decision !== "accepted" &&
           blockedRead === false &&
-          !wrongShape &&
-          recovered &&
+          refused(wrongShape) &&
+          recovered === true &&
           record(await introspect(previous)).active === false &&
           fresh.response?.status === 200 &&
           fresh.grant.grant_id !== before.grant.grant_id,
-        "Unsupported version and malformed state fail closed, and a clean replacement requires fresh consent.",
+        `Unsupported version and malformed state fail closed${diagnostics ? ` (target diagnostic: ${diagnostics})` : ""}, and a clean replacement requires fresh consent.`,
         "The AS used unsupported authorization facts or reconstructed authority without fresh consent."
       );
-      if (verdict.outcome === "pass" && (route.decision === "non-decision" || route.decision === "undecodable")) {
+      if (verdict.outcome === "pass" && route && (route.decision === "non-decision" || route.decision === "undecodable")) {
         return { outcome: "inconclusive" as const, reason: reason.rerun(route.lacks) };
       }
-      return verdict;
+      // Core 1477: the reader MUST NOT rebuild a missing binding fact from current configuration. The control is the
+      // grant just issued and read as active; its stored copy then loses the client binding while the configuration
+      // (which still names the client) is untouched. A reader that rebuilt the fact would keep honouring the token.
+      const dropBinding = family.controls?.loadStateMissingBindingFact;
+      const rebuilt: AssertionOutcome = dropBinding
+        ? await (async () => {
+            const issued = requiredObservation(
+              text(fresh.body.access_token),
+              reason.fixture("issued-grant-observation", "Freshly issued access token")
+            );
+            const activeBefore = record(await introspect(issued)).active === true;
+            const grantId = requiredObservation(
+              text(fresh.grant.grant_id),
+              reason.fixture("issued-grant-observation", "Freshly issued grant id")
+            );
+            const loaded = await dropBinding(grantId);
+            const stillActive = typeof loaded === "object" ? false : record(await introspect(issued)).active === true;
+            const kept = await load({ version: "0.1", grants: [] });
+            return observed(
+              "The grant's introspection before and after its stored binding fact was removed",
+              activeBefore && !stillActive && kept === true,
+              `With the client still named by the configuration, the stored grant without its client binding was ${
+                typeof loaded === "object"
+                  ? `refused: the server did not serve it (target diagnostic: ${loaded.diagnostic})`
+                  : "not honoured: its token was no longer active"
+              }, where the same grant was active before.`,
+              activeBefore
+                ? "The token of a grant whose stored copy lost its client binding stayed active: the binding was rebuilt from configuration."
+                : "The control grant was not active before its binding fact was removed, so the change cannot be attributed."
+            );
+          })()
+        : {
+            outcome: "not-run" as const,
+            reason: reason.control(
+              "controls.loadStateMissingBindingFact",
+              "A control that removes the client binding from one stored grant while the configuration still names the client"
+            ),
+          };
+      return { byRecord: { "AS-21a": verdict, "AS-21b": verdict, "7-1477-0": verdict, "7-1477-1": rebuilt, "7-1477-2": verdict } };
     }
   ),
+    verdict: "per-record" as const,
+  },
 
   defineAuthorizationCase(
     ["AS-22a", "AS-22b", "5.R798-2"],

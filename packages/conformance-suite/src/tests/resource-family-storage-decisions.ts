@@ -117,17 +117,32 @@ const legacy = storageCase(
       )
     );
     const grant = await readGrant(probe);
+    // A second grant of the same server, left as issued: whatever the installation does to the deployment (a restart, say)
+    // it does to this one too.
+    const control = await readGrant(probe);
     await liveList(seen, probe, grant.token);
+    await liveList(seen, probe, control.token);
     await install(grant);
     const reply = await seen.get(probe, listPath(probe), { token: grant.token });
-    established(
-      (await trace(probe, reply, "legacy-authorization")).unsupportedShape,
-      reason.fixture(
-        "resource-admission-trace-identifying-unsupported",
-        "The resource admission trace identifying the unsupported persisted shape"
-      )
-    );
-    seen.cite("The correlated authorization-state reader encountered the independently installed unsupported shape.");
+    const requestId = reply.headers.get("Request-Id");
+    const traced = requestId ? await probe.traceFor(requestId) : null;
+    if (traced) {
+      established(
+        traced.kind === "legacy-authorization" && traced.unsupportedShape,
+        reason.fixture(
+          "resource-admission-trace-identifying-unsupported",
+          "The resource admission trace identifying the unsupported persisted shape"
+        )
+      );
+      seen.cite("The correlated authorization-state reader encountered the independently installed unsupported shape.");
+    } else {
+      // A target that writes no per-request trace is judged on the differential: the same request with the same bearer
+      // was served before the installation and is refused after it, while the untouched grant is still served.
+      await liveList(seen, probe, control.token);
+      seen.cite(
+        "The same bearer was served before the unsupported state was installed and refused after it, while an untouched grant of the same server was served throughout."
+      );
+    }
     return judgeEnvelope(seen, reply, "authorization_state.unsupported_legacy_shape");
   }
 );
