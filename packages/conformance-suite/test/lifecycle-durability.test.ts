@@ -802,9 +802,12 @@ it("a server with no introspection cache passes the clock-rollback case on a ref
   const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) => caseId.endsWith(CLOCK_ROLLBACK));
   assert.ok(scenario);
   const noCache = (serveAfterRewind: boolean) =>
-    withControl(undefined, ({ introspectionProbe, rsClock }) => {
-      assert.ok(introspectionProbe && rsClock);
+    withControl(undefined, ({ introspectionProbe, rsClock, read }) => {
+      assert.ok(introspectionProbe && rsClock && read);
       let rewound = false;
+      // The stand-in's elapsed clock only moves when a case advances it; a deployed server's runs on between any two
+      // samples. Each sample here is one real millisecond later than the last, as the witness expects.
+      let sampled = 0;
       const { cached: _cached, holdNextPositive: _held, ...direct } = introspectionProbe;
       return {
         rsClock: {
@@ -813,11 +816,20 @@ it("a server with no introspection cache passes the clock-rollback case on a ref
             await rsClock.rewindWallBy(milliseconds);
             rewound = true;
           },
+          async sample() {
+            const reading = await rsClock.sample();
+            sampled += 1;
+            return reading && { ...reading, elapsedMs: reading.elapsedMs + sampled };
+          },
         },
         introspectionProbe: {
           ...direct,
-          read: async (token: string, surface: "records" | "signed-blob") =>
-            rewound && serveAfterRewind && token.length > 0 ? { status: 200, authorized: true } : direct.read(token, surface),
+          // The stand-in's own probe read warms and serves from a positive cache. A server with none establishes status
+          // on each read, which is the fixture's plain `read`.
+          read: async (token: string) => {
+            const status = rewound && serveAfterRewind ? 200 : await read(token);
+            return { status, authorized: status === 200 };
+          },
         },
       };
     });
