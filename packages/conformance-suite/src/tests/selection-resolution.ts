@@ -27,7 +27,7 @@ import {
 import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
-import { readStatementPeriod } from "./review-temporal-wording.ts";
+import { readDateMeaning, readStatementPeriod } from "./review-temporal-wording.ts";
 import { differsBeyondControl } from "./authorization-review-privacy.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import {
@@ -1388,9 +1388,16 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const { timeExplanation } = review.review.shown;
       const witness = decisive(review.submitted);
-      return meaning === null
-        ? checkTemporalWording(timeExplanation, witness, ["The date the source records."], [ownerEntered], [])
-        : checkTemporalWording(timeExplanation, witness, [meaning], []);
+      // Core 5.6-9 asks for the declared meaning and nothing else about the wording. The exact-line check stands; when
+      // it can only hand the wording to a person, the explanation is read by sentence for the meaning alone.
+      const expected = meaning ?? "The date the source records.";
+      const wrong = meaning === null ? [ownerEntered] : [];
+      const exact = checkTemporalWording(timeExplanation, witness, [expected], wrong, []);
+      if (!(isUndecidedOutcome(exact) && timeExplanation)) {
+        return exact;
+      }
+      const reading = readDateMeaning(timeExplanation, expected, wrong);
+      return reading.outcome === "pass" ? pass(witness) : reading.outcome === "fail" ? fail(reading.detail) : exact;
     }
   ),
   selectionCase(
