@@ -1218,6 +1218,33 @@ export interface MultiInstanceFixture {
   readonly stream: string;
 }
 
+/** The grant ids an owner's own grant listing showed, with the exchange that read it. */
+export interface OwnerGrantListing {
+  /** The owner's grant-list exchange. */
+  readonly evidence: Evidence;
+  /** Every grant id that exchange listed. */
+  readonly grantIds: readonly string[];
+}
+
+/**
+ * One ordinary owner-side attempt to authorize a single stream over more than one connected instance, made on a
+ * disposable instance, and what the owner's grant list showed before and after it. A target that refuses such a
+ * selection supplies it so a fan-in case can show that no grant can list several handles for a stream (Core 2336
+ * ties the duty to "the grant lists more than one handle for the stream").
+ */
+export interface FanInSelectionAttempt {
+  /** The instance handles the selection listed for `stream`: at least two, all distinct. */
+  readonly instanceIds: readonly string[];
+  /** The owner's grant listing read immediately after the refusal. */
+  readonly grantsAfter: OwnerGrantListing;
+  /** The owner's grant listing read immediately before the attempt. */
+  readonly grantsBefore: OwnerGrantListing;
+  /** The exchange in which the authorization server refused the selection. */
+  readonly refusal: Evidence;
+  /** The stream the selection named. */
+  readonly stream: string;
+}
+
 export interface TargetReviewIdentity {
   /** SHA-256 of a credential-free manifest binding the adapter and the fixture used by the run. */
   readonly adapterFixtureSha256: string;
@@ -1539,6 +1566,14 @@ export interface TargetAdapter {
    * fan-in behaviour.
    */
   issueMultiInstanceGrant?: () => Promise<MultiInstanceFixture | null>;
+
+  /**
+   * Try, on a disposable instance and through the ordinary owner authorization routes, to authorize one stream over
+   * two connected instances, and report the refusal with the owner's grant list read before and after. Optional: a
+   * target that issues a fan-in grant supplies it through `issueMultiInstanceGrant` and needs no attempt; a target that
+   * cannot try returns null. The fan-in single-record case uses it only when no grant lists two handles.
+   */
+  fanInSelectionAttempt?: () => Promise<FanInSelectionAttempt | null>;
 
   /**
    * Issue a grant that carries a refresh token, for the AS-20 family oracle.
