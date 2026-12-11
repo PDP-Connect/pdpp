@@ -44,16 +44,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       "Adapter evidence of the display text and language an earlier consent step showed, to compare with the final re-display and the retained consent evidence."
     ),
   },
-  "6.R1032-1/authorization-family-trust-signal-and-logo-rendering": {
-    "6.R1033-1-m": reason.input(
-      INPUT.review("domain-control-trust-signal"),
-      "An owner review that treats verified domain control as a trust signal, or the AS's statement that it presents none."
-    ),
-    "6.R1033-2": reason.input(
-      INPUT.review("domain-control-status"),
-      "An owner review that presents a domain-control status, or the AS's statement that it presents none."
-    ),
-  },
   "AS-11a/authorization-family-canonical-resource-keys": {
     "AS-11b": reason.fixture(
       "two-eligible-instances",
