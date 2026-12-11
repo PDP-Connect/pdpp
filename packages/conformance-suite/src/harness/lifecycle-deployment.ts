@@ -263,8 +263,13 @@ export interface PersistedAuthorizationInput {
 }
 
 export interface PersistedReaderObservation {
-  /** Counters at reader entry and at authorized continuation in introspection or route handling. */
-  counts: (
+  /**
+   * Counters at reader entry and at authorized continuation in introspection or route handling. A deployment whose
+   * reader keeps no such counters leaves this out: the case then judges the decisions alone, with the control grant
+   * (which differs from the candidate only in the persisted input) as the attribution, and cannot show that the reader
+   * itself was reached.
+   */
+  counts?: (
     grantId: string,
     surface: "introspection" | "records"
   ) => Promise<{
