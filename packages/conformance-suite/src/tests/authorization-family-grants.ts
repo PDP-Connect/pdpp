@@ -33,6 +33,7 @@ import {
   affirmsDisclosure,
   callback,
   decideSentRefusals,
+  discovery,
   defineAuthorizationCase,
   entryPointsOf,
   exchangeEvidence,
@@ -602,16 +603,52 @@ async function twoDetailRefusalWithoutCompanion(family: AuthorizationFamily): Pr
     : undefined;
 }
 
-/** The named not-run for the multi-detail half of AS-24a and AS-24b: the companion credential Core 1333 conditions it on. */
-function companionRequired(property: string, observation: string | undefined): AssertionOutcome {
-  return {
+/**
+ * The multi-detail half of AS-24a and AS-24b (the -mn records) is conditioned on a companion credential that covers
+ * several grants (Core 1333). Without a companion fixture the case reads two observations: the AS refused a request with
+ * two data-access details (the refusal Core 1333 requires of an AS with no such credential), and its RFC 8414 metadata
+ * does not advertise `pdpp_package_disconnect_endpoint`, the signal the extended access profile (section 5, grant
+ * packages) gives for a credential that covers several grants. Both seen, the condition does not hold here and the record is
+ * Not applicable. Either unseen, the record stays a named not-run, never a pass.
+ */
+async function companionRequired(
+  family: AuthorizationFamily,
+  id: string,
+  property: string,
+  observation: string | undefined
+): Promise<AssertionOutcome> {
+  const needed: AssertionOutcome = {
     outcome: "not-run",
     reason: reason.control(
       "companionAuthorization",
       `A companion authorization with ${property}. Core 1333: "A companion binding, such as a grant package, can define a credential that covers several grants." ${observation ?? ""}`.trim()
     ),
   };
+  const { trigger } = requirementRecord(id);
+  if (observation === undefined || trigger.kind !== "core-condition") {
+    return needed;
+  }
+  const metadata = await discovery(family).catch(() => undefined);
+  if (metadata === undefined || metadata.pdpp_package_disconnect_endpoint !== undefined) {
+    return needed;
+  }
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      { source: "Request with two data-access details and no companion credential", observation },
+      {
+        source: `GET ${family.metadataUrl}`,
+        observation:
+          "The AS metadata advertises no pdpp_package_disconnect_endpoint, the signal an AS gives for a credential that covers several grants (extended access profile, section 5).",
+      },
+    ],
+  };
 }
+
+/** What AS-11b and 7-1403-5 need from the target: the client's handle for a second live instance the owner holds. */
+const TWO_HANDLES_NEEDED =
+  "A second instance handle the AS issued to this client (the controls.otherSourceInstance member), to name beside the stream's own handle in one resources request. The two handles need not both be eligible: the rule counts the handles listed beside resources.";
 
 function perRecordCase(
   ids: readonly [AuthorizationFault, ...string[]],
@@ -2560,6 +2597,24 @@ export const AUTHORIZATION_GRANT_CASES = [
         Promise.all(entryPoints.map((entry) => sendOn(client, entry, value)));
       const sentControl = await sendEach([withResource(canonical)]);
       const sentBad = await Promise.all(badKeys.map((key) => sendEach([withResource(key)])));
+      // AS-11b (Core 1189, AS item 11): a request that carries `resources` and more than one handle for the stream is
+      // rejected. The two handles are ones the AS issued to this client: the fixture stream's own, and the client's handle
+      // for another instance the owner holds or held (controls.otherSourceInstance). The rule counts handles, so the
+      // rejection needs no eligibility; it does not show the second handle was eligible. The check precedes any
+      // owner-dependent resolution, so it is public grammar, judged like the bad keys.
+      const ownHandle = text(
+        (Array.isArray(stream(ordinary.grant).instance_ids) ? (stream(ordinary.grant).instance_ids as unknown[]) : [])[0]
+      );
+      const otherHandle = await family.controls?.otherSourceInstance?.(family.client.id);
+      const twoHandles =
+        ownHandle !== undefined && otherHandle && otherHandle !== ownHandle
+          ? await sendEach([
+              selection({
+                streams: [{ name, fields, resources: [canonical], instance_ids: [ownHandle, otherHandle] }],
+              }),
+            ])
+          : undefined;
+      const TWO_HANDLES_PROBE = badKeys.length;
       // Core 1190 and 1222: a check against the declaration's primary_key is declaration-dependent only for a declaration
       // that is accepted for the owner alone. One request with no credential settles whether the declaration can be had.
       const declared = family.declarationAcceptance;
@@ -2608,7 +2663,10 @@ export const AUTHORIZATION_GRANT_CASES = [
       } = await decideSentRefusals(
         family,
         sentControl,
-        sentBad.map((row, index) => (acceptance?.scope === "owner" && dependent.has(index) ? [] : row))
+        [
+          ...sentBad.map((row, index) => (acceptance?.scope === "owner" && dependent.has(index) ? [] : row)),
+          ...(twoHandles ? [twoHandles] : []),
+        ]
       );
       // A noncanonical spelling the AS lets reach review is approved and the issued grant read: Core 1403 gives the
       // resources in canonical key string encoding, so the issued key must be the canonical string. An AS that refuses it
@@ -2652,6 +2710,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         await exchangeEvidence(...[...dependent.values()].flatMap((observation) => observation?.responses ?? []))
       ).filter(({ decisive }) => decisive);
       const source = "PAR and OAuth results against the two-component key declaration";
+      const twoHandlesSource = "PAR and OAuth results for a resources selection that names two instance handles for one stream";
       // Each record takes the keys its own duty covers: AS-11a the shape of every key, AS-11c the canonical spelling.
       const refusedKeys = (indexes: readonly number[]) =>
         kept
@@ -2670,12 +2729,15 @@ export const AUTHORIZATION_GRANT_CASES = [
                 ),
                 evidence
               )
-            : {
-                outcome: "error" as const,
-                reason: reason.suiteError(
-                  "A resources selection requesting two independently observed eligible instance handles on one stream."
-                ),
-              },
+            : twoHandles
+              ? withExchangeEvidence(
+                  judgeRefusals(decisions, [TWO_HANDLES_PROBE], twoHandlesSource, acceptance, dependent),
+                  evidence
+                )
+              : {
+                  outcome: "not-run" as const,
+                  reason: reason.fixture("two-eligible-instances", TWO_HANDLES_NEEDED),
+                },
           "AS-11c": withExchangeEvidence(refusedKeys([0]), evidence),
           "4.6-7a": withExchangeEvidence(
             observed(
@@ -2710,12 +2772,17 @@ export const AUTHORIZATION_GRANT_CASES = [
           // The only-when clause needs a stream selecting several instance handles with resources, which the fixture's one
           // eligible instance cannot give. Without that request a stream that lists one handle shows nothing about it.
           "7-1403-5": oneHandle
-            ? {
-                outcome: "error" as const,
-                reason: reason.suiteError(
-                  "A resources selection requesting two independently observed eligible instance handles on one stream."
-                ),
-              }
+            ? twoHandles
+              ? // Every issued stream that carries resources lists one handle, and the AS refused the request that would
+                // have made one carry resources with two.
+                withExchangeEvidence(
+                  judgeRefusals(decisions, [TWO_HANDLES_PROBE], twoHandlesSource, acceptance, dependent),
+                  evidence
+                )
+              : {
+                  outcome: "not-run" as const,
+                  reason: reason.fixture("two-eligible-instances", TWO_HANDLES_NEEDED),
+                }
             : withExchangeEvidence(
                 observed(
                   "Issued resources and instance handles",
@@ -3254,10 +3321,10 @@ export const AUTHORIZATION_GRANT_CASES = [
         // The multi-detail halves are conditioned on a companion credential (Core 1333); a named not-run, never a pass.
         "AS-24a-mn": family.companionAuthorization
           ? await companionDecision(family.companionAuthorization)
-          : companionRequired("independent approval and decline of two details", twoDetails),
+          : await companionRequired(family, "AS-24a-mn", "independent approval and decline of two details", twoDetails),
         "AS-24b-mn": family.companionAuthorization
           ? await companionLifecycles(family.companionAuthorization)
-          : companionRequired("two separately approved details and independent lifecycle reads", twoDetails),
+          : await companionRequired(family, "AS-24b-mn", "two separately approved details and independent lifecycle reads", twoDetails),
         "AS-24c": matchingTerms
           ? withExchangeEvidence(identity, evidence)
           : {

@@ -87,8 +87,8 @@ test("each closed record passes on the conforming stand-in, or is not applicable
     "7-1389-5": "not-applicable",
     "7-1391-6": "not-applicable",
     "7-1403-4": "pass",
-    // Core 1403 says resources appear only with exactly one handle; the fixture never requests several, so a pass would be vacuous.
-    "7-1403-5": "not-verified",
+    // Core 1403 says resources appear only with exactly one handle: the grant shows one, and the AS refused the request that pairs resources with two.
+    "7-1403-5": "pass",
   };
   const outcomes = await Promise.all(
     CLOSED.map(({ record, case: caseId }) => outcomeOf(caseId, record, createAuthorizationStandIn()))
@@ -201,8 +201,57 @@ const GRANT_FAULTS: readonly {
 for (const fault of GRANT_FAULTS) {
   test(`${fault.fails} fails for ${fault.label}, and ${fault.neighbour} still passes`, async () => {
     assert.equal(await outcomeOf(fault.caseId, fault.fails, grantRewrite(fault.change)), "fail");
-    // 7-1403-5's only-when clause is never triggered by the fixture, so unfaulted it is Not verified, not a pass.
-    const untouched = fault.neighbour === "7-1403-5" ? "not-verified" : "pass";
-    assert.equal(await outcomeOf(fault.neighbourCase, fault.neighbour, grantRewrite(fault.change)), untouched);
+    assert.equal(await outcomeOf(fault.neighbourCase, fault.neighbour, grantRewrite(fault.change)), "pass");
   });
 }
+
+// Core 1189 and AS item 11: a request that pairs `resources` with more than one handle for a stream is rejected. The
+// case sends it with two handles the AS issued to this client (its own and another live instance's); the records are
+// judged by that observed rejection.
+/** The stand-in, accepting the pairing: `resources` is dropped from any request that lists more than one handle. */
+function acceptingResourcesWithTwoHandles(): AuthorizationFamily {
+  const base = createAuthorizationStandIn();
+  const strip = (raw: string | null) => {
+    try {
+      const details = JSON.parse(raw ?? "") as Detail[];
+      for (const detail of details) {
+        for (const row of (detail.streams as Detail[] | undefined) ?? []) {
+          if (Array.isArray(row.instance_ids) && row.instance_ids.length > 1) {
+            row.resources = undefined;
+          }
+        }
+      }
+      return JSON.stringify(details);
+    } catch {
+      return raw ?? "";
+    }
+  };
+  return {
+    ...base,
+    request: (request) => {
+      const url = new URL(request.url);
+      if (url.searchParams.has("authorization_details")) {
+        url.searchParams.set("authorization_details", strip(url.searchParams.get("authorization_details")));
+        return base.request(new Request(url, request));
+      }
+      return base.request(request);
+    },
+  };
+}
+
+test("a resources request naming two issued handles is judged by the AS's rejection of it", async () => {
+  const family = createAuthorizationStandIn();
+  assert.equal(await outcomeOf("AS-11a", "AS-11b", family), "pass");
+  assert.equal(await outcomeOf("AS-11a", "7-1403-5", family), "pass");
+  // Without a second handle there is no such request, so both stay unverified.
+  const base = createAuthorizationStandIn();
+  const { otherSourceInstance: _absent, ...controls } = base.controls ?? {};
+  assert.equal(await outcomeOf("AS-11a", "AS-11b", { ...base, controls }), "not-verified");
+  assert.equal(await outcomeOf("AS-11a", "7-1403-5", { ...base, controls }), "not-verified");
+});
+
+test("an AS that accepts resources with two handles fails AS-11b and not the key records", async () => {
+  const family = acceptingResourcesWithTwoHandles();
+  assert.equal(await outcomeOf("AS-11a", "AS-11b", family), "fail");
+  assert.equal(await outcomeOf("AS-11a", "AS-11a", family), "pass");
+});
