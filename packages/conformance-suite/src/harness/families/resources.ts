@@ -710,6 +710,13 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    */
   readonly openFailureProbe?: (kind: ResourceFailureKind) => Promise<ResourceFailureProbe>;
   /**
+   * Publish a current declaration without the named stream (`true`), or the full declaration again (`false`), through
+   * the deployment's ordinary declaration route, preserving issued grants and stored records. Return the stream names
+   * the product reports as retained for the source, or null when it did not accept the change. With it a case can
+   * show from exchanges that an outside-field refusal comes before the source-schema lookup.
+   */
+  readonly withdrawStream?: (stream: string, withdrawn: boolean) => Promise<readonly string[] | null>;
+  /**
    * End one of the owner's connections through the deployment's own owner route and return its answer. Offer it only
    * on a disposable deployment: a connection ended this way is not restored.
    */
