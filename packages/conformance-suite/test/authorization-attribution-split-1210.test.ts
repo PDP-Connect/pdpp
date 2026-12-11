@@ -18,6 +18,7 @@ import {
   defaultDisplayLabelVerdict,
   deletionInstructionWording,
   dataContainerVerdict,
+  uiLocalesSupportedVerdict,
   exactClaimBindingVerdict,
   noTechnicalPreventionVerdict,
   retainedLinksVerdict,
@@ -501,4 +502,23 @@ test("AS-28b: a review with no relative wording shows no relative label; relativ
   for (const wording of ["Records from last month", "Records from 3 days ago", "Access ends in two weeks", "within the next 30 days"]) {
     assert.equal(relativeLabelVerdict(wording, "review").outcome, "not-run", wording);
   }
+});
+
+test("6.5-2: ui_locales support is the observed effect on the shown label, and decides the published list", () => {
+  const label = (language: string) => ({ language });
+  const honoured = [
+    { accepted: true, locale: "eo es-MX en-US", language: "es", shown: label("es"), matched: true },
+    { accepted: true, locale: "zz-ZZ", language: "FR", shown: label("FR"), matched: true },
+  ];
+  assert.equal(uiLocalesSupportedVerdict(honoured, "FR", undefined).outcome, "fail");
+  assert.equal(uiLocalesSupportedVerdict(honoured, "FR", []).outcome, "fail");
+  assert.equal(uiLocalesSupportedVerdict(honoured, "FR", ["en", "fr"]).outcome, "fail");
+  assert.equal(uiLocalesSupportedVerdict(honoured, "FR", ["es", "fr-FR"]).outcome, "pass");
+  const ignored = [{ accepted: true, locale: "eo es-MX en-US", language: "es", shown: label("FR"), matched: false }];
+  assert.equal(uiLocalesSupportedVerdict(ignored, "FR", undefined).outcome, "not-applicable");
+  assert.equal(uiLocalesSupportedVerdict([], "FR", undefined).outcome, "not-run");
+  assert.equal(
+    uiLocalesSupportedVerdict([{ accepted: false, locale: "eo es-MX en-US", language: "es", shown: undefined, matched: false }], "FR", undefined).outcome,
+    "not-run"
+  );
 });
