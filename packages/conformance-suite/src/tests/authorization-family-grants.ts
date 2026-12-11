@@ -1173,6 +1173,24 @@ function pairwiseIdToken(
   );
 }
 
+/** Classify only grant documents already observed. Never acquire a second identity here. */
+export function assessPairwiseGrantorPresence(ordinary: readonly Detail[], representative: Detail | undefined): AssertionOutcome {
+  if (ordinary.some(grant => Object.hasOwn(grant, "grantors"))) {
+    return observed("Subject-approved grant", false, "", "A grant names grantors although the subject approved it.");
+  }
+  if (ordinary.length === 0 || !representative) {
+    return {
+      outcome: "not-run",
+      reason: reason.fixture("representative-grant-presence", "A correlated subject-approved grant and an independently observed representative-approved grant for Core 1390's grantor presence distinction."),
+    };
+  }
+  return observed(
+    "Ordinary and representative grants",
+    grantorIds(representative).length > 0,
+    "The subject-approved grants omit grantors, and the representative-approved grant lists them.",
+    "The corresponding representative-approved grant does not list grantors.",
+  );
+}
 /**
  * The representative records of the pairwise exchange, from the subject-approved grant and the representative grants
  * `[first client, first client again, second client]`. A record is observed only when the grants it reads were issued.
@@ -1193,14 +1211,7 @@ function representativeOutcomes(ordinary: Detail, [first, again, other]: readonl
       "A grantors[].id changed for one client or matched a second client's."
     );
   }
-  if (first?.issued) {
-    outcomes["7-1390-4"] = observed(
-      "Ordinary and representative grants",
-      ordinary.grantors === undefined && grantorIds(first.grant).length > 0,
-      "The subject-approved grant carries no grantors, and the representative-approved grant lists them.",
-      "A grant lists grantors where the subject approved, or omits them where representatives approved."
-    );
-  }
+  outcomes["7-1390-4"] = assessPairwiseGrantorPresence([ordinary], first?.issued ? first.grant : undefined);
   return outcomes;
 }
 
@@ -3407,6 +3418,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         const instanceShared = [first, again].some((result) => result.issued && instanceSharedWithOther(result.grant));
         return {
           byRecord: {
+            "7-1390-4": assessPairwiseGrantorPresence([first, again, separate].flatMap(row => row.issued ? [row.grant] : []), undefined),
             "AS-29a": observed("Two client-facing grant series", false, "", failure),
             "7.4-1": observed(
               "Two client-facing grant series",
@@ -3538,6 +3550,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         ),
         ...representedRecords,
         "AS-29e": internalHiding,
+        "7-1390-4": assessPairwiseGrantorPresence([first.grant, again.grant, separate.grant], representatives[0]?.issued ? representatives[0].grant : undefined),
       };
       if (!sectorsDiffer) {
         for (const id of ["7.4-1", "7-1398-5", "AS-29a", "7-1378-6"]) {
