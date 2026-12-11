@@ -5,6 +5,7 @@ import { isDeepStrictEqual as equal } from "node:util";
 import { established, needed } from "../harness/case-stop.ts";
 import type { ResourceGrant } from "../harness/families/resources.ts";
 import { judgeMetadataRevision, withReviewReceipt } from "../harness/resource-review-receipts.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import {
   dataOf,
@@ -13,6 +14,7 @@ import {
   defineCase,
   errorOf,
   grantOf,
+  joinOutcomes,
   Observation,
   object,
   resourceDecision,
@@ -50,6 +52,16 @@ function metadataProjection(reply: Parameters<typeof decodedListReply>[0], strea
 
 function completeList(reply: Parameters<typeof decodedListReply>[0]) {
   return decodedListReply(reply) && object(reply.json).has_more === false;
+}
+
+/** Membership is only one leg of the old grant's frozen authority. */
+export function frozenRevisionOutcome(
+  roster: AssertionOutcome,
+  recordRead: AssertionOutcome,
+  frozenProjection: AssertionOutcome,
+  listRead: AssertionOutcome
+): AssertionOutcome {
+  return joinOutcomes([roster, recordRead, frozenProjection, listRead]);
 }
 
 export const DECLARATION_REVISION_CASE = {
@@ -232,7 +244,9 @@ export const DECLARATION_REVISION_CASE = {
       );
       return {
         byRecord: {
-          "7-1381-5": roster.outcome(),
+          "7-1381-5": frozenRevisionOutcome(
+            roster.outcome(), detail.outcome(), frozenMetadata.outcome(), listing.outcome()
+          ),
           "8.L1969a": detail.outcome(),
           "8.L1969c": listing.outcome(),
           "5.10-9-rs": expansion.outcome(),
