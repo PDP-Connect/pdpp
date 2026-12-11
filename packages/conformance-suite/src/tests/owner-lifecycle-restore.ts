@@ -13,7 +13,7 @@
 
 import { performControl } from "../controls/perform.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { established, needed } from "../harness/case-stop.ts";
+import { CaseStop, established, needed } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { OwnerLifecycleFixture, OwnerLifecycleGrant } from "../harness/owner-lifecycle.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -230,6 +230,11 @@ const restoredHistory = open(
   "token-family-restored-history-fails-closed",
   ["AS-44a", "AS-44d", "AS-44e", "D4-1", "D4-3", "D4-6", "D4-7", "D4-8", "D4-9", "D4-10"],
   async (fixture, query) => {
+    // The evidence fault comes first: it needs a server whose history is current.
+    const evidence = await evidenceFailure(fixture).catch((stopped: unknown) => {
+      if (stopped instanceof CaseStop) return stopped.outcome;
+      throw stopped;
+    });
     const restored = await restoreScenario(fixture, query);
     const keptClosed = closedFor(restored.afterKept);
     const erasedClosed = closedFor(restored.afterErased);
@@ -247,7 +252,7 @@ const restoredHistory = open(
       "D4-3": worst(keptClosed, erasedClosed),
       // Second variant: the older database sits behind the current anchor, so the loss is a log suffix. Every enforcement point the grant's holder can reach was probed.
       "D4-6": worst(keptClosed, current),
-      "D4-7": await evidenceFailure(fixture),
+      "D4-7": evidence,
       // Third variant: an acknowledged erasure E, then a snapshot that predates E is restored.
       "D4-8": worst(erasedClosed, current),
       "D4-9": lacksStatement,
@@ -310,7 +315,7 @@ const restoreAcrossPaths = open(
       "D1a-3": write,
       "D1a-4": introspection,
       "D1a-6": absent("cached-introspection-limits"),
-      "D1a-8": await singleUse(fixture),
+      "D1a-8": await singleUseAfterRecovery(fixture),
     };
   }
 );
@@ -329,6 +334,18 @@ async function lifecycleWrite(query: Query, grant: OwnerLifecycleGrant): Promise
   return refused
     ? pass(`The lifecycle write with the restored token was refused (HTTP ${attempt.status}).`)
     : undecided(`The lifecycle write with the restored token gave no decoded refusal (HTTP ${attempt.status}).`);
+}
+
+/**
+ * The scenario above leaves the history not current, where the owner's approvals are refused (503). The owner's own
+ * declared recovery makes it current again (it ends every still-active grant), and the single-use check then runs on a server that can approve.
+ */
+async function singleUseAfterRecovery(fixture: OwnerLifecycleFixture): Promise<AssertionOutcome> {
+  const recovery = await fixture.reestablishHistory?.();
+  if (recovery?.status !== 200) {
+    return notRun("history-reestablished", "The owner's re-establishment of the history did not answer 200, so no new approval could be staged.");
+  }
+  return await singleUse(fixture);
 }
 
 /** D1a-8: a backup that predates the redemption of a single-use code; after the restore neither the code nor the grant opens a second window. */
