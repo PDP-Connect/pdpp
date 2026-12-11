@@ -16,9 +16,8 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { DAY, HOUR, T0 } from "./held-data.ts";
+import { DAY, T0 } from "./held-data.ts";
 import type { WireObject } from "./lifecycle-case.ts";
-import { failedClosedAfterRestore } from "./lifecycle-issuance.ts";
 import {
   capabilityAbsent,
   entry,
@@ -33,6 +32,8 @@ import {
   restoreFromBackup,
   time,
 } from "./lifecycle-case.ts";
+import { advance, endedAtClock, lifecycleClock } from "./lifecycle-clock.ts";
+import { failedClosedAfterRestore } from "./lifecycle-issuance.ts";
 
 const subjectOf = (grant: { readonly issuedGrant?: unknown } | null): string | undefined => {
   const { id } = object(object(grant?.issuedGrant).subject);
@@ -161,7 +162,10 @@ const inFlightTakeover = lifecycleCase(
 /** Refusing issuance verifies fail-closed behavior, not continued uniqueness after issuance resumes. */
 export function noPostRestoreAllocation(evidence: readonly Evidence[]): CaseVerdict {
   return notRun(
-    reason.fixture("post-restore-allocation-not-observed", "Refusal was observed, but no new grant and instruction ID were measured."),
+    reason.fixture(
+      "post-restore-allocation-not-observed",
+      "Refusal was observed, but no new grant and instruction ID were measured."
+    ),
     evidence
   );
 }
@@ -274,7 +278,14 @@ const pairwiseContinuity = lifecycleCase(
         reason.fixture("pairwise-identifier-before-restore", "The grant did not expose a pairwise identifier.")
       );
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, "pair-same-owner-client", "database-only");
+    const stopped = await restoreFromBackup(
+      fixture,
+      adapter,
+      deployment,
+      snapshot,
+      "pair-same-owner-client",
+      "database-only"
+    );
     if (stopped) {
       return stopped;
     }
@@ -342,15 +353,19 @@ interface DisconnectResult {
   readonly disposition: LifecycleDisposition;
 }
 
-function recordedResult({ answer, disposition }: DisconnectResult, at: number): boolean {
+/** Whether an answer shows its grant ended in the given state at the instant the case expects (see endedAtClock). */
+type Ending = (answer: WireObject, readState: string, heldData: "permitted" | "erase") => boolean;
+
+function recordedResult({ answer, disposition }: DisconnectResult, ending: Ending): boolean {
   if (disposition === "keep") {
-    return matches(answer, "revoked", "permitted", at);
+    return ending(answer, "revoked", "permitted");
   }
   const instruction = object(answer.erasure);
+  const endedAt = time(answer.ended_at);
   return (
-    matches(answer, "revoked", "erase", at) &&
-    time(instruction.accepted_at) === at &&
-    time(instruction.effective_at) === at
+    ending(answer, "revoked", "erase") &&
+    time(instruction.accepted_at) === endedAt &&
+    time(instruction.effective_at) === endedAt
   );
 }
 
@@ -371,13 +386,13 @@ function recoveredResults(
   before: ReturnType<typeof ownerGrantStages>,
   after: ReturnType<typeof ownerGrantStages>,
   results: readonly DisconnectResult[],
-  at: number
+  ending: Ending
 ) {
   const interrupted = interruptedViewFailure(acknowledged, before);
   if (interrupted) {
     return { failure: interrupted };
   }
-  const committed = results.map((result) => recordedResult(result, at));
+  const committed = results.map((result) => recordedResult(result, ending));
   if (
     results.some(
       ({ answer }, i) => !committed[i] && (before[i] === "recorded" || !matches(answer, "active", "permitted"))
@@ -420,9 +435,13 @@ const multiGrantResults = lifecycleCase(
         "No witnessed child write interruption, durable reopen and independent owner status view."
       );
     }
-    const endedAt = T0 + HOUR;
-    const retryAt = T0 + 2 * HOUR;
-    const terms = { expiresAt: T0 + DAY, tokenExpiresAt: T0 + DAY };
+    // A kit that moves a virtual clock is judged on exact fixture times. A kit that runs the product on its real clock
+    // issues the grants with the lifetimes the product sets, waits a few real seconds between the two actions, and each
+    // ending is judged against the request that made it (the product stamps it from its own clock).
+    const clock = await lifecycleClock(fixture);
+    const endedAt = clock.T0 + clock.HOUR;
+    const retryAt = clock.T0 + 2 * clock.HOUR;
+    const terms = clock.real ? {} : { expiresAt: clock.T0 + DAY, tokenExpiresAt: clock.T0 + DAY };
     const [a, b, c] = [await fixture.issue(terms), await fixture.issue(terms), await fixture.issue(terms)];
     if (!(a && b && c)) {
       return notRun(reason.fixture("three-independent-grants", "Three independent grants could not be issued."));
@@ -459,7 +478,7 @@ const multiGrantResults = lifecycleCase(
         )
       );
     }
-    await fixture.advanceTo(endedAt);
+    await advance(fixture, clock, endedAt);
     const serving = await fixture.servingInstance();
     if (!serving?.trim()) {
       return notRun(
@@ -470,7 +489,11 @@ const multiGrantResults = lifecycleCase(
       );
     }
     await fixture.failNextChildWrite(b.grantId, "interrupt");
+    const firstSentAt = Date.now();
     const partial = await fixture.ownerEnd(ids, dispositions);
+    const firstWindow = { sentAt: firstSentAt, receivedAt: Date.now() };
+    const endedInFirst: Ending = (answer, state, held) =>
+      endedAtClock(clock, answer, state, held, endedAt, firstWindow);
     const interruption = await fixture.observeChildWriteInterruption();
     if (
       interruption?.grantId !== b.grantId ||
@@ -502,13 +525,18 @@ const multiGrantResults = lifecycleCase(
     // Read the owner surface first. Returning an erasure through lifecycle can itself record delivery.
     const after = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
     const original = await readAll();
-    const recovered = recoveredResults(partial.acknowledged, before, after, original, endedAt);
+    const recovered = recoveredResults(partial.acknowledged, before, after, original, endedInFirst);
     if (recovered.failure) {
       return recovered.failure;
     }
 
-    await fixture.advanceTo(retryAt);
-    if (!(await fixture.ownerEnd(ids, dispositions)).acknowledged) {
+    await advance(fixture, clock, retryAt);
+    const retrySentAt = Date.now();
+    const retry = await fixture.ownerEnd(ids, dispositions);
+    const retryWindow = { sentAt: retrySentAt, receivedAt: Date.now() };
+    const endedInRetry: Ending = (answer, state, held) =>
+      endedAtClock(clock, answer, state, held, retryAt, retryWindow);
+    if (!retry.acknowledged) {
       return fail("The retry did not complete the action.");
     }
     if (!(await reopenWithNewSession(fixture, [serving, reopened]))) {
@@ -523,7 +551,7 @@ const multiGrantResults = lifecycleCase(
       retried.every((result, i) => {
         const previouslyCommitted = recovered.committed[i];
         return (
-          recordedResult(result, previouslyCommitted ? endedAt : retryAt) &&
+          recordedResult(result, previouslyCommitted ? endedInFirst : endedInRetry) &&
           // A recorded instruction is immutable: the retry returns the whole prior erasure record unchanged.
           (!previouslyCommitted || isDeepStrictEqual(result.answer.erasure, original[i]?.answer.erasure))
         );
