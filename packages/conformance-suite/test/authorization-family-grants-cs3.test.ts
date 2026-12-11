@@ -251,6 +251,61 @@ test("6.11-2: a 400 approval answer that is not a refusal code is not passed as 
   assert.notEqual(await outcome("AS-30a", family, "6.11-2"), "pass");
 });
 
+/** A family whose approval, once the fixture has lost its eligible instance, is answered by `answer`. */
+function afterEligibilityLoss(answer: (real: Response) => Response | Promise<Response>): AuthorizationFamily {
+  const base = standIn();
+  const setEligibility = base.controls?.setEligibility;
+  assert.ok(setEligibility);
+  let lost = false;
+  const controlled: AuthorizationFamily = {
+    ...base,
+    controls: {
+      ...base.controls,
+      setEligibility: async (value) => {
+        await setEligibility(value);
+        lost = value === "no-instance";
+      },
+    },
+  };
+  return reviewing(
+    (review) => ({
+      ...review,
+      finish: async (decision, revision) => {
+        const response = await review.finish(decision, revision);
+        return lost ? answer(response) : response;
+      },
+    }),
+    controlled
+  );
+}
+
+test("6.12-33: an approval refused in the owner's own answer stays within the review", async () => {
+  const family = afterEligibilityLoss(() => Response.json({ error: "access_denied" }, { status: 400 }));
+  assert.equal(await outcome("AS-15a", family, "6.12-33"), "pass");
+});
+
+test("6.12-33: a code issued after eligibility changed fails", async () => {
+  const family = afterEligibilityLoss(
+    () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "https://client.conformance.invalid/callback?code=issued&state=s" },
+      })
+  );
+  assert.notEqual(await outcome("AS-15a", family, "6.12-33"), "pass");
+});
+
+test("6.12-33: a refusal sent to the client callback is left undecided", async () => {
+  const family = afterEligibilityLoss(
+    () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "https://client.conformance.invalid/callback?error=access_denied&state=s" },
+      })
+  );
+  assert.equal(await outcome("AS-15a", family, "6.12-33"), "not-verified");
+});
+
 // P1-7 (AS-46): a reissued grant is narrower only if its authority lies inside the old grant's.
 test("AS-46: a reissued grant with a single field outside the old grant is not narrower", async () => {
   const base = standIn();

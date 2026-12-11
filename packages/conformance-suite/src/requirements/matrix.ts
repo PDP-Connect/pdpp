@@ -3871,6 +3871,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-51/two-stream-floors-bind-owner-approval",
+      "AS-15a/authorization-family-exact-review-and-stale-approval",
     ],
     gapNote:
       "Checks the exact floors on the approval artifact and revision input for two streams. Review how the deployed mutation validates the retained revision and detects stale approvals.",
@@ -4755,7 +4756,10 @@ const SECTION_6: readonly ClauseEntry[] = [
           "Changing eligibility after final review is staged and checking that the flow stays in review is a separate stale-check exchange.",
       },
     },
-    caseIds: ["AS-52/private-review-finishes-before-client-denial"],
+    caseIds: [
+      "AS-52/private-review-finishes-before-client-denial",
+      "AS-15a/authorization-family-exact-review-and-stale-approval",
+    ],
     gapNote:
       "An ineligibility result is observed during ordinary review. Change eligibility after the final review has been staged and capture the same ordering in the replacement flow.",
   },
@@ -9053,10 +9057,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-44/acknowledged-instruction-survives-disposable-service-reopen",
       "AS-44/terminal-currency-evidence-failure-prevents-acknowledgement",
-      "AS-44/P4-family-delete-survives-takeover-and-reopen",
     ],
     gapNote:
-      "Owner erasure is observed across an owner acknowledgement, a controlled write fault and disposable reopen. An acknowledged family delete is read back after intact replica takeover and durable reopen. Other terminal events and acknowledgement paths remain unverified.",
+      "Owner erasure is observed across an owner acknowledgement, a controlled write fault and disposable reopen. The family-delete takeover case (AS-44/P4-family-delete-survives-takeover-and-reopen) needs a replica to take over; it decides this record only where a deployment has one, and a deployment with none has no takeover to observe (Core 1820 binds \"a replica or restored store\" where one exists). Other terminal events and acknowledgement paths remain unverified.",
   },
   {
     clauseId: "7.23-4",
@@ -9151,12 +9154,9 @@ const SECTION_7: readonly ClauseEntry[] = [
           "The original computation meeting ordering is judged on a stale restore and takeover; other failure domains and RS direct status are more instances.",
       },
     },
-    caseIds: [
-      "AS-44/D1-restored-history-cannot-compute-a-positive-introspection",
-      "AS-44/D1-in-flight-introspection-rechecks-history-at-takeover",
-    ],
+    caseIds: ["AS-44/D1-restored-history-cannot-compute-a-positive-introspection"],
     gapNote:
-      "The AS is queried after a stale main-store restore and while a decision spans acknowledged revocation and stale replica takeover. An intact replica first returns active for the same token. Other failure domains and RS direct status paths remain unobserved.",
+      "The AS is queried after a stale main-store restore. The in-flight takeover case (AS-44/D1-in-flight-introspection-rechecks-history-at-takeover) needs a replica to promote; it decides this record only where a deployment has one. Other failure domains and RS direct status paths remain unobserved.",
   },
   {
     clauseId: "7.23-8",
@@ -9363,11 +9363,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     },
     caseIds: [
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
-      "AS-44/D1-stale-replica-never-promotes-obsolete-advance-election",
       "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
     ],
     gapNote:
-      "Lifecycle assessments and direct read fail closed in the exercised main-store, replica and unavailable-history conditions. Remaining enforcement paths and failure domains are unverified.",
+      "Lifecycle assessments and direct read fail closed in the exercised main-store and unavailable-history conditions. The stale-replica case (AS-44/D1-stale-replica-never-promotes-obsolete-advance-election) needs a replica; it decides this record only where a deployment has one. Remaining enforcement paths and failure domains are unverified.",
   },
   {
     clauseId: "7.23-17",

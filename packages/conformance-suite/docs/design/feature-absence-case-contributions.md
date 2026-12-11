@@ -14,14 +14,14 @@ A future planner API should carry an immutable reviewed `{caseId, recordId, capa
 | Record | Core premise to keep | Why no blanket tie |
 | --- | --- | --- |
 | 4.7-8a, 4.7-8b | 443: “A binding MAY be composed”; a mapping item's references and proof then authenticate the complete referenced item and identifier. | Condition is composition. Feature absence does not replace a composition or independently measured absence in the case's domain. |
-| 4.7-28.1 | 459–461: “A resource server MUST NOT deliver an evidence item unless all of these conditions are true”; it implements the item's type. | Negative delivery duty is still relevant when no type is implemented. |
-| 4.7-28.2a, 4.7-28.2b | 462: It checks valid proof over served values and authenticates the type, attester and covered values. | No-type declaration is not an observed negative delivery response. |
-| 4.7-28.3 | 463: “The item's record binding verifies for this caller, directly or through a composed chain.” | Do not suppress the negative delivery duty. |
-| 4.7-28.4 | 464: It checks the no-widening rule. | Still a negative delivery condition. |
+| 4.7-28.1 | 459–461: “A resource server MUST NOT deliver an evidence item unless all of these conditions are true”; it implements the item's type. | Re-based to the Core condition “deliver an evidence item” (466: “A resource server that implements no evidence type delivers no evidence and still conforms.”). Not applicable only when the case's client and owner reads served no item; no declaration ties it. |
+| 4.7-28.2a, 4.7-28.2b | 462: It checks valid proof over served values and authenticates the type, attester and covered values. | Same condition and observation as 4.7-28.1; a declaration alone does not decide it. |
+| 4.7-28.3 | 463: “The item's record binding verifies for this caller, directly or through a composed chain.” | Same condition and observation as 4.7-28.1. |
+| 4.7-28.4 | 464: It checks the no-widening rule. | Same condition and observation as 4.7-28.1. |
 | 4.7-29a | 466: “A resource server MUST NOT pass through an item that it cannot check”. | This covers unchecked items even without a registered local profile. |
-| RS-28a | 2607: Delivers evidence only when type, proof, binding and no-widening conditions hold. | Need the relevant product response, not a capability shortcut. |
+| RS-28a | 2607: Delivers evidence only when type, proof, binding and no-widening conditions hold. | Condition “Delivers an `evidence` item”; observed reads, not a capability shortcut. |
 | RS-28b | 457/2607: If deciding per record, the decision is independent of hidden data. | Its premise is a per-record decision, not just advertised support. |
-| RS-28c | 2607: No added members, unresolved local reference, unchecked pass-through or applicability marking. | Negative duties remain independently testable. |
-| RS-28e | 2607: Only types whose profile supports owner-token reads are delivered to that audience. | An unoffered type must still not be delivered. |
+| RS-28c | 2607: No added members, unresolved local reference, unchecked pass-through or applicability marking. | Condition “Delivers an `evidence` item”; observed reads. |
+| RS-28e | 2607: Only types whose profile supports owner-token reads are delivered to that audience. | Condition “Delivers evidence on owner-token reads”; needs the owner-token read the case makes. |
 
 If a future evidence case separates a genuinely positive 'produce a supported evidence type' contribution (Core 416), tie only that contribution to the existing `record-evidence` capability. Keep the already observed RS-28d result and all negative contributions. Acceptance: verified absent drops the exact optional contribution, verified present follows the existing observations, unknown stays open, and an independent ordinary failure remains Fail.
