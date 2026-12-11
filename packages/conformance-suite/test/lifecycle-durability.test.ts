@@ -797,3 +797,32 @@ it("a recovery that leaves the history not current is not verified and keeps its
     assert.deepEqual(rows.filter((row) => !row.appended).slice(0, 4).map((row) => `${row.request.method} ${row.response.status}`), ["POST 503", "GET 200", "POST 200", "GET 200"], suffix);
   }
 });
+
+it("a server with no introspection cache passes the clock-rollback case on a refused revoked read, and fails when the read is served", async () => {
+  const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) => caseId.endsWith(CLOCK_ROLLBACK));
+  assert.ok(scenario);
+  const noCache = (serveAfterRewind: boolean) =>
+    withControl(undefined, ({ introspectionProbe, rsClock }) => {
+      assert.ok(introspectionProbe && rsClock);
+      let rewound = false;
+      const { cached: _cached, holdNextPositive: _held, ...direct } = introspectionProbe;
+      return {
+        rsClock: {
+          ...rsClock,
+          async rewindWallBy(milliseconds: number) {
+            await rsClock.rewindWallBy(milliseconds);
+            rewound = true;
+          },
+        },
+        introspectionProbe: {
+          ...direct,
+          read: async (token: string, surface: "records" | "signed-blob") =>
+            rewound && serveAfterRewind && token.length > 0 ? { status: 200, authorized: true } : direct.read(token, surface),
+        },
+      };
+    });
+  const clean = await runCase(scenario, makeContext(noCache(false), []));
+  assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
+  const served = await runCase(scenario, makeContext(noCache(true), []));
+  assert.equal(legacyOutcomeName(served.outcome), "fail", legacyDetail(served));
+});
