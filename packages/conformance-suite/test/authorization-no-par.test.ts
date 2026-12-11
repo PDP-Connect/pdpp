@@ -11,8 +11,10 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import {
   ALSO_OBSERVED_BY,
   chooseCaseResult,
+  ownerAcceptsDeclarationForCase,
   policyExpiryForCase,
   READS_ANOTHER_SURFACE,
+  reportsReviewedRevisionForCase,
   UNOBSERVABLE_UNDER,
 } from "./authorization-family-expectations.ts";
 import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
@@ -37,6 +39,8 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
     pushedRequests: false,
     supportsProcessingPermission: ["AS-36d", "7.3-4"].includes(testCase.requirements[0]?.id ?? ""),
     ...(policyExpiryForCase(testCase.caseId) && { policyExpiry: true, offersOwnerExpiry: false }),
+    ...(ownerAcceptsDeclarationForCase(testCase.caseId) && { declarationAcceptance: "owner" as const }),
+    ...(reportsReviewedRevisionForCase(testCase.caseId) && { reportsReviewedRevision: true }),
   });
   authorization.fault(fault);
   if (testCase.verdict !== "per-record" && !testCase.unjudged) {

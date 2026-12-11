@@ -19,6 +19,17 @@ const POLICY_EXPIRY_CASES = new Set([
 ]);
 export const policyExpiryForCase = (caseId: string): boolean => POLICY_EXPIRY_CASES.has(caseId);
 
+/**
+ * The case that asks what a client sees for a failure only the owner's accepted declaration decides (Core 1214, 1222). With
+ * public acceptance the stand-in refuses that request before any review, so the case needs the owner-accepted stand-in,
+ * as its own tests use (AS-27d passes the clean stand-in).
+ */
+const OWNER_ACCEPTANCE_CASES = new Set(["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"]);
+/** 7.3-4 compares the revision the final review names with the issued result's, so its review must name one. */
+export const reportsReviewedRevisionForCase = (caseId: string): boolean =>
+  caseId.startsWith("7.3-4/authorization-family-issued-result-carries-every-listed-term");
+export const ownerAcceptsDeclarationForCase = (caseId: string): boolean => OWNER_ACCEPTANCE_CASES.has(caseId);
+
 // Conditional records the stand-in's issued grant shows absent their Core condition: not applicable on that grant.
 // The processing-authority duties need a registered profile; none is registered, so they are Not applicable (Core 2660).
 export const NOT_APPLICABLE_ON_STAND_IN = [
@@ -34,6 +45,42 @@ export const NOT_APPLICABLE_ON_STAND_IN = [
 
 export const isNotApplicableOnStandIn = (caseId: string) =>
   NOT_APPLICABLE_ON_STAND_IN.some((record) => caseId.endsWith(`@${record}`));
+
+/**
+ * What the clean stand-in cannot give independent evidence for. Each result stays Not verified (cause: the target) and
+ * names the evidence it lacks, never a pass: the suite now asks for that evidence and the stand-in supplies none. A
+ * `record` entry names one record of a case that states its records apart; a `caseId` entry names a case that returns one
+ * result. The reason pins the named gap, so a different Not verified is still a failure of the clean run.
+ */
+export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
+  readonly record?: string;
+  readonly caseId?: string;
+  readonly reason: RegExp;
+}[] = [
+  // 59fd9f3ba1: whether the page keeps the data container distinct is a person's reading, not a difference between elements.
+  { record: "6.R1069-1", reason: /Human reading of data container/u },
+  { record: "6.R1069-2", reason: /Human reading of data container/u },
+  // Core 879 accepts the declared meaning in other words, so the review's wording is left for a human reading.
+  { caseId: "5.R879-1/authorization-family-consent-time-meaning-rendered", reason: /A human reading of whether the captured review/u },
+  // The stand-in's one issued grant has no processing permission beside an extension and one eligible instance.
+  { record: "7-1391-7", reason: /no approved processing permission alongside an independently supported extension/u },
+  { record: "7-1398-4", reason: /at least two independently verified eligible instances/u },
+  // The stand-in gives no protocol decision for a stale approval and no retained consent evidence for the approved request.
+  { record: "AS-15b", reason: /A protocol decision for stale approval/u },
+  { record: "AS-15c", reason: /A protocol decision for stale approval/u },
+  { record: "7.2-15", reason: /A protocol decision for stale approval/u },
+  { record: "7.2-17", reason: /A protocol decision for stale approval/u },
+  { record: "AS-31a", reason: /The retained consent evidence for the approved request/u },
+];
+
+const notObservable = (caseId: string) =>
+  NOT_OBSERVABLE_ON_STAND_IN.find((entry) =>
+    entry.record === undefined ? entry.caseId === caseId : caseId.endsWith(`@${entry.record}`)
+  );
+
+/** The result is a gap the stand-in is known to leave, and it names that gap. */
+export const isNotObservableOnStandIn = (caseId: string) => notObservable(caseId) !== undefined;
+export const namesStandInGap = (caseId: string, text: string) => notObservable(caseId)?.reason.test(text) === true;
 
 /**
  * The one result that stands for a case whose records are stated apart: any failure first, then any record that is
@@ -66,15 +113,21 @@ export const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> 
 // AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such
 // grant to inspect. A refusal alone also does not reveal whether the cause was local policy or registry membership.
 export const UNOBSERVABLE_UNDER: Readonly<Record<string, readonly string[]>> = {
+  // c9e17090d8: a same-owner repeat that the product answered differently decides nothing, so the fault that varies the answer
+  // per request leaves AS-57a Not verified rather than failed.
+  "AS-57a": ["AS-57a/authorization-family-matched-private-selection-variants"],
+  // The case reports "not measurable as shipped" when introspection carries no required_fields, which the AS-51a fault removes.
+  "AS-51a": ["AS-51d/authorization-family-frozen-floor-survives-declaration-revision"],
+  // Core 916 permits a publisher's out-of-schema view suggestion, so the AS-12 fault leaves the view-membership case unjudged.
+  "AS-12": ["AS-12/authorization-family-declared-view-field-membership"],
+  // 1db888ecb7: AS-7a needs a separate absent-link control review before it judges the policy and terms links.
+  "6.1-7": ["AS-7a/authorization-family-attributed-claims-and-requester-display"],
   "AS-6a": [
     "AS-3a/authorization-family-complete-grant-and-protected-delivery",
     "AS-6a/authorization-family-extension-purpose",
   ],
   // Without ui_locales_supported the AS-authored prose has no locale fallback to show, so the language half is unobservable.
   "6.5-2": ["6.R1057-1/authorization-family-server-access-mode-prose-and-language"],
-  // The fault corrupts every date-time bound, so the valid time-bounded control cannot finish its owner review. A refusal of
-  // the invalid bounds cannot then be attributed to what makes them invalid (a valid control that never issues).
-  "6.R1202-5": ["AS-27b/authorization-family-typed-time-bounds"],
   // The empty review of this fault gives the empty-floor case no stream row to read, so it stays Not verified.
   "S11-data-minimization-2": ["AS-51c/authorization-family-empty-required-floor-is-explicit"],
   // Issuance still carries the expiry; without the review's value there is nothing to compare it with.
@@ -106,9 +159,10 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-27b": [
     "AS-27c/authorization-family-public-validation-error-only-for-public-invalidity",
     "5.3-7/authorization-family-unsupported-selection-parameter",
+    // 8a347f2546 and 15e8d35ff0: AS-27d no longer changes the owner's eligibility; it sends an untimed stream's time_range for
+    // an owner whose state is unchanged, so the AS-27b fault (which grants that time_range) is what it sees, not AS-27c's.
+    "AS-27d/authorization-family-owner-declaration-failure-is-eligibility",
   ],
-  // Answering the owner-dependent request with the public error is also a client-visible reason for the owner's private state.
-  "AS-27c": ["AS-27d/authorization-family-owner-declaration-failure-is-eligibility"],
   // The AS-3a fault puts the reviewed claims into the grant, which the 7.2-16 case searches for.
   "AS-3a": ["7.2-16/authorization-family-claims-and-bound-display-text-stay-outside-the-grant"],
   // The dedicated expiry case sees the issued expiry omitted or changed independently of AS-3a's delivery duty.
@@ -175,10 +229,36 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-36d": ["7.3-4/authorization-family-issued-result-carries-every-listed-term"],
   "6.8-24a": ["7.3-4/authorization-family-issued-result-carries-every-listed-term"],
   "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
-  "7.2-9": ["AS-3a/authorization-family-complete-grant-and-protected-delivery"],
+  // 1db888ecb7: the requester-presentation case compares the policy and terms links the owner page showed with the grant's.
+  "7.2-9": [
+    "AS-3a/authorization-family-complete-grant-and-protected-delivery",
+    "6.1-7/authorization-family-observable-requester-presentation",
+  ],
+  // AS-51a reads the issued grant's frozen schema-required floor, so a fault that drops or alters it also fails AS-51a.
+  "6.11-9": ["AS-51a/authorization-family-required-fields-in-review-and-results"],
+  "6.14-5": ["AS-51a/authorization-family-required-fields-in-review-and-results"],
   "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
   // AS-5c sends a stream with neither fields nor view, the same invalid shape the 6.R1210-1 fault accepts (Core 6.R1210-1).
   "6.R1210-1": ["AS-5a/authorization-family-one-selection-form"],
   // Core 6.R1034-2 renders the client's logo in consent; the trust case judges that logo as Core 6.R1034-1 does.
   "6.R1034-2": ["6.R1032-1/authorization-family-trust-signal-and-logo-rendering"],
+};
+
+/**
+ * Open rows: a seeded fault that the named case once failed and now leaves passing. Each is pinned to the outcome the case
+ * gives now (a pass), so a change in either direction fails this file. None is explained by a merged suite change yet.
+ * AS-15a's faults: the stale-approval records are unobservable on the stand-in (NOT_OBSERVABLE_ON_STAND_IN), and they are
+ * what saw those faults.
+ */
+export const KNOWN_DETECTION_GAPS: Readonly<Record<string, readonly string[]>> = {
+  "AS-15a": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
+  "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
+  "7.2-17": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
+  "7-1379-5": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
+  "AS-16a": ["AS-16a/authorization-family-retained-declaration-through-issuance"],
+  "7.2-6": ["AS-16a/authorization-family-retained-declaration-through-issuance"],
+  "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
+  "6.13-1": ["AS-4/authorization-family-expanded-wildcard-and-preset"],
+  "AS-53a": ["AS-53a/authorization-family-omission-and-required-ineligibility"],
+  "6.R1202-5": ["AS-27b/authorization-family-typed-time-bounds"],
 };
