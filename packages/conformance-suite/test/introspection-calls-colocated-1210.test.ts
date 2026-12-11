@@ -31,6 +31,9 @@ for (const [caseId, notApplicable] of Object.entries(SEPARATED_ONLY)) {
     const standIn = await startResourceStandIn();
     try {
       const facet = {
+        answer: () => {
+          throw stop.control("resources.introspection.answer.inactive", "not revocable");
+        },
         calls: () => {
           throw stop.control("resources.introspection.calls", "not recorded");
         },
