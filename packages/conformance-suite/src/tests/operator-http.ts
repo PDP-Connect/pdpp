@@ -119,6 +119,22 @@ function recordEnvelope(read: OperatorRead) {
   return body?.object === "list" && typeof body.has_more === "boolean" && Array.isArray(body.data) ? body : undefined;
 }
 
+/**
+ * A read made under an identifier the deployment does not serve: Core 2478-2486 require 400 `unsupported_version`, no
+ * representation, and no selected contract (so no `PDPP-Version` response field).
+ */
+function refusedUnserved(read: OperatorRead): boolean {
+  return (
+    read.requestedVersion !== undefined &&
+    read.requestedVersion !== CORE_HTTP_VERSION &&
+    read.response.status === 400 &&
+    object(object(read.response.body)?.error)?.code === "unsupported_version" &&
+    headerLines(read.response, PDPP_VERSION_HEADER).length === 0 &&
+    !recordEnvelope(read) &&
+    !Array.isArray(object(read.response.body)?.data)
+  );
+}
+
 const OWNER_SORT_CASE = "8.12-29/owner-list-uses-current-cursor-field";
 const OWNER_SORT_LIMIT = String(Object.keys(OWNER_LIST_SORT_WITNESSES).length);
 
@@ -724,6 +740,50 @@ function requestPath(read: OperatorRead): string | undefined {
 }
 
 /** Both reads address the same record path under the same grant and stream, so only the contract can differ. */
+/** Core 2247 and 2490 with one contract: the cursor works on it; the same continuation under another identifier is refused. */
+function oneContractContinuation(oneContract: NonNullable<OperatorHttpFixture["oneContract"]>) {
+  const { first, original, unserved } = oneContract;
+  const marker = recordEnvelope(first)?.next_cursor;
+  if (
+    !(
+      confirmed(first) &&
+      typeof marker === "string" &&
+      marker &&
+      first.requestedVersion === CORE_HTTP_VERSION &&
+      original.requestedVersion === CORE_HTTP_VERSION &&
+      original.query?.cursor === marker &&
+      unserved.query?.cursor === marker &&
+      isDeepStrictEqual(original.query, unserved.query) &&
+      sameReadTarget(original, unserved) &&
+      sameReadTarget(first, original)
+    )
+  ) {
+    return notRun(
+      reason.fixture(
+        "versioned-continuation-captures",
+        "The captured requests did not establish the same working continuation and an unserved identifier."
+      )
+    );
+  }
+  const worked = confirmed(original) && Boolean(rows(original.response.body)?.length);
+  const refused = refusedUnserved(unserved);
+  const evidence = [...readEvidence(original), ...readEvidence(unserved)];
+  const verdict =
+    worked && refused
+      ? pass(evidence)
+      : fail(
+          worked
+            ? "The continuation was not refused as unsupported_version, without data or a selected contract, under an identifier the deployment does not serve."
+            : "The cursor did not continue under the contract that issued it.",
+          evidence
+        );
+  const record =
+    verdict.outcome === "pass" && !evidence.length
+      ? notRun(reason.fixture("versioned-continuation-captures", "Captured continuation requests at both identifiers."))
+      : verdict;
+  return { ...verdict, byRecord: { "8.L2247b": record } };
+}
+
 function sameReadTarget(a: OperatorRead, b: OperatorRead): boolean {
   const path = requestPath(a);
   return (
@@ -1341,7 +1401,25 @@ export const OPERATOR_HTTP_CASES = [
     "RS-11",
     "incompatible-list-format-keeps-its-own-http-version",
     "A separately defined incompatible list format is served under its own identifier while the same 0.1 read returns the seeded Core list.",
-    ({ incompatibleList }) => {
+    ({ incompatibleList, oneContract }) => {
+      if (!incompatibleList && oneContract) {
+        // One contract: no incompatible contract is served at all. Under 0.1 the list is the seeded Core list, and the
+        // identifier of any other contract gets no representation (Core 2498: an incompatible contract MUST NOT be served as 0.1).
+        const { list, rows: seeded, unservedList } = oneContract;
+        if (!seeded.length || list.requestedVersion !== CORE_HTTP_VERSION) {
+          return notRun(
+            reason.fixture(
+              "incompatible-list-captures",
+              "The controls did not identify the seeded Core list and the explicit 0.1 read."
+            )
+          );
+        }
+        return confirmed(list) && isDeepStrictEqual(rows(list.response.body), seeded) && refusedUnserved(unservedList)
+          ? pass([...readEvidence(list), ...readEvidence(unservedList)])
+          : fail(
+              "The seeded Core list was not served under 0.1, or an identifier the deployment does not serve was not refused without a representation."
+            );
+      }
       if (!incompatibleList) {
         return notRun(
           reason.fixture(
@@ -1385,7 +1463,10 @@ export const OPERATOR_HTTP_CASES = [
     "RS-11",
     "continuation-is-bound-to-the-selected-contract",
     "A normal cursor works under its selected Core contract and is classified as invalid_cursor at a separately confirmed supported contract.",
-    ({ cursor }) => {
+    ({ cursor, oneContract }) => {
+      if (!cursor && oneContract) {
+        return oneContractContinuation(oneContract);
+      }
       if (!cursor) {
         return notRun(
           reason.fixture(

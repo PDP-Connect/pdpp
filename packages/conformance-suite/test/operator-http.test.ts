@@ -457,6 +457,72 @@ it("collection freshness failure-time evidence must be captured using a client g
   assert.equal(legacyOutcomeName((await run(client)).outcome), "fail");
 });
 
+function oneContractFixture(): OperatorHttpFixture {
+  const { cursor, incompatibleList: _two, ...rest } = fixture();
+  assert.ok(cursor);
+  const unservedRead = (query?: Record<string, string>): OperatorRead => ({
+    request: LIST_REQUEST,
+    clientRecordScope: LIST_SCOPE,
+    requestedVersion: "0.2",
+    ...(query ? { query } : {}),
+    response: {
+      status: 400,
+      headers: [],
+      trailers: [],
+      body: { error: { type: "invalid_request_error", code: "unsupported_version", param: "PDPP-Version" } },
+    },
+  });
+  return {
+    ...rest,
+    oneContract: {
+      first: cursor.first,
+      original: cursor.original,
+      unserved: unservedRead(cursor.original.query),
+      list: observed(LIST, "0.1"),
+      unservedList: unservedRead(),
+      rows: ROWS,
+    },
+  };
+}
+
+it("a deployment with one contract is measured on the cursor and the list under 0.1 and an unserved identifier", async () => {
+  const clean = oneContractFixture();
+  const run = (slug: string, data: OperatorHttpFixture) => {
+    const testCase = caseFor(slug);
+    return runCase(testCase, makeContext(adapterWith(data), []));
+  };
+  for (const slug of ["continuation-is-bound-to-the-selected-contract", "incompatible-list-format-keeps-its-own-http-version"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one case at a time.
+    assert.equal(legacyOutcomeName((await run(slug, clean)).outcome), "pass", slug);
+  }
+  assert.equal(
+    legacyOutcomeName(outcomeForRecord(await run("continuation-is-bound-to-the-selected-contract", clean), "8.L2247b")?.outcome),
+    "pass"
+  );
+  const { oneContract } = clean;
+  assert.ok(oneContract);
+  // An unserved identifier that is served (200 with data) is a failure on both cases.
+  const served = { ...oneContract, unserved: observed(LIST, "0.2"), unservedList: observed(LIST, "0.2") };
+  for (const slug of ["continuation-is-bound-to-the-selected-contract", "incompatible-list-format-keeps-its-own-http-version"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one case at a time.
+    const result = await run(slug, {
+      ...clean,
+      oneContract: { ...served, unserved: { ...served.unserved, query: oneContract.unserved.query } },
+    });
+    assert.equal(legacyOutcomeName(result.outcome), "fail", slug);
+  }
+  // A refusal that selects a contract (carries PDPP-Version) is a failure.
+  const echoed = {
+    ...oneContract,
+    unserved: { ...oneContract.unserved, response: { ...oneContract.unserved.response, headers: [["PDPP-Version", "0.2"]] as const } },
+  };
+  const result = await run("continuation-is-bound-to-the-selected-contract", { ...clean, oneContract: echoed as never });
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
+  // A cursor that does not continue under 0.1 is a failure of the binding.
+  const stalled = { ...oneContract, original: { ...oneContract.original, response: { ...oneContract.original.response, status: 400 } } };
+  assert.notEqual(legacyOutcomeName((await run("continuation-is-bound-to-the-selected-contract", { ...clean, oneContract: stalled })).outcome), "pass");
+});
+
 it("contract and freshness records follow only their own captured legs", async () => {
   const clean = fixture();
   const continuation = caseFor("continuation-is-bound-to-the-selected-contract");

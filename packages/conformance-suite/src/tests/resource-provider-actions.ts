@@ -7,7 +7,16 @@ import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { StampPermissions } from "../harness/provider-action.ts";
 import { reason } from "../report/verdict.ts";
-import { defineCase, Observation, object } from "./resource-family-kit.ts";
+import { isSettledClientDeleteRefusal } from "./resource-family-access.ts";
+import {
+  decodedRecordReply,
+  defineCase,
+  grantOf,
+  instanceQuery,
+  Observation,
+  object,
+  servedHandle,
+} from "./resource-family-kit.ts";
 
 const DENIED = { status: "denied" } as const;
 
@@ -122,10 +131,58 @@ const dataGrantDoesNotAuthorizeAction = defineCase(
   }
 );
 
+/**
+ * A deployment that offers no provider action has no action permission to withhold, but a client can still ask for an
+ * action-class operation the data grant does not authorize: Core 1975 lists deleting among the actions a data grant
+ * MUST NOT authorize. The client DELETE is refused, and the read under the same grant must go on working with the same
+ * projection (Core 1979: denial of action permission MUST NOT cancel an independently approved read). The half that
+ * needs an action-only caller does not apply where no action is offered.
+ */
+async function refusedActionLeavesRead(family: ResourcesFamily) {
+  const seen = new Observation("A client's refused action request between two reads under one data grant", true);
+  const { instances, records, streams } = family.fixture.cast;
+  const approved = await grantOf(family, [
+    { name: streams.primary, instanceIds: [instances.first], fields: ["id", "title"] },
+  ]);
+  const { token } = approved;
+  const path = `/streams/${encodeURIComponent(streams.primary)}/records/${encodeURIComponent(records.deletable)}`;
+  const query = instanceQuery(family, servedHandle(approved, instances.first));
+  const read = () => seen.get(family, path, { token, query });
+  const before = await read();
+  const refused = await seen.get(family, path, { token, method: "DELETE", query });
+  const after = await read();
+  if (!decodedRecordReply(before, records.deletable) || !isSettledClientDeleteRefusal(refused.status)) {
+    return seen.unobservable(
+      reason.fixture(
+        "independently-granted-read-decoded-action-refusal",
+        "An independently granted read and a decided refusal of an action-class request from the same caller"
+      )
+    );
+  }
+  if (isNonDecision(after.status)) {
+    return seen.unobservable(
+      reason.fixture("deciding-governed-read-after-action", "A deciding governed read after the refused action")
+    );
+  }
+  seen.expect(
+    decodedRecordReply(after, records.deletable) && equal(object(after.json).data, object(before.json).data),
+    "The read under the data grant stayed available, with the same projection, after the action request was refused.",
+    "The refused action request changed whether or how the independently governed read was served.",
+    [before, refused, after]
+  );
+  return seen.sampledOutcome(
+    "RS-27a/action-denial-leaves-an-independent-read-grant-in-force",
+    "A governed read, a refused client DELETE (an action Core 1975 says a data grant never authorizes), and the same read again under the same grant. The deployment offers no provider action, so the case with an action-only caller does not apply."
+  );
+}
+
 const grantIndependence = defineCase(
   "action-denial-leaves-an-independent-read-grant-in-force",
   ["RS-27a"],
   async (family) => {
+    if (!family.openProviderAction) {
+      return await refusedActionLeavesRead(family);
+    }
     const seen = new Observation("Governed reads before and after a provider action decision", true);
     const dataOnly = await caller(family, seen, { action: false, data: true });
     const actionOnly = await caller(family, seen, { action: true, data: false });
