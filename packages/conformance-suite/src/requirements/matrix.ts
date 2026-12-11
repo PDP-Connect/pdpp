@@ -8994,14 +8994,17 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "Issue a recovery authorization, then request a processing authority for the same grant; expect refusal.",
+          "Recovery and one request for processing authority in the recovered state are judged; other grants and permissions are more instances.",
       },
     },
-    caseIds: ["AS-47/recovery-does-not-create-or-reopen-data-grant"],
+    caseIds: [
+      "AS-47/recovery-does-not-create-or-reopen-data-grant",
+      "AS-47/recovery-issues-no-processing-authority",
+    ],
     gapNote:
-      "Recovery is compared against the grant inventory, read decisions and a closed single-use window. Reopening supported processing authority remains unverified.",
+      "Recovery is compared against the grant inventory, read decisions and a closed single-use window. After a valid recovery the case asks the AS for processing authority through the ordinary authorization route, with the owner's ordinary selection and a permission no registry defines, and passes only on the AS's own refusal with no credential issued; an identical request without the permission is the control. The request cannot name the recovered grant, so it is made in the recovered state, not against that grant.",
   },
   {
     clauseId: "7.23-1",
@@ -9213,12 +9216,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "After an acknowledged revocation, request processing authority for the grant; expect none to be issued.",
+          "Issuance of processing authority after one restore is judged; other restore paths and permissions are more instances.",
       },
     },
     caseIds: [
+      "AS-44/D1a-restored-history-issues-no-processing-authority",
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1a-no-authorization-code-issuance-from-restored-history",
       "AS-44/D1a-no-device-code-issuance-from-restored-history",
@@ -9377,14 +9381,19 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "Restore of a redemption and replay window does not establish durability of allocated bindings or refresh supersession.",
+          "Code redemption, refresh supersession, grant and pairwise identifier allocation are each judged after one restore; other durable facts and restore paths are more instances.",
       },
     },
-    caseIds: ["AS-44/D1a-no-second-code-redemption-or-single-use-window"],
+    caseIds: [
+      "AS-44/D1a-no-second-code-redemption-or-single-use-window",
+      "AS-44/D1a-superseded-refresh-token-cannot-redeem-after-restore",
+      "AS-44/D1-ids-are-not-reused-after-restore",
+      "AS-44/D1-pairwise-identifier-survives-restore",
+    ],
     gapNote:
-      "The restored redemption and single-use window exercise covered durable facts. Binding and identifier allocation, refresh supersession and other durability boundaries remain unverified.",
+      "Each case restores a snapshot taken before the fact and reads the product afterwards: a redeemed code and its single-use window, a rotated refresh token, a grant and instruction identifier and a pairwise identifier. Other durable facts and other restore paths remain unverified.",
   },
   {
     clauseId: "7.23-18",
@@ -9437,12 +9446,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "The issuance and lifecycle probes leave the separate prohibition on issuing processing authority unchecked.",
+          "Issuance of processing authority while history is not current is judged after one restore; other failure domains and permissions are more instances.",
       },
     },
     caseIds: [
+      "AS-44/D1a-restored-history-issues-no-processing-authority",
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1a-no-authorization-code-issuance-from-restored-history",
       "AS-44/D1a-no-device-code-issuance-from-restored-history",
@@ -9451,7 +9461,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
     ],
     gapNote:
-      "The suite exercises stale restore and history loss over selected lifecycle and issuance paths. Profile issuance and additional failure domains remain unverified.",
+      "The suite exercises stale restore and history loss over selected lifecycle and issuance paths. For processing authority, one request carrying a permission no registry defines is made after the restore and passes only on the AS's own refusal with no credential; an identical request without the permission is the control. Other failure domains remain unverified.",
   },
   {
     clauseId: "7.23-21",

@@ -26,7 +26,7 @@ import { REAL_EXPIRY_CLIENT, recordedWithinRequest } from "./lifecycle-real-expi
 import { missingLifetime, usableLifetime } from "./real-lifetime.ts";
 
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
-const OWNER = "recovery-fixture-owner";
+export const OWNER = "recovery-fixture-owner";
 
 /** No status at all or a service failure: the server decided nothing about the request. */
 const undecided = (status: number) => status === 0 || status >= 500;

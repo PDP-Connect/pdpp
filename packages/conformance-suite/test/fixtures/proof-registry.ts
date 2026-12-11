@@ -23,6 +23,7 @@ import { LIFECYCLE_DURABILITY_CASES } from "../../src/tests/lifecycle-durability
 import { LIFECYCLE_ELECTION_CASES } from "../../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../../src/tests/lifecycle-issuance.ts";
+import { LIFECYCLE_PROCESSING_AUTHORITY_CASES } from "../../src/tests/lifecycle-processing-authority.ts";
 import { LIFECYCLE_ORDERING_CASES } from "../../src/tests/lifecycle-ordering.ts";
 import { LIFECYCLE_RECORDED_EVENT_CASES } from "../../src/tests/lifecycle-recorded-events.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../../src/tests/lifecycle-recovery.ts";
@@ -1351,6 +1352,11 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof:
       "lifecycle-cache-refusal-1204.test.ts: AS-8 fails a stand-in whose introspection of the revoked token answers active, and decides nothing from a blank answer or an inactive control",
   },
+  ...LIFECYCLE_PROCESSING_AUTHORITY_CASES.map(({ caseId }) => ({
+    caseId,
+    proof:
+      "lifecycle-processing-authority.test.ts: fails a stand-in that issues a credential or grant for the processing request or redeems a superseded refresh token, and decides nothing from an undecoded answer or an unproven 503",
+  })),
   ...PASSIVE_OPERATOR_EVIDENCE_CASES.map(({ caseId }) => ({
     caseId,
     proof:
