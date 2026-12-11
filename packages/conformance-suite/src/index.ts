@@ -126,6 +126,7 @@ export type {
 export { HELD_DATA_FAULTS, HELD_DATA_STAND_IN_LIMIT } from "./harness/families/held-data.ts";
 export type {
   IntrospectionAnswerChange,
+  OtherOwnerServer,
   ResourceCast,
   ResourceControls,
   ResourceFault,
