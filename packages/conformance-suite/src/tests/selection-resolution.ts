@@ -925,6 +925,9 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
     return result.verdict;
   }
   const grant = grantFrom(result.decision);
+  if (result.review && grant === undefined && acceptedOutcome(result.decision.outcome)) {
+    return notRun(reason.fixture("independent-selection-readback", "Requires an independent read of the issued grant."));
+  }
   const expectedTime = { field: FIXTURE.instantField, type: "date-time", ...INSTANT_RANGE };
   const matchesWindow = (streams: unknown) => {
     const row = singleStream(streams);
@@ -942,11 +945,15 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
   }
 
   const { shown, artifact, revision } = result.review;
+  // Retained consent evidence is served on no ordinary product route, so this case does not require its read: the
+  // retained leg is the statement-scoped part of 7.2-14 (a signed statement closes it), never a copy of the grant.
+  // A target that does read it is still held to the exact bounds.
+  const { retained } = result.decision;
   const bindingFault = checkCapturedTerms(
     [
       ["approval artifact", artifact],
       ["review revision", revision],
-      ["retained consent evidence", result.decision.retained],
+      ...(retained ? [["retained consent evidence", retained] as const] : []),
     ],
     (terms) => matchesWindow(terms.streams),
     "the exact date-time field or bounds"

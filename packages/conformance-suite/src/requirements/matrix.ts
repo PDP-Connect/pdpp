@@ -6064,6 +6064,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-34/chosen-declaration-label-bound-and-retained",
+      "AS-28/instant-review-and-artifact-preserve-exact-boundaries",
     ],
     gapNote:
       "Checks one localized label and one ordinary narrowed disclosure. Review earlier-step text, rendered claims and optional profile terms separately.",
