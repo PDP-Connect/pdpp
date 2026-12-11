@@ -370,6 +370,13 @@ export interface ResourceIntrospectionFacet {
    */
   readonly bindPeer?: (address: string) => Promise<() => void>;
   calls: () => readonly ResourceIntrospectionCall[];
+  /**
+   * Declared by a co-located facet whose `answer` changes the stored state the resource server resolves in its own
+   * process (Core 1957, 2006: "a local equivalent"), so no RS-to-AS call exists to capture. A case then judges the read
+   * from the product's HTTP answer alone and does not require a captured call; the facet's `answer` must itself confirm
+   * the changed state, and still stops with a typed reason for a change it cannot make.
+   */
+  readonly localEquivalent?: true;
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
   /** Stall the next answer after validation starts, then change later answers to inactive. */
   delayNext?: (token: string, seconds: number) => void | Promise<void>;
