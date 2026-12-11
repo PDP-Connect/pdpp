@@ -15,7 +15,6 @@ import { INPUT, reason } from "../report/verdict.ts";
 // Each input names the adapter member that supplies it, and the case that reads that member. Where the suite defines no
 // member yet, the input says so: the target cannot supply it until the suite does.
 const NO_MEMBER = "The suite's target adapter defines no member for this yet";
-const LOOKUP_TRACE = `A trace of the resource server's lookups of the current declaration or serving metadata, ordered against the refusal: the status and body are the same whether the refusal came before them or after. ${NO_MEMBER} (the field-refusal fixture's readTrace records source-schema reads for RS-32 only).`;
 const PRE_UPGRADE_STATE =
   "The lifecycle deployment adapter's issueLegacyFamily and upgradeFamilies members (Core 2743, On upgrade), which AS-21/upgrade-requires-fresh-consent-for-unlinked-family reads; this token case does not read them yet. It needs a bearer issued before the upgrade, to present after it.";
 const SEPARATED_INTROSPECTION =
@@ -133,7 +132,6 @@ export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, s
     "8.L2002b": `An owner token to introspect on the resource server's channel, with the owner's own independently listed connection scope to compare its bindings against. ${NO_MEMBER} (the token family offers neither).`,
     "8.L2006a": `An independent inventory of everything the resource server needs to enforce one request (expiry, subject, constraints, bindings), to compare its introspection response against. The members the Core lists are seen present, but presence does not show the context is complete. ${NO_MEMBER}.`,
   },
-  "RS-10/unknown-parameters-and-shapes-rejected": { "8.L2259a": LOOKUP_TRACE, "8.L2334c": LOOKUP_TRACE },
   "RS-15a/client-stream-metadata-is-a-grant-projection": {
     "RS-15b": DECLARATION_CHANGE,
     "RS-15c": DECLARATION_CHANGE,
