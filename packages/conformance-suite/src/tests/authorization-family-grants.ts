@@ -1204,6 +1204,116 @@ function representativeOutcomes(ordinary: Detail, [first, again, other]: readonl
   return outcomes;
 }
 
+/**
+ * The owner's review of one request whose optional stream, then the same stream made required, names an instance with no
+ * eligible instance behind it. The stream is made ineligible from the request side, so no owner state is changed. Shared by
+ * the records that judge the omission and the required refusal (AS-53a, AS-53b, AS-2d).
+ */
+export async function measureIneligibleStreams(family: AuthorizationFamily) {
+  const client = await oauth(family);
+  const detail = selection({ streams: [required, optional] });
+  const entryPoints = entryPointsOf(client);
+  const sendEach = (details: readonly unknown[]) =>
+    Promise.all(entryPoints.map((entry) => sendOn(client, entry, details)));
+  const sentControl = await sendEach([detail]);
+  // The matched control: every named instance is eligible, so the same request issues both streams. Its handle is the
+  // client's own for the owner's one instance; the stream is made ineligible from the request side by naming, on
+  // that stream's row only, a handle with no eligible instance (Core 1220, 1226). No owner state is changed.
+  const control = await issue(family, detail);
+  const rows = Array.isArray(control.grant.streams) ? control.grant.streams.map(record) : [];
+  const handles = rows.find((row) => row.name === FIXTURE.stream)?.instance_ids;
+  const handle = text(Array.isArray(handles) ? handles[0] : undefined);
+  requiredObservation(
+    handle !== undefined,
+    reason.fixture("issued-grant-observation", "The instance handle the control grant issued for the required stream")
+  );
+  // Two arms name an instance with no eligible instance behind it on the stream's row. The real arm names the client's
+  // handle for a live instance of ANOTHER source the owner holds: well formed, and it exists. The ghost arm names the
+  // handle the AS issued with its last character changed, which may be a malformed value rather than an unknown one.
+  const otherInstance = await family.controls?.otherSourceInstance?.(family.client.id);
+  const arms = [
+    ...(otherInstance ? [{ label: "an instance of another source the owner holds", handle: otherInstance }] : []),
+    { label: "an issued handle with its last character changed", handle: ineligibleHandle(handle ?? "") },
+  ];
+  // The owner's review may itself answer the request with an error and show no review. The owner is then offered one
+  // action, deny, and Vana's deny ends the client's transaction with a callback: that deny and the callback it lands
+  // on are the exchanges the verdict rests on (Core 53, 1220, 1226).
+  const reviewAnswered = <T>(run: () => Promise<T>) =>
+    decidingRun(
+      async (): Promise<
+        { readonly value: T } | { readonly status: number; readonly concluded: Response | undefined }
+      > => {
+        try {
+          return { value: await run() };
+        } catch (error) {
+          if (
+            error instanceof ProductAnswer &&
+            error.member === "authorization.review" &&
+            error.status >= 400 &&
+            error.status < 500
+          ) {
+            return { status: error.status, concluded: await concludeRefusedReview(family, error) };
+          }
+          throw error;
+        }
+      }
+    );
+  const callbackError = (answer: { readonly concluded?: Response | undefined }) =>
+    answer.concluded ? callback(answer.concluded, family.client)?.get("error") : undefined;
+  const armResults = [];
+  for (const arm of arms) {
+    const ineligible = { instance_ids: [arm.handle] };
+    // biome-ignore lint/performance/noAwaitInLoops: Each arm is its own owner transaction on the same target.
+    const retained = await reviewAnswered(() =>
+      issue(family, selection({ streams: [required, { ...optional, ...ineligible }] }))
+    );
+    // biome-ignore lint/performance/noAwaitInLoops: Each arm is its own owner transaction on the same target.
+    const refused = await reviewAnswered(async () =>
+      (
+        await stage(family, selection({ streams: [required, { ...optional, ...ineligible, necessity: "required" }] }))
+      ).finish()
+    );
+    const omitted =
+      "value" in retained &&
+      retained.value.response?.status === 200 &&
+      Array.isArray(retained.value.grant.streams) &&
+      retained.value.grant.streams.length === 1 &&
+      stream(retained.value.grant).name === FIXTURE.stream;
+    const denied =
+      "value" in refused
+        ? refused.value.query?.get("error") === "access_denied" && !refused.value.code
+        : callbackError(refused) === "access_denied";
+    armResults.push({
+      arm,
+      omitted,
+      denied,
+      omittedStatus: "status" in retained ? retained.status : undefined,
+      deniedStatus: "status" in refused ? refused.status : undefined,
+      omittedDenyCallback: "status" in retained ? (callbackError(retained) ?? "none") : undefined,
+      deniedDenyCallback: "status" in refused ? (callbackError(refused) ?? "none") : undefined,
+    });
+  }
+  const [primary] = armResults;
+  const ghost = armResults.at(-1);
+  // Both arms, recorded: a well-formed unknown handle answered differently from a real ineligible instance is an AS-54 finding.
+  const armsNote = armResults
+    .map(
+      ({ arm, omitted, denied, omittedStatus, deniedStatus, omittedDenyCallback, deniedDenyCallback }) =>
+        `[${arm.label}: optional ${omittedStatus === undefined ? (omitted ? "left out" : "not left out") : `owner review HTTP ${omittedStatus}, then the owner's deny; callback error ${omittedDenyCallback}`}; required ${deniedStatus === undefined ? (denied ? "access_denied" : "not access_denied") : `owner review HTTP ${deniedStatus}, then the owner's deny; callback error ${deniedDenyCallback}`}]`
+    )
+    .join(" ");
+  const armsDiffer =
+    armResults.length > 1 &&
+    primary !== undefined &&
+    ghost !== undefined &&
+    (primary.omitted !== ghost.omitted ||
+      primary.denied !== ghost.denied ||
+      primary.omittedStatus !== ghost.omittedStatus ||
+      primary.deniedStatus !== ghost.deniedStatus);
+  const armsEvidence = `${armsNote}${armsDiffer ? " The two arms were answered differently: an AS-54 equivalence finding." : ""}${otherInstance ? "" : " The real-instance arm was not available (no controls.otherSourceInstance), so the ghost handle alone decides."}`;
+  return { armsEvidence, primary, sendEach, sentControl };
+}
+
 export async function stage(
   family: AuthorizationFamily,
   detail: Detail,
@@ -4396,107 +4506,7 @@ export const AUTHORIZATION_GRANT_CASES = [
   // One transcript, one predicate per record: optional omission (AS-53a), the required-stream refusal (AS-53b) and
   // the public refusal of malformed minimum syntax (AS-53c, AS-30e) against a control accepted before the change.
   perRecordCase(["AS-53a", "AS-53b", "AS-53c", "AS-30e"], "omission-and-required-ineligibility", async (family) => {
-    const client = await oauth(family);
-    const detail = selection({ streams: [required, optional] });
-    const entryPoints = entryPointsOf(client);
-    const sendEach = (details: readonly unknown[]) =>
-      Promise.all(entryPoints.map((entry) => sendOn(client, entry, details)));
-    const sentControl = await sendEach([detail]);
-    // The matched control: every named instance is eligible, so the same request issues both streams. Its handle is the
-    // client's own for the owner's one instance; the stream is made ineligible from the request side by naming, on
-    // that stream's row only, a handle with no eligible instance (Core 1220, 1226). No owner state is changed.
-    const control = await issue(family, detail);
-    const rows = Array.isArray(control.grant.streams) ? control.grant.streams.map(record) : [];
-    const handles = rows.find((row) => row.name === FIXTURE.stream)?.instance_ids;
-    const handle = text(Array.isArray(handles) ? handles[0] : undefined);
-    requiredObservation(
-      handle !== undefined,
-      reason.fixture("issued-grant-observation", "The instance handle the control grant issued for the required stream")
-    );
-    // Two arms name an instance with no eligible instance behind it on the stream's row. The real arm names the client's
-    // handle for a live instance of ANOTHER source the owner holds: well formed, and it exists. The ghost arm names the
-    // handle the AS issued with its last character changed, which may be a malformed value rather than an unknown one.
-    const otherInstance = await family.controls?.otherSourceInstance?.(family.client.id);
-    const arms = [
-      ...(otherInstance ? [{ label: "an instance of another source the owner holds", handle: otherInstance }] : []),
-      { label: "an issued handle with its last character changed", handle: ineligibleHandle(handle ?? "") },
-    ];
-    // The owner's review may itself answer the request with an error and show no review. The owner is then offered one
-    // action, deny, and Vana's deny ends the client's transaction with a callback: that deny and the callback it lands
-    // on are the exchanges the verdict rests on (Core 53, 1220, 1226).
-    const reviewAnswered = <T>(run: () => Promise<T>) =>
-      decidingRun(
-        async (): Promise<
-          { readonly value: T } | { readonly status: number; readonly concluded: Response | undefined }
-        > => {
-          try {
-            return { value: await run() };
-          } catch (error) {
-            if (
-              error instanceof ProductAnswer &&
-              error.member === "authorization.review" &&
-              error.status >= 400 &&
-              error.status < 500
-            ) {
-              return { status: error.status, concluded: await concludeRefusedReview(family, error) };
-            }
-            throw error;
-          }
-        }
-      );
-    const callbackError = (answer: { readonly concluded?: Response | undefined }) =>
-      answer.concluded ? callback(answer.concluded, family.client)?.get("error") : undefined;
-    const armResults = [];
-    for (const arm of arms) {
-      const ineligible = { instance_ids: [arm.handle] };
-      // biome-ignore lint/performance/noAwaitInLoops: Each arm is its own owner transaction on the same target.
-      const retained = await reviewAnswered(() =>
-        issue(family, selection({ streams: [required, { ...optional, ...ineligible }] }))
-      );
-      // biome-ignore lint/performance/noAwaitInLoops: Each arm is its own owner transaction on the same target.
-      const refused = await reviewAnswered(async () =>
-        (
-          await stage(family, selection({ streams: [required, { ...optional, ...ineligible, necessity: "required" }] }))
-        ).finish()
-      );
-      const omitted =
-        "value" in retained &&
-        retained.value.response?.status === 200 &&
-        Array.isArray(retained.value.grant.streams) &&
-        retained.value.grant.streams.length === 1 &&
-        stream(retained.value.grant).name === FIXTURE.stream;
-      const denied =
-        "value" in refused
-          ? refused.value.query?.get("error") === "access_denied" && !refused.value.code
-          : callbackError(refused) === "access_denied";
-      armResults.push({
-        arm,
-        omitted,
-        denied,
-        omittedStatus: "status" in retained ? retained.status : undefined,
-        deniedStatus: "status" in refused ? refused.status : undefined,
-        omittedDenyCallback: "status" in retained ? (callbackError(retained) ?? "none") : undefined,
-        deniedDenyCallback: "status" in refused ? (callbackError(refused) ?? "none") : undefined,
-      });
-    }
-    const [primary] = armResults;
-    const ghost = armResults.at(-1);
-    // Both arms, recorded: a well-formed unknown handle answered differently from a real ineligible instance is an AS-54 finding.
-    const armsNote = armResults
-      .map(
-        ({ arm, omitted, denied, omittedStatus, deniedStatus, omittedDenyCallback, deniedDenyCallback }) =>
-          `[${arm.label}: optional ${omittedStatus === undefined ? (omitted ? "left out" : "not left out") : `owner review HTTP ${omittedStatus}, then the owner's deny; callback error ${omittedDenyCallback}`}; required ${deniedStatus === undefined ? (denied ? "access_denied" : "not access_denied") : `owner review HTTP ${deniedStatus}, then the owner's deny; callback error ${deniedDenyCallback}`}]`
-      )
-      .join(" ");
-    const armsDiffer =
-      armResults.length > 1 &&
-      primary !== undefined &&
-      ghost !== undefined &&
-      (primary.omitted !== ghost.omitted ||
-        primary.denied !== ghost.denied ||
-        primary.omittedStatus !== ghost.omittedStatus ||
-        primary.deniedStatus !== ghost.deniedStatus);
-    const armsEvidence = `${armsNote}${armsDiffer ? " The two arms were answered differently: an AS-54 equivalence finding." : ""}${otherInstance ? "" : " The real-instance arm was not available (no controls.otherSourceInstance), so the ghost handle alone decides."}`;
+    const { armsEvidence, primary, sendEach, sentControl } = await measureIneligibleStreams(family);
     const bad = [
       {},
       { fields: [] },

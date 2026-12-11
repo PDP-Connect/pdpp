@@ -29,7 +29,6 @@ import {
 } from "./declaration-deferral-kit.ts";
 
 const PUBLIC_CAPABILITY = /publicly supports/u;
-const NO_PUBLIC_PROBE = /public probe/u;
 const RESOURCES = (details: string) => details.includes('"resources"');
 /** Only the probe on the stream with no time field: its matched control is the same stream with no time_range. */
 const UNTIMED_PROBE = (details: string) => details.includes('"fixture_optional"') && details.includes("time_range");
@@ -70,21 +69,23 @@ test("a time_range probe on a stream with no time field is a Fail only while a v
 
 // --- Fix 2: AS-2a takes only public-validation evidence -------------------------------------------------------------
 
-test("AS-2a reads Not verified under per-owner acceptance whatever the private probes showed, and says no public probe decides it", async () => {
+test("AS-2a under per-owner acceptance is decided by its public probe whatever the private probes showed", async () => {
   for (const acceptanceFault of [undefined, "leaks-error", "approves-in-review"] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: Each target is its own run.
     const capabilities = await recordsOf(
       CAPABILITIES,
       family({ ...OWNER, ...(acceptanceFault && { acceptanceFault }) })
     );
-    assert.equal(
-      capabilities["AS-2a"]?.outcome,
-      "not-verified",
-      `${acceptanceFault}: ${reason(capabilities["AS-2a"])}`
-    );
-    assert.match(reason(capabilities["AS-2a"]), NO_PUBLIC_PROBE);
-    assert.match(reason(capabilities["AS-2a"]), SUITE_CAUSE);
+    assert.equal(capabilities["AS-2a"]?.outcome, "pass", `${acceptanceFault}: ${reason(capabilities["AS-2a"])}`);
   }
+});
+
+test("AS-2a fails when the public empty-field-list request is accepted, under per-owner acceptance too", async () => {
+  const capabilities = await recordsOf(
+    CAPABILITIES,
+    acceptingProbes(family(OWNER), (details) => details.includes('"fields":[]'))
+  );
+  assert.equal(capabilities["AS-2a"]?.outcome, "fail", reason(capabilities["AS-2a"]));
 });
 
 test("AS-2a still fails when acceptance is public and the target accepts an undeclared stream", async () => {

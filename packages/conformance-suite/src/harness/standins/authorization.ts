@@ -661,6 +661,9 @@ export function createAuthorizationStandIn(
     { readonly params: URLSearchParams; readonly declaration: ClientFixtureSource; readonly expiresAt: number }
   >();
   const activeGrantByTerms = new Map<string, string>();
+  // The declaration version each review resolved against, by review digest, and the snapshot each grant retained.
+  const reviewedVersions = new Map<string, string>();
+  const grantSnapshots = new Map<string, { digest: string; reviewDigest: string; sourceId: string; version: string }>();
 
   function eligibleDeclaration(declaration: ClientFixtureSource, clientId: string) {
     const state = fault === "AS-53a" && eligibility === "optional-ineligible" ? "eligible" : eligibility;
@@ -1131,6 +1134,17 @@ export function createAuthorizationStandIn(
       scope: options.declarationAcceptance ?? "public",
       source: "stand-in declaration registry",
     },
+    declarationSnapshots: (grantId, reviewDigest) => {
+      const grant = grantSnapshots.get(grantId);
+      return Promise.resolve(
+        grant
+          ? {
+              grant,
+              resolution: { reviewDigest, version: reviewedVersions.get(reviewDigest) ?? null },
+            }
+          : null
+      );
+    },
     ...(options.deploymentPurpose !== null && {
       deployment: { purpose: options.deploymentPurpose ?? "production", source: "stand-in deployment declaration" },
     }),
@@ -1329,6 +1343,7 @@ export function createAuthorizationStandIn(
       const reviewedEligibility = eligibility;
       const reviewedInstanceCount = secondInstance;
       let retained: AuthorizationReviewTerms | null = null;
+      reviewedVersions.set(revision, declaration.version);
       return {
         // The synthetic surface omits its entire access section for this fault; its artifact still binds the terms.
         shown: shown && structuredClone(fault === "S11-data-minimization-2" ? { ...shown, streams: [] } : shown),
@@ -1420,6 +1435,12 @@ export function createAuthorizationStandIn(
               return withStreamFault(withMinimumFault(stream, fault, minimumRequest), fault);
             });
             const grantedExpiry = issueFixtureExpiry(selectedExpiry, fault);
+            grantSnapshots.set(grantId, {
+              sourceId: declaration.id,
+              version: declaration.version,
+              digest: createHash("sha256").update(`${declaration.id}\n${declaration.version}`).digest("hex"),
+              reviewDigest: approvedRevision,
+            });
             const grant = {
               ...terms,
               streams,
