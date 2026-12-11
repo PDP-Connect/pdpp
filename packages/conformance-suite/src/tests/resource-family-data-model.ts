@@ -96,6 +96,18 @@ const fanIn = defineCase("fan-in-requires-explicit-handles", ["7-1398-7"], async
   return seen.outcome();
 });
 
+export function matchesUnrestrictedInstanceList(
+  records: readonly Readonly<Record<string, unknown>>[],
+  eligible: readonly string[],
+  handle: string
+): boolean {
+  if (!records.every((row) => row.instance_id === handle && typeof row.id === "string")) {
+    return false;
+  }
+  const actual = new Set(records.map(({ instance_id, id }) => `${instance_id}/${id}`));
+  return eligible.every((key) => actual.has(key));
+}
+
 const unrestricted = defineCase("omitting-resource-selector-serves-all-records", ["7-1403-6"], async (family) => {
   const {
     instances: { first },
@@ -114,19 +126,18 @@ const unrestricted = defineCase("omitting-resource-selector-serves-all-records",
     token,
     query: { limit: LIMIT.unrestricted },
   });
-  const actual = new Set(dataOf(reply).map(({ instance_id, id }) => `${instance_id}/${id}`));
   if (eligible.length < 2) {
     seen.unresolved("at least two known records under the selected instance");
   }
   seen.expectDecision(
     resourceDecision(
       reply,
-      () => eligible.every((key) => actual.has(key)),
+      () => matchesUnrestrictedInstanceList(dataOf(reply), eligible, handle),
       "a decoded stream listing",
       decodedListReply(reply)
     ),
-    "The listing included all independently seeded records in the authorized instance.",
-    "Without a record restriction, the listing nevertheless omitted an eligible record."
+    "The listing included all independently seeded records and used only the authorized instance.",
+    "The listing omitted an eligible record or returned a row outside the authorized instance."
   );
   return seen.outcome();
 });
