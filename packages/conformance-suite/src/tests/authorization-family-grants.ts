@@ -631,9 +631,7 @@ type MinimumStep =
  * unmet minimum is access_denied). Only that review's 400 `access_denied` or `invalid_request` is taken here, and only
  * when the request's translation is direct or verified; any other answer is attributed as before.
  */
-async function refusedAtOwnerReview(
-  begin: () => ReturnType<typeof stage>
-): Promise<MinimumStep> {
+async function refusedAtOwnerReview(begin: () => ReturnType<typeof stage>): Promise<MinimumStep> {
   try {
     return await (await begin()).finish();
   } catch (error) {
