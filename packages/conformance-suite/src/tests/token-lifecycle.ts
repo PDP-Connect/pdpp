@@ -712,21 +712,41 @@ async function checkReaderSurface(
   if (!(fixture.introspect && (surface === "introspection" || fixture.readObservation))) {
     return notRun(reason.fixture("read-introspection-controls", "No decoded read and introspection probes."));
   }
-  let controlBefore: Awaited<ReturnType<PersistedReaderObservation["counts"]>>;
-  let candidateBefore: Awaited<ReturnType<PersistedReaderObservation["counts"]>>;
-  try {
-    controlBefore = await reader.counts(control.grantId, surface);
-    candidateBefore = await reader.counts(candidate.grantId, surface);
-  } catch {
-    return counterFailureVerdict(fixture, candidate, surface);
+  const { counts } = reader;
+  let controlBefore: Awaited<ReturnType<NonNullable<typeof counts>>> | undefined;
+  let candidateBefore: Awaited<ReturnType<NonNullable<typeof counts>>> | undefined;
+  if (counts) {
+    try {
+      controlBefore = await counts(control.grantId, surface);
+      candidateBefore = await counts(candidate.grantId, surface);
+    } catch {
+      return counterFailureVerdict(fixture, candidate, surface);
+    }
   }
   const decision = await readerDecision(fixture, control, candidate, surface);
   if ("outcome" in decision) {
     return decision;
   }
   const { allowed, refused } = decision;
-  const controlAfter = await reader.counts(control.grantId, surface);
-  const candidateAfter = await reader.counts(candidate.grantId, surface);
+  if (!counts) {
+    // No reader counters: the control grant, which differs from the candidate only in the persisted input, is the
+    // evidence that the path was exercised. A candidate that was served already failed in `readerDecision`.
+    if (!allowed) {
+      return notRun(
+        reason.fixture(
+          "persisted-state-control-path",
+          "The control grant, which differs from the candidate only in the persisted input, was not served on this surface."
+        )
+      );
+    }
+    return refused
+      ? pass()
+      : inconclusive(
+          "The control was served, but the probe did not observe inactive introspection and an authorization refusal for the candidate."
+        );
+  }
+  const controlAfter = await counts(control.grantId, surface);
+  const candidateAfter = await counts(candidate.grantId, surface);
   if (!(controlBefore && candidateBefore && controlAfter && candidateAfter)) {
     return inconclusive("The persisted-state counters did not produce an observation.");
   }

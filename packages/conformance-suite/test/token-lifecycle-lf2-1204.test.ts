@@ -515,7 +515,7 @@ it("AS-21 fails a persisted record that continues on the records surface when in
             reader && {
               ...reader,
               counts: (id, surface) =>
-                surface === "introspection" ? Promise.resolve(null) : reader.counts(id, surface),
+                surface === "introspection" ? Promise.resolve(null) : (reader.counts?.(id, surface) ?? Promise.resolve(null)),
             }
           );
         },
@@ -550,7 +550,7 @@ it("AS-21 fails a caller that continued with an unvalidated record when the cont
           return (
             reader && {
               ...reader,
-              counts: (id, surface) => (id === control ? Promise.resolve(null) : reader.counts(id, surface)),
+              counts: (id, surface) => (id === control ? Promise.resolve(null) : (reader.counts?.(id, surface) ?? Promise.resolve(null))),
             }
           );
         },
@@ -666,4 +666,33 @@ it("the synthetic deployment decodes served and refused decisions separately fro
       }
     })
   );
+});
+
+// A deployment whose reader keeps no counters is judged on the decisions: the control is served, the candidate is refused.
+for (const example of ["unknown-version", "unsupported-shape", "missing-binding"] as const) {
+  it(`AS-21 passes a reader with no counters that refuses ${example} while serving the control`, async () => {
+    const result = await run(
+      `persisted-reader-rejects-${example}`,
+      target(undefined, (fixture) => ({
+        openPersistedAuthorization: async (control, candidate, shape) => {
+          const reader = (await fixture.openPersistedAuthorization?.(control, candidate, shape)) ?? null;
+          return reader && { inputs: reader.inputs, supportedVersions: reader.supportedVersions };
+        },
+      }))
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  });
+}
+
+it("AS-21 still fails a reader with no counters that serves the unsupported candidate", async () => {
+  const result = await run(
+    "persisted-reader-rejects-unsupported-shape",
+    target("continue-on-unvalidated-record", (fixture) => ({
+      openPersistedAuthorization: async (control, candidate, shape) => {
+        const reader = (await fixture.openPersistedAuthorization?.(control, candidate, shape)) ?? null;
+        return reader && { inputs: reader.inputs, supportedVersions: reader.supportedVersions };
+      },
+    }))
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
