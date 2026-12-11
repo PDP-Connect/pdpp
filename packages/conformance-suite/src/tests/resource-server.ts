@@ -3204,10 +3204,14 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (isNonDecision(response.status)) {
         return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
-      if (response.status !== 403 && response.status !== 404) {
-        return fail(`Expected the foreign-subject read to be refused with 403 or 404, got ${response.status}.`, [
-          response.evidence,
-        ]);
+      // A foreign owner's credential from another authority is inactive here, and Core 2434 and 2598 item 19 answer every
+      // inactive access token with 401 invalid_token. That is a refusal, as 403 and 404 are; any data in it is not.
+      const refused = response.status === 401 || response.status === 403 || response.status === 404;
+      if (!refused || Object.hasOwn(object(response.json) ?? {}, "data")) {
+        return fail(
+          `Expected the foreign-subject read to be refused with 401, 403 or 404 and no data, got ${response.status}.`,
+          [response.evidence]
+        );
       }
       return pass([response.evidence]);
     },

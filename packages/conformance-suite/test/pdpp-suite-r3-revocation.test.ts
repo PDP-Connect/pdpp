@@ -176,7 +176,7 @@ test("the AS-21a fault flips the persisted-state records that the case judges, 7
   assert.ok(testCase.requirements.some(({ id }) => id === "7-1477-2"));
   const clean = (
     await runFamilyAssertions(testCase, { families: { authorization: createAuthorizationStandIn() } })
-  ).filter(({ caseId }) => !caseId.endsWith("@7-1477-1"));
+  );
   assert.ok(clean.length > 0 && clean.every(({ outcome }) => outcome === "pass"), JSON.stringify(clean));
   const faulted = createAuthorizationStandIn();
   faulted.fault("AS-21a");
@@ -189,6 +189,11 @@ test("the AS-21a fault flips the persisted-state records that the case judges, 7
   );
   assert.ok(
     failed.some((caseId) => caseId.endsWith("@7-1477-2")),
+    JSON.stringify(failed)
+  );
+  // A reader that rebuilds a missing binding from configuration keeps honouring the token: 7-1477-1 fails on its own.
+  assert.ok(
+    failed.some((caseId) => caseId.endsWith("@7-1477-1")),
     JSON.stringify(failed)
   );
 });

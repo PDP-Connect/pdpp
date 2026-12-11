@@ -834,13 +834,16 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       timed({ since: "2026-01-01T25:00:00Z" }, instant),
       timed({ since: ORDINARY_INSTANT_RANGE.until, until: ORDINARY_INSTANT_RANGE.since }, instant),
       timed(DATE_RANGE, timeless),
+      // Core 1202 also excludes an empty window with two well-typed equal bounds.
+      timed({ since: DATE_RANGE.since, until: DATE_RANGE.since }),
+      timed({ since: ORDINARY_INSTANT_RANGE.since, until: ORDINARY_INSTANT_RANGE.since }, instant),
     ],
     {
-      "AS-27b": [0, 1, 2, 3, 4, 5, 6],
+      "AS-27b": [0, 1, 2, 3, 4, 5, 6, 8, 9],
       // Core 6.11-16: a time_range with neither bound (probe 0).
       "6.11-16": [0],
       // Same sentence as AS-27b (Section 9 restates Core 6.11-17): every invalid bound below is refused.
-      "6.11-17": [0, 1, 2, 3, 4, 5, 6],
+      "6.11-17": [0, 1, 2, 3, 4, 5, 6, 8, 9],
       // Core 6.R1202-1: a bound of the wrong type for its field (probes 2 and 4), with matching bounds accepted.
       "6.R1202-1": [2, 4],
       // Core 6.11-14: a time_range on a stream with no consent_time_field (probe 7).

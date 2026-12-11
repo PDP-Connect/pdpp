@@ -91,7 +91,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   // A refused retired-token query breaks the aggregate duty and its own record (Core 1713).
   "AS-39": ["AS-39", "7.21-6", "S10-revocation-19"],
   // An access token that survives its revocation also fails the revocation cases that revoke and then introspect.
-  "AS-8": ["AS-8", "S10-revocation-20", "S10-revocation-4", "S10-revocation-5"],
+  // P4-5 and P5-4 now introspect the revoked family/single-use tokens too, so a surviving token fails them.
+  "AS-8": ["AS-8", "S10-revocation-20", "S10-revocation-4", "S10-revocation-5", "P4-5", "P5-4"],
   "AS-25": ["AS-25", "P4-2", "P4-6", "P4-8", "P4-9"],
   "P4-5": ["P4-5", "S10-revocation-19"],
   "S10-revocation-19": ["P4-5", "S10-revocation-19"],
@@ -108,8 +109,11 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
     "S10-token-security-17",
     "P8-1",
     "S10-revocation-4",
+    // The family tokens P4-5 presents after the superseded revocation survive this fault too.
+    "P4-5",
   ],
-  "S10-revocation-5": ["P5-3", "S10-revocation-5"],
+  // RS-19 now reads its control token after revoking it; a token that survives revocation is served.
+  "S10-revocation-5": ["P5-3", "S10-revocation-5", "RS-19"],
   "S10-revocation-6": ["P5-3", "S10-revocation-6"],
   "S10-revocation-9": ["AS-8", "AS-40", "P4-5", "P5-1", "S10-revocation-19", "S10-revocation-4", "S10-revocation-9"],
   // An advertised revocation endpoint that does not answer fails every revocation exchange.
@@ -188,6 +192,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
     "P5-3",
     "S10-revocation-4",
     "S10-revocation-5",
+    "P4-5",
+    "P5-4",
   ],
   "S10-token-security-7": ["S10-token-security-7"],
   "S10-token-security-8": ["S10-token-security-8"],
@@ -196,7 +202,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "S10-token-security-9": ["S10-token-security-6", "S10-token-security-7", "S10-token-security-9"],
   // The superseded refresh token stays current, so a public client's revocation of it is honored and records a disposition.
   "S10-token-security-13": ["AS-20", "S10-token-security-13", "P4-5"],
-  "S10-token-security-15": ["S10-token-security-15", "P4-5"],
+  // P5-3 refreshes the sibling credential after revoking one access token; this fault breaks that refresh.
+  "S10-token-security-15": ["S10-token-security-15", "P4-5", "P5-3"],
   "S10-token-security-16": [
     "AS-20",
     "S10-token-security-6",
@@ -263,7 +270,9 @@ const LEFT_OPEN: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "P5-2": ["AS-25/"],
   "P8-3": ["AS-40/"],
   "S10-revocation-9": ["AS-25/"],
-  "S10-revocation-10": ["AS-8/", "AS-25/", "AS-40/", "S10-revocation-19/"],
+  "S10-revocation-10": ["AS-8/", "AS-25/", "AS-40/", "S10-revocation-19/", "RS-19/"],
+  // A single-use response carrying a refresh credential leaves P5-4's no-family premise unobserved.
+  "AS-20": ["S10-revocation-5/token-family-access-revocation-scope@P5-4"],
 };
 
 /** A fault run may leave a record passing, failing, or unjudged for the reasons the tables above give; nothing else. */

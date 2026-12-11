@@ -110,6 +110,7 @@ export type {
   AuthorizationReview,
   AuthorizationReviewTerms,
   AuthorizationStandIn,
+  PersistedStateRefusal,
 } from "./harness/families/authorization.ts";
 export { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "./harness/families/authorization.ts";
 export type {
