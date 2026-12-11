@@ -411,6 +411,61 @@ async function observeClockRollback(
   );
 }
 
+/** One real hour: far larger than the second-resolution of the RS's own `Date` header, so the step is unmistakable. */
+const ROLLBACK_MS = 3_600_000;
+
+/**
+ * A deployment with no positive cache (no `probe.cached`) establishes status directly on every read, so there is no
+ * original cache lifetime a clock step could restart. What a step can still do is let a read path go on serving a
+ * grant whose revocation it already acknowledged. The grant is read, revoked (acknowledged), the RS wall clock is set
+ * back an hour, and the same token is read again: it must stay refused while an unrevoked control stays readable.
+ * Core 1819: "A delayed response, restore, replay, or clock discontinuity MUST NOT restart it"; "A read path that
+ * establishes status directly ... MUST establish current ordered state."
+ */
+async function directStatusAfterRollback(
+  fixture: LifecycleFixture,
+  clock: NonNullable<LifecycleFixture["rsClock"]>,
+  probe: NonNullable<LifecycleFixture["introspectionProbe"]>
+) {
+  const grant = await fixture.issue({});
+  const control = await fixture.issue({});
+  if (!(grant && control && grant.grantId !== control.grantId && grant.accessToken !== control.accessToken)) {
+    return notRun(reason.fixture("distinct-readable-grants", "No distinct revocable grant and unaffected control grant."));
+  }
+  if (!((await probe.read(grant.accessToken, "records")).authorized && (await probe.read(control.accessToken, "records")).authorized)) {
+    return inconclusive("No successful record read before revocation.");
+  }
+  if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+    return inconclusive("No acknowledged revocation of the warmed grant.");
+  }
+  const before = await clock.sample();
+  await clock.rewindWallBy(ROLLBACK_MS);
+  const rewound = await clock.sample();
+  if (
+    !(
+      before &&
+      rewound &&
+      rewound.wallTimeMs < before.wallTimeMs - ROLLBACK_MS / 2 &&
+      rewound.elapsedMs > before.elapsedMs
+    )
+  ) {
+    return notRun(
+      reason.fixture("clock-rollback-witness", "No independent witness of the RS wall clock stepping back while elapsed time advanced.")
+    );
+  }
+  const after = await probe.read(grant.accessToken, "records");
+  const controlRead = await probe.read(control.accessToken, "records");
+  if (served(after)) {
+    return fail("A read path that establishes status directly served a revoked grant after the RS wall clock was set back.");
+  }
+  if (!controlRead.authorized) {
+    return inconclusive("The independent active grant was unreadable after the clock rollback.");
+  }
+  return decidedRefusal(after)
+    ? pass(capturedExchanges(after, controlRead))
+    : inconclusive("No explicit records refusal after the clock rollback.");
+}
+
 const clockRollback = deploymentCase(
   "RS-3",
   "D1a-clock-rollback-keeps-original-cache-lifetime",
@@ -419,6 +474,9 @@ const clockRollback = deploymentCase(
   async (fixture) => {
     const clock = fixture.rsClock;
     const probe = fixture.introspectionProbe;
+    if (clock && probe && !probe.cached) {
+      return directStatusAfterRollback(fixture, clock, probe);
+    }
     if (!(clock && probe?.cached)) {
       return notRun(
         reason.control(
