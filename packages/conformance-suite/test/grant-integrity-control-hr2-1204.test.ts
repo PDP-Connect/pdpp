@@ -72,3 +72,19 @@ it("fails the RS when a read under the original record disclosed beyond it, what
   assert.notEqual(found["original-served"], "verified");
   assert.equal(found["original-not-exceeded"], "violated");
 });
+
+// A deployment that keeps no decision log supplies what its routes answered, each tied to its record by digest. The judgement is the same.
+it("takes the answers of the ordinary routes as the decisions when no log is kept, and still judges them by digest", () => {
+  const base = evidence();
+  const live: GrantIntegrityEvidence = {
+    ...base,
+    provenance: { origin: "operator-live-trial", fixture: "synthetic-corrupted" },
+    as: { origin: "authorization-server-answers", decisions: base.as?.decisions ?? [] },
+  };
+  const result = states(live);
+  assert.equal(result["corrupted-not-accepted"], "verified");
+  assert.equal(evaluateAsGrantIntegrity(live).problems.length, 0);
+  // An origin the contract does not name is still refused.
+  const unnamed = { ...live, as: { origin: "somewhere-else", decisions: [] } } as unknown as GrantIntegrityEvidence;
+  assert.ok(evaluateAsGrantIntegrity(unnamed).problems.length > 0);
+});
