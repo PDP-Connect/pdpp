@@ -83,7 +83,7 @@ export async function observeColocatedIsolation(
   );
   seen.expect(
     rowA !== undefined && rowB !== undefined,
-    "Each owner's token read that owner's own server's records.",
+    `Each owner's token read that owner's own server's records. ${LIMIT_OF_THE_TOPOLOGY}`,
     "An owner's token did not read its own server's records.",
     [listA, listB]
   );
@@ -113,14 +113,14 @@ export async function observeColocatedIsolation(
   seen.expectResponse(
     aAtB,
     refusedWithoutData(aAtB),
-    `Owner A's token was refused with no data at the other owner's server. ${LIMIT_OF_THE_TOPOLOGY}`,
+    `Owner A's token was refused with no data at the other owner's server.`,
     `Owner A's token was not refused with no data at the other owner's server: it answered ${aAtB.status}.`,
     "Owner A's token presented at the other owner's server"
   );
   seen.expectResponse(
     bAtA,
     refusedWithoutData(bAtA),
-    `The other owner's token was refused with no data at owner A's server. ${LIMIT_OF_THE_TOPOLOGY}`,
+    `The other owner's token was refused with no data at owner A's server.`,
     `The other owner's token was not refused with no data at owner A's server: it answered ${bAtA.status}.`,
     "The other owner's token presented at owner A's server"
   );
