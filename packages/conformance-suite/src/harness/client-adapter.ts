@@ -42,6 +42,13 @@ import type { OwnerLifecycleFault } from "./standins/owner-lifecycle-faults.ts";
 import { ownerLifecycleRoutes } from "./standins/owner-lifecycle-routes.ts";
 
 const DEFAULT_QUERY_BASE = "/v1";
+/** The owner the stand-in introspects: one source with two connections, listed apart from the introspection answer. */
+const STAND_IN_OWNER = {
+  token: "stand-in-owner-token",
+  subjectId: "stand-in-owner-subject",
+  sourceId: "stand-in-owner-source",
+  connectionIds: ["stand-in-connection-a", "stand-in-connection-b"],
+} as const;
 const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 const MAX_REQUEST_LOG_ENTRIES = 4096;
 const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
@@ -1430,6 +1437,16 @@ async function startFixture(
   const id = registration?.clientId ?? "fixture-client";
   const secret = registration?.clientSecret;
   let ownerLifecycleFault: OwnerLifecycleFault | undefined;
+  /** An owner token's introspection: one binding for each connection in its scope, unless the fault drops one. */
+  const ownerIntrospection = () => ({
+    active: true,
+    pdpp_token_kind: "owner",
+    subject_id: STAND_IN_OWNER.subjectId,
+    source_id: STAND_IN_OWNER.sourceId,
+    pdpp_instance_bindings: STAND_IN_OWNER.connectionIds
+      .slice(0, authorize.grants.faultEnabled("8.L2002b") ? 1 : undefined)
+      .map((instance) => ({ source_id: STAND_IN_OWNER.sourceId, instance_id: instance, rs_instance: instance })),
+  });
   const tokenLifecycle: CoreClientFixture["tokenLifecycle"] = {
     kind: "tokens",
     limits: [TOKEN_LIFECYCLE_MEMORY_LIMIT],
@@ -1456,7 +1473,17 @@ async function startFixture(
         const response = await fetch(authorizationUrl, { redirect: "manual" });
         return response.status === 302 ? response.headers.get("location") : null;
       }),
-    introspect: (token) => Promise.resolve(structuredClone(authorize.grants.introspect(token))),
+    introspect: (token) =>
+      Promise.resolve(
+        structuredClone(token === STAND_IN_OWNER.token ? ownerIntrospection() : authorize.grants.introspect(token))
+      ),
+    // The owner's own connection list is read apart from introspection; the stand-in holds the same list for both.
+    ownerIntrospectionScope: () =>
+      Promise.resolve({
+        token: STAND_IN_OWNER.token,
+        sourceId: STAND_IN_OWNER.sourceId,
+        connectionIds: [...STAND_IN_OWNER.connectionIds],
+      }),
     observeTokenIssuedAt: (token) => Promise.resolve(observedTokenIssuance.get(tokenKey(token))),
     // The stand-in's introspection takes no caller credential, so a client asking gets the same answer.
     introspectAsClient: (token) =>

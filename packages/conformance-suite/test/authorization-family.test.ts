@@ -50,8 +50,6 @@ const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
 
 // Pin the supported fixture's evidence gaps independently of case-judgements.ts.
 const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
-  // Core 1403: the fixture holds one eligible instance, so no request pairs resources with several handles (AS-11b, 7-1403-5).
-  "AS-11a/authorization-family-canonical-resource-keys": ["7-1403-5", "AS-11b"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
   // Core 2545: the representative exchange observes AS-29a; AS-29b's reversal clause is not probed.
   "AS-29a/authorization-family-pairwise-identifiers": ["7-1398-5", "7.4-2b", "AS-29b", "AS-29c", "AS-29d"],

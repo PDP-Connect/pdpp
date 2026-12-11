@@ -361,6 +361,24 @@
             }
           }
         },
+        "absentPaths": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["caseId", "path", "evidence"],
+            "properties": {
+              "caseId": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "evidence": {
+                "$ref": "#/$defs/evidence"
+              }
+            }
+          }
+        },
         "accountModel": {
           "enum": ["current-account", "account-data-access-check"]
         },

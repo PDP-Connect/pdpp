@@ -30,6 +30,7 @@ export type LifecycleDefect =
   | "require-fresh-consent-for-all-families"
   | "single-use-token-ends-with-grant"
   | "preselect-disposition"
+  | "ended-grant-shown-as-ending"
   | "default-omitted-disposition"
   | "withdrawal-erases"
   | "expiry-erases"
@@ -937,6 +938,7 @@ export function createLifecycleDeployment(
                 {
                   grantId,
                   choices: ["keep", "delete"],
+                  effect: grant.ended === undefined || defect === "ended-grant-shown-as-ending" ? ("end" as const) : ("record" as const),
                   ...(defect === "preselect-disposition" ? { selected: "keep" } : {}),
                   ...(erasure?.completed ? { stage: "completed" as const } : stage && { stage }),
                   ...(retained &&

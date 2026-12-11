@@ -674,6 +674,10 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
     if (!grant) {
       return fault === "8.L1959a" ? undefined : unauthorized("The token has no resolved authorization context.");
     }
+    // Core 1473: a grant of an unsupported major is refused 400 unsupported_version, in the co-located read as in the separated.
+    if (grant.version !== "0.1.0" && options.separatedFault !== "ignore-grant-version") {
+      return refusal(400, "invalid_request_error", "unsupported_version", "Unsupported grant version.");
+    }
     if (
       fault !== "4.7-14a" &&
       exchange.method === "GET" &&

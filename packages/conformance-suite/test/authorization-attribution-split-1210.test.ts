@@ -338,6 +338,29 @@ test("6.R1299-1: a negated or deferred binding sentence is not the deletion stat
     ),
     "affirmative"
   );
+  // The sentence Core 1299 uses, as a single sentence.
+  assert.equal(
+    deletionInstructionWording(
+      rows(
+        "If the app offers deletion, choosing it inside the app binds the app at once as an instruction, but it is not instant physical deletion."
+      )
+    ),
+    "affirmative"
+  );
+  assert.equal(
+    deletionInstructionWording(
+      rows(
+        "If the app offers deletion, choosing it inside the app does not bind the app at once as an instruction, but it is not instant physical deletion."
+      )
+    ),
+    "contradiction"
+  );
+  assert.equal(
+    deletionInstructionWording(
+      rows("If the app offers deletion, choosing it inside the app binds the app at once as an instruction.")
+    ),
+    "review"
+  );
   assert.equal(deletionInstructionWording(rows("Deleting inside it binds the app at once.")), "review");
   assert.equal(deletionInstructionWording([]), "missing");
 });

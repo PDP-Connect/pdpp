@@ -15,12 +15,10 @@ import { INPUT, reason } from "../report/verdict.ts";
 // Each input names the adapter member that supplies it, and the case that reads that member. Where the suite defines no
 // member yet, the input says so: the target cannot supply it until the suite does.
 const NO_MEMBER = "The suite's target adapter defines no member for this yet";
-const LOOKUP_TRACE = `A trace of the resource server's lookups of the current declaration or serving metadata, ordered against the refusal: the status and body are the same whether the refusal came before them or after. ${NO_MEMBER} (the field-refusal fixture's readTrace records source-schema reads for RS-32 only).`;
 const PRE_UPGRADE_STATE =
   "The lifecycle deployment adapter's issueLegacyFamily and upgradeFamilies members (Core 2743, On upgrade), which AS-21/upgrade-requires-fresh-consent-for-unlinked-family reads; this token case does not read them yet. It needs a bearer issued before the upgrade, to present after it.";
 const SEPARATED_INTROSPECTION =
   "Authenticated resource-server introspection captures from the target adapter's separatedIntrospectionFixture member: the suite introspects as a client, which must not receive instance bindings.";
-const DECLARATION_CHANGE = `A control that changes the source declaration between grant issuance and the read, and reports the declaration version before and after. ${NO_MEMBER}.`;
 const COLLECTION_TIMELINE =
   "The resources adapter's openCollectionTimeline member, which the RS-25 collection-freshness cases read; this case does not read it yet.";
 
@@ -44,16 +42,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       "Adapter evidence of the display text and language an earlier consent step showed, to compare with the final re-display and the retained consent evidence."
     ),
   },
-  "AS-11a/authorization-family-canonical-resource-keys": {
-    "AS-11b": reason.fixture(
-      "two-eligible-instances",
-      "Two independently observed eligible instances on one stream, to name in one valid resources request."
-    ),
-    "7-1403-5": reason.fixture(
-      "two-eligible-instances",
-      "Two independently observed eligible instances on one stream, to name in one valid resources request."
-    ),
-  },
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
     "AS-28b": reason.fixture(
       "relative-time-label-clock",
@@ -68,10 +56,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
     "7-1398-5": reason.fixture(
       "multi-source-subject",
       "More than one source and stream under one subject, to show instance handles are unique and scoped."
-    ),
-    "AS-29a": reason.fixture(
-      "grant-and-id-token",
-      "A representative grant and an ID Token, to compare grantors[].id and the token's sub across clients."
     ),
     "AS-29b": reason.input(
       INPUT.statementList,
@@ -127,15 +111,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
  * it. These records stay unjudged as the suite's gap, not the target's: the suite must define the member first.
  */
 export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  "8.L1995a/token-family-introspection-response-members": {
-    "8.L2002b": `An owner token to introspect on the resource server's channel, with the owner's own independently listed connection scope to compare its bindings against. ${NO_MEMBER} (the token family offers neither).`,
-    "8.L2006a": `An independent inventory of everything the resource server needs to enforce one request (expiry, subject, constraints, bindings), to compare its introspection response against. The members the Core lists are seen present, but presence does not show the context is complete. ${NO_MEMBER}.`,
-  },
-  "RS-10/unknown-parameters-and-shapes-rejected": { "8.L2259a": LOOKUP_TRACE, "8.L2334c": LOOKUP_TRACE },
-  "RS-15a/client-stream-metadata-is-a-grant-projection": {
-    "RS-15b": DECLARATION_CHANGE,
-    "RS-15c": DECLARATION_CHANGE,
-  },
   "8.10-1/freshness-lists-each-authorized-instance-once": {
     "8.10-8": `The server's own record of which collections it can establish as relevant to a stream. ${NO_MEMBER}.`,
   },

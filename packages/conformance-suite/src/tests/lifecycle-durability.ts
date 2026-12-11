@@ -217,7 +217,33 @@ const withdrawalReview = lifecycleCase(
         );
       }
     }
-    return pass();
+    // Core 1566: before the final step the review lists the affected set and tells a grant it will end from an ended
+    // grant whose held-data disposition it will record. One grant is ended with `keep` through the owner route first.
+    const ended = await fixture.issue({ accessMode: "continuous" });
+    if (!ended) {
+      return notRun(reason.fixture("already-ended-grant", "A grant to end before the disconnect review could not be issued."));
+    }
+    const keepReply = await fixture.ownerEnd([ended.grantId], { [ended.grantId]: "keep" });
+    if (!keepReply.acknowledged) {
+      return notRun(reason.fixture("acknowledged-owner-withdrawal", "Owner withdrawal of the extra grant was not acknowledged."));
+    }
+    const mixedScope = [continuous.grantId, ended.grantId];
+    const mixed = await fixture.ownerReview("disconnect", mixedScope);
+    const rows = mixedScope.map((id) => mixed.grants.find((row) => row.grantId === id));
+    if (rows.some((row) => row === undefined)) {
+      return fail("The disconnect review omitted the live grant or the ended grant held data may remain for.");
+    }
+    if (rows.some((row) => row?.effect === undefined)) {
+      return notRun(
+        reason.control(
+          "lifecycleDeployment.open.ownerReview",
+          "The review read named no effect for a grant, so a grant to end cannot be told from an ended grant with a disposition to record."
+        )
+      );
+    }
+    return rows[0]?.effect === "end" && rows[1]?.effect === "record"
+      ? pass()
+      : fail("The disconnect review did not tell the grant it will end from the ended grant whose disposition it will record.");
   }
 );
 

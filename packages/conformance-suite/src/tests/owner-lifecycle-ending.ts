@@ -45,7 +45,7 @@ import {
   unboundCapture,
   undeclaredView,
 } from "./owner-lifecycle-kit.ts";
-import { deleteNotice, outageWarning } from "./owner-notice-observation.ts";
+import { deleteNotice, deleteNoticeReviewed, outageWarning } from "./owner-notice-observation.ts";
 import {
   absentProcessingArm,
   acquiredRecord,
@@ -244,8 +244,18 @@ const ownerChoices = ownerCase(
               reason: reason.fixture("bound-owner-delete-review", "A decoded, bound owner delete review."),
             } as const)
           : joinOwnerOutcomes([
-              deleteNotice(a.delete, active.grantId, await fixture.erasureEvidence?.ownerNotice?.(active.grantId)),
-              deleteNotice(b.delete, consumed.grantId, await fixture.erasureEvidence?.ownerNotice?.(consumed.grantId)),
+              await deleteNoticeReviewed(
+                a.delete,
+                active.grantId,
+                await fixture.erasureEvidence?.ownerNotice?.(active.grantId),
+                fixture.erasureEvidence?.reviewOwnerDeleteNotice
+              ),
+              await deleteNoticeReviewed(
+                b.delete,
+                consumed.grantId,
+                await fixture.erasureEvidence?.ownerNotice?.(consumed.grantId),
+                fixture.erasureEvidence?.reviewOwnerDeleteNotice
+              ),
             ])),
     };
     let ended: LifecycleGrantFixture;

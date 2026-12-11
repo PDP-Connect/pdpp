@@ -8,6 +8,7 @@
 
 import { randomUUID } from "node:crypto";
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { isStop } from "../harness/case-stop.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { evidenceOf, isNonDecision, requestCore } from "../harness/http.ts";
@@ -16,7 +17,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
 import { declaration, hasDecision } from "./declaration-admission.ts";
-import { dataOf, decodedListReply, grantOf, object } from "./resource-family-kit.ts";
+import { dataOf, decodedListReply, errorOf, grantOf, object } from "./resource-family-kit.ts";
 
 type TimeType = "date" | "date-time";
 type Evidence = NonNullable<CaseVerdict["evidence"]>[number];
@@ -306,4 +307,71 @@ export async function localMalformedFloor(
       `Needs suite peer AS: the AS refused every declaration that could freeze a malformed required_fields (${refusals.join("; ")}), so no grant carries one for the RS to read. RS-30 is unconditional and the AS refusal is not the RS duty.`
     )
   );
+}
+
+const UNSUPPORTED_MAJOR = "9000.1.0";
+
+/**
+ * Core 1473 (7.7-2), on a co-located target. The RS "MUST reject grants with unsupported major versions, returning 400
+ * `unsupported_version`", and the case asks it with the supported HTTP contract named on the request, so the two version
+ * axes cannot be confused. A co-located RS resolves the grant from its own stored state (Core 1957, 2006), and the product's
+ * AS writes only supported majors, so the unsupported one is an isolated control: the facet's `answer("grant-major")` stops the
+ * throwaway server, gives the stored grant of the bearer's own grant a major this build does not know, and starts it again.
+ * The positive control is a read under an unchanged grant of the same selection on the same server, made first. What decides is the product's answer to the second read.
+ */
+export async function localGrantMajor(adapter: Pick<TargetAdapter, "families">): Promise<CaseVerdict> {
+  const family = resourcesOf(adapter);
+  if (isVerdict(family)) {
+    return family;
+  }
+  const facet = family.introspection;
+  if (!facet?.localEquivalent) {
+    return notRun(
+      reason.control(
+        "resources.introspection.localEquivalent",
+        "A throwaway co-located server whose stored grant the operator may give an unsupported major while it is stopped"
+      )
+    );
+  }
+  const { instances, streams } = family.fixture.cast;
+  const declared = family.fixture.streams.find(({ name }) => name === streams.primary);
+  const fields = [...new Set([...(declared?.requiredFields ?? []), "id", "title"])];
+  const headers = { "PDPP-Version": "0.1" };
+  const read = (token: string) =>
+    requestCore(family.queryBase, listPath(family, streams.primary), { token, headers, query: { limit: "1" } });
+  try {
+    const { token } = await grantOf(family, [{ name: streams.primary, fields, instanceIds: [instances.first] }]);
+    const control = await read(token);
+    if (isNonDecision(control.status)) {
+      return inconclusive("A protocol decision for the read under the supported grant.", evidenceOf(control));
+    }
+    if (!decodedListReply(control)) {
+      return notRun(
+        reason.fixture(
+          "read-unchanged-grant-rs-serves",
+          `A read under the supported grant that the RS serves, with the supported HTTP contract named (it answered ${control.status}).`
+        ),
+        evidenceOf(control)
+      );
+    }
+    // A second grant of the same selection takes the change, so the control and the refusal differ only in the stored major.
+    const changed = await grantOf(family, [{ name: streams.primary, fields, instanceIds: [instances.first] }]);
+    await facet.answer(changed.token, "grant-major", UNSUPPORTED_MAJOR);
+    const refused = await read(changed.token);
+    const evidence = [...evidenceOf(control), ...evidenceOf(refused)];
+    if (isNonDecision(refused.status)) {
+      return inconclusive("A protocol decision for the read under the grant of an unsupported major.", evidence);
+    }
+    return refused.status === 400 && errorOf(refused).code === "unsupported_version"
+      ? pass(evidence)
+      : fail(
+          `The read under a grant whose stored schema major is ${UNSUPPORTED_MAJOR} answered HTTP ${refused.status}, not 400 unsupported_version, though the request named the supported HTTP contract.`,
+          evidence
+        );
+  } catch (error) {
+    if (!isStop(error)) {
+      throw error;
+    }
+    return notRun(reason.fixture("grant-major-control", error.message));
+  }
 }

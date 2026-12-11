@@ -380,7 +380,7 @@ function blobRefMimeTypes(data: Record<string, unknown> | undefined): unknown[] 
   return found;
 }
 
-async function discoverBlobInstance(
+export async function discoverBlobInstance(
   adapter: TargetAdapter,
   path: (suffix: string) => string,
   fixture: BlobFixture,

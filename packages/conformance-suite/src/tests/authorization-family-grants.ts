@@ -33,6 +33,7 @@ import {
   affirmsDisclosure,
   callback,
   decideSentRefusals,
+  discovery,
   defineAuthorizationCase,
   entryPointsOf,
   exchangeEvidence,
@@ -602,16 +603,52 @@ async function twoDetailRefusalWithoutCompanion(family: AuthorizationFamily): Pr
     : undefined;
 }
 
-/** The named not-run for the multi-detail half of AS-24a and AS-24b: the companion credential Core 1333 conditions it on. */
-function companionRequired(property: string, observation: string | undefined): AssertionOutcome {
-  return {
+/**
+ * The multi-detail half of AS-24a and AS-24b (the -mn records) is conditioned on a companion credential that covers
+ * several grants (Core 1333). Without a companion fixture the case reads two observations: the AS refused a request with
+ * two data-access details (the refusal Core 1333 requires of an AS with no such credential), and its RFC 8414 metadata
+ * does not advertise `pdpp_package_disconnect_endpoint`, the signal the extended access profile (section 5, grant
+ * packages) gives for a credential that covers several grants. Both seen, the condition does not hold here and the record is
+ * Not applicable. Either unseen, the record stays a named not-run, never a pass.
+ */
+async function companionRequired(
+  family: AuthorizationFamily,
+  id: string,
+  property: string,
+  observation: string | undefined
+): Promise<AssertionOutcome> {
+  const needed: AssertionOutcome = {
     outcome: "not-run",
     reason: reason.control(
       "companionAuthorization",
       `A companion authorization with ${property}. Core 1333: "A companion binding, such as a grant package, can define a credential that covers several grants." ${observation ?? ""}`.trim()
     ),
   };
+  const { trigger } = requirementRecord(id);
+  if (observation === undefined || trigger.kind !== "core-condition") {
+    return needed;
+  }
+  const metadata = await discovery(family).catch(() => undefined);
+  if (metadata === undefined || metadata.pdpp_package_disconnect_endpoint !== undefined) {
+    return needed;
+  }
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      { source: "Request with two data-access details and no companion credential", observation },
+      {
+        source: `GET ${family.metadataUrl}`,
+        observation:
+          "The AS metadata advertises no pdpp_package_disconnect_endpoint, the signal an AS gives for a credential that covers several grants (extended access profile, section 5).",
+      },
+    ],
+  };
 }
+
+/** What AS-11b and 7-1403-5 need from the target: the client's handle for a second live instance the owner holds. */
+const TWO_HANDLES_NEEDED =
+  "A second instance handle the AS issued to this client (the controls.otherSourceInstance member), to name beside the stream's own handle in one resources request. The two handles need not both be eligible: the rule counts the handles listed beside resources.";
 
 function perRecordCase(
   ids: readonly [AuthorizationFault, ...string[]],
@@ -1173,29 +1210,69 @@ function pairwiseIdToken(
   );
 }
 
-/** Classify only grant documents already observed. Never acquire a second identity here. */
-export function assessPairwiseGrantorPresence(ordinary: readonly Detail[], representative: Detail | undefined): AssertionOutcome {
+/**
+ * Core 1398: an instance handle "is unique across sources" and "names the same instance in every stream of its source".
+ * Both are read from ordinary routes of one subject: one grant of two streams of the fixture source, and the client's
+ * handle for an instance of a second source the owner holds. A part the run could not obtain is undefined, never assumed.
+ */
+async function instanceHandleScope(family: AuthorizationFamily, fixtureHandles: readonly string[]) {
+  const twoStreams = await (async () => {
+    try {
+      const result = await decidingRun(() => attempt(family, selection({ streams: [plain, optional] })));
+      if (!result.issued) {
+        return undefined;
+      }
+      const rows = Array.isArray(result.grant.streams) ? result.grant.streams.map(record) : [];
+      return rows.length >= 2 && rows.every((row) => Array.isArray(row.instance_ids) && row.instance_ids.length > 0)
+        ? rows.map((row) => row.instance_ids)
+        : undefined;
+    } catch (error) {
+      if (error instanceof CaseStop && error.outcome.outcome !== "error") {
+        return undefined;
+      }
+      throw error;
+    }
+  })();
+  const otherSource = await family.controls?.otherSourceInstance?.(family.client.id);
+  const otherSourceAgain = otherSource ? await family.controls?.otherSourceInstance?.(family.client.id) : undefined;
+  return {
+    /** Every stream of the one source names the same handles. */
+    sameInstanceInEveryStream: twoStreams ? twoStreams.every((ids) => isDeepStrictEqual(ids, twoStreams[0])) : undefined,
+    /** The second source's handle is not the fixture source's, and the client is given the same one each time it asks. */
+    otherSourceHandle: otherSource
+      ? { distinct: !fixtureHandles.includes(otherSource), stable: otherSource === otherSourceAgain }
+      : undefined,
+  };
+}
+
+/**
+ * Core 1390: `grantors` is "Present only when representatives approved on the subject's behalf", and "Absence means the
+ * subject approved". Every grant read here came from an ordinary approval by the owner, the subject. A grant that names
+ * grantors anyway breaks the rule, whatever else was observed. When none does, the rule holds for each grant read; the
+ * representative-approved grant is not needed to show that a subject-approved grant omits `grantors`.
+ */
+export function assessPairwiseGrantorPresence(ordinary: readonly Detail[]): AssertionOutcome {
   if (ordinary.some(grant => Object.hasOwn(grant, "grantors"))) {
     return observed("Subject-approved grant", false, "", "A grant names grantors although the subject approved it.");
   }
-  if (ordinary.length === 0 || !representative) {
+  if (ordinary.length === 0) {
     return {
       outcome: "not-run",
-      reason: reason.fixture("representative-grant-presence", "A correlated subject-approved grant and an independently observed representative-approved grant for Core 1390's grantor presence distinction."),
+      reason: reason.fixture("issued-grant-observation", "A grant the subject approved."),
     };
   }
   return observed(
-    "Ordinary and representative grants",
-    grantorIds(representative).length > 0,
-    "The subject-approved grants omit grantors, and the representative-approved grant lists them.",
-    "The corresponding representative-approved grant does not list grantors.",
+    "Subject-approved grants",
+    true,
+    `${ordinary.length === 1 ? "The grant the subject approved omits" : `Each of the ${ordinary.length} grants the subject approved omits`} grantors.`,
+    ""
   );
 }
 /**
- * The representative records of the pairwise exchange, from the subject-approved grant and the representative grants
+ * The representative records of the pairwise exchange, from the representative grants
  * `[first client, first client again, second client]`. A record is observed only when the grants it reads were issued.
  */
-function representativeOutcomes(ordinary: Detail, [first, again, other]: readonly RepresentativeGrant[]) {
+function representativeOutcomes([first, again, other]: readonly RepresentativeGrant[]) {
   const outcomes: Record<string, AssertionOutcome> = {};
   if (first?.issued && again?.issued && other?.issued) {
     const firstIds = grantorIds(first.grant);
@@ -1211,7 +1288,6 @@ function representativeOutcomes(ordinary: Detail, [first, again, other]: readonl
       "A grantors[].id changed for one client or matched a second client's."
     );
   }
-  outcomes["7-1390-4"] = assessPairwiseGrantorPresence([ordinary], first?.issued ? first.grant : undefined);
   return outcomes;
 }
 
@@ -2511,7 +2587,25 @@ export const AUTHORIZATION_GRANT_CASES = [
       const ordinary = await issue(family, withResource(canonical));
       const literal = await issue(family, withResource(PERCENT_LITERAL_RESOURCE));
       const noncanonical = JSON.stringify(components, null, 1);
-      const badKeys = [noncanonical, JSON.stringify([components[0], 2]), JSON.stringify([components[0]])];
+      // More well-formed, noncanonical spellings of the valid key (Core 2524, AS item 11: reject entries not canonical
+      // under Section 4): whitespace before the array (a space, a tab), whitespace after it, and a \u escape for a character
+      // canonical form writes literally. Each parses to the valid key, so only the comparison with the canonical string refuses it.
+      const [firstComponent = ""] = components;
+      const lastChar = [...firstComponent].at(-1) ?? "";
+      const escapedKey = canonical.replace(
+        JSON.stringify(firstComponent),
+        JSON.stringify(firstComponent.slice(0, -lastChar.length)).slice(0, -1) +
+          `\\u${lastChar.charCodeAt(0).toString(16).padStart(4, "0")}"`
+      );
+      const badKeys = [
+        noncanonical,
+        JSON.stringify([components[0], 2]),
+        JSON.stringify([components[0]]),
+        ` ${canonical}`,
+        escapedKey,
+        `${canonical} `,
+        `\t${canonical}`,
+      ];
       // Core 1190: the AS validates a key's arity and type against the retained declaration, and a check that depends on a
       // declaration accepted only for the owner follows the authorization privacy boundary: Core 1222 defers it to the
       // owner's review. The AS cannot read a key as compound without that declaration, so each bad key is judged by its final
@@ -2521,6 +2615,24 @@ export const AUTHORIZATION_GRANT_CASES = [
         Promise.all(entryPoints.map((entry) => sendOn(client, entry, value)));
       const sentControl = await sendEach([withResource(canonical)]);
       const sentBad = await Promise.all(badKeys.map((key) => sendEach([withResource(key)])));
+      // AS-11b (Core 1189, AS item 11): a request that carries `resources` and more than one handle for the stream is
+      // rejected. The two handles are ones the AS issued to this client: the fixture stream's own, and the client's handle
+      // for another instance the owner holds or held (controls.otherSourceInstance). The rule counts handles, so the
+      // rejection needs no eligibility; it does not show the second handle was eligible. The check precedes any
+      // owner-dependent resolution, so it is public grammar, judged like the bad keys.
+      const ownHandle = text(
+        (Array.isArray(stream(ordinary.grant).instance_ids) ? (stream(ordinary.grant).instance_ids as unknown[]) : [])[0]
+      );
+      const otherHandle = await family.controls?.otherSourceInstance?.(family.client.id);
+      const twoHandles =
+        ownHandle !== undefined && otherHandle && otherHandle !== ownHandle
+          ? await sendEach([
+              selection({
+                streams: [{ name, fields, resources: [canonical], instance_ids: [ownHandle, otherHandle] }],
+              }),
+            ])
+          : undefined;
+      const TWO_HANDLES_PROBE = badKeys.length;
       // Core 1190 and 1222: a check against the declaration's primary_key is declaration-dependent only for a declaration
       // that is accepted for the owner alone. One request with no credential settles whether the declaration can be had.
       const declared = family.declarationAcceptance;
@@ -2548,7 +2660,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       // component a non-empty string for every declaration, so both are public invalidity (Core 1222) and the AS refuses
       // them to the client whoever owns the declaration. Key 2 has one component: its arity is invalid only against the
       // declared primary_key (Core 1190), so it follows the deferral to owner review.
-      const spellingOnly = (index: number) => index === 0 || index === 1;
+      const spellingOnly = (index: number) => index !== 2;
       const dependent = new Map<number, DeferralObservation | undefined>();
       for (const [index, row] of sentBad.entries()) {
         if (spellingOnly(index)) {
@@ -2569,7 +2681,10 @@ export const AUTHORIZATION_GRANT_CASES = [
       } = await decideSentRefusals(
         family,
         sentControl,
-        sentBad.map((row, index) => (acceptance?.scope === "owner" && dependent.has(index) ? [] : row))
+        [
+          ...sentBad.map((row, index) => (acceptance?.scope === "owner" && dependent.has(index) ? [] : row)),
+          ...(twoHandles ? [twoHandles] : []),
+        ]
       );
       // A noncanonical spelling the AS lets reach review is approved and the issued grant read: Core 1403 gives the
       // resources in canonical key string encoding, so the issued key must be the canonical string. An AS that refuses it
@@ -2613,6 +2728,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         await exchangeEvidence(...[...dependent.values()].flatMap((observation) => observation?.responses ?? []))
       ).filter(({ decisive }) => decisive);
       const source = "PAR and OAuth results against the two-component key declaration";
+      const twoHandlesSource = "PAR and OAuth results for a resources selection that names two instance handles for one stream";
       // Each record takes the keys its own duty covers: AS-11a the shape of every key, AS-11c the canonical spelling.
       const refusedKeys = (indexes: readonly number[]) =>
         kept
@@ -2620,7 +2736,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           : observed(source, false, "", "A compound key changed during issuance.");
       return {
         byRecord: {
-          "AS-11a": withExchangeEvidence(refusedKeys([0, 1, 2]), [...evidence, ...reviewEvidence]),
+          "AS-11a": withExchangeEvidence(refusedKeys([0, 1, 2, 3, 4, 5, 6]), [...evidence, ...reviewEvidence]),
           "AS-11b": resourcesWithMultipleHandles
             ? withExchangeEvidence(
                 observed(
@@ -2631,13 +2747,16 @@ export const AUTHORIZATION_GRANT_CASES = [
                 ),
                 evidence
               )
-            : {
-                outcome: "error" as const,
-                reason: reason.suiteError(
-                  "A resources selection requesting two independently observed eligible instance handles on one stream."
-                ),
-              },
-          "AS-11c": withExchangeEvidence(refusedKeys([0]), evidence),
+            : twoHandles
+              ? withExchangeEvidence(
+                  judgeRefusals(decisions, [TWO_HANDLES_PROBE], twoHandlesSource, acceptance, dependent),
+                  evidence
+                )
+              : {
+                  outcome: "not-run" as const,
+                  reason: reason.fixture("two-eligible-instances", TWO_HANDLES_NEEDED),
+                },
+          "AS-11c": withExchangeEvidence(refusedKeys([0, 3, 4, 5, 6]), evidence),
           "4.6-7a": withExchangeEvidence(
             observed(
               "Issued resources for the canonical key and the percent-literal key",
@@ -2671,12 +2790,17 @@ export const AUTHORIZATION_GRANT_CASES = [
           // The only-when clause needs a stream selecting several instance handles with resources, which the fixture's one
           // eligible instance cannot give. Without that request a stream that lists one handle shows nothing about it.
           "7-1403-5": oneHandle
-            ? {
-                outcome: "error" as const,
-                reason: reason.suiteError(
-                  "A resources selection requesting two independently observed eligible instance handles on one stream."
-                ),
-              }
+            ? twoHandles
+              ? // Every issued stream that carries resources lists one handle, and the AS refused the request that would
+                // have made one carry resources with two.
+                withExchangeEvidence(
+                  judgeRefusals(decisions, [TWO_HANDLES_PROBE], twoHandlesSource, acceptance, dependent),
+                  evidence
+                )
+              : {
+                  outcome: "not-run" as const,
+                  reason: reason.fixture("two-eligible-instances", TWO_HANDLES_NEEDED),
+                }
             : withExchangeEvidence(
                 observed(
                   "Issued resources and instance handles",
@@ -3215,10 +3339,10 @@ export const AUTHORIZATION_GRANT_CASES = [
         // The multi-detail halves are conditioned on a companion credential (Core 1333); a named not-run, never a pass.
         "AS-24a-mn": family.companionAuthorization
           ? await companionDecision(family.companionAuthorization)
-          : companionRequired("independent approval and decline of two details", twoDetails),
+          : await companionRequired(family, "AS-24a-mn", "independent approval and decline of two details", twoDetails),
         "AS-24b-mn": family.companionAuthorization
           ? await companionLifecycles(family.companionAuthorization)
-          : companionRequired("two separately approved details and independent lifecycle reads", twoDetails),
+          : await companionRequired(family, "AS-24b-mn", "two separately approved details and independent lifecycle reads", twoDetails),
         "AS-24c": matchingTerms
           ? withExchangeEvidence(identity, evidence)
           : {
@@ -3418,7 +3542,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         const instanceShared = [first, again].some((result) => result.issued && instanceSharedWithOther(result.grant));
         return {
           byRecord: {
-            "7-1390-4": assessPairwiseGrantorPresence([first, again, separate].flatMap(row => row.issued ? [row.grant] : []), undefined),
+            "7-1390-4": assessPairwiseGrantorPresence([first, again, separate].flatMap((row) => (row.issued ? [row.grant] : []))),
             "AS-29a": observed("Two client-facing grant series", false, "", failure),
             "7.4-1": observed(
               "Two client-facing grant series",
@@ -3460,7 +3584,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             await tryRepresentativeGrant(family, other),
           ]
         : [];
-      const representedRecords = representativeOutcomes(first.grant, representatives);
+      const representedRecords = representativeOutcomes(representatives);
       const distinct = distinctAcrossClients(first.grant, separate.grant, representatives);
       const grantorStability = representativeStability(representatives);
       // An AS with no representative approval issues no `grantors`, and one whose token responses carry no ID Token
@@ -3495,6 +3619,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         Array.isArray(stream(first.grant).instance_ids) &&
         isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids) &&
         !isDeepStrictEqual(stream(first.grant).instance_ids, stream(separate.grant).instance_ids);
+      const scope = await instanceHandleScope(family, handlesOf(first.grant));
       const records: Record<string, AssertionOutcome> = {
         // With no representative approval and no ID Token, the identifiers a client receives are subject.id and the instance
         // handles (Core 1431), which `noSignIn` compares; there is no grantor to compare, so that comparison decides.
@@ -3521,18 +3646,43 @@ export const AUTHORIZATION_GRANT_CASES = [
               "",
               "A client's subject or instance identifier changed between its two grants."
             ),
-        "7.4-2b": observed(
-          "Two client-facing grant series",
-          stableForOneClient,
-          "The subject and instance identifiers of one client are the same in its two grants.",
-          "A client's subject or instance identifier changed between its two grants."
-        ),
-        "7-1398-5": observed(
-          "Two client-facing grant series",
-          instancePairwise,
-          "A client's instance handles are the same in its two grants and differ for a second client.",
-          "An instance handle is not pairwise for the grant's client."
-        ),
+        // Core 1429: never reassigned to another subject, grantor or instance. This issuer holds one subject, so that arm is
+        // the one subject's identifier staying the same; the other arm is the client's handles for two instances of two
+        // sources, each the same every time and neither the other's.
+        "7.4-2b": !stableForOneClient
+          ? observed("Two client-facing grant series", false, "", "A client's subject or instance identifier changed between its two grants.")
+          : scope.otherSourceHandle === undefined
+            ? {
+                outcome: "not-run" as const,
+                reason: reason.fixture(
+                  "multi-source-subject",
+                  "The client's handle for an instance of a second source the owner holds, to show a handle is never given to another instance."
+                ),
+              }
+            : observed(
+                "Two client-facing grant series and a second source's instance",
+                scope.otherSourceHandle.stable && scope.otherSourceHandle.distinct,
+                "The client's subject identifier and its handle for the fixture source's instance are the same in its two grants, and its handle for an instance of a second source is the same each time it asks and is not the first instance's handle. The issuer holds one subject.",
+                "A client's handle for an instance changed, or was also given to a second instance."
+              ),
+        "7-1398-5": !instancePairwise
+          ? observed("Two client-facing grant series", false, "", "An instance handle is not pairwise for the grant's client.")
+          : scope.sameInstanceInEveryStream === undefined || scope.otherSourceHandle === undefined
+            ? {
+                outcome: "not-run" as const,
+                reason: reason.fixture(
+                  "multi-source-subject",
+                  "More than one source and stream under one subject: a grant of two streams of one source and the client's handle for an instance of a second source."
+                ),
+              }
+            : observed(
+                "Grants and owner reviews for two streams of one source and a second source's instance",
+                scope.sameInstanceInEveryStream && scope.otherSourceHandle.distinct,
+                "A client's handles are the same in its two grants and differ for a second client, both streams of one grant name the same instance handles, and the handle of an instance of a second source differs from the first source's. The issuer holds one subject.",
+                scope.sameInstanceInEveryStream
+                  ? "A handle was shared by an instance of the fixture source and an instance of a second source."
+                  : "Two streams of one source named different instance handles."
+              ),
         "AS-29a": pairwiseIdToken(distinct, representatives, noSignIn),
         "AS-29b": observed(
           "Two client-facing grant series",
@@ -3550,7 +3700,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         ),
         ...representedRecords,
         "AS-29e": internalHiding,
-        "7-1390-4": assessPairwiseGrantorPresence([first.grant, again.grant, separate.grant], representatives[0]?.issued ? representatives[0].grant : undefined),
+        "7-1390-4": assessPairwiseGrantorPresence([first.grant, again.grant, separate.grant]),
       };
       if (!sectorsDiffer) {
         for (const id of ["7.4-1", "7-1398-5", "AS-29a", "7-1378-6"]) {

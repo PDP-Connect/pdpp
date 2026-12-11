@@ -7,6 +7,7 @@ import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
+import { processingArmVerdict } from "./processing-arm.ts";
 import { entry, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
 import {
   beforeEnding,
@@ -100,9 +101,12 @@ const survivesRestore = lifecycleCase(
       return inconclusive(`Expiry lifecycle query returned no answer (${expiryReply.status}).`);
     }
     const expired = entry(expiryReply, grant);
-    return matches(expired, "expired", "erase", deadline) && matchesInstruction(expired, instruction, deadline)
-      ? pass()
-      : fail("The restored advance election did not preserve the original instruction or expiry.");
+    if (!(matches(expired, "expired", "erase", deadline) && matchesInstruction(expired, instruction, deadline))) {
+      return fail("The restored advance election did not preserve the original instruction or expiry.");
+    }
+    // Core 1578: before the ending the election must not prohibit issuance of processing authority either. An AS that
+    // supports no processing permission issues none (Core 1144), so that arm is not applicable to it.
+    return (await processingArmVerdict(fixture)) ?? pass();
   },
   { restores: "database-only" }
 );
