@@ -535,6 +535,18 @@ describe("RS-12 attributes a foreign 200 only to a record the seeded subject alo
     }
   }
 
+  /** A real owner credential of another authority: this server does not know it, so it answers 401 invalid_token. */
+  class OtherAuthorityToken extends SelfTestAdapter {
+    override foreignSubjectOwnerToken(): Promise<string | null> {
+      return Promise.resolve("owner-token-issued-by-another-authority");
+    }
+  }
+
+  it("passes when the foreign owner's credential is refused as an inactive token (Core 2434: 401)", async () => {
+    const result = await runRs12(new OtherAuthorityToken());
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  });
+
   it("passes when the foreign subject's own store holds the same records", async () => {
     const result = await runRs12(new AlikeStores(undefined, new Set<Defect>(["ignore-subject-scope"])));
     assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));

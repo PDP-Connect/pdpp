@@ -671,13 +671,22 @@ const conveyed = ownerCase(
     const receiptAt = fixture.now() - MINUTE;
     const explicit = await query(withReceipt, { pdpp_disposition: "delete", reported_at: iso(receiptAt) });
     const omitted = await query(withoutReceipt, { pdpp_disposition: "delete" });
-    // Core 1654 asks what the owner is shown. The stored ledger is a second witness: a deployment that serves no
-    // such readback is judged on the owner's display alone.
+    // The owner display and a durable receipt record are different observations.
     const a = await storedInstruction(fixture, withReceipt.grantId);
     const b = await storedInstruction(fixture, withoutReceipt.grantId);
     const displayed = await fixture.ownerHistory.view("erasure");
     const receiptRow = ownerRow(displayed, withReceipt.grantId);
     const omittedRow = ownerRow(displayed, withoutReceipt.grantId);
+    const omittedReceipt = observed(
+      accepted(omitted, withoutReceipt.grantId) &&
+        (b === undefined || recordedTimes(b, "received").length === 0) &&
+        (stage(omittedRow.stage) === "recorded" || stage(omittedRow.stage) === "sent") &&
+        omittedRow.receipt === undefined &&
+        omittedRow.deletionDate === undefined,
+      "An authenticated client delete without a reported time records no receipt and shows no receipt deadline",
+      [omitted, ...(b ? [b] : []), displayed],
+      decodedAnswer(omitted) && (b === undefined || b.status === 200) && decodedOwner(displayed)
+    );
     return {
       "D5-5": observed(
         accepted(explicit, withReceipt.grantId) &&
@@ -689,16 +698,17 @@ const conveyed = ownerCase(
         [explicit, ...(a ? [a] : []), displayed],
         decodedAnswer(explicit) && (a === undefined || a.status === 200) && decodedOwner(displayed)
       ),
-      "D5-6": observed(
-        accepted(omitted, withoutReceipt.grantId) &&
-          (b === undefined || recordedTimes(b, "received").length === 0) &&
-          (stage(omittedRow.stage) === "recorded" || stage(omittedRow.stage) === "sent") &&
-          omittedRow.receipt === undefined &&
-          omittedRow.deletionDate === undefined,
-        "An authenticated client delete without a reported time records no receipt and shows no receipt deadline",
-        [omitted, ...(b ? [b] : []), displayed],
-        decodedAnswer(omitted) && (b === undefined || b.status === 200) && decodedOwner(displayed)
-      ),
+      "D5-6":
+        omittedReceipt.outcome === "pass" && b === undefined
+          ? {
+              outcome: "not-run" as const,
+              reason: reason.fixture(
+                "durable-unreported-receipt-readback",
+                "The owner display showed no receipt, but there was no stored instruction readback to decide whether a receipt was recorded."
+              ),
+              evidence: omittedReceipt.evidence,
+            }
+          : omittedReceipt,
     };
   }
 );

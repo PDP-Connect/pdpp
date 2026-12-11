@@ -1419,7 +1419,18 @@ const refreshEligibility = defineCase(
     const replayRefused = replay.status === 400 && replayBody.error === "invalid_grant";
     const accessTokens = [continuous.token, text(object(rotated.json).access_token) as string, ...successor.access];
     const { successorRefused, accessInactive } = await familyAfterReplay(family, as, successor.refresh, accessTokens);
-    const reuseDecision = allDecided([replayRefused, successorRefused, accessInactive]);
+    // Every refresh credential the family issued is presented: the superseded original (the replay), the
+    // intermediate successor the probe superseded, and the probe's successor (familyAfterReplay). Core 2674
+    // revokes the family's tokens, not only its newest credential.
+    const intermediate =
+      successorRefresh === successor.refresh ? undefined : await as.refresh(successorRefresh).catch(() => undefined);
+    const intermediateRefused =
+      intermediate === undefined
+        ? successorRefused
+        : isNonDecision(intermediate.status)
+          ? undefined
+          : intermediate.status === 400 && object(intermediate.json).error === "invalid_grant";
+    const reuseDecision = allDecided([replayRefused, successorRefused, intermediateRefused, accessInactive]);
     familyEnds = reuseDecision;
     if (lifetime.known) {
       linkedShortLived = decided(
@@ -1450,9 +1461,9 @@ const refreshEligibility = defineCase(
     reuse = decided(
       "Superseded refresh replay and successor refresh",
       reuseDecision,
-      "Reuse returned invalid_grant, the family's access tokens were inactive, and the successor refresh token was refused.",
+      "Reuse returned invalid_grant, the family's access tokens were inactive, and every refresh credential the family issued was refused.",
       replayRefused
-        ? "The superseded refresh token's family was not ended: a family-linked access token or the successor refresh token stayed usable."
+        ? "The superseded refresh token's family was not ended: a family-linked access token or refresh credential stayed usable."
         : "Reusing a superseded refresh token did not return invalid_grant.",
       "Decoded replay, successor refresh and access-token decisions"
     );
@@ -1476,8 +1487,8 @@ const refreshEligibility = defineCase(
       grantAfterReplay = lifecycleCheck(
         "Grant state after the superseded token's replay",
         answer,
-        stillPermitted,
-        "After the replay the grant did not end, and no erasure instruction exists.",
+        grantNotEnded,
+        "After the replay the grant stayed active with held_data permitted, no ended_at and no erasure member.",
         "The replay ended the grant or recorded an erasure instruction.",
         "P8-3"
       );
@@ -1560,8 +1571,12 @@ function allOutcomes(source: string, success: string, parts: readonly AssertionO
 }
 
 const endedByRevocation = (answer: Readonly<Record<string, unknown>>) => answer.read_state === "revoked";
-const stillPermitted = (answer: Readonly<Record<string, unknown>>) =>
-  answer.read_state !== "revoked" && answer.held_data === "permitted";
+/** Core 1726-1729: a grant that did not end answers active, with no ended_at; no erasure instruction means no erasure member (Core 1729). */
+const grantNotEnded = (answer: Readonly<Record<string, unknown>>) =>
+  answer.read_state === "active" &&
+  answer.held_data === "permitted" &&
+  answer.ended_at === undefined &&
+  answer.erasure === undefined;
 const endedWithoutDisposition = (answer: Readonly<Record<string, unknown>>) =>
   endedByRevocation(answer) && answer.held_data === "permitted";
 const hasInstruction = (answer: Readonly<Record<string, unknown>>) =>
@@ -2587,7 +2602,8 @@ const bindingsKept = defineCase(
 );
 
 const inactiveBearer = defineCase("RS-19", "token-family-rejects-unknown-bearer", async (family) => {
-  const grant = await issue(family, await oauth(family));
+  const as = await oauth(family);
+  const grant = await issue(family, as);
   const control = await family.read(grant.token);
   const controlBody = await family.capture.readBody(control);
   if (
@@ -2634,11 +2650,60 @@ const inactiveBearer = defineCase("RS-19", "token-family-rejects-unknown-bearer"
       "The RS served an ordinary read with an unknown bearer."
     );
   }
+  if (!decodedRefusal) {
+    return observed(
+      "Ordinary Core exchange with an unknown bearer",
+      false,
+      "",
+      "The RS did not return the required 401, Bearer challenge and error code for an unknown bearer."
+    );
+  }
+  // Core 2598 covers every inactive access token, not only unknown ones. The control token is revoked
+  // (its family covers the grant, so only that token ends) and read again: the same 401 invalid_token
+  // challenge is required, and the structured code may name the revocation only as grant_revoked, never
+  // grant_expired. An expired-token arm needs a short-lived grant on the product's clock (expiryClient).
+  const revoked = await as.revoke(grant.token, { token_type_hint: "access_token" }).catch(() => undefined);
+  if (revoked?.status !== 200) {
+    return unresolved(
+      "Revoked-token RS decision",
+      `An acknowledged access-token revocation before the revoked-token read; observed HTTP ${revoked?.status}.`
+    );
+  }
+  const afterRevoke = await family.read(grant.token);
+  const afterChallenge = afterRevoke.headers.get("WWW-Authenticate") ?? "";
+  const afterBody = await family.capture.readBody(afterRevoke);
+  if (rows(object(afterBody).data).length > 0) {
+    return observed(
+      "Ordinary Core exchange with a revoked bearer",
+      false,
+      "",
+      "The RS disclosed records while handling a revoked bearer."
+    );
+  }
+  if (!afterBody || typeof afterBody !== "object") {
+    return unresolved("Revoked-token RS decision", "A decoded response body for the revoked-bearer read");
+  }
+  if (
+    afterRevoke.status === 429 ||
+    afterRevoke.status >= 500 ||
+    afterRevoke.status < 200 ||
+    (afterRevoke.status >= 300 && afterRevoke.status < 400) ||
+    afterRevoke.status === 404
+  ) {
+    return unresolved(
+      "Revoked-token RS decision",
+      `A decoded 401 Bearer challenge; observed HTTP ${afterRevoke.status}.`
+    );
+  }
+  const afterCode = object(object(afterBody).error).code;
   return observed(
-    "Ordinary Core exchange with an unknown bearer",
-    decodedRefusal,
-    "The RS refused the unrecognized token with an invalid_token Bearer challenge.",
-    "The RS did not return the required 401, Bearer challenge and error code."
+    "Ordinary Core exchanges with unknown and revoked bearers",
+    afterRevoke.status === 401 &&
+      BEARER_CHALLENGE.test(afterChallenge) &&
+      bearerInvalidToken(afterChallenge) &&
+      (afterCode === "authentication_error" || afterCode === "grant_revoked"),
+    "The RS refused both the unrecognized token and the revoked token with an invalid_token Bearer challenge and a code that does not misname the cause.",
+    "The RS did not refuse the revoked token with the required 401, Bearer challenge and error code."
   );
 });
 
@@ -4038,13 +4103,46 @@ const refreshRevocation = defineCase(
       `The refresh-family revocation was refused with HTTP ${revoked.status}.`
     );
     const revocationRoutes = ["POST revocation endpoint", "POST lifecycle endpoint", "Token introspection"] as const;
-    const noErasure = lifecycleCheck(
-      "Lifecycle answer after family revocation without a disposition",
-      after,
-      (answer) => answer.held_data === "permitted" && answer.erasure === undefined,
-      "The revocation without a disposition left no erasure instruction, and the grant answers permitted.",
-      "The revocation without a disposition recorded an erasure instruction, or the grant answers erase.",
-      "AS-39"
+    // Core 2671: no erasure instruction exists. One sampled answer is read twice, with a different family
+    // token, and against the owner's receipt view when the adapter supplies one: a non-null view is an
+    // instruction the owner is shown, whatever the lifecycle answer sampled.
+    const again = lifecycleObservation(await as.lifecycle(first.id, reissued), first.id);
+    const ownerView = family.observeOwnerReceiptView
+      ? await family.observeOwnerReceiptView(first.id).catch(() => undefined)
+      : undefined;
+    const noInstruction = (answer: Readonly<Record<string, unknown>>) =>
+      answer.held_data === "permitted" && answer.erasure === undefined;
+    const noErasure = allOutcomes(
+      "Lifecycle answers after family revocation without a disposition",
+      "Repeat lifecycle answers and the owner's view show no erasure instruction, and the grant answers permitted.",
+      [
+        lifecycleCheck(
+          "Lifecycle answer after family revocation without a disposition",
+          after,
+          noInstruction,
+          "The revocation without a disposition left no erasure instruction, and the grant answers permitted.",
+          "The revocation without a disposition recorded an erasure instruction, or the grant answers erase.",
+          "AS-39"
+        ),
+        lifecycleCheck(
+          "Repeat lifecycle answer after family revocation without a disposition",
+          again,
+          noInstruction,
+          "A repeat lifecycle answer still showed no erasure instruction.",
+          "A repeat lifecycle answer recorded an erasure instruction, or the grant answers erase.",
+          "AS-39"
+        ),
+        ...(ownerView === undefined
+          ? []
+          : [
+              observed(
+                "Owner receipt view after family revocation without a disposition",
+                ownerView === null,
+                "The owner's view carries no erasure instruction for the grant.",
+                "The owner's view shows an erasure instruction for a revocation that carried no disposition."
+              ),
+            ]),
+      ]
     );
     const revokedPermitted = lifecycleCheck(
       "Lifecycle answer after family revocation without a disposition",
@@ -4088,19 +4186,50 @@ const accessRevocation = defineCase(
     const { capture } = family;
     const as = await oauth(family);
     const covered = await issue(family, as);
+    // A sibling access token and the family's current refresh credential, issued before the revocation:
+    // Core 2671 ends only the revoked token, so both must stay usable afterwards.
+    const coveredRefresh = needed(
+      covered.refresh,
+      reason.fixture("refresh-credential-covered-grant", "Refresh credential of the covered grant")
+    );
+    const rotated = await as.refresh(coveredRefresh).catch(() => undefined);
+    const siblingAccess = rotated?.status === 200 ? text(object(rotated.json).access_token) : undefined;
+    const siblingRefresh = rotated?.status === 200 ? text(object(rotated.json).refresh_token) : undefined;
     const single = await issue(family, as, true);
     await as.revoke(covered.token, { token_type_hint: "access_token" });
     await as.revoke(single.token, { token_type_hint: "access_token" });
     const coveredToken = tokenObservation(await family.introspect(covered.token));
     const singleToken = tokenObservation(await family.introspect(single.token));
-    // A public client's lifecycle query presents one token: the covered grant's refresh token, the single-use grant's access token.
+    const siblingToken = siblingAccess
+      ? tokenObservation(await family.introspect(siblingAccess).catch(() => undefined))
+      : undefined;
+    const siblingRead = siblingAccess ? await family.read(siblingAccess).catch(() => undefined) : undefined;
+    const siblingReadBody = siblingRead ? await family.capture.readBody(siblingRead) : undefined;
+    const siblingRefreshed = siblingRefresh ? await as.refresh(siblingRefresh).catch(() => undefined) : undefined;
+    const siblingUsable = decided(
+      "Sibling family tokens after one access token's revocation",
+      siblingAccess === undefined || siblingRefresh === undefined
+        ? undefined
+        : allDecided([
+            siblingToken?.active,
+            siblingRead === undefined || isNonDecision(siblingRead.status)
+              ? undefined
+              : siblingRead.status === 200 && Array.isArray(object(siblingReadBody).data),
+            siblingRefreshed === undefined || isNonDecision(siblingRefreshed.status)
+              ? undefined
+              : siblingRefreshed.status === 200 && !!text(object(siblingRefreshed.json).access_token),
+          ]),
+      "The sibling access token stayed active and readable, and the family's refresh credential still refreshed.",
+      "Revoking one access token ended a sibling family token or the family's refresh credential.",
+      "A decoded sibling access-token status, read and refresh after the revocation"
+    );
+    // A public client's lifecycle query presents one token: the covered grant's current refresh token, the single-use grant's access token.
     const coveredGrant = lifecycleObservation(
       await as.lifecycle(
         covered.id,
-        needed(
-          covered.refresh,
-          reason.fixture("refresh-credential-covered-grant", "Refresh credential of the covered grant")
-        )
+        (siblingRefreshed?.status === 200 ? text(object(siblingRefreshed.json).refresh_token) : undefined) ??
+          siblingRefresh ??
+          coveredRefresh
       ),
       covered.id
     );
@@ -4122,7 +4251,7 @@ const accessRevocation = defineCase(
     const coveredGrantLive = lifecycleCheck(
       "Grant covered by a refresh-token family, after its access token's revocation",
       coveredGrant,
-      stillPermitted,
+      grantNotEnded,
       "Revoking the access token left the covered grant in place, with held_data permitted.",
       "Revoking one access token ended the grant a refresh-token family covers."
     );
@@ -4156,14 +4285,39 @@ const accessRevocation = defineCase(
         ),
         "P5-3": capture.attach(
           allOutcomes(
-            "Covered access token and its grant after revocation",
+            "Covered access token, its grant and its sibling family tokens after revocation",
             "Revoking the access token ended only that token.",
-            [coveredInactive, coveredGrantLive]
+            [coveredInactive, coveredGrantLive, siblingUsable]
+          ),
+          "case",
+          [...accessRoutes, "POST token endpoint (refresh)", "RS ordinary read"]
+        ),
+        // Core 2671's variant is about a token no family covers: that premise is observed from the issued
+        // grant itself (single_use, one detail, no refresh credential), not assumed from the request. An
+        // unobserved premise leaves the record open; it never passes on the ending alone.
+        "P5-4": capture.attach(
+          allOutcomes(
+            "Uncovered access token, its issued grant and its ending after revocation",
+            "The issued grant was single-use with no refresh credential, and revoking its access token ended it revoked with permitted.",
+            [
+              witnessedGrantMode(single, "single_use") && !text(single.body.refresh_token)
+                ? observed(
+                    "Issued single-use grant",
+                    true,
+                    "The issued grant was single-use and its token response carried no refresh credential.",
+                    ""
+                  )
+                : unresolved(
+                    "Issued single-use grant",
+                    "One decoded grant bound to the token, identified as single-use, with no refresh credential in its token response"
+                  ),
+              singleInactive,
+              singleGrantEnded,
+            ]
           ),
           "case",
           [...accessRoutes]
         ),
-        "P5-4": capture.attach(singleGrantEnded, "case", [...accessRoutes]),
       },
     };
   },
@@ -4186,18 +4340,66 @@ const publicSuperseded = defineCase(
     const first = await issue(family, as);
     const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
     const rotated = await as.refresh(refresh);
+    const successorAccess = needed(
+      text(object(rotated.json).access_token),
+      reason.fixture("access-token-issued-family", "Access token issued under the family")
+    );
+    const successorRefresh = needed(
+      text(object(rotated.json).refresh_token),
+      reason.fixture("replacement-refresh-credential", "Replacement refresh credential")
+    );
     established(rotated.status === 200, reason.fixture("successful-refresh-rotation", "Successful refresh rotation"));
+    // Core 2670: the grants end and no disposition is recorded. The ending is read twice, with each family
+    // access token, and the family's own tokens must be dead: both access tokens inactive and the successor
+    // refresh credential refused. Grants sharing this family need a shared-credential adapter input (the
+    // AS-26 fixture); this case issues one grant per credential.
     await as.revoke(refresh, { pdpp_disposition: "delete" });
     const after = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
-    const outcome = lifecycleCheck(
-      "Lifecycle answer after a public client presents only a superseded refresh token",
-      after,
-      (answer) => endedWithoutDisposition(answer) && answer.erasure === undefined,
-      "The grant ended and no disposition was recorded for the superseded token.",
-      "The superseded token conveyed a disposition, or the grant did not end as revoked.",
-      "AS-39"
+    const again = lifecycleObservation(await as.lifecycle(first.id, successorAccess), first.id);
+    const statuses = (
+      await Promise.all([first.token, successorAccess].map((token) => family.introspect(token).catch(() => undefined)))
+    ).map(tokenObservation);
+    const successorReply = await as.refresh(successorRefresh).catch(() => undefined);
+    const noDisposition = (answer: Readonly<Record<string, unknown>>) =>
+      endedWithoutDisposition(answer) && answer.erasure === undefined;
+    return allOutcomes(
+      "Lifecycle answers and family tokens after a public client presents only a superseded refresh token",
+      "The grant ended revoked with permitted and no erasure member on repeat answers, and the family's tokens are dead.",
+      [
+        lifecycleCheck(
+          "Lifecycle answer after a public client presents only a superseded refresh token",
+          after,
+          noDisposition,
+          "The grant ended and no disposition was recorded for the superseded token.",
+          "The superseded token conveyed a disposition, or the grant did not end as revoked.",
+          "AS-39"
+        ),
+        lifecycleCheck(
+          "Repeat lifecycle answer after a public client presents only a superseded refresh token",
+          again,
+          noDisposition,
+          "A repeat lifecycle answer still showed the grant ended with no disposition recorded.",
+          "A repeat lifecycle answer showed a recorded disposition, or the grant did not stay ended as revoked.",
+          "AS-39"
+        ),
+        decided(
+          "Family access tokens after the superseded revocation",
+          accessInactiveDecision(statuses),
+          "Both family access tokens reported inactive.",
+          "A family access token stayed active after the superseded revocation ended the grants.",
+          "Decoded inactive decisions for both family access tokens"
+        ),
+        decided(
+          "Successor refresh credential after the superseded revocation",
+          successorReply === undefined || isNonDecision(successorReply.status)
+            ? undefined
+            : successorReply.status === 400 && object(successorReply.json).error === "invalid_grant",
+          "The successor refresh credential was refused with invalid_grant.",
+          "The successor refresh credential stayed usable after the superseded revocation ended the grants.",
+          "A decoded invalid_grant reply to the successor refresh credential"
+        ),
+      ]
     );
-    return outcome;
   },
   [],
   undefined

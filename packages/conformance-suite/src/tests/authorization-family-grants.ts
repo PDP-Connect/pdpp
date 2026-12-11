@@ -1342,6 +1342,49 @@ export function belowFloorCheck(input: {
   return input.refused ? true : undefined;
 }
 
+/** Core 6.11-1 / 4.3-6, optional leg: the declined optional stream is omitted AND the required stream is retained in
+ * that same grant. Undefined when no declined grant was issued to read. */
+export function declinedOptionalAndRequiredRetained(
+  declinedStreamNames: readonly string[] | undefined,
+  optionalStream: string,
+  requiredStream: string
+): boolean | undefined {
+  if (declinedStreamNames === undefined) return undefined;
+  return !declinedStreamNames.includes(optionalStream) && declinedStreamNames.includes(requiredStream);
+}
+
+/** Core 6.11-13: every expected retained stream is present and carries at least one resolved field. */
+export function everyRetainedStreamHasField(
+  streams: readonly { readonly name?: unknown; readonly fields?: unknown }[],
+  expectedNames: readonly string[]
+): boolean {
+  return (
+    expectedNames.length > 0 &&
+    expectedNames.every((name) => {
+      const row = streams.find((candidate) => candidate.name === name);
+      return row !== undefined && Array.isArray(row.fields) && row.fields.length > 0;
+    })
+  );
+}
+
+/** Core 6.11-9: required_fields is the schema floor on every row read, whatever each stream's minimum or necessity.
+ * Undefined when no row was read, so missing evidence is never a pass. */
+export function requiredFieldsAreSchemaFloor(
+  rows: readonly { readonly required_fields?: unknown }[],
+  floor: readonly string[]
+): boolean | undefined {
+  if (rows.length === 0) return undefined;
+  return rows.every((row) => isDeepStrictEqual(row.required_fields, [...floor]));
+}
+
+/** Core 5.R879-1: the declared meaning counts only in the time field's own context (its name or a bound in the same
+ * rendered sentence), not as a fixture phrase anywhere on the page. */
+export function consentTimeMeaningInContext(text: string, meaning: string, context: readonly string[]): boolean {
+  return text
+    .split(/(?<=[.!?])\s+|\n+/u)
+    .some((sentence) => sentence.includes(meaning) && context.some((term) => term !== "" && sentence.includes(term)));
+}
+
 /** Explain a failed AS-30b sub-check using only the field names already observed. */
 export function as30bFailure(input: {
   readonly baseline: boolean | undefined;
@@ -2602,6 +2645,17 @@ export const AUTHORIZATION_GRANT_CASES = [
           })
         )
       );
+      // 6.11-13 is per retained stream, so one grant retaining both seeds decides the multi-stream leg the
+      // single-stream grants above cannot: each retained stream must carry at least one field.
+      const multiGrant = await issue(
+        family,
+        selection({ streams: variants.map(({ seed }) => ({ name: seed.stream, fields: [seed.consent] })) })
+      );
+      const multiRows = Array.isArray(multiGrant.grant.streams) ? multiGrant.grant.streams.map(record) : [];
+      const multiFieldsNotEmpty = everyRetainedStreamHasField(
+        multiRows,
+        variants.map(({ seed }) => seed.stream)
+      );
       const judge = (
         check: (facts: (typeof seen)[number]) => boolean,
         success: string,
@@ -2644,10 +2698,11 @@ export const AUTHORIZATION_GRANT_CASES = [
           "7-1400-5": inFields,
           "6.11-7": inFields,
           "6.11-8": stored,
-          "6.11-13": judge(
-            ({ fieldsNotEmpty }) => fieldsNotEmpty,
-            "Each issued stream carries at least one field.",
-            "An issued stream carried no field."
+          "6.11-13": observed(
+            "Issued date and date-time StreamGrants, and one grant retaining both streams",
+            seen.every(({ fieldsNotEmpty }) => fieldsNotEmpty) && multiFieldsNotEmpty,
+            "Each retained stream, including both streams of the multi-stream grant, carries at least one field.",
+            "A retained stream carried no field, or a stream of the multi-stream grant was not retained."
           ),
           "8.3-9": stored,
           "7.2-2": judge(
@@ -3163,13 +3218,20 @@ export const AUTHORIZATION_GRANT_CASES = [
       review.renderedHtml,
       reason.fixture("rendered-owner-review", "Captured consent output")
     );
-    // Core 879 requires the declared meaning to be conveyed, not quoted: the declared text proves it, but its absence
-    // does not show the meaning is missing (equivalent wording or another language also conveys it), so no fail here.
-    if (decodeEntities(renderedConsentText(html)).includes(SEEDS.period.meaning)) {
+    // Core 879 requires the declared meaning to be conveyed, not quoted: the declared text in the time field's own
+    // context (its name or a bound in the same rendered sentence) proves it, but a phrase elsewhere on the page, or
+    // its absence, does not decide it (equivalent wording or another language also conveys it), so no fail here.
+    if (
+      consentTimeMeaningInContext(decodeEntities(renderedConsentText(html)), SEEDS.period.meaning, [
+        SEEDS.period.field,
+        DATE_RANGE.since,
+        DATE_RANGE.until,
+      ])
+    ) {
       return observed(
         "Rendered final review for a time-bounded continuous request",
         true,
-        "The rendered consent text states the declared meaning of the time field.",
+        "The rendered consent text states the declared meaning of the time field with the field or its bounds.",
         "The rendered consent text omits the declared meaning of the time field."
       );
     }
@@ -3177,7 +3239,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       outcome: "not-run",
       reason: reason.fixture(
         "rendered-consent-time-meaning",
-        "A human reading of whether the captured review conveys the declared meaning of the time field in other words"
+        "A human reading of whether the captured review conveys the declared meaning of the time field, in its own context, in other words"
       ),
     };
   }),
@@ -3517,18 +3579,19 @@ export const AUTHORIZATION_GRANT_CASES = [
         // The optional stream stays in the plain grant, so only the records about the owner declining it read this one.
         const declinedStreams =
           declined?.issued && Array.isArray(declined.grant.streams) ? declined.grant.streams.map(record) : undefined;
-        const optionalDeclined = async (): Promise<AssertionOutcome> => {
+        // The optional leg alone decides nothing: the same grant must also retain the required stream. The
+        // required-decline refusal leg is combined with this check where the records are decided below.
+        const declinedOptionalCheck = async (): Promise<Check> => {
           if (declined === undefined || (declinedStreams === undefined && (await approvalNotCarried(declined)))) {
-            return narrowingSubjectNotRun();
+            return NARROWING;
           }
-          return observed(
-            "Approved grant after the owner declined the optional stream",
-            declinedStreams !== undefined && !declinedStreams.some((row) => row.name === FIXTURE.optional),
-            "The optional stream the owner declined is absent from the issued grant.",
-            "The issued grant carries an optional stream the owner declined, or no valid grant was issued."
+          return declinedOptionalAndRequiredRetained(
+            declinedStreams?.map((row) => String(row.name)),
+            FIXTURE.optional,
+            FIXTURE.stream
           );
         };
-        const declinedOutcome = await optionalDeclined();
+        const declinedOptional = await declinedOptionalCheck();
         const timeOf = (row: Detail | undefined) => record(row?.time_constraint);
         const withinCeiling = (row: Detail) => {
           const time = timeOf(row);
@@ -3622,6 +3685,16 @@ export const AUTHORIZATION_GRANT_CASES = [
           }
           return observed(source, true, success, "");
         };
+        // 6.11-1a, 6.11-1b and 4.3-6a each state both halves, so each record is decided by both: the declined
+        // optional stream omitted with the required stream retained, and declining the required stream refusing
+        // issuance. A leg the page did not carry through is Not run, never a pass on the other leg alone.
+        const declinedOutcome = decideMinima(
+          "Owner declined the optional stream, and separately declined the required stream",
+          "The declined optional stream was omitted while the required stream was retained, and declining the required stream refused issuance.",
+          "The issued grant carried the declined optional stream or dropped the required stream, or declining the required stream still issued.",
+          declinedOptional,
+          requiredDeclinedProbe
+        );
         const baselineWithinLimits = issued && requiredRow ? withinCeiling(requiredRow) : undefined;
         const decided = {
           byRecord: {
@@ -3679,8 +3752,10 @@ export const AUTHORIZATION_GRANT_CASES = [
                 : undefined
             ),
             // Core 4.3-6: an envelope the owner finds unacceptable is the owner declining the stream it belongs to. The
-            // optional stream the owner declined must be omitted; the required one must refuse issuance. Other
-            // envelope-review bindings (4.3-5's disclosure at review) stay with the legacy envelope case.
+            // optional stream the owner declined must be omitted with the required stream retained, and declining the
+            // required stream must refuse issuance; declinedOutcome now decides both legs in this record. Why the
+            // owner declined is not observable through the owner-choice surface, so the envelope motive itself needs
+            // an adapter input that records it; other envelope-review bindings stay with the legacy envelope case.
             "4.3-6a": declinedOutcome,
             // Core 4.3-6b states only that issuance is refused: the error code is 6.11-2's and AS-30d's duty, not this one's.
             "4.3-6b": decideMinima(
@@ -3689,12 +3764,22 @@ export const AUTHORIZATION_GRANT_CASES = [
               "Declining the required stream still issued an authorization code.",
               requiredDeclinedProbe
             ),
+            // Every row read here varies a candidate source: the required stream carries minimum.fields=[title] and
+            // necessity=required, the optional stream neither, and the declined and time-narrowed grants resolve the
+            // required stream differently. required_fields must stay the schema floor on all of them. Derivation
+            // from current records or a later declaration revision is not varied here and needs an adapter input
+            // that seeds records / publishes a revision without disturbing later cases.
             "6.11-9": onRetained(
-              observed(
-                "Approved grant's required_fields for the required stream",
-                issued && isDeepStrictEqual(requiredRow?.required_fields, [FIXTURE.floor]),
-                "required_fields is the schema floor, not a value derived from the minimum.",
-                "The issued required_fields differ from the schema floor, or no valid grant was issued."
+              decideMinima(
+                "required_fields on every stream of the approved, declined-optional and time-narrowed grants",
+                "required_fields is the schema floor on each stream, not a value derived from minimum.fields or necessity.",
+                "An issued required_fields differs from the schema floor, or no valid grant was issued.",
+                issued
+                  ? requiredFieldsAreSchemaFloor(
+                      [...grantStreams, ...(declinedStreams ?? []), ...(timeControlRow ? [timeControlRow] : [])],
+                      [FIXTURE.floor]
+                    )
+                  : undefined
               )
             ),
             "6.14-5": observed(

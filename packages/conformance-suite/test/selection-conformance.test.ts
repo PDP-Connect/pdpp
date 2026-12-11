@@ -515,7 +515,8 @@ function fixture(defect?: string): SelectionFixture {
               }
               result = { ...result, ...(defect === "omit-issued-expiry" ? {} : { expires_at: authority.expiresAt }) };
               return {
-                outcome: oauthSuccess(result),
+                outcome:
+                  defect === "unread-issued-grant" ? { status: 200, body: {}, request: TOKEN } : oauthSuccess(result),
                 // The enforcing resource server's own record of which owner instance this grant's client handle
                 // names, so the check does not equate two namespaces by string.
                 instanceBindings: [
@@ -529,28 +530,30 @@ function fixture(defect?: string): SelectionFixture {
                     stream: FIXTURE.stream,
                   },
                 ],
-                retained: {
-                  ...terms,
-                  expiresAt: defect === "change-retained-expiry" ? "2028-02-01T00:00:00Z" : authority.expiresAt,
-                  ...(defect === "retain-preview-scope" && { streams: [...streams, optional] }),
-                  ...(defect === "change-retained-instant-until" && {
-                    streams: [
-                      {
-                        ...streams[0],
-                        time_constraint: {
-                          field: FIXTURE.instantField,
-                          type: "date-time",
-                          since: INSTANT_RANGE.since,
-                          until: "2026-01-01T00:00:00.123456791Z",
+                ...(defect !== "unread-retained-evidence" && {
+                  retained: {
+                    ...terms,
+                    expiresAt: defect === "change-retained-expiry" ? "2028-02-01T00:00:00Z" : authority.expiresAt,
+                    ...(defect === "retain-preview-scope" && { streams: [...streams, optional] }),
+                    ...(defect === "change-retained-instant-until" && {
+                      streams: [
+                        {
+                          ...streams[0],
+                          time_constraint: {
+                            field: FIXTURE.instantField,
+                            type: "date-time",
+                            since: INSTANT_RANGE.since,
+                            until: "2026-01-01T00:00:00.123456791Z",
+                          },
                         },
-                      },
-                    ],
-                  }),
-                  recipientTerms: {
-                    id: authority.id,
-                    version: defect === "old-terms" ? "revision-1" : authority.version,
+                      ],
+                    }),
+                    recipientTerms: {
+                      id: authority.id,
+                      version: defect === "old-terms" ? "revision-1" : authority.version,
+                    },
                   },
-                },
+                }),
                 issuance: [
                   ...(defect === "uninspectable-then-wider-grant" || defect === "uninspectable-journal-clean"
                     ? [{ phase: "choices-unresolved" as const, grant: {} }]
@@ -1451,6 +1454,7 @@ it("discriminates consent defects on one observed surface at a time", async () =
     [instant, "change-retained-instant-until", "fail", "retained consent evidence"],
     [instant, "alternative-instant-wording", "not-verified", "Human review"],
     [instant, "unread-approval-artifact", "not-verified", "approval artifact"],
+    [instant, "unread-issued-grant", "not-verified", "issued grant"],
     [optionalChoice, "show-preview-scope-on-final-review", "fail", "final owner review"],
     [optionalChoice, "artifact-includes-declined-stream", "fail", "approval artifact"],
     [optionalChoice, "retain-preview-scope", "fail", "retained consent evidence"],
@@ -1791,4 +1795,26 @@ it("the leap-second case passes when the owner's review refuses :60, and fails w
     }) as unknown as SelectionFixture;
   const issued = await runCase(testCase, makeContext(adapter, []));
   assert.equal(legacyOutcomeName(issued.outcome), "fail", legacyDetail(issued));
+});
+
+it("AS-28 instant review passes on the review, artifact, revision and grant when no retained consent read is served", async () => {
+  const caseUnderTest = resolutionCase("instant-review-and-artifact-preserve-exact-boundaries");
+  for (const defect of [undefined, "unread-retained-evidence"]) {
+    const adapter: TargetAdapter = new SelfTestAdapter();
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: Each run uses its own consent fixture.
+    const result = await runCase(caseUnderTest, makeContext(adapter, []));
+    assert.equal(legacyOutcomeName(result.outcome), "pass", `${defect}: ${legacyDetail(result)}`);
+  }
+});
+
+it("AS-28 instant review still fails a differing instant on the grant or on a retained read that is served", async () => {
+  const caseUnderTest = resolutionCase("instant-review-and-artifact-preserve-exact-boundaries");
+  for (const defect of ["round-bound", "change-retained-instant-until"]) {
+    const adapter: TargetAdapter = new SelfTestAdapter();
+    adapter.selectionFixture = async () => fixture(defect);
+    // biome-ignore lint/performance/noAwaitInLoops: Each run uses its own consent fixture.
+    const result = await runCase(caseUnderTest, makeContext(adapter, []));
+    assert.equal(legacyOutcomeName(result.outcome), "fail", `${defect}: ${legacyDetail(result)}`);
+  }
 });

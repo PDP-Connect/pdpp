@@ -175,19 +175,31 @@ async function quotaWithoutControl(input: {
     [anotherBAdmitted, anotherB],
   ] as const;
   const shown = admitted.flatMap(([reply, grant]) => (reply ? [[reply, grant] as const] : []));
+  const thisInterval = observed(
+    shown.length === admitted.length &&
+      shown.every(([reply, grant]) => status(reply, grant.grantId, "active", "permitted")),
+    "After an observed HTTP 429 on one grant, each client grant was admitted at least once in the observed retry interval",
+    [
+      ...issuance,
+      ...otherIssues.map(({ reply }) => reply),
+      ...(aLimited ? [aLimited] : []),
+      ...(bLimited ? [bLimited] : []),
+      ...shown.map(([reply]) => reply),
+    ],
+    shown.every(([reply]) => decodedAnswer(reply))
+  );
   return {
-    "7.21-21b": observed(
-      shown.length === admitted.length && shown.every(([reply, grant]) => status(reply, grant.grantId, "active", "permitted")),
-      "After an observed HTTP 429 on one grant, each client's other grants are still admitted in the same retry interval and every grant was admitted at least once in it; the next interval is not waited for",
-      [
-        ...issuance,
-        ...otherIssues.map(({ reply }) => reply),
-        ...(aLimited ? [aLimited] : []),
-        ...(bLimited ? [bLimited] : []),
-        ...shown.map(([reply]) => reply),
-      ],
-      shown.every(([reply]) => decodedAnswer(reply))
-    ),
+    "7.21-21b":
+      thisInterval.outcome === "pass"
+        ? {
+            outcome: "not-run" as const,
+            reason: reason.fixture(
+              "successive-lifecycle-retry-interval",
+              "The observed interval admitted each client grant, but admission in the next interval was not observed."
+            ),
+            evidence: thisInterval.evidence,
+          }
+        : thisInterval,
   };
 }
 

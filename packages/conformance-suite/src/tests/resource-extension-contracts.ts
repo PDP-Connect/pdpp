@@ -255,10 +255,19 @@ const noExtensions = defineCase("core-only-metadata-omits-capabilities", ["8.L20
     if (seen.failed || isNonDecision(metadata.status)) {
       return seen.outcome();
     }
-    // The installed set comes from what the product publishes: the resource server's `capabilities` and the
-    // authorization server's metadata. It is compared with the deployment's declared configuration; a difference
-    // shows nothing about Core-only, so the case is Not run and names both sets.
     const metadataDoc = object(metadata.json);
+    // The separate deployment inventory already established that no extension is installed.
+    // Do not let the field under test redefine that control and turn a violation into a setup gap.
+    if (Object.hasOwn(metadataDoc, "capabilities")) {
+      seen.expect(
+        false,
+        "",
+        "The Core-only resource published capabilities. Core 2056 requires it to omit that member.",
+        [metadata]
+      );
+      return seen.outcome();
+    }
+    // Check the rest of the advertised inventory before giving the clean representation credit.
     const issuer = rows(metadataDoc.authorization_servers).find((entry): entry is string => typeof entry === "string");
     const asMetadata =
       issuer === undefined ? undefined : await seen.raw(family, authorizationServerMetadataUrl(issuer));
