@@ -65,15 +65,13 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   // The stand-in's one issued grant has no processing permission beside an extension and one eligible instance.
   { record: "7-1391-7", reason: /no approved processing permission alongside an independently supported extension/u },
   { record: "7-1398-4", reason: /at least two independently verified eligible instances/u },
-  // The stand-in gives no protocol decision for a stale approval and no retained consent evidence for the approved request.
-  { record: "AS-15b", reason: /A protocol decision for stale approval/u },
-  { record: "AS-15c", reason: /A protocol decision for stale approval/u },
-  { record: "7.2-15", reason: /A protocol decision for stale approval/u },
-  { record: "7.2-17", reason: /A protocol decision for stale approval/u },
+  // The stand-in gives no retained consent evidence for the approved request.
   { record: "AS-31a", reason: /The retained consent evidence for the approved request/u },
   // One subject on one issuer: the client arm is an observed pass, and the subject and issuer arm is a statement slot.
   { record: "7.4-2b", reason: /only the subject or the issuer/u },
   { record: "7-1398-5", reason: /only the subject, the instance or the issuer/u },
+  // The stand-in ends an approval after an eligibility change with a client callback, not an answer to the owner's own call.
+  { record: "6.12-33", reason: /The owner's own answer to an approval after eligibility changed/u },
 ];
 
 const notObservable = (caseId: string) =>
@@ -171,6 +169,9 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
     // an owner whose state is unchanged, so the AS-27b fault (which grants that time_range) is what it sees, not AS-27c's.
     "AS-27d/authorization-family-owner-declaration-failure-is-eligibility",
   ],
+  // The AS-53a fault fails the optional stream that names an ineligible instance; the public-capabilities case reads the same
+  // ineligible-stream measurement (measureIneligibleStreams) and sees the same wrong decision.
+  "AS-53a": ["AS-2a/authorization-family-public-capabilities"],
   // The AS-3a fault puts the reviewed claims into the grant, which the 7.2-16 case searches for.
   "AS-3a": ["7.2-16/authorization-family-claims-and-bound-display-text-stay-outside-the-grant"],
   // The dedicated expiry case sees the issued expiry omitted or changed independently of AS-3a's delivery duty.
@@ -250,23 +251,4 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "6.R1210-1": ["AS-5a/authorization-family-one-selection-form"],
   // Core 6.R1034-2 renders the client's logo in consent; the trust case judges that logo as Core 6.R1034-1 does.
   "6.R1034-2": ["6.R1032-1/authorization-family-trust-signal-and-logo-rendering"],
-};
-
-/**
- * Open rows: a seeded fault that the named case once failed and now leaves passing. Each is pinned to the outcome the case
- * gives now (a pass), so a change in either direction fails this file. None is explained by a merged suite change yet.
- * AS-15a's faults: the stale-approval records are unobservable on the stand-in (NOT_OBSERVABLE_ON_STAND_IN), and they are
- * what saw those faults.
- */
-export const KNOWN_DETECTION_GAPS: Readonly<Record<string, readonly string[]>> = {
-  "AS-15a": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
-  "7.2-12": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
-  "7.2-17": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
-  "7-1379-5": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
-  "AS-16a": ["AS-16a/authorization-family-retained-declaration-through-issuance"],
-  "7.2-6": ["AS-16a/authorization-family-retained-declaration-through-issuance"],
-  "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
-  "6.13-1": ["AS-4/authorization-family-expanded-wildcard-and-preset"],
-  "AS-53a": ["AS-53a/authorization-family-omission-and-required-ineligibility"],
-  "6.R1202-5": ["AS-27b/authorization-family-typed-time-bounds"],
 };
