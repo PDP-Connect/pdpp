@@ -640,6 +640,10 @@ function checkWindowExitDelta(
 /**
  * An owner sync checkpoint, presented after the operator's whole-store restore removed the history it names, is refused
  * as 410 cursor_expired, while the same checkpoint resumed before the restore (Core 315, 321, 2599).
+ *
+ * The 410 is produced by controlled history loss (isolated control). A server that keeps its history does not expire
+ * a checkpoint by age, and no ordinary route makes the horizon unavailable on the reference store: deleting the
+ * connection answers instance_unavailable before any checkpoint check, and only an owner source reset erases history.
  */
 export async function checkUnavailableHistory(context: CaseContext) {
   const arranged = await openEmptyOperator(context, "mutable_state");
@@ -683,9 +687,6 @@ export async function checkUnavailableHistory(context: CaseContext) {
   const lost = await read.sync(baseline.checkpoint);
   evidence.push(lost.evidence);
   if (isCursorExpired(lost)) {
-    evidence.push(
-      "The 410 was produced by controlled history loss (isolated control): a whole-store restore. This product does not expire checkpoints by age; deleting the connection answers instance_unavailable first, and only an owner source reset erases history (pdpp-records-sqlite-store.ts:1593, 1893)."
-    );
     return pass(evidence);
   }
   if (isNonDecision(lost.status)) {
