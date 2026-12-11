@@ -16,6 +16,7 @@ import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
+import { declarationFor } from "../requirements/declared-outcomes.ts";
 import { issue, stage } from "./authorization-family-grants.ts";
 import {
   acceptanceOutcome,
@@ -44,6 +45,19 @@ import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./aut
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { renderedConsentText } from "./consent-artifact.ts";
 import { DATE_RANGE, INSTANT_RANGE, ORDINARY_INSTANT_RANGE } from "./selection-request-shape.ts";
+
+const RETRIEVAL_RECORD_IDS = [
+  "AS-48a",
+  "AS-48b",
+  "AS-48c",
+  "AS-48d",
+  "5.R942-1",
+  "5.R942-2",
+  "5.R942-3a",
+  "5.R942-3b",
+  "5.R944-1",
+  "5.R944-2",
+] as const;
 
 async function absentIdentifierElection(
   family: AuthorizationFamily,
@@ -661,16 +675,21 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         text(before.body.access_token),
         reason.fixture("issued-grant-observation", "Previously issued access token")
       );
-      const { active } = record(await introspect(previous));
-      const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
+      // The exchanges made from here on (the introspections, the fresh authorization, and the target's answers while it
+      // started on the damaged store) are the ones the verdict rests on.
+      const { active } = record(await decidingRun(() => introspect(previous)));
+      const wrongVersion = await decidingRun(() => load({ version: "unsupported", grants: [before.grant] }));
       // A target that refuses by not serving gives no route or introspection to probe: nothing was introspected or
       // handled, and its own diagnostic says the state was refused.
       const noService = typeof wrongVersion === "object";
-      const route = noService ? undefined : await restoredRouteDecision(await client.submit([selection()]));
-      const blockedRead = noService ? false : record(await introspect(previous)).active;
-      const wrongShape = await load({ version: "0.1", grants: "malformed" });
-      const recovered = await load({ version: "0.1", grants: [] });
-      const fresh = await issue(family, selection());
+      const route = noService
+        ? undefined
+        : await restoredRouteDecision(await decidingRun(() => client.submit([selection()])));
+      const blockedRead = noService ? false : record(await decidingRun(() => introspect(previous))).active;
+      const wrongShape = await decidingRun(() => load({ version: "0.1", grants: "malformed" }));
+      const recovered = await decidingRun(() => load({ version: "0.1", grants: [] }));
+      const afterRecovery = record(await decidingRun(() => introspect(previous))).active;
+      const fresh = await decidingRun(() => issue(family, selection()));
       const refused = (loaded: boolean | { readonly diagnostic: string }) => loaded !== true;
       const diagnostics = [wrongVersion, wrongShape]
         .flatMap((loaded) => (typeof loaded === "object" ? [loaded.diagnostic] : []))
@@ -683,7 +702,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
           blockedRead === false &&
           refused(wrongShape) &&
           recovered === true &&
-          record(await introspect(previous)).active === false &&
+          afterRecovery === false &&
           fresh.response?.status === 200 &&
           fresh.grant.grant_id !== before.grant.grant_id,
         `Unsupported version and malformed state fail closed${diagnostics ? ` (target diagnostic: ${diagnostics})` : ""}, and a clean replacement requires fresh consent.`,
@@ -702,14 +721,15 @@ export const AUTHORIZATION_ADMISSION_CASES = [
               text(fresh.body.access_token),
               reason.fixture("issued-grant-observation", "Freshly issued access token")
             );
-            const activeBefore = record(await introspect(issued)).active === true;
+            const activeBefore = record(await decidingRun(() => introspect(issued))).active === true;
             const grantId = requiredObservation(
               text(fresh.grant.grant_id),
               reason.fixture("issued-grant-observation", "Freshly issued grant id")
             );
-            const loaded = await dropBinding(grantId);
-            const stillActive = typeof loaded === "object" ? false : record(await introspect(issued)).active === true;
-            const kept = await load({ version: "0.1", grants: [] });
+            const loaded = await decidingRun(() => dropBinding(grantId));
+            const stillActive =
+              typeof loaded === "object" ? false : record(await decidingRun(() => introspect(issued))).active === true;
+            const kept = await decidingRun(() => load({ version: "0.1", grants: [] }));
             return observed(
               "The grant's introspection before and after its stored binding fact was removed",
               activeBefore && !stillActive && kept === true,
@@ -1139,23 +1159,42 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   processingAuthority,
 
   defineAuthorizationCase(
-    ["AS-48a", "AS-48b", "AS-48c", "AS-48d", "5.R942-1", "5.R942-2", "5.R942-3a", "5.R942-3b", "5.R944-1", "5.R944-2"],
+    RETRIEVAL_RECORD_IDS,
     "retrieval-policy-audit",
-    async (family) => {
+    async (family, context) => {
+      // A target that retrieves no declaration from a pointer (Core 942, "When retrieving a declaration") has no
+      // retrieval to audit. Its sourced declaration of that stands for every record here, but a retrieval control the
+      // family does expose is still observed: a declaration cannot suppress a run the suite can witness.
+      const declaredOut: Record<string, AssertionOutcome> = {};
+      if (!family.declarations?.fetch) {
+        for (const id of RETRIEVAL_RECORD_IDS) {
+          const planned = declarationFor(requirementRecord(id), context?.declarations);
+          if (planned?.kind === "not-applicable") {
+            declaredOut[id] = { outcome: "not-applicable", condition: planned.condition, evidence: planned.evidence };
+          }
+        }
+      }
+      if (RETRIEVAL_RECORD_IDS.every((id) => id in declaredOut)) {
+        return { byRecord: declaredOut };
+      }
       const registry = requiredObservation(
         family.declarations,
         reason.control("declarations", "Declaration retrieval and address-policy audit")
       );
+      const fetchTrace = requiredObservation(
+        registry.fetch,
+        reason.control("declarations.fetch", "Declaration retrieval and address-policy audit")
+      );
       const allowed = requiredObservation(
-        await registry.fetch("accepted-pointer"),
+        await fetchTrace("accepted-pointer"),
         reason.fixture("declaration-retrieval-traces", "Accepted HTTPS declaration capture")
       );
       const outside = requiredObservation(
-        await registry.fetch("redirect-outside-policy"),
+        await fetchTrace("redirect-outside-policy"),
         reason.fixture("declaration-retrieval-traces", "Out-of-policy redirect capture")
       );
       const remote = requiredObservation(
-        await registry.fetch("remote-schema-reference"),
+        await fetchTrace("remote-schema-reference"),
         reason.fixture("declaration-retrieval-traces", "Remote schema refusal capture")
       );
       const traces = [allowed, outside, remote];

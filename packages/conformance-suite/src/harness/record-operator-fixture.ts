@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { GrantRequest, IssuedGrant } from "./adapter.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
 
 export type FixtureSemantics = "append_only" | "mutable_state";
 
@@ -38,6 +39,11 @@ export interface RecordOperatorFixture {
   readonly ownerQuery?: Readonly<Record<string, string>>;
   readonly ownerToken: string;
   readonly stream: string;
+  /**
+   * The operator's whole-store backup and restore of this throwaway deployment. Supply only when the fixture runs on a
+   * deployment the operator may stop and start (Core 315, 2599). A case that needs lost history ends Not run without it.
+   */
+  readonly wholeStore?: WholeStoreBackup;
   /** Real producer operation. Translate only the observed decision using the write profile's documented semantics. */
   readonly write: (record: FixtureRecordWrite) => Promise<"accepted" | "duplicate" | "conflict" | "rejected">;
 }

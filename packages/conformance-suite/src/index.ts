@@ -126,6 +126,7 @@ export type {
 export { HELD_DATA_FAULTS, HELD_DATA_STAND_IN_LIMIT } from "./harness/families/held-data.ts";
 export type {
   IntrospectionAnswerChange,
+  OtherOwnerServer,
   ResourceCast,
   ResourceControls,
   ResourceFault,
@@ -260,6 +261,7 @@ export type {
   UnrecognizedSemanticsFixture,
 } from "./harness/record-operator-fixture.ts";
 export type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./harness/representative-approval.ts";
+export type { WholeStoreBackup } from "./harness/whole-store-backup.ts";
 export { revisedResourceSource } from "./harness/resource-declaration-fixture.ts";
 export type {
   CaseContext,
@@ -281,6 +283,7 @@ export {
   suiteError,
 } from "./harness/runner.ts";
 export type {
+  DeclarationActivity,
   DisclosureStatement,
   LockedOwnerChoice,
   LockedOwnerControl,

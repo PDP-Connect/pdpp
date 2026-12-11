@@ -179,6 +179,12 @@ export interface RedirectValidationTrace {
 export interface DeclarationActivity {
   /** Declaration authority pointers in the deployment's trust record. */
   readonly accepted: readonly string[];
+  /**
+   * Set when `retrievals` is not the AS's own audit but what a listener the run owns recorded at the named
+   * authority's address: the connections one control connection from the run registered. A listener that did not hear
+   * its control proves nothing by hearing nothing, so the case then decides no retrieval from it.
+   */
+  readonly listener?: { readonly controlHits: number };
   /** URLs the AS requested while retrieving declarations, from its normal outbound request audit. */
   readonly retrievals: readonly string[];
 }
@@ -480,6 +486,12 @@ export interface SelectionFixture {
   /** Snapshot the deployment's declaration trust record and its outbound declaration retrieval audit.
    * Read-only; the suite calls it before and after an ordinary request. */
   readonly declarationActivity?: () => Promise<DeclarationActivity | null>;
+  /**
+   * The source id the request naming an unaccepted source (AS-52) names. A target with no retrieval audit of its own
+   * names the address of a listener the run owns, as authority and declaration address, so a retrieval would reach the
+   * listener. Omit it to name the suite's reserved address.
+   */
+  readonly unacceptedSource?: () => Promise<string>;
   /** Offer the AS one synthetic declaration pointer on a reserved host through a synthetic resolver, and return
    * the AS's own audit records for each hop. In "redirect-outside-policy" the redirect target resolves to an
    * address the deployment's policy denies. Never send live traffic to private networks. */

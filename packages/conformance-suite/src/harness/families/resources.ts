@@ -12,6 +12,7 @@ import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
 import type { ResourceCollectionTimeline } from "../resource-collection.ts";
 import type { ProvenanceClass, ResourceProvenanceProbe } from "../resource-provenance.ts";
 import type { ResourceReviewReceipts } from "../resource-review-receipts.ts";
+import type { WholeStoreBackup } from "../whole-store-backup.ts";
 
 /** Selects a fixture exchange without changing its Core query parameters. */
 export const RESOURCE_PROBE_HEADER = "x-pdpp-conformance-control";
@@ -540,6 +541,11 @@ export interface ResourceSyncHistory {
   readonly loseHistory: (checkpoint: string) => void | Promise<void>;
   readonly now: () => number;
   readonly retentionSeconds: number;
+  /**
+   * The operator's whole-store backup and restore of a throwaway deployment. When present, a case loses history by
+   * restoring a copy taken before the checkpoints it later presents (Core 315, 2599) instead of pruning one baseline.
+   */
+  readonly wholeStore?: WholeStoreBackup;
 }
 
 export type ResourceFailureKind =
@@ -596,6 +602,19 @@ export type ResourceProcessingRequest = (
   streams: readonly ResourceStreamSelection[],
   permission: string
 ) => Promise<PdppResponse>;
+
+/**
+ * A second server run by a different owner, for a deployment that serves exactly one owner per server. It is a separate
+ * throwaway server with its own owner credential and its own records; the first server's owner has no part in it.
+ */
+export interface OtherOwnerServer {
+  /** Absolute URL the other server's Core endpoint paths extend (no trailing slash). */
+  readonly queryBase: string;
+  /** An owner bearer the other server issued to its own owner. */
+  readonly ownerToken: string;
+  /** A stream in which the other owner's own read lists records. */
+  readonly stream: string;
+}
 
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
@@ -757,6 +776,17 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   }) => Promise<SignedBlobIntrospectionFacet>;
   /** Open independently inventoried resources with an isolated horizon-retention clock and loss control. */
   readonly openSyncHistory?: () => Promise<ResourceSyncHistory>;
+  /**
+   * Declared by a deployment that serves one subject per server: its owner is the one subject, and no route adds a
+   * second to a running server. With `openOtherOwnerServer` it lets the suite judge owner isolation across two servers.
+   */
+  readonly ownerSubjects?: "single";
+  /**
+   * For a co-located single-subject deployment: a second throwaway server run by a different owner, offered only when
+   * the product's own introspection shows that owner's credential is unknown here and names a different subject.
+   * Null when no such server can be offered.
+   */
+  readonly openOtherOwnerServer?: () => Promise<OtherOwnerServer | null>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /**
