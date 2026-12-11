@@ -369,6 +369,17 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    * no client channel to call; AS-18b then reads Not verified naming it.
    */
   readonly introspectAsClient?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
+  /**
+   * An owner token and, read through an owner route other than introspection, the ids of the connections that token's
+   * scope covers (Core 2002: one `pdpp_instance_bindings` entry per instance in the owner's connection scope). The
+   * suite introspects the token on the RS channel and compares its bindings with that list. Absent when the adapter
+   * has no owner token or no independent connection list; the owner records then read Not run naming it.
+   */
+  readonly ownerIntrospectionScope?: () => Promise<{
+    readonly token: string;
+    readonly sourceId: string;
+    readonly connectionIds: readonly string[];
+  } | null>;
   /** Identify the issued grant from a deployment's extra token response fields for setup only. */
   readonly legacyGrantIdForSetup?: (body: Readonly<Record<string, unknown>>) => string | undefined;
   readonly metadataUrl: string;
@@ -437,6 +448,7 @@ export type TokenLifecycleFault =
   | "8.L2001a"
   | "8.L2028a"
   | "8.L2002a"
+  | "8.L2002b"
   | "AS-18b"
   | "S10-token-security-3"
   | "P4-5"
@@ -499,6 +511,7 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "8.L2001a",
   "8.L2028a",
   "8.L2002a",
+  "8.L2002b",
   "AS-18b",
   "S10-token-security-3",
   "P4-5",
