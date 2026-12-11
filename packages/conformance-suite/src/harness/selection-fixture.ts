@@ -296,6 +296,12 @@ export interface SelectionReviewTerms {
     readonly purposeTreatment: string;
     readonly declarationTreatment: string;
   };
+  /**
+   * Who a surface that records the client claims attributes them to (Core 1053: attributed claims are retained with their
+   * client attribution). Omit when the surface keeps no attribution; a surface that keeps one reads it from its own record,
+   * not from the review.
+   */
+  readonly claimAttribution?: string;
   /** Exact requester metadata displayed or bound on this surface. Missing hook is undefined. */
   readonly clientDisplay?: Readonly<Record<string, unknown>>;
   readonly clientId?: string;

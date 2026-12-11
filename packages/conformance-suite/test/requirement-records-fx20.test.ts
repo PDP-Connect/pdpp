@@ -6,7 +6,6 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { CORE_RECORDS, requirementRecord, requirementRecords } from "../src/requirements/records/index.ts";
-import { CASE_JUDGEMENTS } from "../src/tests/case-judgements.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { RECORD_DISCLOSURE_CASES } from "../src/tests/record-disclosure.ts";
 
@@ -130,11 +129,8 @@ test("fx20 requirement records split duties at their evidence boundaries", () =>
   );
   assert.deepEqual(
     earlierDisplayCase?.requirements.map((record) => record.id),
-    ["7.2-13"]
+    ["7.2-13", "AS-34d"]
   );
-  const localizedDisplayJudgements = CASE_JUDGEMENTS["AS-34a/authorization-family-localized-display-binding"];
-  assert.ok(localizedDisplayJudgements);
-  assert.ok(localizedDisplayJudgements["AS-34d"]);
 
   const registeredRequirementIds = new Set(
     registeredFamilyCaseList().flatMap((item) => item.requirements.map((record) => record.id))

@@ -3477,7 +3477,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      capability: "packages",
+      coreLine: 2660,
+      condition: "subcases for each supported capability",
+    },
     text: "A answers `erase`.",
   },
   {
@@ -3487,7 +3492,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      capability: "packages",
+      coreLine: 2660,
+      condition: "subcases for each supported capability",
+    },
     text: "B still reads, and its answer is `permitted`.",
   },
   {

@@ -65,7 +65,7 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   // The stand-in's one issued grant has no processing permission beside an extension and one eligible instance.
   { record: "7-1391-7", reason: /no approved processing permission alongside an independently supported extension/u },
   { record: "7-1398-4", reason: /at least two independently verified eligible instances/u },
-  // The stand-in gives no protocol decision for a stale approval and no retained consent evidence for the approved request.
+  // The stand-in gives no protocol decision for a stale approval.
   { record: "AS-15b", reason: /A protocol decision for stale approval/u },
   { record: "AS-15c", reason: /A protocol decision for stale approval/u },
   { record: "7.2-15", reason: /A protocol decision for stale approval/u },
@@ -265,7 +265,6 @@ export const KNOWN_DETECTION_GAPS: Readonly<Record<string, readonly string[]>> =
   "7-1379-5": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
   "AS-16a": ["AS-16a/authorization-family-retained-declaration-through-issuance"],
   "7.2-6": ["AS-16a/authorization-family-retained-declaration-through-issuance"],
-  "7.2-8": ["AS-31a/authorization-family-request-commitments-and-retention-shape"],
   "6.13-1": ["AS-4/authorization-family-expanded-wildcard-and-preset"],
   "AS-53a": ["AS-53a/authorization-family-omission-and-required-ineligibility"],
   "6.R1202-5": ["AS-27b/authorization-family-typed-time-bounds"],
