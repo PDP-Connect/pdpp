@@ -3761,7 +3761,17 @@ export const AUTHORIZATION_GRANT_CASES = [
         const timeControlNotCarried = await approvalNotCarried(timeControl);
         const checkedStage = async (request: Detail, choice: AuthorizationOwnerChoice) => {
           try {
-            return await decidingRun(async () => await (await stage(family, request, choice)).finish());
+            const finished = await decidingRun(async () => await (await stage(family, request, choice)).finish());
+            // The owner's approval the product refused with an error answer (a 400 or 403 naming a refusal code, and no
+            // redirect to the client) is the product's refusal of that choice, as the same refusal at the review step is.
+            // A 400 invalid_request on an approval is a malformed approval (the narrowing not carried), not a refusal.
+            if (finished.query === undefined && finished.response !== undefined && [400, 403].includes(finished.response.status)) {
+              const error = record(await finished.response.clone().json().catch(() => undefined)).error;
+              if (typeof error === "string" && error !== "invalid_request" && REFUSAL_ERRORS.has(error)) {
+                return { ...finished, query: new URLSearchParams({ error }) };
+              }
+            }
+            return finished;
           } catch (error) {
             // The product refusing the owner's choice at the review step is its refusal of that choice.
             if (
