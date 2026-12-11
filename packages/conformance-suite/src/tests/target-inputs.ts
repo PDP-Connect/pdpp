@@ -38,16 +38,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       "The resource server's statement of the order in which it refuses a client filter and reads the declaration; the refusals on the wire (an undeclared and a declared field, exact and range) are the same whether the lookup came first or after, so only a declaration-first answer shows a violation."
     ),
   },
-  "AS-2a/authorization-family-public-capabilities": {
-    "AS-2c": reason.fixture(
-      "private-capability",
-      "A private-capability fixture: an owner-accepted capability the public declaration lacks, with a valid request that only that capability makes feasible."
-    ),
-    "AS-2d": reason.fixture(
-      "private-capability",
-      "The private-capability fixture of AS-2c and an authenticated owner review of its request, with an optional unapproved stream omitted or a required-stream failure ending in access_denied."
-    ),
-  },
   "AS-34a/authorization-family-localized-display-binding": {
     "AS-34d": reason.fixture(
       "consent-display-evidence",
@@ -164,9 +154,6 @@ export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, s
   "8.L1995a/token-family-introspection-response-members": {
     "8.L2002b": `An owner token to introspect on the resource server's channel, with the owner's own independently listed connection scope to compare its bindings against. ${NO_MEMBER} (the token family offers neither).`,
     "8.L2006a": `An independent inventory of everything the resource server needs to enforce one request (expiry, subject, constraints, bindings), to compare its introspection response against. The members the Core lists are seen present, but presence does not show the context is complete. ${NO_MEMBER}.`,
-  },
-  "AS-2a/authorization-family-public-capabilities": {
-    "AS-2b": `Adapter evidence of the retained SourceDeclaration snapshot that the resolution and the grant each used, to show they are the same snapshot (Core 2515). ${NO_MEMBER}.`,
   },
   "RS-10/unknown-parameters-and-shapes-rejected": { "8.L2259a": LOOKUP_TRACE, "8.L2334c": LOOKUP_TRACE },
   "RS-15a/client-stream-metadata-is-a-grant-projection": {

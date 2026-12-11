@@ -165,12 +165,6 @@ const ALL = {} as const;
 
 /** The case id (or its assertion-free prefix) mapped to the records its verdict leaves unobserved. */
 export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  "AS-2a/authorization-family-public-capabilities": {
-    "AS-2c":
-      "needs a private-capability fixture: an owner-accepted capability that the public declaration lacks, with a valid request that only that capability makes feasible. The family's setEligibility control can only remove capability, so it cannot arrange one, and the case sends no such request",
-    "AS-2d":
-      "needs the private-capability fixture of AS-2c and an authenticated owner review of its request, where an optional unapproved stream is omitted, or a required-stream or minimum failure ends in access_denied identical to an ordinary refusal, with no private diagnostic reaching the client; the case never reaches that review",
-  },
   "6.6-6/authorization-family-closed-detail-members": ALL,
   "AS-11a/authorization-family-canonical-resource-keys": {
     "AS-11b":

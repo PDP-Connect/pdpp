@@ -18,7 +18,7 @@ import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord, requirementRecords } from "../requirements/records/index.ts";
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
 import { CLIENT_VIEW_CASE } from "./authorization-family-client-view.ts";
-import { AUTHORIZATION_GRANT_CASES, issue } from "./authorization-family-grants.ts";
+import { AUTHORIZATION_GRANT_CASES, issue, measureIneligibleStreams } from "./authorization-family-grants.ts";
 import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import type { Sent } from "./authorization-family-support.ts";
@@ -147,6 +147,73 @@ async function heldGrantOf(
     }
     throw error;
   }
+}
+
+/**
+ * Core 2515 item 2: selections resolve against one retained SourceDeclaration snapshot. One approval is read through the
+ * target's ordinary routes for what the review resolved against and what the grant's retained consent evidence recorded.
+ */
+async function snapshotOutcome(family: AuthorizationFamily): Promise<AssertionOutcome> {
+  const source = "One approved grant, its review and its retained consent evidence";
+  if (!family.declarationSnapshots) {
+    return {
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "declaration-snapshots",
+        "A read of the retained declaration snapshot that the approval's review resolved against and that its grant recorded, through the target's ordinary routes (Core 2515)"
+      ),
+    };
+  }
+  const issued = await issue(family, selection());
+  const grantId = text(issued.grant.grant_id);
+  requiredObservation(
+    grantId !== undefined && issued.review.revision.length > 0,
+    reason.fixture("issued-grant-observation", "The grant the approval issued, and the review digest the owner approved")
+  );
+  const evidence = await decidingRun(async () => (await family.declarationSnapshots?.(grantId ?? "", issued.review.revision)) ?? null);
+  if (evidence === null) {
+    return {
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "declaration-snapshots",
+        "The retained consent evidence of the approved grant, readable through the target's owner routes"
+      ),
+    };
+  }
+  const { grant, resolution } = evidence;
+  if (resolution.version === null) {
+    return {
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "declaration-snapshots",
+        "The declaration version the owner's review resolved against, observed on the review that was approved"
+      ),
+    };
+  }
+  const same =
+    grant.version === resolution.version &&
+    grant.reviewDigest === resolution.reviewDigest &&
+    resolution.reviewDigest === issued.review.revision;
+  return observed(
+    source,
+    same,
+    `The review resolved against declaration version ${resolution.version} and the grant retained version ${grant.version} (digest ${grant.digest}) under the same review digest.`,
+    `The review resolved against declaration version ${resolution.version} (review digest ${resolution.reviewDigest}) but the grant retained version ${grant.version} (review digest ${grant.reviewDigest}); the approved review digest was ${issued.review.revision}.`
+  );
+}
+
+/**
+ * Core 2515 item 2: within the owner's review, an optional stream that cannot be approved is left out, and a required one
+ * ends in the same `access_denied` an ordinary refusal does. The stream is made ineligible from the request side, as AS-53 does.
+ */
+async function ineligibleStreamOutcome(family: AuthorizationFamily): Promise<AssertionOutcome> {
+  const { armsEvidence, primary } = await measureIneligibleStreams(family);
+  return observed(
+    `Owner reviews of requests whose optional, then required, stream has no eligible instance ${armsEvidence}`,
+    primary?.omitted === true && primary.denied === true,
+    "The optional stream was left out of the issued grant, and the required stream's refusal ended as access_denied.",
+    "Inside the owner's review the optional stream was not left out, or the required stream's refusal was not access_denied."
+  );
 }
 
 const ordinary = [selection()];
@@ -536,23 +603,30 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       [selection({ streams: [{ ...plain, name: "undeclared" }] })],
       [selection({ streams: [{ ...plain, fields: ["undeclared"] }] })],
       [selection({ streams: undefined, selection_preset: "undeclared" })],
+      // Public invalidity in the request's own grammar: an empty field list (Core 1185). No declaration is needed to refuse it.
+      [selection({ streams: [{ ...plain, fields: [] }] })],
     ],
     {
-      "AS-2a": [0, 1, 2],
-      "AS-2b": "Correlated resolution and grant evidence identifying the same retained SourceDeclaration snapshot",
+      // Only the fourth request is public validation. The first three are invalid only through the source declaration,
+      // whose acceptance is private owner state under per-owner acceptance: they are AS-2c's evidence, not AS-2a's.
+      "AS-2a": [0, 1, 2, 3],
+      "AS-2c": [0, 1, 2],
     },
     undefined,
     // Each probe needs the source declaration to be invalid: an undeclared stream, field and preset (Core 2515). Each is
     // matched with the valid control that names a declared one. Under per-owner acceptance they are private-eligibility
-    // probes, not public validation, so AS-2a (Core 2515's public-invalidity sentence) takes no evidence from them: it reads
-    // Not verified there. AS-2c and AS-2d are not given them either: the case sends none of the private-capability
-    // requests those records need (see CASE_JUDGEMENTS).
+    // probes, not public validation, so AS-2a (Core 2515's public-invalidity sentence) takes no evidence from them and
+    // reads the empty field list instead; AS-2c reads the private-eligibility probes.
     [
       { probe: 0, control: 0 },
       { probe: 1, control: 0 },
       { probe: 2, control: 1 },
     ],
-    ["AS-2a"]
+    ["AS-2a"],
+    async (family) => ({
+      "AS-2b": await snapshotOutcome(family),
+      "AS-2d": await ineligibleStreamOutcome(family),
+    })
   ),
   shapeCase(
     ["AS-5a", "AS-5b", "AS-5c"],
