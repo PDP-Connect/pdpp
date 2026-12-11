@@ -53,36 +53,58 @@ function overlaps(a: readonly string[], b: readonly string[]): boolean {
   return a.slice(0, shared).every((part, index) => part === b[index]);
 }
 
-/** One captured source (or a subtree of it) cannot supply multiple independent facts. */
+/**
+ * One captured source (or a subtree of it) cannot supply multiple independent facts.
+ *
+ * One shape is not a second use of the same data: `choices` read as the member NAMES of an object (decodeFact turns a
+ * plain object into its keys) while other facts read member VALUES strictly inside that object. The names and the
+ * values are different data, so the object's keys count once (as the choices) and each value counts once (as its own
+ * fact). Nothing wider: another fact on the object itself, a `choices` source that is an array or a scalar in the
+ * captured answer (its value would then be bound as a whole), or two facts on one member value stay refused.
+ * `roots` are the captured values the facts' paths are read from (the answer, or each collection entry).
+ */
 function uniqueBindings(
   fields: Readonly<Record<string, FactPath>>,
-  collectionPaths: readonly (readonly string[])[]
+  collectionPaths: readonly (readonly string[])[],
+  roots: readonly unknown[]
 ): boolean {
-  const sources: (readonly string[])[] = [...collectionPaths];
+  const bound: { readonly name: string; readonly source: readonly string[] }[] = [];
   const destinations: (readonly string[])[] = [];
   for (const [name, field] of Object.entries(fields)) {
     const from = typeof field === "string" ? field : field?.path;
     const source = typeof from === "string" ? pathParts(from, true) : undefined;
     const destination = pathParts(name, false);
-    if (!source || !destination || sources.some((other) => overlaps(source, other)) ||
+    if (!source || !destination || collectionPaths.some((other) => overlaps(source, other)) ||
         destinations.some((other) => overlaps(destination, other))) return false;
-    sources.push(source);
+    bound.push({ name, source });
     destinations.push(destination);
   }
-  return true;
+  const offersKeysOnly = (keys: { readonly name: string; readonly source: readonly string[] }, member: readonly string[]) =>
+    keys.name === "choices" && keys.source.length < member.length && overlaps(keys.source, member) &&
+    roots.every((root) => {
+      const found = resolvePath(root, keys.source.join("."));
+      return found === MISSING || (found !== null && typeof found === "object" && !Array.isArray(found));
+    });
+  return bound.every((a, index) => bound.slice(index + 1).every((b) =>
+    !overlaps(a.source, b.source) || offersKeysOnly(a, b.source) || offersKeysOnly(b, a.source)));
 }
 
-function declarationHasUniqueBindings(declaration: OwnerViewDeclaration): boolean {
+function entriesOf(found: unknown): readonly unknown[] {
+  if (Array.isArray(found)) return found;
+  return found !== null && typeof found === "object" ? Object.values(found) : [];
+}
+
+function declarationHasUniqueBindings(declaration: OwnerViewDeclaration, raw: unknown): boolean {
   const paths: (readonly string[])[] = [];
   for (const [label, collection] of [["grants", declaration.grants], ["reports", declaration.reports]] as const) {
     if (!collection) continue;
     const path = pathParts(collection.path, true);
-    if (!path || paths.some((other) => overlaps(path, other)) ||
-        !uniqueBindings(collection.facts, []) ||
+    if (!path || paths.some((other) => overlaps(path, other))) return false;
+    if (!uniqueBindings(collection.facts, [], entriesOf(resolvePath(raw, collection.path))) ||
         Object.keys(declaration.top ?? {}).some((key) => key === label || key.startsWith(label + "."))) return false;
     paths.push(path);
   }
-  return uniqueBindings(declaration.top ?? {}, paths);
+  return uniqueBindings(declaration.top ?? {}, paths, [raw]);
 }
 
 const MISSING = Symbol("missing");
@@ -165,7 +187,7 @@ export interface DecodedOwnerView {
 }
 
 export function decodeOwnerView(declaration: OwnerViewDeclaration, raw: unknown): DecodedOwnerView {
-  if (!declarationHasUniqueBindings(declaration)) {
+  if (!declarationHasUniqueBindings(declaration, raw)) {
     return { json: {}, missing: [], invalidBinding: true };
   }
   const missing: string[] = [];
