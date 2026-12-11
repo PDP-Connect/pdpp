@@ -826,16 +826,29 @@ async function singleUseWindowDecision(
   family: CapturingTokenFamily,
   expiry: { exp?: AssertionOutcome }
 ): Promise<AssertionOutcome> {
-  const advance = needed(
-    family.controls?.advanceTo,
-    reason.control("tokens.controls.advanceTo", "Controlled clock for the single-use read window")
-  );
+  // A target with a controlled clock moves it. Otherwise a target that registers a client with a short real grant
+  // lifetime (`expiryClient`) has the window end on the product's own clock and the case waits for it: nothing moves a
+  // clock and the owner sets no expiry, so the token's expiry is bounded by the grant's own, as AS item 10 requires.
+  const controlled = family.controls?.advanceTo;
+  const expiryClient = controlled ? undefined : family.expiryClient;
+  const realWait = async (at: number): Promise<void> => {
+    await waitPastEnding(at - WHOLE_SECOND_MS);
+  };
+  const advance: (time: number) => Promise<void> = controlled
+    ? controlled
+    : needed(
+        expiryClient ? realWait : undefined,
+        reason.control("tokens.controls.advanceTo", "Controlled clock for the single-use read window")
+      );
   needed(family.approve, reason.control("tokens.approve", "Owner approval control that sets a grant expiry"));
   const expiresAt = new Date(Math.floor((Date.now() + DAY) / 1000) * 1000);
-  const as = await oauth(family);
-  const granted = await issue(family, as, true, {
-    expiresAt: expiresAt.toISOString().replace(FRACTION, "Z"),
-  });
+  const as = await oauth(family, expiryClient ?? family.client);
+  const granted = await issue(
+    family,
+    as,
+    true,
+    expiryClient ? undefined : { expiresAt: expiresAt.toISOString().replace(FRACTION, "Z") }
+  );
   const status = tokenObservation(await family.introspect(granted.token));
   if (status.active !== true) {
     return unresolved("Initial single-use token introspection", "A decoded active status with the token expiry");
@@ -903,7 +916,8 @@ async function singleUseWindowDecision(
     read?.status === 401 &&
     BEARER_CHALLENGE.test(read.headers.get("WWW-Authenticate") ?? "") &&
     bearerInvalidToken(read.headers.get("WWW-Authenticate") ?? "") &&
-    object(object(readBody).error).code === "authentication_error";
+    // Core 2434: `authentication_error`, or `grant_expired` (type `authentication_error`) when the RS knows the cause.
+    ["authentication_error", "grant_expired"].includes(String(object(object(readBody).error).code));
   const issuanceBody = object(again?.json);
   const replayDetails = rows(issuanceBody.authorization_details);
   const replayGrant = object(object(replayDetails[0]).grant);
