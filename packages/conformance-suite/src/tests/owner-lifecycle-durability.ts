@@ -393,16 +393,16 @@ async function singleUseSurvivesCrash(fixture: OwnerLifecycleFixture, crash: () 
     return notRun("usable-first-single-use-window", "No first redemption and usable single-use window.");
   }
   await crash();
+  // Core 7 (single_use): the window "does not limit the client to one request". The token the first redemption issued
+  // may still read until the window ends, so a read after the restart is not judged. What must survive the kill is the
+  // consumption itself: the AS recorded it before it answered, so the same code cannot open a second window.
   const reread = await read(token);
-  if (served(reread)) {
-    return fail("The single-use window the first read consumed served a second read after the process was killed and started again.");
-  }
   const second = await decidingRun(redeem);
   if (tokenDecision(second.status, second.body) === "issued") {
     return fail("The authorization code redeemed before the process was killed was redeemed again after it started.");
   }
   return tokenDecision(second.status, second.body) === "refused"
-    ? pass(`After the process was killed and started again the consumed single-use window read ${reread} and its redeemed code was refused (HTTP ${second.status}).`)
+    ? pass(`After the process was killed and started again the code that opened the single-use window was refused; the window's own token read ${reread}, which Core allows until the window ends (HTTP ${second.status}).`)
     : undecided("The second redemption after the restart gave no decoded refusal.");
 }
 
