@@ -683,6 +683,9 @@ export async function checkUnavailableHistory(context: CaseContext) {
   const lost = await read.sync(baseline.checkpoint);
   evidence.push(lost.evidence);
   if (isCursorExpired(lost)) {
+    evidence.push(
+      "The 410 was produced by controlled history loss (isolated control): a whole-store restore. This product does not expire checkpoints by age; deleting the connection answers instance_unavailable first, and only an owner source reset erases history (pdpp-records-sqlite-store.ts:1593, 1893)."
+    );
     return pass(evidence);
   }
   if (isNonDecision(lost.status)) {
