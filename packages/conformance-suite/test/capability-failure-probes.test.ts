@@ -182,3 +182,23 @@ for (const [id, coreLine, prohibition] of [
     }
   });
 }
+
+// A target that writes no per-request trace of its refusal is judged on the differential: the same bearer served before the
+// installation and refused after it, with a second, untouched grant still served.
+test("8.L2419a: with no per-request trace the refusal is judged on the before and after of the same bearer", async (t) => {
+  const withoutTrace = (family: ResourcesFamily): ResourcesFamily => ({
+    ...family,
+    openFailureProbe: async (kind) => {
+      const probe = await family.openFailureProbe!(kind);
+      return Object.assign(Object.create(probe), { traceFor: async () => null });
+    },
+  });
+  const clean = await startResourceStandIn();
+  t.after(clean.close);
+  const broken = await startResourceStandIn(undefined, undefined, { failureFault: "8.L2419a" });
+  t.after(broken.close);
+  const good = await decide("8.L2419a", withoutTrace(clean));
+  assert.equal(good.outcome, "pass", JSON.stringify(good));
+  const bad = await decide("8.L2419a", withoutTrace(broken));
+  assert.equal(bad.outcome, "fail", JSON.stringify(bad));
+});
