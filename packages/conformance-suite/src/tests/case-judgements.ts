@@ -96,18 +96,6 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   // The authorization server's half of P3-2: after the owner narrows with delete, the revoked grant answers erase.
   // The client's half, deleting its copy, is the client's under Core line 2669 and is judged by the client records.
   "P3-2": { caseIds: ["AS-46/P3-narrowing-erases-old-grant-and-binds-new-fields"] },
-  // Core 2562's other three duties are observed on the lifecycle deployment's owner surfaces, not on the authorization
-  // family's narrowing review: AS-46a by the security-revocation case (not applicable where the deployment declares no
-  // AS-initiated security ending, Core 2777), AS-46b by the decommission cases, AS-46d by the keep-then-erasure case that
-  // also decides its Core 1578 twin, 7.15-17.
-  "AS-46a": { caseIds: ["AS-46/P7-security-revocation-offers-later-disposition"] },
-  "AS-46b": {
-    caseIds: [
-      "AS-46/P9-decommission-shows-undelivered-erasure",
-      "AS-46/P9-decommission-distinguishes-four-disposition-stages",
-    ],
-  },
-  "AS-46d": { caseIds: ["AS-42/P1-keep-then-owner-erasure"] },
   "8.L2424a": {
     caseIds: ["RS-19/expired-grant-refused"],
     sample: "Authentication error for a record list with an expired-grant bearer.",
