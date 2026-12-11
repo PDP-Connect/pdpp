@@ -89,6 +89,9 @@ function predicates(query: URLSearchParams, stream: OwnerStream, fault: Resource
     if (!key.startsWith("filter[")) {
       continue;
     }
+    if (fault === "owner-filters-not-offered") {
+      throw new QueryError("invalid_request", key);
+    }
     const match = FILTER.exec(key)?.groups;
     const name = match?.field ?? "";
     const operator = match?.operator;

@@ -21,15 +21,16 @@
 
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { decidingRun } from "../harness/case-exchanges.ts";
 import type { IssuedGrant, SeededStream, TargetAdapter } from "../harness/adapter.ts";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { isStop } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { arrange, fail, inconclusive, notApplicable as notApplicableVerdict, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
+import { ownerFilterRefused, ownerFilterRefusedApplicability } from "./owner-filter-offer.ts";
 import { sample } from "./record-operator.ts";
 import { object, rows } from "./record-wire.ts";
 
@@ -523,7 +524,8 @@ export function clientRows(stream: SeededStream, grant: IssuedGrant): (row: Row)
     return declaredRows(stream);
   }
   const ids = new Set((stream.disposableOwnerRecords ?? []).map((record) => record.id));
-  return (row) => row.stream === stream.name && row.instance_id === handle && typeof row.id === "string" && ids.has(row.id);
+  return (row) =>
+    row.stream === stream.name && row.instance_id === handle && typeof row.id === "string" && ids.has(row.id);
 }
 
 /**
@@ -797,6 +799,12 @@ function exactFilterStart(family: Family, limit: number): Query {
   return { changes_since: family === "sync" ? "beginning" : undefined, limit: String(limit) };
 }
 
+/** The cases that decide Core 2413's cursor binding when the target offers no owner filter to bind. */
+const EXACT_FILTER_SIBLINGS: Record<Family, string> = {
+  page: "Core 2413 (cursor binding) is decided by the sibling cases legacy:RS-21/owner-page-cursor-binds-subject-stream-fields-view-and-order and legacy:RS-21/client-page-cursor-binds-grant-stream-fields-and-order; this case reports only that owner filters are not offered.",
+  sync: "Core 2413 (cursor binding) is decided by the sibling cases legacy:RS-21/owner-sync-checkpoint-binds-subject-stream-fields-view-and-order and legacy:RS-21/client-page-cursor-binds-grant-stream-fields-and-order; this case reports only that owner filters are not offered.",
+};
+
 async function checkExactFilterControl(
   readPage: (query: Query) => Promise<PdppResponse>,
   family: Family,
@@ -806,10 +814,11 @@ async function checkExactFilterControl(
 ): Promise<CaseVerdict | undefined> {
   const label = filtered ? "The exact-filter opening" : "The unfiltered opening";
   const first = await readPage(exactFilterStart(family, 100));
-  const error = errorBody(first);
-  if (filtered && first.status === 400 && error?.code === "invalid_request" && error.type === "invalid_request_error") {
-    return notRun(
-      reason.productAnswered("owner-exact-filter-opening", "The target refuses this optional owner exact filter."),
+  if (filtered && ownerFilterRefused(first)) {
+    // Core 2234 makes owner filters optional. Core 2413's cursor binding is decided by the sibling cases, not this one.
+    return notApplicableVerdict(
+      `The target refused an owner exact filter on "${FILTER_FIELD}" (HTTP ${first.status}) and served no records, so it does not offer owner filters (measured).`,
+      ownerFilterRefusedApplicability(first, FILTER_FIELD, EXACT_FILTER_SIBLINGS[family]),
       evidence
     );
   }

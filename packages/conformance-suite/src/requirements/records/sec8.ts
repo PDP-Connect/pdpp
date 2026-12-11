@@ -1887,10 +1887,10 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "Unknown fields, non-scalar fields, and unsupported range shapes return HTTP",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2228,
-      capability: "owner-current-capability-reads",
+      coreLine: 2234,
+      capability: "owner-current-capability-filters",
       condition:
-        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
+        "Owner-token current-capability reads MAY accept exact filters on declared top-level scalar fields and range filters explicitly declared by current serving metadata",
     },
   },
   {
@@ -1946,10 +1946,10 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "For owner-token current-capability reads, range filters (`gte`, `gt`, `lte`, `lt`) apply only to fields declared in `query.range_filters`.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2228,
-      capability: "owner-current-capability-reads",
+      coreLine: 2234,
+      capability: "owner-current-capability-filters",
       condition:
-        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
+        "Owner-token current-capability reads MAY accept exact filters on declared top-level scalar fields and range filters explicitly declared by current serving metadata",
     },
   },
   {
@@ -1962,10 +1962,10 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "On a `date` or `date-time` field, they use the validity and comparison rules in [Time constraint semantics](#time-constraint-semantics), and an invalid value returns 400 `invalid_request`.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2228,
-      capability: "owner-current-capability-reads",
+      coreLine: 2234,
+      capability: "owner-current-capability-filters",
       condition:
-        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
+        "Owner-token current-capability reads MAY accept exact filters on declared top-level scalar fields and range filters explicitly declared by current serving metadata",
     },
   },
   {
@@ -2304,10 +2304,10 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "Invalid owner filter: An owner-token current-capability filter on an unknown, non-scalar, or unsupported field/operator returns HTTP 400 `invalid_request` or `unknown_field`, as applicable.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2228,
-      capability: "owner-current-capability-reads",
+      coreLine: 2234,
+      capability: "owner-current-capability-filters",
       condition:
-        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
+        "Owner-token current-capability reads MAY accept exact filters on declared top-level scalar fields and range filters explicitly declared by current serving metadata",
     },
   },
   {

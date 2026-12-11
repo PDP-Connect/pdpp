@@ -2232,7 +2232,13 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2234,
+      capability: "owner-current-capability-filters",
+      condition:
+        "Owner-token current-capability reads MAY accept exact filters on declared top-level scalar fields and range filters explicitly declared by current serving metadata",
+    },
     text: "Applies the same rules to owner-token range filters on `date` and `date-time` fields, using the declared format.",
   },
   {

@@ -37,6 +37,7 @@ import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
+import { ownerFilterRefused, ownerFilterRefusedApplicability } from "./owner-filter-offer.ts";
 import { object, rows } from "./record-wire.ts";
 import { hasCoreMetadataValues } from "./resource-family-access.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
@@ -1200,12 +1201,12 @@ async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext):
     token: owner,
     query: { ...ownerQuery, [filterKey]: choice.value },
   });
-  if (filtered.status === 400) {
-    return notRun(
-      reason.productAnswered(
-        "resource-records.owner-filter",
-        `The target rejects an owner exact filter on declared field "${choice.field}" (400). Owner filters are optional in v0.1, so the narrowing property does not apply.`
-      )
+  if (ownerFilterRefused(filtered)) {
+    // Core 2234 makes owner filters optional: a refused valid exact filter shows the capability is not offered.
+    return notApplicable(
+      `The target refused an owner exact filter on declared field "${choice.field}" (HTTP ${filtered.status}) and served no records, so it does not offer owner filters (measured).`,
+      ownerFilterRefusedApplicability(filtered, choice.field),
+      [control.evidence, filtered.evidence]
     );
   }
   if (isNonDecision(filtered.status)) {
