@@ -363,6 +363,7 @@
     "RS-25/freshness-stays-in-grant-scope-and-follows-committed-progress": "not-verified",
     "RS-25/freshness-truncates-known-collection-completion": "not-verified",
     "RS-25/record-list-freshness-entries-carry-no-staleness-verdict": "not-verified",
+    "RS-26/refuses-projection-whose-meaning-needs-withheld-unit": "not-verified",
     "RS-27/action-only-receipt": "not-verified",
     "RS-27/disclosure-failure-order": "not-verified",
     "RS-27/independent-read-and-action-rights": "not-verified",

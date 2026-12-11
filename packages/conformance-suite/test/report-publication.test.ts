@@ -529,9 +529,8 @@ describe("the AS and RS baseline migrates the same way", () => {
   it("keeps every pinned case with its tally and an incomplete verdict", () => {
     assert.equal(migrated.rows.length, Object.keys(baseline.cases).length);
     assert.ok(
-      // 421: legacy RS-26 left the registered cases (maintainers' list, SKIPPED_RECORD_DISCLOSURE_CASES).
-      migrated.rows.length >= 421,
-      "the pinned results still cover at least the 421 cases of the first baseline that remain registered"
+      migrated.rows.length >= 422,
+      "the pinned results still cover at least the 422 cases of the first baseline"
     );
     assert.deepEqual(
       migrated.rows.map(({ caseId }) => caseId).sort(byCodeUnit),
