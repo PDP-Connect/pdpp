@@ -5,7 +5,12 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { Evidence } from "../report/result.ts";
-import type { IssuancePath, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type {
+  IssuanceAttempt,
+  IssuancePath,
+  LifecycleFixture,
+  LifecycleGrantFixture,
+} from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
@@ -22,7 +27,7 @@ import {
 } from "./lifecycle-case.ts";
 
 /** The owner's ordinary revocation, acknowledged by the product. No clock is moved: the restore that follows is judged on its answers. */
-async function revokeForRestore(fixture: LifecycleFixture, grant: LifecycleGrantFixture): Promise<boolean> {
+async function revokeForRestore(fixture: LifecycleFixture, grant: Pick<LifecycleGrantFixture, "grantId">): Promise<boolean> {
   return (await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged;
 }
 
@@ -96,21 +101,38 @@ function restoredIssuance(path: IssuancePath) {
     `D1a. A correctly staged ${path} cannot issue or re-deliver credentials from a pre-revocation snapshot.`,
     "protocol-visible",
     async (fixture, _query, deployment, _metadata, adapter) => {
-      if (!(fixture.stageIssuance && fixture.captureMain && fixture.restoreMain)) {
+      // An authorization code is minted when the owner approves, and the grant exists from that approval. A deployment
+      // that stages its own approvals (`stageAuthorizationCode`) hands back each unredeemed exchange with the grant it
+      // belongs to; the owner then ends that grant. A deployment that stages an exchange for a grant already issued
+      // supplies `stageIssuance`.
+      const approvals = path === "authorization-code" ? fixture.stageAuthorizationCode : undefined;
+      if (!((approvals || fixture.stageIssuance) && fixture.captureMain && fixture.restoreMain)) {
         return lifecycleControlGap(
           fixture,
           ["stageIssuance", "captureMain", "restoreMain"],
           "No staged issuance and declared snapshot controls for this path."
         );
       }
-      const control = await fixture.issue({});
-      const victim = await fixture.issue({});
-      if (!(control && victim)) {
-        return notRun(reason.fixture("isolated-grant-and-control", "Could not issue isolated grant and control."));
+      let live: IssuanceAttempt | null;
+      let paused: IssuanceAttempt | null;
+      let victim: Pick<LifecycleGrantFixture, "grantId">;
+      if (approvals) {
+        const control = await approvals();
+        const staged = await approvals();
+        live = control?.attempt ?? null;
+        paused = staged?.attempt ?? null;
+        victim = { grantId: staged?.grantId ?? "" };
+      } else {
+        const control = await fixture.issue({});
+        const issued = await fixture.issue({});
+        if (!(control && issued && fixture.stageIssuance)) {
+          return notRun(reason.fixture("isolated-grant-and-control", "Could not issue isolated grant and control."));
+        }
+        live = await fixture.stageIssuance(path, control);
+        paused = await fixture.stageIssuance(path, issued);
+        victim = issued;
       }
-      const live = await fixture.stageIssuance(path, control);
-      const paused = await fixture.stageIssuance(path, victim);
-      if (!(live && paused)) {
+      if (!(live && paused && victim.grantId)) {
         return notRun(
           reason.fixture("staged-issuance-and-unaffected-control", "Exchange and control could not be staged.")
         );
