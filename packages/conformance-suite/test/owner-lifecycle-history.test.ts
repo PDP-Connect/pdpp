@@ -8,6 +8,7 @@ import { startClientFixture } from "../src/harness/client-adapter.ts";
 import type { OwnerEndingScope, OwnerLifecycleFixture } from "../src/harness/owner-lifecycle.ts";
 import type { OwnerLifecycleFault } from "../src/harness/standins/owner-lifecycle-faults.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { openStandInOwnerLifecycle } from "../src/harness/standins/owner-lifecycle-adapter.ts";
 import { OWNER_DIRECT_READ_CASES, reportedHistoryCurrency } from "../src/tests/owner-direct-reads.ts";
 import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "../src/tests/owner-lifecycle-authority.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
@@ -164,6 +165,7 @@ const mutations: readonly {
     fault: "infer-client-receipt",
     fails: ["P9-2", "7-1748-1", "AS-42d", "AS-43b", "AS-43c", "C4-4", "D5-3", "D5-4", "D5-6"],
   },
+  { fault: "hide-unreported-receipt", fails: ["D5-6"] },
   { fault: "deadline-from-acceptance", fails: ["AS-43b", "D5-4", "D5-5"] },
   { fault: "deadline-from-first-return", fails: ["AS-43b", "D5-5"] },
   { fault: "deadline-before-receipt", fails: ["C4-4", "AS-43b", "AS-43c", "D5-3", "D5-6"] },
@@ -539,19 +541,86 @@ test("an acknowledgement posted away from every declared endpoint is still unbou
   assert.ok(outcomes["7.23-6b"].missingInput.includes("matching capture of the owner's acknowledgement"));
 });
 
-test("an acknowledged erasure that survives a plain restart passes AS-42a without a storage failure, and names the crash leg", async () => {
+test("an acknowledged erasure that survives only a plain restart is not run for AS-42a, never passed", async () => {
   const outcomes = await runWithOwnerFixture("AS-42a", (fixture) => {
     const history = fixture.ownerHistory;
     assert.ok(history?.reopenInstructions);
     const { failNextInstructionWrite: _failNext, ...ordinary } = history;
-    return { ...fixture, restartFromDurableHistory: history.reopenInstructions, ownerHistory: ordinary };
+    const { restartAfterCrash: _kill, ...withoutKill } = fixture;
+    return { ...withoutKill, restartFromDurableHistory: history.reopenInstructions, ownerHistory: ordinary };
   });
-  const outcome = outcomes["AS-42a"];
+  assert.equal(outcomes["AS-42a"]?.outcome, "not-verified");
+});
+
+// The controlled defect the pass audit named: an acknowledgement that does not follow the durable record. The defective
+// stand-in appends the instruction to its journal only at a graceful stop, so a plain restart cannot tell it from a right
+// server; the process kill at once after the acknowledgement does.
+async function killCase(fault?: OwnerLifecycleFault) {
+  const peer = await startClientFixture();
+  try {
+    if (fault) {
+      peer.tokenLifecycle.ownerLifecycleFault(fault);
+    }
+    const scenario = cases.find(({ requirements }) => requirements.some((record) => record.id === "AS-42a"));
+    const open = peer.tokenLifecycle.openOwnerLifecycle;
+    assert.ok(scenario && open);
+    const [outcome] = await runLegacyFamilyAssertions(scenario, {
+      families: {
+        tokens: {
+          ...peer.tokenLifecycle,
+          openOwnerLifecycle: async () => {
+            const fixture = await open();
+            assert.ok(fixture.ownerHistory);
+            const { failNextInstructionWrite: _failNext, ...ordinary } = fixture.ownerHistory;
+            return { ...fixture, ownerHistory: ordinary };
+          },
+        },
+      },
+    });
+    return { outcome, plain: fault ? await plainRestartOutcome(fault) : undefined };
+  } finally {
+    await peer.close();
+  }
+}
+
+async function plainRestartOutcome(fault: OwnerLifecycleFault) {
+  const peer = await startClientFixture();
+  try {
+    peer.tokenLifecycle.ownerLifecycleFault(fault);
+    const scenario = cases.find(({ requirements }) => requirements.some((record) => record.id === "AS-42a"));
+    const open = peer.tokenLifecycle.openOwnerLifecycle;
+    assert.ok(scenario && open);
+    const [outcome] = await runLegacyFamilyAssertions(scenario, {
+      families: {
+        tokens: {
+          ...peer.tokenLifecycle,
+          openOwnerLifecycle: async () => {
+            const fixture = await open();
+            const history = fixture.ownerHistory;
+            assert.ok(history?.reopenInstructions);
+            const { failNextInstructionWrite: _failNext, ...ordinary } = history;
+            const { restartAfterCrash: _kill, ...withoutKill } = fixture;
+            return { ...withoutKill, restartFromDurableHistory: history.reopenInstructions, ownerHistory: ordinary };
+          },
+        },
+      },
+    });
+    return outcome?.outcome;
+  } finally {
+    await peer.close();
+  }
+}
+
+test("AS-42a passes when the server is killed at once after the acknowledgement and still returns the instruction", async () => {
+  const { outcome } = await killCase();
   assert.equal(outcome?.outcome, "pass", JSON.stringify(outcome));
-  assert.ok(
-    JSON.stringify(outcome).includes("Statement leg, not counted as measured"),
-    "the pass names the crash leg it does not measure"
-  );
+  assert.ok(JSON.stringify(outcome).includes("Isolated control"));
+});
+
+test("AS-42a fails a server that acknowledges before it records, which a plain restart cannot tell from a right server", async () => {
+  const { outcome, plain } = await killCase("ack-before-record");
+  assert.equal(outcome?.outcome, "fail", JSON.stringify(outcome));
+  assert.notEqual(plain, "pass");
 });
 
 test("AS-42a without a restart is not run for the restart, never passed", async () => {
@@ -559,7 +628,52 @@ test("AS-42a without a restart is not run for the restart, never passed", async 
     const history = fixture.ownerHistory;
     assert.ok(history);
     const { failNextInstructionWrite: _failNext, ...ordinary } = history;
-    return { ...fixture, ownerHistory: ordinary };
+    const { restartAfterCrash: _kill, ...withoutKill } = fixture;
+    return { ...withoutKill, ownerHistory: ordinary };
   });
   assert.equal(outcomes["AS-42a"]?.outcome, "not-verified");
+});
+
+// A target with no control for its quota keeps one of its own (the Personal Server's is an hour long). The case waits for
+// the next interval in real time and queries every grant again. The stand-in admits five queries per interval, has no
+// quota control to give, and runs on a clock the wait moves.
+async function quotaWithoutControl(fault?: OwnerLifecycleFault) {
+  const peer = await startClientFixture();
+  try {
+    const scenario = cases.find(({ requirements }) => requirements.some((record) => record.id === "7.21-21b"));
+    assert.ok(scenario);
+    const [outcome] = await runLegacyFamilyAssertions(scenario, {
+      families: {
+        tokens: {
+          ...peer.tokenLifecycle,
+          openOwnerLifecycle: async () => {
+            const fixture = await openStandInOwnerLifecycle(startClientFixture, fault, { queriesPerInterval: 5 });
+            assert.ok(fixture.ownerHistory);
+            await fixture.ownerHistory.enableQueryLimit?.();
+            const { enableQueryLimit: _enable, ...ordinary } = fixture.ownerHistory;
+            return { ...fixture, ownerHistory: ordinary };
+          },
+        },
+      },
+    });
+    return outcome;
+  } finally {
+    await peer.close();
+  }
+}
+
+test("7.21-21b passes when every grant is admitted in two successive intervals, with no quota control", async () => {
+  const outcome = await quotaWithoutControl();
+  assert.equal(outcome?.outcome, "pass", JSON.stringify(outcome));
+  assert.ok(JSON.stringify(outcome).includes("interval after it"));
+});
+
+test("7.21-21b fails a server that is admitted in one interval and never admits the grant again", async () => {
+  const outcome = await quotaWithoutControl("quota-never-resets");
+  assert.equal(outcome?.outcome, "fail", JSON.stringify(outcome));
+});
+
+test("7.21-21b fails a server whose clients share one quota, with no quota control", async () => {
+  const outcome = await quotaWithoutControl("share-lifecycle-query-quota");
+  assert.equal(outcome?.outcome, "fail", JSON.stringify(outcome));
 });

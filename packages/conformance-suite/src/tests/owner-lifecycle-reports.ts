@@ -687,6 +687,33 @@ const conveyed = ownerCase(
       [omitted, ...(b ? [b] : []), displayed],
       decodedAnswer(omitted) && (b === undefined || b.status === 200) && decodedOwner(displayed)
     );
+    // Core 1748: the AS records the first `received` report and a repeated one changes nothing. A server that recorded a
+    // receipt for the request that had no `reported_at` (hidden from the display or not) would keep that one and ignore a
+    // later report. So the same grant then gets a `received` report with a time of its own: a server that recorded no
+    // receipt before records that time, and the owner's display and stored record show it.
+    const withoutReportedAt = async (): Promise<AssertionOutcome> => {
+      const rawId = instruction(omitted, withoutReceipt.grantId).instruction_id;
+      if (omittedReceipt.outcome !== "pass" || typeof rawId !== "string" || rawId === "") {
+        return omittedReceipt;
+      }
+      const lateAt = fixture.now() - 2 * MINUTE;
+      const { token } = await decidingRun(() =>
+        capturedRecovery(fixture, withoutReceipt.clientId, [withoutReceipt.grantId])
+      );
+      const late = await decidingRun(() => query(withoutReceipt, reportFields(rawId, "received", lateAt), token));
+      const after = await storedInstruction(fixture, withoutReceipt.grantId);
+      const shownAfter = await fixture.ownerHistory.view("erasure");
+      const rowAfter = ownerRow(shownAfter, withoutReceipt.grantId);
+      return observed(
+        accepted(late, withoutReceipt.grantId) &&
+          (after === undefined || isDeepStrictEqual(recordedTimes(after, "received"), [lateAt])) &&
+          stage(rowAfter.stage) === "receipt-reported" &&
+          time(rowAfter.receipt) === lateAt,
+        "An authenticated client delete without a reported time records no receipt: the first received report that follows it is the one recorded, with the time it reported",
+        [omitted, ...(b ? [b] : []), displayed, late, ...(after ? [after] : []), shownAfter],
+        decodedAnswer(late) && (after === undefined || after.status === 200) && decodedOwner(shownAfter)
+      );
+    };
     return {
       "D5-5": observed(
         accepted(explicit, withReceipt.grantId) &&
@@ -698,17 +725,7 @@ const conveyed = ownerCase(
         [explicit, ...(a ? [a] : []), displayed],
         decodedAnswer(explicit) && (a === undefined || a.status === 200) && decodedOwner(displayed)
       ),
-      "D5-6":
-        omittedReceipt.outcome === "pass" && b === undefined
-          ? {
-              outcome: "not-run" as const,
-              reason: reason.fixture(
-                "durable-unreported-receipt-readback",
-                "The owner display showed no receipt, but there was no stored instruction readback to decide whether a receipt was recorded."
-              ),
-              evidence: omittedReceipt.evidence,
-            }
-          : omittedReceipt,
+      "D5-6": await withoutReportedAt(),
     };
   }
 );

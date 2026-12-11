@@ -36,6 +36,8 @@ export interface ClientFixtureReport {
   readonly retained_until?: string;
   readonly retention_basis?: string;
   readonly retention_scope?: string;
+  /** Seeded fault: a receipt the AS recorded but does not show the owner. */
+  readonly hidden?: true;
 }
 
 interface GrantState {
@@ -226,6 +228,8 @@ export function createFixtureGrants(
   ownerHistory?: {
     readonly journal: OwnerInstructionJournal;
     readonly queryLimitEnabled?: () => boolean;
+    /** Queries admitted per client and grant in one retry interval (default one). */
+    readonly queriesPerInterval?: number;
     readonly fault: () => OwnerLifecycleFault | undefined;
   },
   encodeAccessToken?: (grant: FixtureGrant, expires: number) => string
@@ -236,7 +240,7 @@ export function createFixtureGrants(
   const grants = new Map<string, GrantState>();
   const credentials = new Map<string, Credential>();
   const disabled = new Set<string>();
-  const queriedUntil = new Map<string, number>();
+  const queriedUntil = new Map<string, { until: number; count: number }>();
   const reports: ClientFixtureReport[] = [];
   let answeredQueries = 0;
   let acceptedReports = 0;
@@ -513,6 +517,17 @@ export function createFixtureGrants(
     state.erasure ??= instruction(now);
     const receiptTime =
       ownerFault("arrival-as-receipt") || (receipt === undefined && ownerFault("infer-client-receipt")) ? at : receipt;
+    if (receipt === undefined && ownerFault("hide-unreported-receipt")) {
+      // The seeded fault records a receipt for a request with no reported_at, and shows the owner none.
+      recordReport({
+        grant_id: state.grant.grant_id,
+        instruction_id: state.erasure.instruction_id,
+        report: "received",
+        reported_at: at,
+        recorded_at: at,
+        hidden: true,
+      });
+    }
     if (receiptTime !== undefined) {
       recordReport({
         grant_id: state.grant.grant_id,
@@ -664,13 +679,22 @@ export function createFixtureGrants(
     const keys = grantsAsked.flatMap(({ id, state }) =>
       state ? [JSON.stringify(ownerFault("share-lifecycle-query-quota") ? [clientId] : [clientId, id])] : []
     );
-    const ends = keys.map((key) => queriedUntil.get(key) ?? 0);
-    if (ends.length > 0 && ends.every((until) => until > now)) {
-      return Math.ceil((Math.min(...ends) - now) / 1000);
+    const limit = ownerHistory.queriesPerInterval ?? 1;
+    // Seeded fault: a window that has run out of queries never opens again.
+    const open = (key: string) => {
+      const window = queriedUntil.get(key);
+      return !!window && (window.until > now || (ownerFault("quota-never-resets") && window.count >= limit));
+    };
+    const full = keys.every((key) => open(key) && (queriedUntil.get(key)?.count ?? 0) >= limit);
+    if (keys.length > 0 && full) {
+      return Math.ceil((Math.min(...keys.map((key) => queriedUntil.get(key)?.until ?? now)) - now) / 1000);
     }
     for (const key of keys) {
-      if ((queriedUntil.get(key) ?? 0) <= now) {
-        queriedUntil.set(key, now + QUERY_RETRY_SECONDS * 1000);
+      const window = queriedUntil.get(key);
+      if (window && open(key)) {
+        window.count += 1;
+      } else {
+        queriedUntil.set(key, { until: now + QUERY_RETRY_SECONDS * 1000, count: 1 });
       }
     }
     return undefined;
@@ -1066,7 +1090,7 @@ export function createFixtureGrants(
       }));
     },
     reportsFor(id: string) {
-      return reports.filter((report) => report.grant_id === id);
+      return reports.filter((report) => report.grant_id === id && !report.hidden);
     },
     reopenInstructions() {
       const records = ownerHistory?.journal.read();
