@@ -1766,7 +1766,7 @@ async function assessNarrowingDisclosure(
         return { option, complete: false, notes: [] as readonly string[] };
       }
       const reviewed = await family.reviewNarrowingDisclosure?.(grantId, option, rendered);
-      return { option, complete: independentDispositionJudgement(rendered, reviewed), notes: [] as readonly string[] };
+      return { option, complete: independentDispositionJudgement(rendered, reviewed ?? undefined), notes: [] as readonly string[] };
     })
   );
   const noted = reviews.flatMap(({ notes }) => notes).join("; ");

@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import type { AdmissionsOptions, IntakeFacts } from "../report/admissions.ts";
 import { assessAdmissions, malformedAdmissionInput } from "../report/admissions.ts";
 import { buildAttestationContext, PublishInputError, readStatements } from "../report/publish.ts";
+import type { AttestedStatement } from "../report/attestation.ts";
 import type { AssessmentReport } from "../report/result.ts";
 import { readSubjectPins, SubjectPinError } from "../report/subject.ts";
 
@@ -85,8 +86,8 @@ export function admissionExitCode(decision: ReturnType<typeof assessAdmissions>,
   return decision.roles.length > 0 && decision.roles.every((role) => role[level].eligible) ? 0 : 2;
 }
 
-function checkedStatements(value: unknown) {
-  const statements = readStatements(value);
+function checkedStatements(value: unknown): AttestedStatement[] {
+  const statements = readStatements(value) as Array<Record<string, unknown> | null>;
   if (
     statements.some(
       (row) =>
@@ -109,7 +110,7 @@ function checkedStatements(value: unknown) {
   ) {
     throw new PublishInputError("Malformed admission statement.");
   }
-  return statements;
+  return statements as unknown as AttestedStatement[];
 }
 
 function assessSubmittedFiles({
