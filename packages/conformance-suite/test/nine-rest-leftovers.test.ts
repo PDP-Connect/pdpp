@@ -6,10 +6,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import type { AssertionOutcome } from "../src/report/result.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { SIGNED_BLOB_EXPIRY_CASES } from "../src/tests/signed-blob-expiry.ts";
 import { retiredPublicLifecycleOutcomes } from "../src/tests/token-family.ts";
+import { behind } from "./fixtures/resource-front.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 interface Verdict {
@@ -231,4 +233,42 @@ test("a frozen-projection receipt is judged only when independently correlated (
   assert.equal(judgeMetadataRevision(revision).outcome, "pass");
   assert.equal(judgeMetadataRevision({ ...revision, sameGrantAfter: fingerprint("b") }).outcome, "fail");
   assert.equal(judgeMetadataRevision({ ...revision, newGrantControl: fingerprint("a") }).outcome, "not-run");
+});
+
+const DIRECT_DELIVERY = /answered 200 with the blob bytes and no Location header/u;
+
+async function withoutExpiryFixture(family: ResourcesFamily, caseId: string) {
+  const selected = SIGNED_BLOB_EXPIRY_CASES.find((entry) => entry.caseId === caseId);
+  assert.ok(selected);
+  const adapter = { capabilities: { blobs: true }, families: { resources: family } } as unknown as TargetAdapter;
+  return (await selected.run({
+    adapter,
+    streams: [],
+    streamWith: () => undefined,
+    path: (value: string) => value,
+    wellKnownPath: () => "",
+  } as Parameters<typeof selected.run>[0])) as Verdict & Result;
+}
+
+test("a target that delivers blobs directly is Not applicable on the signed-URL expiry records, and one that redirects is not", async () => {
+  await behind({}, async (family) => {
+    for (const kind of ["cache", "introspection", "token", "grant"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each case gets its own read.
+      const result = await withoutExpiryFixture(family, `RS-18/loopback-signed-url-expires-by-${kind}-deadline`);
+      assert.equal(result.outcome, "not-applicable", `${kind}: ${JSON.stringify(result)}`);
+      assert.match(JSON.stringify(result), DIRECT_DELIVERY, kind);
+    }
+  });
+  await behind(
+    {
+      answer: ({ url }) =>
+        url.pathname.includes("/blobs/")
+          ? { status: 302, headers: { location: "http://127.0.0.1:9/storage?sig=x" }, body: "" }
+          : undefined,
+    },
+    async (family) => {
+      const result = await withoutExpiryFixture(family, "RS-18/loopback-signed-url-expires-by-cache-deadline");
+      assert.equal(result.outcome, "not-run", JSON.stringify(result));
+    }
+  );
 });

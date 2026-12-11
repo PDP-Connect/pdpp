@@ -4449,7 +4449,6 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
     ],
     gapNote:
@@ -4727,7 +4726,6 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
     ],
     gapNote:
@@ -4789,7 +4787,6 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-57/matched-refusal-for-each-private-selection-variant",
       "AS-54/private-ineligibility-looks-like-owner-decline",
       "AS-52/private-review-finishes-before-client-denial",
     ],

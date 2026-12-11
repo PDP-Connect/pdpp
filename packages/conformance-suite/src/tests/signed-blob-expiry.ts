@@ -3,12 +3,13 @@
 
 import { createHash } from "node:crypto";
 import type { SignedBlobDeadline, SignedBlobExpiryFixture, TargetAdapter } from "../harness/adapter.ts";
-import { isNonDecision, requestBytes, requestCoreBytes } from "../harness/http.ts";
+import { isNonDecision, requestBytes, requestCoreBytes, resolveResponseLink } from "../harness/http.ts";
 import { judgeSignedLinkExpiry } from "../harness/resource-review-receipts.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { dataOf, grantOf, Observation, object, servedHandle } from "./resource-family-kit.ts";
 
 function fixtureUrl(value: string | null, fixture: SignedBlobExpiryFixture): URL | undefined {
   const authority = URL.parse(fixture.authorityOrigin);
@@ -49,6 +50,45 @@ async function readSignature(url: URL, expectedDigest: string) {
     matches,
     evidence,
   };
+}
+
+/**
+ * The ordinary blob read of a target that supplies no signed-expiry fixture: an authorized listing names the blob's
+ * `fetch_url`, and that fetch is read. A 200 carrying the bytes and no `Location` shows the target delivers the blob
+ * directly, so there is no redirect whose signed URL could expire (Core 2597). Any other answer, or a target with no
+ * resources family, decides nothing here and leaves the case to its fixture.
+ */
+async function directBlobDelivery(adapter: TargetAdapter) {
+  const family = adapter.families?.resources;
+  if (!family?.fixture) {
+    return undefined;
+  }
+  const { streams, instances, records } = family.fixture.cast;
+  const stream = family.fixture.streams.find(({ name }) => name === streams.primary);
+  if (!stream) {
+    return undefined;
+  }
+  const grant = await grantOf(family, [
+    {
+      name: stream.name,
+      fields: [...new Set([...stream.requiredFields, "id", "blob_ref"])],
+      instanceIds: [instances.first],
+    },
+  ]);
+  const handle = servedHandle(grant, instances.first);
+  const seen = new Observation("Ordinary authorized blob read", true);
+  const list = await seen.get(family, `/streams/${encodeURIComponent(stream.name)}/records`, {
+    token: grant.token,
+    query: { limit: "100" },
+  });
+  const record = dataOf(list).find((row) => row.instance_id === handle && row.id === records.blobbed);
+  const { fetch_url: fetchUrl } = object(object(record?.data).blob_ref);
+  const url = list.status === 200 && typeof fetchUrl === "string" ? resolveResponseLink(list, fetchUrl) : undefined;
+  if (!url) {
+    return undefined;
+  }
+  const response = await seen.raw(family, url, { token: grant.token });
+  return response.status === 200 && response.headers.get("location") === null ? { list, response, url } : undefined;
 }
 
 /** Real-time waiting. Core 2376 fixes the introspection bound at 60 s; the margin keeps each read clear of the deadline. */
@@ -200,6 +240,22 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
     }
     const fixture = await adapter.signedBlobExpiryFixture?.(kind);
     if (!fixture) {
+      const direct = await directBlobDelivery(adapter);
+      if (direct) {
+        return notApplicable(
+          "Core 2597: the authorized blob read answered HTTP 200 with the bytes and no redirect, so there is no signed URL to expire.",
+          {
+            condition: { coreLine: 2597, condition: "a redirect's signed URL" },
+            evidence: [
+              {
+                source: "authorized record listing and its blob_ref fetch_url",
+                observation: "The blob's own fetch_url, read with the grant's bearer, answered 200 with the blob bytes and no Location header.",
+              },
+            ],
+          },
+          [direct.list.evidence, direct.response.evidence]
+        );
+      }
       return notRun(
         reason.input(
           "capability:signed-blob-redirect",

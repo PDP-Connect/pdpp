@@ -5,13 +5,12 @@
 
 import type { GuidedCapabilityAnswers, GuidedItem } from "./cli/guided-start-catalog.ts";
 import { guidedDeselection } from "./cli/guided-start-catalog.ts";
-import type { RequirementRecord } from "./requirements/catalog.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
-import { isMultiInstanceCondition, withMultiInstanceDeclaration } from "./report/multi-instance-applicability.ts";
 import { subjectSha256 } from "./report/attestation.ts";
+import { isMultiInstanceCondition, withMultiInstanceDeclaration } from "./report/multi-instance-applicability.ts";
 import type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults, legacyLinkedRecords } from "./report/plan.ts";
 import type {
@@ -27,6 +26,7 @@ import { readTargetReviewIdentity } from "./report/review-evidence.ts";
 import { shareableAssessmentSubject } from "./report/shareable.ts";
 import { byCode } from "./report/subject.ts";
 import { INPUT, reason } from "./report/verdict.ts";
+import type { RequirementRecord } from "./requirements/catalog.ts";
 import type { TargetDeclarations } from "./requirements/declared-outcomes.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
 import { CORE_RECORDS } from "./requirements/records/index.ts";
@@ -518,10 +518,19 @@ const OBSERVABLE_ABSENCE: ReadonlySet<GuidedItem> = new Set<GuidedItem>([
   "separated-topology",
   // The authorization-server metadata answers whether any processing permission is advertised (Core 1144).
   "processing-permissions",
+  // Owner stream metadata and one `expand[]` request show whether any expansion is declared (Core 2239).
+  "expansions",
+  // A read naming another contract identifier shows whether any second HTTP contract is available (Core 2482).
+  "multiple-http-contracts",
+  // The published metadata of the resource and authorization server list every extension profile (Core 2056, 2896).
+  "extension-profiles",
 ]);
 
 /** The worksheet capability that holds this record back, when only the worksheet could show it absent. */
-export function worksheetDeselection(record: RequirementRecord, answers: GuidedCapabilityAnswers): GuidedItem | undefined {
+export function worksheetDeselection(
+  record: RequirementRecord,
+  answers: GuidedCapabilityAnswers
+): GuidedItem | undefined {
   const item = guidedDeselection(record, answers);
   return item && !OBSERVABLE_ABSENCE.has(item) ? item : undefined;
 }
