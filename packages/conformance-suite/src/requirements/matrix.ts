@@ -4155,13 +4155,12 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-2/undeclared-stream-refused",
       "AS-2/undeclared-field-refused",
       "AS-2/unrecognized-preset-refused",
       "AS-2/nonexistent-field-refused",
     ],
     gapNote:
-      "Requires independently public source capabilities. The unmapped AS-2/declared-field-accepted case is a positive staging control. Private eligibility and other public invalidities are unobserved.",
+      "Requires independently public source capabilities. The unmapped AS-2/declared-field-accepted case is a positive staging control. AS-2/undeclared-stream-refused is unmapped here too: a refused undeclared stream is Core 2515 item 2's public-invalidity duty (record AS-2a, decided by the authorization family), not the binding-error preservation of this clause. Private eligibility and other public invalidities are unobserved.",
   },
   {
     clauseId: "6.12-4",
