@@ -708,6 +708,12 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * on a disposable deployment: a connection ended this way is not restored.
    */
   readonly disconnectOwnerInstance?: (instanceId: string) => Promise<PdppResponse>;
+  /**
+   * Independently configured inventory for this deployment's sole protected resource identifier (`resource`).
+   * These are all connector sources using it; do not infer them from the metadata under test.
+   * Omit this on multi-identifier deployments and use openProtectedSources instead.
+   */
+  readonly oneResourceConnectorSourceIds?: readonly string[];
   /** Open the complete configured inventory of independently reachable protected sources in one deployment. */
   readonly openProtectedSources?: () => Promise<{
     readonly sources: readonly ResourcesFamily[];

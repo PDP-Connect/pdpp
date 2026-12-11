@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { reason } from "../report/verdict.ts";
@@ -78,10 +79,57 @@ export function listsResource(document: unknown, identifier: string): boolean {
   );
 }
 
+const EXPLICIT_RESOURCE_LISTS = new Set(["resources", "resource_identifiers", "resource_ids"]);
+
+function listsAnotherResource(document: Record<string, unknown>, own: string): boolean {
+  return Object.entries(document).some(
+    ([name, member]) =>
+      !NON_RESOURCE_MEMBERS.has(name) &&
+      Array.isArray(member) &&
+      member.some((item) => {
+        // An issuer URL or purpose code in an extension is not a resource identifier.
+        const identifier =
+          typeof item === "string" && EXPLICIT_RESOURCE_LISTS.has(name) ? item : object(item).resource;
+        return typeof identifier === "string" && bare(identifier) !== bare(own);
+      })
+  );
+}
+
+async function checkSharedIdentifier(target: ResourcesFamily, sourceIds: readonly string[]) {
+  const seen = new Observation("Protected resource metadata for a shared identifier", true);
+  if (sourceIds.length < 2 || new Set(sourceIds).size !== sourceIds.length || sourceIds.some((id) => id.trim() === "")) {
+    return seen.unobservable(
+      reason.fixture(
+        "shared-protected-resource-sources",
+        "An independent inventory of distinct connector sources using one resource identifier"
+      )
+    );
+  }
+  const metadata = await decidingRun(() => seen.raw(target, protectedResourceMetadataUrl(target.resource)));
+  const document = object(metadata.json);
+  const own = metadata.status === 200 && document.resource === target.resource;
+  seen.expectResponse(
+    metadata,
+    own && !listsAnotherResource(document, target.resource),
+    "The one resource identifier shared by several connector sources has a metadata document that names only that identifier.",
+    own
+      ? "The shared metadata document lists another resource identifier."
+      : "The RFC 9728 metadata URL did not return a document bound to the shared resource identifier.",
+    "The deciding protected resource metadata reply for the shared identifier"
+  );
+  return seen.sampledOutcome(
+    "8.L2038b/each-protected-source-has-its-own-resource-metadata",
+    "Several independently inventoried connector sources share the identifier; its RFC 9728 document was fetched once."
+  );
+}
+
 export const PROTECTED_SOURCES_CASE = defineCase(
   "each-protected-source-has-its-own-resource-metadata",
   ["8.L2038b"],
   async (target) => {
+    if (target.oneResourceConnectorSourceIds !== undefined) {
+      return checkSharedIdentifier(target, target.oneResourceConnectorSourceIds);
+    }
     const open = needed(
       target.openProtectedSources,
       reason.control(
