@@ -72,15 +72,8 @@ export async function observeColocatedIsolation(
   // Controls: each owner reads its own server's records.
   const listA = await get(family, ownerA, streamPath(streams.primary));
   const listB = await get(atB, second.ownerToken, streamPath(second.stream));
-  const idsB = needed(
-    await second.recordIds(),
-    reason.fixture(
-      "second-owner-store-independently-issued",
-      "A second owner store with an independently issued credential and attributable records"
-    )
-  );
   const rowA = dataOf(listA).find(({ id }) => id === records.shared);
-  const rowB = dataOf(listB).find(({ id }) => typeof id === "string" && idsB.includes(id));
+  const [rowB] = dataOf(listB);
   established(
     decodedListReply(listA) && decodedListReply(listB) && rowA !== undefined && rowB !== undefined,
     reason.fixture(

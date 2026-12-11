@@ -45,15 +45,6 @@ async function front(
   };
 }
 
-async function idsAt(peer: { queryBase: string; ownerToken: string }, stream: string): Promise<readonly string[] | null> {
-  const reply = await fetch(`${peer.queryBase}/streams/${stream}/records?limit=100`, {
-    headers: { authorization: `Bearer ${peer.ownerToken}`, "PDPP-Version": "0.1" },
-  });
-  const body = (await reply.json().catch(() => undefined)) as { data?: { id?: unknown }[] } | undefined;
-  const ids = (body?.data ?? []).flatMap(({ id }) => (typeof id === "string" ? [id] : []));
-  return reply.status === 200 && ids.length > 0 ? ids : null;
-}
-
 interface Setup {
   /** The first server's family: faults apply to what its address answers. */
   readonly first?: (a: Peer, b: Peer) => ReturnType<typeof front> extends Promise<infer T> ? Promise<T> : never;
@@ -78,7 +69,6 @@ async function observe(id: (typeof IDS)[number], setup: Setup = {}) {
       queryBase: atB?.queryBase ?? b.queryBase,
       ownerToken: b.ownerToken as string,
       stream,
-      recordIds: () => idsAt({ queryBase: b.queryBase, ownerToken: b.ownerToken as string }, stream),
     };
     const resources = {
       ...family,

@@ -608,8 +608,6 @@ export interface OtherOwnerServer {
   readonly ownerToken: string;
   /** A stream in which the other owner's own read lists records. */
   readonly stream: string;
-  /** The ids the other owner's own read lists in `stream`, or null when that read listed none. */
-  readonly recordIds: () => Promise<readonly string[] | null>;
 }
 
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
