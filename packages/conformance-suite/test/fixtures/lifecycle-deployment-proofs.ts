@@ -42,6 +42,7 @@ export const LIFECYCLE_PROOFS = [
   ["D5-conveyed-delete-records-owner-choice-time", "convey-stamps-arrival"],
   ["D5-conveyed-delete-without-receipt-date", "convey-stamps-arrival"],
   ["D4-history-loss-pends-owner-action-and-fails-closed", "forget-pending-delete"],
+  ["D4-pending-action-record-failure-is-not-acknowledged", "ack-unrecorded-pending"],
   ["P1a-package-delete-includes-ended-child", "package-delete-skips-ended-child"],
   ["P1a-partial-package-delete-preserves-recorded-clocks", "package-retry-resets-clocks"],
   ["P2-package-sibling-remains-readable", "withdraw-child-revokes-sibling"],

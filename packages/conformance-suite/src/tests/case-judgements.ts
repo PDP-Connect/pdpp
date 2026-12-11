@@ -96,6 +96,18 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   // The authorization server's half of P3-2: after the owner narrows with delete, the revoked grant answers erase.
   // The client's half, deleting its copy, is the client's under Core line 2669 and is judged by the client records.
   "P3-2": { caseIds: ["AS-46/P3-narrowing-erases-old-grant-and-binds-new-fields"] },
+  // Core 2562's other three duties are observed on the lifecycle deployment's owner surfaces, not on the authorization
+  // family's narrowing review: AS-46a by the security-revocation case (not applicable where the deployment declares no
+  // AS-initiated security ending, Core 2777), AS-46b by the decommission cases, AS-46d by the keep-then-erasure case that
+  // also decides its Core 1578 twin, 7.15-17.
+  "AS-46a": { caseIds: ["AS-46/P7-security-revocation-offers-later-disposition"] },
+  "AS-46b": {
+    caseIds: [
+      "AS-46/P9-decommission-shows-undelivered-erasure",
+      "AS-46/P9-decommission-distinguishes-four-disposition-stages",
+    ],
+  },
+  "AS-46d": { caseIds: ["AS-42/P1-keep-then-owner-erasure"] },
   "8.L2424a": {
     caseIds: ["RS-19/expired-grant-refused"],
     sample: "Authentication error for a record list with an expired-grant bearer.",
@@ -126,10 +138,7 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     ],
     sample: "Token and grant expiration as the binding signed-URL deadlines.",
   },
-  "RS-26b": {
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
-    sample: "A numeric amount that cannot be disclosed independently of its withheld unit.",
-  },
+  // RS-26b has no case: maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26). See SKIPPED_RECORD_DISCLOSURE_CASES.
   "RS-25d": {
     caseIds: ["RS-25/freshness-snapshot-survives-collection-between-sync-pages"],
     sample: "A sync continuation after collection, with a separately opened session that shows the new freshness.",
@@ -201,14 +210,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // and erase that split.
   "AS-30d/authorization-family-unmet-minimum-is-access-denied": ALL,
   "7.24-3/authorization-family-retention-duration-is-whole-days": ALL,
-  "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": {
-    "AS-46a":
-      "needs owner interface or adapter evidence of a synthetic security revocation, showing the ending, its reason and the disposition offer; the case narrows by owner choice and no control revokes for security",
-    "AS-46b":
-      "needs an owner-only decommission fixture whose inventory, stage of each disposition and warning for each delete no client has received can be compared; a client protocol exchange cannot show the owner's view, and no control starts a decommission",
-    "AS-46d":
-      "needs an ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows; the family has no owner path to request erasure for an ended grant",
-  },
   "AS-48a/authorization-family-retrieval-policy-audit": {
     "AS-48b":
       "needs the operator's per-hop policy decision for each redirect and the final URL (URL, decision, time), correlated to the fixture's redirect events; the client wire shows only the outcome",

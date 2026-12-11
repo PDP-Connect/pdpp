@@ -1659,7 +1659,18 @@ async function approvalNotCarried(result: { issued: boolean; query?: unknown; ap
 }
 
 // One exchange issues the reviewed grant, then refuses stale approval: the review, its artifact, and the decision are judged together.
-const EXACT_REVIEW_RECORDS = ["AS-15a", "AS-15b", "AS-15c", "6.16-11", "7.2-6", "7.2-8", "7.2-15", "7.2-17"] as const;
+const EXACT_REVIEW_RECORDS = [
+  "AS-15a",
+  "AS-15b",
+  "AS-15c",
+  "6.11-11",
+  "6.12-33",
+  "6.16-11",
+  "7.2-6",
+  "7.2-8",
+  "7.2-15",
+  "7.2-17"
+] as const;
 
 /** The sorted record keys of a successful record list, or null when the answer is not one. */
 async function recordKeys(response: Response): Promise<string[] | null> {
@@ -3052,18 +3063,33 @@ export const AUTHORIZATION_GRANT_CASES = [
     const eligibilityControl = family.controls?.setEligibility;
     const secondInstanceControl = family.controls?.setSecondInstance;
     let eligibilityRefused: Part = lacks("Isolated owner eligibility control");
+    // Core 1238: a stale eligibility check stays inside the owner's authenticated review. The refusal the owner's own
+    // approval call answers (a JSON body, no callback) stays there; a callback to the client would end the interaction.
+    // A callback is not judged here: whether it is the interaction's conclusion is a reading the suite does not make.
+    let eligibilityInReview: Part = lacks("Isolated owner eligibility control");
     let noChoiceRefused: Part = lacks("Second eligible instance control");
     let chosenKept: Part = lacks("Second eligible instance control");
     if (eligibilityControl) {
       const removed = await stage(family, detail);
       await eligibilityControl("no-instance");
       const noLongerEligible = await decidingRun(() => removed.finish());
+      const staleAnswer = await answeredError(noLongerEligible.response);
       eligibilityRefused = refusalPart(
         noLongerEligible,
         "A decision for approval after eligibility changed",
         true,
-        await answeredError(noLongerEligible.response)
+        staleAnswer
       );
+      eligibilityInReview = noLongerEligible.code
+        ? held(false, "an authorization code was issued after eligibility changed")
+        : noLongerEligible.query
+          ? lacks("The owner's own answer to an approval after eligibility changed (the target sent a client callback)")
+          : isNonDecision(noLongerEligible.response.status)
+            ? lacks(`A decision for approval after eligibility changed (HTTP ${noLongerEligible.response.status})`)
+            : held(
+                staleAnswer === "access_denied",
+                `approval after eligibility changed was refused in the owner's own answer, with no client callback (it answered ${shownValue(staleAnswer)})`
+              );
       // The later probes need the eligible fixture back; a reset the control cannot make leaves them unobserved.
       const restored = await eligibilityControl("eligible").then(
         () => true,
@@ -3214,6 +3240,25 @@ export const AUTHORIZATION_GRANT_CASES = [
           "Approval after the revision or eligibility went stale was not rejected.",
           revisionRefused,
           eligibilityRefused
+        ),
+        "6.11-11": bound(
+          "The exact required_fields set is on the final review, the approval artifact and the retained copy, and a stale revision was refused.",
+          "The required_fields set differed between the review, artifact or retained copy, or a stale revision was accepted.",
+          fromArtifact("the final review and artifact carry the schema-required fields as required_fields", (terms) =>
+            [terms.streams, artifact?.streams].every(
+              (rows) =>
+                Array.isArray(rows) &&
+                rows.length > 0 &&
+                rows.every((row) => isDeepStrictEqual(record(row).required_fields, [FIXTURE.floor]))
+            )
+          ),
+          revisionRefused
+        ),
+        "6.12-33": decide(
+          source,
+          "Approval after eligibility changed was refused in the owner's own answer, without a client callback.",
+          "Approval after eligibility changed was not refused in the owner's own answer.",
+          eligibilityInReview
         ),
         "6.16-11": decide(
           source,
@@ -3793,7 +3838,17 @@ export const AUTHORIZATION_GRANT_CASES = [
         const timeControlNotCarried = await approvalNotCarried(timeControl);
         const checkedStage = async (request: Detail, choice: AuthorizationOwnerChoice) => {
           try {
-            return await decidingRun(async () => await (await stage(family, request, choice)).finish());
+            const finished = await decidingRun(async () => await (await stage(family, request, choice)).finish());
+            // The owner's approval the product refused with an error answer (a 400 or 403 naming a refusal code, and no
+            // redirect to the client) is the product's refusal of that choice, as the same refusal at the review step is.
+            // A 400 invalid_request on an approval is a malformed approval (the narrowing not carried), not a refusal.
+            if (finished.query === undefined && finished.response !== undefined && [400, 403].includes(finished.response.status)) {
+              const error = record(await finished.response.clone().json().catch(() => undefined)).error;
+              if (typeof error === "string" && error !== "invalid_request" && REFUSAL_ERRORS.has(error)) {
+                return { ...finished, query: new URLSearchParams({ error }) };
+              }
+            }
+            return finished;
           } catch (error) {
             // The product refusing the owner's choice at the review step is its refusal of that choice.
             if (
@@ -4441,7 +4496,7 @@ export const AUTHORIZATION_GRANT_CASES = [
   ),
 
   defineAuthorizationCase(
-    ["AS-46a", "AS-46b", "AS-46c", "AS-46d"],
+    ["AS-46c"],
     "narrowing-by-revoke-and-reissue",
     async (family) => {
       const start = requiredObservation(

@@ -595,7 +595,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     "AS-1"
   ),
   shapeCase(
-    ["AS-2a", "AS-2b", "AS-2c", "AS-2d"],
+    ["AS-2a", "AS-2b", "AS-2c", "AS-2d", "6.12-3"],
     "public-capabilities",
     ordinaryAndPreset,
     [
@@ -610,6 +610,9 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       // whose acceptance is private owner state under per-owner acceptance: they are AS-2c's evidence, not AS-2a's.
       "AS-2a": [0, 1, 2, 3],
       "AS-2c": [0, 1, 2],
+      // Core 1218: the AS preserves the binding's error for a public failure before owner authentication. Only the request
+      // that is invalid in its own grammar (the empty field list) is a public failure; it is refused as invalid_authorization_details.
+      "6.12-3": [3],
     },
     undefined,
     // Each probe needs the source declaration to be invalid: an undeclared stream, field and preset (Core 2515). Each is
@@ -621,7 +624,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       { probe: 1, control: 0 },
       { probe: 2, control: 1 },
     ],
-    ["AS-2a"],
+    ["AS-2a", "6.12-3"],
     async (family) => ({
       "AS-2b": await snapshotOutcome(family),
       "AS-2d": await ineligibleStreamOutcome(family),

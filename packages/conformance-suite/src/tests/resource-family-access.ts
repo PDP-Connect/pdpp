@@ -20,6 +20,7 @@ import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import {
   dataOf,
   decodedListReply,
@@ -1151,21 +1152,78 @@ function refusalWithoutRecord(reply: PdppResponse, fixtureTitles: readonly strin
   );
 }
 
+/** A reply that refused a requested contract identifier. */
+interface VersionRefusal {
+  readonly identifier: string;
+  readonly reply: PdppResponse;
+}
+
+/** An identifier shaped like a contract that no Core 0.1 deployment is required to serve. */
+const UNOFFERED_CONTRACT = "0.2";
+
+/**
+ * Core 2492: "An RS MUST reject use under another contract with HTTP 400 and error code `invalid_cursor`." The duty
+ * concerns a cursor used under a second contract, so it arises only where a second HTTP contract is served. The absence
+ * is observed: each alias the case sent, and a read naming another contract identifier, was refused 400
+ * `unsupported_version` with no PDPP-Version field and no data, so no identifier selected a contract other than 0.1.
+ * Returns undefined when any of them was served or refused otherwise (the caller then keeps its Not run).
+ */
+async function whenOnlyOneContract(
+  family: ResourcesFamily,
+  path: string,
+  token: string,
+  refusedAliases: readonly VersionRefusal[]
+): Promise<AssertionOutcome | undefined> {
+  const seen = new Observation("A read naming a contract identifier no Core 0.1 deployment must serve", true);
+  const named = await seen.get(family, path, {
+    token,
+    observeVersion: true,
+    headers: { "PDPP-Version": UNOFFERED_CONTRACT },
+    query: { limit: "1" },
+  });
+  const refused = (reply: PdppResponse) =>
+    reply.status === 400 && matchesResourceError(reply, "unsupported_version") && !reply.headers.has("pdpp-version");
+  const sent: readonly [VersionRefusal, ...VersionRefusal[]] = [
+    { identifier: UNOFFERED_CONTRACT, reply: named },
+    ...refusedAliases,
+  ];
+  if (refusedAliases.length === 0 || !sent.every(({ reply }) => refused(reply))) {
+    return undefined;
+  }
+  const refusal = ({ identifier, reply }: VersionRefusal) => ({
+    source: `${reply.evidence.request.method} ${reply.evidence.request.url} (granted client token) naming PDPP-Version ${identifier}`,
+    observation: `Refused HTTP ${reply.status} unsupported_version with no PDPP-Version field: ${identifier} selected no second HTTP contract, so no continuation could be used under another contract (measured).`,
+  });
+  const { trigger } = requirementRecord("8.17-18");
+  if (trigger.kind !== "optional-capability") {
+    throw new Error("8.17-18 no longer conditions on another HTTP contract.");
+  }
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [refusal(sent[0]), ...sent.slice(1).map(refusal)],
+    exchanges: sent.map(({ reply }) => reply.evidence),
+  };
+}
+
 async function observeCrossContractTokens(
   family: ResourcesFamily,
   path: string,
   token: string,
   firstPage: PdppResponse,
-  alternate: string | undefined
+  alternate: string | undefined,
+  refusedAliases: readonly VersionRefusal[]
 ): Promise<AssertionOutcome> {
   if (alternate === undefined) {
-    return {
-      outcome: "not-run",
-      reason: reason.fixture(
-        "observation-8-17-18-second",
-        "Observation of 8.17-18: a second supported HTTP contract on the same resource"
-      ),
-    };
+    return (
+      (await whenOnlyOneContract(family, path, token, refusedAliases)) ?? {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "observation-8-17-18-second",
+          "Observation of 8.17-18: a second supported HTTP contract on the same resource"
+        ),
+      }
+    );
   }
   const seen = new Observation("Core 0.1 continuation values replayed under another supported contract", true);
   const session = await seen.get(family, path, {
@@ -1283,6 +1341,7 @@ const versioning = defineCase(
     const aliasDisclosure = new Observation("Refused PDPP-Version reply carries no record data", true);
     const alternateIdentifiers = ["0.1.0", "v0.1", "2026-04-06"];
     const selectedAlternates: string[] = [];
+    const refusedAliases: VersionRefusal[] = [];
     for (const alias of alternateIdentifiers) {
       // biome-ignore lint/performance/noAwaitInLoops: each alias is one exchange, made in the probe order.
       const response = await aliasCode.get(family, path, {
@@ -1328,6 +1387,7 @@ const versioning = defineCase(
         `${alias} returned ${response.status} with code ${String(error.code)}, not unsupported_version.`,
         "A protocol decision for the refused resource-server reply"
       );
+      refusedAliases.push({ identifier: alias, reply: response });
       aliasParam.adopt(aliasCode, response);
       aliasParam.expectResponse(
         response,
@@ -1440,7 +1500,7 @@ const versioning = defineCase(
     );
 
     const [selectedAlternate] = selectedAlternates;
-    const binding = await observeCrossContractTokens(family, path, token, exact, selectedAlternate);
+    const binding = await observeCrossContractTokens(family, path, token, exact, selectedAlternate, refusedAliases.length === alternateIdentifiers.length ? refusedAliases : []);
     const caseId = "RS-11a/version-selection-and-rejection";
     const absentOutcome = absentSeen.outcome();
     const exactOutcome = exactSeen.outcome();

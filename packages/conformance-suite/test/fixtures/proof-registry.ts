@@ -865,6 +865,11 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "AS-44/D4-owner-notice-states-pending-and-no-authority",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds the served notice contradicts the no-tokens-or-processing-authority clause fails the case",
+  },
+  {
     caseId: "AS-15/rendered-client-claims-bound-with-attribution",
     proof:
       "f35-consent-review-model.test.ts: edited commitments or claims attributed to another name in the rendered review",
@@ -1102,10 +1107,6 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   {
     caseId: "4.3-6/declined-envelope-omits-optional-stream-or-blocks-required-stream",
     proof: "oracle-discrimination.test.ts: issues optional and required declined streams in independent runs",
-  },
-  {
-    caseId: "RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
-    proof: "oracle-discrimination.test.ts: strips or discloses a unit essential to the amount",
   },
   {
     caseId: "RS-28/evidence-disclosure-is-stable-across-hidden-only-change",

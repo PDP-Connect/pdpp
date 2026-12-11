@@ -21,6 +21,6 @@ test("both narrowing consequences are shown while the original grant is active",
   assert.doesNotMatch(JSON.stringify(clean), PRIVATE_VALUES);
   authorization.fault("P3-1");
   assert.equal((await run()).outcome, "fail");
-  authorization.fault("AS-46a");
+  authorization.fault("AS-46c");
   assert.equal((await run()).outcome, "fail");
 });

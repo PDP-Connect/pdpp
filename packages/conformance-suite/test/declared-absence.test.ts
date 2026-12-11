@@ -132,9 +132,9 @@ it("a response that no cache may reuse leaves the Vary duty Not applicable, and 
 
 const EXPANSION_RECORDS = ["8.L2243a", "8.L2243b", "8.L2243c", "8.L2259b", "8.L2259c"];
 
-it("a No for expansions holds exactly the owner expansion records Core makes conditional on it", () => {
+it("an expansions No never holds a record: the cases observe the absence themselves", () => {
   for (const id of EXPANSION_RECORDS) {
-    assert.equal(worksheetDeselection(requirementRecord(id), { expansions: false }), "expansions", id);
+    assert.equal(worksheetDeselection(requirementRecord(id), { expansions: false }), undefined, id);
   }
 });
 

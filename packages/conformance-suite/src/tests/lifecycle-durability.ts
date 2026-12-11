@@ -1311,6 +1311,93 @@ const historyLoss = lifecycleCase(
 );
 
 /**
+ * Core 1826: while its history is unavailable the AS "MUST record each such request durably before it acknowledges it, and
+ * MUST apply each to the history before any answer for the affected grant once the history is re-established". A
+ * request whose record cannot be written is therefore refused, not acknowledged and then lost. The fault is the write
+ * failing for the one request, made from outside the product (the file the record is kept in); the owner's ordinary
+ * ending route is the only way in. A refusal passes. An acknowledgement passes only if the record the owner reads, and
+ * the first answer after the history is back, show the action: otherwise the AS acknowledged a request it did not keep.
+ */
+const pendingRecordFailure = lifecycleCase(
+  "AS-44",
+  "D4-pending-action-record-failure-is-not-acknowledged",
+  "D4. While history is unavailable, an owner action the AS cannot record durably is not acknowledged, or is applied before the first recovered answer.",
+  "adapter-observed",
+  async (fixture, query, deployment, _metadata, adapter) => {
+    const { loseHistory, restoreAuthoritativeHistory, ownerReview, failNextPendingActionWrite, observePendingActionWriteFailure } =
+      fixture;
+    if (!(loseHistory && restoreAuthoritativeHistory && ownerReview && failNextPendingActionWrite && observePendingActionWriteFailure)) {
+      return lifecycleControlGap(
+        fixture,
+        ["loseHistory", "restoreAuthoritativeHistory", "ownerReview", "failNextPendingActionWrite", "observePendingActionWriteFailure"],
+        "No history loss, authoritative recovery, owner review, and failing record write for one request."
+      );
+    }
+    const clock = await lifecycleClock(fixture);
+    const grant = await fixture.issue({});
+    if (!(grant && matches(entry(await query(grant), grant), "active", "permitted"))) {
+      return notRun(reason.fixture("live-grant-before-history-loss", "No live grant or working pre-loss assessment."));
+    }
+    await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
+    const lossAt = clock.real ? Date.now() : clock.T0 + 2 * clock.HOUR;
+    const lost = await loseNewestHistory(fixture, adapter, deployment);
+    if ("stopped" in lost) {
+      return lost.stopped;
+    }
+    await failNextPendingActionWrite();
+    const answer = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
+    if (!(await observePendingActionWriteFailure())) {
+      return notRun(
+        reason.fixture(
+          "failed-record-write",
+          "The operator's tracer showed no failed write of the record for the owner's request, so the request was not made under the fault."
+        )
+      );
+    }
+    const accepted = answer.acknowledged || (answer.status >= 200 && answer.status < 300);
+    if (!accepted) {
+      // Refused: nothing was acknowledged that was not recorded. The owner may retry once the record can be written.
+      const refused = answer.status >= 400 ? pass() : fail("The AS neither accepted the request nor refused it with an error status.");
+      return labelHistoryLossVerdict(refused, lost.variant);
+    }
+    const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
+    let restoredAt = lossAt + 2 * HOUR;
+    if (clock.real) {
+      await advance(fixture, clock, Date.now() + clock.HOUR);
+    } else {
+      await fixture.advanceTo(restoredAt);
+    }
+    await restoreAuthoritativeHistory();
+    const recovered = await firstRecoveredAnswer(query, grant, clock);
+    if ("notRun" in recovered) {
+      return recovered.notRun;
+    }
+    const { after } = recovered;
+    if (clock.real) {
+      restoredAt = Date.now();
+    }
+    const endedAt = time(after.ended_at);
+    const applied = endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt);
+    if (shown?.stage !== "pending" && !applied) {
+      return labelHistoryLossVerdict(
+        fail(
+          "The AS acknowledged the owner's action while its record could not be written, then kept no record of it: the owner's view did not show it pending and the first answer after the history was back still showed the grant."
+        ),
+        lost.variant
+      );
+    }
+    return labelHistoryLossVerdict(
+      shown?.stage === "pending" && applied
+        ? pass()
+        : fail(
+            "The AS acknowledged the owner's action while its record could not be written, and the record it kept was not applied to the history before the first recovered answer."
+          ),
+      lost.variant
+    );
+  }
+);
+
+/**
  * A package scenario when the adapter declares packages absent. Core 1987 makes the extended access profile, and with it
  * grant packages, optional; the profile says an AS signals package support by advertising
  * `pdpp_package_disconnect_endpoint` (extended access profile, section 5). The scenario is Not applicable only when
@@ -2123,6 +2210,7 @@ export const LIFECYCLE_DURABILITY_CASES = [
   conveyDelete(true),
   conveyDelete(false),
   historyLoss,
+  pendingRecordFailure,
   packageDisconnectWithEndedChild(false),
   packageDisconnectWithEndedChild(true),
   withdrawPackageChild,
