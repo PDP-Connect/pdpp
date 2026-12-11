@@ -2689,6 +2689,31 @@ const instructionIdOf = (observation: ReturnType<typeof lifecycleObservation>) =
   text(object(observation.answer?.erasure).instruction_id);
 
 const JSON_CONTENT = /^\s*application\/json\b/iu;
+
+/**
+ * RFC 6749 Section 5.2 error response (Core 1739): the expected status, a JSON body whose
+ * `error` member is exactly the expected code, and `error_description` / `error_uri`, when
+ * present, as non-empty strings. Optional members may be absent; a present non-string fails.
+ */
+export function rfc6749ErrorMatches(
+  reply: {
+    readonly status: number;
+    readonly json: unknown;
+    readonly headers: { get(name: string): string | null };
+  },
+  status: number,
+  code: string
+): boolean {
+  const body = object(reply.json);
+  const optionalText = (value: unknown) => value === undefined || text(value) !== undefined;
+  return (
+    reply.status === status &&
+    JSON_CONTENT.test(reply.headers.get("Content-Type") ?? "") &&
+    body.error === code &&
+    optionalText(body.error_description) &&
+    optionalText(body.error_uri)
+  );
+}
 const DATA_ACCESS_DETAIL_TYPE = "https://pdpp.dev/data-access";
 
 /** The first failing record, else a pass carrying both records' evidence, else the first record unchanged. */
@@ -2974,21 +2999,26 @@ const requestErrors = defineCase(
     ]);
     const errorCode = (reply: { readonly status: number; readonly json: unknown }, status: number, code: string) =>
       replyDecision(reply, reply.status === status && object(reply.json).error === code);
-    const errorShape = replyDecision(
-      malformed,
-      malformed.status === 400 &&
-        JSON_CONTENT.test(malformed.headers.get("Content-Type") ?? "") &&
-        text(object(malformed.json).error) !== undefined
+    // 7-1739-0 judges every request-level failure this case already provokes, not only the
+    // malformed leg: malformed (400 invalid_request), disabled token (401 invalid_token) and,
+    // when it applies, failed client authentication (401 invalid_client), each in full
+    // RFC 6749 Section 5.2 shape. The auth leg is omitted, not failed, when it does not apply.
+    const errorShape = decide(
+      replyDecision(malformed, rfc6749ErrorMatches(malformed, 400, "invalid_request")),
+      replyDecision(disabled, rfc6749ErrorMatches(disabled, 401, "invalid_token")),
+      ...(authLegApplies
+        ? [replyDecision(wrongSecret, rfc6749ErrorMatches(wrongSecret, 401, "invalid_client"))]
+        : [])
     );
     return {
       byRecord: {
         "7-1739-0": capture.attach(
           judgement(
-            "Malformed lifecycle request error response",
+            "Request-level lifecycle error responses",
             errorShape,
-            "The malformed request got a JSON error response with an error member.",
-            "The malformed request's error response was not a JSON error response with an error member.",
-            "A decoded error response to a malformed request"
+            "Each request-level failure got its RFC 6749 Section 5.2 JSON error response with the expected status and error code.",
+            "A request-level failure did not get its RFC 6749 Section 5.2 JSON error response with the expected status and error code.",
+            "Decoded error responses to the request-level failures"
           ),
           "lifecycle"
         ),
