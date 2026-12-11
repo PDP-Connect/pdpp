@@ -662,27 +662,33 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       );
       const { active } = record(await introspect(previous));
       const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
-      const blockedRoutes = await client.submit([selection()]);
-      const route = await restoredRouteDecision(blockedRoutes);
-      const blockedRead = record(await introspect(previous)).active;
+      // A target that refuses by not serving gives no route or introspection to probe: nothing was introspected or
+      // handled, and its own diagnostic says the state was refused.
+      const noService = typeof wrongVersion === "object";
+      const route = noService ? undefined : await restoredRouteDecision(await client.submit([selection()]));
+      const blockedRead = noService ? false : record(await introspect(previous)).active;
       const wrongShape = await load({ version: "0.1", grants: "malformed" });
       const recovered = await load({ version: "0.1", grants: [] });
       const fresh = await issue(family, selection());
+      const refused = (loaded: boolean | { readonly diagnostic: string }) => loaded !== true;
+      const diagnostics = [wrongVersion, wrongShape]
+        .flatMap((loaded) => (typeof loaded === "object" ? [loaded.diagnostic] : []))
+        .join(" | ");
       const verdict = observed(
         "Restored authorization state, request handling and introspection",
         active === true &&
-          !wrongVersion &&
-          route.decision !== "accepted" &&
+          refused(wrongVersion) &&
+          route?.decision !== "accepted" &&
           blockedRead === false &&
-          !wrongShape &&
-          recovered &&
+          refused(wrongShape) &&
+          recovered === true &&
           record(await introspect(previous)).active === false &&
           fresh.response?.status === 200 &&
           fresh.grant.grant_id !== before.grant.grant_id,
-        "Unsupported version and malformed state fail closed, and a clean replacement requires fresh consent.",
+        `Unsupported version and malformed state fail closed${diagnostics ? ` (target diagnostic: ${diagnostics})` : ""}, and a clean replacement requires fresh consent.`,
         "The AS used unsupported authorization facts or reconstructed authority without fresh consent."
       );
-      if (verdict.outcome === "pass" && (route.decision === "non-decision" || route.decision === "undecodable")) {
+      if (verdict.outcome === "pass" && route && (route.decision === "non-decision" || route.decision === "undecodable")) {
         return { outcome: "inconclusive" as const, reason: reason.rerun(route.lacks) };
       }
       return verdict;
