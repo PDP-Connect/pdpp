@@ -3877,6 +3877,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-51/two-stream-floors-bind-owner-approval",
+      "AS-15a/authorization-family-exact-review-and-stale-approval",
     ],
     gapNote:
       "Checks the exact floors on the approval artifact and revision input for two streams. Review how the deployed mutation validates the retained revision and detects stale approvals.",
@@ -4769,7 +4770,10 @@ const SECTION_6: readonly ClauseEntry[] = [
           "Changing eligibility after final review is staged and checking that the flow stays in review is a separate stale-check exchange.",
       },
     },
-    caseIds: ["AS-52/private-review-finishes-before-client-denial"],
+    caseIds: [
+      "AS-52/private-review-finishes-before-client-denial",
+      "AS-15a/authorization-family-exact-review-and-stale-approval",
+    ],
     gapNote:
       "An ineligibility result is observed during ordinary review. Change eligibility after the final review has been staged and capture the same ordering in the replacement flow.",
   },
