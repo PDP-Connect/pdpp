@@ -319,23 +319,41 @@ const horizonRetention = defineCase(
     const { token } = grant;
     const client = { stream: streams.primary, token };
     const currentOwner = { stream: streams.primary, token: owner };
-    const contexts = [
-      client,
-      { ...client, query: { fields: "title", order: "asc" } },
-      currentOwner,
-      {
-        ...currentOwner,
-        query: { fields: "id,title", "filter[created_at][gte]": "2026-01-01T00:00:00Z", order: "asc" },
-      },
-      { ...currentOwner, query: { view } },
-    ];
-    // A client's rows name the handle its grant serves (Core 1429); an owner's rows name the owner's own instance.
-    const handles = [
-      servedHandle(grant, instances.first),
-      servedHandle(grant, instances.first),
-      ...Array.from({ length: 3 }, () => instances.first),
-    ];
     const seen = new Observation("Unexpired retained and explicitly pruned visibility horizons", true);
+    // An owner read may take a range filter only on a field the stream's current metadata declares (Core 2241, 2234);
+    // where it declares none, that context does not exist and the others still judge the horizon.
+    const metadata = await seen.get(family, `/streams/${encodeURIComponent(streams.primary)}`, { token: owner });
+    const rangeOperators = object(object(object(metadata.json).query).range_filters).created_at;
+    const rangeDeclared = metadata.status === 200 && Array.isArray(rangeOperators) && rangeOperators.includes("gte");
+    if (metadata.status === 200 && !rangeDeclared) {
+      seen.expect(
+        true,
+        `The range filter context does not apply: the owner metadata of ${streams.primary} declares no created_at range filter, and Core 2241 says range filters "apply only to fields declared in \`query.range_filters\`".`,
+        "",
+        [metadata]
+      );
+    }
+    // A client's rows name the handle its grant serves (Core 1429); an owner's rows name the owner's own instance.
+    const clientHandle = servedHandle(grant, instances.first);
+    const entries: readonly { readonly context: Context; readonly handle: string }[] = [
+      { context: client, handle: clientHandle },
+      { context: { ...client, query: { fields: "title", order: "asc" } }, handle: clientHandle },
+      { context: currentOwner, handle: instances.first },
+      ...(rangeDeclared
+        ? [
+            {
+              context: {
+                ...currentOwner,
+                query: { fields: "id,title", "filter[created_at][gte]": "2026-01-01T00:00:00Z", order: "asc" },
+              },
+              handle: instances.first,
+            },
+          ]
+        : []),
+      { context: { ...currentOwner, query: { view } }, handle: instances.first },
+    ];
+    const contexts = entries.map((entry) => entry.context);
+    const handles = entries.map((entry) => entry.handle);
     const scope = { kind: "patch", stream: streams.primary, instanceId: instances.first, id: records.shared } as const;
     const opening = () => settleResourceRequests(contexts.map((context) => walk(family, seen, context, "beginning")));
     const start = fixture.now();
