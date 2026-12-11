@@ -19,6 +19,7 @@ import {
   subjectSha256,
 } from "../src/report/attestation.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
+import { publicAssessmentReport, SOURCE_CITATION } from "../src/report/publish.ts";
 import { reason as typedReason } from "../src/report/verdict.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { declarationFor } from "../src/requirements/declared-outcomes.ts";
@@ -623,7 +624,7 @@ const inapplicableDeclaration = (condition = conditionalTrigger.condition, sourc
   ],
 });
 const declaredPacket = (
-  declaration: ReturnType<typeof inapplicableDeclaration>,
+  declaration: NonNullable<Parameters<typeof buildAssessmentPlan>[0]["declarations"]>,
   conditionalResults: readonly Parameters<typeof assessPlan>[0]["results"][number][]
 ) => {
   const plan = buildAssessmentPlan({
@@ -714,4 +715,72 @@ test("a declared Not applicable never overrides an observation of the record", (
   });
   const mixed = fixtureAdmissions(report, intake, { plan });
   assert.equal(mixed.roles[0]?.registered.eligible, false);
+});
+
+// GOVERNANCE.md: results are published with the register entry, so the check must give the same standing on the public
+// view. The public view withholds private source citations; a declared Not applicable must still count as the record's own.
+const citedDeclaration = {
+  inapplicable: [
+    {
+      recordId: CONDITIONAL_RECORD.id,
+      condition: { coreLine: conditionalTrigger.coreLine, condition: conditionalTrigger.condition },
+      evidence: [
+        {
+          source: "packages/server/src/routes/pdpp-records.ts:64",
+          observation: "The route takes no such input (src/routes/pdpp-records.ts:70).",
+        },
+      ] as const,
+    },
+  ],
+};
+
+test("a declared Not applicable keeps its standing on the public view, which carries no source citation", () => {
+  const packet = declaredPacket(citedDeclaration, [unresolvedConditional]);
+  const view = publicAssessmentReport(packet.report);
+  const shown = view.records.find(({ record }) => record.id === CONDITIONAL_RECORD.id);
+  assert.ok(shown?.state === "not-applicable" && "evidence" in shown.basis);
+  assert.ok(JSON.stringify(view.records).includes("[code reference withheld]"));
+  assert.ok(!SOURCE_CITATION.test(JSON.stringify(view)));
+  assert.ok(shown.basis.evidence.every(({ source }) => source.trim() !== ""));
+  const full = fixtureAdmissions(packet.report, intake, { plan: packet.plan });
+  const publicView = fixtureAdmissions(view, intake, { plan: packet.plan });
+  assert.equal(full.roles[0]?.registered.eligible, true);
+  assert.equal(publicView.roles[0]?.registered.eligible, true);
+  assert.deepEqual(publicView.roles[0]?.registered.blockers, full.roles[0]?.registered.blockers);
+});
+
+test("the public view of a declared Not applicable still fails when its evidence or the plan's declaration differs", () => {
+  const packet = declaredPacket(citedDeclaration, [unresolvedConditional]);
+  const view = publicAssessmentReport(packet.report);
+  const altered = {
+    ...view,
+    records: view.records.map((row) =>
+      row.state === "not-applicable" && "evidence" in row.basis
+        ? {
+            ...row,
+            basis: {
+              ...row.basis,
+              evidence: [{ ...row.basis.evidence[0], observation: "The target never needs the action." }] as const,
+            },
+          }
+        : row
+    ),
+  };
+  const tampered = fixtureAdmissions(altered, intake, { plan: packet.plan });
+  assert.equal(tampered.roles[0]?.registered.eligible, false);
+  // A private report whose evidence was rewritten to the public form is not the declaration either way round.
+  const otherPlan = declaredPacket(
+    {
+      inapplicable: [
+        {
+          recordId: CONDITIONAL_RECORD.id,
+          condition: { coreLine: conditionalTrigger.coreLine, condition: conditionalTrigger.condition },
+          evidence: [{ source: "another/place.ts:1", observation: "Other." }] as const,
+        },
+      ],
+    },
+    [unresolvedConditional]
+  ).plan;
+  const wrongPlan = fixtureAdmissions(view, intake, { plan: otherPlan });
+  assert.equal(wrongPlan.roles[0]?.registered.eligible, false);
 });

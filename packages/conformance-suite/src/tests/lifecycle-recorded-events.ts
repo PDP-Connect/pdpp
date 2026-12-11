@@ -18,6 +18,7 @@ import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, T0 } from "./held-data.ts";
 import type { WireObject } from "./lifecycle-case.ts";
+import { replicaAbsent } from "./lifecycle-absent-path.ts";
 import {
   capabilityAbsent,
   entry,
@@ -90,7 +91,7 @@ const inFlightTakeover = lifecycleCase(
   "An AS introspection request decided on a promoted replica includes revocations acknowledged while the decision was pending.",
   "adapter-observed",
   async (fixture, _query, deployment) => {
-    const absent = capabilityAbsent(deployment, "lifecycle-replica");
+    const absent = await replicaAbsent(fixture, deployment);
     if (absent) {
       return absent;
     }

@@ -1109,6 +1109,10 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "oracle-discrimination.test.ts: issues optional and required declined streams in independent runs",
   },
   {
+    caseId: "RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
+    proof: "oracle-discrimination.test.ts: strips or discloses a unit essential to the amount",
+  },
+  {
     caseId: "RS-28/evidence-disclosure-is-stable-across-hidden-only-change",
     proof:
       "oracle-discrimination.test.ts: exposes a withheld identifier or changes claim type or count after a hidden edit",

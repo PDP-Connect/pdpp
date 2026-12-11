@@ -37,14 +37,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
     ),
   },
   "AS-29a/authorization-family-pairwise-identifiers": {
-    "7.4-2b": reason.fixture(
-      "second-subject",
-      "A second synthetic subject, to show the AS never reassigns an identifier to another subject."
-    ),
-    "7-1398-5": reason.fixture(
-      "multi-source-subject",
-      "More than one source and stream under one subject, to show instance handles are unique and scoped."
-    ),
     "AS-29b": reason.input(
       INPUT.statementList,
       "The AS's account of how it derives each identifier; no exchange shows a client cannot reverse one."

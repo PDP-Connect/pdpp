@@ -192,3 +192,80 @@ test("token re-delivery: the second exchange of one code is refused after the fi
     as.close();
   }
 });
+
+// --- 7.23-14 (Core 1823): "a restore or failover". The restore half decides; a declared-absent replica decides nothing.
+const FAILOVER = "7.23-14";
+const REPLICA_CASES = [
+  "AS-44/D1-stale-replica-never-promotes-obsolete-advance-election",
+  "AS-44/D1-in-flight-introspection-rechecks-history-at-takeover",
+];
+const replicaItems = plan.cases.filter(({ requirement }) => requirement.id === FAILOVER);
+const replicaLegacyId = (caseId: string) => `${caseId}@${FAILOVER}`;
+const replicaDeclared = {
+  path: "replica or failover of the authorization history",
+  discovery: { source: "https://as.example/.well-known/oauth-authorization-server", observation: "The AS metadata document names no replica or failover endpoint." },
+  refusal: { source: "packages/server/src/pdpp/replica-authorization.ts:175-190", observation: "Declared, not observable: no ordinary request can show that no replica exists." },
+};
+const replicaAbsentResult = (caseId: string, withPath: boolean): CaseResult =>
+  ({
+    caseId,
+    outcome: "not-applicable",
+    assertion: "x",
+    detail: "absent",
+    evidence: [],
+    applicability: {
+      condition: { coreLine: 1820, condition: "A replica or restored store may be unable to show that it includes those events (the replica half of the sentence)" },
+      evidence: [{ source: "declared", observation: "Declared absent." }],
+      recordEvidenceGap: "A deciding observation of a restored store, which the restore cases make.",
+      ...(withPath && { declaredAbsentPath: replicaDeclared }),
+    },
+  }) as never;
+
+test("7.23-14: a declared-absent replica decides nothing and the restore case decides the record", () => {
+  const legacyResults = legacyAssertionResults(
+    plan,
+    REPLICA_CASES.map((id) => replicaAbsentResult(id, true))
+  ).filter(({ caseId }) => REPLICA_CASES.some((id) => caseId === replicaLegacyId(id)));
+  assert.equal(legacyResults.length, 2);
+  for (const result of legacyResults) assert.ok(result.outcome === "not-applicable" && result.absentPath, JSON.stringify(result));
+  const rest = replicaItems.filter(({ caseId }) => !REPLICA_CASES.some((id) => caseId === replicaLegacyId(id))).map(({ caseId }) => {
+    const legacy = replicaItems.find((item) => item.caseId === caseId)?.legacy?.caseId ?? caseId;
+    return {
+      caseId,
+      outcome: "pass",
+      evidence,
+      testedOn: [{ assertion: "x", caseId: legacy, exchanges: [{ evidenceIndex: 1, operation: "GET /x", status: 200 }] }],
+    } as never as AssertionResult;
+  });
+  assert.ok(rest.length > 0);
+  const report = assessPlan({ subject, plan, results: [...legacyResults, ...rest] });
+  const row = report.records.find(({ record }) => record.id === FAILOVER);
+  assert.ok(row?.state === "selected");
+  assert.equal(row.verdict, "pass", JSON.stringify(row.reasons));
+  assert.equal(row.absentPaths?.length, 2);
+});
+
+test("7.23-14: a declared-absent replica with no path stays an Error", () => {
+  const [result] = legacyAssertionResults(plan, [replicaAbsentResult(REPLICA_CASES[0] as string, false)]).filter(
+    ({ caseId }) => caseId === replicaLegacyId(REPLICA_CASES[0] as string)
+  );
+  assert.equal(result?.outcome, "error");
+});
+
+import { replicaAbsent } from "../src/tests/lifecycle-absent-path.ts";
+
+const replicaDeployment = {
+  capabilities: { "lifecycle-replica": { supported: false, source: "packages/server/src/pdpp/replica-authorization.ts:175-190 keeps no history copy (Core 1820)." } },
+} as never;
+
+test("replicaAbsent: metadata that names no replica gives a declared absent path; one that names it is Not run", async () => {
+  const plain = await asServer(["authorization_code"], () => UNSUPPORTED);
+  try {
+    const verdict = await replicaAbsent(plain as never, replicaDeployment);
+    assert.ok(verdict?.outcome === "not-applicable");
+    assert.ok(verdict.outcome === "not-applicable" && verdict.applicability.declaredAbsentPath?.refusal.observation.startsWith("Declared, not observable"));
+  } finally {
+    plain.close();
+  }
+  assert.equal(await replicaAbsent({} as never, {} as never), undefined);
+});

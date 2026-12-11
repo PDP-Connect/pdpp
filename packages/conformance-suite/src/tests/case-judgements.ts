@@ -138,7 +138,10 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     ],
     sample: "Token and grant expiration as the binding signed-URL deadlines.",
   },
-  // RS-26b has no case: maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26). See SKIPPED_RECORD_DISCLOSURE_CASES.
+  "RS-26b": {
+    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
+    sample: "A numeric amount that cannot be disclosed independently of its withheld unit.",
+  },
   "RS-25d": {
     caseIds: ["RS-25/freshness-snapshot-survives-collection-between-sync-pages"],
     sample: "A sync continuation after collection, with a separately opened session that shows the new freshness.",
@@ -194,10 +197,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // records they decide (7-1403-4, 7-1403-5, 7-1376-4) carry no entry here; an entry would force every-record.
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
   "AS-29a/authorization-family-pairwise-identifiers": {
-    "7.4-2b":
-      "the exchange shows one client keeps its subject and instance identifiers across two grants; it cannot show the AS never reassigns an identifier to another subject, because the family holds one subject. A changed identifier still fails this record",
-    "7-1398-5":
-      "the exchange shows one client's instance handles stay the same and differ for a second client; it reads one stream of one source, so it cannot show each handle is unique across sources, names the same instance in every stream, or is scoped to issuer, subject and client. A shared handle still fails this record",
     "AS-29b":
       "the exchange sees two grants of one client keep the same subject.id and instance handles, but not whether a client can reverse the identifier; no probe derives the internal identifier from the client's value. A shared or changed identifier still fails this record",
     "AS-29c":

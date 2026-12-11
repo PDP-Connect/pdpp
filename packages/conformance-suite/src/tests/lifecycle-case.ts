@@ -19,7 +19,7 @@ import type {
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { inconclusive, notApplicable, notRun, suiteError } from "../harness/runner.ts";
-import type { CaseObservation, Evidence } from "../report/result.ts";
+import type { CaseObservation, DeclaredAbsentPath, Evidence } from "../report/result.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, HOUR as VIRTUAL_HOUR, T0 } from "./held-data.ts";
@@ -268,7 +268,8 @@ const OPTIONAL_LIFECYCLE_FEATURE = {
 
 export function capabilityAbsent(
   deployment: LifecycleDeployment,
-  name: keyof NonNullable<LifecycleDeployment["capabilities"]>
+  name: keyof NonNullable<LifecycleDeployment["capabilities"]>,
+  declaredAbsentPath?: DeclaredAbsentPath
 ): CaseVerdict | undefined {
   const claim = deployment.capabilities?.[name];
   if (!(claim?.supported === false && typeof claim.source === "string" && claim.source.trim())) {
@@ -281,6 +282,7 @@ export function capabilityAbsent(
       condition: { coreLine: optional.coreLine, condition: optional.condition },
       evidence: [{ source, observation: `The lifecycle deployment declaration identifies ${optional.feature} as absent, citing the product code above.` }],
       recordEvidenceGap: optional.gap,
+      ...(declaredAbsentPath && { declaredAbsentPath }),
     });
   }
   if (name !== "device-code" && name !== "token-redelivery") {
