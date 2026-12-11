@@ -158,7 +158,7 @@ const PRIVATE_EVIDENCE = "code-level evidence held by the reviewer";
  * text, a record's reasons, a declaration's reason, a signed or refused statement) carries a citation, whatever field it
  * sits in.
  */
-function withoutSourceCitations<T>(value: T): T {
+export function withoutSourceCitations<T>(value: T): T {
   if (typeof value === "string") {
     const withheld = (span: string) => (span.endsWith(".") ? `${CITATION_WITHHELD}.` : CITATION_WITHHELD);
     return value.replace(CITATION_SPANS, withheld) as T;
@@ -181,7 +181,26 @@ export function publicAssessmentReport(report: AssessmentReport): AssessmentRepo
   return withoutSourceCitations(projectPublicAssessment(report));
 }
 
-function projectPublicAssessment(report: AssessmentReport): AssessmentReport {
+/** The `AssertionEvidence` rows a public view shows for rows the plan declares, per the one projection the view uses. */
+export interface PublicEvidenceForm {
+  /** What the public view shows for one evidence row of a not-applicable record's basis. */
+  readonly basis: (item: AssertionEvidence, declaredAnswer: boolean) => AssertionEvidence;
+  /** What the public view shows for one assertion or violation evidence row. */
+  readonly evidence: (item: AssertionEvidence) => AssertionEvidence;
+  /** The text the view puts where it withholds a source it cannot show. */
+  readonly notice: string;
+  /** Whether the view withholds this source. */
+  readonly privateSource: (source: string) => boolean;
+}
+
+/**
+ * The one definition of how a public view shows an evidence row, built from the report the view is made from. The public
+ * view and the admissions check both use it: the check can then compare a public row with the plan's declaration through
+ * the same form, and a private row still has to equal the declaration exactly.
+ * A source is private when it is a citation or a source the implementation statement names as a fact; a public report no
+ * longer holds those fact sources, so from one the form treats only citations as private.
+ */
+export function publicEvidenceForm(report: AssessmentReport): PublicEvidenceForm {
   const statement = report.implementationStatement;
   const reviewer = statement?.reviewer?.trim();
   const notice = statement
@@ -194,6 +213,22 @@ function projectPublicAssessment(report: AssessmentReport): AssessmentReport {
     }
   }
   const privateSource = (source: string): boolean => targetSources.has(source) || SOURCE_CITATION.test(source);
+  const evidence = (item: AssertionEvidence): AssertionEvidence =>
+    withoutSourceCitations(privateSource(item.source) ? { observation: item.observation, source: notice } : item);
+  const basis = (item: AssertionEvidence, declaredAnswer: boolean): AssertionEvidence =>
+    declaredAnswer
+      ? withoutSourceCitations({
+          source: item.source,
+          observation: "Product's stated reason withheld in this public report.",
+        })
+      : evidence(item);
+  return { basis, evidence, notice, privateSource };
+}
+
+function projectPublicAssessment(report: AssessmentReport): AssessmentReport {
+  const statement = report.implementationStatement;
+  const form = publicEvidenceForm(report);
+  const { notice, privateSource } = form;
   const replaceEvidence = ({ observation }: AssertionEvidence): AssertionEvidence => ({
     observation,
     source: notice,
@@ -202,8 +237,7 @@ function projectPublicAssessment(report: AssessmentReport): AssessmentReport {
     [first, ...rest]: readonly [AssertionEvidence, ...AssertionEvidence[]],
     project: (entry: AssertionEvidence) => AssertionEvidence
   ): readonly [AssertionEvidence, ...AssertionEvidence[]] => [project(first), ...rest.map(project)];
-  const projectEvidence = (item: AssertionEvidence): AssertionEvidence =>
-    privateSource(item.source) ? replaceEvidence(item) : item;
+  const projectEvidence = form.evidence;
   const projectAssertion = (input: AssessedAssertion): AssessedAssertion => {
     const assertion = withoutFailureExchanges(input);
     switch (assertion.outcome) {
@@ -275,12 +309,7 @@ function projectPublicAssessment(report: AssessmentReport): AssessmentReport {
                   ...row.basis,
                   evidence: mapEvidence(
                     row.basis.evidence,
-                    row.declaredAnswer
-                      ? ({ source }) => ({
-                          source,
-                          observation: "Product's stated reason withheld in this public report.",
-                        })
-                      : projectEvidence
+                    (item) => form.basis(item, row.declaredAnswer !== undefined)
                   ),
                 }
               : projectRole(row.basis),
