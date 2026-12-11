@@ -9,6 +9,7 @@ import { compareCodePoints, compareRecordSortValues } from "../harness/record-or
 import type { FamilyCase } from "../harness/runner.ts";
 import { CaseStop } from "../harness/stop.ts";
 import { reason } from "../report/verdict.ts";
+import { measureOwnerExpansionOffer, whenOwnerExpansionNotOffered } from "./owner-expansion-offer.ts";
 import { measureOwnerFilterOffer, whenOwnerFiltersNotOffered } from "./owner-filter-offer.ts";
 import {
   dataOf,
@@ -227,12 +228,14 @@ class OwnerProbe extends Observation {
 
 /**
  * `ownerFilters` marks a case whose duties condition on the target offering owner filters (Core 2234). A refusal of
- * one valid exact owner filter, measured once for the whole group, excuses every record of the case.
+ * one valid exact owner filter, measured once for the whole group, excuses every record of the case. `ownerExpansion`
+ * does the same for the Core 2239 expansion capability: metadata that declares no `query.expand` and a refused
+ * `expand[]` request.
  */
 function ownerCase(
   slug: string,
   checks: readonly [readonly [string, Inspect], ...(readonly [string, Inspect])[]],
-  options: { readonly ownerFilters?: true } = {}
+  options: { readonly ownerFilters?: true; readonly ownerExpansion?: true } = {}
 ): FamilyCase<"resources"> {
   const ids: [string, ...string[]] = [checks[0][0], ...checks.slice(1).map(([id]) => id)];
   return {
@@ -245,6 +248,12 @@ function ownerCase(
         const offer = await measureOwnerFilterOffer(family, owner);
         if (offer.kind === "not-offered") {
           return { byRecord: whenOwnerFiltersNotOffered(ids, offer) };
+        }
+      }
+      if (options.ownerExpansion) {
+        const offer = await measureOwnerExpansionOffer(family, owner);
+        if (offer.kind === "not-offered") {
+          return { byRecord: whenOwnerExpansionNotOffered(ids, offer) };
         }
       }
       const checksByRecord = await Promise.all(
@@ -1022,13 +1031,13 @@ export const OWNER_QUERY_CASES = [
     ],
     { ownerFilters: true }
   ),
-  ownerCase("owner-relationship-capabilities", [["8.L2243a", relationship("structural")]]),
+  ownerCase("owner-relationship-capabilities", [["8.L2243a", relationship("structural")]], { ownerExpansion: true }),
   ownerCase("owner-expand-error-response", [["8.L2415a", invalidExpandError]]),
-  ownerCase("owner-expansion-cardinality", [["8.L2243b", relationship("limit")]]),
-  ownerCase("owner-same-instance-join", [["8.L2243c", relationship("instance")]]),
+  ownerCase("owner-expansion-cardinality", [["8.L2243b", relationship("limit")]], { ownerExpansion: true }),
+  ownerCase("owner-same-instance-join", [["8.L2243c", relationship("instance")]], { ownerExpansion: true }),
   ownerCase("owner-current-cursor-sort", [["8.L2245a", currentSort]]),
   syncProjectionCase,
   ownerCase("owner-sync-view-binding", [["8.L2253b", syncViewBinding]]),
-  ownerCase("owner-expansion-declaration", [["8.L2259b", relationship("undeclared")]]),
-  ownerCase("owner-current-expansion-scope", [["8.L2259c", relationship("scope")]]),
+  ownerCase("owner-expansion-declaration", [["8.L2259b", relationship("undeclared")]], { ownerExpansion: true }),
+  ownerCase("owner-current-expansion-scope", [["8.L2259c", relationship("scope")]], { ownerExpansion: true }),
 ] as const;

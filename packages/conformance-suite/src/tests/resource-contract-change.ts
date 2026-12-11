@@ -6,7 +6,9 @@ import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { exerciseProfile } from "./resource-extension-contracts.ts";
 import {
   dataOf,
@@ -54,7 +56,56 @@ async function openContractChange(target: ResourcesFamily) {
   return await open();
 }
 
+/** An identifier shaped like a contract that no Core 0.1 deployment is required to serve. */
+const UNOFFERED_CONTRACT = "0.2";
+
+/**
+ * A deployment with one HTTP contract has no later contract whose availability could move the default selection
+ * (Core 2482: "merely because a later document or another HTTP contract becomes available"). The absence is observed:
+ * an unversioned granted read selects `0.1`, and a read naming another contract identifier is refused
+ * `unsupported_version` with nothing selected and no data. A deployment that serves the other identifier needs
+ * `openContractChange`; this returns undefined for it.
+ */
+async function whenOnlyOneContract(target: ResourcesFamily): Promise<AssertionOutcome | undefined> {
+  const seen = new Observation("Default contract selection on a deployment that offers one HTTP contract", true);
+  const { token } = await grant(target);
+  const read = contractRead(seen, target, token);
+  const unversioned = await read(undefined, { limit: "1" });
+  const named = await read(UNOFFERED_CONTRACT, { limit: "1" });
+  const refused =
+    matchesResourceError(named, "unsupported_version") &&
+    named.headers.get("pdpp-version") === null &&
+    !Object.hasOwn(object(named.json), "data");
+  if (!(selected(unversioned, CORE) && refused)) {
+    return undefined;
+  }
+  const { trigger } = requirementRecord("8.17-8");
+  if (trigger.kind !== "optional-capability") {
+    throw new Error("8.17-8 no longer conditions on another HTTP contract.");
+  }
+  const label = (reply: PdppResponse) =>
+    `${reply.evidence.request.method} ${reply.evidence.request.url} (granted client token)`;
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      { source: label(unversioned), observation: `The unversioned read selected Core ${CORE}.` },
+      {
+        source: label(named),
+        observation: `A read naming ${UNOFFERED_CONTRACT} was refused HTTP ${named.status} unsupported_version with no PDPP-Version field and no data: no other HTTP contract is available (measured).`,
+      },
+    ],
+    exchanges: [unversioned.evidence, named.evidence],
+  };
+}
+
 const defaultStable = defineCase("default-contract-survives-enabling-a-later-contract", ["8.17-8"], async (target) => {
+  if (!target.openContractChange) {
+    const absent = await whenOnlyOneContract(target);
+    if (absent) {
+      return absent;
+    }
+  }
   const { family, secondContract, enable, close } = await openContractChange(target);
   try {
     const seen = new Observation("Default contract before and after later contract activation", true);
@@ -135,7 +186,9 @@ function judgeArm(
   crossContract: "second-contract" | "unsupported"
 ) {
   if (!arm) {
-    seen.unresolved("Each offered contract issuing a page cursor and a terminal cross-session token under the same grant");
+    seen.unresolved(
+      "Each offered contract issuing a page cursor and a terminal cross-session token under the same grant"
+    );
     return;
   }
   const { titles, records } = family.fixture.cast;
@@ -198,9 +251,6 @@ function judgeProfile(seen: Observation, captures: readonly ProfileCapture[]) {
 }
 
 type ProfileCapture = Awaited<ReturnType<typeof exerciseProfile>>["captures"][number];
-
-/** An identifier shaped like a contract that no Core 0.1 deployment is required to serve. */
-const UNOFFERED_CONTRACT = "0.2";
 
 /**
  * A deployment with one HTTP contract has no second contract to bind against, so the cross-contract
