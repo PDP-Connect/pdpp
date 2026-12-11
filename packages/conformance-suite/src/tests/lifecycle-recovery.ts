@@ -481,7 +481,9 @@ const recoveryDoesNotIssueGrant = lifecycleCase(
         )
       );
     }
-    await advance(fixture, clock, spent.tokenExpiresAt);
+    // The product reports the window's end in whole seconds; the query waits one second past it, as closedSingleUse in
+    // lifecycle-durability.ts does, so the answer is read after the product's own expiry instant.
+    await advance(fixture, clock, spent.tokenExpiresAt + 1000);
     if (!matches(entry(await query(spent), spent), "window_closed", "permitted")) {
       return notRun(
         reason.fixture(
