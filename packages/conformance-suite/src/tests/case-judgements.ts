@@ -193,6 +193,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "needs a rendered relative label (such as 'last month') with a frozen clock and time zone to compare against the exact bounds shown, and an owner artifact or adapter record that the AS verified the label for those bounds; no review the family reads shows a label, and without one there is no positive evidence either way",
   },
   "AS-29a/authorization-family-pairwise-identifiers": {
+    "7.4-2b":
+      "the exchange shows one client keeps its subject and instance identifiers across two grants; it cannot show the AS never reassigns an identifier to another subject, because the family holds one subject. A changed identifier still fails this record",
+    "7-1398-5":
+      "the exchange shows one client's instance handles stay the same and differ for a second client; it reads one stream of one source, so it cannot show each handle is unique across sources, names the same instance in every stream, or is scoped to issuer, subject and client. A shared handle still fails this record",
     "AS-29b":
       "the exchange sees two grants of one client keep the same subject.id and instance handles, but not whether a client can reverse the identifier; no probe derives the internal identifier from the client's value. A shared or changed identifier still fails this record",
     "AS-29c":

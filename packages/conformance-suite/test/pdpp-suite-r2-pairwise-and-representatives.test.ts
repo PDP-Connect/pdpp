@@ -68,9 +68,16 @@ test("the plan cites each group record in the pairwise case, or names it a state
   }
 });
 
-test("the honest stand-in passes the grantor, handle and identifier records the exchange observes", async () => {
-  for (const record of ["7-1390-4", "7-1390-10", "7.4-2b", "7-1398-5"]) {
+test("the honest stand-in passes the representative grantor records", async () => {
+  for (const record of ["7-1390-4", "7-1390-10"]) {
     assert.equal(await outcome("AS-29a", standIn(), record), "pass", record);
+  }
+});
+
+test("7.4-2b and 7-1398-5: one subject on one issuer cannot pass them, however clean its exchange", async () => {
+  // Core 1429 and 1398 scope an identifier to a subject and an issuer; a server holding one subject never varies either.
+  for (const record of ["7.4-2b", "7-1398-5"]) {
+    assert.equal(legacyOutcomeName(await outcome("AS-29a", standIn(), record)), "not-verified", record);
   }
 });
 
