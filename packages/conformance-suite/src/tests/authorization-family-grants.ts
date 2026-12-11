@@ -1554,21 +1554,25 @@ function sectionSevenRows(
       "The grant omits grantors, as the subject approved it.",
       "The grant names grantors although the subject approved it."
     ),
-    "7-1391-7": shapeRow(
-      !JSON.stringify(grant.extensions ?? {}).includes("https://pdpp.dev/processing/"),
-      "No extension carries a processing permission.",
-      "An extension carries a processing permission."
-    ),
+    "7-1391-7": {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "approved-processing-and-extension-witness",
+        "The ordinary grant has no approved processing permission alongside an independently supported extension."
+      ),
+    },
     "7-1397-5": shapeRow(
       everyStream(streams, hasConcreteName),
       "Every issued stream has a concrete name.",
       "An issued stream name is a wildcard or empty."
     ),
-    "7-1398-4": shapeRow(
-      everyStream(streams, hasUniqueHandles),
-      "Every issued stream lists unique, non-empty instance handles.",
-      "An issued stream repeats an instance handle or lists an empty one."
-    ),
+    "7-1398-4": everyStream(streams, hasUniqueHandles)
+      ? {
+          outcome: "not-run",
+          reason: reason.fixture("independent-multiple-instance-handles",
+            "A reviewed grant with at least two independently verified eligible instances of one stream."),
+        }
+      : shapeRow(false, "", "An issued stream repeats an instance handle or lists an empty one."),
     "7-1399-6": shapeRow(
       everyStream(streams, hasTopLevelFields),
       "Every issued field is a top-level field name.",
@@ -1744,13 +1748,16 @@ export function narrowingEffectStated(option: NarrowingOption, rendered: string)
   return { stated, notes };
 }
 
+/** Captured words without an independent semantic decision cannot prove a disposition. */
+export function independentDispositionJudgement(rendered: string, reviewed: boolean | undefined): boolean | undefined {
+  return rendered.trim() ? reviewed : false;
+}
+
 async function assessNarrowingDisclosure(
   family: AuthorizationFamily,
   grantId: string,
   view: Readonly<Record<NarrowingOption, string>>,
-  options: readonly NarrowingOption[],
-  /** Judge the owner's own text by Core 1530's sentences when the adapter names no reviewer. */
-  ownerText = false
+  options: readonly NarrowingOption[]
 ): Promise<AssertionOutcome> {
   const reviews = await Promise.all(
     options.map(async (option) => {
@@ -1759,11 +1766,7 @@ async function assessNarrowingDisclosure(
         return { option, complete: false, notes: [] as readonly string[] };
       }
       const reviewed = await family.reviewNarrowingDisclosure?.(grantId, option, rendered);
-      if (reviewed === undefined && ownerText) {
-        const judged = narrowingEffectStated(option, rendered);
-        return { option, complete: judged.stated, notes: [`${option} text: "${rendered}"`, ...judged.notes] };
-      }
-      return { option, complete: reviewed, notes: [] as readonly string[] };
+      return { option, complete: independentDispositionJudgement(rendered, reviewed), notes: [] as readonly string[] };
     })
   );
   const noted = reviews.flatMap(({ notes }) => notes).join("; ");
@@ -1987,18 +1990,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         `The pre-final narrowing review shows the just-issued grant as ${shownValue(view.readState)}, not active.`
       );
     }
-    // Core 2562: the owner's narrowing answer states the grant's read state and the effect of each option. That answer
-    // is the deciding exchange. An independent reviewer, when the target supplies one, can still fail the case on what it
-    // says; without one the answer's own read state and keep/delete statements decide it, never a reviewer input.
-    const reviewed = await assessNarrowingDisclosure(family, id, view, ["keep", "delete"]);
-    return reviewed.outcome === "not-run"
-      ? observed(
-          "Owner narrowing answer before the final choice, with the grant's read state and the keep and delete options",
-          view.keep.trim().length > 0 && view.delete.trim().length > 0,
-          "The owner's narrowing answer shows the grant as active and states the effect of keep and of delete.",
-          "The owner's narrowing answer does not state the effect of keep and of delete."
-        )
-      : reviewed;
+    return assessNarrowingDisclosure(family, id, view, ["keep", "delete"]);
   }),
   perRecordCase(
     [
@@ -3975,13 +3967,12 @@ export const AUTHORIZATION_GRANT_CASES = [
         text(old.grant.grant_id),
         reason.fixture("issued-grant-observation", "Original grant for the owner choice")
       );
-      // The owner's own review is the deciding answer, as for AS-46c: its text for this option is judged against Core
-      // 1530's stated effects when the adapter names no independent reviewer, and the request that opened it is kept.
+      // The pre-final capture is the input to independent semantic review; do not award a pass from phrases alone.
       const review = requiredObservation(
         await decidingRun(() => open(grantId)),
         reason.fixture("owner-narrowing-review", "Owner review before final confirmation")
       );
-      return assessNarrowingDisclosure(family, grantId, review, [option], true);
+      return assessNarrowingDisclosure(family, grantId, review, [option]);
     })
   ),
 
@@ -4006,7 +3997,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         text(old.body.access_token),
         reason.fixture("issued-grant-observation", "Old grant's access token")
       );
-      // The owner's own review is the deciding answer: AS-46c reads its text, not a reviewer's input.
+      // Capture the pre-final review before any action; independently grade its semantic content below.
       const interfaceReview = requiredObservation(
         await decidingRun(() => start(oldId)),
         reason.fixture("owner-narrowing-review", "Old grant narrowing review")
@@ -4046,7 +4037,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           )
         );
       }
-      const disclosure = await assessNarrowingDisclosure(family, oldId, interfaceReview, ["keep", "delete"], true);
+      const disclosure = await assessNarrowingDisclosure(family, oldId, interfaceReview, ["keep", "delete"]);
       return withExchangeEvidence(disclosure, await exchangeEvidence(old.response, reissued.response));
     }
   ),
