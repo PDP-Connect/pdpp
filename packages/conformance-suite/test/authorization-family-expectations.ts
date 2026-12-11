@@ -70,7 +70,6 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   { record: "AS-15c", reason: /A protocol decision for stale approval/u },
   { record: "7.2-15", reason: /A protocol decision for stale approval/u },
   { record: "7.2-17", reason: /A protocol decision for stale approval/u },
-  { record: "AS-31a", reason: /The retained consent evidence for the approved request/u },
   // One subject on one issuer: the client arm is an observed pass, and the subject and issuer arm is a statement slot.
   { record: "7.4-2b", reason: /only the subject or the issuer/u },
   { record: "7-1398-5", reason: /only the subject, the instance or the issuer/u },
