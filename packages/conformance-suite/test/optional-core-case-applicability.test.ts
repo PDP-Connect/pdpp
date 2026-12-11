@@ -79,13 +79,25 @@ test("P7-1 gates only on a digest-matched captured declaration, never an exercis
     kind: "tokens",
     openOwnerLifecycle() { opened++; throw new Error("Disposable fixture not included in this unit test"); },
   } as unknown as TokenLifecycleFamily;
-  const checked = async (securityEnding: ReturnType<typeof asCaptured>) => {
-    const outcomes = await runFamilyAssertions(probe, { families: { tokens: family }, applicability: { securityEnding } });
-    return outcomes.find(({ caseId }) => caseId.endsWith("@P7-1"));
-  };
+  const outcomesOf = (securityEnding: ReturnType<typeof asCaptured>) =>
+    runFamilyAssertions(probe, { families: { tokens: family }, applicability: { securityEnding } });
+  const checked = async (securityEnding: ReturnType<typeof asCaptured>) =>
+    (await outcomesOf(securityEnding)).find(({ caseId }) => caseId.endsWith("@P7-1"));
   const absent = await checked(asCaptured(false, false));
   assert.equal(absent?.outcome, "not-applicable");
   if (absent?.outcome === "not-applicable") assert.deepEqual(absent.condition, SECURITY_ENDING_CONDITION);
+  // Every record of Core's P7 row follows an AS-initiated ending: each binds only when one exists, under its own recorded condition.
+  const everyRecord = await outcomesOf(asCaptured(false, false));
+  for (const id of ["P7-1", "P7-2", "7.15-4b", "P7-3"]) {
+    const outcome = everyRecord.find(({ caseId }) => caseId.endsWith(`@${id}`));
+    const { trigger } = requirementRecord(id);
+    assert.equal(outcome?.outcome, "not-applicable", id);
+    assert.notEqual(trigger.kind, "unconditional", id);
+    if (outcome?.outcome === "not-applicable" && trigger.kind !== "unconditional") {
+      assert.equal(outcome.condition.coreLine, trigger.coreLine, id);
+      assert.equal(outcome.condition.condition, trigger.condition, id);
+    }
+  }
   assert.equal((await checked({ ...asCaptured(false, false), source: "" }))?.outcome, "not-run");
   assert.equal((await checked({ ...asCaptured(false, false), sha256: "0".repeat(64) }))?.outcome, "not-run");
   assert.equal((await checked(asCaptured(false, true)))?.outcome, "fail");
