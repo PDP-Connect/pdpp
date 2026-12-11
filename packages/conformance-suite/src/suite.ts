@@ -11,6 +11,7 @@ import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
 import { isMultiInstanceCondition, withMultiInstanceDeclaration } from "./report/multi-instance-applicability.ts";
+import { subjectSha256 } from "./report/attestation.ts";
 import type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
 import { assessPlan, buildAssessmentPlan, legacyAssertionResults, legacyLinkedRecords } from "./report/plan.ts";
 import type {
@@ -659,7 +660,10 @@ async function assembleRun({
         }),
       })
     : undefined;
-  const assessment = observed?.assessment;
+  const assessment = observed?.assessment && {
+    ...observed.assessment,
+    ...(report.target.subject && { subjectPinDigest: subjectSha256(report.target.subject) }),
+  };
   const assessedReport = withAssessedRecords(report, assessment);
   const family = observed?.family ?? [];
   const selected = rerun?.caseIds ?? options.group;

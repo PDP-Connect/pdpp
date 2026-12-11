@@ -64,7 +64,7 @@ export function attestationScreening(
   }
   const context = buildAttestationContext({
     now,
-    subject: json(flags.subject as string, "The subject pins file") as never,
+    subject: json(flags.subject as string, "The subject pins file"),
     trustRoot: json(flags["trust-root"] as string, "The trust root file"),
     ...(flags.revocations === undefined ? {} : { revocations: json(flags.revocations, "The revocation list") }),
   });

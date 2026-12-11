@@ -20,7 +20,7 @@ import { statementPayload, subjectSha256 } from "../src/report/attestation.ts";
 import type { AssessmentReport } from "../src/report/result.ts";
 import type { SubjectPins } from "../src/report/subject.ts";
 import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
-import startStandIn from "./fixtures/run-report-target.ts";
+import startStandIn, { SUBJECT_PINS } from "./fixtures/run-report-target.ts";
 import { legacyCounts, legacyRecord } from "./legacy-record-kit.ts";
 
 const NOT_VERIFIED = /\b\d+ not run\b/u;
@@ -108,11 +108,7 @@ describe("a normal run writes the four-outcome assessment next to the legacy rep
 
 describe("signed statements through the CLI entry point", () => {
   const hex = (seed: string) => createHash("sha256").update(seed).digest("hex");
-  const pins: SubjectPins = {
-    party: { id: "operator-app" },
-    artifactSha256: [hex("image")],
-    configSha256: hex("config"),
-  };
+  const pins: SubjectPins = SUBJECT_PINS;
   const otherPins: SubjectPins = { ...pins, artifactSha256: [hex("other")] };
   const signer = generateKeyPairSync("ed25519");
   const stranger = generateKeyPairSync("ed25519");

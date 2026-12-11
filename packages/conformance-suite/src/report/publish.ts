@@ -6,12 +6,12 @@
 // refused one shows with its reason. A statement never changes an outcome or the exit code.
 
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
-import type { AttestationContext, AttestedStatement } from "./attestation.ts";
-import { ed25519Verifier, screenAttestations } from "./attestation.ts";
+import type { AttestationContext, AttestedStatement, Refusal, RefusedStatement } from "./attestation.ts";
+import { ed25519Verifier, screenAttestations, subjectSha256 } from "./attestation.ts";
 import { withoutFailureExchanges } from "./failure-exchange.ts";
 import type { RecordResult, RoleBasis } from "./record-result.ts";
 import type { AssertionEvidence, AssessedAssertion, AssessmentReport } from "./result.ts";
-import type { SubjectPins } from "./subject.ts";
+import { readSubjectPins, type SubjectPins } from "./subject.ts";
 
 export class PublishInputError extends Error {}
 const SHA256_DIGEST = /^[a-f0-9]{64}$/u;
@@ -32,12 +32,12 @@ function keyTable(value: unknown, what: string): Record<string, string> {
 }
 
 /** Read a statements file: an array, or `{ "statements": [...] }`. Shape is checked by screening, not here. */
-export function readStatements(value: unknown): AttestedStatement[] {
+export function readStatements(value: unknown): unknown[] {
   const list = Array.isArray(value) ? value : record(value, "The statements file").statements;
   if (!Array.isArray(list)) {
     throw new PublishInputError("The statements file must hold an array of statements.");
   }
-  return list as AttestedStatement[];
+  return list;
 }
 
 /**
@@ -48,7 +48,7 @@ export function readStatements(value: unknown): AttestedStatement[] {
 export function buildAttestationContext(input: {
   readonly now: Date;
   readonly revocations?: unknown;
-  readonly subject: SubjectPins;
+  readonly subject: unknown;
   readonly trustRoot: unknown;
 }): AttestationContext {
   const root = record(input.trustRoot, "The trust root");
@@ -67,22 +67,70 @@ export function buildAttestationContext(input: {
   return {
     now: input.now,
     revokedStatementSha256: new Set(revoked),
-    subject: input.subject,
+    subject: readSubjectPins(input.subject),
     verifier: ed25519Verifier(signers, reviewers, principals),
   };
 }
 
-/** Screen `statements` against `report`. The result carries accepted statements, refusals and closed slots. */
+/** Stored screening is historical annotation, not verification in this render. */
+export function withoutStoredScreening(report: AssessmentReport): AssessmentReport {
+  const { slots: _slots, refused: _refused, attestationScreenedAt: _screenedAt, ...unscreened } = report;
+  return unscreened;
+}
+
+/** Refuse unreadable entries without keeping unknown input in the public report. */
+function readableStatement(value: unknown): AttestedStatement | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  const s = value as Record<string, unknown>;
+  if (
+    (s.kind !== "self-signed" && s.kind !== "reviewed") ||
+    ![s.signer, s.statement, s.issuedAt, s.expiresAt, s.subjectSha256].every((field) => typeof field === "string") ||
+    !Array.isArray(s.requirementIds) || !s.requirementIds.every((id) => typeof id === "string") ||
+    [s.signature, s.reviewSignature, s.reviewer].some((field) => field !== undefined && typeof field !== "string")
+  ) return undefined;
+  return { ...s, signature: s.signature ?? "" } as AttestedStatement;
+}
+
+function wrongRun(report: AssessmentReport, claimed: SubjectPins): string | undefined {
+  if (!report.subjectPinDigest) return "The run did not record subject pins.";
+  if (!SHA256_DIGEST.test(report.subjectPinDigest)) return "The run's recorded subject digest is malformed.";
+  return report.subjectPinDigest === subjectSha256(claimed)
+    ? undefined
+    : "The statement screen's subject pins disagree with the recorded run subject digest.";
+}
+
 export function screenAssessment(
   report: AssessmentReport,
-  statements: readonly AttestedStatement[],
+  statements: readonly unknown[],
   context: AttestationContext
 ): AssessmentReport {
-  const screened = screenAttestations(report, statements, context);
+  const valid: AttestedStatement[] = [];
+  const refused: RefusedStatement[] = [];
+  const refusal = (statement: AttestedStatement, why: Refusal) => {
+    const ids = statement.requirementIds.filter((id) => id.trim());
+    refused.push({ statement, refusals: ids.length > 0 ? ids.map((requirementId) => ({ ...why, requirementId })) : [why] });
+  };
+  const untrusted = withoutStoredScreening(report);
+  const mismatch = wrongRun(untrusted, context.subject);
+  for (const [index, raw] of statements.entries()) {
+    const statement = readableStatement(raw);
+    if (!statement) {
+      refusal({
+        kind: "self-signed", signer: `Statement ${index + 1}`, statement: "", signature: "",
+        requirementIds: [], issuedAt: "", expiresAt: "", subjectSha256: "",
+      }, { reason: "malformed", detail: "The entry is not a readable signed-statement record." });
+    } else if (mismatch) {
+      refusal(statement, { reason: "wrong-subject", detail: mismatch });
+    } else {
+      valid.push(statement);
+    }
+  }
+  if (mismatch) return { ...untrusted, refused };
+  const screened = screenAttestations(untrusted, valid, context);
   return {
     ...screened.report,
-    // A statement accepted for some slots still shows why it could not close the others.
     refused: [
+      ...refused,
       ...screened.refused,
       ...screened.accepted.flatMap(({ statement, refusedSlots }) =>
         refusedSlots.length > 0 ? [{ statement, refusals: refusedSlots }] : []

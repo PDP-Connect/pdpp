@@ -37,6 +37,17 @@ export function findingLines(item: Finding): string[] {
     [findingLabel(item), item.requirementId, `Core line ${item.coreLine}`, item.caseId, ...inline].join(" · "),
   ];
   lines.push(`  Core: ${item.coreText}`);
+  if ("observedPass" in item && item.observedPass) {
+    lines.push("  Measured part: PASS");
+  }
+  if ("observedEvidence" in item && item.observedEvidence) {
+    for (const evidence of item.observedEvidence) {
+      lines.push(`  Measured evidence: ${evidence.observation} (source: ${evidence.source})`);
+    }
+  }
+  if ("attestation" in item && item.attestation) {
+    lines.push(`  Statement part: ${item.attestation}`);
+  }
   if (item.provenanceNote) {
     lines.push(`  Evidence: ${item.provenanceNote}`);
   }

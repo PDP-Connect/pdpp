@@ -21,11 +21,17 @@ const capabilities: TargetCapabilities = {
 };
 
 export const CLOCK = Date.parse("2026-12-01T00:00:00Z");
+export const SUBJECT_PINS = {
+  party: { id: "operator-app" },
+  artifactSha256: ["a".repeat(64)],
+  configSha256: "b79606fb3afea5bd1609ed40b622142f1c98125abcfe89a76a661b0e8e343910",
+} as const;
 
 export default function target(): TargetAdapter {
   let peer: Awaited<ReturnType<typeof startClientFixture>> | undefined;
   const adapter = {
     targetId: "run-report stand-in",
+    subject: SUBJECT_PINS,
     targetVersion: "1",
     baseUrl: "http://127.0.0.1:1",
     roles: ["authorization-server"],

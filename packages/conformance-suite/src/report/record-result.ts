@@ -117,6 +117,8 @@ export interface AssessmentReport {
   readonly spec: typeof SPEC_SOURCE;
   readonly statementMismatch?: ImplementationStatementMismatch;
   readonly subject: AssessmentSubject;
+  /** Digest of deployment and configuration pins taken from this run's validated target. */
+  readonly subjectPinDigest?: string;
   readonly suite?: AssessmentSuite;
 }
 

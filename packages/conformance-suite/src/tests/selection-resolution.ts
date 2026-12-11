@@ -453,18 +453,17 @@ function observedOwnerInstance(
 }
 
 /**
- * Whether the client handle a grant holds maps to the fixture instance. The mapping comes from an independent RS or
- * target binding for the same grant (never from the handle's spelling). With no binding the mapping is not observable,
- * and the case that asks goes on to its own duty; only a binding that names another instance is a fault.
+ * Check the independently observed binding for this grant. No mapping or
+ * conflicting mappings leave the identity unobserved.
  */
 export function handleMapsToFixtureInstance(
   grant: ReturnType<typeof grantFrom>,
   fixture: SelectionFixture,
   bindings: readonly SelectionInstanceBinding[] | undefined,
   stream: string
-): boolean {
+): boolean | undefined {
   const mapped = observedOwnerInstance(grant, fixture.clientId, bindings, stream);
-  return mapped === undefined || mapped === fixture.instanceId;
+  return mapped === undefined ? undefined : mapped === fixture.instanceId;
 }
 
 /**
@@ -1040,6 +1039,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const grant = grantFrom(control.decision);
       const row = singleStream(grant?.streams);
+      const mapping = handleMapsToFixtureInstance(grant, fixture, control.decision.instanceBindings, name);
       const unmetControl = failedChecks({
         "the grant came from the fixture declaration": issuedFromFixtureDeclaration(grant),
         [`the grant names the compound stream (it names ${shownJson(row?.name)})`]: row?.name === name,
@@ -1048,13 +1048,18 @@ export const SELECTION_RESOLUTION_CASES = [
         [`the grant holds one client instance handle (it holds ${shownJson(row?.instance_ids)})`]: oneInstanceHandle(
           row?.instance_ids
         ),
-        "that handle maps to the fixture instance, by the independent binding for this grant":
-          handleMapsToFixtureInstance(grant, fixture, control.decision.instanceBindings, name),
+        "the independent binding does not name a different fixture instance": mapping !== false,
       });
       if (unmetControl.length > 0) {
         return fail(
           withUnmet("The canonical compound resource control did not issue the exact resource grant.", unmetControl)
         );
+      }
+      if (mapping === undefined) {
+        return notRun(reason.fixture(
+          "independent-grant-instance-binding",
+          "The ordinary compound-key control has no unambiguous independent grant-to-instance binding."
+        ));
       }
       let undecided = false;
       const refusals: SelectionOutcome[] = [];

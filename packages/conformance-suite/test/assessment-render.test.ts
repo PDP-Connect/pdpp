@@ -80,6 +80,22 @@ const report = buildAssessmentReport({
     },
   ],
 });
+test("a split record shows measured evidence and the separately screened statement", () => {
+  const split = {
+    ...report,
+    required: report.required.map((row) => row.caseId === "four/case" && row.outcome === "not-run"
+      ? { ...row, observedPass: true as const,
+          evidence: [{ source: "fixture", observation: "measured sub-condition" }] }
+      : row),
+    slots: [{ caseId: "four/case", requirementId: "four", label: "Attested, not reviewed" as const }],
+  };
+  for (const rendered of [renderAssessmentText(split), renderAssessmentMarkdown(split)]) {
+    assert.match(rendered, /Measured part: PASS/u);
+    assert.match(rendered, /measured sub-condition/u);
+    assert.match(rendered, /Statement part: Attested, not reviewed/u);
+  }
+});
+
 
 test("renders all findings and counts, and shows unscreened statements without crediting them", () => {
   for (const output of [

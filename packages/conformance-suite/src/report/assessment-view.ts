@@ -250,9 +250,12 @@ function verdictText(
   return `assessment incomplete (${undecided.length} undecided: ${byOwner("developer")} need an action from the developer, ${byOwner("suite")} need the suite, ${byOwner("programme")} need the programme)`;
 }
 
-function signedStatementLabel(screened: boolean, kind: string): string {
+function signedStatementLabel(screened: boolean, kind: string, signature: unknown): string {
+  if (typeof signature !== "string" || !signature.trim()) {
+    return "Drafted, unsigned (not counted)";
+  }
   if (!screened) {
-    return "Not screened, not counted";
+    return "Unverified (not screened, not counted)";
   }
   return kind === "reviewed" ? "Attested — reviewed" : "Attested, not reviewed";
 }
@@ -650,7 +653,7 @@ export function assessmentView(report: AssessmentReport) {
     ),
     screened: report.slots !== undefined,
     signedStatements: report.signedStatements.map((s) => ({
-      label: signedStatementLabel(report.slots !== undefined, s.kind),
+      label: signedStatementLabel(report.slots !== undefined, s.kind, s.signature),
       signer: assessmentText(s.signer),
       reviewer: s.kind === "reviewed" ? assessmentText(s.reviewer) : undefined,
       requirementIds: s.requirementIds.map(assessmentText),

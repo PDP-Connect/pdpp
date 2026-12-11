@@ -101,6 +101,10 @@
         "type": "object"
       }
     },
+    "subjectPinDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
     "attestationScreenedAt": {
       "type": "string"
     },

@@ -205,8 +205,10 @@ const withSuiteGap = (plan: AssessmentPlan): AssessmentPlan => {
     entries: plan.entries.map((planned, at) => (at === index ? gap : planned)),
   };
 };
-const assess = (plan: AssessmentPlan) =>
-  assessPlan({ subject: { id: "operator-app", version: "1", limits: ["synthetic data"] }, plan, results: [] });
+const assess = (plan: AssessmentPlan) => ({
+  ...assessPlan({ subject: { id: "operator-app", version: "1", limits: ["synthetic data"] }, plan, results: [] }),
+  subjectPinDigest: subjectSha256(SUBJECT),
+});
 
 describe("a statement is screened before the report shows it", () => {
   // No real plan leaves a duty without a case or a slot any more, so the unobserved duty is made by withSuiteGap.
@@ -253,7 +255,7 @@ describe("a statement is screened before the report shows it", () => {
     for (const [reason, candidate, overrides] of cases) {
       const published = screenAssessment(report, [candidate], context(overrides));
       assert.equal(published.slots?.length ?? 0, 0, reason);
-      assert.equal(published.slots?.length, 0, reason);
+      assert.equal(published.slots?.length, reason === "wrong-subject" ? undefined : 0, reason);
       assert.ok(
         published.refused?.some(({ refusals }) => refusals.some((r) => r.reason === reason)),
         reason
