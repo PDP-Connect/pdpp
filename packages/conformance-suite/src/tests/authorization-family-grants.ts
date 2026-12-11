@@ -4483,8 +4483,10 @@ export const AUTHORIZATION_GRANT_CASES = [
       issued.review.earlierSteps,
       reason.fixture("earlier-review-and-retained-consent", "Earlier consent display observation")
     );
+    // The display values read back through an owner route, else the retained terms' own list.
+    const display = await issued.review.retainedDisplay?.();
     const retained = requiredObservation(
-      await issued.review.retained(),
+      display ? { earlierDeclarationLabels: display, declarationLabel: display.find(({ member }) => member === "display.name") } : await issued.review.retained(),
       reason.fixture("earlier-review-and-retained-consent", "Retained consent evidence for the earlier approval")
     );
     const selected = earlier.filter(({ affectedChoice }) => affectedChoice);

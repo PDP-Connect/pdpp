@@ -84,6 +84,13 @@ export interface AuthorizationReview {
     readonly approve: (session: string, revision: string) => Promise<boolean>;
   };
   readonly retained: () => Promise<AuthorizationReviewTerms | null>;
+  /**
+   * The declaration display values the approval's retained consent evidence recorded, each with its member, the
+   * language the AS attributed and its exact text, read back through an owner route after the approval. Null when
+   * the evidence could not be read; omit the member when the target offers no such read. The earlier-step case reads
+   * this in place of `retained`, which carries whole review terms the read does not supply.
+   */
+  readonly retainedDisplay?: () => Promise<readonly DeclarationLabel[] | null>;
   readonly revision: string;
   /** A missing disclosureStatements projection means it was not observed. An empty array records an observed absence. */
   readonly shown: AuthorizationReviewTerms | null;

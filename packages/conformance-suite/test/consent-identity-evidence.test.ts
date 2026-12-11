@@ -296,6 +296,52 @@ for (const testCase of CONSENT_IDENTITY_CASES) {
   });
 }
 
+// A target that reads the retained display values back through an owner route supplies them as `retainedDisplay`;
+// its retained terms then carry no list of earlier labels of their own.
+function withRetainedDisplayRead(selection: SelectionFixture, read: readonly DeclarationLabel[]): SelectionFixture {
+  return {
+    ...selection,
+    submit: async (details, options) => {
+      const staged = await selection.submit(details, options);
+      if (!staged?.choose) {
+        return staged;
+      }
+      const choose = staged.choose;
+      return {
+        ...staged,
+        choose: async (choice) => {
+          const chosen = await choose(choice);
+          if (!(chosen && "review" in chosen)) {
+            return chosen;
+          }
+          const approve = chosen.review.approve;
+          return {
+            review: {
+              ...chosen.review,
+              approve: async () => {
+                const decision = await approve();
+                if (!decision) {
+                  return decision;
+                }
+                const { earlierDeclarationLabels: _own, ...terms } = decision.retained ?? {};
+                return { ...decision, retained: terms, retainedDisplay: read };
+              },
+            },
+          };
+        },
+      };
+    },
+  };
+}
+
+it("7.2-13 reads the retained display values an owner route returned, and fails when they omit the earlier text", async () => {
+  const caseId = "7.2-13/earlier-step-declaration-text-is-retained-or-bound-on-final-review";
+  const kept = await outcome(caseId, withRetainedDisplayRead(fixture(), [EARLIER]));
+  assert.equal(legacyOutcomeName(kept.outcome), "pass", legacyDetail(kept));
+  const dropped = await outcome(caseId, withRetainedDisplayRead(fixture(), []));
+  assert.equal(legacyOutcomeName(dropped.outcome), "fail", legacyDetail(dropped));
+});
+
 it("every audited retrieval fault is rejected by the case that reads the faulty part", async () => {
   const retrieval = "AS-48/retrieval-audit-shows-https-no-credentials-validated-hops-and-no-remote-schema";
   for (const defect of ["http-url", "connect-outside", "accept-outside", "accept-remote-schema"]) {
