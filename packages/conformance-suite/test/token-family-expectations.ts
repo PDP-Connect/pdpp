@@ -72,7 +72,6 @@ export const OPEN_UNDER_FAULT = [
 ] as const;
 /** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
 export const UNJUDGED_BY_DESIGN = [
-  "AS-20/token-family-no-single-use-refresh-token@S10-token-security-14",
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-20",
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21a",
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21b",

@@ -359,7 +359,12 @@ export function createFixtureGrants(
     };
   }
 
-  function refresh(token: string, clientId = client.id) {
+  /**
+   * The checks of a refresh exchange, then the issuance it admits. A refresh answers with both at once; the
+   * S10-token-security-14 fault reads the grant at admission and issues later from that read, as a check-then-act
+   * refresh does, so a family revocation sent at the same moment lands between the two and the late token still serves.
+   */
+  function admitRefresh(token: string, clientId = client.id) {
     const key = digest(token);
     const credential = credentials.get(key);
     if (
@@ -384,17 +389,24 @@ export function createFixtureGrants(
     if (!faultEnabled("AS-44c") && readState(family.state, clock()).read_state !== "active") {
       return;
     }
-    // S10-token-security-13 hands back the presented credential: nothing rotates, so the family keeps the same credential.
-    const { authorization_details, ...tokens } = accessResult(
-      family.state,
-      family,
-      faultEnabled("S10-token-security-13") ? token : undefined
-    );
-    // S10-token-security-15 keeps the presented credential current, so the successor it returned is not active.
-    if (faultEnabled("S10-token-security-15")) {
-      family.current = key;
-    }
-    return faultEnabled("AS-32") ? tokens : { ...tokens, authorization_details };
+    const read = faultEnabled("S10-token-security-14") ? { ...family.state } : family.state;
+    return () => {
+      // S10-token-security-13 hands back the presented credential: nothing rotates, so the family keeps the same credential.
+      const { authorization_details, ...tokens } = accessResult(
+        read,
+        family,
+        faultEnabled("S10-token-security-13") ? token : undefined
+      );
+      // S10-token-security-15 keeps the presented credential current, so the successor it returned is not active.
+      if (faultEnabled("S10-token-security-15")) {
+        family.current = key;
+      }
+      return faultEnabled("AS-32") ? tokens : { ...tokens, authorization_details };
+    };
+  }
+
+  function refresh(token: string, clientId = client.id) {
+    return admitRefresh(token, clientId)?.();
   }
 
   function recordReport(report: ClientFixtureReport) {
@@ -1119,6 +1131,7 @@ export function createFixtureGrants(
     owner,
     issueRecovery,
     refresh,
+    admitRefresh,
     lifecycle,
     revoke,
     readAccess,

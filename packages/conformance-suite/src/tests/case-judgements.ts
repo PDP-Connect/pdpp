@@ -318,8 +318,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the record duty applies only to a token with no expiration; the clean stand-in issues none, and the no-expiration omission is judged in S10-token-security-9 under its stated condition",
   },
   "AS-20/token-family-no-single-use-refresh-token": {
-    "S10-token-security-14":
-      "serialized refresh and family revocation needs a revocation that races a refresh; the suite sends one exchange at a time, so no interleaving is observed",
     "S10-token-security-20":
       "the upgrade rule concerns a bearer issued before an upgrade; the stand-in is a fresh instance with no pre-upgrade state, so no upgrade is observed",
     "S10-token-security-21a":
@@ -338,6 +336,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "S10-token-security-12/token-family-code-replay-refused": ALL,
   "AS-19a/token-family-concurrent-code-redemption": ALL,
+  "S10-token-security-14/token-family-refresh-races-family-revocation": ALL,
   // Its interruption control, `crashAfterNextRevocation`, stops the AS after every effect. The records that need a stop
   // between durable retention and the first effect (S10-revocation-16, S10-revocation-17, P4-7) are decided by
   // AS-44/P4-revocation-completes-after-durable-request-crash, which reads the lifecycle deployment's crash seams.

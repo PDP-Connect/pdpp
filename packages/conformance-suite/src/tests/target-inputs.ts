@@ -73,10 +73,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
     ),
   },
   "AS-20/token-family-no-single-use-refresh-token": {
-    "S10-token-security-14": reason.input(
-      INPUT.statementList,
-      "The implementer's account of how refresh issuance and family revocation are serialized; one exchange at a time cannot interleave them."
-    ),
     "S10-token-security-20": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
     "S10-token-security-21a": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
     "S10-token-security-21b": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
