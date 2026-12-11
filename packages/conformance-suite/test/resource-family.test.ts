@@ -125,10 +125,10 @@ test("new metadata, version, provenance, freshness and action probes name absent
         },
       },
       async (withoutFreshness) => {
+        // Freshness is optional (Core 2175): replies that decode and attach none make the duty Not applicable.
         const [result] = await runLegacyFamilyAssertions(freshness, { families: { resources: withoutFreshness } });
-        assert.ok(result?.outcome === "not-verified", JSON.stringify(result));
-        assert.equal(result.cause, "target");
-        assert.ok(result.missingInput.includes("optional freshness array"));
+        assert.equal(result?.outcome, "not-applicable", JSON.stringify(result));
+        assert.match(JSON.stringify(result), /When it attaches `freshness`/u);
       }
     );
   } finally {

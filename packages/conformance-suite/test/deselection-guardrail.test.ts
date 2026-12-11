@@ -127,6 +127,7 @@ const EXCUSABLE_BY_ITEM: Readonly<Record<string, readonly string[]>> = {
   ],
   freshness: ["8.5-4", "8.L2197a", "8.L2197b", "RS-25e"],
   "signed-blob-redirect": ["8.L2373a"],
+  expansions: ["8.12-35", "8.L2243a", "8.L2243b", "8.L2243c", "8.L2259b", "8.L2259c"],
   "token-revocation": ["S10-revocation-13"],
   "refresh-tokens": ["S10-token-security-13", "S10-token-security-15", "S10-token-security-6"],
 };

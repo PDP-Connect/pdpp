@@ -24,11 +24,13 @@ import {
 } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import type { CoreCondition } from "../requirements/catalog.ts";
 import { compareConsentTimes, isConsentTimeValue, parseRfc3339Instant } from "../source/consent-time.ts";
 import { normalizeGrant } from "./authorization-server.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
 import { object, rows } from "./record-wire.ts";
+import { observedClientFreshnessAbsence } from "./resource-metadata.ts";
 import { adjudicateRetainedProjection } from "./retained-projection.ts";
 
 const CORE_ACCESS = "https://pdpp.dev/data-access";
@@ -552,6 +554,88 @@ function freshnessMap(read: OperatorRead, authorized: readonly string[]): Map<st
   return freshnessSuccessTimes(freshness, authorized);
 }
 
+/** Core 2604, the condition of RS-25a to RS-25e, which the collection freshness cases cite. */
+const RS_25_ATTACH: CoreCondition = { coreLine: 2604, condition: "When it attaches `freshness`" };
+/** Core 2040, the condition of 8.5-4, the record `freshness-capability-is-discoverable` is linked to. */
+const GRANULARITY_ATTACH: CoreCondition = {
+  coreLine: 2040,
+  condition: "when the resource server attaches `freshness` to a client-token response",
+};
+
+/**
+ * A freshness case runs on the collection fixtures only when the resource server attaches `freshness`. Freshness is
+ * optional (Core 2175), and the ordinary client listing, stream metadata and record page show whether it is attached,
+ * so a server that attaches none makes the case Not applicable on what those requests returned, with no fixture.
+ * `record` names the record whose verdict the case also gives, when the plan reads one per record.
+ */
+function whenFreshnessAttached(
+  condition: CoreCondition,
+  freshnessCase: ConformanceCase,
+  record?: string
+): ConformanceCase {
+  return {
+    ...freshnessCase,
+    async run(context) {
+      const absent = await observedClientFreshnessAbsence(context, condition);
+      if (!absent) {
+        return freshnessCase.run(context);
+      }
+      return record ? { ...absent, byRecord: { [record]: absent } } : absent;
+    },
+  };
+}
+
+/** Core 2494, the condition of 8.17-20, which the reusable-representation case cites. */
+const REUSABLE_VERSIONED: CoreCondition = {
+  coreLine: 2494,
+  condition: "If a response is reusable by an HTTP cache and its representation depends on `PDPP-Version`",
+};
+
+/**
+ * `Vary: PDPP-Version` binds only a response an HTTP cache may reuse. The ordinary client stream listing, stream
+ * metadata and record page each state `Cache-Control: no-store`, which no cache may reuse. When all three decode and
+ * state it, the duty does not arise and the case is Not applicable on those answers. A reusable or unlabelled response,
+ * or a read that fails, leaves the case on its own route; undefined.
+ */
+async function observedNoReusableResponse({
+  adapter,
+  path,
+  streams,
+}: Pick<CaseContext, "adapter" | "path" | "streams">): Promise<CaseVerdict | undefined> {
+  const [stream] = streams;
+  const grant = stream && (await adapter.issueGrant({ streams: [{ name: stream.name, fields: stream.fields }] }));
+  if (!(stream && grant)) {
+    return undefined;
+  }
+  const name = encodeURIComponent(stream.name);
+  const evidence: Evidence[] = [];
+  const observed: { readonly source: string; readonly observation: string }[] = [];
+  for (const target of [path("/streams"), path(`/streams/${name}`), path(`/streams/${name}/records`)]) {
+    // biome-ignore lint/performance/noAwaitInLoops: the three reads are independent, and a failed one ends the loop.
+    const response = await requestCore(adapter.baseUrl, target, { token: grant.accessToken });
+    evidence.push(response.evidence);
+    const control = response.headers.get("cache-control") ?? "";
+    if (response.status !== 200 || !tokens([control]).includes("no-store")) {
+      return undefined;
+    }
+    observed.push({ source: `GET ${target}`, observation: `HTTP 200; Cache-Control: ${control}.` });
+  }
+  return notApplicable(
+    "Every sampled client response states Cache-Control: no-store, so no response is reusable by an HTTP cache and none needs `Vary: PDPP-Version`.",
+    { condition: REUSABLE_VERSIONED, evidence: observed as [(typeof observed)[number], ...typeof observed] },
+    evidence
+  );
+}
+
+function whenAResponseIsReusable(reusableCase: ConformanceCase): ConformanceCase {
+  return {
+    ...reusableCase,
+    async run(context) {
+      return (await observedNoReusableResponse(context)) ?? reusableCase.run(context);
+    },
+  };
+}
+
 type CollectionFreshness = NonNullable<OperatorHttpFixture["freshness"]>;
 
 function attachedFreshness(capture: OperatorRead) {
@@ -564,7 +648,7 @@ function collectionFreshnessCase(
   assertion: string,
   judge: (fixture: CollectionFreshness) => CaseVerdict
 ): ConformanceCase {
-  return operatorCase(
+  const own = operatorCase(
     "RS-25",
     slug,
     assertion,
@@ -579,6 +663,7 @@ function collectionFreshnessCase(
           ),
     observeCollectionFixture
   );
+  return whenFreshnessAttached(slug === "freshness-capability-is-discoverable" ? GRANULARITY_ATTACH : RS_25_ATTACH, own);
 }
 
 function collectionInventory({ instances }: CollectionFreshness): readonly string[] | undefined {
@@ -1159,7 +1244,7 @@ export const OPERATOR_HTTP_CASES = [
           );
     }
   ),
-  operatorCase(
+  whenAResponseIsReusable(operatorCase(
     "RS-11",
     "reusable-versioned-representations-vary-by-contract",
     "Two captured reusable HTTP representations selected by distinct supported contracts vary on PDPP-Version.",
@@ -1217,7 +1302,7 @@ export const OPERATOR_HTTP_CASES = [
         ? pass([...readEvidence(first), ...readEvidence(other)])
         : fail("A reusable representation omitted PDPP-Version from Vary.");
     }
-  ),
+  )),
   operatorCase(
     "RS-11",
     "incompatible-list-format-keeps-its-own-http-version",
@@ -1671,13 +1756,13 @@ export const OPERATOR_HTTP_CASES = [
         : fail("Client last_success_at disagreed with the truncated completion time of the committed collection.");
     }
   ),
-  freshnessPageCase(
+  whenFreshnessAttached(RS_25_ATTACH, freshnessPageCase(
     "freshness-covers-instances-absent-from-record-pages",
     "Populated and empty client record pages that attach freshness include every granted instance, with null for a never-collected instance.",
     comparePageFreshness
-  ),
+  )),
   liveFreshnessPageMembershipCase,
-  operatorCase(
+  whenFreshnessAttached(RS_25_ATTACH, operatorCase(
     "RS-25",
     "freshness-snapshot-survives-collection-between-sync-pages",
     "A continuation repeats the first page's freshness snapshot while a new synchronization observes committed progress.",
@@ -1737,7 +1822,7 @@ export const OPERATOR_HTTP_CASES = [
           : verdict;
       return { ...verdict, byRecord: { "RS-25d": record } };
     }
-  ),
+  ), "RS-25d"),
   operatorCase(
     "RS-11",
     "recognized-retained-grant-schema-survives-current-declaration-change",

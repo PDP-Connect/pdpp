@@ -311,6 +311,26 @@ const noVerdict = defineCase(
         [reply]
       );
     }
+    // Freshness is optional (Core 2175): the listing, stream metadata and record page all decode and none attaches it.
+    const surfaces = [
+      [listing, listed ?? {}],
+      [metadata, object(metadata.json)],
+      [page, object(page.json)],
+    ] as const;
+    if (!observed && surfaces.every(([reply, body]) => reply.status === 200 && Object.keys(body).length > 0 && !Object.hasOwn(body, "freshness"))) {
+      return {
+        outcome: "not-applicable",
+        condition: { coreLine: 2604, condition: "When it attaches `freshness`" },
+        evidence: [
+          { source: "Freshness on ordinary client stream and record surfaces", observation: "The client stream listing, stream metadata and record page decoded and none carries a `freshness` member, so the resource server attaches none." },
+          ...surfaces.map(([reply]) => ({
+            source: `${reply.evidence.request.method} ${reply.evidence.request.url}`,
+            observation: `HTTP ${reply.status}; the decoded body carries no \`freshness\` member.`,
+          })),
+        ],
+        exchanges: surfaces.map(([reply]) => reply.evidence),
+      };
+    }
     if (!observed) {
       return seen.unobservable(
         reason.fixture(

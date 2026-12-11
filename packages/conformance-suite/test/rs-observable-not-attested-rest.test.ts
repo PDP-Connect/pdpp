@@ -16,7 +16,8 @@ import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspect
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyRecord } from "./legacy-record-kit.ts";
 
-const LOCAL_EQUIVALENT = /local equivalent/u;
+const LOCAL_EQUIVALENT = /local-equivalent/u;
+const RESOURCES_FAMILY = /The resources family/u;
 const RECORD_OR_PRODUCER = /record|producer/iu;
 const CONTEXT_OR_REVISION = /contexts|revision/iu;
 const PURPOSE = "https://pdpp.dev/purpose/personalization";
@@ -134,16 +135,18 @@ function coLocated(): TargetAdapter {
 }
 
 test("co-location does not exempt Core client grant binding or the observable typed window", async () => {
-  for (const slug of [
-    "/separated-core-client-context-carries-approved-bindings",
-    "/separated-date-window-uses-introspected-constraint",
-  ]) {
+  // The bindings case has no local route and says why in the local-equivalent wording; the typed-window case takes its
+  // local route and, without a resources family, names the family it needs (`NO_FAMILY` in separated-local.ts).
+  for (const [slug, stop] of [
+    ["/separated-core-client-context-carries-approved-bindings", LOCAL_EQUIVALENT],
+    ["/separated-date-window-uses-introspected-constraint", RESOURCES_FAMILY],
+  ] as const) {
     const probe = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) => caseId.endsWith(slug));
     assert.ok(probe);
     // biome-ignore lint/performance/noAwaitInLoops: each distinct Core claim is read against its own fresh role fixture.
     const result = await runCase(probe, makeContext(coLocated(), []));
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", probe.caseId);
-    assert.match(legacyDetail(result), LOCAL_EQUIVALENT);
+    assert.match(legacyDetail(result), stop);
   }
 });
 

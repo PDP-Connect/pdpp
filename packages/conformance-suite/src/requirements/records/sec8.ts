@@ -1978,10 +1978,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "A relation is structurally present if listed under `relationships`, but it is only expandable if declared under `query.expand`.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2228,
-      capability: "owner-current-capability-reads",
-      condition:
-        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
+      coreLine: 2239,
+      capability: "owner-current-capability-expansion",
+      condition: "Owner-token current-capability reads MAY use declared expansion against current serving metadata",
     },
   },
   {
@@ -1994,10 +1993,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "`expand_limit[{relation}]` is only valid for declared `has_many` relations.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2228,
-      capability: "owner-current-capability-reads",
-      condition:
-        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
+      coreLine: 2239,
+      capability: "owner-current-capability-expansion",
+      condition: "Owner-token current-capability reads MAY use declared expansion against current serving metadata",
     },
   },
   {
@@ -2010,10 +2008,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "Expansion joins only related records in the parent record's instance.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2228,
-      capability: "owner-current-capability-reads",
-      condition:
-        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
+      coreLine: 2239,
+      capability: "owner-current-capability-expansion",
+      condition: "Owner-token current-capability reads MAY use declared expansion against current serving metadata",
     },
   },
   {
@@ -2333,10 +2330,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "For an owner-token current-capability read, requesting an undeclared relation returns 400 `invalid_expand`.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2228,
-      capability: "owner-current-capability-reads",
-      condition:
-        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
+      coreLine: 2239,
+      capability: "owner-current-capability-expansion",
+      condition: "Owner-token current-capability reads MAY use declared expansion against current serving metadata",
     },
   },
   {
@@ -2349,10 +2345,9 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     text: "Expansion never widens the current owner read scope.",
     trigger: {
       kind: "optional-capability",
-      coreLine: 2228,
-      capability: "owner-current-capability-reads",
-      condition:
-        "Owner-token current-capability reads MAY support exact and declared range filters, `view`, and declared expansion",
+      coreLine: 2239,
+      capability: "owner-current-capability-expansion",
+      condition: "Owner-token current-capability reads MAY use declared expansion against current serving metadata",
     },
   },
   {

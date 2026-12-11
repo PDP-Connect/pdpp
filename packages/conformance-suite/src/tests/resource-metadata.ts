@@ -257,6 +257,20 @@ function freshnessCase(
   };
 }
 
+/**
+ * Freshness is optional (Core 2175), and the duties of RS-25 begin only once the resource server attaches it. The
+ * ordinary client stream listing, stream metadata and record page answer whether it does. When all three decode and none
+ * carries a `freshness` member, the duty does not arise: Not applicable under `condition`, with those exchanges.
+ * Otherwise (freshness is attached, or a surface could not be read) the case keeps its own route; undefined.
+ */
+export async function observedClientFreshnessAbsence(
+  context: CaseContext,
+  condition: CoreCondition
+): Promise<CaseVerdict | undefined> {
+  const capture = await observeClientFreshness(context);
+  return capture.kind === "absent" ? freshnessAbsent(condition, capture.evidence) : undefined;
+}
+
 function freshnessIntervalCase(
   slug: string,
   assertion: string,
