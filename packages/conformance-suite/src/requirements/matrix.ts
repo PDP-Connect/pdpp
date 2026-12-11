@@ -12840,16 +12840,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "the deployment supports browser cross-origin Core clients",
     observable: "client-capture",
-    partial: {
-      "resource-server": {
-        scope: "distinct",
-        reason:
-          "A cross-origin preflight from an origin the deployment does not authorize, to check PDPP-Version does not broaden which origins are allowed.",
-      },
-    },
     caseIds: ["RS-11/authorized-browser-preflight-and-read-permit-version"],
-    gapNote:
-      "Checks one independently approved loopback browser origin and credential policy using ordinary OPTIONS and Core GET. Other origin policies and browser runtime behavior require deployment evidence.",
   },
   {
     clauseId: "8.17-22",

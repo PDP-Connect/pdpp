@@ -1320,9 +1320,36 @@ export const OPERATOR_HTTP_CASES = [
         const permitted = tokens([headers.get(field) ?? ""]);
         return permitted.includes(name) || (allowWildcard && !browser.credentialed && permitted.includes("*"));
       };
+      // Core 2494 asks that permitting PDPP-Version not broaden which origins or credentials the deployment authorizes.
+      // For the approved origin and for one origin nobody approved, the same preflight without PDPP-Version in the
+      // requested headers is the control: its origin and credential answers must equal those of the version preflight,
+      // and an unapproved origin must stay refused unless the deployment's own policy allows any origin.
+      const stranger = "https://unapproved-origin.example";
+      const preflightFor = (originHeader: string, requested: string) =>
+        request(target.origin, endpoint.pathname, {
+          method: "OPTIONS",
+          redirect: "manual",
+          headers: {
+            Origin: originHeader,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": requested,
+          },
+        });
+      const originAnswer = (headers: Headers) =>
+        [headers.get("Access-Control-Allow-Origin"), headers.get("Access-Control-Allow-Credentials")].join("|");
+      const approvedWithout = await preflightFor(browser.origin, "authorization");
+      const strangerWith = await preflightFor(stranger, "authorization, pdpp-version");
+      const strangerWithout = await preflightFor(stranger, "authorization");
+      const strangerAnswer = strangerWith.headers.get("Access-Control-Allow-Origin");
+      const notBroadened =
+        originAnswer(approvedWithout.headers) === originAnswer(preflight.headers) &&
+        originAnswer(strangerWithout.headers) === originAnswer(strangerWith.headers) &&
+        (browser.policyAllowsAnyOrigin || (strangerAnswer !== stranger && strangerAnswer !== "*")) &&
+        !(browser.credentialed === false && strangerWith.headers.get("Access-Control-Allow-Credentials") === "true");
       const supported =
         preflight.status >= 200 &&
         preflight.status < 300 &&
+        notBroadened &&
         allowsOrigin(preflight.headers) &&
         allowsHeader(preflight.headers, "Access-Control-Allow-Headers", "pdpp-version", true) &&
         allowsHeader(preflight.headers, "Access-Control-Allow-Headers", "authorization", false);
@@ -1332,9 +1359,9 @@ export const OPERATOR_HTTP_CASES = [
         allowsOrigin(read.headers) &&
         read.headers.get(PDPP_VERSION_HEADER) === CORE_HTTP_VERSION &&
         allowsHeader(read.headers, "Access-Control-Expose-Headers", "pdpp-version", true)
-        ? pass([preflight.evidence, read.evidence])
+        ? pass([preflight.evidence, read.evidence, approvedWithout.evidence, strangerWith.evidence, strangerWithout.evidence])
         : fail(
-            "The approved browser origin did not receive the required version request and response header permissions."
+            "The approved browser origin did not receive the required version request and response header permissions without the version permission changing which origins or credentials were authorized."
           );
     }
   ),
