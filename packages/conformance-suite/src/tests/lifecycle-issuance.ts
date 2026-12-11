@@ -27,7 +27,7 @@ import {
   tokenDecision,
   type TokenDecision,
 } from "./lifecycle-case.ts";
-import { measuredAbsentPath } from "./lifecycle-absent-path.ts";
+import { measuredAbsentPath, packagesAbsentPath } from "./lifecycle-absent-path.ts";
 
 /** The owner's ordinary revocation, acknowledged by the product. No clock is moved: the restore that follows is judged on its answers. */
 async function revokeForRestore(fixture: LifecycleFixture, grant: Pick<LifecycleGrantFixture, "grantId">): Promise<boolean> {
@@ -280,15 +280,59 @@ const restoredWrite = lifecycleCase(
   { restores: "database-only" }
 );
 
+/** The no-package reading of the fan-out duty: a grant read directly with its own token, revoked, then restored as live. */
+async function directReadAfterRestore(
+  fixture: LifecycleFixture,
+  deployment: Parameters<typeof restoreFromBackup>[2],
+  adapter: Parameters<typeof restoreFromBackup>[1]
+): Promise<CaseVerdict> {
+  if (!(fixture.read && fixture.captureMain && fixture.restoreMain)) {
+    return lifecycleControlGap(
+      fixture,
+      ["read", "captureMain", "restoreMain"],
+      "No direct read and declared snapshot controls."
+    );
+  }
+  const grant = await fixture.issue({});
+  if (!grant || (await fixture.read(grant.accessToken)) !== 200) {
+    return notRun(reason.fixture("successful-direct-read", "No successful direct read before revocation."));
+  }
+  const snapshot = await fixture.captureMain();
+  if (!(await revokeForRestore(fixture, grant))) {
+    return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
+  }
+  const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, grant.grantId, "database-only");
+  if (stopped) {
+    return stopped;
+  }
+  const logged = fixture.exchanges?.().length ?? 0;
+  const { value: status, exchanges } = await recorded(fixture, async () => (await fixture.read?.(grant.accessToken)) ?? 0);
+  if (status >= 200 && status < 300) {
+    return fail("A direct read revived a revoked grant's read authority after the restore.");
+  }
+  const answered = fixture.exchanges?.().slice(logged).at(-1);
+  const failedClosed =
+    status === 503 &&
+    object(answered?.body).error === "temporarily_unavailable" &&
+    Boolean(answered?.headers?.some(([name]) => name.toLowerCase() === "retry-after"));
+  return refusedByStatus(status) || failedClosed
+    ? pass(exchanges)
+    : inconclusive("The direct read after the restore was neither served nor refused with a client error.");
+}
+
 const restoredPackageFanout = lifecycleCase(
   "AS-44",
   "D1a-package-fanout-cannot-revive-revoked-child",
-  "D1a. Direct package fan-out fails for a revoked child restored as live in the main store.",
+  "D1a. Direct package fan-out fails for a revoked child restored as live in the main store; with no packages, an ordinary grant's direct read fails the same way.",
   "protocol-visible",
   async (fixture, _query, deployment, _metadata, adapter) => {
-    const absent = capabilityAbsent(deployment, "packages");
+    // A deployment with no grant packages has no fan-out to revive. The duty (a restore must not reopen reads under a
+    // grant whose revocation was acknowledged) is then read on an ordinary grant's own direct read.
+    const absent = await packagesAbsentPath(fixture, deployment);
     if (absent) {
-      return absent;
+      return "stopped" in absent
+        ? absent.stopped
+        : directReadAfterRestore(fixture, deployment, adapter);
     }
     if (!(fixture.issuePackage && fixture.readPackageChild && fixture.captureMain && fixture.restoreMain)) {
       return lifecycleControlGap(

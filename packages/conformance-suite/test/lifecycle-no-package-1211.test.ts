@@ -1,0 +1,59 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A deployment with no grant packages (declared, and its metadata advertises none): the fan-out duty is read on an
+// ordinary grant's direct read (Core 1817, 1820 apply to any read, not only a package), and a package scenario's Not
+// applicable carries a declared absent path so it decides nothing for a record whose trigger it does not match.
+
+import assert from "node:assert/strict";
+import { it } from "node:test";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { ConformanceCase } from "../src/harness/runner.ts";
+import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
+import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
+import { json, lifecycleTarget, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
+
+const ALL: readonly ConformanceCase[] = [...LIFECYCLE_ISSUANCE_CASES, ...LIFECYCLE_DURABILITY_CASES];
+const find = (suffix: string): ConformanceCase => {
+  const found = ALL.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+  assert.ok(found, suffix);
+  return found;
+};
+const declared = (target: TargetAdapter, capabilities: Record<string, { supported: boolean; source: string }>) => ({
+  ...target,
+  lifecycleDeployment: { ...(target.lifecycleDeployment as NonNullable<TargetAdapter["lifecycleDeployment"]>), capabilities },
+});
+const NO_PACKAGES = { packages: { supported: false, source: "packages/core/src/pdpp-http/pdpp-auth.ts:1098: one grant per authorization" } };
+const noPackageEndpoint = async (request: { url: string }, forward: () => Promise<Response>) => {
+  if (!request.url.includes(".well-known")) return null;
+  const real = await forward();
+  const body = (await real.json()) as Record<string, unknown>;
+  Reflect.deleteProperty(body, "pdpp_package_disconnect_endpoint");
+  return json(real.status, body);
+};
+
+it("no packages: the fan-out case reads the revoked grant directly after the restore and passes", async () => {
+  const result = await runWithWireEdit(find("D1a-package-fanout-cannot-revive-revoked-child"), declared(lifecycleTarget(), NO_PACKAGES), noPackageEndpoint);
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
+it("no packages: a restore that revives the revoked grant fails the direct read", async () => {
+  const result = await runWithWireEdit(
+    find("D1a-package-fanout-cannot-revive-revoked-child"),
+    declared(lifecycleTarget(undefined, "restore-revives"), NO_PACKAGES),
+    noPackageEndpoint
+  );
+  assert.equal(result.outcome, "fail", result.detail ?? "");
+});
+
+it("no packages: the package scenario's Not applicable carries a declared absent path (declared, not observable)", async () => {
+  const result = await runWithWireEdit(
+    find("P1a-partial-package-delete-preserves-recorded-clocks"),
+    declared(lifecycleTarget(), NO_PACKAGES),
+    noPackageEndpoint
+  );
+  assert.equal(result.outcome, "not-applicable", result.detail ?? "");
+  const text = JSON.stringify(result);
+  assert.match(text, /declaredAbsentPath/u);
+  assert.match(text, /Declared, not observable/u);
+});
