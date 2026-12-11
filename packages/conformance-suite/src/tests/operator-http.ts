@@ -122,7 +122,17 @@ function recordEnvelope(read: OperatorRead) {
 const OWNER_SORT_CASE = "8.12-29/owner-list-uses-current-cursor-field";
 const OWNER_SORT_LIMIT = String(Object.keys(OWNER_LIST_SORT_WITNESSES).length);
 
-function sortScopeConfirmed(fixture: NonNullable<OperatorHttpFixture["ownerListSort"]>): boolean {
+type OwnerSortFixture = NonNullable<OperatorHttpFixture["ownerListSort"]>;
+
+/** The historical client grants of the capture, each with the client handles of the instances it must cover. */
+function historicalClientReads(fixture: OwnerSortFixture) {
+  const { client, instances } = fixture;
+  return "grants" in client
+    ? client.grants.map(({ grant, asc }, index) => ({ grant, asc, handles: [instances[index]?.client] }))
+    : [{ grant: client.grant, asc: client.asc, handles: instances.map(({ client: handle }) => handle) }];
+}
+
+function sortScopeConfirmed(fixture: OwnerSortFixture): boolean {
   const { currentDeclaration: current, priorDeclaration: prior, instances, owner, client } = fixture;
   const scope = owner?.scope;
   if (
@@ -145,39 +155,50 @@ function sortScopeConfirmed(fixture: NonNullable<OperatorHttpFixture["ownerListS
   ) {
     return false;
   }
-  const grant = object(client.grant);
-  if (
-    !grant ||
-    grantSchemaViolations(grant).length ||
-    object(grant.source)?.id !== current.sourceId ||
-    object(grant.source_declaration)?.version !== prior.version
-  ) {
-    return false;
-  }
-  const [member, extra] = grant.streams as { [key: string]: unknown; instance_ids: string[] }[];
-  return (
-    !!member &&
-    !extra &&
-    member.name === current.stream &&
-    member.sort_field === prior.cursorField &&
-    member.resources === undefined &&
-    member.time_constraint === undefined &&
-    member.instance_ids.length === 2 &&
-    instances.every(({ client: handle }) => member.instance_ids.includes(handle))
-  );
+  return historicalClientReads(fixture).every(({ grant: issued, handles }) => {
+    const grant = object(issued);
+    if (
+      !grant ||
+      grantSchemaViolations(grant).length ||
+      object(grant.source)?.id !== current.sourceId ||
+      object(grant.source_declaration)?.version !== prior.version
+    ) {
+      return false;
+    }
+    const [member, extra] = grant.streams as { [key: string]: unknown; instance_ids: string[] }[];
+    return (
+      !!member &&
+      !extra &&
+      member.name === current.stream &&
+      member.sort_field === prior.cursorField &&
+      member.resources === undefined &&
+      member.time_constraint === undefined &&
+      member.instance_ids.length === handles.length &&
+      handles.every((handle) => typeof handle === "string" && member.instance_ids.includes(handle))
+    );
+  });
 }
 
-function capturedSortOrder(read: OperatorRead, stream: string, handles: readonly string[]): string[] | undefined {
+/**
+ * The record ids of one terminal page, in the order read, when the page holds exactly the witnesses named by `ids`
+ * (default: all six) and each is at the instance handle its seed names.
+ */
+function capturedSortOrder(
+  read: OperatorRead,
+  stream: string,
+  handles: readonly string[],
+  ids: readonly string[] = Object.keys(OWNER_LIST_SORT_WITNESSES)
+): string[] | undefined {
   const page = recordEnvelope(read);
   const records = rows(page);
-  if (
-    !confirmed(read) ||
-    page?.has_more !== false ||
-    records?.length !== Object.keys(OWNER_LIST_SORT_WITNESSES).length
-  ) {
+  if (!confirmed(read) || page?.has_more !== false || records?.length !== ids.length) {
     return;
   }
-  const expected = new Map(Object.entries(OWNER_LIST_SORT_WITNESSES).map(([id, seed]) => [id, handles[seed.instance]]));
+  const expected = new Map(
+    Object.entries(OWNER_LIST_SORT_WITNESSES)
+      .filter(([id]) => ids.includes(id))
+      .map(([id, seed]) => [id, handles[seed.instance]])
+  );
   const order: string[] = [];
   for (const row of records) {
     if (
@@ -196,6 +217,14 @@ function capturedSortOrder(read: OperatorRead, stream: string, handles: readonly
   return order;
 }
 
+/** The witnesses of the given instance (or all of them) in the historical client order: ascending prior_at. */
+function historicalOrder(instance?: number): string[] {
+  return Object.entries(OWNER_LIST_SORT_WITNESSES)
+    .filter(([, seed]) => instance === undefined || seed.instance === instance)
+    .sort(([, left], [, right]) => compareCodePoints(left.prior_at, right.prior_at))
+    .map(([id]) => id);
+}
+
 function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVerdict {
   if (
     !(fixture && sortScopeConfirmed(fixture) && isDeepStrictEqual(fixture.seededRecords, OWNER_LIST_SORT_WITNESSES))
@@ -209,14 +238,14 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
   }
   const {
     owner,
-    client,
     instances,
     currentDeclaration: { stream },
   } = fixture;
+  const clientReads = historicalClientReads(fixture);
   const queries = [
     [owner.asc, "asc"],
     [owner.desc, "desc"],
-    [client.asc, "asc"],
+    ...clientReads.map(({ asc }) => [asc, "asc"] as const),
   ] as const;
   if (
     !queries.every(
@@ -233,16 +262,21 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
       )
     );
   }
-  const clientOrder = capturedSortOrder(
-    client.asc,
-    stream,
-    instances.map(({ client: handle }) => handle)
-  );
-  if (!isDeepStrictEqual(clientOrder, ["b", "f", "e", "c", "a", "d"])) {
+  // The control: every client grant lists the records of its own instances in the historical order (ascending prior_at).
+  const clientHandles = instances.map(({ client: handle }) => handle);
+  const historical = clientReads.every(({ asc, handles }) => {
+    const covered = handles.map((handle) => clientHandles.indexOf(handle as string));
+    const ids = Object.entries(OWNER_LIST_SORT_WITNESSES)
+      .filter(([, seed]) => covered.includes(seed.instance))
+      .map(([id]) => id);
+    const expected = covered.length === clientHandles.length ? historicalOrder() : historicalOrder(covered[0]);
+    return isDeepStrictEqual(capturedSortOrder(asc, stream, clientHandles, ids), expected);
+  });
+  if (!historical) {
     return notRun(
       reason.fixture(
         "owner-and-client-sort-captures",
-        "The positive control did not return all six records in the historical client sort order."
+        "The positive control did not return the records of its grant in the historical client sort order."
       )
     );
   }
@@ -257,7 +291,7 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
     return fail("The descending owner list returned the seeded records in the wrong current cursor-field order.");
   }
   return asc && desc
-    ? pass([...readEvidence(owner.asc), ...readEvidence(owner.desc), ...readEvidence(client.asc)])
+    ? pass([...readEvidence(owner.asc), ...readEvidence(owner.desc), ...clientReads.flatMap(({ asc }) => readEvidence(asc))])
     : notRun(
         reason.fixture(
           "owner-and-client-sort-captures",

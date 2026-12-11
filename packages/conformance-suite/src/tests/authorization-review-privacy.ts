@@ -4,13 +4,14 @@
 import { isDeepStrictEqual } from "node:util";
 import type {
   AuthorizationPrivacyArchive,
+  AuthorizationPrivacyFixture,
   AuthorizationPrivacyTranscript,
   AuthorizationReviewEvent,
   PrivateSelectionVariant,
 } from "../harness/adapter.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 
 import {
@@ -240,6 +241,56 @@ function missingOwnerInteraction(transcript: AuthorizationPrivacyTranscript) {
   );
 }
 
+const NONINTERACTIVE_CONDITION = {
+  coreLine: 1234,
+  condition: "When a noninteractive request cannot proceed without owner authentication or review",
+} as const;
+
+/**
+ * An AS that never reads `prompt` offers no noninteractive authorization: a prompt=none request is an ordinary interactive
+ * request to it. Core 1234 binds the AS only when a noninteractive request cannot proceed, so the duty does not arise
+ * where the answer to prompt=none (with or without a login_hint) matches an ordinary request, apart from the members the
+ * product itself varies between two identical ordinary requests, and no credential was issued.
+ */
+function promptNotRead(probes: NonNullable<AuthorizationPrivacyFixture["promptProbes"]>): CaseVerdict {
+  const all = probes.flatMap((probe) => [...probe.control, probe.promptNone, probe.promptNoneWithHint]);
+  if (all.some(usedAdapterCorrelation)) {
+    return suiteError(PRIVACY_CORRELATION_INPUT);
+  }
+  if (probes.some((probe) => !probe.entryPoint.trim()) || new Set(probes.map((probe) => probe.entryPoint)).size !== probes.length) {
+    return notRun(reason.fixture("prompt-probes", "One uniquely named capture set for each entry point."));
+  }
+  if (all.some((capture) => clientOutcome(capture).credential !== undefined)) {
+    return fail("A noninteractive request without an owner session returned an authorization credential.");
+  }
+  if (all.some((capture) => capture.status < 200 || capture.status >= 500)) {
+    return inconclusive("An entry point answered with no decision (no response or a server error) to a probe.");
+  }
+  for (const probe of probes) {
+    const probed = [probe.promptNone, probe.promptNoneWithHint];
+    if (probed.some(missingOwnerInteraction)) {
+      return inconclusive(
+        `${probe.entryPoint} answered prompt=none with a missing-interaction error, so it handles noninteractive requests; the case needs an authenticated owner control there.`
+      );
+    }
+    if (probed.some((capture) => differsBeyondControl(probe.control, probe.control[0], capture))) {
+      return inconclusive(
+        `${probe.entryPoint} answered prompt=none differently from an ordinary request, but not with a missing-interaction error.`
+      );
+    }
+  }
+  return notApplicable(
+    "No entry point reads prompt: prompt=none, with and without a login_hint, and no owner session got the same answer as an ordinary request and issued no credential, so no request is handled as noninteractive.",
+    {
+      condition: NONINTERACTIVE_CONDITION,
+      evidence: probes.map((probe) => ({
+        source: probe.entryPoint,
+        observation: `prompt=none (and with login_hint) answered HTTP ${probe.promptNone.status}/${probe.promptNoneWithHint.status} like the ordinary request (HTTP ${probe.control[0].status}) outside the members that vary between two identical ordinary requests; no credential issued.`,
+      })),
+    }
+  );
+}
+
 const MATCHED_CAPTURE_INPUT = "A supported entry point lacks one or more matched, complete captures.";
 
 function archivedComparison(capture: AuthorizationPrivacyArchive["observations"][number]): CaseVerdict {
@@ -462,7 +513,11 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       "Normal OIDC noninteractive requests without an owner session return a binding interaction error independent of eligibility or an identity hint.",
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
-      const captures = (await adapter.authorizationPrivacyFixture?.())?.noninteractive;
+      const fixture = await adapter.authorizationPrivacyFixture?.();
+      const captures = fixture?.noninteractive;
+      if (!captures && fixture?.promptProbes?.length) {
+        return promptNotRead(fixture.promptProbes);
+      }
       if (!captures) {
         return notRun(
           reason.control(

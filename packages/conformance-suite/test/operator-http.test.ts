@@ -1168,8 +1168,32 @@ it("distinguishes current owner order from frozen client order using passive bou
   const client = { grant, asc: read("client", "asc", ["b", "f", "e", "c", "a", "d"]) };
   const capture = { currentDeclaration, priorDeclaration, seededRecords, instances, owner, client };
   const candidate = caseFor(OWNER_SORT_CASE);
+  // A deployment that issues no grant over two instances of one stream: one historical grant per instance.
+  const perInstance = (first: readonly (keyof typeof seededRecords)[], secondInstances = ["a-client"]) => ({
+    grants: [
+      {
+        grant: { ...grant, streams: [{ ...grant.streams[0], instance_ids: ["z-client"] }] },
+        asc: read("client", "asc", first),
+      },
+      {
+        grant: { ...grant, streams: [{ ...grant.streams[0], instance_ids: secondInstances }] },
+        asc: read("client", "asc", ["f", "a", "d"]),
+      },
+    ] as const,
+  });
   for (const [label, evidence, outcome] of [
     ["both current orders and historical control", capture, "pass"],
+    ["one historical grant per instance", { ...capture, client: perInstance(["b", "e", "c"]) }, "pass"],
+    [
+      "per-instance historical control out of order",
+      { ...capture, client: perInstance(["c", "e", "b"]) },
+      "not-verified",
+    ],
+    [
+      "per-instance grant names both instances",
+      { ...capture, client: perInstance(["b", "e", "c"], ["a-client", "z-client"]) },
+      "not-verified",
+    ],
     [
       "owner uses historical field",
       { ...capture, owner: { ...owner, asc: read("owner", "asc", ["b", "f", "e", "c", "a", "d"]) } },

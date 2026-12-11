@@ -520,6 +520,7 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   ],
   "RS-19": ["RS ordinary read"],
   "7-1714-0": ["POST lifecycle endpoint"],
+  "7-1718-0": ["Credential store inspection"],
   "7-1717-0": ["POST token endpoint (authorization code)", "RS ordinary read"],
 };
 
@@ -4755,9 +4756,11 @@ const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", a
   );
 });
 
-const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async (family) =>
-  capturedTokenDigestStorage((await family.capturedLifecycleDuties?.())?.storage)
-);
+const tokenDigests = defineCase("7-1718-0", "token-digests-at-rest", async (family) => {
+  const storage = (await family.capturedLifecycleDuties?.())?.storage;
+  if (storage) family.capture.storageInspection(storage);
+  return capturedTokenDigestStorage(storage);
+});
 
 const historyCompaction = defineCase("7.23-36b", "token-history-compaction", async () =>
   needsInput(

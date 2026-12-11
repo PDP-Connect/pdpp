@@ -1091,7 +1091,7 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
   await publish(preset, selection(originalFields));
   const original = await issue(preset);
   const originalVersion = issuedPreset(original, preset, name, originalFields);
-  const before = await read(family, facet, seen, original.token);
+  const before = await read(family, facet, seen, original.token, { instance: servedHandle(original, instances.first) });
   presetContext(facet, before, original, preset, originalVersion, name, originalFields);
   const priorData = object(object(before.response.json).data);
   established(
@@ -1109,7 +1109,7 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
     currentVersion !== originalVersion && current.grantId !== original.grantId,
     reason.fixture("separately-issued-grant-revised-preset", "A separately issued grant from the revised preset")
   );
-  const fresh = await read(family, facet, seen, current.token);
+  const fresh = await read(family, facet, seen, current.token, { instance: servedHandle(current, instances.first) });
   presetContext(facet, fresh, current, preset, currentVersion, name, currentFields);
   const currentData = object(object(fresh.response.json).data);
   established(
@@ -1122,7 +1122,7 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
 
   // The original grant was read before the revision; read it again only after any cached lookup has lapsed.
   await awaitCacheLapse(original.token);
-  const after = await read(family, facet, seen, original.token);
+  const after = await read(family, facet, seen, original.token, { instance: servedHandle(original, instances.first) });
   presetContext(facet, after, original, preset, originalVersion, name, originalFields);
   const laterData = object(object(after.response.json).data);
   check(
