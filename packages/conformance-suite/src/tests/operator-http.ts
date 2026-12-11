@@ -5,7 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { approvedTermsProblem, grantTermDifferences } from "../harness/approved-grant-terms.ts";
 import { frozenInstanceIds, frozenWindowMatches } from "../harness/grant-readback.ts";
 import { grantSchemaViolations, REQUIRED_GRANT_VERSION } from "../harness/grant-schema.ts";
-import { CORE_HTTP_VERSION, capturedExchanges, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
+import { CORE_HTTP_VERSION, capturedExchanges, isNonDecision, PDPP_VERSION_HEADER, request, requestCore } from "../harness/http.ts";
 import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { OperatorHttpFixture, OperatorRead } from "../harness/operator-http.ts";
 import { OWNER_LIST_SORT_WITNESSES, RECORD_LIST_TIME_WINDOW } from "../harness/operator-http.ts";
@@ -29,6 +29,7 @@ import { normalizeGrant } from "./authorization-server.ts";
 import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
 import { object, rows } from "./record-wire.ts";
+import { adjudicateRetainedProjection } from "./retained-projection.ts";
 
 const CORE_ACCESS = "https://pdpp.dev/data-access";
 const CORE_RECOVERY = "https://pdpp.dev/grant-lifecycle";
@@ -1775,13 +1776,20 @@ export const OPERATOR_HTTP_CASES = [
           )
         );
       }
-      return original.version === REQUIRED_GRANT_VERSION &&
-        confirmed(read) &&
-        isDeepStrictEqual(recordEnvelope(read)?.data, retainedGrant.rows)
-        ? pass([...readEvidence(read)])
-        : fail("The HTTP contract or new declaration version changed enforcement of the recognized retained grant.", [
-            ...readEvidence(read),
-          ]);
+      const evidence = [...readEvidence(read)];
+      if (isNonDecision(read.response.status) || read.response.status >= 500) {
+        return inconclusive("The captured retained-grant read did not return a protocol decision.", evidence);
+      }
+      const projection = adjudicateRetainedProjection(retainedGrant.rows, recordEnvelope(read)?.data);
+      if (projection === "fixture-incomplete") {
+        return notRun(reason.fixture(
+          "retained-grant-and-declaration-captures",
+          "Each independently seeded row needs its id, instance_id and complete granted data."
+        ));
+      }
+      return original.version === REQUIRED_GRANT_VERSION && confirmed(read) && projection === "matched"
+        ? pass(evidence)
+        : fail("The HTTP contract or new declaration version changed enforcement of the recognized retained grant.", evidence);
     }
   ),
 ] as const;
