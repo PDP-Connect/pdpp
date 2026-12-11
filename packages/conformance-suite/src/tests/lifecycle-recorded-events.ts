@@ -507,6 +507,12 @@ const multiGrantResults = lifecycleCase(
         )
       );
     }
+    // Core 1827: the action MUST NOT be reported complete until every requested grant ending and disposition has been
+    // durably recorded. A write for grant b was witnessed failing, so a reply that says the action is complete is the
+    // failure, whether or not the owner view still has a grant it shows as pending.
+    if (partial.acknowledged) {
+      return fail("The action was reported complete after the write for one of its grants was interrupted.");
+    }
     const before = ownerGrantStages(await fixture.ownerReview("disconnect", ids), ids);
     // What the owner view showed before the reopen is judged first: an observed failure outranks a missing reopen.
     const interrupted = interruptedViewFailure(partial.acknowledged, before);
