@@ -93,3 +93,35 @@ test("RS-17 is decided by a refusal or by the server's own decision record, and 
     JSON.stringify(served)
   );
 });
+
+test("8.L2038b measures a one-identifier deployment from two served sources' tokenless challenges, with no control", async () => {
+  const peer = await startResourceStandIn();
+  try {
+    const stream = encodeURIComponent(peer.fixture.cast.streams.primary);
+    const family = {
+      kind: peer.kind,
+      limits: peer.limits,
+      queryBase: peer.queryBase,
+      resource: peer.resource,
+      protectedUrl: peer.protectedUrl,
+      fixture: peer.fixture,
+      grant: peer.grant,
+      servedSourceProbes: async () => [
+        { sourceId: "https://connector.example.test/first", path: `/streams/${stream}/records`, query: { source: "first" } },
+        { sourceId: "https://connector.example.test/second", path: `/streams/${stream}/records`, query: { source: "second" } },
+      ],
+    };
+    const results = await runLegacyFamilyAssertions(caseOf("8.L2038b"), { families: { resources: family } });
+    const result = results.find(({ caseId }) => caseId.includes("8.L2038b")) ?? results[0];
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+    // One served source is not several: the condition is absent, so the measure has nothing to compare.
+    const single = await runLegacyFamilyAssertions(caseOf("8.L2038b"), {
+      families: {
+        resources: { ...family, servedSourceProbes: async () => [(await family.servedSourceProbes())[0]!] },
+      },
+    });
+    assert.notEqual(single[0]?.outcome, "pass", JSON.stringify(single[0]));
+  } finally {
+    await peer.close();
+  }
+});
