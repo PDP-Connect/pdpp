@@ -10,6 +10,7 @@ import { it } from "node:test";
 import type { FanInSelectionAttempt, OwnerGrantListing, TargetAdapter } from "../src/harness/adapter.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { Evidence } from "../src/report/result.ts";
+import { requirementRecord } from "../src/requirements/records/index.ts";
 import { MULTI_INSTANCE_CASES } from "../src/tests/multi-instance.ts";
 
 const CASE = "RS-23/single-record-needs-explicit-instance-for-fan-in";
@@ -51,6 +52,10 @@ it("a refused two-handle selection with no new grant is not applicable under Cor
   assert.equal(result.outcome, "not-applicable", `${result.detail}`);
   const condition = (result as { applicability?: { condition: { coreLine: number } } }).applicability?.condition;
   assert.equal(condition?.coreLine, 2336);
+  // The report takes a not-applicable verdict only when the condition is the record's own trigger, word for word.
+  const { trigger } = requirementRecord("8.13-2");
+  assert.ok(trigger.kind !== "unconditional");
+  assert.deepEqual(condition, { coreLine: trigger.coreLine, condition: trigger.condition });
   assert.equal(result.evidence?.length, 3);
 });
 

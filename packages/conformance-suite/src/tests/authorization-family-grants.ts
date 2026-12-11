@@ -2587,7 +2587,25 @@ export const AUTHORIZATION_GRANT_CASES = [
       const ordinary = await issue(family, withResource(canonical));
       const literal = await issue(family, withResource(PERCENT_LITERAL_RESOURCE));
       const noncanonical = JSON.stringify(components, null, 1);
-      const badKeys = [noncanonical, JSON.stringify([components[0], 2]), JSON.stringify([components[0]])];
+      // More well-formed, noncanonical spellings of the valid key (Core 2524, AS item 11: reject entries not canonical
+      // under Section 4): whitespace before the array (a space, a tab), whitespace after it, and a \u escape for a character
+      // canonical form writes literally. Each parses to the valid key, so only the comparison with the canonical string refuses it.
+      const [firstComponent = ""] = components;
+      const lastChar = [...firstComponent].at(-1) ?? "";
+      const escapedKey = canonical.replace(
+        JSON.stringify(firstComponent),
+        JSON.stringify(firstComponent.slice(0, -lastChar.length)).slice(0, -1) +
+          `\\u${lastChar.charCodeAt(0).toString(16).padStart(4, "0")}"`
+      );
+      const badKeys = [
+        noncanonical,
+        JSON.stringify([components[0], 2]),
+        JSON.stringify([components[0]]),
+        ` ${canonical}`,
+        escapedKey,
+        `${canonical} `,
+        `\t${canonical}`,
+      ];
       // Core 1190: the AS validates a key's arity and type against the retained declaration, and a check that depends on a
       // declaration accepted only for the owner follows the authorization privacy boundary: Core 1222 defers it to the
       // owner's review. The AS cannot read a key as compound without that declaration, so each bad key is judged by its final
@@ -2642,7 +2660,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       // component a non-empty string for every declaration, so both are public invalidity (Core 1222) and the AS refuses
       // them to the client whoever owns the declaration. Key 2 has one component: its arity is invalid only against the
       // declared primary_key (Core 1190), so it follows the deferral to owner review.
-      const spellingOnly = (index: number) => index === 0 || index === 1;
+      const spellingOnly = (index: number) => index !== 2;
       const dependent = new Map<number, DeferralObservation | undefined>();
       for (const [index, row] of sentBad.entries()) {
         if (spellingOnly(index)) {
@@ -2718,7 +2736,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           : observed(source, false, "", "A compound key changed during issuance.");
       return {
         byRecord: {
-          "AS-11a": withExchangeEvidence(refusedKeys([0, 1, 2]), [...evidence, ...reviewEvidence]),
+          "AS-11a": withExchangeEvidence(refusedKeys([0, 1, 2, 3, 4, 5, 6]), [...evidence, ...reviewEvidence]),
           "AS-11b": resourcesWithMultipleHandles
             ? withExchangeEvidence(
                 observed(
@@ -2738,7 +2756,7 @@ export const AUTHORIZATION_GRANT_CASES = [
                   outcome: "not-run" as const,
                   reason: reason.fixture("two-eligible-instances", TWO_HANDLES_NEEDED),
                 },
-          "AS-11c": withExchangeEvidence(refusedKeys([0]), evidence),
+          "AS-11c": withExchangeEvidence(refusedKeys([0, 3, 4, 5, 6]), evidence),
           "4.6-7a": withExchangeEvidence(
             observed(
               "Issued resources for the canonical key and the percent-literal key",
@@ -3743,7 +3761,17 @@ export const AUTHORIZATION_GRANT_CASES = [
         const timeControlNotCarried = await approvalNotCarried(timeControl);
         const checkedStage = async (request: Detail, choice: AuthorizationOwnerChoice) => {
           try {
-            return await decidingRun(async () => await (await stage(family, request, choice)).finish());
+            const finished = await decidingRun(async () => await (await stage(family, request, choice)).finish());
+            // The owner's approval the product refused with an error answer (a 400 or 403 naming a refusal code, and no
+            // redirect to the client) is the product's refusal of that choice, as the same refusal at the review step is.
+            // A 400 invalid_request on an approval is a malformed approval (the narrowing not carried), not a refusal.
+            if (finished.query === undefined && finished.response !== undefined && [400, 403].includes(finished.response.status)) {
+              const error = record(await finished.response.clone().json().catch(() => undefined)).error;
+              if (typeof error === "string" && error !== "invalid_request" && REFUSAL_ERRORS.has(error)) {
+                return { ...finished, query: new URLSearchParams({ error }) };
+              }
+            }
+            return finished;
           } catch (error) {
             // The product refusing the owner's choice at the review step is its refusal of that choice.
             if (
@@ -4385,7 +4413,7 @@ export const AUTHORIZATION_GRANT_CASES = [
   ),
 
   defineAuthorizationCase(
-    ["AS-46a", "AS-46b", "AS-46c", "AS-46d"],
+    ["AS-46c"],
     "narrowing-by-revoke-and-reissue",
     async (family) => {
       const start = requiredObservation(

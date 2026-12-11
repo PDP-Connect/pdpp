@@ -482,7 +482,7 @@ export const AUTHORIZATION_FAULTS = [
   "AS-30d",
   "AS-30e",
   "AS-31a",
-  "AS-46a",
+  "AS-46c",
   "7.15-10",
   "7.12-1",
   "7.12-2",

@@ -15,12 +15,10 @@ import { INPUT, reason } from "../report/verdict.ts";
 // Each input names the adapter member that supplies it, and the case that reads that member. Where the suite defines no
 // member yet, the input says so: the target cannot supply it until the suite does.
 const NO_MEMBER = "The suite's target adapter defines no member for this yet";
-const LOOKUP_TRACE = `A trace of the resource server's lookups of the current declaration or serving metadata, ordered against the refusal: the status and body are the same whether the refusal came before them or after. ${NO_MEMBER} (the field-refusal fixture's readTrace records source-schema reads for RS-32 only).`;
 const PRE_UPGRADE_STATE =
   "The lifecycle deployment adapter's issueLegacyFamily and upgradeFamilies members (Core 2743, On upgrade), which AS-21/upgrade-requires-fresh-consent-for-unlinked-family reads; this token case does not read them yet. It needs a bearer issued before the upgrade, to present after it.";
 const SEPARATED_INTROSPECTION =
   "Authenticated resource-server introspection captures from the target adapter's separatedIntrospectionFixture member: the suite introspects as a client, which must not receive instance bindings.";
-const DECLARATION_CHANGE = `A control that changes the source declaration between grant issuance and the read, and reports the declaration version before and after. ${NO_MEMBER}.`;
 const COLLECTION_TIMELINE =
   "The resources adapter's openCollectionTimeline member, which the RS-25 collection-freshness cases read; this case does not read it yet.";
 
@@ -51,6 +49,14 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
     ),
   },
   "AS-29a/authorization-family-pairwise-identifiers": {
+    "7.4-2b": reason.fixture(
+      "second-subject",
+      "A second synthetic subject, to show the AS never reassigns an identifier to another subject."
+    ),
+    "7-1398-5": reason.fixture(
+      "multi-source-subject",
+      "More than one source and stream under one subject, to show instance handles are unique and scoped."
+    ),
     "AS-29b": reason.input(
       INPUT.statementList,
       "The AS's account of how it derives each identifier; no exchange shows a client cannot reverse one."
@@ -62,20 +68,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
     "AS-29d": reason.fixture(
       "subject-disclosure-choice",
       "An owner choice to disclose a global subject identifier to one client, with the consent evidence retained for that choice."
-    ),
-  },
-  "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": {
-    "AS-46a": reason.fixture(
-      "security-revocation-evidence",
-      "Owner interface or adapter evidence of a synthetic security revocation: the ending, its reason and the disposition offer. The product has no owner route that ends a grant for security: its lifecycle code has a security revocation no HTTP route calls."
-    ),
-    "AS-46b": reason.fixture(
-      "decommission-inventory",
-      "An owner-only decommission fixture: the inventory, each disposition's stage and the warning for each delete no client has received. The product serves GET /owner/decommission and POST /owner/decommission/confirm; the kit has no control that reads them."
-    ),
-    "AS-46d": reason.fixture(
-      "ended-grant-with-held-data",
-      "An ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows. The product serves /pdpp/v1/owner/grants/erasure; the kit has no control that drives it."
     ),
   },
   "AS-48a/authorization-family-retrieval-policy-audit": {
@@ -119,15 +111,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
  * it. These records stay unjudged as the suite's gap, not the target's: the suite must define the member first.
  */
 export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
-  "8.L1995a/token-family-introspection-response-members": {
-    "8.L2002b": `An owner token to introspect on the resource server's channel, with the owner's own independently listed connection scope to compare its bindings against. ${NO_MEMBER} (the token family offers neither).`,
-    "8.L2006a": `An independent inventory of everything the resource server needs to enforce one request (expiry, subject, constraints, bindings), to compare its introspection response against. The members the Core lists are seen present, but presence does not show the context is complete. ${NO_MEMBER}.`,
-  },
-  "RS-10/unknown-parameters-and-shapes-rejected": { "8.L2259a": LOOKUP_TRACE, "8.L2334c": LOOKUP_TRACE },
-  "RS-15a/client-stream-metadata-is-a-grant-projection": {
-    "RS-15b": DECLARATION_CHANGE,
-    "RS-15c": DECLARATION_CHANGE,
-  },
   "8.10-1/freshness-lists-each-authorized-instance-once": {
     "8.10-8": `The server's own record of which collections it can establish as relevant to a stream. ${NO_MEMBER}.`,
   },

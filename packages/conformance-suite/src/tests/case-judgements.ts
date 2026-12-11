@@ -96,6 +96,18 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   // The authorization server's half of P3-2: after the owner narrows with delete, the revoked grant answers erase.
   // The client's half, deleting its copy, is the client's under Core line 2669 and is judged by the client records.
   "P3-2": { caseIds: ["AS-46/P3-narrowing-erases-old-grant-and-binds-new-fields"] },
+  // Core 2562's other three duties are observed on the lifecycle deployment's owner surfaces, not on the authorization
+  // family's narrowing review: AS-46a by the security-revocation case (not applicable where the deployment declares no
+  // AS-initiated security ending, Core 2777), AS-46b by the decommission cases, AS-46d by the keep-then-erasure case that
+  // also decides its Core 1578 twin, 7.15-17.
+  "AS-46a": { caseIds: ["AS-46/P7-security-revocation-offers-later-disposition"] },
+  "AS-46b": {
+    caseIds: [
+      "AS-46/P9-decommission-shows-undelivered-erasure",
+      "AS-46/P9-decommission-distinguishes-four-disposition-stages",
+    ],
+  },
+  "AS-46d": { caseIds: ["AS-42/P1-keep-then-owner-erasure"] },
   "8.L2424a": {
     caseIds: ["RS-19/expired-grant-refused"],
     sample: "Authentication error for a record list with an expired-grant bearer.",
@@ -190,6 +202,10 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "needs a rendered relative label (such as 'last month') with a frozen clock and time zone to compare against the exact bounds shown, and an owner artifact or adapter record that the AS verified the label for those bounds; no review the family reads shows a label, and without one there is no positive evidence either way",
   },
   "AS-29a/authorization-family-pairwise-identifiers": {
+    "7.4-2b":
+      "the exchange shows one client keeps its subject and instance identifiers across two grants; it cannot show the AS never reassigns an identifier to another subject, because the family holds one subject. A changed identifier still fails this record",
+    "7-1398-5":
+      "the exchange shows one client's instance handles stay the same and differ for a second client; it reads one stream of one source, so it cannot show each handle is unique across sources, names the same instance in every stream, or is scoped to issuer, subject and client. A shared handle still fails this record",
     "AS-29b":
       "the exchange sees two grants of one client keep the same subject.id and instance handles, but not whether a client can reverse the identifier; no probe derives the internal identifier from the client's value. A shared or changed identifier still fails this record",
     "AS-29c":
@@ -202,14 +218,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // and erase that split.
   "AS-30d/authorization-family-unmet-minimum-is-access-denied": ALL,
   "7.24-3/authorization-family-retention-duration-is-whole-days": ALL,
-  "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": {
-    "AS-46a":
-      "needs owner interface or adapter evidence of a synthetic security revocation, showing the ending, its reason and the disposition offer; the case narrows by owner choice and no control revokes for security",
-    "AS-46b":
-      "needs an owner-only decommission fixture whose inventory, stage of each disposition and warning for each delete no client has received can be compared; a client protocol exchange cannot show the owner's view, and no control starts a decommission",
-    "AS-46d":
-      "needs an ended synthetic grant that still holds data, an owner erasure control for it, and the lifecycle report that follows; the family has no owner path to request erasure for an ended grant",
-  },
   "AS-48a/authorization-family-retrieval-policy-audit": {
     "AS-48b":
       "needs the operator's per-hop policy decision for each redirect and the final URL (URL, decision, time), correlated to the fixture's redirect events; the client wire shows only the outcome",
@@ -317,21 +325,9 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   // Query surface: one client-token read per refused parameter. The probes decide the refusal; the order of the
   // refusal against declaration lookup is not visible on the wire, so each such clause stays Not verified.
-  "RS-10/unknown-parameters-and-shapes-rejected": {
-    "8.L2259a":
-      "the probe shows a client-token expansion request is refused with 400 invalid_request; that refusal comes before declaration lookup is not visible on the wire, since a server that checks the declaration first returns the same reply",
-    "8.L2334c":
-      "the probe shows client-token expansion is refused; the owner-token half (owner reads support expand[]) needs an owner read, which this case does not make, and the refusal-before-lookup order is not visible on the wire",
-  },
   "RS-9a/filter-rejected-before-declaration": {
     "RS-9a-lookup-order":
       "the probe shows a client filter on an undeclared field and on a declared field, exact and range, is refused with 400 invalid_request beside a served unfiltered list; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
-  },
-  "RS-15a/client-stream-metadata-is-a-grant-projection": {
-    "RS-15b":
-      "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
-    "RS-15c":
-      "the probe shows the client metadata carries no query, view or relationship capability; the clause that no source-declaration change made after grant issuance reaches the metadata needs a declaration change between issuance and the read, and the family has no control for one",
   },
   "RS-13/owner-reads-records-without-a-grant": ALL,
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
