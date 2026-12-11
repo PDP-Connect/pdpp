@@ -502,13 +502,11 @@ it("a deployment with one contract is measured on the cursor and the list under 
   const { oneContract } = clean;
   assert.ok(oneContract);
   // An unserved identifier that is served (200 with data) is a failure on both cases.
-  const served = { ...oneContract, unserved: observed(LIST, "0.2"), unservedList: observed(LIST, "0.2") };
+  const servedRead = (like: OperatorRead): OperatorRead => ({ ...like, response: observed(LIST, "0.2").response });
+  const served = { ...oneContract, unserved: servedRead(oneContract.unserved), unservedList: servedRead(oneContract.unservedList) };
   for (const slug of ["continuation-is-bound-to-the-selected-contract", "incompatible-list-format-keeps-its-own-http-version"]) {
     // biome-ignore lint/performance/noAwaitInLoops: one case at a time.
-    const result = await run(slug, {
-      ...clean,
-      oneContract: { ...served, unserved: { ...served.unserved, query: oneContract.unserved.query } },
-    });
+    const result = await run(slug, { ...clean, oneContract: served });
     assert.equal(legacyOutcomeName(result.outcome), "fail", slug);
   }
   // A refusal that selects a contract (carries PDPP-Version) is a failure.

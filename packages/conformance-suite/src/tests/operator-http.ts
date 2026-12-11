@@ -1414,10 +1414,18 @@ export const OPERATOR_HTTP_CASES = [
             )
           );
         }
-        return confirmed(list) && isDeepStrictEqual(rows(list.response.body), seeded) && refusedUnserved(unservedList)
-          ? pass([...readEvidence(list), ...readEvidence(unservedList)])
+        const evidence = [...readEvidence(list), ...readEvidence(unservedList)];
+        if (!(confirmed(list) && isDeepStrictEqual(rows(list.response.body), seeded))) {
+          return fail(
+            `The seeded Core list was not served under 0.1 (status ${list.response.status}, ${rows(list.response.body)?.length ?? "no"} rows).`,
+            evidence
+          );
+        }
+        return refusedUnserved(unservedList)
+          ? pass(evidence)
           : fail(
-              "The seeded Core list was not served under 0.1, or an identifier the deployment does not serve was not refused without a representation."
+              `An identifier the deployment does not serve was not refused without a representation (status ${unservedList.response.status}).`,
+              evidence
             );
       }
       if (!incompatibleList) {
