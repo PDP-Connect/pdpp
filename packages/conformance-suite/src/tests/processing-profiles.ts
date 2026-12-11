@@ -4,7 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { capturedExchanges, request } from "../harness/http.ts";
+import { request } from "../harness/http.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type {
   ProcessingProfilePin,
@@ -205,7 +205,7 @@ export function processingIssuanceAvailability(
     FIXTURE_AS_PATHS.metadata + issuer.pathname.replace(/\/$/u, ""),
     issuer.origin
   ).href;
-  const metadataEvidence = capturedExchanges(response);
+  const metadataEvidence = [response.evidence];
   if (response.status !== 200 || !expected || expected !== metadataUrl ||
       response.evidence.request.url !== expected) {
     return notRun(reason.fixture(

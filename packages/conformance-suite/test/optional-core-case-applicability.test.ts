@@ -37,10 +37,13 @@ test("AS-37 reports sourced absence on every issuance duty; malformed or foreign
       const { trigger } = requirementRecord(id);
       assert.notEqual(trigger.kind, "unconditional");
       if (trigger.kind === "unconditional") throw new Error("Expected the processing condition");
-      assert.deepEqual(result?.byRecord?.[id]?.applicability?.condition, {
+      const verdict: object | undefined = result?.byRecord?.[id];
+      type Declared = { readonly condition?: unknown; readonly evidence?: readonly { readonly source?: string }[] };
+      const declared: Declared | undefined = verdict && "applicability" in verdict ? (verdict.applicability as Declared | undefined) : undefined;
+      assert.deepEqual(declared?.condition, {
         coreLine: trigger.coreLine, condition: trigger.condition,
       });
-      assert.equal(result?.byRecord?.[id]?.applicability?.evidence?.[0]?.source, metadataUrl);
+      assert.equal(declared?.evidence?.[0]?.source, metadataUrl);
     }
   }
   assert.equal(processingIssuanceAvailability(metadata({ issuer: "https://other.example/tenant" }), metadataUrl)?.outcome, "not-run");
