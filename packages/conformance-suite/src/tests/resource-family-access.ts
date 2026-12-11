@@ -1677,7 +1677,7 @@ export function protectedResourceMetadataUrl(resourceId: string): string {
   return new URL(`/.well-known/oauth-protected-resource${path}${resource.search}`, resource.origin).href;
 }
 
-function hasCoreMetadataValues(document: Readonly<Record<string, unknown>>, resource: string): boolean {
+export function hasCoreMetadataValues(document: Readonly<Record<string, unknown>>, resource: string): boolean {
   const {
     pdpp_core_query_base: base,
     pdpp_token_kinds_supported: kinds,

@@ -38,6 +38,7 @@ import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { object, rows } from "./record-wire.ts";
+import { hasCoreMetadataValues } from "./resource-family-access.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
 /**
@@ -3565,15 +3566,10 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!body || typeof body.resource !== "string") {
         return fail("The metadata document is missing the RFC 9728 `resource` member.", [response.evidence]);
       }
-      const required = [
-        "pdpp_core_query_base",
-        "pdpp_token_kinds_supported",
-        "pdpp_self_export_supported",
-        "pdpp_provider_connect_version",
-      ];
-      const missing = required.filter((member) => !(member in body));
-      if (missing.length > 0) {
-        return fail(`The metadata document is missing PDPP members: ${missing.join(", ")}.`, [response.evidence]);
+      if (!hasCoreMetadataValues(body, body.resource)) {
+        return fail("Protected resource metadata is missing a required PDPP member or carries an invalid value.", [
+          response.evidence,
+        ]);
       }
       return pass([response.evidence]);
     },
