@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed } from "../harness/case-stop.ts";
+import { arrange } from "../harness/runner.ts";
 import type { ResourceFailureKind, ResourceFailureProbe, ResourcesFamily } from "../harness/families/resources.ts";
 import { describeResourceExchange, MIXED_EXISTING_FIELD, MIXED_INVENTED_FIELD } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -174,68 +175,145 @@ const internal = storageCase(
   }
 );
 
-const expired = storageCase(
-  "8.L2430a",
-  "expired-checkpoint-error-envelope",
-  "expired-checkpoint",
-  "an independently retired checkpoint and a correlated expiry trace",
-  async (probe, seen) => {
-    const expire = needed(
-      probe.expireCheckpoint,
-      reason.control("resources.expireCheckpoint", "A control that retires the stored horizon of an issued checkpoint")
-    );
-    const { token } = await readGrant(probe);
-    const sync = (cursor: string) =>
-      seen.get(probe, listPath(probe), { token, query: { changes_since: cursor, limit: "100" } });
-    const atTerminal = await sync("beginning");
-    const checkpoint = needed(
-      decodedListReply(atTerminal) &&
-        object(atTerminal.json).has_more === false &&
-        typeof object(atTerminal.json).next_changes_since === "string"
-        ? String(object(atTerminal.json).next_changes_since)
-        : undefined,
-      reason.fixture(
-        "terminal-changes-since-checkpoint-protected",
-        "A terminal changes_since checkpoint for the same protected query"
-      )
-    );
-    const resumed = await sync(checkpoint);
-    established(
-      decodedListReply(resumed),
-      reason.fixture(
-        "checkpoint-worked-stored-horizon-was",
-        "The checkpoint worked before its stored horizon was retired"
-      )
-    );
-    established(
-      await expire(checkpoint),
-      reason.fixture(
-        "operator-retired-previously-working-checkpoint",
-        "The operator retired the previously working checkpoint horizon"
-      )
-    );
-    const reply = await sync(checkpoint);
-    established(
-      (await trace(probe, reply, "expired-checkpoint")).expired,
-      reason.fixture(
-        "correlated-read-classified-issued-checkpoint",
-        "The correlated read classified the issued checkpoint as expired"
-      )
-    );
-    const fresh = await sync("beginning");
-    established(
-      decodedListReply(fresh),
-      reason.fixture("healthy-new-sync-retirement-old", "A healthy new sync after retirement of the old horizon")
-    );
-    seen.cite(describeResourceExchange(atTerminal));
-    seen.cite(describeResourceExchange(resumed));
-    seen.cite(describeResourceExchange(fresh));
-    seen.cite(
-      "The independent checkpoint trace confirmed the same previously usable checkpoint reached the expiry decision."
-    );
-    return judgeEnvelope(seen, reply, "cursor_expired");
+const EXPIRED_NEED = "an independently retired checkpoint and a correlated expiry trace";
+
+async function expiredByProbe(probe: Probe, seen: Observation) {
+  const expire = needed(
+    probe.expireCheckpoint,
+    reason.control("resources.expireCheckpoint", "A control that retires the stored horizon of an issued checkpoint")
+  );
+  const { token } = await readGrant(probe);
+  const sync = (cursor: string) =>
+    seen.get(probe, listPath(probe), { token, query: { changes_since: cursor, limit: "100" } });
+  const atTerminal = await sync("beginning");
+  const checkpoint = needed(
+    decodedListReply(atTerminal) &&
+      object(atTerminal.json).has_more === false &&
+      typeof object(atTerminal.json).next_changes_since === "string"
+      ? String(object(atTerminal.json).next_changes_since)
+      : undefined,
+    reason.fixture(
+      "terminal-changes-since-checkpoint-protected",
+      "A terminal changes_since checkpoint for the same protected query"
+    )
+  );
+  const resumed = await sync(checkpoint);
+  established(
+    decodedListReply(resumed),
+    reason.fixture(
+      "checkpoint-worked-stored-horizon-was",
+      "The checkpoint worked before its stored horizon was retired"
+    )
+  );
+  established(
+    await expire(checkpoint),
+    reason.fixture(
+      "operator-retired-previously-working-checkpoint",
+      "The operator retired the previously working checkpoint horizon"
+    )
+  );
+  const reply = await sync(checkpoint);
+  established(
+    (await trace(probe, reply, "expired-checkpoint")).expired,
+    reason.fixture(
+      "correlated-read-classified-issued-checkpoint",
+      "The correlated read classified the issued checkpoint as expired"
+    )
+  );
+  const fresh = await sync("beginning");
+  established(
+    decodedListReply(fresh),
+    reason.fixture("healthy-new-sync-retirement-old", "A healthy new sync after retirement of the old horizon")
+  );
+  seen.cite(describeResourceExchange(atTerminal));
+  seen.cite(describeResourceExchange(resumed));
+  seen.cite(describeResourceExchange(fresh));
+  seen.cite(
+    "The independent checkpoint trace confirmed the same previously usable checkpoint reached the expiry decision."
+  );
+  return judgeEnvelope(seen, reply, "cursor_expired");
+}
+
+// A deployment with no expiry trace can still be made to lose the history a checkpoint names, from outside the product:
+// the operator's whole-store copy taken before the checkpoint is put back after it (Core 315, 2599). The cause is the
+// restore, which the case arranges; the read after it is the ordinary one whose envelope Core 2430 states.
+async function expiredByRestore(family: ResourcesFamily) {
+  const open = needed(
+    family.openSyncHistory,
+    reason.control(
+      "resources.openFailureProbe",
+      `Target exposes no openFailureProbe expired-checkpoint control with ${EXPIRED_NEED}, and no whole-store backup to lose history with instead.`
+    )
+  );
+  const { wholeStore } = await open();
+  const copy = needed(
+    wholeStore,
+    reason.control(
+      "restart",
+      `Target exposes no openFailureProbe expired-checkpoint control with ${EXPIRED_NEED}, and offers no whole-store backup and restore to lose history with instead.`
+    )
+  );
+  const write = needed(
+    family.controls?.write,
+    reason.control("resources.controls.write", "The target supplies no operator control for a visible field edit.")
+  );
+  const seen = new Observation("An issued checkpoint whose history the operator's whole-store restore removed", true);
+  const { token } = await readGrant(family);
+  const { instances, records, streams } = family.fixture.cast;
+  const sync = (cursor: string) =>
+    seen.get(family, listPath(family), { token, query: { changes_since: cursor, limit: "100" } });
+  const backup = await arrange("copy the whole store", () => copy.capture());
+  await write({
+    kind: "patch",
+    stream: streams.primary,
+    instanceId: instances.first,
+    id: records.shared,
+    data: { title: "Visible title written after the copy" },
+  });
+  const atTerminal = await sync("beginning");
+  const checkpoint = needed(
+    decodedListReply(atTerminal) &&
+      object(atTerminal.json).has_more === false &&
+      typeof object(atTerminal.json).next_changes_since === "string"
+      ? String(object(atTerminal.json).next_changes_since)
+      : undefined,
+    reason.fixture(
+      "terminal-changes-since-checkpoint-protected",
+      "A terminal changes_since checkpoint for the same protected query"
+    )
+  );
+  const resumed = await sync(checkpoint);
+  established(
+    decodedListReply(resumed),
+    reason.fixture("checkpoint-worked-stored-horizon-was", "The checkpoint worked before its stored horizon was retired")
+  );
+  await arrange("restore the whole store copy", () => copy.restore(backup));
+  const reply = await sync(checkpoint);
+  const fresh = await sync("beginning");
+  established(
+    decodedListReply(fresh),
+    reason.fixture("healthy-new-sync-retirement-old", "A healthy new sync after retirement of the old horizon")
+  );
+  seen.cite(describeResourceExchange(atTerminal));
+  seen.cite(describeResourceExchange(resumed));
+  seen.cite(describeResourceExchange(fresh));
+  seen.cite(
+    "The operator restored a whole-store copy taken before the checkpoint was issued, so the history it names was lost."
+  );
+  return judgeEnvelope(seen, reply, "cursor_expired");
+}
+
+const expired = defineCase("expired-checkpoint-error-envelope", ["8.L2430a"], async (family) => {
+  const probe = await family.openFailureProbe?.("expired-checkpoint").catch(() => undefined);
+  if (!probe) {
+    return expiredByRestore(family);
   }
-);
+  try {
+    return await expiredByProbe(probe, new Observation(EXPIRED_NEED, true));
+  } finally {
+    await probe.close();
+  }
+});
 
 const unsafeProjection = storageCase(
   "8.L2427a",

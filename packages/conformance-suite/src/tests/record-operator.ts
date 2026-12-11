@@ -637,7 +637,11 @@ function checkWindowExitDelta(
  * were written (Core 315, 321, 2599). The restored store never held that horizon, so the checkpoint names history it
  * does not have.
  */
-async function checkUnavailableHistory(context: CaseContext) {
+/**
+ * An owner sync checkpoint, presented after the operator's whole-store restore removed the history it names, is refused
+ * as 410 cursor_expired, while the same checkpoint resumed before the restore (Core 315, 321, 2599).
+ */
+export async function checkUnavailableHistory(context: CaseContext) {
   const arranged = await openEmptyOperator(context, "mutable_state");
   if (!arranged) {
     return notRun(
