@@ -16,6 +16,7 @@ import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
+import { declarationFor } from "../requirements/declared-outcomes.ts";
 import { issue, stage } from "./authorization-family-grants.ts";
 import {
   acceptanceOutcome,
@@ -44,6 +45,19 @@ import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./aut
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { renderedConsentText } from "./consent-artifact.ts";
 import { DATE_RANGE, INSTANT_RANGE, ORDINARY_INSTANT_RANGE } from "./selection-request-shape.ts";
+
+const RETRIEVAL_RECORD_IDS = [
+  "AS-48a",
+  "AS-48b",
+  "AS-48c",
+  "AS-48d",
+  "5.R942-1",
+  "5.R942-2",
+  "5.R942-3a",
+  "5.R942-3b",
+  "5.R944-1",
+  "5.R944-2",
+] as const;
 
 async function absentIdentifierElection(
   family: AuthorizationFamily,
@@ -1139,9 +1153,24 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   processingAuthority,
 
   defineAuthorizationCase(
-    ["AS-48a", "AS-48b", "AS-48c", "AS-48d", "5.R942-1", "5.R942-2", "5.R942-3a", "5.R942-3b", "5.R944-1", "5.R944-2"],
+    RETRIEVAL_RECORD_IDS,
     "retrieval-policy-audit",
-    async (family) => {
+    async (family, context) => {
+      // A target that retrieves no declaration from a pointer (Core 942, "When retrieving a declaration") has no
+      // retrieval to audit. Its sourced declaration of that stands for every record here, but a retrieval control the
+      // family does expose is still observed: a declaration cannot suppress a run the suite can witness.
+      const declaredOut: Record<string, AssertionOutcome> = {};
+      if (!family.declarations?.fetch) {
+        for (const id of RETRIEVAL_RECORD_IDS) {
+          const planned = declarationFor(requirementRecord(id), context?.declarations);
+          if (planned?.kind === "not-applicable") {
+            declaredOut[id] = { outcome: "not-applicable", condition: planned.condition, evidence: planned.evidence };
+          }
+        }
+      }
+      if (RETRIEVAL_RECORD_IDS.every((id) => id in declaredOut)) {
+        return { byRecord: declaredOut };
+      }
       const registry = requiredObservation(
         family.declarations,
         reason.control("declarations", "Declaration retrieval and address-policy audit")
