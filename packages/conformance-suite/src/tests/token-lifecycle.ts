@@ -116,6 +116,13 @@ const expiry = deploymentCase(
   }
 );
 
+/**
+ * The first token's lifetime, in seconds, that the kit starts the real-clock deployment with (the launcher's
+ * PDPP_CLOCK_ACCESS_TOKEN_SECONDS, read by the product as config.pdpp.accessTokenTtlSeconds). The same value the
+ * recovery case uses (lifecycle-recovery.ts RECOVERY_TOKEN_SECONDS), so the wait is two minutes, not the hour.
+ */
+const WINDOW_TOKEN_SECONDS = 120;
+
 const window = lifecycleCase(
   "AS-10",
   "first-single-use-read-window-closes-at-expiry",
@@ -128,14 +135,6 @@ const window = lifecycleCase(
         reason.fixture("read-introspection-controls", "No decoded normal-read observation and introspection control.")
       );
     }
-    const seconds = fixture.lifetimes?.accessTokenSeconds;
-    if (!usableLifetime(seconds)) {
-      return missingLifetime(
-        "accessTokenSeconds",
-        "the first access token must end within a few seconds of issuance so the case can wait past it."
-      );
-    }
-    const lifetimeMs = seconds * 1000;
     const startedAt = Date.now();
     const first = await fixture.issue({ accessMode: "single_use" });
     const issuedAt = Date.now();
@@ -144,6 +143,15 @@ const window = lifecycleCase(
         reason.fixture("single-use-first-token", "No witnessed first token for a single-use grant.")
       );
     }
+    // The kit shares the access-token lifetime only once an issuance has witnessed it, so the gate follows the issuance.
+    const seconds = fixture.lifetimes?.accessTokenSeconds;
+    if (!usableLifetime(seconds)) {
+      return missingLifetime(
+        "accessTokenSeconds",
+        "the first access token must end within a few seconds of issuance so the case can wait past it."
+      );
+    }
+    const lifetimeMs = seconds * 1000;
     const initial = object(await fixture.introspect(first.accessToken));
     const initialRead = await fixture.readObservation(first.accessToken);
     if (
@@ -220,7 +228,8 @@ const window = lifecycleCase(
           ...capturedExchanges({ status: expiredRead.status, request: expiredRead.request }),
         ])
       : inconclusive("The expired token did not produce both inactive introspection and HTTP 401.");
-  }
+  },
+  { lifetimes: { accessTokenSeconds: WINDOW_TOKEN_SECONDS } }
 );
 
 const eligibility = deploymentCase(
