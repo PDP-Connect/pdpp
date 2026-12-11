@@ -80,6 +80,10 @@ export const LEAP_SECOND_RANGE = {
   until: "2017-01-01t00:00:00z",
 };
 
+export function retainsAccessModeAfterNarrowing(issued: unknown, requested: unknown): boolean {
+  return (requested === "continuous" || requested === "single_use") && issued === requested;
+}
+
 export function selectionCase(
   requirementId: string,
   slug: string,
@@ -1796,8 +1800,9 @@ export const SELECTION_RESOLUTION_CASES = [
         minimum: { fields: [FIXTURE.minimum], time_range: ORDINARY_INSTANT_RANGE },
         necessity: "required",
       };
+      const request = detail([stream]);
       const result = await finish(
-        await select(fixture, detail([stream]), {
+        await select(fixture, request, {
           streams: [{ name: stream.name, fields: stream.minimum.fields, timeRange: ORDINARY_INSTANT_RANGE }],
         })
       );
@@ -1816,7 +1821,7 @@ export const SELECTION_RESOLUTION_CASES = [
       // The window is judged as instants: how a bound is written (`:00Z` or `:00.000Z`) is another case's duty.
       const window = object(row?.time_constraint);
       const sameInstant = (issued: unknown, asked: string) => compareConsentTimes(issued, asked, "date-time") === 0;
-      return row?.name === stream.name &&
+      const emptyStream = row?.name === stream.name &&
         exactStrings(row.fields, [FIXTURE.floor, FIXTURE.minimum]) &&
         window?.field === FIXTURE.instantField &&
         window.type === "date-time" &&
@@ -1826,6 +1831,12 @@ export const SELECTION_RESOLUTION_CASES = [
         : fail(
             "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records."
           );
+      const mode = emptyStream.outcome !== "pass" || !grant
+        ? notRun(reason.fixture("narrowed-grant-mode", "An actually issued grant with the approved narrower selection"))
+        : retainsAccessModeAfterNarrowing(grant.access_mode, request.access_mode)
+          ? pass(decisive(outcome))
+          : fail("The grant changed its access mode after the owner narrowed the selection.", decisive(outcome));
+      return { ...emptyStream, byRecord: { "6.16-8": mode } };
     }
   ),
   requiredRefusal(
