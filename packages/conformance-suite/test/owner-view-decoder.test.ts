@@ -90,12 +90,11 @@ const OWN_HISTORY = [
 ];
 // The cases pause in real time to separate two recorded times. This stand-in keeps its own clock, so a pause moves it.
 REAL_PAUSE.wait = (ms, fixture) => fixture.advanceTo(fixture.now() + ms);
-// Records that decide nothing on this moved-clock stand-in: short real grants, a day's and 30 days' waiting, no processing.
+// Records that decide nothing on this moved-clock stand-in: short real grants, 30 days' waiting, no processing.
 const NOT_JUDGED_HERE: Readonly<Record<string, string>> = {
   "AS-42c": "not-verified",
   "7-1746-2": "not-verified",
   "7-1746-4": "not-verified",
-  "C4-4": "not-verified",
   "AS-43a": "not-applicable",
 };
 const OWNER_VIEW_FREE = [

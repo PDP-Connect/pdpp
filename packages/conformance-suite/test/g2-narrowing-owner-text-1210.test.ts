@@ -13,7 +13,7 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 
 describe("7.12-2 and 7.12-3 need an independent reading of the owner's disclosure", () => {
   for (const [id, suffix, fault] of [
-    ["7.12-2", "narrowing-explains-delete", "AS-46a"],
+    ["7.12-2", "narrowing-explains-delete", "AS-46c"],
     ["7.12-3", "narrowing-explains-keep", "P3-1"],
   ] as const) {
     it(`${id} leaves unread text unverified and judges independently reviewed text`, async () => {
