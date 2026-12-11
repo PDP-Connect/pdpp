@@ -252,6 +252,20 @@ export const DECLARATION_VALIDITY_CASES: readonly ConformanceCase[] = [
       if (ineligible.accepted) {
         return fail("A consent_time_field must have the date or date-time format in its stream schema.", evidence);
       }
+      const { consentTimeField: _consentTimeField, ...untimed } = stream;
+      const omitted = await adapter.submitDeclaration?.({
+        ...base,
+        declarationVersion: `${version}-no-time-range`,
+        streams: [untimed],
+      });
+      if (!omitted) {
+        return notRun(reason.control("hook", "No admission reply for a declaration without time-range selection."), evidence);
+      }
+      evidence.push(...outcomeEvidence(omitted));
+      if (!hasDecision(omitted)) return inconclusive(NOT_A_DECISION, evidence);
+      if (!omitted.accepted) {
+        return fail("An otherwise valid stream declaration was refused when the optional consent_time_field was omitted.", evidence);
+      }
       return pass(evidence);
     },
   },

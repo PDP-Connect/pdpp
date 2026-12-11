@@ -77,6 +77,20 @@ describe("AS-16 declaration refusals need a structured refusal, not an infrastru
   });
 });
 
+it("allows an otherwise valid declaration to omit consent_time_field", async () => {
+  const selected = caseNamed(DECLARATION_VALIDITY_CASES, "AS-16/consent-time-field-not-declared-in-schema-refused");
+  for (const allowUntimed of [true, false]) {
+    const { adapter, submitted } = declarationAdapter((submission, call) =>
+      call === 1 || (allowUntimed && submission.declarationVersion.endsWith("-no-time-range")) ? ACCEPTED : REFUSED
+    );
+    const result = await runCase(selected, makeContext(adapter, [STREAM]));
+    const untimed = submitted.find((s) => s.declarationVersion.endsWith("-no-time-range"));
+    assert.ok(untimed, "the otherwise valid untimed declaration is actually offered");
+    assert.equal(untimed.streams[0]?.consentTimeField, undefined);
+    assert.equal(result.outcome, allowUntimed ? "pass" : "fail");
+  }
+});
+
 describe("AS-16 mismatch URI is derived from the configured resource id", () => {
   it("never submits the configured resource id as the mismatching source.id", async () => {
     const configured = "https://not-the-accepted-resource.example/pdpp";
