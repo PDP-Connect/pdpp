@@ -100,6 +100,40 @@ test("AS-21 still passes when the route refuses with a client-error decision", a
   assert.equal(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result));
 });
 
+/** The stand-in behind a target whose reader refuses damaged state by not coming up: it serves nothing until a clean load. */
+function refusesToServe(diagnostic: string | undefined): AuthorizationFamily {
+  const stand = createAuthorizationStandIn();
+  let down = false;
+  const unreachable = async (): Promise<never> => {
+    throw new TypeError("fetch failed");
+  };
+  return {
+    ...stand,
+    controls: {
+      ...stand.controls,
+      loadAuthorizationState: async (state: unknown) => {
+        const loaded = (await stand.controls?.loadAuthorizationState?.(state)) === true;
+        down = !loaded;
+        return loaded || diagnostic === undefined ? loaded : { refusedToServe: true as const, diagnostic };
+      },
+    },
+    introspect: async (token: string) => (down ? unreachable() : stand.introspect?.(token)),
+    request: async (request: Request) => (down ? unreachable() : stand.request(request)),
+  };
+}
+
+test("AS-21 passes a target that refuses damaged state by not serving, when its own diagnostic says so", async () => {
+  const result = await asCase(found("AS-21a"), {
+    families: { authorization: refusesToServe("Persisted PDPP authorization state is version 999, which this build cannot validate") },
+  });
+  assert.equal(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result));
+});
+
+test("AS-21 does not take silence as a refusal when the target gave no diagnostic", async () => {
+  const result = await asCase(found("AS-21a"), { families: { authorization: refusesToServe(undefined) } });
+  assert.notEqual(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result));
+});
+
 test("AS-21 fails an observed reconstruction of authority even when the route answered with a server error", async () => {
   const result = await asCase(found("AS-21a"), { families: { authorization: blockedWith(503, true) } });
   assert.equal(legacyOutcomeName(result.outcome), "fail", JSON.stringify(result));

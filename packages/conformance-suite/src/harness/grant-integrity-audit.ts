@@ -52,7 +52,15 @@ export interface RsGrantDecision {
 }
 
 export interface GrantIntegrityEvidence {
-  readonly as?: { readonly decisions: readonly AsGrantDecision[]; readonly origin: "authorization-server-log" };
+  /**
+   * `authorization-server-log`: the AS's own log of each decision. `authorization-server-answers`: what the AS answered at its
+   * ordinary introspection route to the operator's own requests, each tied to the record by the digest of the stored document
+   * read from the store at that time (a deployment that keeps no decision log).
+   */
+  readonly as?: {
+    readonly decisions: readonly AsGrantDecision[];
+    readonly origin: "authorization-server-log" | "authorization-server-answers";
+  };
   readonly fixture: {
     /** The constraint changed in the disposable copy, as a short label. */
     readonly changed: string;
@@ -66,8 +74,16 @@ export interface GrantIntegrityEvidence {
       readonly wider: GrantRecordRef;
     };
   };
-  readonly provenance: { readonly fixture: "synthetic-corrupted"; readonly origin: "operator-archived-audit" };
-  readonly rs?: { readonly decisions: readonly RsGrantDecision[]; readonly origin: "resource-server-log" };
+  /** `operator-live-trial`: the operator ran the trial against a disposable deployment and kept its answers. */
+  readonly provenance: {
+    readonly fixture: "synthetic-corrupted";
+    readonly origin: "operator-archived-audit" | "operator-live-trial";
+  };
+  /** `resource-server-answers`: what the RS's ordinary records route returned, with the same digest tie as the AS side. */
+  readonly rs?: {
+    readonly decisions: readonly RsGrantDecision[];
+    readonly origin: "resource-server-log" | "resource-server-answers";
+  };
 }
 
 const GRANT: ObjectContract = { grantId: "label", sha256: "sha256", scope: { list: "label" } };
@@ -75,7 +91,7 @@ const GRANT: ObjectContract = { grantId: "label", sha256: "sha256", scope: { lis
 /** Every field a grant-integrity artifact may carry. Nothing else is accepted. */
 export const GRANT_INTEGRITY_CONTRACT: ObjectContract = {
   provenance: {
-    fields: { origin: { literal: "operator-archived-audit" }, fixture: { literal: "synthetic-corrupted" } },
+    fields: { origin: { oneOf: ["operator-archived-audit", "operator-live-trial"] }, fixture: { literal: "synthetic-corrupted" } },
   },
   fixture: {
     fields: {
@@ -87,7 +103,7 @@ export const GRANT_INTEGRITY_CONTRACT: ObjectContract = {
   as: {
     optional: {
       fields: {
-        origin: { literal: "authorization-server-log" },
+        origin: { oneOf: ["authorization-server-log", "authorization-server-answers"] },
         decisions: {
           list: {
             fields: {
@@ -104,7 +120,7 @@ export const GRANT_INTEGRITY_CONTRACT: ObjectContract = {
   rs: {
     optional: {
       fields: {
-        origin: { literal: "resource-server-log" },
+        origin: { oneOf: ["resource-server-log", "resource-server-answers"] },
         decisions: {
           list: {
             fields: {
