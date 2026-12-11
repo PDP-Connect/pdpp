@@ -208,3 +208,14 @@ test("a separated-introspection fixture alone does not move a co-located target 
   assert.notEqual(legacyOutcomeName(separated.outcome), "pass", legacyDetail(separated));
   assert.ok(!separated.evidence?.length, "the separated path ran, not the local read");
 });
+
+test("a separated-only case is Not applicable on a co-located target even when an introspection capture is exposed", async () => {
+  const fixtureOnly = withMembers({
+    applicability: { topology: { state: "co-located", evidence: [MANIFEST] } },
+    separatedIntrospectionFixture: async () => undefined,
+  });
+  for (const slug of ["separated-instance-binding-faults-fail-closed", "separated-unknown-detail-type-does-not-authorize-read"]) {
+    const verdict = await runCase(caseOf(slug), makeContext(fixtureOnly, []));
+    assert.equal(verdict.outcome, "not-applicable", `${slug}: ${legacyDetail(verdict)}`);
+  }
+});

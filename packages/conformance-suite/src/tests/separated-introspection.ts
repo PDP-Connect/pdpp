@@ -71,14 +71,17 @@ function separatedGate(adapter: Parameters<typeof topologyDecision>[1], cite?: C
   }
 }
 
-/** The Core condition 8.3-10 states for the separated RS: a co-located deployment's evidence shows it false. */
-const separatedFloorCondition = (): CoreCondition => {
-  const { trigger } = requirementRecord("8.3-10");
+/** The Core condition a separated-only record states, read from that record. */
+const recordCondition = (id: string): CoreCondition => {
+  const { trigger } = requirementRecord(id);
   if (trigger.kind !== "core-condition") {
-    throw new Error("8.3-10 has no Core condition.");
+    throw new Error(`${id} has no Core condition.`);
   }
   return { coreLine: trigger.coreLine, condition: trigger.condition };
 };
+
+/** The Core condition 8.3-10 states for the separated RS: a co-located deployment's evidence shows it false. */
+const separatedFloorCondition = (): CoreCondition => recordCondition("8.3-10");
 
 /**
  * Whether a case with a local-equivalent route should take it. A separated-introspection fixture alone does not show
@@ -117,7 +120,16 @@ function separatedCase(
       if (local && declaresColocation(adapter, cite)) {
         return local(adapter);
       }
-      const gate = separatedGate(adapter, cite);
+      // A duty that Core states only for a separated deployment (it cites a condition) is Not applicable on a target
+      // that declares co-location. The introspection capture the adapter also exposes is taken on the one server, so
+      // it is not evidence of separation here; the same rule the local route above relies on.
+      const declared = cite !== undefined && declaresColocation(adapter, cite);
+      const gate = separatedGate(
+        declared
+          ? { capabilities: adapter.capabilities, ...(adapter.applicability ? { applicability: adapter.applicability } : {}) }
+          : adapter,
+        cite
+      );
       if (gate) {
         return gate;
       }
@@ -1054,7 +1066,8 @@ export const SEPARATED_INTROSPECTION_CASES = [
     { requirementId: "RS-24" },
     "separated-instance-binding-faults-fail-closed",
     "The separated RS rejects missing, conflicting, cross-source and unknown-storage instance bindings.",
-    bindingFaults
+    bindingFaults,
+    recordCondition("RS-24a")
   ),
   capturedRead(
     { requirementId: "RS-4" },
@@ -1093,7 +1106,8 @@ export const SEPARATED_INTROSPECTION_CASES = [
           !!object(object(result.body)?.error) &&
           !rows(result.body)?.length
       );
-    }
+    },
+    recordCondition("RS-3a")
   ),
   capturedRead(
     { requirementId: "RS-11" },
