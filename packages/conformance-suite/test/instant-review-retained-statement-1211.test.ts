@@ -9,10 +9,12 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
-import type { AssertionResult } from "../src/report/result.ts";
+import type { AssertionResult, EvidenceOfCondition } from "../src/report/result.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 
-const evidence = [{ source: "case/a", observation: "The server answered as the clause requires." }];
+const evidence: EvidenceOfCondition = [
+  { source: "case/a", observation: "The server answered as the clause requires." },
+];
 const INSTANT = "AS-28/instant-review-and-artifact-preserve-exact-boundaries";
 const RETAINED_BINDINGS = "7.2-14";
 
