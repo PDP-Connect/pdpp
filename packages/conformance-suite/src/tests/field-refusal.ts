@@ -307,7 +307,8 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       if ("verdict" in absent) {
         return absent.verdict([control.evidence, first.evidence]);
       }
-      if (fixture.deniedFields.some((field) => absent.fields.has(field))) {
+      // Only the changed field's declaration moves; any other denied field may stay declared in both states.
+      if (absent.fields.has(changed)) {
         return notRun(
           reason.fixture(
             "declared-fixture-field-absence",
