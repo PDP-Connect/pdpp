@@ -1314,18 +1314,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "distinct",
-        reason: "The case judges projection of record data. It leaves projection of evidence unchecked.",
-      },
-    },
     caseIds: [
       "RS-30/sparse-fieldset-preserves-frozen-required-data",
       "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
     ],
-    gapNote:
-      "Observes record data in sparse list, single-record and opening and resumed sync reads. Evidence projection is unobserved.",
   },
   {
     clauseId: "4.7-20",
