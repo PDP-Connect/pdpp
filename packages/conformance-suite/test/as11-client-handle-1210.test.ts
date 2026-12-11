@@ -104,9 +104,9 @@ test("a client handle that differs from the stored id passes the control when it
   assert.equal(verdict.outcome, "pass");
 });
 
-test("with no independent mapping the control does not compare against the stored id", async () => {
+test("with no independent mapping the control is not run rather than comparing against the stored id", async () => {
   const verdict = await run(issued([canonical]), refuseAll);
-  assert.equal(verdict.outcome, "pass");
+  assert.equal(verdict.outcome, "not-run");
 });
 
 test("a handle that an independent binding maps to another instance fails the control", async () => {

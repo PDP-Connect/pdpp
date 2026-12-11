@@ -113,7 +113,7 @@ test("renders all findings and counts, and shows unscreened statements without c
       "when enabled",
       "absent",
       "fixture",
-      "Not screened, not counted",
+      "Unverified (not screened, not counted)",
       "reviewer",
     ]) {
       assert.ok(output.includes(value), value);

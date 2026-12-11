@@ -11,19 +11,20 @@ import { runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 
-describe("7.12-2 and 7.12-3 judge the owner's own text when no reviewer is named", () => {
+describe("7.12-2 and 7.12-3 need an independent reading of the owner's disclosure", () => {
   for (const [id, suffix, fault] of [
     ["7.12-2", "narrowing-explains-delete", "AS-46a"],
     ["7.12-3", "narrowing-explains-keep", "P3-1"],
   ] as const) {
-    it(`${id} passes on the stand-in's text and fails when the disclosure is removed`, async () => {
+    it(`${id} leaves unread text unverified and judges independently reviewed text`, async () => {
       const probe = AUTHORIZATION_CASES.find(({ caseId }) => caseId === `${id}/authorization-family-${suffix}`);
       assert.ok(probe);
       const authorization = createAuthorizationStandIn();
       const { reviewNarrowingDisclosure: _reviewer, ...withoutReviewer } = authorization;
-      assert.equal((await runFamilyCase(probe, { families: { authorization: withoutReviewer } })).outcome, "pass");
+      assert.equal((await runFamilyCase(probe, { families: { authorization: withoutReviewer } })).outcome, "not-run");
+      assert.equal((await runFamilyCase(probe, { families: { authorization } })).outcome, "pass");
       authorization.fault(fault);
-      assert.equal((await runFamilyCase(probe, { families: { authorization: withoutReviewer } })).outcome, "fail");
+      assert.equal((await runFamilyCase(probe, { families: { authorization } })).outcome, "fail");
     });
   }
 });

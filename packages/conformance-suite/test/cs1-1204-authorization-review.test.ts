@@ -358,7 +358,7 @@ test("final review cannot deny that a processor acts on the app's behalf", async
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-56b"))?.outcome, "fail");
 });
 
-test("a final review that omits both recipient statements fails AS-56a and AS-56b, not AS-56c", async () => {
+test("omitted recipient statements fail AS-56a and AS-56b without verifying AS-56c", async () => {
   const probe = caseNamed("/authorization-family-independent-recipient-disclosure");
   const standIn = createAuthorizationStandIn();
   const { review } = standIn;
@@ -374,8 +374,8 @@ test("a final review that omits both recipient statements fails AS-56a and AS-56
   const outcome = (record: string) => result.find(({ caseId }) => caseId.endsWith(`@${record}`))?.outcome;
   assert.equal(outcome("AS-56a"), "fail");
   assert.equal(outcome("AS-56b"), "fail");
-  // Core 2572: AS-56c, "Does not claim that this duty technically prevents onward disclosure."
-  assert.equal(outcome("AS-56c"), "pass");
+  // Core 1284: absent disclosure is not evidence that the wording avoids a technical promise.
+  assert.equal(outcome("AS-56c"), "not-verified");
 });
 
 test("final review may affirm the processor's role and say it is not an independent recipient", async () => {

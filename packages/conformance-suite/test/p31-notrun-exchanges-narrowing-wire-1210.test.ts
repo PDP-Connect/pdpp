@@ -76,12 +76,13 @@ describe("P3-1 is decided on the owner's narrowing answer", () => {
     ({ caseId }) => caseId === "P3-1/authorization-family-prefinal-narrowing-disposition-effects"
   );
 
-  it("passes without a reviewer input, and a reviewer that disagrees still fails it", async () => {
+  it("is not run without a reviewer, and judges complete and incomplete reviewed wording", async () => {
     assert.ok(probe);
     const authorization = createAuthorizationStandIn();
     const { reviewNarrowingDisclosure: _reviewer, ...withoutReviewer } = authorization;
     const result = await runFamilyCase(probe, { families: { authorization: withoutReviewer } });
-    assert.equal(result.outcome, "pass");
+    assert.equal(result.outcome, "not-run");
+    assert.equal((await runFamilyCase(probe, { families: { authorization } })).outcome, "pass");
     authorization.fault("P3-1");
     assert.equal((await runFamilyCase(probe, { families: { authorization } })).outcome, "fail");
   });

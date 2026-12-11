@@ -127,7 +127,13 @@ async function run(caseId: string, mode: Mode, withBytes = true) {
     if (range && mode !== "range-ignored") {
       const last = Number(RANGE_HEADER.exec(range)?.groups?.last ?? 0);
       const slice = mode === "range-wrong-bytes" ? bytes.subarray(1, last + 2) : bytes.subarray(0, last + 1);
-      return response.writeHead(206, { ...base, "content-length": String(slice.length) }).end(slice);
+      return response
+        .writeHead(206, {
+          ...base,
+          "content-length": String(slice.length),
+          "content-range": `bytes 0-${last}/${bytes.length}`,
+        })
+        .end(slice);
     }
     const advertised = mode === "range-without-header" || mode === "range-ignored" ? {} : { "accept-ranges": "bytes" };
     return response.writeHead(200, { ...base, ...advertised, "content-length": String(bytes.length) }).end(bytes);
@@ -224,13 +230,11 @@ describe("blob exclusion and range cases", () => {
       // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
       const result = await run(RANGE_CASE, mode);
       assert.equal(legacyOutcomeName(result.outcome), "fail", `${mode}: ${legacyDetail(result)}`);
-      assert.equal(
-        legacyOutcomeName(outcomeForRecord(result, "8.L2370a")?.outcome),
-        mode === "range-without-header" ? "fail" : "not-verified"
-      );
+      assert.equal(legacyOutcomeName(outcomeForRecord(result, "8.L2370a")?.outcome), "fail");
     }
-    // A 200 without Accept-Ranges: bytes means the target never claims range support; Core 2370 owes the header only "if range requests are supported".
-    assert.equal(legacyOutcomeName((await run(RANGE_CASE, "range-ignored")).outcome), "pass");
+    // A 200 without Accept-Ranges: bytes shows no coherent partial response, so the suite
+    // cannot credit Core 2370's conditional duty ("if range requests are supported") either way.
+    assert.equal(legacyOutcomeName((await run(RANGE_CASE, "range-ignored")).outcome), "not-verified");
     assert.equal(legacyOutcomeName((await run(RANGE_CASE, "clean", false)).outcome), "not-verified");
   });
 });
