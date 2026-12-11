@@ -96,6 +96,13 @@ export interface AuthorizationReview {
   readonly shown: AuthorizationReviewTerms | null;
 }
 
+/** The persisted-state reader refused the state by not serving, and the target's own operator log said why. */
+export interface PersistedStateRefusal {
+  readonly refusedToServe: true;
+  /** The target's own diagnostic line, as its operator log carried it. */
+  readonly diagnostic: string;
+}
+
 export interface AuthorizationControls extends FamilyControls {
   /**
    * Make the source's declaration carry one stream whose schema requires no field, and name it with one
@@ -118,8 +125,12 @@ export interface AuthorizationControls extends FamilyControls {
   readonly identityClient?: (state: IdentityState) => Promise<IdentityClient | null>;
   /** Independently supplied identifier selected by the owner for this client, when observable. */
   readonly identifierForElection?: (clientId: string) => Promise<string | null>;
-  /** Replace the synthetic persisted state and report whether its reader accepted it. */
-  readonly loadAuthorizationState: (state: unknown) => Promise<boolean>;
+  /**
+   * Replace the synthetic persisted state and report whether its reader accepted it. A target whose reader refuses by
+   * not coming up at all (there is then nothing to send a request to) answers with the refusal, naming the diagnostic
+   * its own operator log gave. A refusal to serve is not an outage: the target must have said why.
+   */
+  readonly loadAuthorizationState: (state: unknown) => Promise<boolean | PersistedStateRefusal>;
   /** Changes synthetic eligibility without publishing public capabilities. */
   readonly publishNextDeclaration: () => Promise<{ readonly version: string; readonly addedField: string }>;
   /**
