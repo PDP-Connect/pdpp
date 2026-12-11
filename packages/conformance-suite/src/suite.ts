@@ -9,6 +9,7 @@ import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
+import { withAbsenceProbes } from "./report/absence-probes.ts";
 import { subjectSha256 } from "./report/attestation.ts";
 import { isMultiInstanceCondition, withMultiInstanceDeclaration } from "./report/multi-instance-applicability.ts";
 import type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
@@ -338,13 +339,22 @@ export async function assessFamilies(
 
 type FamilyAssessmentTarget = Pick<
   TargetAdapter,
-  "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
+  "absenceProbes" | "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
 >;
 
 /** One family case's results, one per record it cites: the unit a rerun replaces. */
 export interface FamilyCaseResults {
   readonly caseId: string;
   readonly results: readonly AssertionResult[];
+}
+
+/** The target's absence probes, read once the cases are done. A target that cannot supply them has none. */
+function probeRows(adapter: FamilyAssessmentTarget) {
+  try {
+    return adapter.absenceProbes?.();
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -431,7 +441,7 @@ export async function assessFamiliesObserved(
         options.capabilityResourceRead,
         options.legacyResults
       );
-  const assessment = assessPlan({
+  const assessed = assessPlan({
     suite: { ...SUITE, ...readSuiteRevision() },
     subject: shareableAssessmentSubject({
       id: adapter.targetId,
@@ -442,7 +452,7 @@ export async function assessFamiliesObserved(
     plan: effectiveDeclarations === adapter.declarations ? plan : makePlan(effectiveDeclarations),
     results,
   });
-  return { assessment, family };
+  return { assessment: withAbsenceProbes(assessed, probeRows(adapter)), family };
 }
 
 /**
