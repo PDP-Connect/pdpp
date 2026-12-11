@@ -757,6 +757,18 @@ export interface AuthorizationPrivacyFixture {
     readonly ineligible: AuthorizationPrivacyTranscript;
     readonly withHint: AuthorizationPrivacyTranscript;
   };
+  /**
+   * prompt=none sent to each supported entry point with no owner session, for a deployment that offers no noninteractive
+   * authorization (it never reads `prompt`). Per entry point: two identical ordinary requests with no `prompt` (the
+   * product's own per-transaction values show in how those two differ), then the same request with prompt=none and
+   * with prompt=none plus a login_hint. Used only when `noninteractive` is absent. No adapter correlation labels.
+   */
+  readonly promptProbes?: readonly {
+    readonly control: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
+    readonly entryPoint: string;
+    readonly promptNone: AuthorizationPrivacyTranscript;
+    readonly promptNoneWithHint: AuthorizationPrivacyTranscript;
+  }[];
   /** Ordinary authenticated-client PAR captures before an owner has authenticated. */
   readonly pushed?: {
     readonly eligible: AuthorizationPrivacyTranscript;

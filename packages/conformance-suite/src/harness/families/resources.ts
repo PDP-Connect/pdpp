@@ -721,6 +721,15 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * on a disposable deployment: a connection ended this way is not restored.
    */
   readonly disconnectOwnerInstance?: (instanceId: string) => Promise<PdppResponse>;
+  /**
+   * The sources this deployment serves, each with a path under `queryBase` that names that source and that a client
+   * must authenticate to read. Read through the deployment's ordinary routes; nothing here is a control. The case asks
+   * for each path without a token and reads the challenge, so it decides from what the product serves: a deployment
+   * with one resource identifier answers every source with the same metadata document.
+   */
+  readonly servedSourceProbes?: () => Promise<
+    readonly { readonly sourceId: string; readonly path: string; readonly query?: Readonly<Record<string, string>> }[]
+  >;
   /** Open the complete configured inventory of independently reachable protected sources in one deployment. */
   readonly openProtectedSources?: () => Promise<{
     readonly sources: readonly ResourcesFamily[];

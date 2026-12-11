@@ -288,6 +288,24 @@ export const GUIDED_CAPABILITIES = {
     roles: [AS],
     citations: [cites(1250, "The AS MAY let the owner remove optional streams and narrow retained streams")],
   },
+  "declaration-retrieval": {
+    question: "Does your authorization server retrieve a source declaration over the network from a declaration pointer?",
+    roles: [AS],
+    citations: [
+      cites(
+        934,
+        "An authorization server accepts a source declaration only through explicit owner or operator onboarding, an installed catalog, an accepted registry entry, or explicit local provisioning."
+      ),
+      cites(942, "When retrieving a declaration, the authorization server MUST use HTTPS without ambient credentials."),
+    ],
+    optional: ["declaration-retrieval"],
+    conditions: [
+      when(942, "When retrieving a declaration"),
+      when(942, "a declaration that requires automatic retrieval of a remote schema"),
+      when(942, "when any check fails"),
+      when(944, "immediately before each connection attempt, including each redirect hop"),
+    ],
+  },
 } as const satisfies Readonly<Record<string, GuidedCapability>>;
 
 export type GuidedItem = keyof typeof GUIDED_CAPABILITIES;

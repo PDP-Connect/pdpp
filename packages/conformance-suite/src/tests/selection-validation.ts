@@ -9,7 +9,7 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
-import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
+import { DECLARATION_SELECTION_FIXTURE, SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import { reason } from "../report/verdict.ts";
 import {
   DATE_RANGE,
@@ -28,7 +28,12 @@ const NO_HOOK =
  * as an owner decline (access_denied). A grant, or a client-visible invalid_authorization_details, fails. The case is
  * decided from that review, never marked not applicable.
  */
-async function privateReview(adapter: TargetAdapter, label: string, details: readonly unknown[]): Promise<CaseVerdict> {
+async function privateReview(
+  adapter: TargetAdapter,
+  label: string,
+  details: readonly unknown[],
+  matched: unknown = requestDetail([mainStream])
+): Promise<CaseVerdict> {
   const fixture = await adapter.selectionFixture?.();
   if (!fixture) {
     return notRun(
@@ -38,7 +43,7 @@ async function privateReview(adapter: TargetAdapter, label: string, details: rea
       )
     );
   }
-  const control = await fixture.submit([requestDetail([mainStream])]);
+  const control = await fixture.submit([matched]);
   if (!control) {
     return inconclusive("No target observation for the valid control request.");
   }
@@ -1034,10 +1039,15 @@ export const SELECTION_VALIDATION_CASES: readonly ConformanceCase[] = [
       "Accepts ordinary selection on a cursor-only stream and refuses time_range on it as invalid_authorization_details.",
     async run({ adapter, streams }) {
       if (!adapter.selectionCapabilitiesArePublic) {
-        return notRun(
-          reason.fixture(
-            "cursor-only-stream-in-selection-fixture",
-            "The selection fixture's declaration has no stream that declares cursor_field without consent_time_field, so the target's owner review cannot be asked about time_range on one. Closing this needs a fixture declaration with such a stream."
+        // The fixture provisions the cursor-only stream (DECLARATION_SELECTION_FIXTURE.cursorOnly). Its matched control is an
+        // ordinary selection of that stream, so a refusal cannot be a blanket one.
+        const { stream } = DECLARATION_SELECTION_FIXTURE.cursorOnly;
+        return decidingRun(() =>
+          privateReview(
+            adapter,
+            "time_range on a stream that declares cursor_field without consent_time_field",
+            [requestDetail([{ name: stream, fields: [FIXTURE.floor], time_range: DATE_RANGE }])],
+            requestDetail([{ name: stream, fields: [FIXTURE.floor] }])
           )
         );
       }

@@ -14,6 +14,7 @@ import type {
   SelectionFixture,
   SelectionReviewTerms,
 } from "../src/harness/selection-fixture.ts";
+import type { DeclaredInapplicability } from "../src/requirements/declared-outcomes.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { CONSENT_IDENTITY_CASES } from "../src/tests/consent-identity-evidence.ts";
 import { DATA_ACCESS } from "../src/tests/selection-request-shape.ts";
@@ -189,6 +190,65 @@ test("AS-52: a clean capture passes; a missing control or snapshot with nothing 
     await outcome(UNACCEPTED, { submit: submitting(true, false), declarationActivity: activity(null) }),
     "not-verified"
   );
+});
+
+const NO_RETRIEVAL: DeclaredInapplicability = {
+  recordId: "AS-48a",
+  condition: { coreLine: 942, condition: "When retrieving a declaration" },
+  evidence: [
+    {
+      source: "personal-server-ts packages/core/src/pdpp/declaration.ts:1329",
+      observation: "retrieveDeclaration has no caller in the server; declarations arrive by local provisioning.",
+    },
+  ],
+};
+
+/** Like `outcome`, with the target's declarations; the full outcome, not its legacy name. */
+async function declaredOutcome(
+  caseId: string,
+  selection: Partial<SelectionFixture>,
+  inapplicable: readonly DeclaredInapplicability[]
+) {
+  const testCase = CONSENT_IDENTITY_CASES.find((candidate) => candidate.caseId === caseId);
+  assert.ok(testCase, caseId);
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  adapter.selectionFixture = async () => ({ ...bare, ...selection });
+  Object.assign(adapter, { declarations: { inapplicable } });
+  return (await runCase(testCase, makeContext(adapter, []))).outcome;
+}
+
+test("AS-48: a target that declares no declaration retrieval, with no audit to read, has Not applicable retrieval cases", async () => {
+  for (const id of [RETRIEVAL, ADDRESS]) {
+    assert.equal(await declaredOutcome(id, {}, [NO_RETRIEVAL]), "not-applicable");
+  }
+});
+
+test("AS-48: without a standing declaration the retrieval cases stay Not run for want of an audit", async () => {
+  for (const id of [RETRIEVAL, ADDRESS]) {
+    assert.equal(await declaredOutcome(id, {}, []), "not-run");
+    // A declaration of another condition, or without evidence, does not stand for the record.
+    assert.equal(
+      await declaredOutcome(id, {}, [{ ...NO_RETRIEVAL, condition: { coreLine: 942, condition: "something else" } }]),
+      "not-run"
+    );
+    assert.equal(
+      await declaredOutcome(id, {}, [{ ...NO_RETRIEVAL, evidence: [{ source: " ", observation: "" }] }]),
+      "not-run"
+    );
+  }
+});
+
+test("AS-48: a target that declares no retrieval but exposes a retrieval audit still has the full checks", async () => {
+  for (const id of [RETRIEVAL, ADDRESS]) {
+    assert.equal(await declaredOutcome(id, { declarationFetch: audit() }, [NO_RETRIEVAL]), "pass");
+    const offending = audit({
+      "accepted-pointer": { attempts: [attempt(0, { credentialHeaders: ["authorization"] })], outcome: "accepted" },
+    });
+    assert.equal(
+      await declaredOutcome(RETRIEVAL, { declarationFetch: offending }, [NO_RETRIEVAL]),
+      "fail"
+    );
+  }
 });
 
 const LOGO = "AS-7/consent-page-renders-client-logo-only-when-verified-or-proxied-and-approved";
@@ -511,6 +571,42 @@ test("AS-52: an unchanged cumulative retrieval audit does not attribute an old r
     await outcome(UNACCEPTED, { submit: submitting(true, false), declarationActivity: async () => old }),
     "pass"
   );
+});
+
+const CANARY_SOURCE = "https://127.0.0.1:44301/source/named-by-request-only";
+
+/** A canary listener at the named authority: `heard` connections after the control, the control's own count. */
+function canary(heard: number, controlHits = 1): Partial<SelectionFixture> {
+  let reads = 0;
+  return {
+    unacceptedSource: async () => CANARY_SOURCE,
+    submit: async (details) => {
+      return JSON.stringify(details).includes(CANARY_SOURCE)
+        ? { outcome: { status: 400, errorCode: "invalid_authorization_details" } }
+        : { outcome: { status: 201, body: { session_id: "synthetic-review" } }, choose: async () => null };
+    },
+    declarationActivity: async () => {
+      reads += 1;
+      return {
+        accepted: [ACCEPTED_SOURCE],
+        listener: { controlHits },
+        retrievals: reads === 1 ? [] : Array.from({ length: heard }, () => "https://127.0.0.1:44301/"),
+      };
+    },
+  };
+}
+
+test("AS-52: a canary listener at the named authority that hears nothing after its control passes", async () => {
+  assert.equal(await outcome(UNACCEPTED, canary(0)), "pass");
+});
+
+test("AS-52: a connection to the canary listener after the request naming it fails", async () => {
+  assert.equal(await outcome(UNACCEPTED, canary(1)), "fail");
+});
+
+test("AS-52: a canary listener that did not hear its control decides nothing", async () => {
+  assert.equal(await outcome(UNACCEPTED, canary(0, 0)), "not-verified");
+  assert.equal(await outcome(UNACCEPTED, canary(0, 2)), "not-verified");
 });
 
 test("AS-7: the approved-logo judgment checks every captured logo image", async () => {
