@@ -11720,9 +11720,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "resource-server": {
-        scope: "distinct",
+        scope: "statement",
         reason:
-          "The fixture distinguishes code-point order for record keys but leaves code-point ordering of instance identifiers unchecked.",
+          "Code-point ordering of instance identifiers must be stated from the product's comparison: the product mints those identifiers, so no pair can be arranged that separates code-point from UTF-16 order. Key order is observed.",
       },
     },
     caseIds: ["RS-33/list-orders-exact-instants"],
