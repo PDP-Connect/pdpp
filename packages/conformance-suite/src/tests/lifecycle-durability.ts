@@ -1096,29 +1096,71 @@ async function firstRecoveredAnswer(
   }
 }
 
+/** What the D4 history-loss record names as the variant it observed, in plain words. */
+export const HISTORY_LOSS_VARIANT = {
+  backup: "restored a backup taken before the grant ended; newest part of the history lost",
+  removed: "the stored history was removed",
+} as const;
+
+/** The label every record of the D4 history-loss variant carries: the fault was made on a disposable instance. */
+export const historyLossLabel = (variant: string): string => `Isolated control: ${variant}.`;
+
+/**
+ * Name the variant on a verdict and on each per-record verdict: a Pass says it in its provenance note, a Fail in its
+ * detail. A verdict that decided nothing is left as it is.
+ */
+export function labelHistoryLossVerdict<T extends CaseVerdict>(verdict: T, variant: string): T {
+  const label = historyLossLabel(variant);
+  const labelled = (outcome: CaseVerdict): CaseVerdict => {
+    if (outcome.outcome === "pass") {
+      return {
+        ...outcome,
+        observation: {
+          ...outcome.observation,
+          kind: outcome.observation?.kind ?? "adapter-observed",
+          provenanceNote: `${label} This Pass describes the sampled observation of a disposable instance, not the deployed product.`,
+        },
+      } as CaseVerdict;
+    }
+    return outcome.outcome === "fail" ? { ...outcome, detail: `${label} ${outcome.detail}` } : outcome;
+  };
+  const byRecord = verdict.byRecord
+    ? Object.fromEntries(
+        Object.entries(verdict.byRecord).map(([id, record]) => [id, labelled(record as CaseVerdict)])
+      )
+    : undefined;
+  return { ...labelled(verdict), ...(byRecord && { byRecord }) } as T;
+}
+
 /**
  * The history loses its newest part (Core 2689, second variant). Where the deployment declares a backup and a restore,
  * the owner ends a scratch grant through the ordinary route, so the evidence moves ahead, and the operator restores the
  * backup taken just before: the grant under test is still in the restored history, which is behind the evidence. A grant
  * is not lost with it, so an owner action accepted meanwhile can be applied to it when the history is back. Without those
- * controls the deployment's own `loseHistory` is used. Returns the Not run verdict when the restore cannot be made.
+ * controls the deployment's own `loseHistory` is used. Returns the Not run verdict when the restore cannot be made,
+ * otherwise the variant it made, in the words the records carry.
  */
-async function loseNewestHistory(
+export async function loseNewestHistory(
   fixture: LifecycleFixture,
   adapter: Parameters<typeof restoreFromBackup>[1],
   deployment: LifecycleDeployment
-): Promise<CaseVerdict | undefined> {
+): Promise<{ readonly stopped: CaseVerdict } | { readonly variant: string }> {
   const { captureMain, issue, ownerEnd, loseHistory } = fixture;
   if (!(captureMain && fixture.restoreMain)) {
     await loseHistory?.();
-    return undefined;
+    return { variant: HISTORY_LOSS_VARIANT.removed };
   }
   const snapshot = await captureMain();
   const scratch = await issue({});
   if (!(scratch && (await ownerEnd([scratch.grantId], { [scratch.grantId]: "keep" })).acknowledged)) {
-    return notRun(reason.fixture("acknowledged-scratch-ending", "A scratch grant ended through the ordinary route to move the evidence ahead."));
+    return {
+      stopped: notRun(
+        reason.fixture("acknowledged-scratch-ending", "A scratch grant ended through the ordinary route to move the evidence ahead.")
+      ),
+    };
   }
-  return await restoreFromBackup(fixture, adapter, deployment, snapshot, scratch.grantId, "database-only");
+  const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, scratch.grantId, "database-only");
+  return stopped ? { stopped } : { variant: HISTORY_LOSS_VARIANT.backup };
 }
 
 const historyLoss = lifecycleCase(
@@ -1149,9 +1191,9 @@ const historyLoss = lifecycleCase(
     // On the product's real clock the loss happens now; the ending the owner's pending action gets lies between now
     // and the moment history is back.
     const lossAt = clock.real ? Date.now() : clock.T0 + 2 * clock.HOUR;
-    const stopped = await loseNewestHistory(fixture, adapter, deployment);
-    if (stopped) {
-      return stopped;
+    const lost = await loseNewestHistory(fixture, adapter, deployment);
+    if ("stopped" in lost) {
+      return lost.stopped;
     }
     const unavailable = await query(grant);
     const unavailableVerdict =
@@ -1163,7 +1205,7 @@ const historyLoss = lifecycleCase(
             unavailable.evidence,
           ]);
     const byRecord = { "7-1739-3": unavailableVerdict };
-    return await completeLifecycleVerdicts(byRecord, async () => {
+    const decided = await completeLifecycleVerdicts(byRecord, async () => {
       const exchange = await exchangeRefresh(refreshToken);
       const introspection = object(await introspect(grant.accessToken));
       const exchanged = tokenDecision(exchange.status, exchange.tokenResponseBody);
@@ -1217,6 +1259,7 @@ const historyLoss = lifecycleCase(
         ? inconclusive("The refresh exchange or introspection during history loss returned no decoded refusal.")
         : pass();
     });
+    return labelHistoryLossVerdict(decided, lost.variant);
   }
 );
 

@@ -5,11 +5,13 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import { judgeDeleteProse } from "./owner-delete-prose.ts";
+import { labelHistoryLossVerdict, loseNewestHistory } from "./lifecycle-durability.ts";
 import { judgeProseReading } from "./prose-reading.ts";
 import {
   capabilityAbsent,
@@ -404,11 +406,25 @@ const readPropagation = lifecycleCase(
   "D4-owner-explains-read-propagation-while-history-unavailable",
   "While history is unavailable the owner is told read access ends within the bounded propagation period and a cached result permits reads only within its original lifetime and deadline.",
   "adapter-observed",
-  async (fixture, _query, deployment) => {
-    const { view, verdict } = await readDurabilityNotice(fixture);
+  async (fixture, _query, deployment, _metadata, adapter) => {
+    let read = await readDurabilityNotice(fixture);
+    let variant: string | undefined;
+    // Core 1826: the statement for a history that is unavailable is served only while it is. The product's own words
+    // are served with the durability words and are read as served; where none came, the history is lost the way the D4
+    // case loses it (an ordinary backup restore on the disposable instance) and the owner's history is read again.
+    if (read.view && "prose" in read.view && !read.view.pending) {
+      const lost = await loseNewestHistory(fixture, adapter, deployment);
+      if ("stopped" in lost) {
+        return lost.stopped;
+      }
+      variant = lost.variant;
+      read = await readDurabilityNotice(fixture);
+    }
+    const { view, verdict } = read;
     if (!view) {
       return verdict;
     }
+    const labelled = (decided: CaseVerdict) => (variant ? labelHistoryLossVerdict(decided, variant) : decided);
     if ("prose" in view) {
       if (!view.pending) {
         return notRun(
@@ -418,7 +434,7 @@ const readPropagation = lifecycleCase(
           )
         );
       }
-      return judgeProseReading({
+      return labelled(judgeProseReading({
         name: PENDING_READING,
         core: "Core 1826",
         lines: view.pending,
@@ -430,7 +446,7 @@ const readPropagation = lifecycleCase(
             text: "says an existing cached introspection result permits reads only within its original cache lifetime and applicable read deadline",
           },
         ],
-      });
+      }));
     }
     return view.honorsOriginalCacheLifetime &&
       view.honorsOriginalReadDeadline &&
