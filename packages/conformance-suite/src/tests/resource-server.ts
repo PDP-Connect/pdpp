@@ -31,7 +31,7 @@ import {
 } from "../harness/http.ts";
 import { isValidMediaType } from "../harness/media-type.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError, warning } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass, suiteError, warning } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
@@ -1603,11 +1603,20 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         query: { instance_id: instanceId },
       });
       if (response.status === 200) {
-        return notRun(
-          reason.fixture(
-            "signed-storage-redirect-control",
-            "The target served the blob directly (200), so the redirect-only obligations of Section 8 do not apply; RS-1/get-blob-bytes covers the direct response."
-          )
+        // Core 2372 binds the Location and no-store duties to a 302 only; a direct response is the other answer Section 8
+        // allows. PICS declares signed-blob-redirect No, so the target's own direct answer shows the duty is absent.
+        return notApplicable(
+          "The target served the blob directly (200), so the redirect duties of Section 8 do not apply; RS-1/get-blob-bytes covers the direct response.",
+          {
+            condition: { coreLine: 2372, condition: "The blob-fetch endpoint answers with a redirect (HTTP 302)" },
+            evidence: [
+              {
+                source: response.evidence.request.url,
+                observation: "The blob-fetch endpoint answered HTTP 200 with the blob bytes and no redirect.",
+              },
+            ],
+          },
+          [response.evidence]
         );
       }
       if (response.status !== 302) {
