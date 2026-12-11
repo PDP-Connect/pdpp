@@ -54,6 +54,7 @@ import type { SelectionFixture } from "./selection-fixture.ts";
 import type { SeparatedIntrospectionFixture } from "./separated-introspection.ts";
 import type { SignedTokenStatusEvidence } from "./signed-token-status.ts";
 import type { SyncExpansionTranscript } from "./sync-expansion-transcript.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { WithheldRecordCapture } from "./withheld-record-evidence.ts";
 
 /** Operator-held records for the passive cases. Each section is independent. */
@@ -655,6 +656,11 @@ export interface ResourceReferenceFixture {
   readonly sync?: {
     readonly deleteTarget: () => Promise<boolean>;
     readonly restoreTarget: () => Promise<boolean>;
+    /**
+     * The operator's whole-store backup and restore of this throwaway deployment (Core 601). Supply only when the
+     * fixture runs on a deployment the operator may stop and start. A case that needs lost history ends Not run without it.
+     */
+    readonly wholeStore?: WholeStoreBackup;
   };
   readonly target: {
     readonly sourceId: string;

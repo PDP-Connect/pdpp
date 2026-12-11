@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed } from "../harness/case-stop.ts";
+import { arrange } from "../harness/runner.ts";
 import type { ResourceSyncHistory, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
@@ -285,7 +286,17 @@ const horizonRetention = defineCase(
   "unexpired-sync-horizons-and-controlled-history-loss",
   ["RS-20b"],
   async (family) => {
-    const fixture = await history(family);
+    const fixture = await history(family, true);
+    // An unbounded horizon never ages, so the only history loss left is the operator's whole-store restore.
+    if (!Number.isFinite(fixture.retentionSeconds)) {
+      needed(
+        fixture.wholeStore,
+        reason.control(
+          "restart",
+          "Losing history needs a whole-store backup taken before the checkpoint and restored afterwards; the deployment offers no such control. Partial history loss is not allowed under the restore ruling."
+        )
+      );
+    }
     const owner = needed(
       family.ownerToken,
       reason.control("resources.ownerToken", "The target supplies no owner credential for horizon-retention checks.")
@@ -329,11 +340,18 @@ const horizonRetention = defineCase(
     const opening = () => settleResourceRequests(contexts.map((context) => walk(family, seen, context, "beginning")));
     const start = fixture.now();
     const keep = await opening();
+    // A whole-store copy taken after the retained horizons and before the later ones is a store that holds the retained
+    // horizons and never held the later ones (Core 315, 2599).
+    const { wholeStore } = fixture;
+    const backup = wholeStore ? await arrange("copy the whole store", () => wholeStore.capture()) : undefined;
     const titleAtLostHorizon = "Visible title at the later horizon";
     await write({ ...scope, data: { title: titleAtLostHorizon } });
     const lose = await opening();
     const title = "Visible title after the later horizon";
-    await write({ ...scope, data: { title } });
+    // The restore removes this write with the rest of the later history, so it is made again after the restore.
+    if (!wholeStore) {
+      await write({ ...scope, data: { title } });
+    }
     const pairs = contexts.map((context, index) => {
       const kept = keep[index];
       const lost = lose[index];
@@ -361,7 +379,10 @@ const horizonRetention = defineCase(
       );
       return { context, retainedToken, lostToken };
     });
-    await fixture.advance(fixture.retentionSeconds - 2);
+    // An unbounded horizon has no window to age: only a finite one is advanced.
+    if (Number.isFinite(fixture.retentionSeconds)) {
+      await fixture.advance(fixture.retentionSeconds - 2);
+    }
     established(
       fixture.now() - start < fixture.retentionSeconds,
       reason.fixture(
@@ -369,11 +390,23 @@ const horizonRetention = defineCase(
         "Retained horizons remaining inside their independently declared retention window."
       )
     );
-    await settleResourceRequests(pairs.map(({ lostToken }) => fixture.loseHistory(lostToken)));
+    if (wholeStore && backup !== undefined) {
+      await arrange("restore the whole store copy", () => wholeStore.restore(backup));
+    } else {
+      await settleResourceRequests(pairs.map(({ lostToken }) => fixture.loseHistory(lostToken)));
+    }
+    // After a restore the later checkpoints are read first: a write now would give the restored store a horizon of the
+    // same number, which is not the history the later checkpoints named.
+    const lostReads = wholeStore
+      ? await settleResourceRequests(pairs.map(({ context, lostToken }) => read(family, seen, context, lostToken)))
+      : undefined;
+    if (wholeStore) {
+      await write({ ...scope, data: { title } });
+    }
     const trials = await settleResourceRequests(
-      pairs.map(async ({ context, retainedToken, lostToken }) => ({
+      pairs.map(async ({ context, retainedToken, lostToken }, index) => ({
         retained: await walk(family, seen, context, retainedToken),
-        lost: await read(family, seen, context, lostToken),
+        lost: lostReads?.[index] ?? (await read(family, seen, context, lostToken)),
       }))
     );
     for (const [index, { retained, lost }] of trials.entries()) {
@@ -396,12 +429,20 @@ const horizonRetention = defineCase(
       seen.expectResponse(
         lost,
         matchesResourceError(lost, "cursor_expired"),
-        "The separately pruned horizon returned 410 cursor_expired.",
-        "The server did not refuse the separately pruned horizon as 410 cursor_expired.",
-        "a resume from the pruned horizon"
+        wholeStore
+          ? "The horizon the restored store never held returned 410 cursor_expired."
+          : "The separately pruned horizon returned 410 cursor_expired.",
+        wholeStore
+          ? "The server did not refuse the horizon the restored store never held as 410 cursor_expired."
+          : "The server did not refuse the separately pruned horizon as 410 cursor_expired.",
+        wholeStore ? "a resume from the horizon the restored store lost" : "a resume from the pruned horizon"
       );
     }
-    seen.cite("The clock remained inside retention while the operator pruned only the later checkpoints.");
+    seen.cite(
+      wholeStore
+        ? "The operator restored a whole-store copy taken after the retained horizons and before the later ones, with the retention window unaged."
+        : "The clock remained inside retention while the operator pruned only the later checkpoints."
+    );
     return seen.outcome();
   }
 );
