@@ -490,6 +490,12 @@ export interface LifecycleFixture {
   stageIssuance?: (path: IssuancePath, grant: LifecycleGrantFixture) => Promise<IssuanceAttempt | null>;
   /** Approve a fresh single-use authorization without exchanging its code. */
   stageSingleUseCode?: () => Promise<IssuanceAttempt | null>;
+  /**
+   * The owner's ordinary approval of a fresh authorization, stopping before the code is exchanged: the grant the approval
+   * created and the exchange that would redeem its code. The grant is live from approval, so the owner can end it before
+   * the exchange. The attempt refuses (it is not made) once the code's own lifetime has run out.
+   */
+  stageAuthorizationCode?: () => Promise<{ readonly grantId: string; readonly attempt: IssuanceAttempt } | null>;
   /** Reopen the old writer's actual records with the current reader. Observations describe the input to that reader. */
   upgradeFamilies?: () => Promise<{
     readonly writerVersion: string;
