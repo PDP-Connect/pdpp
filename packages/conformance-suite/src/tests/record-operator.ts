@@ -18,6 +18,13 @@ import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import { object, rows } from "./record-wire.ts";
+/** An unchanged readback alone cannot prove the absence of a stored version or history event. */
+export function duplicatePreservationVerdict(stored: CaseVerdict, history: CaseVerdict): CaseVerdict {
+  if (stored.outcome === "fail") return stored;
+  if (history.outcome === "fail") return history;
+  return stored.outcome === "pass" ? history : stored;
+}
+
 
 const FIRST_EMISSION = "2026-01-03T00:00:00Z";
 const RETRY_EMISSION = "2026-01-04T00:00:00Z";
@@ -142,7 +149,7 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
     ? inconclusive("A decided readback of the original record after the duplicate.", storedEvidence)
     : storedDecision;
   const historyVerdict = duplicateHistoryVerdict(opened, delta);
-  const byRecord = { "4.2-1a": stored, "4.2-1b": historyVerdict };
+  const byRecord = { "4.2-1a": duplicatePreservationVerdict(stored, historyVerdict), "4.2-1b": historyVerdict };
   const expected = variant === "retry" ? ["accepted", "duplicate"] : ["conflict"];
   if (!expected.includes(result)) {
     return { ...fail(`The producer observed ${result} for the ${variant} submission.`, evidence), byRecord };
