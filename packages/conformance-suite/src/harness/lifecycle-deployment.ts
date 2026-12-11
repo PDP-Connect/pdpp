@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ProseReadings } from "../tests/prose-reading.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { ControlBindingV1, RestorePath } from "../controls/v1.ts";
 import type { DeploymentObservation } from "../report/result.ts";
 
@@ -463,6 +464,15 @@ export interface LifecycleFixture {
   /** Re-establish ordered history through the declared recovery mechanism. */
   restoreAuthoritativeHistory?: () => Promise<void>;
   restoreMain?: (snapshot: string) => Promise<void>;
+  /**
+   * The operator's whole-directory copy and restore of the throwaway deployment: database, anchor and every other
+   * persisted file together (see {@link WholeStoreBackup}). A path the deployment does not declare detected.
+   */
+  readonly wholeStore?: WholeStoreBackup;
+  /** The restore paths the deployment declares its mechanism detects (Core 1814); the same list as the deployment's. */
+  readonly detectedRestorePaths?: readonly RestorePath[];
+  /** A reader's verdicts on the product's published prose, the same readings the deployment carries. */
+  readonly proseReadings?: ProseReadings;
   /**
    * The owner's read of the history route (GET /owner/lifecycle/history) as it answers now, with its request. A restore
    * case reads it beside a fail-closed 503 so the refusal is tied to the restore and not to an ordinary outage.

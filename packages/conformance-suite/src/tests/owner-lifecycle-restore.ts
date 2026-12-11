@@ -20,6 +20,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { entry, object } from "./lifecycle-case.ts";
+import { judgeProseReading, proseOutcome, type ProseReading } from "./prose-reading.ts";
 import { tokenDecision } from "./lifecycle-issuance.ts";
 import type { Query } from "./owner-lifecycle-kit.ts";
 import { issue, ownerFixtureCase } from "./owner-lifecycle-kit.ts";
@@ -233,6 +234,124 @@ const historyNotCurrent = (restored: Restored): AssertionOutcome =>
     ? pass(`After the restore the owner's history read answered 200 with current=false and the reason "${restored.history.reason}".`)
     : fail(`After the restore the owner's history read did not say the history is not current (HTTP ${restored.history.status}).`);
 
+const DURABILITY = "durability-statement";
+const durabilitySource = "The owner's published durability statement";
+
+/** The statement as the owner route served it, or the outcome that says it could not be read. */
+async function servedDurabilityStatement(
+  fixture: OwnerLifecycleFixture
+): Promise<{ readonly lines: readonly string[] } | { readonly stopped: AssertionOutcome }> {
+  const notice = fixture.erasureEvidence?.durabilityNotice;
+  if (!notice) {
+    return { stopped: { outcome: "not-run", reason: control("erasureEvidence.durabilityNotice", "The owner's durability statement as the product serves it") } };
+  }
+  const view = await notice();
+  if (view && "prose" in view) {
+    return { lines: view.prose };
+  }
+  return {
+    stopped: notRun(
+      "owner-durability-statement",
+      view && "absent" in view
+        ? "No owner surface read carried a durability description."
+        : "The owner surface served no durability statement in words a reader can read."
+    ),
+  };
+}
+
+/** A reader's verdict on stated clauses of the served durability statement, as one record's outcome. */
+function statementReading(
+  fixture: OwnerLifecycleFixture,
+  lines: readonly string[],
+  core: string,
+  clauses: readonly { readonly id: string; readonly text: string }[]
+): AssertionOutcome {
+  const reading: ProseReading | undefined = fixture.proseReadings?.[DURABILITY];
+  return proseOutcome(judgeProseReading({ name: DURABILITY, core, lines, reading, clauses }), durabilitySource);
+}
+
+const CLAUSES = {
+  paths: { id: "undetected-paths-named", text: "names the restore and rollback paths its mechanism does not detect" },
+  limitation: {
+    id: "undetected-limitation-stated",
+    text: "states that after such a path it can act on history that omits an acknowledged event, so revoked grants can be revived and recorded deletions lost",
+  },
+  credentials: {
+    id: "undetected-limitation-credentials-stated",
+    text: "states that such a rollback can also revive consumed single_use grants, redeemed authorization codes and superseded refresh tokens",
+  },
+  placement: { id: "history-disk-placement-stated", text: "states which disk or disks hold the history" },
+  noClaim: { id: "no-disk-loss-survival-claim", text: "makes no claim that the record survives loss of a single disk that holds it" },
+} as const;
+
+/**
+ * The fourth variant (Core 2689): the whole data directory, database and anchor together, is put back from a copy taken
+ * before the owner ended a grant. This is a path the deployment does not declare detected and the product's own
+ * statement lists as undetected, so reviving the ended grant is the limitation Core 1814 asks to be disclosed, not a
+ * failure of the AS. The restore is the operator's copy of the files (`wholeStore`), made on the disposable server only.
+ * D4-9 is the reader's verdict on the served statement, with the observed revival beside it; D4-10 rests on the
+ * deployment's own declaration and on the product's history read, which says the history is current.
+ */
+async function fourthVariant(
+  fixture: OwnerLifecycleFixture,
+  query: Query
+): Promise<{ readonly "D4-9": AssertionOutcome; readonly "D4-10": AssertionOutcome }> {
+  const stopped = (outcome: AssertionOutcome) => ({ "D4-9": outcome, "D4-10": outcome });
+  const { wholeStore } = fixture;
+  if (!wholeStore) {
+    return stopped({
+      outcome: "not-run",
+      reason: control("wholeStore", "The operator's copy and restore of the whole data directory of the disposable deployment"),
+    });
+  }
+  const statement = await servedDurabilityStatement(fixture);
+  if ("stopped" in statement) {
+    return stopped(statement.stopped);
+  }
+  const grant = await issue(fixture, { refresh: true });
+  established(
+    typeof grant.refreshToken === "string" && object(await fixture.introspect?.(grant.accessToken)).active === true,
+    reason.fixture("live-grant-before-whole-directory-copy", "A live grant with working credentials before the copy")
+  );
+  const copy = await wholeStore.capture();
+  established(
+    (await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged,
+    reason.fixture("acknowledged-ending-after-copy", "The owner's ending of the grant, acknowledged after the copy")
+  );
+  const ended = await probe(fixture, query, grant);
+  await wholeStore.restore(copy);
+  const after = await probe(fixture, query, grant);
+  const history = await readHistory(fixture);
+  const labelled = `restored the whole data directory (database and anchor together) from a copy taken before the grant ended (${summary(after)})`;
+  if (history.notCurrent) {
+    return stopped(
+      notRun(
+        "whole-directory-restore-detected",
+        `After the whole data directory was restored the product's history read said the history is not current (${history.reason}), so this path was detected and the fourth variant did not occur.`
+      )
+    );
+  }
+  const revival = staleAuthority(after);
+  const observation = `Isolated control: ${labelled}; before the restore the ended grant answered ${staleAuthority(ended) ?? "no positive answer"}; after it ${revival ?? "no stale answer"}.`;
+  const declared = fixture.detectedRestorePaths;
+  const reading = statementReading(fixture, statement.lines, "Core 1814 and 2689", [CLAUSES.paths, CLAUSES.limitation]);
+  const attach = (outcome: AssertionOutcome): AssertionOutcome =>
+    outcome.outcome === "pass"
+      ? { ...outcome, evidence: [...outcome.evidence, { source: "Whole-directory restore (isolated control)", observation }] }
+      : outcome.outcome === "fail"
+        ? { ...outcome, detail: `Isolated control: ${labelled}. ${outcome.detail}` }
+        : outcome;
+  const undeclared: AssertionOutcome = !declared
+    ? notRun("detected-restore-paths", "The restore paths the deployment declares its mechanism detects")
+    : declared.includes("backup")
+      ? notRun("whole-directory-restore-declared-detected", "The deployment declares the whole-directory restore detected, and the product's history read did not show it.")
+      : pass(
+          `The deployment does not declare the whole-directory restore detected (declared: ${declared.join(", ")}); after it the product's history read said the history is current.`,
+          observation
+        );
+  return { "D4-9": attach(reading), "D4-10": undeclared };
+}
+
 const restoredHistory = open(
   "token-family-restored-history-fails-closed",
   ["AS-44a", "AS-44d", "AS-44e", "D4-1", "D4-3", "D4-6", "D4-7", "D4-8", "D4-9", "D4-10"],
@@ -242,16 +361,17 @@ const restoredHistory = open(
       if (stopped instanceof CaseStop) return stopped.outcome;
       throw stopped;
     });
+    // The fourth variant first: it needs a server whose history is current, and its whole-directory restore leaves one.
+    const fourth = await fourthVariant(fixture, query).catch((stopped: unknown) => {
+      if (stopped instanceof CaseStop) return { "D4-9": stopped.outcome, "D4-10": stopped.outcome };
+      throw stopped;
+    });
     const restored = await restoreScenario(fixture, query);
     const keptClosed = closedFor(restored.afterKept);
     // An erasure instruction is also held in the evidence the server keeps outside the database, so for the erased grant an
     // answer that states the grant ended is the authoritative answer, not a stale positive one.
     const erasedClosed = closedFor(restored.afterErased, true);
     const current = historyNotCurrent(restored);
-    const lacksStatement = notRun(
-      "durability-statement-fourth-variant",
-      "The fourth variant rolls the history back through a path the AS does not declare (the whole data directory, database and anchor together) and compares the AS's published durability statement with it. No owner route serves that statement, and the kit does not perform that restore."
-    );
     return {
       "AS-44a": worst(keptClosed, erasedClosed, current),
       // Core 2560 carves out the restore or rollback paths the AS discloses as undetected. The path restored here is one it declares detected.
@@ -264,8 +384,7 @@ const restoredHistory = open(
       "D4-7": evidence,
       // Third variant: an acknowledged erasure E, then a snapshot that predates E is restored.
       "D4-8": worst(erasedClosed, current),
-      "D4-9": lacksStatement,
-      "D4-10": lacksStatement,
+      ...fourth,
     };
   }
 );
@@ -413,4 +532,61 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
     : undecided("The second redemption after the restore gave no decoded refusal.");
 }
 
-export const OWNER_RESTORE_CASES = [restoredHistory, restoreAcrossPaths] as const;
+/**
+ * D4-2: the durability statement matches the failure domains the test exercises (Core 1814, 1828, 2689). The domains are
+ * exercised here, never assumed: the loss of the whole history and the database-only restore, which the deployment declares
+ * detected, and which must fail closed (7.23-2); the statement is the product's own words as the owner route serves them,
+ * judged by a reader who is not the builder (7.23-30, 7.23-31, 7.23-32).
+ */
+const statementMatchesExercise = open(
+  "token-family-durability-statement-matches-exercise",
+  ["D4-2", "7.23-2", "7.23-30", "7.23-31", "7.23-32"],
+  async (fixture, query) => {
+    const statement = await servedDurabilityStatement(fixture);
+    const declared = fixture.detectedRestorePaths;
+    const exercised: AssertionOutcome[] = [];
+    if (!declared) {
+      exercised.push(notRun("detected-restore-paths", "The restore paths the deployment declares its mechanism detects"));
+    }
+    const unmeasured = (declared ?? []).filter((path) => path !== "database-only" && path !== "history-loss");
+    if (unmeasured.length > 0) {
+      exercised.push(notRun("detected-path-exercise", `The deployment declares ${unmeasured.join(", ")} detected; this case exercises only the loss of history and the database-only restore.`));
+    }
+    if (declared?.includes("history-loss")) {
+      exercised.push(await historyLossClosed(fixture, query));
+    }
+    if (declared?.includes("database-only")) {
+      const restored = await restoreScenario(fixture, query);
+      exercised.push(worst(closedFor(restored.afterKept), closedFor(restored.afterErased, true), historyNotCurrent(restored)));
+    }
+    const closed = exercised.length > 0 ? worst(...exercised) : notRun("detected-path-exercise", "No declared detected path was exercised");
+    if ("stopped" in statement) {
+      return { "D4-2": statement.stopped, "7.23-2": closed, "7.23-30": statement.stopped, "7.23-31": statement.stopped, "7.23-32": statement.stopped };
+    }
+    const read = (clauses: readonly (typeof CLAUSES)[keyof typeof CLAUSES][]) =>
+      statementReading(fixture, statement.lines, "Core 1814, 1828 and 2689", clauses);
+    const placement = read([CLAUSES.paths, CLAUSES.placement, CLAUSES.noClaim]);
+    const limitation = read([CLAUSES.limitation]);
+    const credentials = read([CLAUSES.credentials]);
+    return {
+      "D4-2": worst(closed, placement, limitation, credentials),
+      "7.23-2": closed,
+      "7.23-30": placement,
+      "7.23-31": limitation,
+      "7.23-32": credentials,
+    };
+  }
+);
+
+/** The history is lost (the product's own loss of history, declared detected) and the owner's grant answers fail-closed. */
+async function historyLossClosed(fixture: OwnerLifecycleFixture, query: Query): Promise<AssertionOutcome> {
+  const lose = needed(fixture.loseHistory, control("loseHistory", "The loss of the whole history on the disposable deployment"));
+  const recover = needed(fixture.restoreAuthoritativeHistory, control("restoreAuthoritativeHistory", "The owner's re-establishment of the history"));
+  const grant = await issue(fixture, { refresh: true });
+  await lose();
+  const lost = await probe(fixture, query, grant);
+  await recover();
+  return closedFor(lost);
+}
+
+export const OWNER_RESTORE_CASES = [restoredHistory, restoreAcrossPaths, statementMatchesExercise] as const;
