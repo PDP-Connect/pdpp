@@ -1649,6 +1649,9 @@ const freshRecipient = lifecycleCase(
   }
 );
 
+/** The single-use token lifetime the kit starts the real-clock deployment with; see WINDOW_TOKEN_SECONDS in token-lifecycle.ts. */
+const WITHDRAWAL_TOKEN_SECONDS = 120;
+
 const distinctWithdrawal = lifecycleCase(
   "AS-41",
   "P1-withdrawal-records-each-owner-disposition",
@@ -1690,7 +1693,8 @@ const distinctWithdrawal = lifecycleCase(
     return keptUnavailable || erasedUnavailable
       ? inconclusive("No deciding lifecycle response for one or both withdrawn grants.", evidence)
       : pass(evidence);
-  }
+  },
+  { lifetimes: { accessTokenSeconds: WITHDRAWAL_TOKEN_SECONDS } }
 );
 
 // Retry-After is delay-seconds or a canonical HTTP-date.

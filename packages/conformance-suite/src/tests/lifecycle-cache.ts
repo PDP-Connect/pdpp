@@ -309,6 +309,9 @@ const sixtySeconds = lifecycleCase(
   }
 );
 
+/** The access-token lifetime the kit starts the real-clock deployment with; see WINDOW_TOKEN_SECONDS in token-lifecycle.ts. */
+const TOKEN_EXPIRY_SECONDS = 120;
+
 const tokenExpiry = lifecycleCase(
   "RS-3",
   "D1a-positive-cache-never-outlives-token-exp",
@@ -356,7 +359,8 @@ const tokenExpiry = lifecycleCase(
     return decidedRefusal(after)
       ? pass(capturedExchanges(after, sibling))
       : inconclusive("No explicit refusal of the read after the token's exp.");
-  }
+  },
+  { lifetimes: { accessTokenSeconds: TOKEN_EXPIRY_SECONDS } }
 );
 
 async function observeClockRollback(
