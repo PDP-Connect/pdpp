@@ -1463,6 +1463,93 @@ export function assessRepresentativeGrantorIds([first, again, other]: readonly R
  * eligible instance behind it. The stream is made ineligible from the request side, so no owner state is changed. Shared by
  * the records that judge the omission and the required refusal (AS-53a, AS-53b, AS-2d).
  */
+// The transaction's own state and code, pinned in the callback query (authorization-family-support.ts callback): masked
+// wherever they appear in the answer, since they differ between any two transactions by design.
+const PER_TRANSACTION_PARAMETERS = new Set(["state", "code"]);
+const MASK = "<per transaction>";
+
+/** Everything a client can read from the answer that ends its transaction. */
+interface RefusalRead {
+  readonly status: number;
+  readonly statusText: string;
+  readonly headers: readonly (readonly [string, string])[];
+  readonly target: string | null;
+  readonly query: readonly (readonly [string, string])[] | null;
+  readonly fragment: readonly (readonly [string, string])[] | null;
+  readonly body: string;
+  /** The answer's own transaction values (query state and code) and Location, masked wherever they appear. */
+  readonly own: readonly string[];
+}
+
+async function readRefusal(response: Response | undefined): Promise<RefusalRead | undefined> {
+  if (!response) return undefined;
+  const location = response.headers.get("location");
+  const target = location ? new URL(location, "https://callback.invalid/") : undefined;
+  const pairs = (params: URLSearchParams) =>
+    [...params].map(([key, value]) => [key, value] as const).sort(([a, x], [b, y]) => a.localeCompare(b) || x.localeCompare(y));
+  const own = [
+    location ?? "",
+    ...(target ? [...target.searchParams].filter(([key]) => PER_TRANSACTION_PARAMETERS.has(key)).map(([, value]) => value) : []),
+  ].filter((value) => value.length > 0);
+  return {
+    status: response.status,
+    statusText: response.statusText,
+    headers: [...response.headers].filter(([name]) => name !== "location").sort(([a], [b]) => a.localeCompare(b)),
+    target: target
+      ? `${target.username || target.password ? `${target.username}:${target.password}@` : ""}${target.origin}${target.pathname}`
+      : null,
+    query: target ? pairs(target.searchParams) : null,
+    fragment: target ? pairs(new URLSearchParams(target.hash.slice(1))) : null,
+    body: response.bodyUsed ? "<read before comparison>" : await response.clone().text(),
+    own,
+  };
+}
+
+const withoutOwn = (read: RefusalRead, value: string) =>
+  read.own.reduce((text, own) => text.split(own).join(MASK), value);
+// A stamp, length or per-request id: a token (letters, digits, "-" and "_") that holds a digit, or a long one in mixed case
+// as random ids are. Lower-case words are kept, so a diagnostic written into a varying header still differs.
+const skeleton = (value: string) =>
+  value.replace(/[A-Za-z0-9_-]+/gu, (token) =>
+    /[0-9]/u.test(token) || (token.length >= 16 && /[a-z]/u.test(token) && /[A-Z]/u.test(token)) ? "<n>" : token
+  );
+
+/**
+ * Which headers vary between two ordinary declines, measured, not listed: a header whose value differs between them is
+ * compared by its skeleton; one whose skeleton still differs is compared by name only and named in the evidence.
+ */
+function varyingHeaders(first: RefusalRead, second: RefusalRead): { readonly skeletal: ReadonlySet<string>; readonly nameOnly: ReadonlySet<string> } {
+  const values = (read: RefusalRead, name: string) =>
+    read.headers.filter(([header]) => header === name).map(([, value]) => withoutOwn(read, value)).join("\n");
+  const names = new Set([...first.headers, ...second.headers].map(([name]) => name));
+  const skeletal = new Set<string>();
+  const nameOnly = new Set<string>();
+  for (const name of names) {
+    const [a, b] = [values(first, name), values(second, name)];
+    if (a === b) continue;
+    (skeleton(a) === skeleton(b) ? skeletal : nameOnly).add(name);
+  }
+  return { skeletal, nameOnly };
+}
+
+/** The read answer as one comparable string: transaction values masked, varying headers reduced as measured. */
+function refusalShape(read: RefusalRead | undefined, varying: ReturnType<typeof varyingHeaders>): string | undefined {
+  if (!read) return undefined;
+  const mask = (value: string) => withoutOwn(read, value);
+  return JSON.stringify({
+    status: read.status,
+    statusText: read.statusText,
+    headers: read.headers.map(([name, value]) => [
+      name,
+      varying.nameOnly.has(name) ? "<varies between ordinary declines>" : varying.skeletal.has(name) ? skeleton(mask(value)) : mask(value),
+    ]),
+    target: read.target,
+    query: read.query?.map(([key, value]) => [key, PER_TRANSACTION_PARAMETERS.has(key) ? MASK : value]) ?? null,
+    fragment: read.fragment?.map(([key, value]) => [key, mask(value)]) ?? null,
+    body: mask(read.body),
+  });
+}
+
 export async function measureIneligibleStreams(family: AuthorizationFamily) {
   const client = await oauth(family);
   const detail = selection({ streams: [required, optional] });
@@ -1514,6 +1601,26 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
     );
   const callbackError = (answer: { readonly concluded?: Response | undefined }) =>
     answer.concluded ? callback(answer.concluded, family.client)?.get("error") : undefined;
+  // Core 2515 item 2: the required stream's refusal is the same access_denied an ordinary refusal is, with no private
+  // diagnostics the client can see. The ordinary refusal is the owner's decline of the eligible request. Everything the
+  // client can read from the answer that ends its transaction is compared with that decline: the status, every header,
+  // the callback's query and fragment, and the body.
+  // Two ordinary declines: what differs between them varies by design (a date, a request id), never by the request.
+  const decline = () =>
+    decidingRun(async () => {
+      const { review } = await stage(family, selection({ streams: [required] }));
+      return review.finish("decline", review.revision);
+    });
+  const ordinaryReads = [await readRefusal(await decline()), await readRefusal(await decline())];
+  const [ordinaryRead, secondRead] = ordinaryReads;
+  const varying =
+    ordinaryRead && secondRead ? varyingHeaders(ordinaryRead, secondRead) : { skeletal: new Set<string>(), nameOnly: new Set<string>() };
+  const refusalAnswer = (
+    answer: { readonly value: { readonly response?: Response | undefined } } | { readonly concluded?: Response | undefined }
+  ) => ("value" in answer ? answer.value.response : answer.concluded);
+  const ordinaryShape = refusalShape(ordinaryRead, varying);
+  // The two ordinary declines must themselves read the same; otherwise nothing measured stands in for "an ordinary decline".
+  const ordinaryStable = ordinaryShape !== undefined && ordinaryShape === refusalShape(secondRead, varying);
   const armResults = [];
   for (const arm of arms) {
     const ineligible = { instance_ids: [arm.handle] };
@@ -1537,10 +1644,13 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
       "value" in refused
         ? refused.value.query?.get("error") === "access_denied" && !refused.value.code
         : callbackError(refused) === "access_denied";
+    const refusedShape = refusalShape(await readRefusal(refusalAnswer(refused)), varying);
     armResults.push({
       arm,
       omitted,
       denied,
+      refusedShape,
+      sameAsOrdinaryRefusal: ordinaryStable && refusedShape === ordinaryShape,
       omittedStatus: "status" in retained ? retained.status : undefined,
       deniedStatus: "status" in refused ? refused.status : undefined,
       omittedDenyCallback: "status" in retained ? (callbackError(retained) ?? "none") : undefined,
@@ -1565,7 +1675,11 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
       primary.omittedStatus !== ghost.omittedStatus ||
       primary.deniedStatus !== ghost.deniedStatus);
   const armsEvidence = `${armsNote}${armsDiffer ? " The two arms were answered differently: an AS-54 equivalence finding." : ""}${otherInstance ? "" : " The real-instance arm was not available (no controls.otherSourceInstance), so the ghost handle alone decides."}`;
-  return { armsEvidence, primary, sendEach, sentControl };
+  const comparedBy =
+    varying.nameOnly.size > 0
+      ? ` Headers whose value varied between two ordinary declines beyond stamps and ids, compared by name only: ${[...varying.nameOnly].join(", ")}.`
+      : "";
+  return { armResults, armsEvidence: `${armsEvidence}${comparedBy}`, ordinaryShape, ordinaryStable, primary, sendEach, sentControl };
 }
 
 export async function stage(
