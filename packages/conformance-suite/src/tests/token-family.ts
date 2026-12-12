@@ -2300,7 +2300,9 @@ const finiteExpiration = defineCase(
     const statedLifetime = combinedStatedLifetime(firstStatedLifetime, successorStatedLifetime);
     return {
       byRecord: {
-        "AS-35": expiry,
+        // AS-35 states the whole Core 2551 sentence, and this case observes a continuous grant: the finite expiry alone
+        // does not decide it, the observed refresh-family renewal must too.
+        "AS-35": sentence,
         "7-1484-4": expiry,
         "AS-35b": sentence,
         "7-1484-4b": sentence,

@@ -85,11 +85,11 @@ async function verdicts(t: TestContext, kind: Fixture) {
 
 // Core 1484 and 2551 give the expiry and the refresh-family renewal in one sentence. The renewal half is decided only by a
 // successor token the suite saw; a refused or rate-limited renewal is no decision. The initial token's own finite expiry
-// still decides the expiry record for the token the suite saw.
+// still decides the expiry-only record 7-1484-4; AS-35 states the whole sentence, so it is not passed either.
 for (const status of [410, 429, 503] as const) {
   test(`HTTP ${status} supplies no successor: renewal is not passed, the observed initial expiry still decides its record`, async (t) => {
     const observed = await verdicts(t, status);
-    assert.equal(observed["AS-35"]?.outcome, "pass");
+    assert.equal(legacyOutcomeName(observed["AS-35"]?.outcome), "not-verified");
     assert.equal(observed["7-1484-4"]?.outcome, "pass");
     assert.equal(legacyOutcomeName(observed["AS-35b"]?.outcome), "not-verified");
     assert.equal(legacyOutcomeName(observed["7-1484-4b"]?.outcome), "not-verified");
