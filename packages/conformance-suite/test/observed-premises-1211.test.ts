@@ -15,7 +15,11 @@ import type { AuthorizationFamily } from "../src/harness/families/authorization.
 import type { CaseContext } from "../src/harness/runner.ts";
 import type { OwnerSelectionResult, SelectionDecision, SelectionFixture } from "../src/harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
-import { AUTHORIZATION_REVIEW_PRIVACY_CASES, explanationWithheld } from "../src/tests/authorization-review-privacy.ts";
+import {
+  AUTHORIZATION_REVIEW_PRIVACY_CASES,
+  authorizationEndpointOrigins,
+  explanationWithheld,
+} from "../src/tests/authorization-review-privacy.ts";
 import { DATA_ACCESS, DATE_RANGE, PURPOSE_CODE, RETENTION } from "../src/tests/selection-request-shape.ts";
 import { SELECTION_RESOLUTION_CASES } from "../src/tests/selection-resolution.ts";
 import { family, reason, recordsOf } from "./declaration-deferral-kit.ts";
@@ -301,6 +305,36 @@ test("6.12-15: a final answer no recorded request delivered to the client's call
 test("6.12-15: a captured explanation absent from every recorded client answer passes", async () => {
   const { fixture, exchanges } = await privacyRun();
   assert.equal(explanationWithheld(fixture, exchanges, new Set([origin])).outcome, "pass");
+});
+
+test("6.12-15: resource metadata that names no authorization server names no origin, whatever the adapter configures", async () => {
+  const { createServer } = await import("node:http");
+  let resource: { status: number; body: unknown } = { status: 200, body: {} };
+  const server = createServer((req, res) => {
+    const answer = req.url === "/.well-known/oauth-protected-resource" ? resource : undefined;
+    const issuer = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const body =
+      answer?.body ??
+      (req.url === "/.well-known/oauth-authorization-server"
+        ? { issuer, authorization_endpoint: `${issuer}/authorize`, pushed_authorization_request_endpoint: `${issuer}/par` }
+        : { error: "not_found" });
+    res.writeHead(answer?.status ?? (req.url === "/.well-known/oauth-authorization-server" ? 200 : 404), {
+      "content-type": "application/json",
+    });
+    res.end(JSON.stringify(body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const here = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    const adapter = { baseUrl: here, authorizationServerUrl: here };
+    assert.deepEqual([...(await authorizationEndpointOrigins(adapter, "/.well-known/oauth-protected-resource"))], []);
+    resource = { status: 404, body: { error: "not_found" } };
+    assert.deepEqual([...(await authorizationEndpointOrigins(adapter, "/.well-known/oauth-protected-resource"))], []);
+    resource = { status: 200, body: { authorization_servers: [here] } };
+    assert.deepEqual([...(await authorizationEndpointOrigins(adapter, "/.well-known/oauth-protected-resource"))], [here]);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
 });
 
 test("6.12-15: a callback sent by an answer from an origin the server's metadata does not name stays Not run", async () => {

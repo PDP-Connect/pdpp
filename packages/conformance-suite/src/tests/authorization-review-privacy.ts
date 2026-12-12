@@ -443,22 +443,19 @@ function deliveredRedirect(
 
 /**
  * The origins of the authorization endpoints the target's own metadata names: the resource's RFC 9728 metadata names its
- * authorization servers (or the adapter names a separate one), and each server's RFC 8414 metadata, bound to that issuer,
- * names its authorization and pushed-request endpoints. Read from the target as it answers now, never from a constant.
+ * authorization servers, and each server's RFC 8414 metadata, bound to that issuer, names its authorization and
+ * pushed-request endpoints. Read from the target as it answers now, never from a constant or the adapter's configuration:
+ * resource metadata that names no authorization server names no origin, and the record stays Not run.
  */
-async function authorizationEndpointOrigins(
-  adapter: { readonly baseUrl: string; readonly authorizationServerUrl?: string | undefined },
+export async function authorizationEndpointOrigins(
+  adapter: { readonly baseUrl: string },
   resourceMetadataPath: string
 ): Promise<ReadonlySet<string>> {
   const origins = new Set<string>();
   const resource = await request(adapter.baseUrl, resourceMetadataPath).catch(() => undefined);
   const named = (resource?.status === 200 ? (resource.json as { authorization_servers?: unknown } | undefined) : undefined)
     ?.authorization_servers;
-  const issuers = Array.isArray(named)
-    ? named.filter((entry): entry is string => typeof entry === "string")
-    : adapter.authorizationServerUrl
-      ? [adapter.authorizationServerUrl]
-      : [];
+  const issuers = Array.isArray(named) ? named.filter((entry): entry is string => typeof entry === "string") : [];
   for (const issuer of issuers) {
     const at = URL.parse(issuer);
     if (!at) continue;
