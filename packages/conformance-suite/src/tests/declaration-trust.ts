@@ -28,6 +28,7 @@
 // authorization request.
 
 import type { DeclarationOutcome, SourceDeclarationSubmission, TargetAdapter } from "../harness/adapter.ts";
+import { advertisedResource, suiteMakesKitReads } from "../harness/core-route-reads.ts";
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
@@ -118,12 +119,16 @@ export const DECLARATION_TRUST_CASES: readonly ConformanceCase[] = [
       if (!seeded) {
         return notRun(reason.fixture("seeded-streams", "No seeded stream to build a declaration from."));
       }
-      const resourceId = adapter.providerNativeResourceId;
+      // PDPP_CONFORMANCE_SUITE_READS=suite: the suite reads the advertised identifier itself (ADAPTER-MIGRATION.md B7).
+      const suiteReads = suiteMakesKitReads();
+      const resourceId = suiteReads ? await advertisedResource(adapter.baseUrl) : adapter.providerNativeResourceId;
       if (!resourceId) {
         return notRun(
           reason.control(
             "providerNativeResourceId",
-            "The adapter did not establish the accepted resource identifier for a provider-native positive control."
+            suiteReads
+              ? "The service's RFC 9728 protected-resource metadata advertised no resource identifier for a provider-native positive control."
+              : "The adapter did not establish the accepted resource identifier for a provider-native positive control."
           )
         );
       }

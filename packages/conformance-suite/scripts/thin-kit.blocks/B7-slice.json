@@ -1,0 +1,196 @@
+{
+  "block": "B7-slice",
+  "description": "ADAPTER-MIGRATION.md section 5 step 1, narrowed to three files: vana-ps-resource-observation.ts (outcome (a)), vana-s-disp.ts and vana-ps-lifecycle-reads.ts, with their tests.",
+  "writtenAt": "b1b502701eb8dee31960629c6f8bf9bf31853c95",
+  "kitDir": "conformance",
+  "configFile": "vana-personal-server.target.json",
+  "stateFile": "thin-kit.state.json",
+  "suitePin": {
+    "file": "suite.env",
+    "variable": "PDPP_SUITE_COMMIT"
+  },
+  "units": [
+    {
+      "file": "src/vana-ps-resource-observation.ts",
+      "symbols": ["vanaResourceObservation"],
+      "closure": {
+        "vanaResourceObservation": "b54e36cdeda443f54a1437695348b9ac54d58890822f183e081be322fc0c61b7"
+      },
+      "whole": true
+    },
+    {
+      "file": "src/vana-s-disp.ts",
+      "symbols": ["vanaCountRecords"],
+      "closure": {
+        "Fetch": "918ff2cdae72d6a867bb5fb787481b027a0e3cf27c2e857020d003a3ac8e06b8",
+        "vanaCountRecords": "e14f7e9f9e617092b7e199de3486e884b53747718f5bca5c53bb7e75297a2e10"
+      },
+      "whole": true
+    },
+    {
+      "file": "src/vana-ps-lifecycle-reads.ts",
+      "symbols": [
+        "vanaLifecycleReads",
+        "LifecycleReadMembers",
+        "vanaClientRoster",
+        "LIFECYCLE_EXPIRY_CLIENT_ID"
+      ],
+      "closure": {
+        "LIFECYCLE_EXPIRY_CLIENT_ID": "ba62ed45718d04d4a0acab13569aadd89a5bb61db7aea3dfe32181ac57dec097",
+        "LifecycleReadMembers": "0c69351903d8c0a8555ca670848e7a32a503a226b075aa2cf20dbaef69b2ff14",
+        "bodyDecided": "62919e62ac00ff86c70b25a1e303fee21a8ac49397f8834300fd583bd62214e9",
+        "object": "7c0622e344d0ae780be7dbb41e2667b150b45fd2227a84aa521f24224614c614",
+        "vanaClientRoster": "6626c2be7f265833cc1c9052e85816596e3c49a4144269bd58985bbf71799d46",
+        "vanaLifecycleReads": "407890d6a5d13fca3677f9b830e1b18f7d4764a614f30ed4453a7b8ba4c388cd"
+      },
+      "whole": true
+    }
+  ],
+  "tests": [
+    {
+      "path": "test/vana-ps-resource-observation.test.ts",
+      "blob": "c539ee2517fd8806add9689a434bcd20923fc76d"
+    },
+    {
+      "path": "test/vana-ps-lifecycle-reads.test.ts",
+      "blob": "5a4102d8d4854c607638c7c4f2a5926b83715dc1"
+    }
+  ],
+  "config": [
+    {
+      "file": "src/vana-ps-lifecycle-reads.ts",
+      "symbol": "LIFECYCLE_EXPIRY_CLIENT_ID",
+      "key": "expiryFixture.clientId"
+    }
+  ],
+  "literals": [],
+  "imports": [
+    {
+      "from": "src/vana-s-disp.ts",
+      "symbol": "vanaCountRecords",
+      "to": {
+        "module": "@pdpp/conformance-suite",
+        "symbol": "ownerRecordCount"
+      }
+    },
+    {
+      "from": "src/vana-ps-lifecycle-reads.ts",
+      "symbol": "vanaLifecycleReads",
+      "to": {
+        "module": "@pdpp/conformance-suite",
+        "symbol": "recordReadMembers"
+      }
+    },
+    {
+      "from": "src/vana-ps-lifecycle-reads.ts",
+      "symbol": "LifecycleReadMembers",
+      "to": {
+        "module": "@pdpp/conformance-suite",
+        "symbol": "RecordReadMembers"
+      }
+    },
+    {
+      "from": "src/vana-ps-lifecycle-reads.ts",
+      "symbol": "vanaClientRoster",
+      "to": {
+        "module": "@pdpp/conformance-suite",
+        "symbol": "fixtureClientRoster"
+      }
+    },
+    {
+      "from": "src/vana-ps-lifecycle-reads.ts",
+      "symbol": "LIFECYCLE_EXPIRY_CLIENT_ID",
+      "to": {
+        "config": "expiryFixture.clientId"
+      }
+    }
+  ],
+  "edits": [
+    {
+      "file": "src/vana-personal-server.ts",
+      "find": "import { vanaResourceObservation } from \"./vana-ps-resource-observation.ts\";\n",
+      "replace": "",
+      "why": "The suite reads the advertised resource identifier itself (outcome (a)); the kit no longer wires it."
+    },
+    {
+      "file": "src/vana-personal-server.ts",
+      "find": "  const resourceObservation = vanaResourceObservation(config.baseUrl);\n",
+      "replace": "",
+      "why": "Same."
+    },
+    {
+      "file": "src/vana-personal-server.ts",
+      "find": "      resourceObservation.clear();\n",
+      "replace": "",
+      "why": "Same."
+    },
+    {
+      "file": "src/vana-personal-server.ts",
+      "find": "      await resourceObservation.capture();\n",
+      "replace": "",
+      "why": "Same."
+    },
+    {
+      "file": "src/vana-personal-server.ts",
+      "find": "  return resourceObservation.attach(target);\n",
+      "replace": "  return target;\n",
+      "why": "Same."
+    },
+    {
+      "file": "src/vana-ps-families.ts",
+      "find": "vanaCountRecords({ ...config, sourceId: FIXTURE.source, http })",
+      "count": 2,
+      "replace": "vanaCountRecords({ baseUrl: config.baseUrl, http, ownerBearer: () => requireOwnerToken(config.baseUrl, config.ownerBootstrapToken, FIXTURE.source, http) })",
+      "why": "The suite's owner count takes the owner bearer as a function; the kit still mints it through its owner route (block B8 turns that into routes.ownerToken)."
+    },
+    {
+      "file": "test/vana-s-disp.test.ts",
+      "find": "import { vanaCountRecords } from \"../src/vana-s-disp.ts\";\n",
+      "replace": "",
+      "why": "The two owner-count tests moved to the suite (test/core-route-reads-1212.test.ts); the seed test stays: it tests vana-ps-selection.ts (block B9)."
+    },
+    {
+      "file": "test/vana-s-disp.test.ts",
+      "find": "function server(records: Record<string, unknown[]>) {\n  const calls: string[] = [];\n  const http: typeof fetch = async (input, init) => {\n    const url = String(input instanceof Request ? input.url : input);\n    calls.push(`${init?.method ?? \"GET\"} ${url}`);\n    if (url.endsWith(\"/pdpp/v1/owner/token\")) return json(200, { access_token: \"owner\" });\n    const stream = /\\/v1\\/streams\\/([^/?]+)\\/records/.exec(url)?.[1] ?? \"\";\n    return json(200, { data: records[decodeURIComponent(stream)] ?? [] });\n  };\n  return { calls, http };\n}\n\nconst config = (http: typeof fetch) => ({\n  baseUrl: \"http://ps.test\",\n  ownerBootstrapToken: \"boot\",\n  sourceId: SELECTION_FIXTURE.source,\n  http,\n});\n\ntest(\"the owner's read counts the records a stream holds, and zero for an empty one\", async () => {\n  const { http } = server({ [SELECTION_FIXTURE.stream]: [{ id: \"r1\" }] });\n  const count = vanaCountRecords(config(http));\n  assert.equal(await count(SELECTION_FIXTURE.stream), 1);\n  assert.equal(await count(SELECTION_FIXTURE.dateTime), 0);\n});\n\ntest(\"a refused owner read goes to the suite as the product's answer\", async () => {\n  const http: typeof fetch = async (input) =>\n    String(input).endsWith(\"/pdpp/v1/owner/token\") ? json(200, { access_token: \"owner\" }) : json(403, {});\n  await assert.rejects(vanaCountRecords(config(http))(SELECTION_FIXTURE.dateTime), { status: 403 });\n});\n\n",
+      "replace": "",
+      "why": "Same: the owner-count tests and their helpers moved."
+    }
+  ],
+  "checks": {
+    "typecheck": ["bash", "test.sh", "--suite", "{suite}", "--tsc"],
+    "suiteTests": [
+      "nice",
+      "-n",
+      "19",
+      "ionice",
+      "-c3",
+      "node",
+      "--import",
+      "tsx",
+      "--test",
+      "test/core-route-reads-1212.test.ts"
+    ],
+    "kitTests": [
+      "nice",
+      "-n",
+      "19",
+      "ionice",
+      "-c3",
+      "bash",
+      "test.sh",
+      "--suite",
+      "{suite}",
+      "test/vana-s-disp.test.ts",
+      "test/vana-ps-lifecycle.test.ts",
+      "test/vana-ps-families-fx2.test.ts"
+    ]
+  },
+  "commit": {
+    "subject": "conformance: move three Core-route reads to the suite (B7 slice)",
+    "body": [
+      "A person running the conformance suite against the Personal Server sees the same cases run with the suite making three reads the kit made itself: the advertised resource identifier on the server's protected-resource metadata, the owner's record count on the records route, and the lifecycle reads on the records route. Run it with PDPP_CONFORMANCE_SUITE_READS=suite: without it, the provider-native declaration case finds no resource identifier, because the kit no longer supplies one.",
+      "Moved to the suite (packages/conformance-suite/src/harness/core-route-reads.ts) with their tests: vana-ps-resource-observation.ts (the suite's own read, src/tests/declaration-trust.ts), vana-s-disp.ts and vana-ps-lifecycle-reads.ts. The expiry client id is read from the target configuration (expiryFixture.clientId, which already held it). The owner count takes the owner bearer as a function; the kit still mints it.",
+      "Tests: vana-ps-resource-observation.test.ts and vana-ps-lifecycle-reads.test.ts moved whole. vana-s-disp.test.ts keeps its seed test (it tests vana-ps-selection.ts, block B9); its two owner-count tests moved."
+    ]
+  }
+}
