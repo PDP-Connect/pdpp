@@ -457,7 +457,9 @@ export {
 } from "./source/family-statements.ts";
 /** The authorization-family case helpers a target's own tests drive its family with. */
 export type { CapabilityObservations } from "./tests/capability-consistency.ts";
+export { CLIENT_CASES } from "./tests/client.ts";
 /** The client fixture's stream names, as a target's test catalog must name them. */
+export { OTHER_STREAM as CLIENT_FIXTURE_OTHER_STREAM } from "./tests/client-read-decisions.ts";
 export {
   observeHostedProvenanceTransit,
   SOURCE as CLIENT_FIXTURE_SOURCE,
