@@ -3131,19 +3131,10 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#processing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "Whether an advertised permission implements its complete defining contract is internal; the AS must state which permission contracts it fully implements.",
-      },
-    },
     caseIds: [
       "AS-14/unregistered-permission-not-advertised",
       "AS-14a/authorization-family-closed-processing-permissions",
     ],
-    gapNote:
-      "Discovery compares the received metadata with the independently registered identifiers. Issuance and implementation of the complete defining contract require separate evidence.",
   },
   {
     clauseId: "6.8-4",
@@ -4366,20 +4357,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The order of grant writes and credential issuance relative to the checks is internal; the AS must state its write and issuance order.",
-      },
-    },
     caseIds: [
-      "AS-53/declining-required-stream-refuses-detail",
-      "AS-53/unmet-required-field-minimum-denies",
-      "AS-53/unmet-required-time-minimum-denies",
+      "AS-53/declining-required-stream-issues-nothing",
+      "AS-53/unmet-required-field-minimum-issues-nothing",
+      "AS-53/unmet-required-time-minimum-issues-nothing",
     ],
-    gapNote:
-      "Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority.",
   },
   {
     clauseId: "6.12-15",
@@ -4390,19 +4372,10 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "Whether any authorization permits disclosing an eligibility explanation is policy; the AS must state any such authorization.",
-      },
-    },
     caseIds: [
-      "AS-52/private-review-finishes-before-client-denial",
+      "AS-52/owner-eligibility-explanation-withheld-from-client",
       "AS-54/private-ineligibility-looks-like-owner-decline",
     ],
-    gapNote:
-      "Covers the observed owner-only diagnostic and matched interactive refusal. Repeat for every supported cause and examine optional authorization to disclose.",
   },
   {
     clauseId: "6.12-16",
@@ -5309,12 +5282,12 @@ const SECTION_6: readonly ClauseEntry[] = [
       "authorization-server": {
         scope: "statement",
         reason:
-          "Whether the minimum decision reads completeness or collection status is internal; the AS must state the inputs its decision reads.",
+          "Record presence is measured: AS-53/empty-stream-permission-minimum reads zero records through the owner's own read before the approval and the exact minimum still issues. Whether the decision reads collection status or data completeness is internal where the deployment exposes no readable status; the AS must state that its decision reads neither.",
       },
     },
-    caseIds: ["AS-53/empty-stream-permission-minimum"],
+    caseIds: ["AS-53/empty-stream-permission-minimum", "AS-53/minimum-ignores-collection-completeness"],
     gapNote:
-      "The tested empty stream still issues the allowed minimum. Review the decision trace for independence from collection status and completeness, and compare those fixture states separately.",
+      "Record presence is observed on an owner-read empty stream. Collection status and data completeness need a readable per-stream status before and after a completion; AS-53/minimum-ignores-collection-completeness is Not run without one.",
   },
   {
     clauseId: "6.15-19",
@@ -5664,20 +5637,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The order of checks relative to credential issuance is internal; the AS must state its write and issuance order.",
-      },
-    },
     caseIds: [
-      "AS-53/declining-required-stream-refuses-detail",
-      "AS-53/unmet-required-field-minimum-denies",
-      "AS-53/unmet-required-time-minimum-denies",
+      "AS-53/declining-required-stream-issues-nothing",
+      "AS-53/unmet-required-field-minimum-issues-nothing",
+      "AS-53/unmet-required-time-minimum-issues-nothing",
     ],
-    gapNote:
-      "Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority.",
   },
   {
     clauseId: "6.16-20",

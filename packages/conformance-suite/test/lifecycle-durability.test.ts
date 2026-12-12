@@ -35,6 +35,7 @@ realExpiry.lifetimeMs = 3200;
 realExpiry.marginMs = 600;
 
 const CASE_THREW = /Case threw/u;
+const NO_ALLOCATION = /no new grant and instruction ID were measured/u;
 
 // Decided from the product's own introspection answers; the wrapper-fault proof is "AS-8 decides from the introspection answers" below.
 const WRAPPER_PROVEN = ["AS-8/signed-token-status-inactive-after-revocation-before-expiry"] as const;
@@ -321,6 +322,26 @@ it("held-data lifecycle records cite their own observed answer and isolate each 
   );
 });
 
+/**
+ * The target naming a build digest for the product it runs, as a deployment that measures the deployed product does. The
+ * answers still come from the stand-in; the digest is what lets a pass on S10-revocation-16 and -17 describe a product.
+ */
+const PRODUCT_DIGEST = `sha256:${"ab".repeat(32)}`;
+const withDigest = (target: TargetAdapter): TargetAdapter => {
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  return {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      observationFor: (caseId: string) => ({
+        ...(deployment.observationFor?.(caseId) ?? deployment),
+        configurationDigest: PRODUCT_DIGEST,
+      }),
+    },
+  };
+};
+
 it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-17 by exchange", async () => {
   const caseId = "AS-44/P4-revocation-completes-after-durable-request-crash";
   const scenario = LIFECYCLE_REVOCATION_CASES.find((item) => item.caseId === caseId);
@@ -336,18 +357,31 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
       ])
     );
   };
+  // The stand-in names no build digest, so its replies describe a fixture: P4-7 passes on it, and S10-revocation-16 and
+  // -17, which pass only on product provenance for their deciding replies, are not run.
   const clean = await outcomes(createTarget());
+  assert.equal(legacyOutcomeName(clean["P4-7"]?.outcome), "pass", JSON.stringify(clean["P4-7"]));
+  for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
+    const result = clean[id];
+    assert.ok(result?.outcome === "not-verified", `${id}: ${JSON.stringify(result)}`);
+    assert.match(JSON.stringify(result), /digest/u, `${id}: ${JSON.stringify(result)}`);
+  }
+  // The same fixture naming a product digest: the clean answers pass, and each wrong answer fails only its own record.
+  const wired = await outcomes(withDigest(createTarget()));
   for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
-    assert.equal(legacyOutcomeName(clean[id]?.outcome), "pass", `${id}: ${JSON.stringify(clean[id])}`);
+    assert.equal(legacyOutcomeName(wired[id]?.outcome), "pass", `${id}: ${JSON.stringify(wired[id])}`);
   }
   // A retry that carries another disposition and report replaces what was retained: only S10-revocation-16 fails.
-  const replaced = await outcomes(createTarget("retry-replaces-retained-request"));
+  const replaced = await outcomes(withDigest(createTarget("retry-replaces-retained-request")));
   assert.equal(legacyOutcomeName(replaced["S10-revocation-16"]?.outcome), "fail", JSON.stringify(replaced["S10-revocation-16"]));
   assert.equal(legacyOutcomeName(replaced["S10-revocation-17"]?.outcome), "pass", JSON.stringify(replaced["S10-revocation-17"]));
   // A family ended before its disposition is recorded: only S10-revocation-17 fails.
-  const early = await outcomes(createTarget("revoke-family-before-recording-disposition"));
+  const early = await outcomes(withDigest(createTarget("revoke-family-before-recording-disposition")));
   assert.equal(legacyOutcomeName(early["S10-revocation-17"]?.outcome), "fail", JSON.stringify(early["S10-revocation-17"]));
   assert.equal(legacyOutcomeName(early["S10-revocation-16"]?.outcome), "pass", JSON.stringify(early["S10-revocation-16"]));
+  // Without a digest a wrong answer still fails: the provenance gate only withholds a pass.
+  const earlyInProcess = await outcomes(createTarget("revoke-family-before-recording-disposition"));
+  assert.equal(legacyOutcomeName(earlyInProcess["S10-revocation-17"]?.outcome), "fail");
   const discarded = await outcomes(createTarget("discard-retained-request-on-restart"));
   assert.equal(legacyOutcomeName(discarded["P4-7"]?.outcome), "fail", JSON.stringify(discarded["P4-7"]));
   // Without the crash seams the case names them for every record, as the target's to supply.
@@ -771,7 +805,9 @@ it("a multi-grant retry reports completion with a pending grant even when the re
   assert.equal(legacyOutcomeName(multiResult.outcome), "fail", legacyDetail(multiResult));
 });
 
-it("identifier allocation passes on a recorded fail-closed 503 only beside a not-current history read", async () => {
+// 1676476769 (a sealed correction): a refusal shows the server fails closed, not that identifiers stay unique once issuance
+// resumes, so a fail-closed 503 alone no longer passes; the recovery tests below measure the new grant and its handle.
+it("identifier allocation is not verified on a recorded fail-closed 503 alone, beside either history read", async () => {
   const history = (current: boolean) => ({
     readRestoreHistory: async () => ({
       status: 200,
@@ -789,7 +825,8 @@ it("identifier allocation passes on a recorded fail-closed 503 only beside a not
   let calls = 0;
   const closed = withControl(undefined, (fixture) => ({ ...refused(fixture), ...history(false) }));
   const decided = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(closed, []));
-  assert.equal(legacyOutcomeName(decided.outcome), "pass", legacyDetail(decided));
+  assert.equal(legacyOutcomeName(decided.outcome), "not-verified", legacyDetail(decided));
+  assert.match(legacyDetail(decided), NO_ALLOCATION);
   calls = 0;
   const outage = withControl(undefined, (fixture) => ({ ...refused(fixture), ...history(true) }));
   const undecided = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(outage, []));

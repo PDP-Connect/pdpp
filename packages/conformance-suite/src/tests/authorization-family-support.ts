@@ -7,6 +7,7 @@ import { attributeAnswer, attributeProductAnswer, compareSentParameters } from "
 import { CaseStop, established, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import { DATA_ACCESS, object } from "../harness/client-selection.ts";
+import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { capturedExchangeEvidence } from "../harness/http.ts";
 import type {
   AuthorizationFamily,
@@ -331,6 +332,21 @@ export async function discovery(family: AuthorizationFamily) {
     body,
   });
   return metadata;
+}
+
+/**
+ * Whether `metadata`, as `discovery` handed it out, is what the assessed issuer published: the reply decoded to a JSON
+ * object (not an array, a scalar or nothing, which `record` would turn into an empty record) whose `issuer` derives the
+ * metadata URL the run read (RFC 8414 §3.3). Only then does an absent member mean the issuer advertises nothing.
+ */
+export function issuerBoundMetadata(metadata: Detail, metadataUrl: string): boolean {
+  const body = metadataExchanges.get(metadata)?.body;
+  if (body === null || typeof body !== "object" || Array.isArray(body) || typeof metadata.issuer !== "string") {
+    return false;
+  }
+  const issuer = URL.parse(metadata.issuer);
+  const issuerPath = issuer?.pathname.replace(/\/$/u, "");
+  return issuer !== null && new URL(FIXTURE_AS_PATHS.metadata + issuerPath, issuer).href === metadataUrl;
 }
 
 /**

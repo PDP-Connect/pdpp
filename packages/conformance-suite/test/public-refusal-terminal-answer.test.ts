@@ -70,8 +70,11 @@ for (const entry of ["direct", "PAR"] as const) {
 type Entry = "direct" | "PAR";
 type Approval = "refuses with invalid_authorization_details" | "issues a code" | "access_denied" | "cannot finish";
 
-/** The typed-time-bounds case sends this many valid controls, and finishes all of them before it finishes any invalid request. */
-const VALID_CONTROLS = 4;
+/**
+ * The typed-time-bounds case sends this many valid controls, and finishes all of them before it finishes any invalid request.
+ * 10ddb4020c removed the leap-second control (Vana's page cannot finish it), leaving the date, the instant and the timeless one.
+ */
+const VALID_CONTROLS = 3;
 
 /** The stand-in whose owner approval ends as `approval` says, reached through one entry point only. */
 function approvedAs(entry: Entry, approval: Approval) {

@@ -144,8 +144,7 @@ const INVALID_REQUEST_PROBES: readonly { readonly name: string; readonly body: s
  * The active D2d path: when the operator supplies no records, the suite sends each malformed request itself and
  * records the answer. Discovery is the same RFC 8414 metadata the passive path reads.
  */
-async function observeInvalidRequests(fixture: LifecycleFixture): Promise<CaseVerdict> {
-  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+async function observeInvalidRequests(fixture: LifecycleFixture, metadata: Discovery): Promise<CaseVerdict> {
   const { pdpp_grant_lifecycle_endpoint: published } = object(metadata.json);
   if (metadata.status !== 200 || typeof published !== "string") {
     return inconclusive("RFC 8414 metadata did not publish the lifecycle endpoint.");
@@ -178,11 +177,10 @@ async function observeInvalidRequests(fixture: LifecycleFixture): Promise<CaseVe
  * The active D2c path: an enabled token is answered (the control), then a token disabled before its first use is
  * presented and must be refused as invalid_token (Core 1716). Both requests are ordinary lifecycle queries.
  */
-async function observeDisabledToken(fixture: LifecycleFixture): Promise<CaseVerdict> {
+async function observeDisabledToken(fixture: LifecycleFixture, metadata: Discovery): Promise<CaseVerdict> {
   if (!fixture.disableToken) {
     return lifecycleControlGap(fixture, ["disableToken"], "No control disables an issued token.");
   }
-  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
   const { pdpp_grant_lifecycle_endpoint: published } = object(metadata.json);
   if (metadata.status !== 200 || typeof published !== "string") {
     return inconclusive("RFC 8414 metadata did not publish the lifecycle endpoint.");
@@ -230,12 +228,11 @@ async function observeDisabledToken(fixture: LifecycleFixture): Promise<CaseVerd
  * requested through the deployment's ordinary recovery route. The recovery reply must carry no refresh token and no
  * data-access detail, its token must authenticate a lifecycle request, and it must not read (Core 1716, 1718).
  */
-async function observeRecovery(fixture: LifecycleFixture): Promise<CaseVerdict> {
+async function observeRecovery(fixture: LifecycleFixture, metadata: Discovery): Promise<CaseVerdict> {
   const { disableToken, recover } = fixture;
   if (!(disableToken && recover)) {
     return lifecycleControlGap(fixture, ["disableToken", "recover"], "No control disables a token and recovers.");
   }
-  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
   const { pdpp_grant_lifecycle_endpoint: published } = object(metadata.json);
   if (metadata.status !== 200 || typeof published !== "string") {
     return inconclusive("RFC 8414 metadata did not publish the lifecycle endpoint.");
@@ -312,12 +309,11 @@ const LIVE_PROBE_NOTE = "This Pass describes the answers the deployment gave to 
  * revoked with held data permitted and no erasure instruction appears. Whatever the retry itself answers is cited,
  * never judged: Core lets the AS finish only a matching retry and says nothing of how it refuses another.
  */
-async function observeRevocationRetry(fixture: LifecycleFixture): Promise<CaseVerdict> {
+async function observeRevocationRetry(fixture: LifecycleFixture, metadata: Discovery): Promise<CaseVerdict> {
   const { revokeToken } = fixture;
   if (!revokeToken) {
     return lifecycleControlGap(fixture, ["revokeToken"], "No control revokes a token through the ordinary route.");
   }
-  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
   const { pdpp_grant_lifecycle_endpoint: published } = object(metadata.json);
   if (metadata.status !== 200 || typeof published !== "string") {
     return inconclusive("RFC 8414 metadata did not publish the lifecycle endpoint.");
@@ -396,7 +392,12 @@ async function observeRevocationRetry(fixture: LifecycleFixture): Promise<CaseVe
 }
 
 /** The groups a deployment can be checked on by an ordinary request when it supplies no passive records. */
-const ACTIVE_PROBES: Partial<Record<WireGroup, (fixture: LifecycleFixture) => Promise<CaseVerdict>>> = {
+/** The RFC 8414 metadata answer the case already fetched; a probe reads the endpoint from it instead of asking again. */
+type Discovery = Awaited<ReturnType<typeof request>>;
+
+const ACTIVE_PROBES: Partial<
+  Record<WireGroup, (fixture: LifecycleFixture, metadata: Discovery) => Promise<CaseVerdict>>
+> = {
   "invalid-request": observeInvalidRequests,
   "disabled-token": observeDisabledToken,
   recovery: observeRecovery,
@@ -419,7 +420,7 @@ const wireCase = (
     if (!fixture.wireTrace) {
       const active = ACTIVE_PROBES[group];
       if (active) {
-        return active(fixture);
+        return active(fixture, metadata);
       }
       return notRun(
         reason.control(

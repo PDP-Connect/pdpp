@@ -129,7 +129,7 @@ test("fx20 requirement records split duties at their evidence boundaries", () =>
   );
   assert.deepEqual(
     earlierDisplayCase?.requirements.map((record) => record.id),
-    ["7.2-13", "AS-34d"]
+    ["7.2-13"]
   );
 
   const registeredRequirementIds = new Set(
