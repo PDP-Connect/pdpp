@@ -7239,9 +7239,16 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "After recording an advance election, request a processing-authority issuance before the original end; expect it to succeed.",
+      },
+    },
     caseIds: ["AS-42/advance-election-survives-declared-restore-until-original-ending"],
     gapNote:
-      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. Processing issuance is judged only when the authorization-server metadata advertises a processing permission; with none advertised (Core 1144) the case reads the processing arm as not applicable (Core 2660) and keeps the ordinary arm's verdict.",
+      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. Real client use and supported processing issuance remain unverified.",
   },
   {
     clauseId: "7.15-15",
@@ -7978,9 +7985,15 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason: "Ordinary retention outage notices leave the distinct consequences for a processing grant unchecked.",
+      },
+    },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
     gapNote:
-      "The ordinary delete surface describes both finite and unlimited retention during a permanent outage. The processing-grant consequence is judged only when the authorization-server metadata advertises a processing permission; with none advertised (Core 1144) the case reads that arm as not applicable (Core 2660).",
+      "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The consequences for processing grants and other owner surfaces remain unverified.",
   },
   {
     clauseId: "7.18-28",
