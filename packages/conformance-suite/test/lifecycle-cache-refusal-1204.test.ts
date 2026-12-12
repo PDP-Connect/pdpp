@@ -193,3 +193,33 @@ it("AS-8 decides nothing from an answer without active, or when the control is n
   });
   assert.equal(legacyOutcomeName((await as8(expired)).outcome), "not-verified");
 });
+
+const MOVABLE_CLOCK_LABEL = /Isolated control: movable clock \(libfaketime preload\)\./u;
+const ANY_MOVABLE_CLOCK = /movable clock/u;
+// A clock moved inside the server process is named on the row (driver ruling 12-12 02:59Z): the deployment says how.
+it("the clock rollback verdict names a movable clock and how it is moved", async () => {
+  const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) =>
+    caseId.endsWith("/D1a-clock-rollback-keeps-original-cache-lifetime")
+  );
+  assert.ok(scenario);
+  const target = targetWith((read) => read);
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  const labelled: TargetAdapter = {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      open: async (time) => {
+        const fixture = await deployment.open(time);
+        return fixture?.rsClock
+          ? { ...fixture, rsClock: { ...fixture.rsClock, control: "libfaketime preload" } }
+          : fixture;
+      },
+    },
+  };
+  const result = await runCase(scenario, makeContext(labelled, []));
+  assert.equal(legacyOutcomeName(result.outcome), "pass");
+  assert.match(JSON.stringify(result), MOVABLE_CLOCK_LABEL);
+  const unlabelled = await runCase(scenario, makeContext(target, []));
+  assert.doesNotMatch(JSON.stringify(unlabelled), ANY_MOVABLE_CLOCK);
+});

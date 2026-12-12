@@ -289,6 +289,11 @@ export interface LifecycleIntrospectionProbe {
 
 /** Bounded controls for the disposable RS clock only. The AS and elapsed clock keep their time. */
 export interface LifecycleRsClock {
+  /**
+   * How the clock is moved when it is moved inside the server process (for example "libfaketime preload"). A case that
+   * uses this clock names it on its verdict as "movable clock (<control>)"; offered only on a throwaway instance.
+   */
+  readonly control?: string;
   /** Move the RS wall clock back by this offset. Preserve the offset on subsequent fixture advances. */
   rewindWallBy: (milliseconds: number) => Promise<void>;
   /** Observe the RS wall clock and an independent elapsed clock that advanceTo drives forward. */
