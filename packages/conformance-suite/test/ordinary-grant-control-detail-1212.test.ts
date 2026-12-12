@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// AS-36d's ordinary-grant control passes only when four conditions hold. Its failure detail names each condition with
+// AS-36d's ordinary-grant control passes only when five conditions hold. Its failure detail names each condition with
 // the value observed, so a failed control says which one failed instead of always claiming processing authority.
 
 import assert from "node:assert/strict";
@@ -54,4 +54,15 @@ test("a changed purpose and an absent introspection grant are named", () => {
 
 test("a missing token response and grant do not throw", () => {
   names(ordinaryGrantControlFailure({ response: undefined }, {}), "(observed no response)");
+});
+
+test("a processing permission on the introspected grant is named with its value", () => {
+  names(
+    ordinaryGrantControlFailure(
+      { response: { status: 200 }, grant: GRANT },
+      { grant_id: "grant-1", processing_permissions: ["x"] }
+    ),
+    `no processing_permissions in the introspected grant (observed ["x"])`,
+    `introspected grant_id equals the token result's (observed "grant-1" against "grant-1")`
+  );
 });
