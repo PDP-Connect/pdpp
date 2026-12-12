@@ -27,7 +27,7 @@ export async function openStandInOwnerLifecycle(
   open: typeof startClientFixture,
   fault?: OwnerLifecycleFault,
   /** `realClock` runs the issuer on the machine's clock, which cannot be moved. Cases then wait for grants to end. */
-  options: { readonly realClock?: boolean } = {}
+  options: { readonly realClock?: boolean; readonly queriesPerInterval?: number } = {}
 ): Promise<OwnerLifecycleFixture> {
   let heldNow = T0;
   const clockNow = () => (options.realClock ? Date.now() : heldNow);
@@ -38,7 +38,7 @@ export async function openStandInOwnerLifecycle(
   };
   const directory = await mkdtemp(join(tmpdir(), "pdpp-owner-history-"));
   const path = join(directory, "instructions");
-  const journal = ownerInstructionJournal(path);
+  const journal = ownerInstructionJournal(path, fault === "ack-before-record");
   const history = directReadHistory(journal, join(directory, "restored-read-history"), (probe) => probe === fault);
   const ownerToken = randomBytes(24).toString("base64url");
   const processing = fault?.startsWith("processing-") ? standInProcessing(clockNow, fault) : undefined;
@@ -50,7 +50,12 @@ export async function openStandInOwnerLifecycle(
     await writeFile(path, "", { mode: 0o600 });
     peer = await open(undefined, registration, undefined, undefined, {
       clock: clockNow,
-      ownerHistory: { journal, fault: () => fault, queryLimitEnabled: () => queryLimit },
+      ownerHistory: {
+        journal,
+        fault: () => fault,
+        queryLimitEnabled: () => queryLimit,
+        ...(options.queriesPerInterval !== undefined && { queriesPerInterval: options.queriesPerInterval }),
+      },
       ownerHistoryToken: ownerToken,
       secondLifecycleClient,
       directReadHistory: history,
@@ -254,6 +259,12 @@ export async function openStandInOwnerLifecycle(
       }
     },
     issue: issueGrant,
+    // A kill: nothing the journal still held reaches the storage the new process opens.
+    restartAfterCrash: () => {
+      journal.drop();
+      peer.reopenOwnerInstructions();
+      return Promise.resolve();
+    },
     ...(profile && {
       openProcessingProfile: async (permission: string) =>
         profile.registration.permission === permission ? profile : null,
@@ -353,6 +364,7 @@ export async function openStandInOwnerLifecycle(
         return Promise.resolve();
       },
       reopenInstructions: () => {
+        journal.flush();
         peer.reopenOwnerInstructions();
         return Promise.resolve();
       },

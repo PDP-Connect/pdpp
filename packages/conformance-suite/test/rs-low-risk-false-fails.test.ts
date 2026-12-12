@@ -43,14 +43,14 @@ test("an opaque declaration plus an unclassified token is not applicability evid
   assert.equal(legacyOutcomeName(result?.outcome), "not-verified", JSON.stringify(result));
 });
 
-test("an unavailable owner control does not erase the completed client binding observation", async (t) => {
+test("an unavailable owner control is not needed for the completed client binding observation", async (t) => {
   const resources = await startResourceStandIn();
   t.after(resources.close);
   const { ownerToken: _absent, ...withoutOwner } = resources;
   const results = await runFamilyAssertions(SEPARATED_HANDLE_CASE, { families: { resources: withoutOwner } });
   const byId = (id: string) => results.find(({ caseId }) => caseId.endsWith(`@${id}`));
   assert.equal(byId("8.3-17a")?.outcome, "pass", JSON.stringify(results));
-  assert.equal(legacyOutcomeName(byId("8.L2014c")?.outcome), "not-verified", JSON.stringify(results));
+  assert.equal(byId("8.L2014c"), undefined, "8.L2014c is decided by its own case");
 });
 
 test("page order is independent of the 4.7-23 grant and request-fields verdict", async (t) => {

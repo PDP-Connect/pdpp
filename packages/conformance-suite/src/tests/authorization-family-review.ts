@@ -45,6 +45,7 @@ import {
   text,
   withExchangeEvidence,
 } from "./authorization-family-support.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { dataAccessGrant } from "./authorization-server.ts";
 import type { ReviewWording } from "./consent-artifact.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
@@ -1145,6 +1146,100 @@ export function claimRegisterVerdict(
 }
 
 /**
+ * Core 1069: the final owner review keeps the data container distinct from the protocol-enforced terms, the structured
+ * policy declarations and the client-authored claims, and does not flatten them into one undifferentiated surface. Only a
+ * reading of one genuine rendered final review decides it, never a difference between HTML elements; without a reading
+ * the record is Not run.
+ */
+export function dataContainerVerdict(
+  html: string | undefined,
+  reading: "distinct" | "merged" | null | undefined
+): AssertionOutcome {
+  if (!html?.trim()) {
+    return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the data container.");
+  }
+  if (reading === undefined || reading === null) {
+    return {
+      outcome: "not-run",
+      reason: reason.input(
+        INPUT.review("human-reading-of-data-container"),
+        "Human reading of data container: whether the final owner review keeps the data container distinct from the other categories is read from the page capture (the final review page in the run's pages folder), not judged from a difference between HTML elements."
+      ),
+    };
+  }
+  return observed(
+    "Final owner review, independently read",
+    reading === "distinct",
+    "The data container was kept distinct from the other consent categories.",
+    "The data container was flattened into one undifferentiated consent surface with the other categories."
+  );
+}
+
+/**
+ * Core 1075: an AS that supports `ui_locales` SHOULD publish `ui_locales_supported`. Support is the observed effect of the
+ * request parameter: a preference list naming a language other than the declaration's default moved the label the owner was
+ * shown to that language. With support observed, a missing list, or one that omits an observed language, is a departure;
+ * without it (every such request still showed the default) the condition is absent, and a case that could not tell is Not run.
+ */
+export function uiLocalesSupportedVerdict(
+  rows: readonly {
+    readonly accepted: boolean;
+    readonly locale: string;
+    readonly language: string | null;
+    readonly shown: { readonly language: string | null } | undefined;
+    readonly matched: boolean;
+  }[],
+  defaultLanguage: string,
+  listed: unknown
+): AssertionOutcome {
+  const source = "RFC 8414 metadata and authorization requests with ui_locales";
+  const asked = rows.filter(({ accepted, locale, language }) => accepted && locale !== "" && language !== null && language !== defaultLanguage);
+  const honoured = asked.filter(({ matched, language, shown }) => matched && shown?.language === language);
+  if (honoured.length > 0) {
+    const languages = [...new Set(honoured.map(({ language }) => String(language)))];
+    const published = Array.isArray(listed) ? listed.filter((tag): tag is string => typeof tag === "string") : undefined;
+    const names = (tag: string) => published?.some((entry) => entry.toLowerCase().split("-")[0] === tag.toLowerCase().split("-")[0]) === true;
+    if (published === undefined || published.length === 0) {
+      return observed(
+        source,
+        false,
+        "",
+        `The AS honoured ui_locales (requests moved the shown label to ${languages.join(", ")}) but its metadata publishes no ui_locales_supported list.`
+      );
+    }
+    return observed(
+      source,
+      languages.every(names),
+      `The metadata publishes ui_locales_supported (${published.join(", ")}) and it names every language the AS was observed to show (${languages.join(", ")}).`,
+      `The metadata publishes ui_locales_supported (${published.join(", ")}) without a language the AS was observed to show (${languages.filter((tag) => !names(tag)).join(", ")}).`
+    );
+  }
+  const ignored =
+    asked.length > 0 &&
+    asked.every(({ matched, shown }) => !matched && shown !== undefined && shown.language === defaultLanguage);
+  if (ignored) {
+    const { trigger } = requirementRecord("6.5-2");
+    if (trigger.kind !== "optional-capability") {
+      throw new Error("6.5-2 carries no optional capability to be not applicable under.");
+    }
+    return {
+      outcome: "not-applicable",
+      condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+      evidence: [
+        {
+          source,
+          observation: `Authorization requests with ui_locales ${asked.map(({ locale }) => JSON.stringify(locale)).join(", ")} still showed the default-language label (${defaultLanguage}), so the AS does not act on ui_locales.`,
+        },
+      ],
+    };
+  }
+  return notRunFixture(
+    "ui-locales-effect",
+    "An accepted approval of a request whose ui_locales names a language other than the default, with the label the owner was shown, to tell whether the AS supports ui_locales."
+  );
+}
+
+/**
  * Core 2572 item 56: the restriction must be positively shown in nonempty rendered disclosure text, and the
  * complete associated text must not promise technical prevention. Zero associated rows, an exact phrase alone, or
  * an unrelated section decides nothing; an independent semantic reading records paraphrases and negation.
@@ -1360,6 +1455,7 @@ export function exactClaimBindingVerdict({
   artifactClaims,
   retainedClaims,
   attributionOk,
+  retainedAttributionOk,
   sent,
 }: {
   readonly html: string | undefined;
@@ -1368,6 +1464,8 @@ export function exactClaimBindingVerdict({
   readonly artifactClaims: readonly string[] | undefined;
   readonly retainedClaims: readonly string[] | undefined;
   readonly attributionOk: boolean | undefined;
+  /** Whether the retained record attributes the claims to the client, read from the record; undefined when it keeps none. */
+  readonly retainedAttributionOk?: boolean | undefined;
   readonly sent: readonly string[];
 }): AssertionOutcome {
   return verdictOver(
@@ -1391,6 +1489,12 @@ export function exactClaimBindingVerdict({
         name: "artifact claim attribution",
         ok: attributionOk,
         observed: attributionOk,
+        expected: "attributed to the client",
+      },
+      {
+        name: "retained claim attribution",
+        ok: retainedAttributionOk,
+        observed: retainedAttributionOk,
         expected: "attributed to the client",
       },
     ],
@@ -1595,12 +1699,12 @@ const LOCALIZED_DISPLAY_RECORDS = [
   "AS-34a",
   "AS-34b",
   "AS-34c",
-  "AS-34d",
   "6.R1077-1",
   "6.R1079-1",
   "6.R1081-1",
   "6.R1080-1",
   "6.5-5",
+  "6.5-2",
   "7.2-12",
 ] as const;
 
@@ -1906,7 +2010,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
       expected: `${shown?.requesterLabel ?? "the requester's name"} or ${family.client.id}`,
     };
     const retainedClaims = equals("retained client claims", retained?.clientClaims, shown?.clientClaims);
-    const retainedPresentation = equals("retained claim presentation", retained?.claimPresentation, presentation);
+    // The retained record keeps the claims and who they are attributed to; the page's visual treatments are not retained.
+    const retainedAttribution: Condition = {
+      name: "retained claim attribution",
+      ok: attributedTo(retained?.claimAttribution),
+      observed: retained?.claimAttribution,
+      expected: `${shown?.requesterLabel ?? "the requester's name"} or ${family.client.id}`,
+    };
     const grantRead = retainedDisplay !== undefined;
     // Every member the grant retained in client_display is compared with what the page presented, and so is every member the
     // page presented: a logo the grant kept when the page showed a monogram is a difference.
@@ -1923,14 +2033,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
       equals(`retained client_display.${member}`, retainedDisplay?.[member], presentedDisplay?.[member], grantRead)
     );
     // Whether the page keeps the data container apart from the other categories is a person's reading of the page, not a
-    // difference between HTML elements.
-    const dataContainerReading: AssertionOutcome = {
-      outcome: "not-run" as const,
-      reason: reason.input(
-        INPUT.review("human-reading-of-data-container"),
-        "Human reading of data container: whether the final owner review keeps the data container distinct from the other categories is read from the page capture (the final review page in the run's pages folder), not judged from a difference between HTML elements."
-      ),
-    };
+    // difference between HTML elements. Without that reading the record is Not run.
+    const dataContainerReading = dataContainerVerdict(review.renderedHtml, review.semanticReview?.dataContainer);
     const source = "Final owner consent, approval artifact and retained record";
     const judge = (conditions: readonly Condition[], success: string) =>
       verdictOver(source, conditions, success, {
@@ -1986,6 +2090,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
               sent: claims,
             }),
             exactClaims("retained client claims", retained?.clientClaims),
+            retainedAttribution,
             // Core 7 (final approval artifact) binds the client display actually rendered on the final review. Core 1031
             // obligation 3 only says the AS SHOULD present policy_uri and tos_uri, so a link the page did not render is
             // not owed in the artifact (and Core 1031 forbids recording it); whether the links were presented is AS-7d's
@@ -2012,9 +2117,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
           artifactClaims: artifact?.clientClaims,
           retainedClaims: retained?.clientClaims,
           attributionOk: artifactAttribution.ok,
+          retainedAttributionOk: retainedAttribution.ok,
           sent: claims,
         }),
-        "6.R1053-2": judge([retainedClaims, retainedPresentation], "The retained record preserved the claim binding."),
+        "6.R1053-2": judge(
+          [retainedClaims, retainedAttribution],
+          "The retained record preserved the claims and their client attribution."
+        ),
         "7.2-9": judge(
           [artifactDisplay, retainedClaims],
           "The artifact bound the display and the retained record kept the claims."
@@ -2090,6 +2199,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           : undefined;
         return {
           accepted,
+          ownerLanguage: vector.language,
           renderedHtml: review.renderedHtml,
           locale: vector.locale,
           entryRefusals: review.entryRefusals ?? [],
@@ -2195,9 +2305,24 @@ export const AUTHORIZATION_REVIEW_CASES = [
         ? false
         : results.every(({ directional }) => directional === true) || undefined
     );
+    // Core 1075 (6.5-2): an AS that supports ui_locales SHOULD publish ui_locales_supported. Support is observed here: a
+    // request whose preference list names a language other than the default moved the shown label to that language.
+    const uiLocalesVerdict = uiLocalesSupportedVerdict(
+      // A vector that also carries an owner language choice cannot show the ui_locales parameter's own effect.
+      results.filter(({ ownerLanguage }) => ownerLanguage === undefined).map(({ accepted, locale, expected, surfaces }) => ({
+        accepted,
+        locale,
+        language: expected.language,
+        shown: surfaces?.shown,
+        matched: surfaces !== undefined && isDeepStrictEqual(surfaces.shown, expected),
+      })),
+      "FR",
+      (await discovery(family)).ui_locales_supported
+    );
     return {
       byRecord: {
         ...Object.fromEntries(LOCALIZED_DISPLAY_RECORDS.map((id) => [id, language])),
+        "6.5-2": uiLocalesVerdict,
         "6.R1081-1": defaultDisplayLabelVerdict(
           results
             .filter(({ locale }) => locale === "" || locale === "eo" || locale === "zz-ZZ")
@@ -2212,7 +2337,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
         ),
         "AS-34b": noRejection,
         "AS-34c": binding,
-        "AS-34d": binding,
         "7.2-12": binding,
         "6.5-5": direction,
       },

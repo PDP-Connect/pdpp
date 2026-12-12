@@ -65,7 +65,7 @@ import { GRANT_LIFECYCLE_CASES, REVOCATION_TIMING } from "../src/tests/grant-lif
 import { MULTI_INSTANCE_CASES } from "../src/tests/multi-instance.ts";
 import { QUERY_SURFACE_CASES, SYNC_VISIBILITY_CASES } from "../src/tests/query-surface.ts";
 import { RECORD_CONTEXT_CASES } from "../src/tests/record-context.ts";
-import { RECORD_DISCLOSURE_CASES } from "../src/tests/record-disclosure.ts";
+import { RECORD_DISCLOSURE_CASES, SKIPPED_RECORD_DISCLOSURE_CASES } from "../src/tests/record-disclosure.ts";
 import { RECORD_OPERATOR_CASES } from "../src/tests/record-operator.ts";
 import { RECORD_SYNC_CASES } from "../src/tests/record-sync.ts";
 import { RECORD_WIRE_CASES } from "../src/tests/record-wire.ts";
@@ -102,6 +102,7 @@ const CASES: readonly ConformanceCase[] = [
   ...RECORD_SYNC_CASES,
   ...RECORD_OPERATOR_CASES,
   ...RECORD_DISCLOSURE_CASES,
+  ...SKIPPED_RECORD_DISCLOSURE_CASES,
   ...AUTHORIZATION_SERVER_CASES,
   ...GRANT_LIFECYCLE_CASES,
   ...QUERY_SURFACE_CASES,
@@ -122,8 +123,8 @@ const CASES: readonly ConformanceCase[] = [
 function caseById(caseId: string): ConformanceCase {
   const found = CASES.find((c) => c.caseId === caseId);
   assert.ok(found, `No case with id ${caseId}`);
-  // RS-26 is out of the run by the maintainers' decision (appliesWhen is false); its source is still exercised here.
-  return caseId.startsWith("RS-26/") ? { ...found, appliesWhen: () => true } : found;
+  // RS-26 is out of the run by the maintainers' decision (SKIPPED_RECORD_DISCLOSURE_CASES); its source is still exercised here.
+  return found;
 }
 
 it("RS-1 fan-in uses default descending key order when the temporal sort field is not granted", async () => {
@@ -3496,7 +3497,8 @@ describe("ordinary disposable Section 4 operator cases", () => {
       );
       const expected = fault === "none" ? "pass" : "fail";
       assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
-      assert.equal(legacyOutcomeName(outcomeForRecord(result, "RS-26b")?.outcome), expected);
+      // The case is out of the plan (SKIPPED_RECORD_DISCLOSURE_CASES), so no record links it: read its own per-record verdict.
+      assert.equal(legacyOutcomeName(result.byRecord?.["RS-26b"]?.outcome), expected);
       assert.deepEqual(
         result.evidence?.slice(0, 2).map(({ response }) => response.status),
         [200, 200]

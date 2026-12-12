@@ -36,23 +36,7 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       "The resource server's statement of the order in which it refuses a client filter and reads the declaration; the refusals on the wire (an undeclared and a declared field, exact and range) are the same whether the lookup came first or after, so only a declaration-first answer shows a violation."
     ),
   },
-  "AS-34a/authorization-family-localized-display-binding": {
-    "AS-34d": reason.fixture(
-      "consent-display-evidence",
-      "Adapter evidence of the display text and language an earlier consent step showed, to compare with the final re-display and the retained consent evidence."
-    ),
-  },
-  "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
-    "AS-28b": reason.fixture(
-      "relative-time-label-clock",
-      "A rendered relative label with a frozen clock and time zone, and an owner artifact or adapter record that the AS verified the label for the bounds shown."
-    ),
-  },
   "AS-29a/authorization-family-pairwise-identifiers": {
-    "AS-29b": reason.input(
-      INPUT.statementList,
-      "The AS's account of how it derives each identifier; no exchange shows a client cannot reverse one."
-    ),
     "AS-29c": reason.fixture(
       "login-and-id-token",
       "A controlled representative login and the signed ID Token issued to it."
@@ -85,10 +69,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
     ),
   },
   "AS-20/token-family-no-single-use-refresh-token": {
-    "S10-token-security-14": reason.input(
-      INPUT.statementList,
-      "The implementer's account of how refresh issuance and family revocation are serialized; one exchange at a time cannot interleave them."
-    ),
     "S10-token-security-20": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
     "S10-token-security-21a": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
     "S10-token-security-21b": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
@@ -109,6 +89,15 @@ export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, s
 };
 
 /**
+ * Case id → records whose need above is the implementer's statement and whose case observed the part an exchange can
+ * show (the refusals on the wire). The pass stays as measured; the statement covers the lookup order only.
+ */
+const STATEMENT_RESIDUE: Readonly<Record<string, readonly string[]>> = {
+  "RS-5b/client-request-predicates-rejected": ["8.L2234a"],
+  "RS-9a/filter-rejected-before-declaration": ["RS-9a-lookup-order"],
+};
+
+/**
  * The case with the inputs the target must expose declared on it as typed needs, each also kept in `unjudged`. A suite
  * input gap is kept in `unjudged` only, so it stays the suite's error.
  */
@@ -121,6 +110,7 @@ export function withTargetInputs<Kind extends keyof FamilyAdapters>(testCase: Fa
   return {
     ...testCase,
     ...(inputs === undefined ? {} : { recordNeeds: inputs }),
+    ...(STATEMENT_RESIDUE[testCase.caseId] && { statementResidue: STATEMENT_RESIDUE[testCase.caseId] }),
     unjudged: {
       ...testCase.unjudged,
       ...gaps,

@@ -13,6 +13,7 @@ import { OBSERVED_CLIENT_CONSENT_CASES } from "./observed-client-consent.ts";
 import { OBSERVED_CLIENT_PROOF_CASES } from "./observed-client-proof.ts";
 import { OWNER_DIRECT_READ_CASES } from "./owner-direct-reads.ts";
 import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "./owner-lifecycle-authority.ts";
+import { OWNER_DURABILITY_CASES } from "./owner-lifecycle-durability.ts";
 import { OWNER_ENDING_CASES } from "./owner-lifecycle-ending.ts";
 import { OWNER_INSTRUCTION_CASES } from "./owner-lifecycle-instructions.ts";
 import { OWNER_PACKAGE_CASES } from "./owner-lifecycle-package.ts";
@@ -97,6 +98,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...OWNER_REPORT_CASES,
     ...OWNER_PACKAGE_CASES,
     ...OWNER_RESTORE_CASES,
+    ...OWNER_DURABILITY_CASES,
     ...NOTEST_N2_02_CASES,
   ],
 };

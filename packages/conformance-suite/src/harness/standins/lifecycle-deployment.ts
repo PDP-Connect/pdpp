@@ -66,6 +66,8 @@ export type LifecycleDefect =
   | "superseded-public-registers-delete"
   | "confidential-superseded-ignores-delete"
   | "discard-retained-request-on-restart"
+  | "retry-replaces-retained-request"
+  | "revoke-family-before-recording-disposition"
   | "permit-invalid-retention-end"
   | "overwrite-legal-retention-history"
   | "restore-extends-original-cache"
@@ -1127,6 +1129,15 @@ export function createLifecycleDeployment(
             }),
           };
         },
+        async historyStorageDevices() {
+          return {
+            files: ["database", "anchor", "pending-action journal"].map((name) => ({
+              name,
+              device: "259:1",
+              read: `st_dev of the stand-in's ${name}`,
+            })),
+          };
+        },
         async failNextPendingActionWrite() {
           failPending = true;
           pendingWriteFailed = false;
@@ -1348,6 +1359,10 @@ export function createLifecycleDeployment(
           const grant = grantWithToken(token);
           if (grant) {
             const retained = retainedRevocations.get(token);
+            // After a restart a retry finishes the request the AS durably retained, whatever values the retry carries (Core
+            // 2783: a retry MUST NOT authorize a new disposition or report). The fault lets the retry's own values win.
+            const replaced = defect === "retry-replaces-retained-request";
+            options = retained && restarted && !replaced ? retained : options;
             const matched =
               retained &&
               restarted &&
@@ -1371,6 +1386,11 @@ export function createLifecycleDeployment(
               pauseRevocation = false;
               retainedRevocations.set(token, options);
               grant.familyRevoked = true;
+              if (defect === "revoke-family-before-recording-disposition") {
+                // The family ends before the disposition is recorded, so an owner who looks now sees it ended with none.
+                grant.accessDisabled = true;
+                grant.ended ??= now;
+              }
               return null;
             }
             grant.accessDisabled = true;

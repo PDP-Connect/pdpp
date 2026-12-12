@@ -10,6 +10,7 @@ import type {
   DeclarationAcceptance,
   DeclarationFetchScenario,
   DeclarationFetchTrace,
+  DeclarationPointerProbe,
   DeclarationLabel,
   IdentifierElection,
   IdentityClient,
@@ -65,6 +66,8 @@ export interface AuthorizationReview {
    */
   readonly semanticReview?: {
     readonly claimRegister?: "enforcement" | "separate" | null;
+    /** Whether the page keeps the data container apart from the other consent categories (Core 1069). */
+    readonly dataContainer?: "distinct" | "merged" | null;
     readonly independentRecipient?: {
       readonly preventionPromised: boolean;
       readonly restrictionShown: boolean;
@@ -306,6 +309,12 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly read?: (source: string, revision: string) => Promise<unknown>;
     /** Offered only by a target whose AS retrieves declarations from a pointer; a target that retrieves none omits it. */
     readonly fetch?: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
+    /**
+     * Offered by a target that retrieves no declaration, in place of `fetch`: it sends requests that name a declaration by
+     * URL at an address the run listens on and reports each answer and what the listener heard. Only that measurement can
+     * settle the retrieval duties as Not applicable; a static declaration is supporting evidence.
+     */
+    readonly pointerProbe?: () => Promise<DeclarationPointerProbe | null>;
   };
   /**
    * What the target claims about the deployment under assessment, and where the claim comes
@@ -467,6 +476,7 @@ export const AUTHORIZATION_FAULTS = [
   "AS-28a",
   "AS-28d",
   "AS-29a",
+  "AS-29b",
   "7.4-1",
   "AS-30a",
   "6.11-1a",
@@ -575,6 +585,7 @@ export const AUTHORIZATION_FAULTS = [
   "6.R1299-1",
   "6.8-24a",
   "O7-1",
+  "7-1390-10",
 ] as const;
 
 export type AuthorizationFault = (typeof AUTHORIZATION_FAULTS)[number];

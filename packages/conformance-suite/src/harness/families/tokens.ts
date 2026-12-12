@@ -427,6 +427,7 @@ export type TokenLifecycleFault =
   | "S10-token-security-10"
   | "S10-token-security-12"
   | "S10-token-security-13"
+  | "S10-token-security-14"
   | "S10-token-security-15"
   | "S10-token-security-16"
   | "S10-token-security-17"
@@ -490,6 +491,7 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "S10-token-security-10",
   "S10-token-security-12",
   "S10-token-security-13",
+  "S10-token-security-14",
   "S10-token-security-15",
   "S10-token-security-16",
   "S10-token-security-17",

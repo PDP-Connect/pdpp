@@ -384,11 +384,32 @@ const instancesCase: FamilyCase<"resources"> = {
         ["the records page", page],
       ]);
       if (carried.length === 0) {
-        return freshnessNotAttached(fetched, INSTANCE_RECORDS, names.primary, [
+        const reads = [
           ["the stream listing", listing],
           ["the stream metadata", metadata],
           ["the records page", page],
-        ]);
+        ] as const;
+        const absent = freshnessNotAttached(fetched, INSTANCE_RECORDS, names.primary, reads);
+        if (!freshnessAbsenceIsObserved(names.primary, reads)) {
+          return absent;
+        }
+        // Core 2193 is a prohibition on every client-token response, not on the freshness array alone, so it holds
+        // without freshness and is judged on what these decoded responses carry (records' own data left out).
+        const failureTime = judge("Failure times in client responses", fetched, [listing, metadata, page]);
+        const bodies = [
+          ["the stream listing", listing.json],
+          ["the stream metadata", metadata.json],
+          ["the records page envelope", { ...object(page.json), data: undefined }],
+        ] as const;
+        for (const [label, body] of bodies) {
+          failureTime.expect(
+            !carriesFailureTime(body),
+            `No recognized failure-time member was found on ${label}.`,
+            `${label} carried a failure timestamp.`,
+            [listing, metadata, page]
+          );
+        }
+        return { byRecord: { ...absent.byRecord, "8.L2193a": failureTime.outcome() } };
       }
       const responses = carried.map(({ response }) => response);
       const listed = arraysOf(carried);

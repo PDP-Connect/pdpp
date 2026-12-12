@@ -72,7 +72,6 @@ export const OPEN_UNDER_FAULT = [
 ] as const;
 /** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
 export const UNJUDGED_BY_DESIGN = [
-  "AS-20/token-family-no-single-use-refresh-token@S10-token-security-14",
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-20",
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21a",
   "AS-20/token-family-no-single-use-refresh-token@S10-token-security-21b",
@@ -277,16 +276,22 @@ export function expectedFailingCaseIds(fault: string, cases: readonly FamilyCase
  * Records a fault leaves Not verified because it breaks a step they depend on: the stand-in refuses the lifecycle
  * query they ask (AS-39), or never records the ending or instruction they start from. The prefix names the case or record.
  */
+const RACE_PROBE = "S10-token-security-14/token-family-refresh-races-family-revocation";
 const LEFT_OPEN: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "7-1748-6": ["7-1714-0/"], // A stale write echo hides the positive authenticated disposition control.
   "AS-25": ["AS-25/token-family-retired-refresh-disposition-after-interruption@S10-revocation-12b"],
   "AS-39": ["S10-revocation-4/", "S10-revocation-5/", "P4-5/"],
+  // The refresh and revocation probe first confirms that an acknowledged revocation ends the family's first token; a fault
+  // that breaks that, or the revocation endpoint, leaves it open and names the revocation records as the failure.
+  "AS-8": [RACE_PROBE],
+  "S10-token-security-3": [RACE_PROBE],
+  "S10-revocation-4": [RACE_PROBE],
   // The recovery case first confirms the disabled token is refused with 401 invalid_token; D3-1 breaks that refusal, so the case is not run.
   "D3-1": ["7-1717-0/token-family-recovery-open-after-token-disable"],
   "P5-2": ["AS-25/"],
   "P8-3": ["AS-40/"],
-  "S10-revocation-9": ["AS-25/"],
-  "S10-revocation-10": ["AS-8/", "AS-25/", "AS-40/", "S10-revocation-19/", "RS-19/"],
+  "S10-revocation-9": ["AS-25/", RACE_PROBE],
+  "S10-revocation-10": ["AS-8/", "AS-25/", "AS-40/", "S10-revocation-19/", "RS-19/", RACE_PROBE],
   // A single-use response carrying a refresh credential leaves P5-4's no-family premise unobserved.
   "AS-20": ["S10-revocation-5/token-family-access-revocation-scope@P5-4"],
 };

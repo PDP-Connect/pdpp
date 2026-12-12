@@ -7,6 +7,7 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { notApplicable, notRun } from "../harness/runner.ts";
 import type { AssertionEvidence, DeclaredAbsentPath } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import { redactCredentials } from "../harness/adapter.ts";
 import { capabilityAbsent, object, tokenDecision } from "./lifecycle-case.ts";
 
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
@@ -163,4 +164,65 @@ export async function replicaAbsent(
         "Declared, not observable: no ordinary request can show that no replica exists. The deployment declares it keeps none and cites the product code above.",
     },
   });
+}
+
+/**
+ * Grant packages declared absent, checked against the AS's own metadata. Core 1987 makes the extended access profile
+ * optional and the profile says an AS signals package support by advertising `pdpp_package_disconnect_endpoint` (section
+ * 5). Returns `undefined` when no absence is declared, a Not run verdict when the declaration cannot be checked or the
+ * metadata advertises the endpoint, and otherwise the declared absent path. Only the discovery is measured, and it shows
+ * only that no package disconnect endpoint is advertised. That no package is issued or refreshed is "declared, not
+ * observable" (no ordinary request can show it) and names the product code; no verdict may rest on that part.
+ */
+export async function packagesAbsentPath(
+  fixture: LifecycleFixture,
+  deployment: LifecycleDeployment
+): Promise<
+  | undefined
+  | { readonly stopped: CaseVerdict }
+  | { readonly declared: string; readonly metadataUrl: string; readonly path: DeclaredAbsentPath }
+> {
+  const support = deployment.capabilities?.packages;
+  if (!(support?.supported === false && support.source.trim())) {
+    return undefined;
+  }
+  const declared = redactCredentials(support.source.trim());
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  if (metadata.status !== 200) {
+    return {
+      stopped: notRun(
+        reason.input(
+          INPUT.capability("packages"),
+          `Packages are declared absent (${declared}), but the AS metadata that would show it was not read (HTTP ${metadata.status}).`
+        )
+      ),
+    };
+  }
+  if (typeof object(metadata.json).pdpp_package_disconnect_endpoint === "string") {
+    return {
+      stopped: notRun(
+        reason.input(
+          INPUT.capability("packages"),
+          `Packages are declared absent (${declared}), but the AS metadata advertises pdpp_package_disconnect_endpoint.`
+        )
+      ),
+    };
+  }
+  return {
+    declared,
+    metadataUrl: fixture.metadataUrl,
+    path: {
+      path: "package disconnect endpoint",
+      discovery: {
+        source: fixture.metadataUrl,
+        observation:
+          "Measured: the AS metadata advertises no pdpp_package_disconnect_endpoint, the signal an AS gives for package support (extended access profile, section 5). This shows only that no package disconnect endpoint is offered.",
+      },
+      refusal: {
+        source: declared,
+        observation:
+          "Declared, not observable: that no package is issued or refreshed. No ordinary request can show it, and a refusal would show only the endpoint above. The deployment declares it and cites the product code; no verdict rests on this part.",
+      },
+    },
+  };
 }

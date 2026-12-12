@@ -138,10 +138,7 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     ],
     sample: "Token and grant expiration as the binding signed-URL deadlines.",
   },
-  "RS-26b": {
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
-    sample: "A numeric amount that cannot be disclosed independently of its withheld unit.",
-  },
+  // RS-26b has no case: maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26). See SKIPPED_RECORD_DISCLOSURE_CASES.
   "RS-25d": {
     caseIds: ["RS-25/freshness-snapshot-survives-collection-between-sync-pages"],
     sample: "A sync continuation after collection, with a separately opened session that shows the new freshness.",
@@ -186,10 +183,6 @@ const ALL = {} as const;
 /** The case id (or its assertion-free prefix) mapped to the records its verdict leaves unobserved. */
 export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "6.6-6/authorization-family-closed-detail-members": ALL,
-  "AS-34a/authorization-family-localized-display-binding": {
-    "AS-34d":
-      "needs adapter evidence of display text an earlier consent step showed (its text and language), to compare with the final re-display and the retained consent evidence; a client-side grant cannot show what an earlier step displayed",
-  },
   "6.12-29/authorization-family-equivalent-refusal-transcripts": ALL,
   // AS-3a, AS-16a and AS-31a state each cited record's own outcome in their case (verdict "per-record"),
   // so the grant-shape records they decide need no entry here.
@@ -200,13 +193,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // AS-11a and AS-24a state each cited record's own outcome in their case (verdict "per-record"), so the grant
   // records they decide (7-1403-4, 7-1403-5, 7-1376-4) carry no entry here; an entry would force every-record.
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
-  "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
-    "AS-28b":
-      "needs a rendered relative label (such as 'last month') with a frozen clock and time zone to compare against the exact bounds shown, and an owner artifact or adapter record that the AS verified the label for those bounds; no review the family reads shows a label, and without one there is no positive evidence either way",
-  },
   "AS-29a/authorization-family-pairwise-identifiers": {
-    "AS-29b":
-      "the exchange sees two grants of one client keep the same subject.id and instance handles, but not whether a client can reverse the identifier; no probe derives the internal identifier from the client's value. A shared or changed identifier still fails this record",
     "AS-29c":
       "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the pairwise sample does not independently validate which person authenticated on the target",
     "AS-29d":
@@ -301,16 +288,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "CL-30/O5-independent-reuse-is-not-processor-use": ALL,
   // Resource cases.
   "RS-6/structured-errors": ALL,
-  "RS-2b/each-disclosure-under-one-grant": {
-    "RS-2a":
-      "the paired reads exercise only the grants' instance and field isolation, without other frozen constraints",
-  },
-  // Core 2498 is about the whole contract served under 0.1, which the alias probes do not read: they show only that
-  // other identifiers do not select 0.1 (8.L2482e). The resource-server records judge that contract piece by piece.
-  "RS-11a/version-selection-and-rejection": {
-    "8.L2498c":
-      "a comparison of the whole HTTP contract served under PDPP-Version 0.1 with Core 0.1; the alias probes show only that other identifiers do not select 0.1",
-  },
+  // The paired reads decide RS-2b, and the instance and field isolation they read is the part of RS-2a they observe.
+  "RS-2b/each-disclosure-under-one-grant": ALL,
   "RS-16a/metadata-names-issuer-and-query-base": ALL,
   // One time-bounded read per probe decides both the inclusive lower bound and the exclusive upper bound.
   "RS-22a/time-bounds-follow-the-frozen-type": ALL,
@@ -337,8 +316,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
       "the record duty applies only to a token with no expiration; the clean stand-in issues none, and the no-expiration omission is judged in S10-token-security-9 under its stated condition",
   },
   "AS-20/token-family-no-single-use-refresh-token": {
-    "S10-token-security-14":
-      "serialized refresh and family revocation needs a revocation that races a refresh; the suite sends one exchange at a time, so no interleaving is observed",
     "S10-token-security-20":
       "the upgrade rule concerns a bearer issued before an upgrade; the stand-in is a fresh instance with no pre-upgrade state, so no upgrade is observed",
     "S10-token-security-21a":
@@ -357,6 +334,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "S10-token-security-12/token-family-code-replay-refused": ALL,
   "AS-19a/token-family-concurrent-code-redemption": ALL,
+  "S10-token-security-14/token-family-refresh-races-family-revocation": ALL,
   // Its interruption control, `crashAfterNextRevocation`, stops the AS after every effect. The records that need a stop
   // between durable retention and the first effect (S10-revocation-16, S10-revocation-17, P4-7) are decided by
   // AS-44/P4-revocation-completes-after-durable-request-crash, which reads the lifecycle deployment's crash seams.

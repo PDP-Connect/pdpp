@@ -46,12 +46,17 @@ for (const id of records) {
   });
 }
 
-test("a product that never answers HTTP 429 leaves the rate-limit refusal not exercised, not passed", async () => {
+test("a product that never answers HTTP 429 in a bounded burst is Not applicable under Core 2431, not passed", async () => {
   const unlimited = await startResourceStandIn();
   try {
     for (const id of records) {
       const result = await decideTyped(id, unlimited);
-      assert.equal(result.outcome, "not-run", JSON.stringify(result));
+      assert.equal(result.outcome, "not-applicable", JSON.stringify(result));
+      if (result.outcome === "not-applicable") {
+        assert.equal(result.condition.coreLine, 2431);
+        assert.ok(result.evidence.some(({ observation }) => observation.includes("none was answered HTTP 429")));
+        assert.ok(result.evidence.some(({ source }) => source.startsWith("Core 1739")));
+      }
     }
   } finally {
     await unlimited.close();
