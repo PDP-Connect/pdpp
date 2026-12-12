@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationPrivacyFixture, AuthorizationPrivacyTranscript } from "../src/harness/adapter.ts";
 import type { CaseContext } from "../src/harness/runner.ts";
+import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
 
 const scenario = AUTHORIZATION_REVIEW_PRIVACY_CASES.find(({ caseId }) => caseId.includes("/noninteractive-captures-"));
@@ -84,4 +85,22 @@ test("repeated or blank entry point names are not run", async () => {
 test("no probes and no captures stays not run", async () => {
   const verdict = await run();
   assert.equal(verdict.outcome, "not-run");
+});
+
+// Core 1232 names every entry point, so 6.12-22 is unconditional: the measured absence of noninteractive requests stands
+// beside it and decides nothing there. Before, the not-applicable verdict was a suite error for that record.
+test("the not-applicable verdict is no suite error for the unconditional record 6.12-22 and still applies under Core 1234", async () => {
+  const verdict = await run([probe("account /pdpp/authorize")]);
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const caseId = scenario.caseId;
+  const results = legacyAssertionResults(plan, [
+    { caseId, outcome: "not-applicable", assertion: "x", detail: "d", evidence: [], applicability: (verdict as never as { applicability: object }).applicability },
+  ] as never);
+  const wide = results.find((result) => result.caseId === `${caseId}@6.12-22`);
+  assert.ok(wide);
+  assert.equal(wide.outcome, "not-applicable");
+  assert.ok("absentPath" in wide && wide.absentPath);
+  const own = results.filter((result) => result.caseId.startsWith(`${caseId}@`));
+  assert.ok(own.length > 1);
+  assert.ok(own.every((result) => result.outcome !== "error"), JSON.stringify(own.filter((r) => r.outcome === "error")));
 });

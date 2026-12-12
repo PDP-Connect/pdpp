@@ -4,7 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { request } from "../harness/http.ts";
+import { request, requestUrlOnWire } from "../harness/http.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type {
   ProcessingProfilePin,
@@ -206,8 +206,9 @@ export function processingIssuanceAvailability(
     issuer.origin
   ).href;
   const metadataEvidence = [response.evidence];
+  // The published evidence URL is redacted to a placeholder origin; the request actually sent is the wire URL.
   if (response.status !== 200 || !expected || expected !== metadataUrl ||
-      response.evidence.request.url !== expected) {
+      requestUrlOnWire(response.evidence) !== expected) {
     return notRun(reason.fixture(
       "attributable-processing-metadata",
       "The assessed authorization server's own decoded RFC 8414 metadata response."

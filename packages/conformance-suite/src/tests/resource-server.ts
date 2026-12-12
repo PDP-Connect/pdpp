@@ -38,7 +38,7 @@ import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { ownerFilterRefused, ownerFilterRefusedApplicability } from "./owner-filter-offer.ts";
-import { object, rows } from "./record-wire.ts";
+import { deliversEvidenceItem, object, rows } from "./record-wire.ts";
 import { hasCoreMetadataValues } from "./resource-family-access.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
@@ -1357,6 +1357,16 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return fail(
           "The client single-record response did not preserve the requested data and the frozen required fields exactly.",
           evidence
+        );
+      }
+      // Core 449 projects evidence as it projects `data`. With no evidence item delivered in either read, the data
+      // projection is the whole projection observed; a delivered item needs the profile's own witness.
+      if ([row, detail].some((served) => served && deliversEvidenceItem(served as Record<string, unknown>))) {
+        return notRun(
+          reason.fixture(
+            "evidence-profile-witness",
+            "A sparse read delivered an evidence item, and no profile witness shows what the projection should have kept of it."
+          )
         );
       }
       return pass(evidence);

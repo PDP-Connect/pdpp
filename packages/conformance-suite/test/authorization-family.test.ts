@@ -19,7 +19,6 @@ import {
   chooseCaseResult,
   isNotApplicableOnStandIn,
   isNotObservableOnStandIn,
-  KNOWN_DETECTION_GAPS,
   NOT_APPLICABLE_UNDER,
   namesStandInGap,
   ownerAcceptsDeclarationForCase,
@@ -196,12 +195,7 @@ for (const fault of AUTHORIZATION_FAULTS) {
       if (NOT_APPLICABLE_UNDER[fault]?.includes(testCase.caseId) === true) {
         unobservableOutcome = "not-applicable";
       }
-      // An open row: the case leaves this fault passing (see KNOWN_DETECTION_GAPS).
-      const expected = KNOWN_DETECTION_GAPS[fault]?.includes(testCase.caseId)
-        ? "pass"
-        : observes
-          ? "fail"
-          : unobservableOutcome;
+      const expected = observes ? "fail" : unobservableOutcome;
       assert.equal(result.outcome, expected, JSON.stringify(result));
     }
   });

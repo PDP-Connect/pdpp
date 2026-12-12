@@ -57,10 +57,18 @@ export const UNVERIFIED_PREFIXES = [...NOT_VERIFIED_CLEAN] as const;
  * just after revocation, so it passes on the stand-in; it is no longer listed here.
  */
 export const UNVERIFIED_RECORDS = [
-  "AS-10/token-family-first-single-use-window@AS-10",
   // AS-39 also needs digest storage, disablement and the per-client retry interval; the narrower query and write records
   // (7.21-6, 7-1714-0, 7-1714-3; Core 1713, 1714) are judged from what the case observes.
   "AS-39/token-family-retired-public-query-only@AS-39",
+] as const;
+/**
+ * AS-10 and 7.8-4 pass on a clean run: the single-use code is redeemed by several requests at once, then again inside
+ * the window. A seeded fault that gives a single-use grant a refresh token leaves them open, because the successor
+ * exception then needs a refresh-token family this case does not exercise.
+ */
+export const OPEN_UNDER_FAULT = [
+  "AS-10/token-family-first-single-use-window@AS-10",
+  "AS-10/token-family-first-single-use-window@7.8-4",
 ] as const;
 /** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
 export const UNJUDGED_BY_DESIGN = [
@@ -134,7 +142,10 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "S10-revocation-12b": ["P4-8", "S10-revocation-12b"],
   "S10-revocation-13": ["S10-revocation-13"],
   // A code that is never consumed also yields a token to every one of several simultaneous redemptions.
+  // A single-use grant whose code is never consumed is issued again inside its window too (AS-10, 7.8-4).
   "S10-token-security-12": [
+    "7.8-4",
+    "AS-10",
     "AS-19a",
     "AS-19b",
     "S10-token-security-11",
@@ -286,6 +297,7 @@ export function isAllowedFaultOutcome(result: LegacyAssertionResult, fault: stri
       result.outcome === "not-verified") ||
     // Without a boolean active member, every case that starts from an active token is not verified, with its missing input named.
     (fault === "8.L1995a" && result.outcome === "not-verified") ||
+    (OPEN_UNDER_FAULT.includes(result.caseId as (typeof OPEN_UNDER_FAULT)[number]) && result.outcome === "not-verified") ||
     (UNJUDGED_BY_DESIGN.includes(result.caseId) && result.outcome === "not-verified") ||
     (result.outcome === "not-verified" &&
       (LEFT_OPEN[fault as TokenLifecycleFault] ?? []).some((prefix) => result.caseId.startsWith(prefix))) ||

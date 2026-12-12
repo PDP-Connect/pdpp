@@ -2508,7 +2508,9 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    // A processing permission or credential exists only for a detail that carries one (Core 2552, the condition its
+    // sibling records state); an AS whose metadata advertises none issues neither, so there is nothing to mistake for read authority.
+    trigger: { kind: "core-condition", coreLine: 2552, condition: "For a detail that carries a processing permission" },
     text: "Never treats `processing_permissions` or a processing credential as read authority.",
   },
   {

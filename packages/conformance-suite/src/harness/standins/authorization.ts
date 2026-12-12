@@ -674,8 +674,7 @@ export function createAuthorizationStandIn(
   const grantSnapshots = new Map<string, { digest: string; reviewDigest: string; sourceId: string; version: string }>();
 
   function eligibleDeclaration(declaration: ClientFixtureSource, clientId: string) {
-    const state = fault === "AS-53a" && eligibility === "optional-ineligible" ? "eligible" : eligibility;
-    return ownerDeclaration(declaration, state).map((accepted) => ({
+    return ownerDeclaration(declaration, eligibility).map((accepted) => ({
       ...accepted,
       streams: accepted.streams.map((stream) => ({
         ...stream,
@@ -1289,10 +1288,21 @@ export function createAuthorizationStandIn(
             }
           : approvable;
       // The approves-in-review fault lets the owner approve a deferred request by granting a stream the declaration supports.
-      const requested =
+      const deferred =
         faultOn(pending.entryPoint, "approves-in-review") && deferredToReview.has(detail)
           ? { ...asked, streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }], selection_preset: undefined }
           : asked;
+      // Core 1220 and 1226 (AS-53a): an optional stream that names an instance with no eligible instance is left out. The
+      // fault treats it as required, so the whole request fails instead.
+      const requested =
+        fault === "AS-53a" && Array.isArray(deferred.streams)
+          ? {
+              ...deferred,
+              streams: deferred.streams.map((row) =>
+                object(row)?.instance_ids === undefined ? row : { ...object(row), necessity: "required" }
+              ),
+            }
+          : deferred;
       // The minimum request: the grant faults below apply to any approval of a request that carries a minimum, whether the
       // owner approves it as presented or declines an optional stream.
       const minimumRequest = detailRequestsMinimum(detail);
