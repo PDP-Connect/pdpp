@@ -595,15 +595,21 @@ test("AS-11b requires an observation with resources and two selected instance ha
   assert.equal(await outcome("AS-11a", standIn(), "AS-11c"), "pass");
 });
 
-test("AS-31c accepts equivalent prose about the identifiers in each disclosed record", async () => {
-  const family = reviewing((review) => ({
-    ...review,
-    renderedHtml: (review.renderedHtml ?? "").replace(
-      "Envelope identifiers are included in every disclosed record.",
-      "Every disclosed record includes its envelope identifiers."
-    ),
-  }));
-  assert.equal(await outcome("AS-31a", family, "AS-31c"), "pass");
+test("AS-31c accepts equivalent prose that names each envelope member; generic wording is Not run", async () => {
+  const worded = (wording: string) =>
+    reviewing((review) => ({
+      ...review,
+      renderedHtml: (review.renderedHtml ?? "").replace(
+        "Every disclosed record includes the record key, stream name, and connection handle.",
+        wording
+      ),
+    }));
+  assert.equal(
+    await outcome("AS-31a", worded("Each shared record carries its record identifier, stream name and account handle."), "AS-31c"),
+    "pass"
+  );
+  // Core 2547 names three members; wording that does not name them cannot show the owner each one.
+  assert.equal(await outcome("AS-31a", worded("Every disclosed record includes its envelope identifiers."), "AS-31c"), "not-verified");
 });
 
 test("AS-3 refuses private result context smuggled into an OAuth callback", async () => {
@@ -632,7 +638,7 @@ test("AS-31c fails an explicitly negated envelope disclosure", async () => {
   const family = reviewing((review) => ({
     ...review,
     renderedHtml: (review.renderedHtml ?? "").replace(
-      "Envelope identifiers are included in every disclosed record.",
+      "Every disclosed record includes the record key, stream name, and connection handle.",
       "It is false that every disclosed record includes its envelope identifiers."
     ),
   }));
