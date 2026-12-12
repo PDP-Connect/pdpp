@@ -58,7 +58,7 @@ import {
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
-import { forRecord } from "./lifecycle-record-verdict.ts";
+import { forRecord, forRecords } from "./lifecycle-record-verdict.ts";
 import { isPerReplyIdHeader } from "./per-reply-headers.ts";
 import { outageWarning } from "./owner-notice-observation.ts";
 import { missingLifetime } from "./real-lifetime.ts";
@@ -829,7 +829,7 @@ const securityRevocation = lifecycleCase(
   "P7-security-revocation-offers-later-disposition",
   "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
   "adapter-observed",
-  forRecord("AS-46a", async (fixture, query, _deployment, _metadata, adapter) => {
+  forRecords(["AS-46a", "7.15-4"], async (fixture, query, _deployment, _metadata, adapter) => {
     // Core 2777: the AS MAY end a grant for a security reason. A digest-matched declaration that this deployment never does
     // leaves nothing for P7 to describe; a declaration the run contradicts, or one that cannot be read, decides nothing.
     const declared = securityEndingDecision(adapter.applicability?.securityEnding);
@@ -847,10 +847,18 @@ const securityRevocation = lifecycleCase(
       );
     }
     if (declared.kind === "absent") {
+      // 2777's condition is declared absent; 1572's (any ending the owner did not ask for) was not observed absent, so
+      // 7.15-4 stays Not run with this reason rather than taking 2777's Not applicable.
       return ownerEndingRecord(
         notApplicable(
           "The deployment declares no AS-initiated security ending, so no ending exists for P7 to present or offer a disposition for.",
           { condition: SECURITY_ENDING_CONDITION, evidence: declared.evidence }
+        ),
+        notRun(
+          reason.input(
+            INPUT.capability("security-ending"),
+            "An AS ending of a grant the owner did not ask to end, to observe its reason and disposition: the deployment declares no security ending (Core 2777), and the run observed no other such ending."
+          )
         )
       );
     }

@@ -90,7 +90,16 @@ async function directBlobDelivery(adapter: TargetAdapter) {
     return undefined;
   }
   const response = await seen.raw(family, url, { token: grant.token });
-  return response.status === 200 && response.headers.get("location") === null ? { list, response, url } : undefined;
+  if (response.status !== 200 || response.headers.get("location") !== null) {
+    return undefined;
+  }
+  // The family's own fixture states the blob's bytes independently of the target, so a reply that matches them shows
+  // the direct delivery was the stored blob (the same standard directBlobAnswer applies with a fixture digest).
+  const known = family.fixture.blobs.find(
+    ({ recordId, instanceId }) => recordId === records.blobbed && instanceId === instances.first
+  )?.bytes;
+  const bytesVerified = known !== undefined && Buffer.from(response.body).equals(Buffer.from(known));
+  return { list, response, url, bytesVerified };
 }
 
 /** Real-time waiting. Core 2376 fixes the introspection bound at 60 s; the margin keeps each read clear of the deadline. */
@@ -367,7 +376,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
           },
           [direct.list.evidence, direct.response.evidence]
         );
-        return directDeadline(kind, verdict, false);
+        return directDeadline(kind, verdict, direct.bytesVerified);
       }
       return notRun(
         reason.input(
