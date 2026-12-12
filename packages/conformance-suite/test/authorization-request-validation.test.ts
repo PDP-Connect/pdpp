@@ -11,6 +11,7 @@ import type { AuthorizationFamily, AuthorizationFault } from "../src/harness/fam
 import { SELECTION_FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { DATE_RANGE, INSTANT_RANGE } from "../src/tests/selection-request-shape.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const caseNamed = (prefix: string) => {
@@ -99,11 +100,32 @@ test("the clean stand-in passes the purpose-code records, including the descript
   );
 });
 
-test("a seeded defect that stores any time_range fails each time-bound record", async () => {
+test("a seeded defect that stores any time_range fails each time-bound record its own grammar decides", async () => {
   const out = await outcomes("AS-27b", standIn("AS-27b"));
-  for (const id of TIME_RECORDS) {
+  for (const id of ["AS-27b", "6.11-16", "6.11-17"]) {
     assert.equal(out[id], "fail", `${id}: ${JSON.stringify(out)}`);
   }
+  // 6.R1202-1 (probes 2 and 4) and 6.11-14 (probe 7) rest on probes only the declaration makes invalid. The fault takes them
+  // into owner review, and the review refuses the approval. Since 6d809476ac a probe accepted into review is judged by that
+  // review, which shows no violation, so they stay Not verified; the defects below that accept them fail each one.
+  for (const id of ["6.R1202-1", "6.11-14"]) {
+    assert.equal(out[id], "not-verified", `${id}: ${JSON.stringify(out)}`);
+  }
+});
+
+test("a seeded defect that accepts a bound of the wrong type for its field fails 6.R1202-1", async () => {
+  const wrongType = (details: string) => {
+    const stream = JSON.parse(details)[0]?.streams?.[0];
+    const range = JSON.stringify(stream?.time_range);
+    return (
+      (stream?.name === SELECTION_FIXTURE.stream && range === JSON.stringify(INSTANT_RANGE)) ||
+      (stream?.name === SELECTION_FIXTURE.dateTime && range === JSON.stringify(DATE_RANGE))
+    );
+  };
+  const out = await outcomes("AS-27b", acceptingProbes(wrongType));
+  assert.equal(out["6.R1202-1"], "fail", JSON.stringify(out));
+  // Probe 7 (a time_range on the stream with no consent field) is not accepted, so 6.11-14 still passes.
+  assert.equal(out["6.11-14"], "pass", JSON.stringify(out));
 });
 
 test("a seeded defect that accepts only the time_range with no bound fails 6.11-16 and 6.11-17 alone", async () => {
