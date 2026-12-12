@@ -3555,7 +3555,17 @@ export const AUTHORIZATION_GRANT_CASES = [
         "AS-28a": reviewedBounds(wording, source),
         // Core 2544: a relative label is shown only when verified for the bounds. A review whose time wording and rendered
         // page carry no relative label shows none, so there is no unverified label to find; a possible label is read by a person.
-        "AS-28b": relativeLabelVerdict(ownerShown, source),
+        // A label the page does not show is an observed absence only on a captured page: wording alone, with no rendered
+        // page, cannot show that no label was drawn.
+        "AS-28b": review.renderedHtml?.trim()
+          ? relativeLabelVerdict(ownerShown, source)
+          : {
+              outcome: "not-run" as const,
+              reason: reason.fixture(
+                "rendered-owner-review",
+                "The captured rendered page of the final review, to show that no relative label was drawn on it"
+              ),
+            },
         // A matching phrase is positive evidence only. Core asks for the disclosure, not set wording, so other words go to a human reader.
         "AS-28c": disclosureOutcome(
           "outside",

@@ -171,7 +171,9 @@ for (const [scenario, pageCount, outcome, observedPages] of [
       const cursor = url.searchParams.get("cursor");
       const page = cursor === null ? 1 : Number(cursor.slice("page-".length));
       url.searchParams.sort();
-      const expectedQuery = page === 1 ? "changes_since=beginning&limit=1" : `cursor=page-${page}&limit=1`;
+      // Core 2247: a continuation carries the first page's context, including its changes_since token.
+      const expectedQuery =
+        page === 1 ? "changes_since=beginning&limit=1" : `changes_since=beginning&cursor=page-${page}&limit=1`;
       response.setHeader("PDPP-Version", "0.1");
       response.setHeader("Content-Type", "application/json");
       if (

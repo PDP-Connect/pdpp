@@ -119,7 +119,6 @@ describe("target inputs", () => {
       "8.L2184a",
       "8.10-8",
       "8.L2195f",
-      "AS-2b",
       "AS-18a",
     ];
     const inputs = new Map([
