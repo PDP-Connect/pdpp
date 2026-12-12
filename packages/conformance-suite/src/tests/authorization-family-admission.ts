@@ -1438,15 +1438,18 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       }
       // Each verdict cites the product's own exchanges: the valid identity's request through its correlated terminal answer,
       // and, for AS-50b, both refusals as well. A pass resting on a summary with no decisive capture is not a pass.
+      // These records judge a client's request accepted at an entry of the assessed deployment, so a step the adapter
+      // played for the client entry does not count as that acceptance (judgeEntryAvailability).
       const admittedEvidence = await exchangeEvidence(...admitted.responses);
-      const acceptance = withExchangeEvidence(admitted.outcome, admittedEvidence);
+      const acceptance = withExchangeEvidence(admitted.outcome, admittedEvidence, true);
       return {
         byRecord: {
           "AS-50a": acceptance,
           "6.R1023-1": acceptance,
           "AS-50b": withExchangeEvidence(
             hostedIdentityPolicyVerdict(admitted.outcome, distinguished),
-            [...admittedEvidence, ...(await exchangeEvidence(invalid, policy))]
+            [...admittedEvidence, ...(await exchangeEvidence(invalid, policy))],
+            true
           ),
         },
       };

@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { reason } from "../src/report/verdict.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
@@ -48,4 +49,30 @@ test("the hosted identity verdicts cite the product's captured exchanges, both r
   assert.ok(both.includes(approved));
   assert.ok(both.some((observation) => observation.includes("body error code invalid_client")));
   assert.ok(both.some((observation) => observation.includes("callback error code access_denied")));
+});
+
+test("a client entry the adapter played is not a hosted identity accepted at the assessed deployment", async () => {
+  const probe = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-hosted-identity-and-policy"));
+  assert.ok(probe);
+  const standIn = createAuthorizationStandIn();
+  const played = new WeakSet<Response>();
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    request: async (request: Request) => {
+      const response = await standIn.request(request);
+      if (request.url !== standIn.metadataUrl) {
+        played.add(response);
+      }
+      return response;
+    },
+    playedEntry: {
+      exchangeOf: (response) => (played.has(response) ? "Owner-session route, played for the client entry" : undefined),
+      missing: "A client-reachable authorization entry in the assessed deployment",
+    },
+  };
+  const results = await runLegacyFamilyAssertions(probe, { families: { authorization } });
+  for (const record of ["AS-50a", "6.R1023-1", "AS-50b"]) {
+    const result = results.find(({ caseId }) => caseId.endsWith(`@${record}`));
+    assert.notEqual(result?.outcome, "pass", `${record}: ${JSON.stringify(result)}`);
+  }
 });
