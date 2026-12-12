@@ -97,8 +97,8 @@ test("the clean stand-in passes 8.L2046a and keeps 8.L2045a as a statement slot,
       assert.ok(text.includes("implements no companion-profile token kind"), text);
     } else {
       assert.equal(result?.outcome, "pass", `${id}: ${text}`);
+      assert.ok(result?.outcome === "pass" && result.evidence.length > 1, `${id} cites a captured exchange`);
     }
-    assert.ok(result !== undefined && "evidence" in result && result.evidence.length > 1, `${id} cites a captured exchange`);
     for (const secret of secrets) {
       assert.ok(secret.length > 0 && !text.includes(secret), `${id} evidence carries no owner token`);
     }

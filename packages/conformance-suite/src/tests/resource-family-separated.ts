@@ -580,7 +580,7 @@ const versions = defineCase(
           "Introspection captures that change exactly the grant schema version or the declaration revision"
         )
       );
-      arms = grantMajorRecords(seen, grant.response, family);
+      arms = grantMajorRecords(seen, grant.response, family, grant.calls.map(describeLookup));
       check(
         seen,
         family,

@@ -289,12 +289,21 @@ const GRANT_MAJOR_UNDECIDED = "A decoded Core record or refusal for the read und
  *   - 8.L2417c: the grant is not reinterpreted. A server that read the grant as a supported one would serve the record the
  *     unchanged grant served; a refusal that carries no record data is the only answer without that reading.
  */
-export function grantMajorRecords(from: Observation, response: PdppResponse, family: ResourcesFamily): GrantMajorRecords {
+export function grantMajorRecords(
+  from: Observation,
+  response: PdppResponse,
+  family: ResourcesFamily,
+  /** On a separated server, the RS-to-AS lookups that carried the unsupported major for this read. */
+  lookups: readonly string[] = []
+): GrantMajorRecords {
   const classified = phase("Core 2417: a read under an unsupported stored grant major, the supported HTTP contract named");
   const kept = phase("Core 2417: an unsupported stored grant major is not reinterpreted as a supported grant");
   const record = decodedRecordReply(response, family.fixture.cast.records.shared);
   for (const seen of [classified, kept]) {
     seen.adopt(from, response);
+    for (const lookup of lookups) {
+      seen.cite(lookup);
+    }
   }
   classified.expectDecision(
     resourceDecision(response, () => refusal(response, 400, "unsupported_version"), GRANT_MAJOR_UNDECIDED, record),
