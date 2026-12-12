@@ -2753,6 +2753,81 @@ const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token"
   );
 });
 
+/**
+ * Core 1572 (7.15-4): when the AS ends a grant the owner did not ask to end, it shows the owner that the grant ended and why,
+ * and offers the held-data disposition until the owner chooses. The ending here is the grant's own expiry: a grant on the
+ * client the target registers with a short real lifetime, read once so data the client received may remain, then left to
+ * end on the product's clock. The owner's own grants page is then read; nothing on it is chosen. The offer is judged
+ * against the server answer the page rendered: when that answer says the disposition is offered, the page must show the
+ * choice and a control for it. Whether the entry shows that access ended and why is a different reader's recorded reading.
+ */
+const expiryEndingShown = defineCase("7.15-4", "token-family-expiry-ending-shown-and-offered", async (family) => {
+  const expiryClient = needed(
+    family.expiryClient,
+    reason.control("tokens.expiryClient", "A client the target registers with a short real grant lifetime")
+  );
+  const observe = needed(
+    family.observeOwnerEndedGrant,
+    reason.control("tokens.observeOwnerEndedGrant", "The owner's own grants page for a grant that ended on its own")
+  );
+  const as = await oauth(family, expiryClient);
+  const granted = await issue(family, as);
+  const read = await family.read(granted.token);
+  established(
+    read.status === 200,
+    reason.fixture("pre-expiry-read", "A read under the grant before its lifetime ran out, so received data may remain")
+  );
+  await waitPastEnding(answeredGrantEnding(granted.grant.expires_at));
+  const view = needed(
+    await observe(granted.id),
+    reason.fixture("owner-ended-grant-entry", "The owner's grants page with an entry for the expired grant")
+  );
+  established(
+    view.server.readState === "expired",
+    reason.fixture("server-reports-expired", "The server's answer to the owner's page reporting the grant expired")
+  );
+  // With nothing the client may still hold there is no disposition to offer (Core 1572 then asks only the ending be shown).
+  established(
+    view.server.heldDataMayRemain === true,
+    reason.fixture(
+      "held-data-may-remain",
+      "The server's answer saying data the client received may remain after the expiry"
+    )
+  );
+  const source = "The owner's grants page after the grant expired";
+  if (view.server.disposition !== "offered") {
+    return observed(
+      source,
+      false,
+      "",
+      `The grant expired with data the client may still hold, and the server's answer to the owner's page gives the disposition as ${JSON.stringify(view.server.disposition)}, not offered.`
+    );
+  }
+  if (!(view.choiceControl && view.dispositionShown)) {
+    return observed(
+      source,
+      false,
+      "",
+      `The server offers the disposition, but the owner's page shows ${view.dispositionShown ? "no control to choose it" : "no statement of the choice"}.`
+    );
+  }
+  if (view.endingShown === null) {
+    return {
+      outcome: "not-run",
+      reason: reason.input(
+        INPUT.review("ending-reason-shown"),
+        "A reading of whether the owner's entry for the expired grant shows that access ended and why: the page was captured."
+      ),
+    };
+  }
+  return observed(
+    source,
+    view.endingShown === "shown",
+    "The owner's page shows the grant ended and why, and offers keep or delete with a control while no choice is made.",
+    "The owner's page offers the disposition but does not show that the grant ended, or why."
+  );
+});
+
 const bindingsKept = defineCase(
   "AS-44i",
   "token-family-ended-grant-bindings-kept-while-erasure-is-owed",
@@ -5163,6 +5238,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   ownerErasureDisclaimer,
   endedByOwner,
   endedByExpiry,
+  expiryEndingShown,
   bindingsKept,
   inactiveBearer,
   endedTokenCannotWrite,

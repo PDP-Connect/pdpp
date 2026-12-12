@@ -7031,7 +7031,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "always",
     observable: "client-capture",
-    caseIds: ["AS-46/P7-security-revocation-offers-later-disposition"],
+    caseIds: [
+      "AS-46/P7-security-revocation-offers-later-disposition",
+      "7.15-4/token-family-expiry-ending-shown-and-offered",
+    ],
   },
   {
     clauseId: "7.15-5",

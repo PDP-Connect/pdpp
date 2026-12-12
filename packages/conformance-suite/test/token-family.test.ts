@@ -158,7 +158,8 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 92);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
   // 7.L1483-1 (the first single-use token's expiration SHOULD be short) left AS-10 for a signed statement: Core gives no bound.
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 9);
+  // 7.15-4 reads the owner's own grants page, which this client stand-in does not have.
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 10);
   for (const result of clean) {
     // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
     if (result.outcome === "pass") {

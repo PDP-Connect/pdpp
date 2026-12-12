@@ -284,6 +284,28 @@ export interface OwnerReceiptView {
   readonly stage: string;
 }
 
+/**
+ * What the owner's own grants page shows for one grant that ended without the owner asking, and the server's answer
+ * that page rendered it from. Read-only: the page is opened and read, nothing on it is chosen.
+ */
+export interface OwnerEndedGrantView {
+  /** The grant's entry shows the owner a control to choose whether the client keeps or deletes the data. */
+  readonly choiceControl: boolean;
+  /** The entry's statement of the held-data choice, as the owner sees it; null when the entry shows none. */
+  readonly dispositionShown: string | null;
+  /**
+   * A different reader's recorded reading of the entry's exact text: does it show that access ended and why.
+   * Null when no reading of this text is recorded; the case then stays Not run.
+   */
+  readonly endingShown: "shown" | "missing" | null;
+  /** The grant's lifecycle in the server answer the page rendered: Core's read state, disposition and held-data flag. */
+  readonly server: {
+    readonly disposition?: string;
+    readonly heldDataMayRemain?: boolean;
+    readonly readState?: string;
+  };
+}
+
 /** Shape-only facts from already captured ordinary issuer observations. Never supply a bearer or raw claim. */
 export interface CapturedIntrospectionState {
   readonly active?: boolean;
@@ -403,6 +425,8 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   /** Identify the issued grant from a deployment's extra token response fields for setup only. */
   readonly legacyGrantIdForSetup?: (body: Readonly<Record<string, unknown>>) => string | undefined;
   readonly metadataUrl: string;
+  /** Read the owner's own grants page for a grant that ended on its own; null when the page shows no entry for it. */
+  readonly observeOwnerEndedGrant?: (grantId: string) => Promise<OwnerEndedGrantView | null>;
   /** Read the receipt stage, receipt time and deletion date the owner is shown for a grant's erasure instruction. Null when the owner's view carries no entry for the grant. */
   readonly observeOwnerReceiptView?: (grantId: string) => Promise<OwnerReceiptView | null>;
   /** Capture the owner's displayed confirmation for the selected synthetic grant after an owner delete. */

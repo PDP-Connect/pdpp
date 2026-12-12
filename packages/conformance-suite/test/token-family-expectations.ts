@@ -47,6 +47,8 @@ export const NOT_VERIFIED_CLEAN = [
   "D4-2/",
   "7-1718-0/",
   "7.23-36b/",
+  // The owner-page case (Core 1572) reads the owner's own grants page; this client stand-in has no owner page.
+  "7.15-4/",
 ] as const;
 /** Cases whose every assertion is Not verified in a clean run, by design. */
 export const UNVERIFIED_PREFIXES = [...NOT_VERIFIED_CLEAN] as const;
