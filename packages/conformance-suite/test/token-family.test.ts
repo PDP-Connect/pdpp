@@ -153,9 +153,9 @@ test("each token and lifecycle case passes clean and contributes to a complete s
     assert.equal(result.outcome, expected, JSON.stringify(result));
   }
   assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 3);
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 91);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 92);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 12);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 11);
   for (const result of clean) {
     // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
     if (result.outcome === "pass") {

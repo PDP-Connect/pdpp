@@ -55,11 +55,10 @@ export const UNVERIFIED_PREFIXES = [...NOT_VERIFIED_CLEAN] as const;
  * AS-8 (Core 2785) is decided from the case's own introspection of an access token and a refresh-token family before and
  * just after revocation, so it passes on the stand-in; it is no longer listed here.
  */
-export const UNVERIFIED_RECORDS = [
-  // AS-39 also needs digest storage, disablement and the per-client retry interval; the narrower query and write records
-  // (7.21-6, 7-1714-0, 7-1714-3; Core 1713, 1714) are judged from what the case observes.
-  "AS-39/token-family-retired-public-query-only@AS-39",
-] as const;
+export const UNVERIFIED_RECORDS: readonly string[] = [
+  // AS-39's own case judges only the query and write it observes and passes on a clean run; the report gates the record
+  // on digest storage, disablement and the retry interval (SUMMARY_RECORD_COMPONENTS, summary-components-1212.test.ts).
+];
 /**
  * AS-10 and 7.8-4 pass on a clean run: the single-use code is redeemed by several requests at once, then again inside
  * the window. A seeded fault that gives a single-use grant a refresh token leaves them open, because the successor
@@ -83,7 +82,7 @@ export const NOT_APPLICABLE_IN_CLEAN_RUN = [
 ];
 const unverifiedInCleanRun = (caseId: string) =>
   [...UNVERIFIED_PREFIXES].some((prefix) => caseId.startsWith(prefix)) ||
-  UNVERIFIED_RECORDS.includes(caseId as (typeof UNVERIFIED_RECORDS)[number]) ||
+  UNVERIFIED_RECORDS.includes(caseId) ||
   UNJUDGED_BY_DESIGN.includes(caseId);
 
 /** The records a seeded fault fails, where the case records more than the one the fault is named for. */
@@ -298,7 +297,7 @@ export function isAllowedFaultOutcome(result: LegacyAssertionResult, fault: stri
     result.outcome === "pass" ||
     result.outcome === "fail" ||
     (([...UNVERIFIED_PREFIXES, "AS-35/", "AS-20/"].some((prefix) => result.caseId.startsWith(prefix)) ||
-      UNVERIFIED_RECORDS.includes(result.caseId as (typeof UNVERIFIED_RECORDS)[number])) &&
+      UNVERIFIED_RECORDS.includes(result.caseId)) &&
       result.outcome === "not-verified") ||
     // Without a boolean active member, every case that starts from an active token is not verified, with its missing input named.
     (fault === "8.L1995a" && result.outcome === "not-verified") ||
