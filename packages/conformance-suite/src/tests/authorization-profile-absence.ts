@@ -29,6 +29,28 @@ const PROCESSING_PROFILE_INPUTS = {
     "NV-T named input: a registered processing profile. Read-window closure, access-token expiry and refresh-token replay as separate events need processing authority the stand-in does not issue.",
   "6.8-22-mn":
     "needs a request with a processing detail and another detail, where the owner approves the other while declining the processing one; the stand-in's review decides whole grants, not one detail.",
+  "6.8-23":
+    "NV-T named input: a registered processing profile and the AS that implements it. A labelled term for each permission needs a registered permission to label; the AS renders no processing term in its review.",
+  "6.8-25":
+    "NV-T named input: a registered processing profile and the AS that implements it. A permission set carried through approval, grant, token and introspection needs a registered permission in the set.",
+  "6.L1156-1":
+    "NV-T named input: a registered processing profile and the AS that implements it. A permission set that changes after review needs a registered permission to add or remove.",
+  "6.16-14":
+    "NV-T named input: a registered processing profile and the AS that implements it. Final review and the grant carry processing permissions only when a registered permission is requested.",
+  "6.10-4":
+    "NV-T named input: a registered AI-training profile. The reserved AI-training permission is never granted, so no training grant exists to carry expires_at.",
+  "6.10-5":
+    "NV-T named input: a registered AI-training profile. No training grant is issued, so no expires_at on one is compared with issued_at.",
+  "6.10-6":
+    "NV-T named input: a registered AI-training profile. No training grant is reviewed, so no expiry on one is bound into approval or retained consent evidence.",
+  "7.9-1":
+    "NV-T named input: a registered processing profile. A grant that carries a processing permission is the only grant that has processing authority to end on revocation (Core 1488).",
+  "7.9-2":
+    "NV-T named input: a registered processing profile. A grant that carries a processing permission is the only grant whose processing authority can outlast its expiry (Core 1488).",
+  "7.9-3":
+    "NV-T named input: a registered processing profile. A grant that carries a processing permission is the only grant whose processing authority an erasure instruction can stop issuing (Core 1488).",
+  "7.9-4":
+    "NV-T named input: a registered processing profile. A grant that carries a processing permission is the only grant whose processing authority can outlast an advance instruction (Core 1488).",
   "7-1650-0":
     "NV-T named input: a registered processing profile and an owner instruction covering data a processing grant covers. The stand-in issues no such grant to stop.",
   "6.R1289-1":

@@ -4,9 +4,9 @@
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import { isNonDecision } from "../harness/http.ts";
-import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
@@ -19,6 +19,7 @@ import {
   entry,
   iso,
   lifecycleCase,
+  lifecycleClock,
   lifecycleControlGap,
   matches,
   object,
@@ -377,6 +378,31 @@ const singleDiskClaim = lifecycleCase(
   "An AS that keeps its history on a single disk does not claim the record survives loss of that disk.",
   "adapter-observed",
   async (fixture, _query, deployment) => {
+    // The condition (history on a single disk) is measured by the operator on the machine, not taken from the statement.
+    if (!fixture.historyStorageDevices) {
+      return lifecycleControlGap(
+        fixture,
+        ["historyStorageDevices"],
+        "No operator read of the devices the history files are on, so a single-disk topology is not established."
+      );
+    }
+    const devices = await fixture.historyStorageDevices();
+    if (!devices || devices.files.length === 0) {
+      return notRun(
+        reason.fixture("history-storage-devices", "The operator read no device for any file the history is kept in.")
+      );
+    }
+    const placed = devices.files.map(({ name, device, read }) => ({
+      source: `operator read: ${read}`,
+      observation: `The ${name} is on device ${device}.`,
+    }));
+    const disks = new Set(devices.files.map(({ device }) => device));
+    if (disks.size > 1) {
+      return notApplicable("Core line 1828: this AS keeps its history on more than one device (measured).", {
+        condition: { coreLine: 1828, condition: "An AS that keeps its history on a single disk" },
+        evidence: placed as [(typeof placed)[number], ...typeof placed],
+      });
+    }
     const { view, verdict } = await readDurabilityNotice(fixture);
     if (!view) {
       return verdict;
@@ -407,26 +433,41 @@ const singleDiskClaim = lifecycleCase(
   }
 );
 
+/**
+ * The owner's notice for a history that is unavailable (Core 1826). It is served only while the history is unavailable.
+ * The product's own words are served with the durability words and are read as served; where none came, the history is
+ * lost the way the D4 case loses it (an ordinary backup restore on the disposable instance) and the owner's history is
+ * read again.
+ */
+async function readPendingNotice(
+  fixture: LifecycleFixture,
+  deployment: LifecycleDeployment,
+  adapter: Parameters<typeof loseNewestHistory>[1]
+) {
+  let read = await readDurabilityNotice(fixture);
+  let variant: string | undefined;
+  if (read.view && "prose" in read.view && !read.view.pending) {
+    const lost = await loseNewestHistory(fixture, adapter, deployment);
+    if ("stopped" in lost) {
+      return { stopped: lost.stopped };
+    }
+    variant = lost.variant;
+    read = await readDurabilityNotice(fixture);
+  }
+  return { ...read, variant };
+}
+
 const readPropagation = lifecycleCase(
   "AS-44",
   "D4-owner-explains-read-propagation-while-history-unavailable",
   "While history is unavailable the owner is told read access ends within the bounded propagation period and a cached result permits reads only within its original lifetime and deadline.",
   "adapter-observed",
   async (fixture, _query, deployment, _metadata, adapter) => {
-    let read = await readDurabilityNotice(fixture);
-    let variant: string | undefined;
-    // Core 1826: the statement for a history that is unavailable is served only while it is. The product's own words
-    // are served with the durability words and are read as served; where none came, the history is lost the way the D4
-    // case loses it (an ordinary backup restore on the disposable instance) and the owner's history is read again.
-    if (read.view && "prose" in read.view && !read.view.pending) {
-      const lost = await loseNewestHistory(fixture, adapter, deployment);
-      if ("stopped" in lost) {
-        return lost.stopped;
-      }
-      variant = lost.variant;
-      read = await readDurabilityNotice(fixture);
+    const read = await readPendingNotice(fixture, deployment, adapter);
+    if ("stopped" in read) {
+      return read.stopped;
     }
-    const { view, verdict } = read;
+    const { view, verdict, variant } = read;
     if (!view) {
       return verdict;
     }
@@ -463,7 +504,60 @@ const readPropagation = lifecycleCase(
   }
 );
 
-async function reportCompletion(fixture: LifecycleFixture, query: LifecycleClient, grant: LifecycleGrantFixture) {
+const pendingEffects = lifecycleCase(
+  "AS-44",
+  "D4-owner-notice-states-pending-and-no-authority",
+  "While history is unavailable the owner is shown that the action is recorded and pending, and that the AS issues no tokens or processing authority and returns no positive assessments meanwhile.",
+  "adapter-observed",
+  async (fixture, _query, deployment, _metadata, adapter) => {
+    const read = await readPendingNotice(fixture, deployment, adapter);
+    if ("stopped" in read) {
+      return read.stopped;
+    }
+    const { view, verdict, variant } = read;
+    if (!view) {
+      return verdict;
+    }
+    if (!("prose" in view) || !view.pending) {
+      return notRun(
+        reason.fixture(
+          "owner-statement-while-history-unavailable",
+          "The owner surface served no statement for a history that is unavailable, and the case cannot make history unavailable."
+        )
+      );
+    }
+    const decided = judgeProseReading({
+      name: PENDING_READING,
+      core: "Core 1826",
+      lines: view.pending,
+      reading: deployment.proseReadings?.[PENDING_READING],
+      clauses: [
+        { id: "action-recorded-and-pending", text: "says the owner's action is recorded and pending" },
+        {
+          id: "issues-no-tokens-or-processing-authority",
+          text: "says the AS issues no tokens or processing authority for the affected grants meanwhile",
+        },
+        {
+          id: "returns-no-positive-assessments",
+          text: "says the AS returns no positive assessments for the affected grants meanwhile",
+        },
+      ],
+    });
+    return variant ? labelHistoryLossVerdict(decided, variant) : decided;
+  }
+);
+
+/**
+ * The owner erases the grant now and the client reports the erasure complete, authenticated by the recovery credential
+ * the owner approves. `at` is the completion time reported: the case's virtual instant, or the product's real now when
+ * its clock cannot be moved (the report must name a time that has happened).
+ */
+async function reportCompletion(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  grant: LifecycleGrantFixture,
+  at: number = T0
+) {
   if (!(fixture.recover && (await fixture.ownerErase(grant.grantId, "now")).acknowledged)) {
     return false;
   }
@@ -477,11 +571,14 @@ async function reportCompletion(fixture: LifecycleFixture, query: LifecycleClien
     {
       report: "completed",
       instruction_id: erasure.instruction_id,
-      reported_at: iso(T0),
+      reported_at: iso(at),
     },
     token
   );
-  return result.status === 200 && matches(entry(result, grant), "revoked", "erase", T0);
+  const answer = entry(result, grant);
+  // The grant ended when the erasure was accepted: the answer's own ending time stands for it, so the check holds on a
+  // clock that cannot be set as well as on one that can.
+  return result.status === 200 && matches(answer, "revoked", "erase", time(answer.ended_at));
 }
 
 const refused = (status: number) => status === 401 || status === 403;
@@ -583,19 +680,18 @@ const terminalPayload = lifecycleCase(
   "terminal-record-omits-deleted-source-value",
   "The parsed terminal record excludes an independently observed synthetic source value after the erasure completes.",
   "adapter-observed",
-  async (fixture, query, deployment) => {
-    const absent = capabilityAbsent(deployment, "lifecycle-compaction");
-    if (absent) {
-      return absent;
-    }
+  async (fixture, query) => {
     const evidence = fixture.erasureEvidence;
-    if (!(evidence?.readSourceSentinel && evidence.readTerminalRecord && fixture.compactLifecycleHistory)) {
+    // Core 1829 lets the AS compact resolved history; compaction is optional, and the records it keeps are the same
+    // records whether or not it compacts. A deployment that compacts is compacted before the record is read.
+    if (!(evidence?.readSourceSentinel && evidence.readTerminalRecord)) {
       return lifecycleControlGap(
         fixture,
-        ["compactLifecycleHistory"],
-        "No source read, complete terminal record and actual compaction probe."
+        ["erasureEvidence"],
+        "No synthetic source value read through a grant, and no complete terminal record read for the grant."
       );
     }
+    const clock = await lifecycleClock(fixture);
     const grant = await fixture.issue({});
     const sentinel = grant && (await evidence.readSourceSentinel(grant.accessToken));
     if (!(grant && sentinel && sentinel.length >= 20)) {
@@ -606,13 +702,13 @@ const terminalPayload = lifecycleCase(
         )
       );
     }
-    if (!(await reportCompletion(fixture, query, grant))) {
+    if (!(await reportCompletion(fixture, query, grant, clock.real ? Date.now() : T0))) {
       return notRun(reason.fixture("authenticated-completed-erasure", "No authenticated completed erasure."));
     }
-    await fixture.compactLifecycleHistory();
+    await fixture.compactLifecycleHistory?.();
     const terminal = await evidence.readTerminalRecord(grant.grantId);
     if (!terminal) {
-      return fail("The terminal record was missing after the erasure completed and history was compacted.");
+      return fail("The terminal record was missing after the erasure completed.");
     }
     // The sentinel's absence only counts when the record read is this grant's complete terminal state.
     // An empty object, a bare grant id, or another grant's record lacks the sentinel without showing the
@@ -656,6 +752,7 @@ export const LIFECYCLE_ERASURE_EVIDENCE_CASES = [
   durabilityNotices,
   singleDiskClaim,
   readPropagation,
+  pendingEffects,
   compactionRestore,
   terminalPayload,
 ] as const;

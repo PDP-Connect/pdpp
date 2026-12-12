@@ -249,6 +249,8 @@ export type Defect =
    * how long the access lasts or which instance it reaches.
    */
   | "thin-approval-artifact"
+  /** States no resources in the final approval artifact for a request that named resources (clause 7.2-7). */
+  | "drop-requested-resources"
   /**
    * Accepts a `provider_native` declaration whose `source.id` differs from the
    * protected-resource identifier already accepted for that resource (clause
@@ -430,6 +432,8 @@ export type Defect =
   | "accept-superseded-refresh-token"
   /** Refuses a superseded refresh token but leaves the family's access tokens live (AS-20). */
   | "refresh-reuse-keeps-family-alive"
+  /** Revokes the family's access tokens on reuse but still redeems the successor refresh token (AS-20). */
+  | "refresh-reuse-spares-successor-refresh-token"
   | "ignore-projection-for-sync-eligibility"
   /**
    * Re-anchors a paginated `changes_since` session on every page instead of
@@ -553,6 +557,8 @@ export type Defect =
   | "sort-by-ungranted-cursor-field"
   /** Reports `has_more: true` on a multi-instance read but mints no `next_cursor` (Section 8 pagination). */
   | "has-more-without-next-cursor"
+  /** Mints a `next_cursor` on a multi-instance read that resumes one row late, so each page boundary drops a row (Section 8 pagination). */
+  | "cursor-skips-row-across-instances"
   /** Rejects `changes_since` with 400 when the grant lists more than one instance (RS-7). */
   | "reject-multi-instance-changes-since"
   /** Drops schema-required fields from an owner-token sparse read (Section 8 `fields`). */
@@ -1563,6 +1569,9 @@ export class SelfTestServer {
       }
     } else if (family.current !== refreshToken) {
       return null;
+    } else if (this.grants.get(family.grantId)?.revoked && !this.has("refresh-reuse-spares-successor-refresh-token")) {
+      // Reuse revoked the family (Core 2536): its current refresh token needs fresh authorization too.
+      return null;
     }
     this.counter += 1;
     const successor = this.has("refresh-without-rotation") ? refreshToken : `refresh_${this.counter}`;
@@ -2360,8 +2369,9 @@ export class SelfTestServer {
         hasMore = partitions.some((run) => run.length > nextOffset);
       } else {
         window_ = data.slice(cursorOffset, cursorOffset + effectiveLimit);
-        nextOffset = cursorOffset + window_.length;
-        hasMore = nextOffset < data.length;
+        hasMore = cursorOffset + window_.length < data.length;
+        // The defect resumes one row past the page's end, so the row at each boundary is never listed.
+        nextOffset = cursorOffset + window_.length + (this.has("cursor-skips-row-across-instances") && partitions !== undefined ? 1 : 0);
       }
       const omitNextCursor = this.has("has-more-without-next-cursor") && partitions !== undefined;
       if (

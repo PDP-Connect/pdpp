@@ -120,7 +120,7 @@ const json = (body: unknown): Answer => ({ status: 200, body: JSON.stringify(bod
 describe("AS-20 requires an observed inactive state from introspection", () => {
   it("passes when introspection reports the family-linked token inactive", async () => {
     const result = await runWithIntrospection(json({ active: false }));
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("fails when introspection still reports the family-linked token active", async () => {

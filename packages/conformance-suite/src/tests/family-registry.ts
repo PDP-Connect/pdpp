@@ -13,6 +13,7 @@ import { OBSERVED_CLIENT_CONSENT_CASES } from "./observed-client-consent.ts";
 import { OBSERVED_CLIENT_PROOF_CASES } from "./observed-client-proof.ts";
 import { OWNER_DIRECT_READ_CASES } from "./owner-direct-reads.ts";
 import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "./owner-lifecycle-authority.ts";
+import { OWNER_DURABILITY_CASES } from "./owner-lifecycle-durability.ts";
 import { OWNER_ENDING_CASES } from "./owner-lifecycle-ending.ts";
 import { OWNER_INSTRUCTION_CASES } from "./owner-lifecycle-instructions.ts";
 import { OWNER_PACKAGE_CASES } from "./owner-lifecycle-package.ts";
@@ -26,7 +27,12 @@ import { DECLARATION_REVISION_CASE } from "./resource-family-declaration-revisio
 import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
 import { PROFILE_EVIDENCE_CASE } from "./resource-family-evidence-profile.ts";
 import { FAILURE_PROBE_CASES } from "./resource-family-failure-probes.ts";
-import { OWNER_BINDING_LIST_CASE, SEPARATED_HANDLE_CASE } from "./resource-family-introspection.ts";
+import {
+  CACHED_INTROSPECTION_RESTORE_CASE,
+  OWNER_BINDING_LIST_CASE,
+  PRE_LOCK_READER_CASE,
+  SEPARATED_HANDLE_CASE,
+} from "./resource-family-introspection.ts";
 import { OWNER_FILTER_CASE } from "./resource-family-owner-filter.ts";
 import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
 import { PRODUCER_CASES } from "./resource-family-producer.ts";
@@ -70,7 +76,9 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     EVIDENCE_PROFILE_SHAPE_CASE,
     APPEND_ONLY_CONFLICT_CASE,
     SEPARATED_HANDLE_CASE,
+    CACHED_INTROSPECTION_RESTORE_CASE,
     OWNER_BINDING_LIST_CASE,
+    PRE_LOCK_READER_CASE,
     PROFILE_EVIDENCE_CASE,
     ...SEPARATED_RESOURCE_CASES,
     ...AUTHENTICATED_SCOPE_CASES,
@@ -97,6 +105,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...OWNER_REPORT_CASES,
     ...OWNER_PACKAGE_CASES,
     ...OWNER_RESTORE_CASES,
+    ...OWNER_DURABILITY_CASES,
     ...NOTEST_N2_02_CASES,
   ],
 };

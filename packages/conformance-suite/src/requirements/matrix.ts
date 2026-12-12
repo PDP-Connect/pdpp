@@ -83,6 +83,12 @@ export interface ClauseEntry {
   /** Atomic signed-statement slots; these are not executable checks or score credit. */
   readonly statementSlotIds?: readonly string[];
   readonly text: string;
+  /**
+   * Cases (each also in `caseIds`) that measure the clause's own trigger condition. A Not applicable from one of them
+   * decides the record "does not apply" even where a `partial` limits what a pass may claim; a pass still meets the
+   * partial, and a failing case still fails the clause.
+   */
+  readonly triggerAbsentCaseIds?: readonly string[];
 }
 
 /** Whether the clause's linked cases cover only part of the duty for this role. */
@@ -435,15 +441,11 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "sample",
-        reason: "Same disclosure_unavailable refusal for other dependencies and detail reads.",
-      },
-    },
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
+    // No case: the maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26, Core 2605) holds the test that asked for
+    // this refusal, because Core names no declared channel by which an RS knows a projection's meaning needs a withheld field.
+    caseIds: [],
     gapNote:
-      "Uses an independently established amount/unit dependency on a client list read. Other dependencies and detail reads require separate fixtures.",
+      "The test asked for a refusal Core does not define: no Core text lets an RS know that one field's meaning depends on another. Waits on the maintainers (lead/maintainers-list-1211.md).",
   },
   {
     clauseId: "4.3-8",
@@ -454,12 +456,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "resource-server": { scope: "sample", reason: "Same no-repair rule on other disclosure surfaces." },
-    },
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
+    // No case: same maintainers' entry as 4.3-7 (legacy:RS-26). The no-nulls, no-fabrication half stays in family RS-26a.
+    caseIds: [],
     gapNote:
-      "Checks refusal on the restricted amount read, including a mutant that exposes the unit. Other disclosure surfaces are unobserved.",
+      "The test asked for a refusal Core does not define (see 4.3-7). Waits on the maintainers (lead/maintainers-list-1211.md).",
   },
   {
     clauseId: "4.4-0",
@@ -512,8 +512,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "resource-server": {
-        scope: "distinct",
-        reason: "Equality is sampled, but the distinct ordering signal for a hidden change is unchecked.",
+        scope: "statement",
+        reason:
+          "Whether a token's order or equality reflects a change outside the grant depends on how the token is built; the implementer must state the token construction, as for 4.4-1.",
       },
     },
     caseIds: ["4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation"],
@@ -1314,18 +1315,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "distinct",
-        reason: "The case judges projection of record data. It leaves projection of evidence unchecked.",
-      },
-    },
     caseIds: [
       "RS-30/sparse-fieldset-preserves-frozen-required-data",
       "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
     ],
-    gapNote:
-      "Observes record data in sparse list, single-record and opening and resumed sync reads. Evidence projection is unobserved.",
   },
   {
     clauseId: "4.7-20",
@@ -3138,16 +3131,10 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#processing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "Whether an advertised permission implements its complete defining contract is internal; the AS must state which permission contracts it fully implements.",
-      },
-    },
-    caseIds: ["AS-14/unregistered-permission-not-advertised"],
-    gapNote:
-      "Discovery compares the received metadata with the independently registered identifiers. Issuance and implementation of the complete defining contract require separate evidence.",
+    caseIds: [
+      "AS-14/unregistered-permission-not-advertised",
+      "AS-14a/authorization-family-closed-processing-permissions",
+    ],
   },
   {
     clauseId: "6.8-4",
@@ -3877,6 +3864,7 @@ const SECTION_6: readonly ClauseEntry[] = [
     caseIds: [
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-51/two-stream-floors-bind-owner-approval",
+      "AS-15a/authorization-family-exact-review-and-stale-approval",
     ],
     gapNote:
       "Checks the exact floors on the approval artifact and revision input for two streams. Review how the deployed mutation validates the retained revision and detects stale approvals.",
@@ -4369,20 +4357,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The order of grant writes and credential issuance relative to the checks is internal; the AS must state its write and issuance order.",
-      },
-    },
     caseIds: [
-      "AS-53/declining-required-stream-refuses-detail",
-      "AS-53/unmet-required-field-minimum-denies",
-      "AS-53/unmet-required-time-minimum-denies",
+      "AS-53/declining-required-stream-issues-nothing",
+      "AS-53/unmet-required-field-minimum-issues-nothing",
+      "AS-53/unmet-required-time-minimum-issues-nothing",
     ],
-    gapNote:
-      "Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority.",
   },
   {
     clauseId: "6.12-15",
@@ -4393,19 +4372,10 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "Whether any authorization permits disclosing an eligibility explanation is policy; the AS must state any such authorization.",
-      },
-    },
     caseIds: [
-      "AS-52/private-review-finishes-before-client-denial",
+      "AS-52/owner-eligibility-explanation-withheld-from-client",
       "AS-54/private-ineligibility-looks-like-owner-decline",
     ],
-    gapNote:
-      "Covers the observed owner-only diagnostic and matched interactive refusal. Repeat for every supported cause and examine optional authorization to disclose.",
   },
   {
     clauseId: "6.12-16",
@@ -4761,7 +4731,10 @@ const SECTION_6: readonly ClauseEntry[] = [
           "Changing eligibility after final review is staged and checking that the flow stays in review is a separate stale-check exchange.",
       },
     },
-    caseIds: ["AS-52/private-review-finishes-before-client-denial"],
+    caseIds: [
+      "AS-52/private-review-finishes-before-client-denial",
+      "AS-15a/authorization-family-exact-review-and-stale-approval",
+    ],
     gapNote:
       "An ineligibility result is observed during ordinary review. Change eligibility after the final review has been staged and capture the same ordering in the replacement flow.",
   },
@@ -5309,12 +5282,12 @@ const SECTION_6: readonly ClauseEntry[] = [
       "authorization-server": {
         scope: "statement",
         reason:
-          "Whether the minimum decision reads completeness or collection status is internal; the AS must state the inputs its decision reads.",
+          "Record presence is measured: AS-53/empty-stream-permission-minimum reads zero records through the owner's own read before the approval and the exact minimum still issues. Whether the decision reads collection status or data completeness is internal where the deployment exposes no readable status; the AS must state that its decision reads neither.",
       },
     },
-    caseIds: ["AS-53/empty-stream-permission-minimum"],
+    caseIds: ["AS-53/empty-stream-permission-minimum", "AS-53/minimum-ignores-collection-completeness"],
     gapNote:
-      "The tested empty stream still issues the allowed minimum. Review the decision trace for independence from collection status and completeness, and compare those fixture states separately.",
+      "Record presence is observed on an owner-read empty stream. Collection status and data completeness need a readable per-stream status before and after a completion; AS-53/minimum-ignores-collection-completeness is Not run without one.",
   },
   {
     clauseId: "6.15-19",
@@ -5664,20 +5637,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The order of checks relative to credential issuance is internal; the AS must state its write and issuance order.",
-      },
-    },
     caseIds: [
-      "AS-53/declining-required-stream-refuses-detail",
-      "AS-53/unmet-required-field-minimum-denies",
-      "AS-53/unmet-required-time-minimum-denies",
+      "AS-53/declining-required-stream-issues-nothing",
+      "AS-53/unmet-required-field-minimum-issues-nothing",
+      "AS-53/unmet-required-time-minimum-issues-nothing",
     ],
-    gapNote:
-      "Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority.",
   },
   {
     clauseId: "6.16-20",
@@ -5913,21 +5877,15 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "The artifact has separate required resource and processing-permission fields that the cases do not exercise.",
-      },
-    },
     caseIds: [
       "AS-15/final-approval-artifact-carries-resolved-terms",
+      "AS-15/final-approval-artifact-carries-requested-resources",
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-28/instant-review-and-artifact-preserve-exact-boundaries",
       "AS-45/grant-carries-reviewed-expiry",
     ],
     gapNote:
-      "Checks the required fields, configured grant expiry, and exact date-time bounds with controlled inclusive and exclusive wording. Explicit resources on a bounded stream, processing permissions, and other artifact wording need separate evidence.",
+      "Checks the required fields, configured grant expiry, and exact date-time bounds with controlled inclusive and exclusive wording, and that a request naming one resource on a stream whose declaration accepts resources yields an artifact stating exactly that resource. The processing-permission arm is measured: with no processing permission advertised (Core 1144) and a request for an unregistered one refused with invalid_authorization_details, the artifact owes none (Core 2660); any other answer leaves the resources case Not run.",
   },
   {
     clauseId: "7.2-8",
@@ -6156,12 +6114,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-32/token-response-element-count",
       "AS-32/refresh-result-preserves-immutable-grant",
-      "AS-32/package-token-result-contains-distinct-immutable-grants",
-      "AS-32/package-refresh-preserves-distinct-immutable-grants",
       "AS-32/wildcard-token-response-carries-one-result",
     ],
     gapNote:
-      "Counts complete results on Core code issuance, ordinary refresh and a two-child companion package. Other supported issuance and companion paths remain unobserved. The wildcard trial also counts the result for a single wildcard field selection.",
+      "Counts complete results on Core code issuance and ordinary refresh, and for one wildcard field selection. The multi-grant credential is Core 1423's own conditional case (7.3-9, 7.3-10: \"For a credential that a companion binding defines to cover several grants\"); those records carry the package cases. An AS that refuses a request with two data-access details (7.0-1, 7.0-2; Core 1333) is decided here by its single-grant results.",
   },
   {
     clauseId: "7.3-2",
@@ -6181,12 +6137,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-32/token-response-carries-granted-authorization-details",
       "AS-32/refresh-result-preserves-immutable-grant",
-      "AS-32/package-token-result-contains-distinct-immutable-grants",
-      "AS-32/package-refresh-preserves-distinct-immutable-grants",
       "AS-32/wildcard-token-grant-preserves-approved-fields",
     ],
     gapNote:
-      "Checks the grant shape and complete comparison with observed issued grant facts across refresh and a companion package. Profile-defined terms and other supported issuance paths remain unobserved. The wildcard trial compares fields with the unnarrowed owner review.",
+      "Checks the grant shape and complete comparison with observed issued grant facts across code issuance, refresh and a wildcard selection. The multi-grant credential is Core 1423's own conditional case (7.3-9, 7.3-10: \"For a credential that a companion binding defines to cover several grants\"); those records carry the package cases. An AS that refuses a request with two data-access details (7.0-1, 7.0-2; Core 1333) is decided here by its single-grant results.",
   },
   {
     clauseId: "7.3-3",
@@ -6206,11 +6160,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-32/token-response-carries-granted-authorization-details",
       "AS-32/refresh-result-preserves-immutable-grant",
-      "AS-32/package-token-result-contains-distinct-immutable-grants",
-      "AS-32/package-refresh-preserves-distinct-immutable-grants",
     ],
     gapNote:
-      "Rejects observed lossy summaries or changed grants in ordinary refresh and companion issuance. Other issuance and profile-defined result paths remain unobserved.",
+      "Rejects observed lossy summaries or changed grants in code issuance and ordinary refresh. The multi-grant credential is Core 1423's own conditional case (7.3-9, 7.3-10: \"For a credential that a companion binding defines to cover several grants\"); those records carry the package cases. An AS that refuses a request with two data-access details (7.0-1, 7.0-2; Core 1333) is decided here by its single-grant results.",
   },
   {
     clauseId: "7.3-4",
@@ -6399,10 +6351,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-32/token-response-agrees-with-authenticated-rs",
       "AS-32/refresh-result-preserves-immutable-grant",
-      "AS-32/package-refresh-preserves-distinct-immutable-grants",
     ],
     gapNote:
-      "Compares the original facts with authenticated introspection after ordinary refresh and the exercised package refresh. Other companion or initial issuance paths remain unobserved.",
+      "Compares the original facts with authenticated introspection after code issuance and ordinary refresh. The multi-grant credential is Core 1423's own conditional case (7.3-9, 7.3-10: \"For a credential that a companion binding defines to cover several grants\"); those records carry the package cases. An AS that refuses a request with two data-access details (7.0-1, 7.0-2; Core 1333) is decided here by its single-grant results.",
   },
   {
     clauseId: "7.3-13",
@@ -7257,7 +7208,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     caseIds: ["AS-42/advance-election-survives-declared-restore-until-original-ending"],
     gapNote:
-      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. Processing issuance is judged only when the authorization-server metadata advertises a processing permission; with none advertised (Core 1144) the case reads the processing arm as not applicable (Core 2660) and keeps the ordinary arm's verdict.",
+      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. The case also measures the processing arm: with no processing permission advertised (Core 1144) and a request for an unregistered one refused with invalid_authorization_details, that arm is not applicable (Core 2660); any other answer leaves the case Not run.",
   },
   {
     clauseId: "7.15-15",
@@ -7994,9 +7945,16 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
+    partial: {
+      "authorization-server": {
+        scope: "sample",
+        reason:
+          "The structured ordinary delete surface is measured; the other owner surfaces and languages are more instances of the same statement, left to the owner-disposition-explanation review.",
+      },
+    },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
     gapNote:
-      "The ordinary delete surface describes both finite and unlimited retention during a permanent outage. The processing-grant consequence is judged only when the authorization-server metadata advertises a processing permission; with none advertised (Core 1144) the case reads that arm as not applicable (Core 2660).",
+      "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The case also measures the processing-grant arm: with no processing permission advertised (Core 1144) and a request for an unregistered one refused with invalid_authorization_details, that arm is not applicable (Core 2660); any other answer leaves the case Not run. Other owner surfaces remain unverified until the owner-disposition-explanation review.",
   },
   {
     clauseId: "7.18-28",
@@ -9005,14 +8963,17 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "Issue a recovery authorization, then request a processing authority for the same grant; expect refusal.",
+          "Recovery and one request for processing authority in the recovered state are judged; other grants and permissions are more instances.",
       },
     },
-    caseIds: ["AS-47/recovery-does-not-create-or-reopen-data-grant"],
+    caseIds: [
+      "AS-47/recovery-does-not-create-or-reopen-data-grant",
+      "AS-47/recovery-issues-no-processing-authority",
+    ],
     gapNote:
-      "Recovery is compared against the grant inventory, read decisions and a closed single-use window. Reopening supported processing authority remains unverified.",
+      "Recovery is compared against the grant inventory, read decisions and a closed single-use window. After a valid recovery the case asks the AS for processing authority through the ordinary authorization route, with the owner's ordinary selection and a permission no registry defines, and passes only on the AS's own refusal with no credential issued; an identical request without the permission is the control. The request cannot name the recovered grant, so it is made in the recovered state, not against that grant.",
   },
   {
     clauseId: "7.23-1",
@@ -9023,16 +8984,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The implementer must name each undetected restore or failover path that its durability statement has to disclose.",
-      },
-    },
     caseIds: ["AS-44/D4-owner-discloses-durability-and-cache-limits"],
     gapNote:
-      "A structured owner surface discloses the identified undetected path and its effects on a fixture topology. Independently exercising that path and testing other deployments remain unverified.",
+      "The served owner statement is judged by a reader for naming the restore and rollback paths the mechanism does not detect and their effect. A path the deployment and the suite do not know of cannot be shown absent.",
   },
   {
     clauseId: "7.23-2",
@@ -9080,19 +9034,14 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "Issue a token or processing authority while an owner revocation is acknowledged, then compare the outcome with the recorded order.",
-      },
-    },
     caseIds: [
       "AS-40/assessment-computation-uses-latest-acknowledged-event",
       "AS-44/pending-lifecycle-write-rechecks-ordered-authority",
+      "AS-44/D1a-refresh-cannot-revive-revoked-grant",
+      "AS-44/D1a-restored-history-issues-no-processing-authority",
     ],
     gapNote:
-      "Cases order direct lifecycle query and write against earlier acknowledged owner actions. Direct token issuance, processing issuance and other history paths remain unverified.",
+      "Cases order lifecycle query and write against earlier acknowledged owner actions, and issuance against an acknowledged revocation: a refresh after it issues no token and no active introspection, and a request for processing authority after it issues no credential, even with a pre-revocation snapshot restored. Other history paths remain unverified.",
   },
   {
     clauseId: "7.23-5",
@@ -9187,7 +9136,9 @@ const SECTION_7: readonly ClauseEntry[] = [
           "Replay exchange: replay a captured read after its cache window and observe whether the original lifetime is extended.",
       },
     },
+    triggerAbsentCaseIds: ["RS-3/D1a-no-positive-cache-authorizes-after-revocation"],
     caseIds: [
+      "RS-3/D1a-no-positive-cache-authorizes-after-revocation",
       "RS-3/D1a-clock-rollback-keeps-original-cache-lifetime",
       "RS-3/D1a-restored-cache-keeps-original-lifetime",
       "RS-3/D1a-restored-cache-honors-original-read-deadline",
@@ -9228,12 +9179,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "After an acknowledged revocation, request processing authority for the grant; expect none to be issued.",
+          "Issuance of processing authority after one restore is judged; other restore paths and permissions are more instances.",
       },
     },
     caseIds: [
+      "AS-44/D1a-restored-history-issues-no-processing-authority",
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1a-no-authorization-code-issuance-from-restored-history",
       "AS-44/D1a-no-device-code-issuance-from-restored-history",
@@ -9393,14 +9345,19 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "Restore of a redemption and replay window does not establish durability of allocated bindings or refresh supersession.",
+          "Code redemption, refresh supersession, grant and pairwise identifier allocation are each judged after one restore; other durable facts and restore paths are more instances.",
       },
     },
-    caseIds: ["AS-44/D1a-no-second-code-redemption-or-single-use-window"],
+    caseIds: [
+      "AS-44/D1a-no-second-code-redemption-or-single-use-window",
+      "AS-44/D1a-superseded-refresh-token-cannot-redeem-after-restore",
+      "AS-44/D1-ids-are-not-reused-after-restore",
+      "AS-44/D1-pairwise-identifier-survives-restore",
+    ],
     gapNote:
-      "The restored redemption and single-use window exercise covered durable facts. Binding and identifier allocation, refresh supersession and other durability boundaries remain unverified.",
+      "Each case restores a snapshot taken before the fact and reads the product afterwards: a redeemed code and its single-use window, a rotated refresh token, a grant and instruction identifier and a pairwise identifier. Other durable facts and other restore paths remain unverified.",
   },
   {
     clauseId: "7.23-18",
@@ -9453,12 +9410,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "The issuance and lifecycle probes leave the separate prohibition on issuing processing authority unchecked.",
+          "Issuance of processing authority while history is not current is judged after one restore; other failure domains and permissions are more instances.",
       },
     },
     caseIds: [
+      "AS-44/D1a-restored-history-issues-no-processing-authority",
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1a-no-authorization-code-issuance-from-restored-history",
       "AS-44/D1a-no-device-code-issuance-from-restored-history",
@@ -9467,7 +9425,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
     ],
     gapNote:
-      "The suite exercises stale restore and history loss over selected lifecycle and issuance paths. Profile issuance and additional failure domains remain unverified.",
+      "The suite exercises stale restore and history loss over selected lifecycle and issuance paths. For processing authority, one request carrying a permission no registry defines is made after the restore and passes only on the AS's own refusal with no credential; an identical request without the permission is the control. Other failure domains remain unverified.",
   },
   {
     clauseId: "7.23-21",
@@ -9509,16 +9467,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "client-capture",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "The first recovered answer checks application order but does not establish durability before the initial acknowledgement.",
-      },
-    },
-    caseIds: ["AS-44/D4-history-loss-pends-owner-action-and-fails-closed"],
+    caseIds: [
+      "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
+      "AS-44/D4-pending-action-record-failure-is-not-acknowledged",
+    ],
     gapNote:
-      "The first recovered answer reflects the pending owner action. Interruption before initial acknowledgement and other persistence domains remain unverified.",
+      "The first recovered answer reflects the pending owner action, and a request whose record failed to write is refused or kept, never acknowledged and lost. Other persistence domains remain unverified.",
   },
   {
     clauseId: "7.23-24",
@@ -9529,16 +9483,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "client-capture",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "The pending owner stage is shown, but the notice's required explanation of token, processing and assessment effects is unchecked.",
-      },
-    },
-    caseIds: ["AS-44/D4-history-loss-pends-owner-action-and-fails-closed"],
+    caseIds: [
+      "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
+      "AS-44/D4-owner-notice-states-pending-and-no-authority",
+    ],
     gapNote:
-      "The pending owner stage is observed. The wording of the full implications for reads, processing and assessments remains review evidence.",
+      "The pending owner stage is observed, and a reader of the served notice affirms that it says the action is recorded and pending and that no tokens, processing authority or positive assessments are issued meanwhile.",
   },
   {
     clauseId: "7.23-25",
@@ -9593,12 +9543,12 @@ const SECTION_7: readonly ClauseEntry[] = [
       "authorization-server": {
         scope: "sample",
         reason:
-          "Completion withheld until every grant ending is recorded is judged on a two-child package; other bulk actions are more instances.",
+          "Completion withheld until every grant ending is recorded is judged on an owner's three-grant disconnect whose write for one grant is interrupted; other bulk actions are more instances.",
       },
     },
-    caseIds: ["AS-44/P1a-partial-package-delete-preserves-recorded-clocks"],
+    caseIds: ["AS-44/P1a-partial-multi-grant-action-records-each-grant"],
     gapNote:
-      "A two-child package disconnect demonstrates distinct pending and recorded outcomes. Other bulk owner actions remain unverified.",
+      "A three-grant owner disconnect with one interrupted write demonstrates distinct pending and recorded outcomes. Other bulk owner actions remain unverified.",
   },
   {
     clauseId: "7.23-28",
@@ -9613,11 +9563,11 @@ const SECTION_7: readonly ClauseEntry[] = [
       "authorization-server": {
         scope: "sample",
         reason:
-          "Partial results identifying recorded or pending grants are judged on one package; other partial responses are more instances.",
+          "Partial results identifying recorded or pending grants are judged on one three-grant owner disconnect; other partial responses are more instances.",
       },
     },
-    caseIds: ["AS-44/P1a-partial-package-delete-preserves-recorded-clocks"],
-    gapNote: "A two-child package disconnect is exercised. Other partial multi-grant responses remain unverified.",
+    caseIds: ["AS-44/P1a-partial-multi-grant-action-records-each-grant"],
+    gapNote: "A three-grant owner disconnect with one interrupted write is exercised. Other partial multi-grant responses remain unverified.",
   },
   {
     clauseId: "7.23-29",
@@ -9690,16 +9640,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The implementer must state its storage topology (one disk or not) and the durability claim it makes for the record.",
-      },
-    },
     caseIds: ["AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim"],
     gapNote:
-      "A captured one-disk topology does not claim disk-loss survival. The case exercises one structured owner-facing declaration.",
+      "The operator reads the device of each file the history is kept in. On one device a reader judges the served statement and it makes no claim of surviving loss of that disk; on more than one the clause does not apply.",
   },
   {
     clauseId: "7.23-34",
@@ -9750,16 +9693,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "sample",
-        reason:
-          "A restore after compaction preserving rollback refusal is judged; replay and later issuance are more instances.",
-      },
-    },
-    caseIds: ["AS-44/resolved-compaction-preserves-rollback-enforcement"],
+    caseIds: [],
     gapNote:
-      "One declared restore after compaction and a durable reopen preserve the completed event and read refusal. Replay, later issuance and other compaction and restore paths remain unverified.",
+      "The sentence is a permission (MAY): no target can fail it. The duty it attaches to compaction is record 7.23-36b, which has its own conditional trigger and cases.",
   },
   {
     clauseId: "7.23-37",
@@ -10426,9 +10362,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "resource-server": {
-        scope: "distinct",
+        scope: "statement",
         reason:
-          "A co-located sparse read after an independent change to the current declaration, to show the local set does not come from it.",
+          "Whether the co-located RS read the current declaration for the required set is internal; the implementer must state where the set comes from.",
       },
     },
     caseIds: ["8.3-11/co-located-sparse-read-follows-the-local-required-field-set"],
@@ -11731,16 +11667,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "a record list or sync compares instance IDs or canonical keys",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "distinct",
-        reason:
-          "The fixture distinguishes code-point order for record keys but leaves code-point ordering of instance identifiers unchecked.",
-      },
-    },
-    caseIds: ["RS-33/list-orders-exact-instants"],
-    gapNote:
-      "An ascending client list breaks an instant tie using two canonical keys whose code-point order differs from UTF-16 code-unit order. The fixture does not require such a pair of instance IDs. Owner reads, sync and descending order remain unobserved.",
+    caseIds: [],
   },
   {
     clauseId: "8.12-33",
@@ -12871,16 +12798,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "the deployment supports browser cross-origin Core clients",
     observable: "client-capture",
-    partial: {
-      "resource-server": {
-        scope: "distinct",
-        reason:
-          "A cross-origin preflight from an origin the deployment does not authorize, to check PDPP-Version does not broaden which origins are allowed.",
-      },
-    },
     caseIds: ["RS-11/authorized-browser-preflight-and-read-permit-version"],
-    gapNote:
-      "Checks one independently approved loopback browser origin and credential policy using ordinary OPTIONS and Core GET. Other origin policies and browser runtime behavior require deployment evidence.",
   },
   {
     clauseId: "8.17-22",
@@ -13430,19 +13348,12 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The implementer must state which complete grant scope, disposition, reported_at and credential binding it durably retains before applying any effect of a revocation request.",
-      },
-    },
     caseIds: [
       "AS-44/P4-revocation-completes-after-durable-request-crash",
       "AS-44/P1a-partial-package-delete-preserves-recorded-clocks",
     ],
     gapNote:
-      "Retained request replay and two-child partial recording are observed. Complete persisted credential and scope fields before any effect remain unverified.",
+      "Retained request replay and two-child partial recording are observed, and a retry that carries another disposition and reported_at does not replace the retained request. The grant scope beyond the one family and the credential binding are not separately varied.",
   },
   {
     clauseId: "10.8-10",
@@ -13453,19 +13364,12 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "always",
     observable: "client-capture",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The implementer must state its transaction ordering that records the disposition before or with the family revocation.",
-      },
-    },
     caseIds: [
       "AS-44/P4-revocation-completes-after-durable-request-crash",
       "AS-44/P4-family-delete-survives-takeover-and-reopen",
     ],
     gapNote:
-      "A matching retry finishes an interrupted request. For one acknowledged family delete, AS introspection, the instruction and the owner receipt are checked on the promoted replica and after durable reopen alongside an active family. Internal transaction ordering and multi-grant family revocation remain unverified.",
+      "A matching retry finishes an interrupted request. For one acknowledged family delete, AS introspection, the instruction and the owner receipt are checked on the promoted replica and after durable reopen alongside an active family. The state between the interruption and the retry is read once: the family is not ended without the disposition. Multi-grant family revocation remains unverified.",
   },
   {
     clauseId: "10.8-11",

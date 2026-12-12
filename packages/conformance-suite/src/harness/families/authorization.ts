@@ -10,6 +10,7 @@ import type {
   DeclarationAcceptance,
   DeclarationFetchScenario,
   DeclarationFetchTrace,
+  DeclarationPointerProbe,
   DeclarationLabel,
   IdentifierElection,
   IdentityClient,
@@ -65,12 +66,15 @@ export interface AuthorizationReview {
    */
   readonly semanticReview?: {
     readonly claimRegister?: "enforcement" | "separate" | null;
+    /** Whether the page keeps the data container apart from the other consent categories (Core 1069). */
+    readonly dataContainer?: "distinct" | "merged" | null;
     readonly independentRecipient?: {
       readonly preventionPromised: boolean;
       readonly restrictionShown: boolean;
     } | null;
   };
-  readonly earlierSteps?: readonly { readonly label: DeclarationLabel; readonly affectedChoice: boolean }[];
+  /** `page` is the earlier step's own captured page; an earlier choice with no capture of its page is unobserved. */
+  readonly earlierSteps?: readonly { readonly label: DeclarationLabel; readonly affectedChoice: boolean; readonly page?: string }[];
   /** Only for the authenticated reviewer. */
   readonly eligibilityExplanation?: string;
   readonly finish: (decision: "approve" | "decline", revision: string) => Promise<Response>;
@@ -166,7 +170,11 @@ export interface AuthorizationControls extends FamilyControls {
   readonly setLocalizedDeclarationName?: (names: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>;
   readonly setEligibility: (eligibility: OwnerEligibility) => Promise<void>;
   readonly setIdentifierElection?: (clientId: string, election: IdentifierElection) => Promise<boolean>;
-  readonly setSecondInstance: () => Promise<void>;
+  /**
+   * Give the owner a second eligible instance of the fixture source. A target may answer the source's eligible instance
+   * handles as the owner's own routes list them (not the consent review), which the suite reads as the independent count.
+   */
+  readonly setSecondInstance: () => Promise<void | readonly string[]>;
 }
 
 export interface AuthorizationPrivacyFinding {
@@ -306,6 +314,12 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly read?: (source: string, revision: string) => Promise<unknown>;
     /** Offered only by a target whose AS retrieves declarations from a pointer; a target that retrieves none omits it. */
     readonly fetch?: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
+    /**
+     * Offered by a target that retrieves no declaration, in place of `fetch`: it sends requests that name a declaration by
+     * URL at an address the run listens on and reports each answer and what the listener heard. Only that measurement can
+     * settle the retrieval duties as Not applicable; a static declaration is supporting evidence.
+     */
+    readonly pointerProbe?: () => Promise<DeclarationPointerProbe | null>;
   };
   /**
    * What the target claims about the deployment under assessment, and where the claim comes
@@ -467,6 +481,7 @@ export const AUTHORIZATION_FAULTS = [
   "AS-28a",
   "AS-28d",
   "AS-29a",
+  "AS-29b",
   "7.4-1",
   "AS-30a",
   "6.11-1a",
@@ -482,7 +497,7 @@ export const AUTHORIZATION_FAULTS = [
   "AS-30d",
   "AS-30e",
   "AS-31a",
-  "AS-46a",
+  "AS-46c",
   "7.15-10",
   "7.12-1",
   "7.12-2",
@@ -575,6 +590,7 @@ export const AUTHORIZATION_FAULTS = [
   "6.R1299-1",
   "6.8-24a",
   "O7-1",
+  "7-1390-10",
 ] as const;
 
 export type AuthorizationFault = (typeof AUTHORIZATION_FAULTS)[number];

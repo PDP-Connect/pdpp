@@ -959,10 +959,16 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
       }
       if (label === "clean capture") {
         assert.equal(operatorReads, 1);
-        const sampled = ["8.5-4", "8.10-4", "8.10-6"];
+        const sampled = ["8.5-4", "8.10-4"];
         assert.deepEqual(
           clauseIds.map(resultOf),
           clauseIds.map((id) => (id === "8.10-5" || sampled.includes(id) ? "pass" : "not-verified"))
+        );
+        // Since e723bc1ee5 the closure case (8.10-6) passes only around a collection the seed control completes inside
+        // the open interval; a closed value alone shows nothing withheld, so it waits on that control.
+        assert.deepEqual(
+          must.find(({ clauseId }) => clauseId === "8.10-6")?.reasons?.map(({ code }) => code),
+          ["control:seed"]
         );
         for (const id of sampled) {
           const entry = must.find(({ clauseId }) => clauseId === id);
@@ -1589,14 +1595,16 @@ for (const [name, arrange] of NO_ARRANGEMENT) {
   });
 }
 
-const HTTP_DEFECTS = {
-  "resource-discovery-matches-independent-identifier-and-issuer": "resource",
-  "advertised-issuer-metadata-identifies-core-detail-types": "issuer",
-  "authorized-browser-preflight-and-read-permit-version": "exposure",
-} as const;
+const HTTP_DEFECTS = [
+  ["resource-discovery-matches-independent-identifier-and-issuer", "resource"],
+  ["advertised-issuer-metadata-identifies-core-detail-types", "issuer"],
+  ["authorized-browser-preflight-and-read-permit-version", "exposure"],
+  // Core 2494: permitting PDPP-Version must not broaden which origins the deployment authorizes.
+  ["authorized-browser-preflight-and-read-permit-version", "broadened"],
+] as const;
 
-for (const [slug, injected] of Object.entries(HTTP_DEFECTS)) {
-  it(`${slug} checks ordinary loopback exchanges`, async (t) => {
+for (const [slug, injected] of HTTP_DEFECTS) {
+  it(`${slug} checks ordinary loopback exchanges (${injected})`, async (t) => {
     const injectedFaults = new Set<string>();
     const browserOrigin = "http://127.0.0.1:1";
     let origin = "";
@@ -1631,6 +1639,13 @@ for (const [slug, injected] of Object.entries(HTTP_DEFECTS)) {
         if (!injectedFaults.has("exposure")) {
           response.setHeader("Access-Control-Expose-Headers", "PDPP-Version");
         }
+      }
+      if (
+        injectedFaults.has("broadened") &&
+        incoming.headers.origin &&
+        String(incoming.headers["access-control-request-headers"] ?? "").toLowerCase().includes("pdpp-version")
+      ) {
+        response.setHeader("Access-Control-Allow-Origin", incoming.headers.origin);
       }
       if (incoming.method === "OPTIONS") {
         response.writeHead(204).end();
@@ -1789,7 +1804,7 @@ it("the proof fixtures account for every operator HTTP case", () => {
     new Set(OPERATOR_HTTP_CASES.map((item) => item.caseId.split("/")[1])),
     new Set([
       ...Object.keys(FAULTS),
-      ...Object.keys(HTTP_DEFECTS),
+      ...HTTP_DEFECTS.map(([slug]) => slug),
       TIME_WINDOW_CASE,
       OWNER_SORT_CASE,
       FRESHNESS_PAGE_MEMBERSHIP_CASE,

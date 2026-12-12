@@ -11,6 +11,7 @@
 // `assessment.json`, through `summarizeRecord`, so a reader of any one of the three files sees the same verdict, the same
 // reasons and the same basis for a record.
 
+import type { AbsenceProbeReport } from "../harness/absence-probes.ts";
 import type { CoreCondition, RequirementRecord, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { ImplementationStatement } from "../requirements/declared-outcomes.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
@@ -18,6 +19,7 @@ import type { StatementAnswer, StatementAnswerStatus } from "../requirements/sta
 import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
 import type {
   AccountModel,
+  AssertionEvidence,
   AssessedAssertion,
   AssessmentSubject,
   AssessmentSuite,
@@ -34,6 +36,13 @@ interface RecordResultBase {
   readonly record: RequirementRecord;
 }
 
+/** A path the record's cases measured absent: the discovery that does not offer it and the refusal of a request on it. */
+export interface AbsentPathEvidence {
+  readonly caseId: string;
+  readonly evidence: EvidenceOfCondition;
+  readonly path: string;
+}
+
 /** A violation of this record's duty, observed by `caseId`. It may come from another record's case (a blocked-by fold). */
 export interface RecordViolation {
   readonly caseId: string;
@@ -44,6 +53,8 @@ export interface RecordViolation {
 /** A record in the selected set: a verdict, why, and how it was (or will be) decided. */
 export type SelectedRecord = RecordResultBase &
   Partial<SampledPass> & {
+    /** Paths the record's cases measured absent. They decided nothing; the cases beside them did. */
+    readonly absentPaths?: readonly AbsentPathEvidence[];
     readonly accountModel?: AccountModel;
     readonly evidenceMode: EvidenceMode;
     /** Empty only for pass. Every other verdict has at least one, worst first. */
@@ -101,6 +112,8 @@ export interface AssessmentCounts {
 }
 
 export interface AssessmentReport {
+  /** What the target's absence probes showed beside the declared Not applicable records. See `report/absence-probes.ts`. */
+  readonly absenceProbes?: AbsenceProbeReport;
   readonly assessmentVersion: "3";
   readonly attestationScreenedAt?: string;
   readonly counts: AssessmentCounts;

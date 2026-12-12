@@ -504,6 +504,7 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
     "POST token endpoint (repeated authorization code)",
   ],
   "AS-19a": ["POST token endpoint (authorization code)"],
+  "S10-token-security-14": ["POST token endpoint (refresh)", "POST revocation endpoint", "Token introspection"],
   "AS-10": ["Token introspection", "RS ordinary read", "POST token endpoint (repeated authorization code)"],
   "AS-20": ["POST token endpoint (authorization code)", "POST token endpoint (refresh)", "Token introspection"],
   "AS-25": ["POST revocation endpoint", "POST lifecycle endpoint"],
@@ -954,7 +955,97 @@ async function singleUseWindowDecision(
       "A fresh code for a fresh grant that redeems with success in the same run"
     );
   }
-  return unresolved("Single-use grant consumption", "Atomic first-token consumption and refresh-family behavior");
+  return observed(
+    "Single-use read, introspection and a repeated code redemption across the original token deadline",
+    true,
+    "The first token had a finite expiry within its grant's, was inactive and refused for reads once it passed, and the repeated redemption issued no token.",
+    ""
+  );
+}
+
+/** Simultaneous redemptions of one single-use code, as the case sends them. */
+const SINGLE_USE_REDEMPTIONS = 4;
+
+/**
+ * Consumption of a single-use grant (Core 1483, 2523): the grant is consumed with its first token issuance, so of
+ * several redemptions of one authorization code sent together at most one issues a token, and a redemption of the same
+ * code afterwards, inside that token's window, issues nothing. The first response also carries no refresh token, so no
+ * refresh-token family exists whose successor the exception could allow. All of it comes from the AS's token endpoint.
+ */
+async function singleUseConsumption(
+  family: CapturingTokenFamily
+): Promise<{ readonly atomic: AssertionOutcome; readonly replay: AssertionOutcome }> {
+  const as = await oauth(family);
+  const redemption = await as
+    .authorize([{ ...family.ordinaryDetail, access_mode: "single_use" }])
+    .catch(() => undefined);
+  const missing = (source: string, absent: string) => {
+    const stop = unresolved(source, absent);
+    return { atomic: stop, replay: stop };
+  };
+  if (!redemption) {
+    return missing("Owner-approved single-use authorization code", "An approved single-use authorization code");
+  }
+  const started = Date.now();
+  const replies = await Promise.all(
+    Array.from({ length: SINGLE_USE_REDEMPTIONS }, () => as.redeem(redemption).catch(() => undefined))
+  );
+  if (replies.some((reply) => !reply || isNonDecision(reply.status))) {
+    return missing(
+      "Simultaneous redemption of one single-use authorization code",
+      `A decoded reply to every one of ${SINGLE_USE_REDEMPTIONS} simultaneous redemptions`
+    );
+  }
+  const winners = replies.filter(
+    (reply) => reply?.status === 200 && text(object(reply.json).access_token) !== undefined
+  );
+  const scope = "Redemptions of one single-use authorization code";
+  if (winners.length > 1) {
+    const failure = `${winners.length} of ${SINGLE_USE_REDEMPTIONS} simultaneous redemptions of one single-use authorization code issued tokens.`;
+    const fault = observed(scope, false, "", failure);
+    return { atomic: fault, replay: fault };
+  }
+  const [winner] = winners;
+  if (!winner) {
+    return missing(scope, "One successful redemption, so that consumption with the first issuance is observed");
+  }
+  const body = object(winner.json);
+  if (body.refresh_token !== undefined && body.refresh_token !== null) {
+    return missing(scope, "A single-use grant with no refresh token, or a successor of its refresh-token family");
+  }
+  const lifetime = typeof body.expires_in === "number" ? body.expires_in * 1000 : Number.NaN;
+  const again = await as.redeemAgain().catch(() => undefined);
+  if (!again || isNonDecision(again.status)) {
+    return {
+      atomic: unresolved(scope, "A decoded reply to the repeated redemption"),
+      replay: unresolved(scope, "A decoded reply to the repeated redemption"),
+    };
+  }
+  if (!(Number.isFinite(lifetime) && Date.now() - started < lifetime)) {
+    return missing(scope, "A repeated redemption sent before the first token's window ended");
+  }
+  const refused = again.status === 400 && object(again.json).error === "invalid_grant" && !("access_token" in object(again.json));
+  if (again.status === 200 && text(object(again.json).access_token) !== undefined) {
+    const fault = observed(scope, false, "", "A second access token was issued against the consumed single-use grant inside its window.");
+    return { atomic: fault, replay: fault };
+  }
+  if (!refused) {
+    return missing(scope, "An invalid_grant refusal of the repeated redemption");
+  }
+  return {
+    atomic: observed(
+      scope,
+      true,
+      `Of ${SINGLE_USE_REDEMPTIONS} simultaneous redemptions of one single-use code exactly one issued a token, with no refresh token.`,
+      ""
+    ),
+    replay: observed(
+      scope,
+      true,
+      "The repeated redemption inside the first token's window was refused with invalid_grant and issued no token; the first response carried no refresh token, so no successor exception applied.",
+      ""
+    ),
+  };
 }
 
 const singleUseWindow = defineCase(
@@ -967,10 +1058,14 @@ const singleUseWindow = defineCase(
       return { byRecord: { "AS-10": decision, "8.L2000a": disclosure } };
     }
     const expiry: { exp?: AssertionOutcome } = {};
-    const decision = await singleUseWindowDecision(family, expiry);
+    const window = await singleUseWindowDecision(family, expiry);
+    const consumption = await singleUseConsumption(family);
+    // Both halves of Core 2523 must hold: a failure in either stands, and the record passes only when each part passed.
+    const decision = window.outcome === "pass" ? consumption.atomic : window;
     const { capture } = family;
     return {
       byRecord: {
+        "7.8-4": capture.attach(consumption.replay, "case", ["POST token endpoint (repeated authorization code)"]),
         "AS-10": capture.attach(decision, "case", PASS_ROUTES["AS-10"]),
         "8.L2000a": capture.attach(
           expiry.exp ??
@@ -984,7 +1079,7 @@ const singleUseWindow = defineCase(
       },
     };
   },
-  ["8.L2000a", "7.L1483-1"],
+  ["8.L2000a", "7.8-4"],
   "per-record"
 );
 const NO_STORE_REPLY = /\bno-store\b/iu;
@@ -1188,6 +1283,164 @@ const concurrentRedemption = defineCase(
     };
   },
   ["S10-token-security-11"]
+);
+
+/** Rounds in which a refresh and a revocation of one family are sent together, each on a fresh continuous grant. */
+const REVOCATION_RACE_ROUNDS = 6;
+const REVOCATION_RACE_CASE_ID = "S10-token-security-14/token-family-refresh-races-family-revocation";
+const REFRESH_OPERATION = "POST token endpoint (refresh)";
+const REVOCATION_OPERATION = "POST revocation endpoint";
+
+/** What one round of the race showed: no decision, a refused refresh, a successor that was inactive, or a violation. */
+type RaceRound =
+  | { readonly kind: "undecided"; readonly needs: string }
+  | { readonly kind: "refused"; readonly refreshStatus: number; readonly revocationStatus: number }
+  | { readonly kind: "ended"; readonly refreshStatus: number; readonly revocationStatus: number }
+  | { readonly kind: "usable"; readonly refreshStatus: number; readonly revocationStatus: number; readonly what: string };
+
+const undecidedRound = (needs: string): RaceRound => ({ kind: "undecided", needs });
+
+/**
+ * One round: a refresh and an RFC 7009 revocation of the same refresh credential, sent at the same moment (the order
+ * of sending alternates by round). Core 2742 allows either order to win; what it forbids is a token that serves after
+ * the family's revocation was acknowledged. After both replies, the round reads the family's first access token to
+ * confirm the revocation took effect (a revocation that ended nothing is those records' failure, not this one's), then
+ * the refresh's own successors: its access token must be inactive and its successor refresh credential refused.
+ */
+async function raceRound(family: CapturingTokenFamily, as: OAuth, round: number): Promise<RaceRound> {
+  const granted = await issue(family, as);
+  const refresh = needed(granted.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
+  const revokeFirst = round % 2 === 0;
+  const early = revokeFirst ? as.revoke(refresh).catch(() => undefined) : as.refresh(refresh).catch(() => undefined);
+  const late = revokeFirst ? as.refresh(refresh).catch(() => undefined) : as.revoke(refresh).catch(() => undefined);
+  const [one, two] = await Promise.all([early, late]);
+  const [revoked, refreshed] = revokeFirst ? [one, two] : [two, one];
+  if (!(revoked && refreshed) || isNonDecision(revoked.status) || isNonDecision(refreshed.status)) {
+    return undecidedRound("A decoded reply to the refresh and to the revocation sent together");
+  }
+  if (revoked.status !== 200) {
+    return undecidedRound(`An acknowledged revocation of the family; observed HTTP ${revoked.status}`);
+  }
+  const statuses = { refreshStatus: refreshed.status, revocationStatus: revoked.status };
+  const first = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
+  if (first.active !== false) {
+    return undecidedRound(
+      "The acknowledged revocation ending the family's first access token, so that the refresh can be judged against it"
+    );
+  }
+  const body = object(refreshed.json);
+  const access = text(body.access_token);
+  const successor = text(body.refresh_token);
+  if (refreshed.status !== 200) {
+    return refreshed.status === 400 && body.error === "invalid_grant" && !access && !successor
+      ? { kind: "refused", ...statuses }
+      : undecidedRound(`A decoded invalid_grant or issuance in the refresh reply; observed HTTP ${refreshed.status}`);
+  }
+  if (!access) {
+    return undecidedRound("A decoded access token in the successful refresh reply");
+  }
+  const served = tokenObservation(await family.introspect(access).catch(() => undefined));
+  if (served.active === undefined) {
+    return undecidedRound("A decoded introspection of the refresh-issued access token");
+  }
+  if (served.active) {
+    return {
+      kind: "usable",
+      ...statuses,
+      what: "the access token the refresh issued was active after the family's revocation was acknowledged",
+    };
+  }
+  if (successor) {
+    const next = await as.refresh(successor).catch(() => undefined);
+    if (!next || isNonDecision(next.status)) {
+      return undecidedRound("A decoded reply to presenting the refresh-issued successor credential");
+    }
+    if (next.status === 200) {
+      return {
+        kind: "usable",
+        ...statuses,
+        what: "the refresh credential the refresh issued was accepted after the family's revocation was acknowledged",
+      };
+    }
+  }
+  return { kind: "ended", ...statuses };
+}
+
+/**
+ * S10-token-security-14 (Core 2742): refresh issuance and family revocation are serialized or use equivalent atomic
+ * checks, so that a refresh cannot issue a usable token after the family is revoked. Only a refresh and a revocation
+ * that arrive together can interleave, so each round sends them together on a fresh grant. A round where a token
+ * served after the acknowledged revocation is a failure; a pass means no such token in any of the rounds tested, and
+ * lists each one with how the refresh was answered.
+ */
+const refreshRacesRevocation = defineCase(
+  "S10-token-security-14",
+  "token-family-refresh-races-family-revocation",
+  async (family) => {
+    const as = await oauth(family);
+    const rounds: RaceRound[] = [];
+    // biome-ignore-start lint/performance/noAwaitInLoops: Each round needs its own fresh continuous grant.
+    for (let round = 1; round <= REVOCATION_RACE_ROUNDS; round += 1) {
+      rounds.push(await raceRound(family, as, round));
+    }
+    // biome-ignore-end lint/performance/noAwaitInLoops: Each round needs its own fresh continuous grant.
+    const stoppedAt = rounds.findIndex(({ kind }) => kind === "undecided");
+    const stopped = rounds[stoppedAt];
+    if (stopped?.kind === "undecided") {
+      return unresolved("Simultaneous refresh and family revocation", `${stopped.needs} in round ${stoppedAt + 1}`);
+    }
+    const roundEvidence: { source: string; observation: string }[] = [];
+    const examples: TestedExample[] = [];
+    rounds.forEach((round, index) => {
+      if (round.kind === "undecided") {
+        return;
+      }
+      const answered =
+        round.kind === "refused"
+          ? `the refresh was refused (HTTP ${round.refreshStatus}) and issued no token`
+          : round.kind === "ended"
+            ? `the refresh was answered HTTP ${round.refreshStatus}, and its access token and successor credential were not usable after the revocation`
+            : round.what;
+      roundEvidence.push({
+        source: `Round ${index + 1} of ${REVOCATION_RACE_ROUNDS}`,
+        observation: `Refresh and revocation sent together: HTTP ${round.revocationStatus} for the revocation; ${answered}.`,
+      });
+      // The first evidence entry is the summary, so a round's entry sits one place later than its position here.
+      const evidenceIndex = roundEvidence.length + 1;
+      examples.push({
+        caseId: REVOCATION_RACE_CASE_ID,
+        assertion: `Round ${index + 1}: a refresh and a revocation of one family sent together`,
+        exchanges: [
+          { evidenceIndex, operation: REFRESH_OPERATION, status: round.refreshStatus },
+          { evidenceIndex, operation: REVOCATION_OPERATION, status: round.revocationStatus },
+        ],
+      });
+    });
+    const answeredRounds = rounds.filter(({ kind }) => kind === "ended").length;
+    const refusedRounds = rounds.filter(({ kind }) => kind === "refused").length;
+    const summary = `${REVOCATION_RACE_ROUNDS} rounds, each a refresh and a revocation of one family sent together on a fresh grant: the refresh was answered with tokens in ${answeredRounds} and refused in ${refusedRounds}.`;
+    const lead = { source: REFRESH_OPERATION, observation: summary };
+    const usable = rounds.findIndex(({ kind }) => kind === "usable");
+    const found = rounds[usable];
+    if (found?.kind === "usable") {
+      const detail = `In round ${usable + 1} of ${REVOCATION_RACE_ROUNDS}, ${found.what}.`;
+      return {
+        outcome: "fail",
+        detail,
+        evidence: [{ source: REFRESH_OPERATION, observation: detail }, lead, ...roundEvidence],
+      };
+    }
+    const [firstExample, ...restExamples] = examples;
+    if (!firstExample) {
+      return unresolved("Simultaneous refresh and family revocation", "At least one tested round");
+    }
+    return {
+      outcome: "pass",
+      evidence: [lead, ...roundEvidence],
+      testedOn: [firstExample, ...restExamples],
+      sampleNote: SAMPLED_PASS_NOTE,
+    };
+  }
 );
 
 const HTTP_STATUS = /HTTP (?<status>\d{3})/u;
@@ -1500,14 +1753,10 @@ const refreshEligibility = defineCase(
     "S10-token-security-6",
     "S10-token-security-10",
     "S10-token-security-13",
-    "S10-token-security-14",
     "S10-token-security-15",
     "S10-token-security-16",
     "S10-token-security-17",
     "S10-token-security-18",
-    "S10-token-security-20",
-    "S10-token-security-21a",
-    "S10-token-security-21b",
     "P8-1",
     "P8-2",
     "P8-3",
@@ -2035,9 +2284,14 @@ const finiteExpiration = defineCase(
       observedExpiry.outcome === "pass" && successorStatedLifetime?.outcome === "fail"
         ? unresolved("Renewed continuous token expiry", "A successor with a lifetime consistent with its stated expiry")
         : observedExpiry;
+    // AS-35 and 7-1484-4 are the expiry half of that sentence: the observed initial expiry decides them when
+    // renewal supplies no successor (HTTP 410, 429 or 503 decides nothing), and a successor with no expiry
+    // fails them through `expiry` above. Renewal itself is judged only by the sentence records below.
     const renewed = capture.attach(renewal, "case", ["POST token endpoint (refresh)"]);
     // Core 1484 and 2551 give the finite expiration and the refresh-family renewal in one sentence: a token with no
     // expiration fails both halves, and an unobserved renewal leaves the sentence Not verified, never Passed.
+    // AS-35 and 7-1484-4 are the expiry half, so the observed initial (and any successor) expiry decides them even
+    // when renewal was refused; AS-35b and 7-1484-4b are the whole sentence and need the renewal too.
     const sentence =
       [expiry, renewed].find(({ outcome }) => outcome === "fail") ??
       [expiry, renewed].find(({ outcome }) => outcome !== "pass") ??
@@ -2047,7 +2301,7 @@ const finiteExpiration = defineCase(
     return {
       byRecord: {
         "AS-35": expiry,
-        "7-1484-4": continuousRenewalWitness(expiry, renewed, successorExpiry),
+        "7-1484-4": expiry,
         "AS-35b": sentence,
         "7-1484-4b": sentence,
         ...expiryFields,
@@ -2086,11 +2340,12 @@ function capturedTokenDigestStorage(storage: CapturedLifecycleDuties["storage"])
 }
 
 /**
- * The aggregate Core 2555 duty rests on what the product answered in this run: the retired-token query, its state, the
- * write refusal and the held-data readback. The remaining clauses (digest-only storage, disablement, per-client retry
- * admission, advertisement, every query state, current write authentication, indistinguishable invalid_grant answers,
- * first-receipt reporting) have no observation here, so a target's own report of them (capturedLifecycleDuties) never
- * decides: the aggregate is Not verified when every observed arm passes, and Fail when one contradicts.
+ * The Core 2555 summary, as far as this case observes it: the retired-token query, its state, the write refusal and the
+ * held-data readback. The remaining clauses (digest-only storage, disablement, per-client retry admission,
+ * advertisement, indistinguishable invalid_grant answers, first-receipt reporting) are their own records, each decided by
+ * its own case; the report passes AS-39 only when each of them passes (SUMMARY_RECORD_COMPONENTS). A target's own report
+ * of them (capturedLifecycleDuties) never decides. The arms are Fail when one contradicts and Not verified when one is
+ * undecided.
  */
 export function retiredPublicLifecycleOutcomes(
   query: AssertionOutcome,
@@ -2109,10 +2364,7 @@ export function retiredPublicLifecycleOutcomes(
     byRecord: {
       "AS-39":
         aggregateContradiction ??
-        unresolved(
-          "Retired-token query, disposition write and authenticated held-data query",
-          "Product answers, in this run, for digest-only storage, disablement, per-client retry admission, every query state, current write authentication, indistinguishable invalid_grant answers and first-receipt reporting"
-        ),
+        lifecycleArms(queryState === query ? [query, writeRecord] : [query, queryState, writeRecord]),
       "7.21-6": query,
       "7-1714-0": writeRecord,
       "7-1714-3": writeRecord,
@@ -2503,14 +2755,16 @@ const bindingsKept = defineCase(
     );
     // Core 2560 asks the AS to keep an ended grant's bindings while erasure is owed. The 400-day horizon is the upper
     // limit of that duty, not what is observed: without a controlled clock the bindings are read again after a further
-    // action of the same client, and the long-interval records (7.23-34, 7.23-35) wait for the operator's statement of
-    // the retention period (driver ruling 12-11: no clock is moved).
+    // action of the same client, and the records 7.23-34 and 7.23-35 rest on what is observed at the duty's own
+    // conditions, as a sample that says elapsed retention is not observed (driver ruling 12-11: no clock is moved).
     const advance = family.controls?.advanceTo;
     const as = await oauth(family);
     const granted = await issue(family, as);
     // Core 1713: a public client authenticates its lifecycle query with a token the AS issued for the grant, even one
     // that has since expired or been revoked. A confidential client authenticates itself and sends none.
     const queryToken = family.client.authentication === "confidential" ? undefined : granted.token;
+    // While the grant can still authorize reads, its lifecycle and authentication bindings are answered (Core 1739).
+    const live = lifecycleObservation(await as.lifecycle(granted.id, queryToken), granted.id);
     await end(granted.id, "delete");
     const before = assessment(await as.lifecycle(granted.id, queryToken), granted.id);
     const endedAt = epoch(before.ended_at);
@@ -2544,28 +2798,22 @@ const bindingsKept = defineCase(
         : missing;
       return { byRecord: { "AS-44i": retention, "7.23-34": missing, "7.23-35": missing } };
     }
-    // Without a controlled clock the part this case can see is read after a further action of the same client. Core 1829
-    // sets no interval to wait out, and the retention period the AS keeps is the operator's to state: the record stays
-    // Not run for that statement, with the observed pass kept as it was measured. A failure stands as it was observed.
-    const retentionStatement = (outcome: AssertionOutcome): AssertionOutcome =>
-      outcome.outcome === "pass"
-        ? {
-            outcome: "not-run",
-            reason: reason.input(
-              INPUT.statementList,
-              "The retention period the AS keeps for an ended grant's bindings and erasure instruction. The case read them again only after a further action of the same client, not after a long interval."
-            ),
-            evidence: outcome.evidence,
-            observedPass: true,
-          }
-        : outcome;
+    // Without a controlled clock the retention interval itself is not observed. What is observed is the duty's own
+    // condition: the bindings answered while the grant could still authorize reads, and the bindings and the erasure
+    // instruction (with any reported exception) still answered after the owner ended the grant, while that instruction
+    // is unresolved and again after a further action. A purge that comes too early fails; retention across elapsed time
+    // stays unobserved, which is why the matrix records these two as a sample of the duty.
+    const elapsedNote = " Retention across elapsed time is not observed.";
     const answer = after.answer ?? {};
     const firstErasure = object(before.erasure);
     const lateErasure = object(answer.erasure);
+    const sameExceptions =
+      JSON.stringify(firstErasure.exceptions ?? null) === JSON.stringify(lateErasure.exceptions ?? null);
     const sameInstant = epoch(answer.ended_at) === epoch(before.ended_at);
     const retentionCommon = after.bound && answer.read_state === "revoked" && sameInstant;
     const sameErasure =
       after.bound &&
+      sameExceptions &&
       text(lateErasure.instruction_id) === text(firstErasure.instruction_id) &&
       ["accepted_at", "effective_at", "stop_use_by", "completed_at"].every((key) => {
         if (!(key in firstErasure || key in lateErasure)) {
@@ -2589,31 +2837,32 @@ const bindingsKept = defineCase(
           ),
           "lifecycle"
         ),
-        "7.23-34": (advance === undefined ? retentionStatement : (outcome: AssertionOutcome) => outcome)(
-          capture.attach(
-            observed(
-              advance === undefined
-                ? "Lifecycle grant binding after a further action of the same client"
-                : "Lifecycle grant binding after a long interval",
-              after.bound,
-              "The lifecycle answer remained bound to the requested grant.",
-              "The lifecycle answer lost or changed the requested grant binding."
+        "7.23-34": live.decoded
+          ? capture.attach(
+              observed(
+                advance === undefined
+                  ? "Lifecycle grant binding while the grant could authorize reads, right after its ending with the erasure unresolved, and after a further action of the same client"
+                  : "Lifecycle grant binding while the grant could authorize reads, and after a long interval",
+                live.bound && before.grant_id === granted.id && after.bound,
+                `The lifecycle answer stayed bound to the requested grant while the grant was live and after it ended with its erasure unresolved.${advance === undefined ? elapsedNote : ""}`,
+                "The lifecycle answer lost or changed the requested grant binding."
+              ),
+              "lifecycle"
+            )
+          : unresolved(
+              "Lifecycle query for the grant while it could authorize reads",
+              `A decoded lifecycle answer for the live grant; observed HTTP ${live.status}.`
             ),
-            "late-lifecycle"
-          )
-        ),
-        "7.23-35": (advance === undefined ? retentionStatement : (outcome: AssertionOutcome) => outcome)(
-          capture.attach(
-            observed(
-              advance === undefined
-                ? "Erasure instruction after a further action of the same client"
-                : "Erasure instruction after a long interval",
-              sameErasure,
-              "The AS retained the same erasure instruction.",
-              "The AS lost or changed the erasure instruction while no completion was reported."
-            ),
-            "lifecycle"
-          )
+        "7.23-35": capture.attach(
+          observed(
+            advance === undefined
+              ? "Erasure instruction right after the ending and after a further action of the same client"
+              : "Erasure instruction after a long interval",
+            sameErasure,
+            `The AS still returned the same erasure instruction, with its reported exceptions and bindings, while no completion was reported.${advance === undefined ? elapsedNote : ""}`,
+            "The AS lost or changed the erasure instruction while no completion was reported."
+          ),
+          "lifecycle"
         ),
       },
     };
@@ -3105,6 +3354,23 @@ const requestErrors = defineCase(
     ]);
     const errorCode = (reply: { readonly status: number; readonly json: unknown }, status: number, code: string) =>
       replyDecision(reply, reply.status === status && object(reply.json).error === code);
+    // Without a failed client authentication to observe, an offence on the malformed half still decides 7-1739-1.
+    const withoutAuthenticationLeg = (): AssertionOutcome =>
+      errorCode(malformed, 400, "invalid_request") === "fail"
+        ? judgement(
+            "Malformed request",
+            "fail",
+            "",
+            "A malformed request did not get 400 invalid_request.",
+            "A decoded error response to a malformed request"
+          )
+        : {
+            outcome: "not-run",
+            reason: reason.fixture(
+              "client-authentication-failure",
+              `A failed client authentication answered as invalid_client; this public-client fixture has no secret to get wrong, and the AS answered HTTP ${wrongSecret.status} to an unknown client id`
+            ),
+          };
     // 7-1739-0 judges every request-level failure this case already provokes, not only the
     // malformed leg: malformed (400 invalid_request), disabled token (401 invalid_token) and,
     // when it applies, failed client authentication (401 invalid_client), each in full
@@ -3129,27 +3395,15 @@ const requestErrors = defineCase(
           "lifecycle"
         ),
         "7-1739-1": capture.attach(
-          !authLegApplies
-            ? {
-                outcome: "not-applicable",
-                condition: {
-                  coreLine: 1739,
-                  condition: "failed client authentication (the AS registers confidential clients)",
-                },
-                evidence: [
-                  {
-                    source: "Lifecycle request with client credentials for an unknown client",
-                    observation: `The public-client fixture has no secret to get wrong; the AS answered HTTP ${wrongSecret.status} to an unknown client id, not as failed client authentication.`,
-                  },
-                ],
-              }
-            : judgement(
-            "Malformed request and failed client authentication",
-            decide(errorCode(malformed, 400, "invalid_request"), errorCode(wrongSecret, 401, "invalid_client")),
-            "A malformed request got 400 invalid_request, and failed client authentication got 401 invalid_client.",
-            "A malformed request or failed client authentication got a different status or error code.",
-            "Decoded error responses to a malformed request and a wrong client secret"
-          ),
+          authLegApplies
+            ? judgement(
+                "Malformed request and failed client authentication",
+                decide(errorCode(malformed, 400, "invalid_request"), errorCode(wrongSecret, 401, "invalid_client")),
+                "A malformed request got 400 invalid_request, and failed client authentication got 401 invalid_client.",
+                "A malformed request or failed client authentication got a different status or error code.",
+                "Decoded error responses to a malformed request and a wrong client secret"
+              )
+            : withoutAuthenticationLeg(),
           "lifecycle"
         ),
         "D3-1": capture.attach(
@@ -3966,6 +4220,109 @@ export function issuedIntrospectionGrantMatches(
     isDeepStrictEqual(detail.grant, issued);
 }
 
+const OWNER_BINDING_KEYS = ["instance_id", "rs_instance", "source_id"] as const;
+
+/**
+ * The suite's own request for the owner connection list for `sourceId`, made with the owner token, and the connection
+ * ids decoded from the product's answer. Undefined unless the answer is 200 and its body is a `connections` array of
+ * objects each with a string `connection_id`, non-empty and distinct.
+ */
+export async function ownerListedConnections(
+  capture: TokenFamilyCapture,
+  baseUrl: string,
+  token: string,
+  sourceId: string
+): Promise<string[] | undefined> {
+  let url: URL;
+  try {
+    url = new URL(`pdpp/connections?${new URLSearchParams({ source_id: sourceId })}`, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
+  } catch {
+    return undefined;
+  }
+  const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } }).catch(() => undefined);
+  const body: unknown = response ? await response.json().catch(() => undefined) : undefined;
+  const connections = typeof body === "object" && body !== null ? (body as Record<string, unknown>).connections : undefined;
+  const ids = Array.isArray(connections)
+    ? connections.map((entry) =>
+        typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>).connection_id : undefined
+      )
+    : undefined;
+  const valid =
+    response?.status === 200 &&
+    ids !== undefined &&
+    ids.length > 0 &&
+    ids.every((id): id is string => typeof id === "string" && id !== "") &&
+    new Set(ids).size === ids.length;
+  capture.ownerConnectionList(`GET ${url.pathname}${url.search}`, response?.status, valid, ids);
+  return valid ? (ids as string[]) : undefined;
+}
+
+/**
+ * Core 2002 for an owner token: the RS-channel introspection of an owner token carries one
+ * `{ source_id, instance_id, rs_instance }` entry for each instance in the owner's connection scope, named by the
+ * owner's own handle. The comparison list comes from an owner route other than introspection.
+ */
+async function ownerScopeObservation(family: TokenLifecycleFamily, capture: TokenFamilyCapture): Promise<{
+  readonly bindings: AssertionOutcome;
+  readonly context: AssertionOutcome;
+}> {
+  const source = "Token introspection for an owner token";
+  const scope = await family.ownerIntrospectionScope?.().catch(() => undefined);
+  if (!scope) {
+    const need: AssertionOutcome = {
+      outcome: "not-run",
+      reason: reason.control(
+        "tokens.ownerIntrospectionScope",
+        "An owner token to introspect on the resource server's channel, with the owner's own connection list read by a route other than introspection."
+      ),
+    };
+    return { bindings: need, context: need };
+  }
+  const status = tokenObservation(await family.introspect(scope.token).catch(() => undefined));
+  const { body } = status;
+  const decoded = Object.keys(body).length > 0 && (status.status === undefined || status.status === 200);
+  if (!decoded || body.active !== true) {
+    const absent = unresolved(source, "An active, decoded introspection response for the owner token");
+    return { bindings: absent, context: absent };
+  }
+  const listed = await ownerListedConnections(capture, scope.baseUrl, scope.token, scope.sourceId);
+  if (listed === undefined) {
+    const need: AssertionOutcome = {
+      outcome: "not-run",
+      reason: reason.control(
+        "tokens.ownerIntrospectionScope.connectionList",
+        "The product's own 200 answer to GET /pdpp/connections?source_id= for the owner token's source, whose body decodes to a non-empty list of distinct connection ids."
+      ),
+    };
+    return { bindings: need, context: need };
+  }
+  const entries = Array.isArray(body.pdpp_instance_bindings) ? body.pdpp_instance_bindings.map(object) : undefined;
+  const shaped =
+    entries !== undefined &&
+    entries.every(
+      (entry) =>
+        Object.keys(entry).sort().join(",") === OWNER_BINDING_KEYS.join(",") &&
+        OWNER_BINDING_KEYS.every((key) => typeof entry[key] === "string" && entry[key] !== "")
+    );
+  const exact =
+    entries !== undefined &&
+    entries.length === listed.length &&
+    listed.every((id) => entries.filter((entry) => entry.instance_id === id && entry.source_id === scope.sourceId).length === 1);
+  const bindings = observed(
+    source,
+    body.pdpp_token_kind === "owner" && shaped && exact,
+    "The owner token's introspection carried exactly one complete binding, under the owner's own handle, for each connection the owner lists in its scope.",
+    "The owner token's introspection did not carry exactly one {source_id, instance_id, rs_instance} entry, under the owner's own handle, for each connection the owner lists in its scope."
+  );
+  const context = observed(
+    source,
+    bindings.outcome === "pass" && text(body.subject_id) !== undefined,
+    "The owner token's introspection carried its subject and one binding for each connection in its scope.",
+    "The owner token's introspection lacked its subject or the bindings for its connection scope."
+  );
+  return { bindings, context };
+}
+
 /**
  * 8.L1995a and its siblings: the members an introspection response carries, each judged on one positive
  * response. The RS-facing bindings are judged on this same RS-channel answer for 8.L2002a only; AS-18b is
@@ -3989,6 +4346,9 @@ const introspectionMembers = defineCase(
         ? observed(source, matches, success, failure)
         : unresolved(source, "A decoded introspection response for the issued token");
     const ROUTE = ["Token introspection"] as const;
+    // The owner records rest on the suite's own request for the owner connection list; the report shows it.
+    const OWNER_LIST_ROUTE = ["Token introspection", "Owner connection list"] as const;
+    const ownerScope = await ownerScopeObservation(family, capture);
     // These two Core records describe the same client-facing duty (lines 2014 and 2534).
     const clientBindings = capture.attach(await bindingsToClient(family, granted), "case", ROUTE);
     return {
@@ -4054,6 +4414,24 @@ const introspectionMembers = defineCase(
           ROUTE
         ),
         "8.L2002a": capture.attach(clientBindingEntries(source, decoded, body, granted.grant), "case", ROUTE),
+        "8.L2002b": capture.attach(ownerScope.bindings, "case", OWNER_LIST_ROUTE),
+        // The context the RS enforces a request from: expiry, subject, the grant's constraints and the instance
+        // bindings, each judged against what the AS issued (the grant and handles it froze) or the owner's own list.
+        "8.L2006a": capture.attach(allOutcomes("Token introspection context", "The introspection responses for a client token and an owner token each carried the context the resource server enforces a request from.", [
+          member(
+            Number.isSafeInteger(body.exp) && Number(body.exp) > 0 && text(body.subject_id) !== undefined,
+            "The client token's introspection carried its expiry and its subject.",
+            "The client token's introspection lacked its expiry or its subject."
+          ),
+          ...[
+            issuedIntrospectionGrantMatches(granted.grant, details) === true &&
+              grantSchemaViolations(object(details[0]).grant).length === 0
+              ? observed(source, true, "The authorization detail carried the exact issued grant.", "")
+              : observed(source, false, "", "The authorization detail did not carry the exact issued grant."),
+          ],
+          clientBindingEntries(source, decoded, body, granted.grant),
+          ownerScope.context,
+        ]), "case", OWNER_LIST_ROUTE),
         "AS-18b": clientBindings,
         "8.3-18": clientBindings,
         "S10-token-security-3": capture.attach(await selfContainedRevocation(family, granted), "case", ROUTE),
@@ -4719,23 +5097,6 @@ const changedRetry = defineCase(
   undefined
 );
 
-const unavailableHistory = defineCase(
-  "AS-44g",
-  "token-family-history-unavailable-owner-requests",
-  async () =>
-    needsInput(
-      "A fixture that takes the terminal-event history out of service, sends an owner revocation, disposition or erasure request, then re-establishes the history"
-    ),
-  ["7.23-22b", "7.23-23b", "D4-4"],
-  "every-record"
-);
-
-const eventRecording = defineCase("AS-44b", "token-family-events-recorded-before-disclosure", async () =>
-  needsInput(
-    "A durable event store observed before each response that discloses or relies on a lifecycle event, and the grant and instruction identifiers issued across restarts"
-  )
-);
-
 const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", async (family) => {
   const endMany = needed(
     family.controls?.endGrants,
@@ -4777,18 +5138,13 @@ const historyCompaction = defineCase("7.23-36b", "token-history-compaction", asy
   )
 );
 
-const processingStopTime = defineCase("7-1822-0", "token-family-processing-stop-time", async () =>
-  needsInput(
-    "A processing stop time the owner was shown, and processing authority the AS returned before or after that time"
-  )
-);
-
 export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationStatus,
   binding,
   singleUseWindow,
   codeReplay,
   concurrentRedemption,
+  refreshRacesRevocation,
   refreshEligibility,
   confidentialDisposition,
   refreshResult,
@@ -4820,12 +5176,9 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   sharedCredentialEnding,
   receiptTimeView,
   changedRetry,
-  unavailableHistory,
-  eventRecording,
   perGrantResults,
   tokenDigests,
   historyCompaction,
-  processingStopTime,
 ].map((testCase) => {
   const assessed = judged(testCase);
   return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"

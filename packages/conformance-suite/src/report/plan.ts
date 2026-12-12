@@ -534,7 +534,7 @@ export function legacyAssertionResults(
     const aggregate = byCaseId.get(legacy.caseId);
     const result = legacyRecordVerdict(item, legacy, aggregate);
     const { statuses, evidence } = capturedEvidence(legacy.caseId, result);
-    const provenance = observationProvenance(aggregate?.observation);
+    const provenance = recordProvenance(result, aggregate);
     switch (result.outcome) {
       case "pass":
         return [
@@ -556,7 +556,7 @@ export function legacyAssertionResults(
           },
         ];
       case "not-applicable": {
-        const { condition, recordEvidenceGap } = result.applicability ?? {};
+        const { condition, recordEvidenceGap, declaredAbsentPath } = result.applicability ?? {};
         const [first, ...rest] = result.applicability?.evidence ?? [];
         const { trigger } = item.requirement;
         const applies =
@@ -565,6 +565,19 @@ export function legacyAssertionResults(
           trigger.kind !== "unconditional" &&
           condition.coreLine === trigger.coreLine &&
           condition.condition === trigger.condition;
+        // A narrower case that measured its own path absent (discovery does not offer it, a request on it was
+        // refused) stands outside this record's trigger: it decides nothing here, and the record's other cases do.
+        if (!applies && condition && first && recordEvidenceGap && declaredAbsentPath) {
+          return [
+            {
+              caseId: item.caseId,
+              outcome: "not-applicable",
+              condition,
+              evidence: [first, ...rest],
+              absentPath: { ...declaredAbsentPath, gap: recordEvidenceGap },
+            },
+          ];
+        }
         return applies
           ? [{ caseId: item.caseId, outcome: "not-applicable", condition, evidence: [first, ...rest] }]
           : [
@@ -589,9 +602,14 @@ export function legacyAssertionResults(
           },
         ];
       default:
-        return [undecidedOutcome(item.caseId, provenance, legacy.caseId, result)];
+        return [undecidedOutcome(item.caseId, provenance, legacy.caseId, result, evidence)];
     }
   });
+}
+
+/** A per-record verdict that states its own provenance keeps it; the others take the case's. */
+function recordProvenance(result: CaseVerdictForRecord, aggregate: CaseResult | undefined) {
+  return observationProvenance(result.observation ?? aggregate?.observation);
 }
 
 /** Carry the case's own typed stop and its actual blocking evidence into the record. */
@@ -599,7 +617,8 @@ function undecidedOutcome(
   caseId: string,
   provenance: ReturnType<typeof observationProvenance>,
   legacyCaseId: string,
-  result: CaseVerdictForRecord
+  result: CaseVerdictForRecord,
+  observed: readonly [AssertionEvidence, ...AssertionEvidence[]]
 ): AssertionResult {
   const base = { caseId, ...provenance };
   const stopped = result.reason;
@@ -627,7 +646,14 @@ function undecidedOutcome(
       };
     }
     if (kind === "control" || kind === "input" || kind === "fixture" || kind === "product-answered") {
-      return { ...base, outcome: "not-run", reason: stopped as Reason<NeedCode> };
+      // The case observed and passed the part it can see; the rest is the statement's (see AssertionResult observedPass).
+      const residue = result.observedPass === true && stopped.code === `input:${INPUT.statementList}`;
+      return {
+        ...base,
+        outcome: "not-run",
+        reason: stopped as Reason<NeedCode>,
+        ...(residue && { observedPass: true as const, evidence: observed }),
+      };
     }
   }
   return {
@@ -648,7 +674,7 @@ function notTestedReasons(
 ): ReadonlyMap<string, string> {
   const byId = new Map(records.map((record) => [record.id, record]));
   const reasons = new Map<string, string>();
-  for (const { id, reason: untestedReason, negated } of notTested) {
+  for (const { id, reason: untestedReason, negated, maintainers } of notTested) {
     const record = byId.get(id);
     if (!record) {
       // A caller may plan over a subset of the Core records; an entry outside that subset is unchecked here.
@@ -657,7 +683,11 @@ function notTestedReasons(
       }
       throw new Error(`Not-tested entry ${id} names no Core record.`);
     }
-    if (record.level !== "normative-statement" || statesRequirement(record.text, negated === true)) {
+    if (maintainers === true) {
+      if (!untestedReason.includes("maintainers-list")) {
+        throw new Error(`Maintainers' record ${id} must point at the maintainers' list in its reason.`);
+      }
+    } else if (record.level !== "normative-statement" || statesRequirement(record.text, negated === true)) {
       throw new Error(`Not-tested record ${id} states a requirement; it must have a test or stay a suite gap.`);
     }
     if (byRecord.has(id)) {

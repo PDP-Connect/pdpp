@@ -201,6 +201,84 @@ test("8.17-8 is Not applicable where one HTTP contract is offered and still need
   );
 });
 
+test("RS-27b is measured with refused delete, edit and post requests where no provider action is offered", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "RS-27b"));
+  assert.ok(probe);
+  const decide = async (family: ResourcesFamily) => {
+    const { openProviderAction: _unused, ...plain } = family;
+    const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: plain } });
+    return result;
+  };
+  await behind({}, async (family) => {
+    const result = await decide(family);
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+  });
+  // Core 2228 leaves `instance_id` off the client list surface; a server that refuses it there (as Vana does, 400
+  // "Unsupported query parameter 'instance_id'") must still let the case read the list.
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.method === "GET" &&
+        exchange.url.pathname.endsWith("/records") &&
+        exchange.url.searchParams.has("instance_id")
+          ? {
+              status: 400,
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ error: { type: "invalid_request_error", code: "invalid_request", param: "instance_id" } }),
+            }
+          : undefined,
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "pass", JSON.stringify(result));
+    }
+  );
+  // A server that lets a data grant edit a record has treated the grant as action permission.
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.method === "PATCH"
+          ? { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "ok" }) }
+          : undefined,
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("8.17-18 is Not applicable where every other contract identifier is refused, and keeps its duty where one is served", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "8.17-18"));
+  assert.ok(probe);
+  const decide = async (family: ResourcesFamily) => {
+    const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
+    return results.find(({ caseId }) => caseId.endsWith("@8.17-18"));
+  };
+  await behind({}, async (family) => {
+    const result = await decide(family);
+    assert.equal(result?.outcome, "not-applicable", JSON.stringify(result));
+    assert.match(JSON.stringify(result), /selected no second HTTP contract/u);
+  });
+  // A server that serves the "unoffered" identifier has a second contract: the cursor-binding arm is then owed, not excused.
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.headers["pdpp-version"] === "0.2"
+          ? {
+              status: 200,
+              headers: { "content-type": "application/json", "pdpp-version": "0.2" },
+              body: JSON.stringify({ object: "list", data: [], has_more: false }),
+            }
+          : undefined,
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.notEqual(result?.outcome, "not-applicable", JSON.stringify(result));
+    }
+  );
+});
+
 test("new metadata, version, provenance, freshness and action probes name absent deployment inputs", async () => {
   const standIn = await startResourceStandIn();
   try {
@@ -223,7 +301,6 @@ test("new metadata, version, provenance, freshness and action probes name absent
       ["RS-17", "known-provenance RS decision"],
       ["RS-25b", "collection producer and independently controllable clock"],
       ["RS-25c", "collection producer and independently controllable clock"],
-      ["RS-27b", "independently issued action permission and data grant"],
     ] as const;
     for (const [record, missing] of cases) {
       const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === record));
@@ -1243,7 +1320,10 @@ test("a fault in one blob exchange leaves the other blob case's records passing"
   }
 });
 
-test("client DELETE rejects an error with an invalid Core status and type pair", async () => {
+// Core 2400-2403: the status is authoritative and a malformed or status-incompatible error type or code is opaque, so
+// RS-1 (209a07a8ba) judges the client DELETE by its settled 4xx status. The type and code pair is judged by RS-6 and
+// 8.L2429a on the error-table probes.
+test("a client DELETE refused with an error whose type and code do not fit the status still passes RS-1 on the status", async () => {
   await behind(
     (peer) => ({
       edit: ({ method, headers }, answer) =>
@@ -1263,7 +1343,23 @@ test("client DELETE rejects an error with an invalid Core status and type pair",
     }),
     async (family) => {
       const result = await runLegacyFamilyCase(byId("RS-1"), { families: { resources: family } });
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
+  );
+});
+
+test("a client DELETE that succeeds fails RS-1", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ method, headers }, answer) =>
+        method === "DELETE" && headers.authorization !== `Bearer ${peer.ownerToken}`
+          ? { ...answer, status: 204, body: "" }
+          : answer,
+    }),
+    async (family) => {
+      const result = await runLegacyFamilyCase(byId("RS-1"), { families: { resources: family } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
+      assert.ok(result.detail.includes("client DELETE"), result.detail);
     }
   );
 });
@@ -1349,7 +1445,7 @@ test("a client DELETE refusal passes RS-1 without body request_id, because Core 
   );
 });
 
-test("a client DELETE refusal fails RS-1 when it carries the wrong error code", async () => {
+test("a client DELETE refusal with a wrong error code still passes RS-1, because the status decides (Core 2400-2403)", async () => {
   await behind(
     {
       edit: ({ method }, answer) => {
@@ -1362,8 +1458,7 @@ test("a client DELETE refusal fails RS-1 when it carries the wrong error code", 
     },
     async (family) => {
       const result = await runLegacyFamilyCase(byId("RS-1"), { families: { resources: family } });
-      assert.equal(result.outcome, "fail");
-      assert.ok(result.detail.includes("client DELETE"));
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
     }
   );
 });
@@ -1449,12 +1544,6 @@ test("the Core-only case decides from the published metadata, and withholds the 
           ],
         }),
       },
-      {
-        resource: (body: Record<string, unknown>) => ({
-          ...body,
-          capabilities: { "https://example.test/profile/search": true },
-        }),
-      },
     ]) {
       // biome-ignore lint/performance/noAwaitInLoops: one front at a time
       const mismatch = await run(publishing(edits));
@@ -1462,12 +1551,49 @@ test("the Core-only case decides from the published metadata, and withholds the 
       assert.equal(mismatch.reason.code, "fixture:installed-profile-mismatch", JSON.stringify(mismatch));
       assert.ok(mismatch.reason.text.includes("[]"), mismatch.reason.text);
     }
+    // A `capabilities` member on a deployment whose inventory independently shows no extension is the Core 2056 breach
+    // whatever it lists (d92e2b4e3c): the field under test does not redefine the declared configuration.
+    const listed = await run(
+      publishing({
+        resource: (body) => ({ ...body, capabilities: { "https://example.test/profile/search": true } }),
+      })
+    );
+    assert.equal(listed.outcome, "fail", JSON.stringify(listed));
+    assert.ok(listed.detail.includes("Core 2056"), listed.detail);
     // An authorization server that publishes no metadata leaves the installed set underivable.
     const unreadable = await run(publishing({ authorizationServer: () => ({}) }));
     assert.equal(unreadable.outcome, "not-run", JSON.stringify(unreadable));
     assert.equal(unreadable.reason.code, "fixture:installed-profile-not-derivable");
   } finally {
     await Promise.all(fronts.map((front) => front.close()));
+    await peer.close();
+  }
+});
+
+test("S12-extensions-2 is a measured pass where no extension profile exists to provision, and never Not applicable", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "S12-extensions-2"));
+  assert.ok(probe);
+  const peer = await startResourceStandIn();
+  const open = peer.openExtensionDeployment;
+  assert.ok(open);
+  const decide = async (family: ResourcesFamily) => {
+    const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
+    return result;
+  };
+  const coreOnly: ResourcesFamily = {
+    ...peer,
+    openExtensionDeployment: async (configuration) => {
+      if (configuration === "registered-evidence") {
+        throw stop.control("openExtensionDeployment.registered-evidence", "No extension profile can be provisioned.");
+      }
+      return open(configuration);
+    },
+  };
+  try {
+    const result = await decide(coreOnly);
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+    assert.match(JSON.stringify(result), /declare no optional capability/u);
+  } finally {
     await peer.close();
   }
 });

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
@@ -35,12 +37,20 @@ realExpiry.lifetimeMs = 3200;
 realExpiry.marginMs = 600;
 
 const CASE_THREW = /Case threw/u;
+const NO_ALLOCATION = /no new grant and instruction ID were measured/u;
 
 // Decided from the product's own introspection answers; the wrapper-fault proof is "AS-8 decides from the introspection answers" below.
 const WRAPPER_PROVEN = ["AS-8/signed-token-status-inactive-after-revocation-before-expiry"] as const;
+// Decided by reading the served page: the proof is that a reader who finds the contradicting words fails the case, in
+// the named test file, not a seeded defect of this fixture. This fixture serves no page, so these read Not run here.
+const READING_PROVEN = [
+  "AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim",
+  "AS-44/D4-owner-explains-read-propagation-while-history-unavailable",
+  "AS-44/D4-owner-notice-states-pending-and-no-authority",
+  "AS-47/recovery-review-states-lifecycle-only-operations",
+  "AS-47/recovery-review-shows-each-grants-facts",
+] as const;
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
-const RETENTION_STATEMENT = /statement of the complete grant scope/u;
-const ORDERING_STATEMENT = /statement of the transaction ordering/u;
 const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
 
 const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
@@ -75,7 +85,12 @@ const WAITS_IN_REAL_TIME = [
   "/first-single-use-read-window-closes-at-expiry",
   "/D1a-positive-cache-expires-by-sixty-seconds",
   "/D1a-positive-cache-never-outlives-token-exp",
+  // Reads for 55 s of real time; its own test is test/lifecycle-no-positive-cache-1212.test.ts.
+  "/D1a-no-positive-cache-authorizes-after-revocation",
 ];
+// This case decides only whether its record applies: Not applicable on a refused package request, Not run where packages
+// are granted. It never passes, so test/d1a-2-package-request-1212.test.ts proves each of its outcomes instead.
+const NEVER_PASSES = ["/D1a-package-request-refused-so-no-fan-out"];
 for (const scenario of [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
@@ -88,11 +103,16 @@ for (const scenario of [
   ...LIFECYCLE_ORDERING_CASES,
   ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
   ...LIFECYCLE_RECORDED_EVENT_CASES,
-].filter(({ caseId }) => !WAITS_IN_REAL_TIME.some((suffix) => caseId.endsWith(suffix)))) {
+].filter(({ caseId }) => ![...WAITS_IN_REAL_TIME, ...NEVER_PASSES].some((suffix) => caseId.endsWith(suffix)))) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
     if ((WRAPPER_PROVEN as readonly string[]).includes(scenario.caseId)) {
       const normal = await runCase(scenario, makeContext(createTarget(), []));
       assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
+      return;
+    }
+    if ((READING_PROVEN as readonly string[]).includes(scenario.caseId)) {
+      const normal = await runCase(scenario, makeContext(createTarget(), []));
+      assert.notEqual(legacyOutcomeName(normal.outcome), "fail", legacyDetail(normal));
       return;
     }
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
@@ -304,7 +324,46 @@ it("held-data lifecycle records cite their own observed answer and isolate each 
   );
 });
 
-it("the crash-and-retry case states P4-7, and leaves S10-revocation-16 and -17 to the implementer's statement", async () => {
+/**
+ * A server that answers only its health route with `health`, as the deciding server would. The target declares
+ * `declared` as the run's build and names this route as the answering server's, so the case compares the two.
+ */
+const DECLARED = { commit: "0123456789abcdef0123456789abcdef01234567", dirty: false } as const;
+async function withBuild<T>(
+  target: TargetAdapter,
+  health: unknown,
+  use: (adapter: TargetAdapter) => Promise<T>,
+  declared: typeof DECLARED | undefined = DECLARED
+): Promise<T> {
+  const server = createServer((req, res) => {
+    res.writeHead(req.url === "/health" ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(health));
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const { port } = server.address() as AddressInfo;
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  try {
+    return await use({
+      ...target,
+      lifecycleDeployment: {
+        ...deployment,
+        ...(declared ? { declaredBuild: declared } : {}),
+        async open(time, lifetimes) {
+          const fixture = await deployment.open(time, lifetimes);
+          return fixture && { ...fixture, healthUrl: `http://127.0.0.1:${port}/health` };
+        },
+      },
+    });
+  } finally {
+    await new Promise((done) => server.close(done));
+  }
+}
+const reports = (build: unknown) => ({ status: "healthy", version: "0.0.1", ...(build ? { build } : {}) });
+const EQUAL_BUILD_NOTE = /equal to the run's declared build/u;
+const SAME = reports({ ...DECLARED, source: "git" });
+
+it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-17 by exchange", async () => {
   const caseId = "AS-44/P4-revocation-completes-after-durable-request-crash";
   const scenario = LIFECYCLE_REVOCATION_CASES.find((item) => item.caseId === caseId);
   assert.ok(scenario);
@@ -319,20 +378,51 @@ it("the crash-and-retry case states P4-7, and leaves S10-revocation-16 and -17 t
       ])
     );
   };
+  const notRunOn = (found: Record<string, unknown>, pattern: RegExp) => {
+    for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
+      const result = found[id] as { outcome?: string } | undefined;
+      assert.ok(result?.outcome === "not-verified", `${id}: ${JSON.stringify(result)}`);
+      assert.match(JSON.stringify(result), pattern, `${id}: ${JSON.stringify(result)}`);
+    }
+  };
+  // The stand-in declares no build for the run, so its replies describe a fixture: P4-7 passes on it, and
+  // S10-revocation-16 and -17, which pass only when the answering server reports the declared build, are not run.
   const clean = await outcomes(createTarget());
   assert.equal(legacyOutcomeName(clean["P4-7"]?.outcome), "pass", JSON.stringify(clean["P4-7"]));
-  for (const [id, statement] of [
-    ["S10-revocation-16", RETENTION_STATEMENT],
-    ["S10-revocation-17", ORDERING_STATEMENT],
-  ] as const) {
-    const result = clean[id];
-    assert.ok(result?.outcome === "not-verified" && result.cause === "target", JSON.stringify(result));
-    assert.match(result.missingInput, statement, id);
+  notRunOn(clean, /declares no build/u);
+  // Equal: the answering server reports the declared commit, clean, measured by itself. Both records pass.
+  const equal = await withBuild(createTarget(), SAME, outcomes);
+  for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
+    assert.equal(legacyOutcomeName(equal[id]?.outcome), "pass", `${id}: ${JSON.stringify(equal[id])}`);
   }
+  // The two bound records state the build comparison, not the case's note that its replies may describe a fixture.
+  for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
+    assert.match(JSON.stringify(equal[id]), EQUAL_BUILD_NOTE, `${id}: ${JSON.stringify(equal[id])}`);
+  }
+  // Different: another commit, or the same commit with changed tracked files. Not run, naming both builds.
+  notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, commit: "f".repeat(40), source: "git" }), outcomes), /ffffffff.*declares 0123456789/u);
+  notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, dirty: true, source: "embedded" }), outcomes), /\(dirty\)/u);
+  // Absent: the answering server reports no build, or the target names no health route.
+  notRunOn(await withBuild(createTarget(), reports(undefined), outcomes), /reported no build/u);
+  const target = createTarget();
+  notRunOn(await outcomes({ ...target, lifecycleDeployment: { ...target.lifecycleDeployment!, declaredBuild: DECLARED } }), /no health route/u);
+  // Launcher-declared: the same commit, but set by whoever started the server rather than measured from its build. It is
+  // recorded as such and does not bind a pass.
+  notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, source: "launcher" }), outcomes), /declared by its launcher/u);
+  // A retry that carries another disposition and report replaces what was retained: only S10-revocation-16 fails.
+  const replaced = await withBuild(createTarget("retry-replaces-retained-request"), SAME, outcomes);
+  assert.equal(legacyOutcomeName(replaced["S10-revocation-16"]?.outcome), "fail", JSON.stringify(replaced["S10-revocation-16"]));
+  assert.notEqual(legacyOutcomeName(replaced["S10-revocation-17"]?.outcome), "fail", JSON.stringify(replaced["S10-revocation-17"]));
+  // A family ended before its disposition is recorded: only S10-revocation-17 fails.
+  const early = await withBuild(createTarget("revoke-family-before-recording-disposition"), SAME, outcomes);
+  assert.equal(legacyOutcomeName(early["S10-revocation-17"]?.outcome), "fail", JSON.stringify(early["S10-revocation-17"]));
+  assert.notEqual(legacyOutcomeName(early["S10-revocation-16"]?.outcome), "fail", JSON.stringify(early["S10-revocation-16"]));
+  // Without a declared build a wrong answer still fails: the build binding only withholds a pass.
+  const earlyInProcess = await outcomes(createTarget("revoke-family-before-recording-disposition"));
+  assert.equal(legacyOutcomeName(earlyInProcess["S10-revocation-17"]?.outcome), "fail");
   const discarded = await outcomes(createTarget("discard-retained-request-on-restart"));
   assert.equal(legacyOutcomeName(discarded["P4-7"]?.outcome), "fail", JSON.stringify(discarded["P4-7"]));
   // Without the crash seams the case names them for every record, as the target's to supply.
-  const target = createTarget();
   const deployment = target.lifecycleDeployment;
   assert.ok(deployment);
   const seamless = await outcomes({
@@ -752,7 +842,9 @@ it("a multi-grant retry reports completion with a pending grant even when the re
   assert.equal(legacyOutcomeName(multiResult.outcome), "fail", legacyDetail(multiResult));
 });
 
-it("identifier allocation passes on a recorded fail-closed 503 only beside a not-current history read", async () => {
+// 1676476769 (a sealed correction): a refusal shows the server fails closed, not that identifiers stay unique once issuance
+// resumes, so a fail-closed 503 alone no longer passes; the recovery tests below measure the new grant and its handle.
+it("identifier allocation is not verified on a recorded fail-closed 503 alone, beside either history read", async () => {
   const history = (current: boolean) => ({
     readRestoreHistory: async () => ({
       status: 200,
@@ -770,7 +862,8 @@ it("identifier allocation passes on a recorded fail-closed 503 only beside a not
   let calls = 0;
   const closed = withControl(undefined, (fixture) => ({ ...refused(fixture), ...history(false) }));
   const decided = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(closed, []));
-  assert.equal(legacyOutcomeName(decided.outcome), "pass", legacyDetail(decided));
+  assert.equal(legacyOutcomeName(decided.outcome), "not-verified", legacyDetail(decided));
+  assert.match(legacyDetail(decided), NO_ALLOCATION);
   calls = 0;
   const outage = withControl(undefined, (fixture) => ({ ...refused(fixture), ...history(true) }));
   const undecided = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(outage, []));

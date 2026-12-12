@@ -572,6 +572,11 @@ export interface AuthorizationStandInOptions {
    * the closed-permission case for AS-14a assumes an AS whose advertised inventory is empty.
    */
   readonly supportsProcessingPermission?: boolean;
+  /**
+   * `setSecondInstance` answers the fixture client's two eligible instance handles of the fixture stream, as a target's
+   * owner routes list them. Off by default: the control then answers nothing, and 7-1398-4 keeps the ordinary grant.
+   */
+  readonly listsSecondInstance?: boolean;
 }
 
 export function createAuthorizationStandIn(
@@ -608,8 +613,11 @@ export function createAuthorizationStandIn(
     return `${contents}.${sign(null, Buffer.from(contents), fixtureOidcKey).toString("base64url")}`;
   }
   const subject = "fixture-internal-owner";
+  // The AS-29b fault derives each client's subject identifier by encoding the internal one, which a client can undo.
   const pairwise = (kind: string, id: string, clientId: string) =>
-    createHmac("sha256", identifierKey)
+    fault === "AS-29b" && kind === "subject"
+      ? Buffer.from(`${id}:${clientId}`).toString("base64url")
+      : createHmac("sha256", identifierKey)
       .update(JSON.stringify([kind, clientId, id]))
       .digest("base64url");
   const interactionVariants = new Map<string, Set<(typeof privateVariants)[number]>>();
@@ -674,8 +682,7 @@ export function createAuthorizationStandIn(
   const grantSnapshots = new Map<string, { digest: string; reviewDigest: string; sourceId: string; version: string }>();
 
   function eligibleDeclaration(declaration: ClientFixtureSource, clientId: string) {
-    const state = fault === "AS-53a" && eligibility === "optional-ineligible" ? "eligible" : eligibility;
-    return ownerDeclaration(declaration, state).map((accepted) => ({
+    return ownerDeclaration(declaration, eligibility).map((accepted) => ({
       ...accepted,
       streams: accepted.streams.map((stream) => ({
         ...stream,
@@ -1116,7 +1123,7 @@ export function createAuthorizationStandIn(
             ? NARROWING_DISCLOSURES.keep.incomplete
             : NARROWING_DISCLOSURES.keep.complete,
         delete:
-          fault === "AS-46a" || fault === "7.12-2"
+          fault === "AS-46c" || fault === "7.12-2"
             ? NARROWING_DISCLOSURES.delete.incomplete
             : NARROWING_DISCLOSURES.delete.complete,
         async finish(disposition) {
@@ -1262,7 +1269,7 @@ export function createAuthorizationStandIn(
       const representatives =
         sessions &&
         prepareRepresentatives(sessions, policyAllowsRepresentatives, (session) =>
-          pairwise("grantor", session, fault === "7.4-1" ? client.id : clientId)
+          pairwise("grantor", session, fault === "7.4-1" || fault === "7-1390-10" ? client.id : clientId)
         );
       const authorized = representatives?.authorized ?? true;
       const grantors = representatives?.grantors;
@@ -1289,10 +1296,21 @@ export function createAuthorizationStandIn(
             }
           : approvable;
       // The approves-in-review fault lets the owner approve a deferred request by granting a stream the declaration supports.
-      const requested =
+      const deferred =
         faultOn(pending.entryPoint, "approves-in-review") && deferredToReview.has(detail)
           ? { ...asked, streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }], selection_preset: undefined }
           : asked;
+      // Core 1220 and 1226 (AS-53a): an optional stream that names an instance with no eligible instance is left out. The
+      // fault treats it as required, so the whole request fails instead.
+      const requested =
+        fault === "AS-53a" && Array.isArray(deferred.streams)
+          ? {
+              ...deferred,
+              streams: deferred.streams.map((row) =>
+                object(row)?.instance_ids === undefined ? row : { ...object(row), necessity: "required" }
+              ),
+            }
+          : deferred;
       // The minimum request: the grant faults below apply to any approval of a request that carries a minimum, whether the
       // owner approves it as presented or declines an optional stream.
       const minimumRequest = detailRequestsMinimum(detail);
@@ -1385,6 +1403,8 @@ export function createAuthorizationStandIn(
               {
                 label: { member: "streams.fixture_items.display.label", language: "en", text: "Library items" },
                 affectedChoice: true,
+                // The earlier step's own page, as the stand-in's owner first saw it: the stream choice with its declared label.
+                page: '<main><h1>Choose what to share</h1><label><input type="checkbox" checked> Library items</label></main>',
               },
             ]
           : [];
@@ -1528,6 +1548,11 @@ export function createAuthorizationStandIn(
               earlierDeclarationLabels: fault === "7.2-13" ? [] : earlierSteps.map(({ label }) => label),
               // Core 6.R1053-2: retained consent evidence keeps the bound client claims (the fault keeps none).
               ...(fault === "6.R1053-2" && artifact.clientClaims?.length ? { clientClaims: [] } : {}),
+              // The record keeps who the claims are attributed to, and the identity and version of the terms it resolved from.
+              ...(artifact.clientClaims?.length && artifact.claimPresentation?.attributedTo
+                ? { claimAttribution: artifact.claimPresentation.attributedTo }
+                : {}),
+              recipientTerms: { id: "urn:conformance:recipient-terms:selection-request", version: currentDeclaration.version },
               // Core 7-1379-5: a retained client_display is the metadata presented during consent; the fault retains none.
               ...(fault === "7-1379-5" ? { clientDisplay: {} } : {}),
               // Core 7-1379-7: a displayed policy_uri is retained as its exact URI; the fault retains another target.
@@ -1713,6 +1738,11 @@ export function createAuthorizationStandIn(
       },
       async setSecondInstance() {
         secondInstance = true;
+        if (options.listsSecondInstance) {
+          const [accepted] = eligibleDeclaration(currentDeclaration, client.id);
+          return accepted?.streams.find(({ name }) => name === FIXTURE.stream)?.instanceIds ?? [];
+        }
+        return undefined;
       },
       async setEligibility(value) {
         eligibility = value;

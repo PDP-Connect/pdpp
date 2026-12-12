@@ -207,6 +207,12 @@ export interface ResourceControls extends FamilyControls {
  * What a cooperating authorization server changes in its introspection answers for one bearer, so a
  * case can see what the resource server does with an answer it cannot arrange through ordinary OAuth.
  */
+/** The stored values a co-located facet's change replaced and wrote, each read back from the store. */
+export interface StoredChange {
+  readonly before: unknown;
+  readonly after: unknown;
+}
+
 export type IntrospectionAnswerChange =
   /** `active: false` and nothing else. */
   | "inactive"
@@ -239,7 +245,10 @@ export type IntrospectionAnswerChange =
   | "floor-not-array"
   /** Each stream's `required_fields` names a field the stream does not grant. */
   | "floor-not-granted"
+  /** No stream's `required_fields` member, or only the named stream's when a selector is given. */
   | "floor-absent"
+  /** Each stream's `required_fields` is an empty list: a valid frozen floor that the current declaration does not match. */
+  | "floor-emptied"
   | "floor-non-string"
   | "floor-duplicate"
   | "exp-absent"
@@ -363,7 +372,11 @@ export interface ResourceIntrospectionFacet {
   /** Move the resource server's clock forward, so cached introspection results age. */
   advance: (seconds: number) => void | Promise<void>;
   /** Change later answers for this bearer. The optional selector names a stream, instance binding, source kind, or replacement grant major. */
-  answer: (token: string, change: IntrospectionAnswerChange, selector?: string) => void | Promise<void>;
+  answer: (
+    token: string,
+    change: IntrospectionAnswerChange,
+    selector?: string
+  ) => void | StoredChange | Promise<void | StoredChange>;
   /**
    * Point this resource server at the suite-run peer authorization server at `address`, so it asks that server (found by
    * its RFC 8414 metadata) for every introspection answer. Returns the step that undoes the binding. Absent means the target cannot be bound to an external AS.
@@ -377,6 +390,15 @@ export interface ResourceIntrospectionFacet {
    * the changed state, and still stops with a typed reason for a change it cannot make.
    */
   readonly localEquivalent?: true;
+  /**
+   * The outbound internet connections the resource server's process opened, taken from outside that process (a host
+   * trace of its connect calls), so a case can observe that no request left the server while it decided client reads.
+   * Absent means the target offers no such measurement.
+   */
+  readonly outbound?: {
+    readonly mark: () => Promise<number>;
+    readonly since: (mark: number) => Promise<readonly { readonly family: string; readonly address: string; readonly port: number }[]>;
+  };
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
   /** Stall the next answer after validation starts, then change later answers to inactive. */
   delayNext?: (token: string, seconds: number) => void | Promise<void>;
@@ -487,10 +509,14 @@ export interface OwnerQueryFixture {
     readonly stream: string;
     readonly inside: string;
     readonly insideIdentity?: OwnerScopeWitness;
+    /** An owner credential holding exactly the inside scope, when the family's owner bearer spans more than it. */
+    readonly insideToken?: string;
     readonly outside: readonly {
       readonly boundary: "subject" | "source" | "connection";
       readonly id: string;
       readonly token: string;
+      /** The stream this scope's record is read from, when it is not the inside stream (another source has its own). */
+      readonly stream?: string;
       readonly identity?: OwnerScopeWitness;
       /** Related record with exactly this scope in the owner expansion fixture. */
       readonly expansionId?: string;
@@ -827,6 +853,13 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * through the operator's normal registration path. Same duty as the facet's `publishPreset`.
    */
   readonly publishPreset?: (name: string, streams: readonly ResourceStreamSelection[]) => Promise<void>;
+  /**
+   * Publish a current declaration, through the operator's normal registration path and preserving the source identity and
+   * its records, under which the primary stream declares one relationship to the related stream and lists it under
+   * `query.expand`. Returns the relation's name, or null when the product did not accept the declaration. The family
+   * restores the boot declaration before each later case.
+   */
+  readonly declareExpansion?: () => Promise<{ readonly relation: string } | null>;
   /** Publish a new declaration through the operator's normal registration path, preserving the source identity and its records. */
   readonly publishTimeRevision?: (revision: ResourceTimeRevision) => Promise<void>;
   /** Absolute URL the Core endpoint paths extend, as the adapter declares it (no trailing slash). */

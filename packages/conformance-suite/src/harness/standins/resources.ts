@@ -57,6 +57,7 @@ const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
 const BASIC = /^Basic (?<token>[^\s]+)$/iu;
 const HOP_HEADERS = new Set(["connection", "content-length", "transfer-encoding", "date", "keep-alive"]);
 const PRODUCER_PATH = /^\/v1\/ingest\/(?<stream>[^/]+)$/u;
+const STREAM_METADATA_PATH = /^\/v1\/streams\/[^/]+$/u;
 const RECORD_PATH = /^\/v1\/streams\/(?<stream>[^/]+)\/records\/(?<id>[^/]+)$/u;
 
 const object = (value: unknown): Record<string, unknown> =>
@@ -106,6 +107,7 @@ export type RevisionFault =
   | "uses-live-version"
   | "revalidates-on-detail"
   | "uses-live-time-field"
+  | "metadata-uses-live-declaration"
   | "widens-live-fields";
 
 export async function startResourceStandIn(
@@ -117,6 +119,8 @@ export async function startResourceStandIn(
     readonly ownerFilter?: OwnerFilterFault;
     readonly evidenceProfile?: EvidenceProfileFault;
     readonly separated?: SeparatedResourceFault;
+    /** Model a co-located persisted-state reader (see IntrospectionOptions.persistedReader). */
+    readonly persistedReader?: boolean;
     readonly omitSignedTokenExpiry?: boolean;
     /** Seconds the resource server caches a positive introspection answer (default 60). */
     readonly positiveCacheSeconds?: number;
@@ -205,6 +209,7 @@ export async function startResourceStandIn(
     failureKind ? failureProbe.observer : undefined,
     faults.separated
   );
+  let declarationBeforeWithdrawal: typeof declaration;
   const syncHistory = fixtureSyncHistory(faults.readFault === "checkpoint-equality-follows-store-revision");
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
     ...(faults.alternateResourceContract && { alternateResourceContract: faults.alternateResourceContract }),
@@ -263,6 +268,7 @@ export async function startResourceStandIn(
     positiveCacheSeconds: faults.positiveCacheSeconds,
     separated: () => separated !== undefined,
     separatedFault: faults.separated,
+    persistedReader: faults.persistedReader,
     ...(faults.provenance && { knownProvenanceKinds: faults.provenance.policy.knownKinds }),
     verifiedJwt: (token, now) => separated?.verify(token, now),
     stored: ownerScopeInstances,
@@ -908,6 +914,9 @@ export async function startResourceStandIn(
       const reply = await call({});
       return jsonReply(reply.status, { ...object(parseJson(reply.body)), data: [] }, reply.headers);
     }
+    if (revisionFault === "metadata-uses-live-declaration" && newBearer && STREAM_METADATA_PATH.test(path)) {
+      return call({ token: newBearer });
+    }
     if (revisionFault === "revalidates-on-detail" && newBearer && RECORD_PATH.test(path)) {
       return call({ token: newBearer });
     }
@@ -1153,6 +1162,20 @@ export async function startResourceStandIn(
         return Promise.resolve();
       },
     }),
+    withdrawStream: (stream, withdrawn) => {
+      if (!declaration) {
+        throw new Error("The disposable source has no declaration.");
+      }
+      // The declaration as it stood before the first withdrawal, so a restore puts the stream back where it was.
+      const whole = declarationBeforeWithdrawal ?? declaration;
+      declarationBeforeWithdrawal = withdrawn ? whole : undefined;
+      declaration = withdrawn
+        ? { ...declaration, streams: declaration.streams.filter(({ name }) => name !== stream) }
+        : whole;
+      peer.replaceSource(declaration);
+      clientReads.replaceSource(declaration);
+      return Promise.resolve(declaration.streams.map(({ name }) => name));
+    },
     publishTimeRevision: (revision) => {
       if (!declaration) {
         throw new Error("The disposable source has no declaration.");

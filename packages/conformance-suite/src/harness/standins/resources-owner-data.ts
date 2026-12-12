@@ -6,7 +6,8 @@ import type { ConsentTimeFormat } from "../../source/consent-time.ts";
 import type { ClientFixtureRecord } from "../client-resources.ts";
 import type { OwnerQueryFixture, ResourceStreamFixture } from "../families/resources.ts";
 import type { ResourceNames } from "./resources-data.ts";
-import { SOURCE_ID } from "./resources-data.ts";
+import { CODE_POINT_KEYS, SOURCE_ID } from "./resources-data.ts";
+import { compareCodePoints } from "../record-order.ts";
 
 export interface OwnerBinding {
   readonly instance_id: string;
@@ -179,6 +180,17 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
   const otherSourceChild = "child-other-source";
   const otherConnectionChild = "child-other-connection";
 
+  // One key held by both instances, one beside it in each, and the two keys that order differently by code point and by
+  // code unit in both: the owner list of a stream with no cursor field orders by instance, then key (Core 2245).
+  const keyOrdered = [
+    [first, "key-z"],
+    [second, "key-a"],
+    ...[first, second].flatMap((instance) => [
+      [instance, "key-shared"],
+      [instance, CODE_POINT_KEYS.bmp],
+      [instance, CODE_POINT_KEYS.supplementary],
+    ]),
+  ] as const;
   const high = "2026-06-02T00:00:00Z";
   const tied = "2026-06-01T00:00:00Z";
   const seeded = [
@@ -201,8 +213,7 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
     row(orderStream, first, "e-null", { current: null }),
     row(orderStream, first, "f-absent", {}),
     row(orderStream, first, "g-invalid", { current: "2026-02-30T00:00:00Z" }),
-    row(keyOrderStream, first, "key-z", { label: "first" }),
-    row(keyOrderStream, second, "key-a", { label: "second" }),
+    ...keyOrdered.map(([instance, id]) => row(keyOrderStream, instance, id, { label: id })),
   ];
   const fixture = {
     view: view.id,
@@ -319,7 +330,12 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
         `${first}/f-absent`,
         `${first}/e-null`,
       ],
-      keyOnly: { stream: keyOrderStream, descending: [`${second}/key-a`, `${first}/key-z`] },
+      keyOnly: {
+        stream: keyOrderStream,
+        descending: keyOrdered
+          .toSorted(([a, x], [b, y]) => compareCodePoints(b, a) || compareCodePoints(y, x))
+          .map(([instance, id]) => `${instance}/${id}`),
+      },
     },
   } satisfies OwnerQueryFixture;
   return { fixture, scopes, seeded, local, declarations, detailOnlyToken: detailOnly[0] };

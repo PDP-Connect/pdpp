@@ -12,6 +12,18 @@
 // targets do (docs/targets/README.md): the adapter contract's members and records, the HTTP capture
 // helpers its adapter reports through, the family fixtures it seeds, and the case lists its tests run.
 export type {
+  AbsenceCheck,
+  AbsenceProbeAnswer,
+  AbsenceProbeFinding,
+  AbsenceProbeReport,
+  AbsenceProbeRequest,
+  AbsenceProbeRow,
+  RequestedAbsenceProbe,
+  UnobservableAbsenceProbe,
+  UnsentAbsenceProbe,
+} from "./harness/absence-probes.ts";
+export { absenceProbeReport, confirmedByProbe } from "./report/absence-probes.ts";
+export type {
   BlobFixture,
   ConsumedGrantIssuance,
   DeclarationOutcome,
@@ -141,6 +153,7 @@ export type {
   ResourceTimeRevision,
   ResourceWrite,
   SignedBlobIntrospectionFacet,
+  StoredChange,
 } from "./harness/families/resources.ts";
 export { RESOURCE_FAULTS } from "./harness/families/resources.ts";
 export type {
@@ -285,6 +298,7 @@ export {
 } from "./harness/runner.ts";
 export type {
   DeclarationActivity,
+  DeclarationPointerProbe,
   DisclosureStatement,
   LockedOwnerChoice,
   LockedOwnerControl,

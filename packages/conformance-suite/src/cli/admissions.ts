@@ -82,6 +82,13 @@ interface InputPaths {
 const printDecision = (decision: ReturnType<typeof assessAdmissions>) =>
   process.stdout.write(`${JSON.stringify(decision, null, 2)}\n`);
 
+/** One line per role: how many required records the plan lists as stating no duty, and which. Never left out of the output. */
+export function excludedSummary(decision: ReturnType<typeof assessAdmissions>): string[] {
+  return decision.roles.map(({ role, excluded }) =>
+    `excluded: ${excluded.count} (${role}) ${excluded.records.map(({ id }) => id).join(", ")}`.trimEnd()
+  );
+}
+
 export function admissionExitCode(decision: ReturnType<typeof assessAdmissions>, level: "registered" | "verified") {
   return decision.roles.length > 0 && decision.roles.every((role) => role[level].eligible) ? 0 : 2;
 }
@@ -155,5 +162,8 @@ function assessSubmittedFiles({
     }
   );
   printDecision(decision);
+  for (const line of excludedSummary(decision)) {
+    process.stderr.write(`${line}\n`);
+  }
   return admissionExitCode(decision, level);
 }

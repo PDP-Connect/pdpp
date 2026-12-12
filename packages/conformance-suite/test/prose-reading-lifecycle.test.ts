@@ -243,6 +243,51 @@ it("7.23-33: affirmed placement and no claim give pass", async () => {
   assert.equal(result.name, "pass", result.detail);
 });
 
+const devices =
+  (files: readonly { name: string; device: string }[] | undefined) =>
+  (): Partial<LifecycleFixture> =>
+    files === undefined
+      ? ({ historyStorageDevices: undefined } as unknown as Partial<LifecycleFixture>)
+      : { historyStorageDevices: async () => ({ files: files.map((file) => ({ ...file, read: `st_dev of ${file.name}` })) }) };
+const both = (...patches: ((fixture: LifecycleFixture) => Partial<LifecycleFixture>)[]) => (fixture: LifecycleFixture) =>
+  Object.assign({}, ...patches.map((patch) => patch(fixture)));
+
+it("7.23-33: history files on two devices is not applicable (measured), whatever the statement says", async () => {
+  const result = await outcome(
+    target(
+      both(
+        notice(DURABILITY_PROSE),
+        devices([
+          { name: "database", device: "259:1" },
+          { name: "anchor", device: "8:17" },
+        ])
+      ),
+      { [DURABILITY]: reading(DURABILITY_PROSE, DISK) }
+    ),
+    SINGLE_DISK
+  );
+  assert.equal(result.outcome, "not-applicable", result.detail ?? "");
+  assert.match(JSON.stringify(result), /The anchor is on device 8:17/u);
+});
+
+it("7.23-33: with no operator read of the devices the single-disk condition is not established", async () => {
+  const result = await outcome(
+    target(both(notice(DURABILITY_PROSE), devices(undefined)), { [DURABILITY]: reading(DURABILITY_PROSE, DISK) }),
+    SINGLE_DISK
+  );
+  assert.equal(result.outcome, "not-run", result.detail ?? "");
+});
+
+it("7.23-33: one device and an affirmed statement pass", async () => {
+  const result = await outcome(
+    target(both(notice(DURABILITY_PROSE), devices([{ name: "database", device: "259:1" }, { name: "anchor", device: "259:1" }])), {
+      [DURABILITY]: reading(DURABILITY_PROSE, DISK),
+    }),
+    SINGLE_DISK
+  );
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
 it("7.23-25: with no statement for an unavailable history the case is not run; with one, a reader decides", async () => {
   const none = await word(target(notice(DURABILITY_PROSE), { [PENDING]: reading(PENDING_PROSE, READ) }), PROPAGATION);
   assert.equal(none.name, "not-verified", none.detail);
@@ -260,4 +305,29 @@ it("7.23-25: with no statement for an unavailable history the case is not run; w
     PROPAGATION
   );
   assert.equal(wrong.name, "fail", wrong.detail);
+});
+
+const EFFECTS = "D4-owner-notice-states-pending-and-no-authority";
+const EFFECT_CLAUSES = ["action-recorded-and-pending", "issues-no-tokens-or-processing-authority", "returns-no-positive-assessments"];
+
+it("7.23-24: a reader who affirms the pending and no-authority clauses gives pass; a contradiction fails; no served statement is not run", async () => {
+  const decided = await word(
+    target(notice(DURABILITY_PROSE, PENDING_PROSE), { [PENDING]: reading(PENDING_PROSE, EFFECT_CLAUSES) }),
+    EFFECTS
+  );
+  assert.equal(decided.name, "pass", decided.detail);
+  const wrong = await word(
+    target(notice(DURABILITY_PROSE, PENDING_PROSE), {
+      [PENDING]: reading(PENDING_PROSE, EFFECT_CLAUSES, { finding: { "issues-no-tokens-or-processing-authority": "contradicted" } }),
+    }),
+    EFFECTS
+  );
+  assert.equal(wrong.name, "fail", wrong.detail);
+  const missing = await word(
+    target(notice(DURABILITY_PROSE, PENDING_PROSE), { [PENDING]: reading(PENDING_PROSE, EFFECT_CLAUSES.slice(0, 2)) }),
+    EFFECTS
+  );
+  assert.equal(missing.name, "not-verified", missing.detail);
+  const none = await word(target(notice(DURABILITY_PROSE), { [PENDING]: reading(PENDING_PROSE, EFFECT_CLAUSES) }), EFFECTS);
+  assert.equal(none.name, "not-verified", none.detail);
 });

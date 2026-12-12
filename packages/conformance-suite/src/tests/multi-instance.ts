@@ -255,7 +255,8 @@ function grantedSeededFields(
 /** Core 2336: the explicit-instance duty is conditioned on the query context covering more than one instance. */
 const FAN_IN_DUTY_CONDITION = {
   coreLine: 2336,
-  condition: "It is REQUIRED when the query context covers more than one instance of the stream",
+  // The sentence as the record 8.13-2 states it, closing period included; the report accepts only an exact match.
+  condition: "It is REQUIRED when the query context covers more than one instance of the stream.",
 } as const;
 
 /**

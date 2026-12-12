@@ -19,13 +19,37 @@ import type {
 } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { inconclusive, notApplicable, notRun, suiteError } from "../harness/runner.ts";
-import type { CaseObservation, Evidence } from "../report/result.ts";
+import type { CaseObservation, DeclaredAbsentPath, Evidence } from "../report/result.ts";
+import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, HOUR as VIRTUAL_HOUR, T0 } from "./held-data.ts";
 
 export type WireObject = Readonly<Record<string, unknown>>;
 export const object = (value: unknown): WireObject =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as WireObject) : {};
+/**
+ * What a token-endpoint reply decided about a credential. A credential in the body is issuance whatever
+ * the status. Refusals require an attributable decoded OAuth error, and transient responses
+ * (including temporarily unavailable) establish no refusal of the attempted issuance.
+ */
+export type TokenDecision = "issued" | "refused" | "undecided";
+
+export function tokenDecision(status: number, body: unknown): TokenDecision {
+  const reply = object(body);
+  if (
+    (typeof reply.access_token === "string" && reply.access_token !== "") ||
+    (typeof reply.refresh_token === "string" && reply.refresh_token !== "")
+  ) {
+    return "issued";
+  }
+  const decision = decodeWireDecision(
+    { status, body },
+    { accepted: () => undefined, refused: () => (typeof reply.error === "string" ? reply.error : undefined) },
+    "decoded OAuth token refusal"
+  );
+  return decision.decision === "refused" ? "refused" : "undecided";
+}
+
 export const iso = (millis: number): string => new Date(millis).toISOString();
 export const time = (value: unknown): number => (typeof value === "string" ? Date.parse(value) : Number.NaN);
 
@@ -231,20 +255,21 @@ const OPTIONAL_LIFECYCLE_FEATURE = {
     feature: "a replica of its authorization history",
     coreLine: 1820,
     condition:
-      "A replica or restored store may be unable to show that it includes those events (the replica half of the sentence)",
-    gap: "A deciding observation of a restored store (the other half of the sentence), which the restore cases make; no replica exists to observe here.",
+      "A replica or restored store may be unable to show that it includes those events",
+    gap: "A deciding observation of a restored store (the other half of the sentence), which the restore cases make; no replica exists to observe here, so the replica half of the sentence does not apply.",
   },
   "lifecycle-compaction": {
     feature: "compaction of resolved history",
     coreLine: 1829,
-    condition: "It MAY compact resolved history to minimal terminal records (these records MUST NOT contain deleted source data)",
-    gap: "A deciding observation of the terminal records the AS keeps without compaction; none are compacted here.",
+    condition: "It MAY compact resolved history to minimal terminal records",
+    gap: "A deciding observation of the terminal records the AS keeps without compaction; none are compacted here, so the rule that compacted records hold no deleted source data has nothing to judge.",
   },
 } as const;
 
 export function capabilityAbsent(
   deployment: LifecycleDeployment,
-  name: keyof NonNullable<LifecycleDeployment["capabilities"]>
+  name: keyof NonNullable<LifecycleDeployment["capabilities"]>,
+  declaredAbsentPath?: DeclaredAbsentPath
 ): CaseVerdict | undefined {
   const claim = deployment.capabilities?.[name];
   if (!(claim?.supported === false && typeof claim.source === "string" && claim.source.trim())) {
@@ -257,6 +282,7 @@ export function capabilityAbsent(
       condition: { coreLine: optional.coreLine, condition: optional.condition },
       evidence: [{ source, observation: `The lifecycle deployment declaration identifies ${optional.feature} as absent, citing the product code above.` }],
       recordEvidenceGap: optional.gap,
+      ...(declaredAbsentPath && { declaredAbsentPath }),
     });
   }
   if (name !== "device-code" && name !== "token-redelivery") {

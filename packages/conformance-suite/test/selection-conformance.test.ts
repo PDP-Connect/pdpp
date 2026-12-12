@@ -393,7 +393,7 @@ function fixture(defect?: string): SelectionFixture {
         );
         const refused = streams.length === 0 || requiredMissing;
         if (refused && defect !== "issue-denied-choice") {
-          return { refusal: (defect && REDIRECT_DEFECTS[defect]) || REFUSED };
+          return { refusal: { ...((defect && REDIRECT_DEFECTS[defect]) || REFUSED), issuance: [] } };
         }
         const clientDisplay =
           options?.clientDisplay &&
@@ -518,18 +518,16 @@ function fixture(defect?: string): SelectionFixture {
                 outcome:
                   defect === "unread-issued-grant" ? { status: 200, body: {}, request: TOKEN } : oauthSuccess(result),
                 // The enforcing resource server's own record of which owner instance this grant's client handle
-                // names, so the check does not equate two namespaces by string.
-                instanceBindings: [
-                  {
-                    authority: "rs-enforcement" as const,
-                    clientHandle: INSTANCE,
-                    clientId: CLIENT,
-                    grantId: String(result.grant_id),
-                    ownerInstanceId: INSTANCE,
-                    sourceId: FIXTURE.source,
-                    stream: FIXTURE.stream,
-                  },
-                ],
+                // names on each stream it issued, so the check does not equate two namespaces by string.
+                instanceBindings: (Array.isArray(result.streams) ? (result.streams as Json[]) : []).map(({ name, instance_ids: handles }) => ({
+                  authority: "rs-enforcement" as const,
+                  clientHandle: Array.isArray(handles) && handles.length === 1 ? String(handles[0]) : INSTANCE,
+                  clientId: CLIENT,
+                  grantId: String(result.grant_id),
+                  ownerInstanceId: INSTANCE,
+                  sourceId: FIXTURE.source,
+                  stream: String(name),
+                })),
                 ...(defect !== "unread-retained-evidence" && {
                   retained: {
                     ...terms,
@@ -660,7 +658,7 @@ function fixture(defect?: string): SelectionFixture {
         descriptions: [defect === "refusal-names-private-record" ? "record-canary ineligible" : "Owner declined."],
       }),
     },
-    recipientAuthority: authority,
+    recipientAuthority: async () => authority,
     untaggedLabel: label,
     instanceId: INSTANCE,
     submit,
@@ -863,9 +861,16 @@ const DEFECTS: Readonly<Record<string, string>> = {
 const TRACE_ONLY_PASS = "representative-authority-precedes-private-review";
 
 // AS-22 source kind now runs on the authorization family's live issuance: rd-state-forgin-2-source-kind.test.ts.
-const LIVE_FAMILY_CASES = new Set(["AS-22/issued-grant-records-the-declared-source-kind"]);
+const RUN_ELSEWHERE = new Set([
+  "AS-22/issued-grant-records-the-declared-source-kind",
+  // These read the owner's grant listing from exchanges the suite records, which this simulated fixture never makes:
+  // observed-premises-1211.test.ts runs them on a loopback product.
+  "AS-53/declining-required-stream-issues-nothing",
+  "AS-53/unmet-required-field-minimum-issues-nothing",
+  "AS-53/unmet-required-time-minimum-issues-nothing",
+]);
 
-for (const testCase of SELECTION_RESOLUTION_CASES.filter(({ caseId }) => !LIVE_FAMILY_CASES.has(caseId))) {
+for (const testCase of SELECTION_RESOLUTION_CASES.filter(({ caseId }) => !RUN_ELSEWHERE.has(caseId))) {
   it(`${testCase.caseId} discriminates a faulty captured decision`, async () => {
     const adapter: TargetAdapter = new SelfTestAdapter();
     const defect = DEFECTS[testCase.caseId.split("/")[1] ?? ""];
@@ -1069,8 +1074,12 @@ const denied: AuthorizationReviewEvent = {
 
 it("published privacy scope and the three archived refusal comparisons have independent controls", async () => {
   const inventory = AUTHORIZATION_REVIEW_PRIVACY_CASES.find((c) => c.requirementId === "AS-55");
-  const comparison = AUTHORIZATION_REVIEW_PRIVACY_CASES.find((c) => c.requirementId === "AS-57");
-  assert.ok(inventory && comparison);
+  const retired = AUTHORIZATION_REVIEW_PRIVACY_CASES.find((c) => c.requirementId === "AS-57");
+  assert.ok(inventory && retired);
+  // Since 78bd0a19d7 the maintainers retired this case from the run (family case AS-57a measures the duty); its source
+  // stays, so its comparison logic is still checked here with the retirement gate lifted.
+  assert.equal(retired.appliesWhen?.(new SelfTestAdapter(), []), false);
+  const comparison = { ...retired, appliesWhen: () => true };
   const variants = ["declaration-acceptance", "temporal-capability", "view-availability"] as const;
   const receipt = { channelsComplete: true, publicContextSha256: "5".repeat(64), response: denied.transcript };
   const observed = {
@@ -1485,7 +1494,7 @@ it("AS-45 expiry compares the surfaces to the expiry the product issued, not to 
   const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => ({
     ...fixture(),
-    recipientAuthority: { id: "urn:fixture:terms:catalogue", version: "revision-2", expiresAt: "2031-06-01T00:00:00Z" },
+    recipientAuthority: async () => ({ id: "urn:fixture:terms:catalogue", version: "revision-2" }),
   });
   const result = await runCase(caseUnderTest, makeContext(adapter, []));
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));

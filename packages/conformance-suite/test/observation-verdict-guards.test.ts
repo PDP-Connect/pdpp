@@ -228,7 +228,9 @@ function inspection(rootNode: Node, file: string) {
     if (isCallExpression(node) && isPropertyAccessExpression(node.expression)) {
       const { expression, name } = node.expression;
       if (isIdentifier(expression) && receivers.has(expression.text)) {
-        if (["expect", "expectResponse", "expectDecision"].includes(name.text)) {
+        // `expect(true, ...)` records a not-applicable leg as a pass: a later stop can discard no failure from it.
+        const passOnly = name.text === "expect" && node.arguments[0]?.kind === SyntaxKind.TrueKeyword;
+        if (["expect", "expectResponse", "expectDecision"].includes(name.text) && !passOnly) {
           judged.add(expression.text);
         }
         const [reply, matches] = node.arguments;

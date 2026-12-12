@@ -99,8 +99,9 @@ test("an empty processing advertisement distinguishes conditional, mixed, and un
         assert.ok(result.evidence.some(({ source }) => source === "Core 1144 and 2660"));
         break;
       case "RS-29a":
-        assert.equal(result.outcome, "not-verified", JSON.stringify(result));
-        assert.match(result.missingInput, MISSING_REGISTRATION);
+        // Core 2552's condition: the issuer advertises no processing permission, so no processing authority exists to mistake for read authority.
+        assert.equal(result.outcome, "not-applicable", JSON.stringify(result));
+        assert.equal(result.condition.coreLine, 2552);
         break;
       default:
         assert.equal(result.outcome, "not-applicable", JSON.stringify(result));

@@ -25,7 +25,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { clientAnswer, openPeer, ownerAnswer, readWithPeer, servedBindings } from "./peer-as-reads.ts";
-import { describeIntrospectionCall } from "./resource-family-introspection.ts";
+import { describeIntrospectionCall, measuredCoLocation } from "./resource-family-introspection.ts";
 import {
   decodedRecordReply,
   defineCase,
@@ -41,6 +41,8 @@ import {
 } from "./resource-family-kit.ts";
 import { kindDecision, lifetimeDecision } from "./resource-family-local-validation.ts";
 import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
+import { localEquivalentUse, localOwnerBindings, localTokenKinds, localVersions, takesLocalRoute } from "./separated-local-sepb.ts";
+import { whenNoExtensionValue } from "./unknown-extension-absence.ts";
 
 const OPEN =
   "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export.";
@@ -282,7 +284,9 @@ const authority = defineCase(
           "RS-3a": observedConditionAbsent("RS-3a", colocated),
           "S10-token-security-1": observedConditionAbsent("S10-token-security-1", colocated),
           "S10-token-security-2": observedConditionAbsent("S10-token-security-2", colocated),
-          "RS-3b": missing("Target exposes no correlated local-equivalent lookup and resource reply."),
+          "RS-3b": takesLocalRoute(family)
+            ? await localEquivalentUse(family)
+            : missing("Target exposes no correlated local-equivalent lookup and resource reply."),
         },
       };
     }
@@ -472,6 +476,9 @@ const kinds = defineCase("separated-introspection-selects-token-kind", ["8.L1958
   if (local?.kinds) {
     return { byRecord: { "8.L1958a": kindDecision(local.kinds) } };
   }
+  if (takesLocalRoute(family)) {
+    return { byRecord: await localTokenKinds(family) };
+  }
   const facet = await open(family);
   const distinction = await branches(family, facet);
   const unknown = phase("An active introspection reply carrying an unrecognized Core token kind");
@@ -520,6 +527,9 @@ const versions = defineCase(
   "separated-grant-declaration-and-http-versions-are-independent",
   ["7-1469-1"],
   async (family) => {
+    if (takesLocalRoute(family)) {
+      return localVersions(family);
+    }
     const facet = await open(family);
     const seen = phase("Three independent version inputs on a separated resource read");
     return observeLeg(seen, async () => {
@@ -801,13 +811,21 @@ const bindings = defineCase(
   "separated-resources-route-and-enforce-instance-bindings",
   ["RS-24a", "RS-24b", "RS-24c"],
   async (family, context) => {
-    const colocated = topologyEvidence(context, "co-located");
-    if (!family.openSeparatedResources && family.resourceTopology !== "separated" && colocated) {
+    const local = !family.openSeparatedResources && family.resourceTopology !== "separated";
+    // A declared topology does not remove a separated-only duty: RS-24a and RS-24b are closed (not applicable) only
+    // by the connect-trace measurement in resource-family-introspection.ts (measuredCoLocation).
+    const measured = local ? await measuredCoLocation(family) : undefined;
+    if (local && (topologyEvidence(context, "co-located") || measured)) {
+      const ownerLocal = takesLocalRoute(family) ? await localOwnerBindings(family) : undefined;
       return {
         byRecord: {
-          "RS-24a": observedConditionAbsent("RS-24a", colocated),
-          "RS-24b": missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),
-          "RS-24c": missing("Target exposes no local-equivalent capture for omitted owner bindings."),
+          "RS-24a": measured
+            ? observedConditionAbsent("RS-24a", measured)
+            : missing("Target exposes no local-equivalent capture of its outbound connections; only that measurement removes this separated-only duty (separated-reads-need-introspected-bindings)."),
+          "RS-24b": measured
+            ? observedConditionAbsent("RS-24b", measured)
+            : missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),
+          "RS-24c": ownerLocal ?? missing("Target exposes no local-equivalent capture for omitted owner bindings."),
         },
       };
     }
@@ -1140,6 +1158,10 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
 });
 
 const unknownExtension = defineCase("unknown-extension-does-not-change-core-read", ["7-1391-5"], async (family) => {
+  const absent = await whenNoExtensionValue(family);
+  if (absent) {
+    return absent;
+  }
   const facet = await open(family);
   const present = needed(
     facet.presentUnknownExtension,

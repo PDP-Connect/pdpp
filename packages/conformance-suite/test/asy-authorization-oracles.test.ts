@@ -531,14 +531,19 @@ it("recovery review: a changed approved binding fails although the retained reco
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
-it("recovery review: a correct binding with the operations statement or retained record missing stays Not verified", async () => {
+it("recovery review: a correct binding with the retained record missing stays Not verified", async () => {
   assert.ok(reviewBinding);
-  for (const change of [
-    { dropOperations: true },
-    { approval: ({ retained: _retained, ...rest }: Approval): Approval => rest },
-  ]) {
-    // biome-ignore lint/performance/noAwaitInLoops: Each variant needs its own fixture.
-    const result = await runCase(reviewBinding, makeContext(recoveryWith(change), []));
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
-  }
+  const result = await runCase(
+    reviewBinding,
+    makeContext(recoveryWith({ approval: ({ retained: _retained, ...rest }: Approval): Approval => rest }), [])
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+});
+
+// The operations statement is Core 1804's duty, judged by recovery-review-states-lifecycle-only-operations. A review
+// that states it in prose only does not hold back the Core 1806 binding this case judges.
+it("recovery review: a correct binding passes although the operations statement was not captured", async () => {
+  assert.ok(reviewBinding);
+  const result = await runCase(reviewBinding, makeContext(recoveryWith({ dropOperations: true }), []));
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });

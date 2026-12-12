@@ -52,6 +52,7 @@ export type LifecycleDefect =
   | "restore-adopts-stale-election"
   | "convey-stamps-arrival"
   | "forget-pending-delete"
+  | "ack-unrecorded-pending"
   | "package-delete-skips-ended-child"
   | "package-retry-resets-clocks"
   | "package-records-wrong-instruction-clocks"
@@ -65,6 +66,8 @@ export type LifecycleDefect =
   | "superseded-public-registers-delete"
   | "confidential-superseded-ignores-delete"
   | "discard-retained-request-on-restart"
+  | "retry-replaces-retained-request"
+  | "revoke-family-before-recording-disposition"
   | "permit-invalid-retention-end"
   | "overwrite-legal-retention-history"
   | "restore-extends-original-cache"
@@ -342,6 +345,8 @@ export function createLifecycleDeployment(
       const durable = new Map<string, Grant>();
       const terminalRecords = new Map<string, unknown>();
       let failEvidence = false;
+      let failPending = false;
+      let pendingWriteFailed = false;
       let servingInstance = "primary";
       let generation = 0;
       let replica: { history: Map<string, Grant>; sequence: number } | undefined;
@@ -1037,6 +1042,14 @@ export function createLifecycleDeployment(
           let precedingGrantId: string | undefined;
           // An ending accepted while the history is not current is held, and the acknowledged position does not move.
           const held = Boolean(authoritativeHistory) || !current();
+          if (failPending && held) {
+            failPending = false;
+            pendingWriteFailed = true;
+            // The record of the request cannot be written. The fault: the request is acknowledged all the same.
+            return defect === "ack-unrecorded-pending"
+              ? { acknowledged: false, status: 200 }
+              : { acknowledged: false, status: 503 };
+          }
           for (const id of ids) {
             if (id === interrupted?.grantId) {
               pendingEnds.add(id);
@@ -1115,6 +1128,22 @@ export function createLifecycleDeployment(
               instruction: { id: grant.erasure.id ?? `erasure-${id}`, acceptedAt: grant.erasure.accepted },
             }),
           };
+        },
+        async historyStorageDevices() {
+          return {
+            files: ["database", "anchor", "pending-action journal"].map((name) => ({
+              name,
+              device: "259:1",
+              read: `st_dev of the stand-in's ${name}`,
+            })),
+          };
+        },
+        async failNextPendingActionWrite() {
+          failPending = true;
+          pendingWriteFailed = false;
+        },
+        async observePendingActionWriteFailure() {
+          return pendingWriteFailed;
         },
         async failNextTerminalEvidenceWrite() {
           failEvidence = true;
@@ -1330,6 +1359,10 @@ export function createLifecycleDeployment(
           const grant = grantWithToken(token);
           if (grant) {
             const retained = retainedRevocations.get(token);
+            // After a restart a retry finishes the request the AS durably retained, whatever values the retry carries (Core
+            // 2783: a retry MUST NOT authorize a new disposition or report). The fault lets the retry's own values win.
+            const replaced = defect === "retry-replaces-retained-request";
+            options = retained && restarted && !replaced ? retained : options;
             const matched =
               retained &&
               restarted &&
@@ -1353,6 +1386,11 @@ export function createLifecycleDeployment(
               pauseRevocation = false;
               retainedRevocations.set(token, options);
               grant.familyRevoked = true;
+              if (defect === "revoke-family-before-recording-disposition") {
+                // The family ends before the disposition is recorded, so an owner who looks now sees it ended with none.
+                grant.accessDisabled = true;
+                grant.ended ??= now;
+              }
               return null;
             }
             grant.accessDisabled = true;

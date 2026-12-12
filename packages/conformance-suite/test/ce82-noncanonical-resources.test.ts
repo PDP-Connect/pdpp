@@ -15,7 +15,7 @@ import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 type Detail = Record<string, unknown>;
 
-const ONLY_WHEN = /never asks for resources with several/u;
+const SECOND_HANDLE = /controls\.otherSourceInstance/u;
 const ISSUED_AS_WRITTEN = /noncanonical resource spelling was approved and issued/u;
 const NONCANONICAL = /noncanonical resource spelling/u;
 const CANONICAL = JSON.stringify(SEEDS.compound.components);
@@ -131,10 +131,16 @@ test("7-1403-4 stays a Pass on a server that refuses the noncanonical spelling a
   assert.equal((await outcomeOf("7-1403-4", createAuthorizationStandIn())).outcome, "pass");
 });
 
-test("7-1403-5 is Not verified when the run cannot ask for resources with several handles, and Fail when a stream breaks it", async () => {
+// Since 7a903f5abf the case names a second handle the AS issued (controls.otherSourceInstance) beside resources, so a
+// server that refuses the pairing passes; without a second handle the record stays Not verified.
+test("7-1403-5 passes a refused resources-with-two-handles request, is Not verified with no second handle, and fails when a stream breaks it", async () => {
   const clean = await outcomeOf("7-1403-5", createAuthorizationStandIn());
-  assert.equal(clean.outcome, "not-verified", JSON.stringify(clean));
-  assert.match(JSON.stringify(clean), ONLY_WHEN);
+  assert.equal(clean.outcome, "pass", JSON.stringify(clean));
+  const standIn = createAuthorizationStandIn();
+  const { otherSourceInstance: _secondHandle, ...oneHandleControls } = standIn.controls ?? {};
+  const oneHandle = await outcomeOf("7-1403-5", { ...standIn, controls: oneHandleControls });
+  assert.equal(oneHandle.outcome, "not-verified", JSON.stringify(oneHandle));
+  assert.match(JSON.stringify(oneHandle), SECOND_HANDLE);
   const broken = await outcomeOf(
     "7-1403-5",
     lenient(1, async (response) => {

@@ -19,7 +19,7 @@ import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 const EXPIRY_CASE = "8.15-10/positive-client-context-includes-known-expiry";
 const LOCAL_INPUT = /local[- ]equivalent/iu;
 const TOPOLOGY_INPUT = /applicability\.topology/u;
-const LIFECYCLE_INPUT = /remaining applicable issuance paths/iu;
+const NO_FIXTURE = /could not arrange an isolated lifecycle fixture/iu;
 const EVIDENCE_SOURCE = "Synthetic deployment role manifest";
 const TOPOLOGY = {
   topology: {
@@ -62,21 +62,23 @@ function offlineDeployment(capabilities: LifecycleDeployment["capabilities"], op
   return Object.assign(new SelfTestAdapter(), { lifecycleDeployment: deployment });
 }
 
+// 4c7ad87ba0 removed the shortcut that decided a declared absent path before the fixture opened: a declared absence
+// is now measured on the fixture (discovery does not offer the path and the AS refuses a request on it), so a
+// deployment that cannot open the fixture leaves the case Not verified and the declaration alone exempts nothing.
 for (const path of ["device-code", "token-redelivery"] as const) {
-  test(`a sourced absent ${path} case needs no lifecycle fixture and never exempts D1a-1`, async () => {
+  test(`a sourced absent ${path} case needs the lifecycle fixture to measure the absence, and never exempts D1a-1`, async () => {
     let opened = false;
     const target = offlineDeployment({ [path]: { supported: false, source: EVIDENCE_SOURCE } }, () => {
       opened = true;
       return Promise.resolve(null);
     });
     const run = await runCase(issuanceCase(path), makeContext(target, []));
-    assert.equal(legacyOutcomeName(run.outcome), "not-applicable");
-    assert.equal(opened, false);
-    assert.equal(run.applicability?.condition?.coreLine, 2560);
-    assert.ok(run.applicability?.evidence?.some(({ source }) => source.includes(EVIDENCE_SOURCE)));
+    assert.equal(legacyOutcomeName(run.outcome), "not-verified");
+    assert.equal(opened, true);
+    assert.equal(run.applicability, undefined);
     const judgment = resultAtRecord(run, "D1a-1");
-    assert.equal(judgment.outcome, "error");
-    assert.match(lacking(judgment), LIFECYCLE_INPUT);
+    assert.equal(judgment.outcome, "not-run");
+    assert.match(lacking(judgment), NO_FIXTURE);
   });
 }
 
@@ -206,7 +208,8 @@ test("the existing historical query's observed records are planned separately fr
   const clean = classify(observed, denied, noChange);
   assert.equal(legacyOutcomeName(clean.byRecord["7.21-6"].outcome), "pass");
   assert.equal(legacyOutcomeName(clean.byRecord["7-1714-3"].outcome), "pass");
-  assert.equal(legacyOutcomeName(clean.byRecord["AS-39"].outcome), "not-verified");
+  // The observed arms only; the report gates AS-39 on its component records (SUMMARY_RECORD_COMPONENTS).
+  assert.equal(legacyOutcomeName(clean.byRecord["AS-39"].outcome), "pass");
   const changed = {
     outcome: "fail",
     detail: "A synthetic captured state read contradicted refusal.",

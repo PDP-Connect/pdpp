@@ -25,6 +25,8 @@ import { failedCaseOutcome, legacyRecord } from "./legacy-record-kit.ts";
 const CORE_EVIDENCE_CITATION = /Core (?:4\.7|lines?)/u;
 const MAPPING_ITEM = /mapping item/u;
 const VERIFIER_MUTATED_VALUE = /example independent verifier.*mutated covered value/u;
+const CLIENT_READS = /Client reads without an evidence profile/u;
+const OWNER_READS = /Owner reads without an evidence profile/u;
 const PRIVATE_VALUES = /Visible evidence value|hidden before|hidden after/u;
 
 const mutations = [
@@ -103,8 +105,10 @@ test("the report judges all 13 records on a resources target that produces indep
   for (const row of rows) {
     assert.equal(row.outcome, "pass", `${row.record.id}: ${JSON.stringify(row)}`);
     assert.equal(row.basis, "cases", row.record.id);
-    const wire = JSON.stringify(row);
-    assert.doesNotMatch(wire, PRIVATE_VALUES);
+    // The private copy of each exchange (result.ts `wire`, kept since 4bf9f7262d) holds what the product answered and
+    // never reaches a public view; everything else in the row must not show the hidden values.
+    const shown = JSON.stringify(row, (key, value) => (key === "wire" ? undefined : value));
+    assert.doesNotMatch(shown, PRIVATE_VALUES);
   }
 });
 
@@ -135,7 +139,9 @@ function editRecordReplies(t: TestContext, edit: (row: Record<string, unknown>, 
   });
 }
 
-test("an inventory the adapter supplies never settles the Core-conditioned duties", async () => {
+const DELIVERY = ["4.7-28.1", "4.7-28.2a", "4.7-28.2b", "4.7-28.3", "4.7-28.4", "RS-28a", "RS-28c", "RS-28e"];
+
+test("an inventory the adapter supplies never settles the Core-conditioned duties; only observed reads excuse the delivery duties", async () => {
   const rows = await assessment(undefined, (family) => ({
     ...withoutProfile(family),
     fixture: {
@@ -149,13 +155,47 @@ test("an inventory the adapter supplies never settles the Core-conditioned dutie
   );
   for (const row of rows) {
     // No HTTP answer states which evidence types the product implements, so the adapter's inventory (a label and a
-    // hash) is a claim and leaves the conditional duties Not verified. Only the sampled tombstone is observed.
-    const expected = row.record.id === "RS-28d" ? "pass" : "not-verified";
+    // hash) is a claim and leaves 4.7-8a, 4.7-8b, 4.7-29a and RS-28b Not verified. The delivery duties (Core 459, 466,
+    // 2607) are excused only because the client and owner reads the case made served no evidence item; the tombstone is
+    // observed.
+    const observed = row.record.id === "RS-28d" ? "pass" : "not-verified";
+    const expected = DELIVERY.includes(row.record.id) ? "not-applicable" : observed;
     assert.equal(row.outcome, expected, row.record.id);
     assert.equal(row.basis, "cases", row.record.id);
     if (expected !== "not-verified") {
       assert.match(JSON.stringify(row), CORE_EVIDENCE_CITATION, row.record.id);
     }
+    if (expected === "not-applicable") {
+      const wire = JSON.stringify(row);
+      assert.match(wire, CLIENT_READS, row.record.id);
+      assert.match(wire, OWNER_READS, row.record.id);
+    }
+  }
+});
+
+test("an evidence item on an owner-token read withdraws the delivery excuse: the target serves evidence it did not declare", async (t) => {
+  const owner = new Set<string>();
+  editRecordReplies(t, (row, bearer) => {
+    if (bearer !== null && owner.has(bearer) && row.deleted !== true) {
+      row.evidence = [{ id: "undeclared", type: "urn:example:unknown" }];
+    }
+  });
+  const rows = await assessment(undefined, (family) => {
+    owner.add(`Bearer ${family.ownerToken}`);
+    return withoutProfile(family);
+  });
+  for (const id of DELIVERY) {
+    assert.equal(rows.find(({ record }) => record.id === id)?.outcome, "not-verified", id);
+  }
+});
+
+test("without an owner bearer the delivery duties stay Not verified: owner-token reads are unobserved", async () => {
+  const rows = await assessment(undefined, (family) => {
+    const { ownerToken: _owner, ...rest } = withoutProfile(family);
+    return rest as ResourcesFamily;
+  });
+  for (const id of DELIVERY) {
+    assert.equal(rows.find(({ record }) => record.id === id)?.outcome, "not-verified", id);
   }
 });
 

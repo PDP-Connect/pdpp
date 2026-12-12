@@ -308,7 +308,7 @@ test("Each acceptance duty and permitted refusal cites binding text in its own l
 
 test("The adapter registry distinguishes the prior arrangement hooks from precise product calls", async () => {
   const { adapterMember, ARRANGEMENT_HOOKS } = await import("../src/harness/adapter-members.ts");
-  assert.equal(ARRANGEMENT_HOOKS.size, 33);
+  assert.equal(ARRANGEMENT_HOOKS.size, 34);
   for (const name of ARRANGEMENT_HOOKS) {
     assert.equal(typeof name, "string");
     assert.ok(adapterMember(String(name)), String(name));

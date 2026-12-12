@@ -3228,7 +3228,7 @@
     "AS-28d": "pass|-",
     "AS-29a": "not-run|fixture:grant-and-id-token",
     "AS-29b": "not-run|input:statement-list",
-    "AS-29c": "not-run|fixture:login-and-id-token",
+    "AS-29c": "pass|-",
     "AS-29d": "not-run|fixture:subject-disclosure-choice",
     "AS-29e": "pass|-",
     "AS-2a": "pass|-",

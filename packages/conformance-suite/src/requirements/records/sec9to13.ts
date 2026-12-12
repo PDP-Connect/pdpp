@@ -570,7 +570,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1333,
-      condition: "A companion binding defines a credential that covers several grants",
+      condition: "A companion binding, such as a grant package, can define a credential that covers several grants",
     },
     text: "For Core `data-access` details carried under a companion credential that covers several grants, lets the owner approve or decline each detail of a request on its own.",
   },
@@ -584,7 +584,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 1333,
-      condition: "A companion binding defines a credential that covers several grants",
+      condition: "A companion binding, such as a grant package, can define a credential that covers several grants",
     },
     text: "Under a companion credential that covers several grants, issues one grant for each approved, resolved detail, covering one subject, one source, and one purpose, with its own lifecycle.",
   },
@@ -754,7 +754,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1431,
+      condition: "an OpenID Connect ID Token that the AS issues to the client",
+    },
     text: "Sets ID Token `sub` to the authenticated person's identifier, which is a grantor's identifier when a representative authenticates.",
   },
   {
@@ -1341,7 +1345,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "core-condition", coreLine: 2562, condition: "On security revocation" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2777,
+      condition: "The AS MAY also end a grant for a security reason",
+      capability: "security-ending",
+    },
     text: "On security revocation, shows the owner the ending and its reason and offers the disposition.",
   },
   {
@@ -2318,7 +2327,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2603, condition: "In a separated deployment" },
     text: "Fails a client request with 403 `grant_invalid` when a handle the request needs has no binding or names no stored instance.",
   },
   {
@@ -2453,7 +2462,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2607, condition: "Delivers an `evidence` item" },
     text: "Delivers an `evidence` item only when it implements the item's type, the proof is valid over the served values and authenticates the attester, the item's record binding verifies for the caller, and the item does not widen the disclosure.",
   },
   {
@@ -2473,7 +2482,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2607, condition: "Delivers an `evidence` item" },
     text: "Adds no member to an item, delivers no item with an unresolved local reference, never passes an unchecked item through, and marks no item as verified or unverified.",
   },
   {
@@ -2493,7 +2502,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2607, condition: "Delivers evidence on owner-token reads" },
     text: "Delivers evidence on owner-token reads only for types whose profile supports them.",
   },
   {
@@ -2503,7 +2512,9 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    // A processing permission or credential exists only for a detail that carries one (Core 2552, the condition its
+    // sibling records state); an AS whose metadata advertises none issues neither, so there is nothing to mistake for read authority.
+    trigger: { kind: "core-condition", coreLine: 2552, condition: "For a detail that carries a processing permission" },
     text: "Never treats `processing_permissions` or a processing credential as read authority.",
   },
   {
@@ -3472,7 +3483,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      capability: "packages",
+      coreLine: 2660,
+      condition: "subcases for each supported capability",
+    },
     text: "A answers `erase`.",
   },
   {
@@ -3482,7 +3498,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      capability: "packages",
+      coreLine: 2660,
+      condition: "subcases for each supported capability",
+    },
     text: "B still reads, and its answer is `permitted`.",
   },
   {
@@ -4423,7 +4444,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1820,
+      condition: "A replica or restored store may be unable to show that it includes those events",
+    },
     text: "Queried after the originally scheduled time, the replica returns the authoritative effective instruction or `temporarily_unavailable`, never the old `effective_at` or `stop_use_by`.",
   },
   {
@@ -4443,7 +4468,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      capability: "packages",
+      coreLine: 2660,
+      condition: "subcases for each supported capability",
+    },
     text: "A direct package fan-out sub-call also fails for G.",
   },
   {
@@ -4481,7 +4511,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2686,
+      condition: "the RS retains a positive introspection result computed before revocation, still within its original cache lifetime and applicable read deadline",
+    },
     text: "The restore MUST NOT restart either limit.",
   },
   {
@@ -5248,7 +5282,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2743,
     level: "must-not",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    evidenceMethod: "signed-statement",
     trigger: { kind: "core-condition", coreLine: 2743, condition: "On upgrade" },
     text: "On upgrade, an implementation MUST NOT infer family linkage for an existing bearer.",
   },
@@ -5257,7 +5291,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2743,
     level: "must",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    evidenceMethod: "signed-statement",
     trigger: {
       kind: "core-condition",
       coreLine: 2743,
@@ -5270,7 +5304,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2743,
     level: "must",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    evidenceMethod: "signed-statement",
     trigger: {
       kind: "core-condition",
       coreLine: 2743,

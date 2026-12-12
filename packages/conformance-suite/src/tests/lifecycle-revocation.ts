@@ -1,15 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { MeasuredBuild } from "../harness/answering-build.ts";
+import { comparisonNote, measureAnsweringBuild } from "../harness/answering-build.ts";
+import { withExchangeLog } from "../harness/case-exchanges.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
+import { replicaAbsent } from "./lifecycle-absent-path.ts";
 import {
-  capabilityAbsent,
   endedAsAnswered,
   entry,
   firstUnbound,
@@ -173,29 +177,28 @@ const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
 const CRASH_SEAMS =
   "The lifecycle deployment adapter's crashAfterRetainingRevocation and restartAfterRevocationCrash members, with revokeToken and ownerReview";
 /**
- * Core 2783 states what the AS retains before any effect and the order of its writes. The retry re-sends the same
- * scope, disposition and reported_at, so a completed retry cannot show they were retained; the implementer states it.
+ * Core 2783 states what the AS retains before any effect and the order of its writes. Neither is read from the AS's
+ * account: the retry the crash case sends is the same request, so that case alone cannot show what was retained. Two
+ * more observations through the ordinary routes do. S10-revocation-17: between the interruption and the retry, the
+ * family is not ended without the disposition (it is untouched, or ended with the disposition recorded). S10-revocation-16:
+ * a retry that carries another disposition and another reported_at does not replace what the AS retained; the
+ * interrupted request finishes with its own disposition and receipt time. Both are samples of one interruption.
  */
-const RETENTION_STATEMENT =
-  "The implementer's statement of the complete grant scope (including grants already ended or consumed), disposition, reported_at and credential binding it durably retains before applying any effect of a revocation request: a retry re-sends the same values, so the crash-and-retry exchange alone cannot show they were retained";
-const ORDERING_STATEMENT =
-  "The implementer's statement of the transaction ordering that records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it: no exchange shows internal write order";
-
-const crashRecords = (p47: CaseVerdict, retention: string, ordering: string): Record<string, CaseVerdict> => ({
+const crashRecords = (
+  p47: CaseVerdict,
+  retention: CaseVerdict,
+  ordering: CaseVerdict
+): Record<string, CaseVerdict> => ({
   "P4-7": p47,
-  "S10-revocation-16": notRun(reason.input(INPUT.implementationStatement, retention)),
-  "S10-revocation-17": notRun(reason.input(INPUT.implementationStatement, ordering)),
+  "S10-revocation-16": retention,
+  "S10-revocation-17": ordering,
 });
 
 /** One reason for every record when the case stopped before the variant ran. */
 function crashUnverified(detail: string, need: Reason<NeedCode>): CaseVerdict {
   return {
     ...notRun({ ...need, text: detail }),
-    byRecord: crashRecords(
-      notRun(need),
-      `${need.text}; then ${RETENTION_STATEMENT}`,
-      `${need.text}; then ${ORDERING_STATEMENT}`
-    ),
+    byRecord: crashRecords(notRun(need), notRun(need), notRun(need)),
   };
 }
 
@@ -204,7 +207,7 @@ const crashAndRetry = lifecycleCase(
   "P4-revocation-completes-after-durable-request-crash",
   "P4. An authenticated delete request interrupted after durable retention completes on retry with the same credential and receipt time.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, deployment) => {
     if (
       !(
         fixture.revokeToken &&
@@ -250,6 +253,10 @@ const crashAndRetry = lifecycleCase(
     }
     await advance(fixture, clock, clock.T0 + 4 * clock.HOUR);
     await fixture.restartAfterRevocationCrash();
+    // The state the owner and the client would see between the interruption and the retry: a lifecycle read, no effect.
+    // The suite keeps its own record of that reply; S10-revocation-17 is decided on it.
+    const { value: beforeResponse, exchanges: beforeExchanges } = await withExchangeLog(() => query(grant));
+    const beforeRetry = entry(beforeResponse, grant);
     const retry = await fixture.revokeToken(grant.refreshToken, "refresh_token", request);
     const after = await query(grant);
     const entryAfter = entry(after, grant);
@@ -261,9 +268,139 @@ const crashAndRetry = lifecycleCase(
       !(await receiptMatches(fixture, grant, choseAt))
         ? fail("Restart lost the authenticated request or retry reset its original receipt clock.", [after.evidence])
         : pass([after.evidence]);
-    return { ...verdict, byRecord: crashRecords(verdict, RETENTION_STATEMENT, ORDERING_STATEMENT) };
+    const ordering = onRecordedReplies(recordedBeforeEnded(beforeRetry, verdict), beforeExchanges, beforeResponse.evidence);
+    const retention = await retainedNotReplaced(fixture, query, clock, request, choseAt);
+    // Once, after the last deciding reply: the build the answering server reports, against the run's declared build.
+    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+    return {
+      ...verdict,
+      byRecord: crashRecords(verdict, boundToBuild(retention, build), boundToBuild(ordering, build)),
+    };
   }
 );
+
+/**
+ * S10-revocation-16 and -17 pass only on product provenance for the replies that decide them: the suite holds its own
+ * record of those replies (the HTTP exchanges it captured while the case ran), and the server that gave them reports
+ * the build the run declares (`boundToBuild`). Records without either stay not run; they can still show a defect. The
+ * deciding replies are kept as the pass's evidence.
+ */
+function onRecordedReplies(verdict: CaseVerdict, recorded: readonly Evidence[], read?: Evidence): CaseVerdict {
+  if (verdict.outcome !== "pass") {
+    return verdict;
+  }
+  if (recorded.length === 0) {
+    return notRun(
+      reason.fixture(
+        "recorded-deciding-replies",
+        "The suite's own record of the product replies that decide this record"
+      )
+    );
+  }
+  return pass([...(verdict.evidence ?? []), ...recorded, ...(read ? [read] : [])]);
+}
+
+/**
+ * The binding of a pass to the product: the build the answering server reports equals the run's declared build. Equal
+ * keeps the pass and records the comparison on it; different, absent or only declared by the launcher leaves the record
+ * not run with the comparison as the reason. A failure stands whatever the build: the binding only withholds a pass.
+ */
+function boundToBuild(verdict: CaseVerdict, build: MeasuredBuild): CaseVerdict {
+  if (verdict.outcome !== "pass") {
+    return verdict;
+  }
+  const note = comparisonNote(build.comparison);
+  const health = build.evidence ? [build.evidence] : [];
+  if (build.comparison.kind === "equal") {
+    return {
+      outcome: "pass",
+      evidence: [...(verdict.evidence ?? []), ...health],
+      observation: { kind: "adapter-observed", provenanceNote: note },
+    };
+  }
+  return notRun(
+    reason.control(
+      build.comparison.kind === "absent" && !build.comparison.declared
+        ? "lifecycleDeployment.declaredBuild"
+        : "lifecycleDeployment.observationFor.answeringBuild",
+      `A build identity reported by the server that gave the deciding replies and equal to the run's declared build. ${note}`
+    ),
+    health
+  );
+}
+
+/**
+ * S10-revocation-17: before the retry, the interrupted request has either had no effect (the family still reads) or
+ * ended the family with the disposition already recorded. Ended with no disposition is the ordering Core 2783 forbids.
+ */
+function recordedBeforeEnded(beforeRetry: ReturnType<typeof entry>, completed: CaseVerdict): CaseVerdict {
+  if (!decodedLifecycle(beforeRetry)) {
+    return inconclusive("The lifecycle answer between the interruption and the retry could not be decoded.");
+  }
+  if (beforeRetry.read_state !== "active" && beforeRetry.held_data !== "erase") {
+    return fail(
+      "The family was ended by the interrupted revocation request before its delete disposition was recorded: the lifecycle answer between the interruption and the retry read " +
+        `${String(beforeRetry.read_state)} with held_data ${String(beforeRetry.held_data)}.`
+    );
+  }
+  return completed.outcome === "pass"
+    ? pass(completed.evidence)
+    : inconclusive("The interrupted request did not complete on retry, so the order of its effects is not decided.");
+}
+
+/**
+ * S10-revocation-16: a second interruption; the retry carries another disposition and another reported_at. A retry may
+ * only finish the recorded operation (Core 2783), so the grant must end with the retained delete and the retained receipt
+ * time, whether the AS finishes at that retry or refuses it and finishes at the matching one.
+ */
+async function retainedNotReplaced(
+  fixture: LifecycleFixture,
+  query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
+  clock: Awaited<ReturnType<typeof lifecycleClock>>,
+  request: { readonly disposition: "delete"; readonly reportedAt: number },
+  choseAt: number
+): Promise<CaseVerdict> {
+  if (!(fixture.revokeToken && fixture.crashAfterRetainingRevocation && fixture.restartAfterRevocationCrash)) {
+    return notRun(reason.control("lifecycleDeployment.open.crashAfterRetainingRevocation", CRASH_SEAMS));
+  }
+  const grant = await fixture.issue({ refresh: true });
+  if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
+    return notRun(reason.fixture("live-refresh-family-for-retry", "A live refresh family for the second interruption"));
+  }
+  await fixture.crashAfterRetainingRevocation();
+  if ((await fixture.revokeToken(grant.refreshToken, "refresh_token", request)) !== null) {
+    return notRun(
+      reason.fixture(
+        "interruption-before-revocation-response",
+        "An interruption from crashAfterRetainingRevocation that ends the revocation request before its response"
+      )
+    );
+  }
+  await fixture.restartAfterRevocationCrash();
+  const other = { disposition: "keep" as const, reportedAt: choseAt + clock.HOUR };
+  const revokeToken = fixture.revokeToken;
+  const refreshToken = grant.refreshToken;
+  // The two retries and the read after them decide the record; the suite keeps its own record of each reply.
+  const { value: decided, exchanges: deciding } = await withExchangeLog(async () => {
+    const different = await revokeToken(refreshToken, "refresh_token", other);
+    const matching = await revokeToken(refreshToken, "refresh_token", request);
+    return { different, matching, after: await query(grant) };
+  });
+  const { different, matching, after } = decided;
+  const entryAfter = entry(after, grant);
+  if (entryAfter.read_state !== "revoked" && (matching !== 200 || supersededRevocationUndecided(different))) {
+    return inconclusive("Neither the retry with other values nor the matching retry finished the interrupted request.");
+  }
+  return entryAfter.read_state !== "revoked" ||
+    entryAfter.held_data !== "erase" ||
+    !objectInstruction(entryAfter) ||
+    !(await receiptMatches(fixture, grant, choseAt))
+    ? fail(
+        "A retry carrying another disposition and reported_at replaced what the AS had durably retained: the grant did not end with the retained delete and the retained receipt time.",
+        [...deciding, after.evidence]
+      )
+    : onRecordedReplies(pass([after.evidence]), deciding);
+}
 
 function objectInstruction(entryResult: Readonly<Record<string, unknown>>): boolean {
   return typeof entryResult.erasure === "object" && entryResult.erasure !== null;
@@ -275,7 +412,7 @@ const durableFamilyRevocation = lifecycleCase(
   "The AS keeps an acknowledged family revocation, its original erasure instruction and the owner's receipt through replica takeover and durable restart.",
   "adapter-observed",
   async (fixture, query, deployment) => {
-    const absent = capabilityAbsent(deployment, "lifecycle-replica");
+    const absent = await replicaAbsent(fixture, deployment);
     if (absent) {
       return absent;
     }

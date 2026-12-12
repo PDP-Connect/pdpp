@@ -48,6 +48,8 @@ import {
 } from "./case-exchanges.ts";
 import type { StopOutcome } from "./case-stop.ts";
 import { CaseStop, isStop, stop, stopEvidence, stopOutcomeOf } from "./case-stop.ts";
+import type { CaseTimeLimit } from "./case-time-limit.ts";
+import { startCaseTimeLimit } from "./case-time-limit.ts";
 import type { ClientUnderTest } from "./client-adapter.ts";
 import { controlCallsOf, withControlCallLog } from "./control-calls.ts";
 import { CORE_QUERY_BASE, CORE_QUERY_ROUTES, RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
@@ -70,6 +72,11 @@ export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
  */
 export interface FamilyCase<Kind extends keyof FamilyAdapters> {
   readonly caseId: string;
+  /**
+   * A time limit for a case whose honest wait is longer than the runner's generic one (case-time-limit.ts), with the
+   * reason in the case. Absent: the generic limit.
+   */
+  readonly timeLimitMs?: number;
   readonly family: Kind;
   /**
    * Records in `unjudged` that stay Not run until the TARGET exposes an input the suite cannot supply itself (a
@@ -77,6 +84,12 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
    * `unjudged` is one this suite could still observe and has not: that is a suite error.
    */
   readonly recordNeeds?: Readonly<Record<string, Reason<NeedCode>>>;
+  /**
+   * Records in `recordNeeds` whose need is the implementer's statement (`input:statement-list`) and whose case
+   * observed and passed the part it can see. That pass is kept as measured, marked `observedPass`, so a statement
+   * covers only the part no exchange shows. A failure still stands as the failure it was.
+   */
+  readonly statementResidue?: readonly string[];
   readonly requirements: CaseRecords;
   run: (family: FamilyAdapters[Kind], context?: FamilyRunContext) => Promise<AssertionOutcome | PerRecordOutcomes>;
   /** Bound the credit a successful oracle earns for an individual record. */
@@ -157,22 +170,28 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
   context: FamilyRunContext
 ) {
   const run = async () => {
-    // A case the target runs on its own disposable server reads that server's family, never the measured one.
-    const opened = context.disposableTarget?.matches(testCase.caseId)
-      ? await outsideCaseLog(() => context.disposableTarget!.open(testCase.caseId))
-      : undefined;
+    // One time limit covers opening, arranging and running the case; closing the disposable server runs after it.
+    const limit = startCaseTimeLimit(testCase.caseId, testCase.timeLimitMs, "family");
+    let opened: Awaited<ReturnType<NonNullable<FamilyRunContext["disposableTarget"]>["open"]>> | undefined;
     try {
-      await opened?.arrange?.();
-      const used = opened ? (opened.adapter.families?.[testCase.family] as FamilyAdapters[Kind] | undefined) : family;
-      if (!used) {
-        throw stop.control(`families.${testCase.family}`, "The disposable server supplies no such family adapter.");
-      }
-      // A target whose store outlives one case returns it to the fixture first (see ResourcesFamily.beforeCase).
-      if ("beforeCase" in used && typeof used.beforeCase === "function") {
-        await used.beforeCase();
-      }
-      return await testCase.run(used, opened ? opened.adapter : context);
+      return await limit.within(async () => {
+        // A case the target runs on its own disposable server reads that server's family, never the measured one.
+        opened = context.disposableTarget?.matches(testCase.caseId)
+          ? await outsideCaseLog(() => context.disposableTarget!.open(testCase.caseId))
+          : undefined;
+        await opened?.arrange?.();
+        const used = opened ? (opened.adapter.families?.[testCase.family] as FamilyAdapters[Kind] | undefined) : family;
+        if (!used) {
+          throw stop.control(`families.${testCase.family}`, "The disposable server supplies no such family adapter.");
+        }
+        // A target whose store outlives one case returns it to the fixture first (see ResourcesFamily.beforeCase).
+        if ("beforeCase" in used && typeof used.beforeCase === "function") {
+          await used.beforeCase();
+        }
+        return await testCase.run(used, opened ? opened.adapter : context);
+      });
     } finally {
+      limit.end();
       await opened?.close();
     }
   };
@@ -339,7 +358,8 @@ async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
         caseId,
         outcome.byRecord[record.id],
         leftUnobserved(testCase, record.id),
-        testCase.caseId
+        testCase.caseId,
+        testCase.statementResidue?.includes(record.id) === true
       );
     }
     const unobserved = leftUnobserved(testCase, record.id);
@@ -389,7 +409,8 @@ function perRecordAssertion(
   caseId: string,
   own: AssertionOutcome | undefined,
   unobserved: StopOutcome | undefined,
-  familyCaseId: string
+  familyCaseId: string,
+  statementResidue = false
 ): AssertionResult {
   if (own && isSourcedFailure(own)) {
     return recordOutcome(record, caseId, own);
@@ -399,6 +420,16 @@ function perRecordAssertion(
     return recordOutcome(record, caseId, own);
   }
   if (unobserved !== undefined) {
+    // The case saw and passed the part it can; the rest is the implementer's statement. Keep the pass as measured.
+    if (
+      statementResidue &&
+      own?.outcome === "pass" &&
+      unobserved.outcome === "not-run" &&
+      unobserved.reason.code === `input:${INPUT.statementList}` &&
+      hasNamedObservation(own)
+    ) {
+      return { caseId, ...unobserved, evidence: own.evidence, observedPass: true };
+    }
     return { caseId, ...unobserved };
   }
   if (own === undefined) {
@@ -827,7 +858,12 @@ const optionalEvidence = (evidence: readonly Evidence[] | undefined) => (evidenc
 async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: CaseContext): Promise<CaseResult> {
   const disposable = rawContext.adapter.disposableTarget;
   if (!disposable?.matches(conformanceCase.caseId)) {
-    return runCaseOn(conformanceCase, rawContext);
+    const limit = startCaseTimeLimit(conformanceCase.caseId);
+    try {
+      return await runCaseOn(conformanceCase, rawContext, limit);
+    } finally {
+      limit.end();
+    }
   }
   // This case runs on the target's own disposable server, never the measured one.
   const startedAt = Date.now();
@@ -843,26 +879,30 @@ async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: C
       durationMs: Date.now() - startedAt,
     };
   };
-  let opened: Awaited<ReturnType<typeof disposable.open>>;
+  // One time limit covers opening, arranging and running the case; closing the disposable server runs after it.
+  const limit = startCaseTimeLimit(conformanceCase.caseId);
+  let opened: Awaited<ReturnType<typeof disposable.open>> | undefined;
   try {
-    opened = await outsideCaseLog(() => disposable.open(conformanceCase.caseId));
-  } catch (error) {
-    return unarranged(error);
-  }
-  try {
-    let streams = opened.streams;
+    let streams: readonly SeededStream[];
     try {
-      streams = (await opened.arrange?.()) ?? streams;
+      opened = await limit.within(() => outsideCaseLog(() => disposable.open(conformanceCase.caseId)));
+      const arrangeOpened = opened.arrange?.bind(opened);
+      streams = (arrangeOpened && (await limit.within(arrangeOpened))) ?? opened.streams;
     } catch (error) {
       return unarranged(error);
     }
-    return await runCaseOn(conformanceCase, { ...makeContext(opened.adapter, streams), observationScope: {} });
+    return await runCaseOn(conformanceCase, { ...makeContext(opened.adapter, streams), observationScope: {} }, limit);
   } finally {
-    await opened.close();
+    limit.end();
+    await opened?.close();
   }
 }
 
-async function runCaseOn(conformanceCase: ConformanceCase, rawContext: CaseContext): Promise<CaseResult> {
+async function runCaseOn(
+  conformanceCase: ConformanceCase,
+  rawContext: CaseContext,
+  limit: CaseTimeLimit
+): Promise<CaseResult> {
   const context: CaseContext = { ...rawContext, adapter: guardArrangement(rawContext.adapter) };
   assertCaseScope(conformanceCase);
   const startedAt = Date.now();
@@ -903,7 +943,7 @@ async function runCaseOn(conformanceCase: ConformanceCase, rawContext: CaseConte
       context.adapter.baseUrl,
       context.adapter.queryBase,
       context.adapter.wellKnownPath,
-      () => conformanceCase.run(context),
+      () => limit.within(() => conformanceCase.run(context)),
       context.adapter.authorizationServerUrl
     );
   } catch (error) {

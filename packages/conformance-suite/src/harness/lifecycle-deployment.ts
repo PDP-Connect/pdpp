@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { DeclaredBuild } from "./answering-build.ts";
+import type { OwnerNoticeReading } from "../tests/owner-notice-observation.ts";
 import type { ProseReadings } from "../tests/prose-reading.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { ControlBindingV1, RestorePath } from "../controls/v1.ts";
@@ -77,6 +79,12 @@ export interface DurabilityStatement {
  * The adapter read the owner surfaces and found no durability statement on any of them. The reads are ordinary
  * requests the adapter made, so the case's exchange recorder holds them. `ownerSurfacesRead` names each surface read.
  */
+/** Where the AS's history files live, as the operator read it from the machine. */
+export interface HistoryStorageDevices {
+  /** Each file the history is kept in, with the device it is on and what was read to learn that. */
+  readonly files: readonly { readonly name: string; readonly device: string; readonly read: string }[];
+}
+
 export interface OwnerSurfacesCarryNoStatement {
   readonly absent: true;
   readonly ownerSurfacesRead: readonly string[];
@@ -115,12 +123,15 @@ export interface LifecycleErasureEvidence {
     readonly statements: readonly string[];
   } | null>;
   /**
-   * Independent review of the exact words the owner's delete surface showed for one grant, which the case's own
-   * check could not match to Core 1652's statements. Return true when the words state what Core 1652 requires for
-   * `delete` and contradict none of it, false for an observed omission or contradiction, and null when no review of
-   * exactly these words exists. The target's claim of conformance does not stand in for the review.
+   * A recorded independent reading of the exact words the owner's delete surface showed for one grant, which the
+   * case's own check could not match to Core 1652's statements. The reading carries the verdict (true when the words
+   * state what Core 1652 requires for `delete` and contradict none of it, false for an observed omission or
+   * contradiction), the sha256 of the exact text read, and the reader, who is never the kit author. Return null when
+   * no reading of exactly these words exists. A bare boolean, a reading keyed to other words and a reading with no
+   * independent reader are not readings: the suite leaves the record Not run. The target's claim of conformance does
+   * not stand in for the reading.
    */
-  reviewOwnerDeleteNotice?: (grantId: string, renderedText: string) => Promise<boolean | null>;
+  reviewOwnerDeleteNotice?: (grantId: string, renderedText: string) => Promise<OwnerNoticeReading | null>;
   ownerNotice?: (grantId: string) => Promise<{
     readonly grantId: string;
     readonly coveredFields: readonly string[];
@@ -194,6 +205,11 @@ export interface LifecyclePackageFixture {
 }
 
 export interface RecoveryReview {
+  /**
+   * The owner's own read of the review page, with its request. A verdict about what the page shows cites it, so the
+   * exchange it rests on is the page read and not the request that opened the review.
+   */
+  readonly exchange?: CapturedExchange;
   readonly grants: readonly {
     readonly grantId: string;
     readonly clientId: string;
@@ -226,6 +242,19 @@ export interface LifecycleRecoveryProbe {
       readonly request?: CapturedRequest;
       readonly approved?: { readonly clientId: string; readonly grantIds: readonly string[] };
       readonly retained?: { readonly clientId: string; readonly grantIds: readonly string[] };
+      /**
+       * The adapter declares that the deployment keeps one stored row as both the approval artifact and the retained
+       * consent evidence (Core 1806). `approved` is then that row read back through the token route, and no second,
+       * independent retained capture exists. Only with this declaration may the case judge on `approved` alone.
+       */
+      readonly oneStoredRow?: true;
+      /** The token endpoint's reply when the approving client redeemed the code: the read-back `approved` comes from. */
+      readonly redemption?: CapturedExchange;
+      /**
+       * A fresh code from a second approval of the same review, redeemed as a different registered client with the same
+       * redirect URI and verifier. It shows whether the stored client binding holds.
+       */
+      readonly foreignRedemption?: CapturedExchange & { readonly clientId: string };
     }>;
   }>;
 }
@@ -364,6 +393,22 @@ export interface LifecycleFixture {
    * write can take effect. Observe the boundary separately.
    */
   failNextChildWrite?: (grantId: string, mode?: "interrupt") => Promise<void>;
+  /**
+   * Make the product's record of the next owner action taken while its history is unavailable fail to write, for that one
+   * request only. The fault is made from outside the product (the file the record is kept in), never by product code.
+   */
+  failNextPendingActionWrite?: () => Promise<void>;
+  /**
+   * True when, for the request after `failNextPendingActionWrite`, the operator's own tracer shows the product's write of
+   * that record failing as made. False when it shows no such failure, and then the request decided nothing.
+   */
+  observePendingActionWriteFailure?: () => Promise<boolean>;
+  /**
+   * The device each file the AS keeps its authorization history in is on, read by the operator from outside the product
+   * on the machine the deployment runs on (a file's own `st_dev`; for a file the product has not yet created, its
+   * directory's, which is where the product creates it). Never read from the product's own words.
+   */
+  historyStorageDevices?: () => Promise<HistoryStorageDevices | null>;
   /** Cause the next terminal-event currency/durability evidence write to fail before it can be acknowledged. */
   failNextTerminalEvidenceWrite?: () => Promise<void>;
   /** Freeze a disposable replica at its current history without changing the authoritative service. */
@@ -396,6 +441,12 @@ export interface LifecycleFixture {
   /** Issue through the disposable old writer, using its linked or legacy unlinked storage contract. */
   issueLegacyFamily?: (linkage: "linked" | "unlinked") => Promise<LifecycleGrantFixture | null>;
   issuePackage?: () => Promise<LifecyclePackageFixture | null>;
+  /**
+   * The AS's own reply to a request for a package (one authorization naming several grant details), as received:
+   * the URL asked, the status and the decoded body. The reply of an AS with no packages is a refusal; one that
+   * issues packages answers with a grant, so the reply is the product's own measure of whether packages exist.
+   */
+  packageRequestReply?: () => Promise<{ readonly url: string; readonly status: number; readonly body: unknown } | null>;
   /** Remove the actual terminal-event history through a declared detected failure path. */
   loseHistory?: () => Promise<void>;
   /** RFC 8414 metadata of the isolated, consenting fixture's authorization server. */
@@ -469,6 +520,11 @@ export interface LifecycleFixture {
   /** Exact redirect URI registered for the ordinary authorization control, including its query. */
   readonly registeredRedirectUri?: string;
   restartAfterRevocationCrash?: () => Promise<void>;
+  /**
+   * Kill the disposable service the way a crash does (no chance to finish a write or flush), then start it again on the
+   * same durable state. A case calls it right after an answer, so what the answer disclosed must already be stored.
+   */
+  restartAfterCrash?: () => Promise<void>;
   /** Stop the disposable service, discard volatile state, and reopen the latest durable history. */
   restartFromDurableHistory?: () => Promise<void>;
   /** Re-establish ordered history through the declared recovery mechanism. */
@@ -499,6 +555,11 @@ export interface LifecycleFixture {
    * answered it at the step it ended on. It issues what the server issues; nothing is forged.
    */
   issueAttempt?: () => Promise<CapturedExchange>;
+  /**
+   * The health route of the server this fixture runs (GET, no credential). The suite reads the build that server reports
+   * there and compares it to the deployment's `declaredBuild`.
+   */
+  readonly healthUrl?: string;
   /** Independently configured ordinary RFC 7009 URL in this disposable namespace. */
   readonly revocationUrl?: string;
   /** Use the ordinary revocation endpoint. null means the process or transport was interrupted before a response. */
@@ -566,6 +627,12 @@ export interface LifecycleDeployment extends DeploymentObservation {
   readonly proseReadings?: ProseReadings;
   /** Narrow the declared probe labels to the surfaces and failure domains of one assertion. */
   observationFor?: (caseId: string) => Omit<DeploymentObservation, "adapterId">;
+  /**
+   * The build the run declares it measured for this server (its subject pin: commit and dirty flag), computed by the run
+   * from the tree it booted, not from the server. A pass that must describe the product compares it to the build the
+   * answering server reports (`LifecycleFixture.healthUrl`).
+   */
+  readonly declaredBuild?: DeclaredBuild;
   /**
    * Open a disposable fixture. `lifetimes` asks the deployment to start its own server with those short lifetimes (see
    * {@link DeploymentLifetimes}); a case asks for it only when the product runs on its real clock and the case waits a

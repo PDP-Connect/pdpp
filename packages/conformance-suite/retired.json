@@ -2,13 +2,12 @@
   {
     "retired": "legacy:AS-34/localized-consent-selects-owner-request-or-default-language",
     "replacedBy": [
-      "family:AS-34a/authorization-family-localized-display-binding"
+      "family:AS-34a/authorization-family-localized-display-binding",
+      "family:6.R1057-1/authorization-family-server-access-mode-prose-and-language"
     ],
-    "reason": "Superseded by the AS-34a family case, per the quality lead's mapping of this legacy case.",
-    "records": [
-      "6.5-1"
-    ],
-    "status": "not retired: record 6.5-1 uncovered"
+    "reason": "Superseded by the AS-34a family case, per the quality lead's mapping of this legacy case. Since 2d70eea39f the family case server-access-mode-prose-and-language decides 6.5-1, which this legacy case used to cover.",
+    "records": [],
+    "status": "not retired: the registry links no Core record to this legacy case any more, so check-retired cannot show coverage; remove the legacy case instead"
   },
   {
     "retired": "legacy:AS-16/declaration-equivocation-refused-and-prior-content-retained",
@@ -51,8 +50,9 @@
       "family:AS-23a/authorization-family-same-revision-representative-approval"
     ],
     "reason": "Superseded by the 7.5-1d case, per the quality lead's mapping of this legacy case.",
-    "records": [],
-    "status": "not retired: the registry links no Core record to this legacy case, so coverage cannot be shown"
+    "records": [
+      "7.5-1d"
+    ]
   },
   {
     "retired": "legacy:AS-23/each-listed-grantor-approves-the-same-final-revision-before-issuance",
@@ -60,7 +60,8 @@
       "family:AS-23a/authorization-family-same-revision-representative-approval"
     ],
     "reason": "Superseded by the AS-23a family case, per the quality lead's mapping of this legacy case.",
-    "records": [],
-    "status": "not retired: the registry links no Core record to this legacy case, so coverage cannot be shown"
+    "records": [
+      "AS-23a"
+    ]
   }
 ]

@@ -281,6 +281,8 @@ test("AS-14 reports an unregistered advertisement independently from reserved-pe
     "AS-14c": "pass",
     "6.8-1": "pass",
     "6.8-2": "pass",
+    // Since 672d4e9905, 6.8-3 (Core 1144) also reads the advertisement: an unregistered advertised permission fails it.
+    "6.8-3": "fail",
     ...Object.fromEntries(PROCESSING_ABSENCE_RECORDS.map((id) => [id, "not-verified"])),
   });
 });
@@ -300,14 +302,18 @@ test("AS-14 leaves a rate-limited reserved-permission probe not-verified", async
     },
   };
   const results = await runLegacyFamilyAssertions(found("AS-14a"), { families: { authorization: family } });
-  // Every record the rate-limited probes decide reads Not verified. AS-14b is judged on the metadata alone (Core 2527):
-  // the supported stand-in advertises a permission with no registered definition, which a rate limit cannot excuse.
-  const probeJudged = results.filter(({ caseId }) => !caseId.endsWith("@AS-14b"));
+  // Every record the rate-limited probes decide reads Not verified. AS-14b (Core 2527) and, since 672d4e9905, the
+  // advertise half of 6.8-3 (Core 1144) are judged on the metadata: the supported stand-in advertises a permission with
+  // no registered definition, which a rate limit cannot excuse.
+  const metadataJudged = ["@AS-14b", "@6.8-3"];
+  const probeJudged = results.filter(({ caseId }) => !metadataJudged.some((suffix) => caseId.endsWith(suffix)));
   assert.ok(
     probeJudged.length > 0 && probeJudged.every(({ outcome }) => outcome === "not-verified"),
     JSON.stringify(results)
   );
-  assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@AS-14b"))?.outcome), "fail");
+  for (const suffix of metadataJudged) {
+    assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith(suffix))?.outcome), "fail", suffix);
+  }
 });
 
 for (const status of [400, 429]) {
@@ -419,12 +425,12 @@ test("AS-21 observes the fixture's structured persisted-state rejection with and
   );
 });
 
-test("historical narrowing injection witnesses AS-46c, not unexercised security revocation", async () => {
+test("historical narrowing injection witnesses AS-46c", async () => {
   const family = createAuthorizationStandIn();
-  family.fault("AS-46a");
-  const results = await runLegacyFamilyAssertions(found("AS-46a"), { families: { authorization: family } });
-  assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@AS-46a"))?.outcome), "not-verified");
-  assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@AS-46c"))?.outcome), "fail");
+  family.fault("AS-46c");
+  const results = await runLegacyFamilyAssertions(found("AS-46c"), { families: { authorization: family } });
+  assert.equal(results.length, 1);
+  assert.equal(legacyOutcomeName(results[0]?.outcome), "fail");
 });
 
 test("AS-14 pass records the decoded selection refusal as its evidence, and an accepted reserved permission still fails", async () => {

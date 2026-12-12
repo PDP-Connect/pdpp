@@ -44,6 +44,9 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import type { AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import { observeProcessingAdvertisement } from "./authorization-server.ts";
+import { processingAdvertisementAbsent, UNREGISTERED_PROCESSING_PERMISSION } from "./authorization-profile-absence.ts";
+import { reachedReview } from "./selection-validation.ts";
 
 const NO_STAGING_HOOK =
   "The adapter cannot stage an authorization request short of approval, so the final approval artifact is not observable. This needs a harness hook, not a different assertion.";
@@ -730,6 +733,70 @@ function reviewLifecycleTerms(
   return undefined;
 }
 
+/**
+ * The processing-permission arm of clause 7.2-7. Core 1144: an absent or empty `pdpp_processing_permissions_supported`
+ * means the AS supports none, so an approval binds no processing permission for its artifact to state. That metadata is
+ * a claim; the arm is read as not applicable (Core 2660) only when the server also refuses an ordinary request that adds
+ * a processing permission no registration defines (Core 1126) with `invalid_authorization_details`, beside the same
+ * request without it reaching review. Then this returns undefined, and the case keeps the verdict its resources arm
+ * measured. Any other answer leaves the case Not run: an advertised permission needs a processing grant this case does
+ * not arrange.
+ */
+async function processingArtifactArm(
+  adapter: TargetAdapter,
+  stream: { readonly name: string } | undefined
+): Promise<CaseVerdict | undefined> {
+  if (!adapter.authorizationServerUrl) {
+    return notRun(
+      reason.control("authorizationServerUrl", "The authorization server metadata, to read its processing permissions.")
+    );
+  }
+  const advertised = await observeProcessingAdvertisement(adapter.authorizationServerUrl);
+  if (!advertised) {
+    return notRun(
+      reason.control("authorizationServerUrl", "The authorization server's metadata document is unobserved.")
+    );
+  }
+  if (!processingAdvertisementAbsent({ pdpp_processing_permissions_supported: advertised.permissions })) {
+    return notRun(
+      reason.fixture(
+        "processing-profile-control",
+        "A processing grant for the artifact's processing-permission arm: the metadata does not show that no processing permission is supported."
+      )
+    );
+  }
+  const submitSelection = adapter.submitSelection?.bind(adapter);
+  if (!(stream && submitSelection)) {
+    return notRun(
+      reason.control(
+        "submitSelection",
+        "A seeded stream and submitSelection, to observe that the server refuses a processing permission no registration defines."
+      )
+    );
+  }
+  const ordinary = { streams: [{ name: stream.name, fields: ["*"] }] };
+  const control = await arrange("ordinary selection (positive control)", () => submitSelection(ordinary));
+  const probe = await decidingRun(() =>
+    submitSelection({ ...ordinary, processingPermissions: [UNREGISTERED_PROCESSING_PERMISSION] })
+  );
+  if (
+    control &&
+    reachedReview(control) &&
+    probe &&
+    !reachedReview(probe) &&
+    probe.status === 400 &&
+    probe.errorCode === "invalid_authorization_details"
+  ) {
+    return undefined;
+  }
+  return notRun(
+    reason.fixture(
+      "processing-refusal-probe",
+      "The server did not refuse a request for an unregistered processing permission with invalid_authorization_details beside an ordinary request that reached review, so the metadata alone does not show that no processing authority is issued."
+    )
+  );
+}
+
 export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-54/private-ineligibility-looks-like-owner-decline",
@@ -911,6 +978,51 @@ export const CONSENT_ARTIFACT_CASES: readonly ConformanceCase[] = [
       return different
         ? fail(`The ${different.label} did not bind exactly the displayed member, string, and language.`)
         : pass();
+    },
+  },
+  // ----------------------------------------------------------------- 7.2-7 ---
+  {
+    caseId: "AS-15/final-approval-artifact-carries-requested-resources",
+    requirementId: "AS-15",
+    assertion:
+      "The final approval artifact for a request that names resources on a stream carries exactly those resources on that stream, and binds no processing permission when the server issues none.",
+    async run({ adapter, streams }) {
+      const wanted = adapter.resourceSelection;
+      if (!wanted) {
+        return notRun(
+          reason.control(
+            "resourceSelection",
+            "A stream whose declaration accepts resources selection, with one canonical resource key, to request resources on."
+          )
+        );
+      }
+      const staged = await stagedArtifact(adapter, {
+        streams: [{ name: wanted.stream, fields: [...wanted.fields], resources: [wanted.resource] }],
+      });
+      if ("verdict" in staged) {
+        return staged.verdict;
+      }
+      const evidence = artifactEvidence(adapter.reviewExchange?.(staged.staged.handle), staged.artifact);
+      const rows = findKey(staged.artifact, "streams")?.value;
+      const row = Array.isArray(rows)
+        ? (rows as unknown[]).find((entry) => (entry as { name?: unknown } | null)?.name === wanted.stream)
+        : undefined;
+      if (!row) {
+        return fail(
+          `The final approval artifact has no row for ${wanted.stream}, the stream the request named resources on.`,
+          evidence
+        );
+      }
+      // Core 7.2-7: the artifact states the exact resolved resources. A request for one canonical key resolves to that
+      // key, so the stream's row must state exactly it: an absent, empty or different list is not what was approved.
+      const stated = (row as { resources?: unknown }).resources;
+      if (!isDeepStrictEqual(stated, [wanted.resource])) {
+        return fail(
+          `The final approval artifact's ${wanted.stream} row states resources ${JSON.stringify(stated ?? null)}, not the requested ${JSON.stringify([wanted.resource])}. Core Section 7.2: the artifact MUST include the exact resolved resources.`,
+          evidence
+        );
+      }
+      return (await processingArtifactArm(adapter, streams[0])) ?? pass(evidence);
     },
   },
   // ----------------------------------------------------------------- 7.2-2 ---

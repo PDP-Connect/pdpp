@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { CaseContext } from "../src/harness/runner.ts";
-import { fail, notRun, pass, suiteError } from "../src/harness/runner.ts";
+import { fail, notApplicable, notRun, pass, suiteError } from "../src/harness/runner.ts";
 import { selectionSubmissionOutcome } from "../src/harness/selection-fixture.ts";
 import { reason } from "../src/report/verdict.ts";
 import { AUTHORIZATION_GRANT_CASES } from "../src/tests/authorization-family-grants.ts";
@@ -65,6 +65,16 @@ test("AS-26 always names both P2 records and keeps a previously decided sibling 
 
   const preflight = notRun(reason.fixture("package-not-observed", "No package was observed."));
   assert.deepEqual(withWithdrawalRecordOutcomes(preflight).byRecord?.["P2-2"], preflight);
+});
+
+test("AS-26 leaves both P2 records Not run when no package child was observed, even on a deployment without packages", () => {
+  const absent = notApplicable("No grant packages declared or advertised.", {
+    condition: { coreLine: 1987, condition: "The optional extended access profile defines grant packages" },
+    evidence: [{ source: "capabilities.packages", observation: "declared absent" }],
+  });
+  const verdict = withWithdrawalRecordOutcomes(absent);
+  assert.equal(verdict.byRecord?.["P2-1"]?.outcome, "not-run");
+  assert.equal(verdict.byRecord?.["P2-2"]?.outcome, "not-run");
 });
 
 test("a recorded selection request survives without inventing one for older adapters", () => {

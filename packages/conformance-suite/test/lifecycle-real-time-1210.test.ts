@@ -117,7 +117,7 @@ it("a package scenario is Not applicable only when the declaration and the AS me
 
 for (const [feature, line, suffixes] of [
   ["lifecycle-replica", 1820, ["D1-stale-replica-never-promotes-obsolete-advance-election", "D1-in-flight-introspection-rechecks-history-at-takeover", "P4-family-delete-survives-takeover-and-reopen"]],
-  ["lifecycle-compaction", 1829, ["compaction-preserves-unresolved-erasure-and-recovery-bindings", "resolved-compaction-preserves-rollback-enforcement", "terminal-record-omits-deleted-source-value"]],
+  ["lifecycle-compaction", 1829, ["compaction-preserves-unresolved-erasure-and-recovery-bindings", "resolved-compaction-preserves-rollback-enforcement"]],
 ] as const) {
   it(`${feature} declared absent with its product code ends the cases that need it Not applicable (Core ${line})`, async () => {
     const capabilities = { [feature]: { supported: false, source: "packages/server/src/pdpp/replica-authorization.ts:180-185" } };
@@ -129,3 +129,11 @@ for (const [feature, line, suffixes] of [
     }
   });
 }
+
+// Since b73a0ec66e the terminal-record case does not need compaction: Core 1829 makes compaction optional and the kept
+// record is the same either way, so a server that declares no compaction still has its terminal record judged.
+it("lifecycle-compaction declared absent leaves the terminal-record case judged (Core 1829)", async () => {
+  const capabilities = { "lifecycle-compaction": { supported: false, source: "packages/server/src/pdpp/replica-authorization.ts:180-185" } };
+  const result = await runWithWireEdit(find("terminal-record-omits-deleted-source-value"), declared(lifecycleTarget(), capabilities), unchanged);
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});

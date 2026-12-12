@@ -11,6 +11,7 @@ import type { Query } from "./owner-lifecycle-kit.ts";
 import {
   answer,
   body,
+  capturedRecovery,
   DAY,
   decodedAnswer,
   decodedOwner,
@@ -26,7 +27,6 @@ import {
   ownerCase,
   ownerRow,
   pauseReal,
-  capturedRecovery,
   recover,
   refusedRead,
   sameInstruction,
@@ -212,6 +212,27 @@ const reports = ownerCase(
       [sent, ownerSent],
       decodedOwner(ownerSent)
     );
+    // Core 2679 C4: the client first receives the instruction, the AS redelivers it, and the AS shows no receipt-based
+    // deletion date before a `received` report. The redelivery here is the client's next lifecycle query, a real moment
+    // after the first return; no day is waited out and no clock is moved. A date taken from the redelivery would show.
+    await pauseReal(fixture);
+    const redelivery = id ? await decidingRun(() => query(grant)) : undefined;
+    const ownerRedelivered = id ? await decidingRun(() => fixture.ownerHistory.view("erasure")) : undefined;
+    const redelivered = ownerRedelivered ? ownerRow(ownerRedelivered, grantId) : undefined;
+    const redeliveredNoDate: AssertionOutcome =
+      id && redelivery && ownerRedelivered && redelivered
+        ? observed(
+            accepted(redelivery, grantId) &&
+              sameInstruction(instruction(redelivery, grantId), instruction(sent, grantId)) &&
+              redelivered.receipt === undefined &&
+              redelivered.deletionDate === undefined &&
+              (typeof delivered.firstReturnedAt !== "string" ||
+                redelivered.firstReturnedAt === delivered.firstReturnedAt),
+            "After the instruction is redelivered, the owner sees no reported receipt and no receipt-based deletion date, and the first-return time is unmoved",
+            [sent, redelivery, ownerRedelivered],
+            decodedAnswer(redelivery) && decodedOwner(ownerRedelivered)
+          )
+        : missingReceipt();
     const refused = id ? await query(grant, reportFields(id, "received", sentAt)) : undefined;
     const refusedCompletion = id ? await query(grant, reportFields(id, "completed", sentAt)) : undefined;
     const revokedRefusal =
@@ -229,14 +250,7 @@ const reports = ownerCase(
     const early = {
       "7-1652-0": storedTimes,
       "AS-43c": stageNoDate,
-      // The next-day redelivery needs a day of real waiting, which no ordinary request can arrange (Ruling A).
-      "C4-4": {
-        outcome: "not-run" as const,
-        reason: reason.fixture(
-          "statement-under-ruling-A",
-          "Whether an instruction redelivered a day after acceptance still shows no receipt-based deletion date needs a day of real waiting; the product statement for it is carried under Ruling A."
-        ),
-      },
+      "C4-4": redeliveredNoDate,
       "D5-3": deliveredStage,
     };
     if (!(id && token)) {
@@ -499,39 +513,77 @@ async function retainedFromOwnerDisplay(fixture: OwnerHistoryFixture, query: Que
       },
       token
     );
+  // Core 2684 C9: an end in none of the three forms, and a date-time earlier than the report's own time, are refused. They
+  // go first, so the owner's later displays also show that a refused report left no entry behind.
+  const invalid = await send("event: ");
+  const earlier = await send(iso(sentAt - MINUTE));
+  const invalidText = await send("after the audit");
+  const invalidReplies = [invalid, earlier, invalidText];
   const eventReply = await send(event);
+  const afterEvent = await fixture.ownerHistory.view("erasure");
   const dateReply = await send(iso(end));
+  const afterDate = await fixture.ownerHistory.view("erasure");
   const unknownReply = await send("unknown");
   const view = await fixture.ownerHistory.view("erasure");
-  const row = object(ownerRow(view, grantId));
-  const kept = list(row.exceptions);
-  const until = (index: number) => object(kept[index]?.retained_until);
-  const received = kept.map((entry) => Date.parse(String(entry.received_at)));
+  const kept = (reply: typeof view) => list(object(ownerRow(reply, grantId)).exceptions);
+  const until = (shown: ReturnType<typeof kept>, index: number) => object(shown[index]?.retained_until);
+  const isEvent = (shown: ReturnType<typeof kept>, index: number) =>
+    until(shown, index).kind === "event" && AUDIT_CLOSES.test(String(until(shown, index).value));
+  const isDate = (shown: ReturnType<typeof kept>, index: number) =>
+    until(shown, index).kind === "date" && Date.parse(String(until(shown, index).value)) === end;
+  const firstShown = (shown: ReturnType<typeof kept>, form: typeof isEvent) =>
+    shown.findIndex((_, index) => form(shown, index));
+  const notCompleted = (reply: typeof view) => stage(ownerRow(reply, grantId).stage) === "retained";
+  const entries = kept(view);
+  const received = entries.map((entry) => Date.parse(String(entry.received_at)));
   const preserved =
-    kept.length === 3 &&
-    until(0).kind === "event" &&
-    /audit closes/u.test(String(until(0).value)) &&
-    until(1).kind === "date" &&
-    Date.parse(String(until(1).value)) === end &&
-    until(2).kind === "unknown" &&
-    kept.every((entry) => entry.retention_basis === "tax obligation" && entry.retention_scope === "invoices") &&
+    entries.length === 3 &&
+    isEvent(entries, 0) &&
+    isDate(entries, 1) &&
+    until(entries, 2).kind === "unknown" &&
+    entries.every((entry) => entry.retention_basis === "tax obligation" && entry.retention_scope === "invoices") &&
     received.every((at, index) => Number.isFinite(at) && (index === 0 || at >= (received[index - 1] ?? 0)));
+  const refused = invalidReplies.every((reply) => reply.status === 400 && body(reply).error === "invalid_request");
+  const acceptedAll = [eventReply, dateReply, unknownReply].every((reply) => accepted(reply, grantId));
+  const decodedAll =
+    [...invalidReplies, eventReply, dateReply, unknownReply].every(decodedAnswer) &&
+    [afterEvent, afterDate, view].every(decodedOwner);
+  const afterEventEntries = kept(afterEvent);
+  const afterDateEntries = kept(afterDate);
   return {
     "7-1748-3": observed(
-      [eventReply, dateReply, unknownReply].every((reply) => accepted(reply, grantId)) &&
-        preserved &&
-        stage(row.stage) !== "completed",
+      acceptedAll && preserved && stage(ownerRow(view, grantId).stage) !== "completed",
       "Every retained report is kept in order with its basis and scope, a later report does not overwrite an earlier one, and a retained report never reads as completed",
       [eventReply, dateReply, unknownReply, view],
       [eventReply, dateReply, unknownReply].every(decodedAnswer) && decodedOwner(view)
     ),
-    ...unjudged({
-      outcome: "not-run",
-      reason: reason.control(
-        "tokens.openOwnerLifecycle.ownerHistory.instruction",
-        "The stored instruction and report ledger, and the clock waits the minute-by-minute correction sequence needs."
-      ),
-    }),
+    "AS-42e": observed(
+      refused && acceptedAll && preserved && [afterEvent, afterDate, view].every(notCompleted),
+      "Only the three legal retention forms are accepted, each is shown in its own form, and none is shown as completed deletion",
+      [...invalidReplies, eventReply, dateReply, unknownReply, afterEvent, afterDate, view],
+      decodedAll
+    ),
+    "C9-4": observed(
+      accepted(eventReply, grantId) && firstShown(afterEventEntries, isEvent) !== -1 && notCompleted(afterEvent),
+      "The owner sees an event-based legal-retention end, without a completion claim",
+      [eventReply, afterEvent],
+      decodedAnswer(eventReply) && decodedOwner(afterEvent)
+    ),
+    "C9-5": observed(
+      accepted(dateReply, grantId) &&
+        firstShown(afterDateEntries, isEvent) !== -1 &&
+        firstShown(afterDateEntries, isDate) > firstShown(afterDateEntries, isEvent) &&
+        notCompleted(afterDate),
+      "A later date-time report is shown after the earlier event-based report, which is still shown beside it",
+      [eventReply, dateReply, afterDate],
+      decodedAnswer(eventReply) && decodedAnswer(dateReply) && decodedOwner(afterDate)
+    ),
+    "C9-6": observed(
+      refused,
+      "The AS refuses invalid retention ends and a date-time earlier than the reported event",
+      invalidReplies,
+      invalidReplies.every(decodedAnswer)
+    ),
   };
 }
 
@@ -687,6 +739,33 @@ const conveyed = ownerCase(
       [omitted, ...(b ? [b] : []), displayed],
       decodedAnswer(omitted) && (b === undefined || b.status === 200) && decodedOwner(displayed)
     );
+    // Core 1748: the AS records the first `received` report and a repeated one changes nothing. A server that recorded a
+    // receipt for the request that had no `reported_at` (hidden from the display or not) would keep that one and ignore a
+    // later report. So the same grant then gets a `received` report with a time of its own: a server that recorded no
+    // receipt before records that time, and the owner's display and stored record show it.
+    const withoutReportedAt = async (): Promise<AssertionOutcome> => {
+      const rawId = instruction(omitted, withoutReceipt.grantId).instruction_id;
+      if (omittedReceipt.outcome !== "pass" || typeof rawId !== "string" || rawId === "") {
+        return omittedReceipt;
+      }
+      const lateAt = fixture.now() - 2 * MINUTE;
+      const { token } = await decidingRun(() =>
+        capturedRecovery(fixture, withoutReceipt.clientId, [withoutReceipt.grantId])
+      );
+      const late = await decidingRun(() => query(withoutReceipt, reportFields(rawId, "received", lateAt), token));
+      const after = await storedInstruction(fixture, withoutReceipt.grantId);
+      const shownAfter = await fixture.ownerHistory.view("erasure");
+      const rowAfter = ownerRow(shownAfter, withoutReceipt.grantId);
+      return observed(
+        accepted(late, withoutReceipt.grantId) &&
+          (after === undefined || isDeepStrictEqual(recordedTimes(after, "received"), [lateAt])) &&
+          stage(rowAfter.stage) === "receipt-reported" &&
+          time(rowAfter.receipt) === lateAt,
+        "An authenticated client delete without a reported time records no receipt: the first received report that follows it is the one recorded, with the time it reported",
+        [omitted, ...(b ? [b] : []), displayed, late, ...(after ? [after] : []), shownAfter],
+        decodedAnswer(late) && (after === undefined || after.status === 200) && decodedOwner(shownAfter)
+      );
+    };
     return {
       "D5-5": observed(
         accepted(explicit, withReceipt.grantId) &&
@@ -698,17 +777,7 @@ const conveyed = ownerCase(
         [explicit, ...(a ? [a] : []), displayed],
         decodedAnswer(explicit) && (a === undefined || a.status === 200) && decodedOwner(displayed)
       ),
-      "D5-6":
-        omittedReceipt.outcome === "pass" && b === undefined
-          ? {
-              outcome: "not-run" as const,
-              reason: reason.fixture(
-                "durable-unreported-receipt-readback",
-                "The owner display showed no receipt, but there was no stored instruction readback to decide whether a receipt was recorded."
-              ),
-              evidence: omittedReceipt.evidence,
-            }
-          : omittedReceipt,
+      "D5-6": await withoutReportedAt(),
     };
   }
 );

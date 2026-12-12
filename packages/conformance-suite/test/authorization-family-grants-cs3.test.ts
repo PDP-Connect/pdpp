@@ -80,15 +80,25 @@ for (const [status, dropToken, id] of [
 }
 
 // P1-2 (AS-51c): a surface that already states a wrong floor fails the record, even when another surface is absent.
+// Since 1835511727 a review-side row that states no floor is unread, so the omission is put on the introspected grant,
+// the product's own answer, and the absent row stays on the review artifact.
 test("AS-51c: one surface omitting required_fields fails even when another surface's row is absent", async () => {
-  const family = reviewing((review) => ({
+  const base = reviewing((review) => ({
     ...review,
-    shown: review.shown && {
-      ...review.shown,
-      streams: review.shown.streams.map(({ required_fields: _floor, ...rest }) => rest as never),
-    },
     artifact: review.artifact && { ...review.artifact, streams: [] },
   }));
+  const { introspect } = base;
+  assert.ok(introspect);
+  const family: AuthorizationFamily = {
+    ...base,
+    introspect: async (token) => {
+      const result = (await introspect(token)) as { authorization_details?: { grant?: { streams?: object[] } }[] };
+      for (const row of result.authorization_details?.[0]?.grant?.streams ?? []) {
+        Reflect.deleteProperty(row, "required_fields");
+      }
+      return result;
+    },
+  };
   assert.equal(await outcome("AS-51c", family), "fail");
 });
 
@@ -221,6 +231,91 @@ for (const error of ["server_error", "temporarily_unavailable"]) {
   });
 }
 
+// 6.11-2 and AS-30c: an owner who leaves no stream selected may be refused by the approval route itself (400 access_denied,
+// no redirect). That answer is the refusal, and it issues no code, so it decides both records.
+test("6.11-2 and AS-30c: a no-stream approval answered 400 access_denied by the approval route is a refusal", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    finish: async (decision, revision) => {
+      const response = await review.finish(decision, revision);
+      return response.headers.get("location")?.includes("error=access_denied")
+        ? Response.json({ error: "access_denied" }, { status: 400 })
+        : response;
+    },
+  }));
+  assert.equal(await outcome("AS-30a", family, "6.11-2"), "pass");
+  assert.equal(await outcome("AS-30a", family, "AS-30c"), "pass");
+});
+
+// A 400 whose error is not a decision does not stand in for the refusal.
+test("6.11-2: a 400 approval answer that is not a refusal code is not passed as refused", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    finish: async (decision, revision) => {
+      const response = await review.finish(decision, revision);
+      return response.headers.get("location")?.includes("error=access_denied")
+        ? Response.json({ error: "server_error" }, { status: 400 })
+        : response;
+    },
+  }));
+  assert.notEqual(await outcome("AS-30a", family, "6.11-2"), "pass");
+});
+
+/** A family whose approval, once the fixture has lost its eligible instance, is answered by `answer`. */
+function afterEligibilityLoss(answer: (real: Response) => Response | Promise<Response>): AuthorizationFamily {
+  const base = standIn();
+  const setEligibility = base.controls?.setEligibility;
+  assert.ok(setEligibility);
+  let lost = false;
+  const controlled: AuthorizationFamily = {
+    ...base,
+    controls: {
+      ...base.controls,
+      setEligibility: async (value) => {
+        await setEligibility(value);
+        lost = value === "no-instance";
+      },
+    },
+  };
+  return reviewing(
+    (review) => ({
+      ...review,
+      finish: async (decision, revision) => {
+        const response = await review.finish(decision, revision);
+        return lost ? answer(response) : response;
+      },
+    }),
+    controlled
+  );
+}
+
+test("6.12-33: an approval refused in the owner's own answer stays within the review", async () => {
+  const family = afterEligibilityLoss(() => Response.json({ error: "access_denied" }, { status: 400 }));
+  assert.equal(await outcome("AS-15a", family, "6.12-33"), "pass");
+});
+
+test("6.12-33: a code issued after eligibility changed fails", async () => {
+  const family = afterEligibilityLoss(
+    () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "https://client.conformance.invalid/callback?code=issued&state=s" },
+      })
+  );
+  assert.notEqual(await outcome("AS-15a", family, "6.12-33"), "pass");
+});
+
+test("6.12-33: a refusal sent to the client callback is left undecided", async () => {
+  const family = afterEligibilityLoss(
+    () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "https://client.conformance.invalid/callback?error=access_denied&state=s" },
+      })
+  );
+  assert.equal(await outcome("AS-15a", family, "6.12-33"), "not-verified");
+});
+
 // P1-7 (AS-46): a reissued grant is narrower only if its authority lies inside the old grant's.
 test("AS-46: a reissued grant with a single field outside the old grant is not narrower", async () => {
   const base = standIn();
@@ -245,7 +340,7 @@ test("AS-46: a reissued grant with a single field outside the old grant is not n
       return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
     },
   };
-  assert.equal(await outcome("AS-46a", family, "AS-46c"), "fail");
+  assert.equal(await outcome("AS-46c", family, "AS-46c"), "fail");
 });
 
 // P2 (7.2-13): with no earlier step that affected a choice there is nothing to bind; that is a missing fixture, not a failure.
@@ -490,8 +585,13 @@ test("AS-3 accepts an issuer parameter alongside the protected callback code", a
   assert.equal(await outcome("AS-3a", family), "pass");
 });
 
+// Since 7a903f5abf the case sends resources beside two handles the AS issued; with no second handle it stays Not verified.
 test("AS-11b requires an observation with resources and two selected instance handles", async () => {
-  assert.equal(await outcome("AS-11a", standIn(), "AS-11b"), "not-verified");
+  const base = standIn();
+  const { otherSourceInstance: _secondHandle, ...oneHandleControls } = base.controls ?? {};
+  const oneHandle = { ...base, controls: oneHandleControls };
+  assert.equal(await outcome("AS-11a", oneHandle, "AS-11b"), "not-verified");
+  assert.equal(await outcome("AS-11a", standIn(), "AS-11b"), "pass");
   assert.equal(await outcome("AS-11a", standIn(), "AS-11c"), "pass");
 });
 

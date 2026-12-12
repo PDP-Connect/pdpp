@@ -39,17 +39,35 @@ async function changedGrant(response: Response, change: (grant: Record<string, u
   return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
 }
 
-/** The outcome of the record `recordId`, judged by the case whose id is `id`. */
-async function outcome(id: string, family: AuthorizationFamily, recordId = id) {
+const NO_ID_TOKEN = /carry no ID Token/u;
+
+/** The result of the record `recordId`, judged by the case whose id is `id`. */
+async function result(id: string, family: AuthorizationFamily, recordId = id) {
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith(`${id}/authorization-family-`));
   assert.ok(testCase, id);
   const results = await runFamilyAssertions(testCase, { families: { authorization: family } });
   const own = results.length === 1 ? results[0] : results.find(({ caseId }) => caseId.endsWith(`@${recordId}`));
   assert.ok(own, `${id} ${recordId}`);
-  return legacyOutcomeName(own.outcome);
+  return own;
 }
 
-const CLOSED_BY_CASE = ["7.4-2b", "7-1398-5", "7-1390-4", "7-1390-10"] as const;
+/** The outcome of the record `recordId`, judged by the case whose id is `id`. */
+async function outcome(id: string, family: AuthorizationFamily, recordId = id) {
+  return legacyOutcomeName((await result(id, family, recordId)).outcome);
+}
+
+/** An observed pass whose statement part is left to the implementer: Not run, the pass kept as it was measured. */
+function assertStatementResidue(own: Awaited<ReturnType<typeof result>>, label: string) {
+  assert.equal(own.outcome, "not-run", label);
+  assert.ok("observedPass" in own && own.observedPass === true, `${label}: the observed pass is kept`);
+  assert.equal(own.reason.code, "input:statement-list", label);
+  assert.ok(
+    "evidence" in own && own.evidence?.some(({ observation }) => observation.trim().length > 0),
+    `${label}: the observation stays visible`
+  );
+}
+
+const CLOSED_BY_CASE = ["7.4-2b", "7-1398-5", "7-1390-4"] as const;
 const SLOTS = ["7.4-3", "7-1378-5", "7-1390-9"] as const;
 
 test("the plan cites each group record in the pairwise case, or names it a statement slot", () => {
@@ -68,10 +86,73 @@ test("the plan cites each group record in the pairwise case, or names it a state
   }
 });
 
-test("the honest stand-in passes the grantor, handle and identifier records the exchange observes", async () => {
-  for (const record of ["7-1390-4", "7-1390-10", "7.4-2b", "7-1398-5"]) {
-    assert.equal(await outcome("AS-29a", standIn(), record), "pass", record);
+test("7-1390-10 has a case of its own, so the representative-approval declaration can close it", () => {
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const planned = plan.entries.find((entry) => entry.record.id === "7-1390-10");
+  assert.equal(planned?.kind, "cases");
+  assert.deepEqual(
+    planned.cases.map(({ caseId }) => caseId),
+    ["7-1390-10/authorization-family-representative-grantor-ids-are-pairwise"]
+  );
+  const registered = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("7-1390-10/"));
+  assert.deepEqual(
+    registered?.requirements.map(({ id }) => id),
+    ["7-1390-10"]
+  );
+});
+
+test("the honest stand-in passes the representative grantor records", async () => {
+  assert.equal(await outcome("AS-29a", standIn(), "7-1390-4"), "pass");
+  assert.equal(await outcome("7-1390-10", standIn()), "pass");
+});
+
+test("7-1390-10 is Not run, naming the control, where the target has no representative sessions", async () => {
+  const { representativeSessions: _sessions, ...without } = standIn();
+  const own = await result("7-1390-10", without as AuthorizationFamily);
+  assert.equal(own.outcome, "not-run");
+  assert.equal(own.reason.code, "control:representativeSessions");
+});
+
+test("7.4-2b and 7-1398-5: one subject on one issuer cannot pass them; the measured client arm is kept beside a statement slot", async () => {
+  // Core 1429 and 1398 scope an identifier to a subject and an issuer; a server holding one subject never varies either.
+  // The client arm (the same identifier in a client's grants, a different one for a second client) is measured and kept
+  // as an observed pass; the subject and issuer arm is the implementer's statement, naming a test that varies them.
+  const records = await Promise.all(["7.4-2b", "7-1398-5"].map((record) => result("AS-29a", standIn(), record)));
+  for (const [index, own] of records.entries()) {
+    assertStatementResidue(own, ["7.4-2b", "7-1398-5"][index] ?? "");
   }
+});
+
+test("AS-29a: with no representative approval, the measured identifiers and absent ID Token are kept beside a statement slot", async () => {
+  const { representativeSessions: _unobserved, ...target } = createAuthorizationStandIn();
+  const own = await result("AS-29a", target);
+  assertStatementResidue(own, "AS-29a");
+  assert.ok(
+    "evidence" in own && own.evidence?.some(({ observation }) => NO_ID_TOKEN.test(observation)),
+    "the pass is read from token responses that carry no id_token"
+  );
+});
+
+test("AS-29a: a token response that carries an ID Token is not read as an absent one", async () => {
+  const { representativeSessions: _unobserved, ...base } = createAuthorizationStandIn();
+  const family = rewriting((request, response) => {
+    if (!(isToken(request) && response.status === 200)) {
+      return response;
+    }
+    return response
+      .clone()
+      .json()
+      .then(
+        (body) =>
+          new Response(JSON.stringify({ ...(body as Record<string, unknown>), id_token: "header.payload.signature" }), {
+            status: 200,
+            headers: response.headers,
+          })
+      );
+  }, base);
+  const own = await result("AS-29a", family);
+  assert.equal(own.outcome, "not-run");
+  assert.ok(!("observedPass" in own && own.observedPass), "no pass is kept when an ID Token was issued");
 });
 
 test("7-1398-5: two streams of one source that name different handles fail the record", async () => {
@@ -124,12 +205,13 @@ test("7.4-2b: a second-source handle that is different each time the client asks
   assert.equal(await outcome("AS-29a", family, "7.4-2b"), "fail");
 });
 
-test("7.4-2b and 7-1398-5: a target that holds no second source leaves both Not verified", async () => {
+test("7.4-2b and 7-1398-5: a target that holds no second source keeps the measured arm and the statement slot", async () => {
   const base = standIn();
   const { otherSourceInstance: _held, ...controls } = base.controls ?? {};
   const family: AuthorizationFamily = { ...base, controls };
-  assert.equal(legacyOutcomeName(await outcome("AS-29a", family, "7.4-2b")), "not-verified");
-  assert.equal(legacyOutcomeName(await outcome("AS-29a", family, "7-1398-5")), "not-verified");
+  // The measured client arm needs no second source: both records keep their observed pass beside the statement slot.
+  assertStatementResidue(await result("AS-29a", family, "7.4-2b"), "7.4-2b");
+  assertStatementResidue(await result("AS-29a", family, "7-1398-5"), "7-1398-5");
 });
 
 test("7.4-2b: a client whose subject.id changes between its two grants fails the record", async () => {
@@ -191,5 +273,54 @@ test("7-1390-10: a grantor identifier shared by both clients fails the record", 
       }
     });
   });
-  assert.equal(await outcome("AS-29a", family, "7-1390-10"), "fail");
+  assert.equal(await outcome("7-1390-10", family), "fail");
+});
+
+/** A target with no representative approval and no owner identifier election: the Vana shape. */
+function withoutRepresentativesOrElection(base: AuthorizationFamily = createAuthorizationStandIn()): AuthorizationFamily {
+  const { representativeSessions: _unobserved, ...target } = base;
+  const { setIdentifierElection: _absent, ...controls } = target.controls ?? {};
+  return { ...target, controls } as AuthorizationFamily;
+}
+
+/** Token responses that carry an ID Token whose payload is `claims(grant)`. */
+function idTokenWith(claims: (grant: Record<string, unknown>) => Record<string, unknown>) {
+  return withoutRepresentativesOrElection(
+    rewriting(async (request, response) => {
+      if (!(isToken(request) && response.status === 200)) {
+        return response;
+      }
+      const body = (await response.clone().json()) as Record<string, unknown> & {
+        authorization_details?: { grant?: Record<string, unknown> }[];
+      };
+      const payload = Buffer.from(JSON.stringify(claims(body.authorization_details?.[0]?.grant ?? {}))).toString("base64url");
+      return new Response(JSON.stringify({ ...body, id_token: `e30.${payload}.sig` }), { status: 200, headers: response.headers });
+    }, createAuthorizationStandIn())
+  );
+}
+
+test("AS-29c: two OpenID Connect token responses with no ID Token measure the Core 1431 condition absent", async () => {
+  const own = await result("AS-29a", withoutRepresentativesOrElection(), "AS-29c");
+  assert.equal(own.outcome, "not-applicable");
+  assert.ok("condition" in own && own.condition.coreLine === 1431);
+});
+
+test("AS-29c: an issued ID Token is judged on its sub against the client's subject.id", async () => {
+  const subjectOf = (grant: Record<string, unknown>) => (grant.subject as { id?: string } | undefined)?.id;
+  assert.equal(await outcome("AS-29a", idTokenWith((grant) => ({ sub: subjectOf(grant) })), "AS-29c"), "pass");
+  assert.equal(await outcome("AS-29a", idTokenWith(() => ({ sub: "internal-owner" })), "AS-29c"), "fail");
+});
+
+test("AS-29d: with no owner choice, a pairwise subject.id passes and one shared by two clients fails", async () => {
+  assert.equal(await outcome("AS-29a", withoutRepresentativesOrElection(), "AS-29d"), "pass");
+  const global = withoutRepresentativesOrElection(
+    rewriting((request, response) =>
+      isToken(request) && response.status === 200
+        ? changedGrant(response, (grant) => {
+            grant.subject = { ...(grant.subject as object), id: "did:web:owner.example" };
+          })
+        : response
+    )
+  );
+  assert.equal(await outcome("AS-29a", global, "AS-29d"), "fail");
 });

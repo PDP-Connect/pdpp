@@ -11,6 +11,7 @@
 // body, and swallows its own failures.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import type {
   AssertionEvidence,
   AssertionResult,
@@ -19,7 +20,8 @@ import type {
   RecordedWire,
 } from "../report/result.ts";
 import { WIRE_BODY_LIMIT } from "../report/result.ts";
-import { capturedExchangeEvidence } from "./http.ts";
+import { withCaseSignal } from "./case-time-limit.ts";
+import { capturedExchangeEvidence, keepingRequestUrl } from "./http.ts";
 import type { CapturedExchange } from "./http-evidence-shape.ts";
 import { KEPT_CREDENTIAL_NAMES, wireBodyText, wireHeaderValue, wireTarget } from "./wire-redaction.ts";
 
@@ -185,6 +187,7 @@ function wireOf(exchange: ProductExchange, variant?: string): RecordedWire {
     response: {
       headers: responseHeaders,
       body: response.text,
+      ...(typeof exchange.body === "string" && { bodySha256: createHash("sha256").update(exchange.body).digest("hex") }),
       ...(response.truncated && { bodyTruncated: true as const }),
     },
   };
@@ -423,7 +426,8 @@ export function installExchangeRecorder(): void {
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const copy = logs.getStore() ? requestBodyCopy(input, init) : undefined;
-    const response = await original(input, init);
+    // A case over its time limit aborts every request it has open or makes later (see case-time-limit.ts).
+    const response = await original(input, withCaseSignal(input, init));
     if (logs.getStore()) {
       try {
         const sent = await requestParts(input, init, copy);
@@ -466,11 +470,14 @@ export function withRecordedExchanges(
       return row;
     }
     const [match] = unused.splice(at, 1);
-    return row.wire || !match?.wire ? row : { ...row, wire: match.wire };
+    return row.wire || !match?.wire ? row : keepingRequestUrl(row, { ...row, wire: match.wire });
   });
   return capKeepingDeciding([
     ...own,
-    ...unused.map((exchange): Evidence => (decidingRows.has(exchange) ? exchange : { appended: true, ...exchange })),
+    ...unused.map(
+      (exchange): Evidence =>
+        decidingRows.has(exchange) ? exchange : keepingRequestUrl(exchange, { appended: true, ...exchange })
+    ),
   ]);
 }
 

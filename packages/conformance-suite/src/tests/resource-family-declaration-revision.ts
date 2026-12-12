@@ -67,7 +67,7 @@ export function frozenRevisionOutcome(
 export const DECLARATION_REVISION_CASE = {
   ...defineCase(
     "issued-grant-outlives-source-declaration-update",
-    ["7-1381-5", "8.L1969a", "8.L1969c", "5.10-9-rs", "8.L2110g"],
+    ["7-1381-5", "8.L1969a", "8.L1969c", "5.10-9-rs", "8.L2110g", "RS-15b", "RS-15c"],
     async (family) => {
       const publish = needed(
         family.publishTimeRevision,
@@ -250,6 +250,9 @@ export const DECLARATION_REVISION_CASE = {
           "8.L1969a": detail.outcome(),
           "8.L1969c": listing.outcome(),
           "5.10-9-rs": expansion.outcome(),
+          // Core 2594: the client stream metadata does not surface a declaration change made after grant issuance.
+          "RS-15b": frozenMetadata.outcome(),
+          "RS-15c": frozenMetadata.outcome(),
           "8.L2110g": withReviewReceipt(
             frozenMetadata.sampledOutcome(
               "7-1381-5/issued-grant-outlives-source-declaration-update",

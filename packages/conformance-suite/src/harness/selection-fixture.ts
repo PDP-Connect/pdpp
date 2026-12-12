@@ -85,6 +85,28 @@ export interface DeclarationLabel {
 /** Passive observations recorded by the AS while it retrieved one synthetic declaration pointer. */
 export type DeclarationFetchScenario = "accepted-pointer" | "redirect-outside-policy" | "remote-schema-reference";
 
+/**
+ * What a target that retrieves no declaration measured when each request named a declaration by URL at an address the run
+ * listens on: the request the target refused or ignored, and whether the listener heard a connection.
+ */
+export interface DeclarationPointerProbe {
+  /** Connections the listener registered from one control connection of the run's own; 0 means the listener cannot hear. */
+  readonly controlHits: number;
+  /** Connections the listener heard that were not the run's control: the product fetching the pointer. */
+  readonly fetches: number;
+  readonly requests: readonly {
+    /** Where the pointer was put, in words: "declaration submission body", "authorization request parameter". */
+    readonly carrier: string;
+    readonly method: string;
+    readonly path: string;
+    readonly status: number;
+    /** The start of the product's answer, as the product wrote it. */
+    readonly answer: string;
+  }[];
+  /** The address the pointer named. */
+  readonly url: string;
+}
+
 export interface DeclarationFetchAttempt {
   /** Connection actually opened for this hop. Absent when the hop was refused before connecting. */
   readonly connection?: { readonly address: string; readonly at: number };
@@ -296,6 +318,12 @@ export interface SelectionReviewTerms {
     readonly purposeTreatment: string;
     readonly declarationTreatment: string;
   };
+  /**
+   * Who a surface that records the client claims attributes them to (Core 1053: attributed claims are retained with their
+   * client attribution). Omit when the surface keeps no attribution; a surface that keeps one reads it from its own record,
+   * not from the review.
+   */
+  readonly claimAttribution?: string;
   /** Exact requester metadata displayed or bound on this surface. Missing hook is undefined. */
   readonly clientDisplay?: Readonly<Record<string, unknown>>;
   readonly clientId?: string;
@@ -357,8 +385,21 @@ export interface SelectionInstanceBinding {
 export interface SelectionDecision {
   /** The target's independent owner-to-client instance mapping, if already observed. */
   readonly instanceBindings?: readonly SelectionInstanceBinding[];
-  /** All grant issuance events for this transaction, including superseded/transient grants. */
+  /**
+   * All grant issuance events for this transaction, including superseded/transient grants. Omit it when the history
+   * was not read; an empty list is a read that found no grant issued, which a refused transaction reports.
+   */
   readonly issuance?: readonly { readonly phase: "choices-unresolved" | "approved"; readonly grant: unknown }[];
+  /**
+   * The owner's grant listing for the transaction's client, read through an owner route before the client's request
+   * was sent and again after the outcome: each the GET the adapter made and the whole body it received. The suite finds
+   * both among the exchanges it recorded for the transaction (same target, same body digest) and reads the grant ids
+   * itself, so a supplied list is never taken on trust.
+   */
+  readonly issuanceReads?: {
+    readonly before: { readonly url: string; readonly body: string };
+    readonly after: { readonly url: string; readonly body: string };
+  };
   /** Actual OAuth client result or refusal, observed after the owner interaction. */
   readonly outcome: SelectionOutcome;
   /** Refresh the same authorized grant through the target token endpoint and capture the raw result. */
@@ -393,7 +434,7 @@ export type OwnerSelectionResult =
       readonly review: {
         /** Declaration display values rendered on consent steps before final review, such as a stream picker.
          * `affectedChoice` is true when the value was on screen while the owner made a selection. */
-        readonly earlierSteps?: readonly { readonly affectedChoice: boolean; readonly label: DeclarationLabel }[];
+        readonly earlierSteps?: readonly { readonly affectedChoice: boolean; readonly label: DeclarationLabel; readonly page?: string }[];
         /** Activate the explanation offered from this review before approval, on the disposable local fixture only.
          * Return its displayed statements, or null if unreadable. Use null for the hook itself when the review
          * offers no explanation, and omit the hook when its availability is unobservable. */
@@ -481,6 +522,13 @@ export interface SelectionFixture {
   /** Count the records the owner holds in one stream of the fixture source through an independent owner read. Null when
    * the read is refused or unavailable. */
   readonly countRecords?: (stream: string) => Promise<number | null>;
+  /** Record, through the deployment's own owner route, that one stream of the fixture source now holds its complete
+   * collection (a completion receipt for the live set as it stands). Return the live count the deployment's own
+   * receipt holds; null when the deployment has no such state for the stream or refuses it. */
+  readonly recordStreamComplete?: (stream: string) => Promise<{ readonly liveCount: number } | null>;
+  /** Read, through a deployment route, whether one stream of the fixture source holds its complete collection, decoded
+   * from the field the deployment serves. Null when the deployment serves no such status or it cannot be read. */
+  readonly readStreamCompleteness?: (stream: string) => Promise<"complete" | "not-complete" | null>;
   /** Whose state the acceptance of this fixture's source declaration is. Omit when the target does not say. */
   readonly declarationAcceptance?: DeclarationAcceptance;
   /** Snapshot the deployment's declaration trust record and its outbound declaration retrieval audit.
@@ -509,6 +557,11 @@ export interface SelectionFixture {
     readonly begin: (election: IdentifierElection) => Promise<IdentifierElection | null>;
     readonly change: (election: IdentifierElection) => Promise<boolean | null>;
   };
+  /** The fixture source's current declaration revision when this fixture was captured, if it is not the boot
+   * revision (`SELECTION_FIXTURE.revision`). A deployment that cannot re-point the source to the boot revision restores
+   * the boot content under a fresh version before each case and names that version here. Omit it when the boot revision
+   * is current. */
+  readonly declarationRevision?: string;
   /** Sole eligible main-stream handle observed by the fixture owner for this client. */
   readonly instanceId: string;
   /** This client's handle for a live instance of another source the owner holds: it exists, is well formed, and is no
@@ -557,8 +610,10 @@ export interface SelectionFixture {
       readonly required: readonly string[];
     }[];
   } | null>;
-  /** Applicable versioned terms and expiry policy, read from this client's authority before consent. */
-  readonly recipientAuthority?: { readonly id: string; readonly version: string; readonly expiresAt: string };
+  /** The versioned terms that apply to this client's next request, read before consent and without the retained
+   * consent evidence. A case calls it right before it submits, so a revision published by an earlier case is seen.
+   * Return null when the adapter cannot read them. */
+  readonly recipientAuthority?: () => Promise<{ readonly id: string; readonly version: string } | null>;
   /** Replay one ordinary synthetic authorization per entry point with a registered and an unregistered fixture
    * callback, and return each response the AS sent. Use only reserved callback hosts. */
   readonly redirectValidation?: () => Promise<readonly RedirectValidationTrace[] | null>;

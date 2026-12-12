@@ -24,6 +24,8 @@ import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const RECOMMENDATION = /recommendation/u;
 const CURSOR_VALUE = /eyJjdXJzb3IiOi|constructed-by-client/u;
+/** A result as the public report sees it: the private wire copy of each exchange left out (result.ts `wire`). */
+const publicView = (result: unknown) => JSON.stringify(result, (key, value) => (key === "wire" ? undefined : value));
 
 function caseById(caseId: string) {
   const conformanceCase = CLIENT_CASES.find((candidate) => candidate.caseId === caseId);
@@ -53,10 +55,12 @@ it("CL-3 records the completed exchange without exposing either cursor", async (
     [true, true]
   );
   assert.ok(JSON.stringify(clean.evidence).includes("issued cursor was forwarded unchanged"));
-  assert.doesNotMatch(JSON.stringify(clean), CURSOR_VALUE);
+  assert.doesNotMatch(publicView(clean), CURSOR_VALUE);
+  // Since 4bf9f7262d the private wire copy keeps what the product answered; a cursor is not a credential, so it stays there.
+  assert.ok(clean.evidence?.slice(2).every((row) => row.wire !== undefined));
   const bad = await runClientCase(id, ["construct-cursor"]);
   assert.equal(legacyOutcomeName(bad.outcome), "fail", legacyDetail(bad));
-  assert.doesNotMatch(JSON.stringify(bad), CURSOR_VALUE);
+  assert.doesNotMatch(publicView(bad), CURSOR_VALUE);
 });
 it("CL-3 leaves a missing checkpoint control unverified without misclassifying cursor reuse", async () => {
   const result = await runWithClient("CL-3/changes-since-does-not-reuse-next-cursor", (client) => ({

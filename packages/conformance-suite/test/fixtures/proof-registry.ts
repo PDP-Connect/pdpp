@@ -23,6 +23,7 @@ import { LIFECYCLE_DURABILITY_CASES } from "../../src/tests/lifecycle-durability
 import { LIFECYCLE_ELECTION_CASES } from "../../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../../src/tests/lifecycle-issuance.ts";
+import { LIFECYCLE_PROCESSING_AUTHORITY_CASES } from "../../src/tests/lifecycle-processing-authority.ts";
 import { LIFECYCLE_ORDERING_CASES } from "../../src/tests/lifecycle-ordering.ts";
 import { LIFECYCLE_RECORDED_EVENT_CASES } from "../../src/tests/lifecycle-recorded-events.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../../src/tests/lifecycle-recovery.ts";
@@ -245,6 +246,10 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   {
     caseId: "AS-14/reserved-ai-training-permission-refused",
     defect: "accept-unsupported-training-permission",
+  },
+  {
+    caseId: "AS-15/final-approval-artifact-carries-requested-resources",
+    defect: "drop-requested-resources",
   },
   {
     caseId: "AS-14/reserved-ai-training-permission-not-advertised",
@@ -541,7 +546,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   },
   {
     caseId: "RS-1/list-has-more-carries-next-cursor-across-instances",
-    defect: "has-more-without-next-cursor",
+    defect: "cursor-skips-row-across-instances",
   },
   {
     caseId: "RS-7/changes-since-accepted-on-multi-instance-grant",
@@ -865,6 +870,31 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "AS-44/D4-owner-notice-states-pending-and-no-authority",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds the served notice contradicts the no-tokens-or-processing-authority clause fails the case",
+  },
+  {
+    caseId: "AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds a claim that the record survives loss of the disk fails the case, and a reading of other words does not decide it",
+  },
+  {
+    caseId: "AS-44/D4-owner-explains-read-propagation-while-history-unavailable",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds the cached-result read contradicted fails the case; with no served statement it is not run",
+  },
+  {
+    caseId: "AS-47/recovery-review-states-lifecycle-only-operations",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds the no-read-authority clause contradicted fails the case; an unaffirmed or stale reading is not run",
+  },
+  {
+    caseId: "AS-47/recovery-review-shows-each-grants-facts",
+    proof:
+      "recovery-review-grant-facts.test.ts: a review that omits a requested grant, or shows another purpose for it, fails the case",
+  },
+  {
     caseId: "AS-15/rendered-client-claims-bound-with-attribution",
     proof:
       "f35-consent-review-model.test.ts: edited commitments or claims attributed to another name in the rendered review",
@@ -1102,10 +1132,6 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   {
     caseId: "4.3-6/declined-envelope-omits-optional-stream-or-blocks-required-stream",
     proof: "oracle-discrimination.test.ts: issues optional and required declined streams in independent runs",
-  },
-  {
-    caseId: "RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
-    proof: "oracle-discrimination.test.ts: strips or discloses a unit essential to the amount",
   },
   {
     caseId: "RS-28/evidence-disclosure-is-stable-across-hidden-only-change",
@@ -1346,6 +1372,29 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof:
       "lifecycle-cache-refusal-1204.test.ts: AS-8 fails a stand-in whose introspection of the revoked token answers active, and decides nothing from a blank answer or an inactive control",
   },
+  {
+    // Core 1819 only permits a cached positive result ("MAY"), so no served read is a violation: the case reads Not
+    // applicable on a server that keeps none, and decides nothing on one that serves a read of a revoked grant.
+    caseId: "RS-3/D1a-no-positive-cache-authorizes-after-revocation",
+    proof:
+      "lifecycle-no-positive-cache-1212.test.ts: a server that refuses every read after revocation reads Not applicable (measured); one that serves a read of the revoked grant, or answers 503, is never Not applicable and never a pass",
+  },
+  {
+    // D1a-2 binds only an AS that issues packages; the case measures that, and a fan-out restore control is not yet defined.
+    caseId: "AS-44/D1a-package-request-refused-so-no-fan-out",
+    proof:
+      "d1a-2-package-request-1212.test.ts: only a refused package of two singly granted details reads Not applicable; an AS that grants the package, or refuses the single details, is never Not applicable and never a pass",
+  },
+  {
+    caseId: "AS-53/minimum-ignores-collection-completeness",
+    proof:
+      "as53-minimum-collection-independence-1212.test.ts: fails a stand-in that refuses the same grant once the stream is recorded complete",
+  },
+  ...LIFECYCLE_PROCESSING_AUTHORITY_CASES.map(({ caseId }) => ({
+    caseId,
+    proof:
+      "lifecycle-processing-authority.test.ts: fails a stand-in that issues a credential or grant for the processing request or redeems a superseded refresh token, and decides nothing from an undecoded answer or an unproven 503",
+  })),
   ...PASSIVE_OPERATOR_EVIDENCE_CASES.map(({ caseId }) => ({
     caseId,
     proof:
@@ -1462,6 +1511,11 @@ export const HOOKED_DISCRIMINATION_MATRIX: readonly {
   {
     caseId: "AS-20/refresh-reuse-revokes-the-family",
     defect: "refresh-reuse-keeps-family-alive",
+    adapter: "refreshable",
+  },
+  {
+    caseId: "AS-20/refresh-reuse-revokes-the-family",
+    defect: "refresh-reuse-spares-successor-refresh-token",
     adapter: "refreshable",
   },
 ];

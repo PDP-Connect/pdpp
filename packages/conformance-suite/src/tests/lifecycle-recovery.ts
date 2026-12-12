@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { isStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import { capturedExchanges, request } from "../harness/http.ts";
+import type { CapturedExchange } from "../harness/http-evidence-shape.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -26,7 +27,7 @@ import { REAL_EXPIRY_CLIENT, recordedWithinRequest } from "./lifecycle-real-expi
 import { missingLifetime, usableLifetime } from "./real-lifetime.ts";
 
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
-const OWNER = "recovery-fixture-owner";
+export const OWNER = "recovery-fixture-owner";
 
 /** No status at all or a service failure: the server decided nothing about the request. */
 const undecided = (status: number) => status === 0 || status >= 500;
@@ -257,7 +258,7 @@ const reviewShowsGrantFacts = lifecycleCase(
     const shown = staged.review.grants;
     return shown.length === expected.length &&
       expected.every((row) => shown.some((actual) => isDeepStrictEqual(row, actual)))
-      ? pass(capturedExchanges(staged))
+      ? pass(capturedExchanges(staged, staged.review.exchange))
       : fail("Owner review did not present the client, source, purpose and issue date for every requested grant.");
   }
 );
@@ -278,7 +279,7 @@ const reviewStatesOperations = lifecycleCase(
     // A structured statement that is wrong fails; the words are otherwise read by a person (Core 1804 fixes no fields).
     if (operations) {
       return isDeepStrictEqual(sorted(operations), ["erase", "query", "report"])
-        ? pass(capturedExchanges(staged))
+        ? pass(capturedExchanges(staged, staged.review?.exchange))
         : fail("Owner review did not distinguish lifecycle-only operations from read and processing authority.");
     }
     if (!prose) {
@@ -394,17 +395,16 @@ const reviewBinding = lifecycleCase(
     }
     if (!operations) {
       // The review states its operations in prose only. The owner's history route is the one other owner readback
-      // around a recovery; read it once and judge any entry it lists against the grants the owner approved.
+      // around a recovery; read it once and judge any entry it lists against the grants the owner approved. Whether the
+      // review states its operations is Core 1804's duty (recovery-review-states-lifecycle-only-operations); this case
+      // goes on to judge the Core 1806 binding.
       const history = await readHistoryAfterApproval(fixture, [pair[0], pair[1]]);
       if (history.contradiction) {
         return fail(history.contradiction, history.evidence);
       }
-      return notRun(
-        reason.control(
-          "lifecycleDeployment.open.recoveryProbe",
-          `This adapter does not capture structured recovery operation statements on the review surface. ${history.detail}`
-        )
-      );
+    }
+    if (approval.oneStoredRow && !approval.retained) {
+      return judgeOneStoredRow(staged, approval, binding);
     }
     if (!(approval.approved && approval.retained)) {
       return notRun(
@@ -421,6 +421,73 @@ const reviewBinding = lifecycleCase(
         );
   }
 );
+
+type RecoveryApproval = Awaited<
+  ReturnType<NonNullable<Awaited<ReturnType<NonNullable<LifecycleFixture["recoveryProbe"]>["stage"]>>["approve"]>>
+>;
+
+/**
+ * Core 1806 on a deployment that keeps one stored row as both the approval artifact and the retained consent evidence.
+ * The row is observed from outside through the token route: (a) the approving client's redemption returns the approved
+ * grant set, and (b) a fresh code from the same review, redeemed as another registered client with every other
+ * parameter unchanged, is refused. Both are required; a missing or undecided one is Not run, never Pass.
+ */
+function judgeOneStoredRow(
+  staged: CapturedExchange,
+  approval: RecoveryApproval,
+  binding: { readonly clientId: string; readonly grantIds: readonly string[] }
+) {
+  if (approval.status !== 200) {
+    return inconclusive("No successful approval to read the stored recovery binding back from.");
+  }
+  const { approved, redemption, foreignRedemption: foreign } = approval;
+  if (!(approved && redemption)) {
+    return notRun(
+      reason.fixture(
+        "recovery-approved-binding-through-token-route",
+        "The approving client did not redeem the approved code, so the token route did not read the stored grant set back."
+      )
+    );
+  }
+  if (!foreign || foreign.clientId === binding.clientId) {
+    return notRun(
+      reason.fixture(
+        "recovery-foreign-client-redemption",
+        "No redemption of a freshly approved code as a different registered client, so the stored client binding was not tested."
+      )
+    );
+  }
+  const evidence = capturedExchanges(staged, approval, redemption, foreign);
+  if (foreign.status >= 200 && foreign.status < 300) {
+    return fail(
+      `Client ${foreign.clientId} redeemed a recovery code the owner approved for client ${binding.clientId}: the approval did not hold its client binding.`,
+      evidence
+    );
+  }
+  const { error } = object(foreign.body);
+  const decided =
+    foreign.status >= 400 && foreign.status !== 408 && foreign.status !== 429 && !undecided(foreign.status);
+  if (!decided || typeof error !== "string") {
+    return notRun(
+      reason.fixture(
+        "recovery-foreign-client-redemption",
+        `The different client's redemption was not decided (HTTP ${foreign.status}).`
+      )
+    );
+  }
+  return {
+    ...pass(evidence),
+    observation: {
+      kind: "adapter-observed" as const,
+      provenanceNote:
+        "The adapter declares one stored approval row as both the approval artifact and the retained consent evidence; " +
+        "there is no second, independent retained capture. The token route read that row back: the approving client " +
+        `${binding.clientId} redeemed the code and authorization_details named exactly the approved grants ` +
+        `${binding.grantIds.join(", ")}; a fresh code from the same review, redeemed as client ${foreign.clientId} with the ` +
+        `same redirect URI and verifier, was refused (HTTP ${foreign.status} ${error}).`,
+    },
+  };
+}
 
 async function observeRecoveryReads(
   read: NonNullable<LifecycleFixture["readObservation"]>,

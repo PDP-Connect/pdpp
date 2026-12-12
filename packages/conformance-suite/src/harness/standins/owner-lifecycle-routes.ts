@@ -98,11 +98,43 @@ function shownHistoryStage(stage: string, hasFault: HasFault) {
   return stage;
 }
 
+/** A reported retention end in the three forms the owner's history shows: an event, a date-time, or unknown. */
+function shownRetainedEnd(value: string) {
+  if (value === "unknown") {
+    return { kind: "unknown" };
+  }
+  return value.startsWith("event:")
+    ? { kind: "event", value: value.slice("event:".length).trim() }
+    : { kind: "date", value };
+}
+
+function shownException(entry: {
+  readonly recorded_at: string;
+  readonly reported_at: string;
+  readonly retained_until?: string | undefined;
+  readonly retention_basis?: string | undefined;
+  readonly retention_scope?: string | undefined;
+}) {
+  return {
+    retained_until: shownRetainedEnd(entry.retained_until ?? ""),
+    reported_at: entry.reported_at,
+    received_at: entry.recorded_at,
+    ...(entry.retention_basis && { retention_basis: entry.retention_basis }),
+    ...(entry.retention_scope && { retention_scope: entry.retention_scope }),
+  };
+}
+
+/** The latest retention end and, in the order received, every retained report, as the owner's history shows them. */
+function retainedFields(retained: readonly Parameters<typeof shownException>[0][]) {
+  const latest = retained.at(-1);
+  return latest ? { retainedUntil: latest.retained_until, exceptions: retained.map(shownException) } : {};
+}
+
 function historyRow(owner: Owner, state: Row, view: string, hasFault: HasFault) {
   const id = state.grant.grant_id;
   const reports = owner.reportsFor(id);
   const receipt = reports.find(({ report }) => report === "received");
-  const retained = reports.filter(({ report }) => report === "retained").at(-1);
+  const allRetained = reports.filter(({ report }) => report === "retained");
   const completed = reports.find(({ report }) => report === "completed");
   const acceptance = state.erasure?.accepted_at;
   let deadline = receipt?.reported_at;
@@ -119,7 +151,7 @@ function historyRow(owner: Owner, state: Row, view: string, hasFault: HasFault) 
   if (receipt) {
     stage = "receipt-reported";
   }
-  if (view !== "decommission" && retained) {
+  if (view !== "decommission" && allRetained.length > 0) {
     stage = hasFault("display-retained-as-completed") ? "completed" : "retained";
   }
   if (view !== "decommission" && completed) {
@@ -143,7 +175,7 @@ function historyRow(owner: Owner, state: Row, view: string, hasFault: HasFault) 
       acceptance && {
         deletionDate: new Date(Date.parse(acceptance) + 30 * DAY).toISOString(),
       }),
-    ...(retained && { retainedUntil: retained.retained_until }),
+    ...retainedFields(allRetained),
     ...(view === "decommission" &&
       state.erasure &&
       !receipt &&

@@ -9,12 +9,16 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { runFamilyCase } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+import { PRE_LOCK_READER_CASE } from "../src/tests/resource-family-introspection.ts";
 import { legacyOutcomeName, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const records = ["8.L2431a", "8.L2431b"] as const;
 
 function registeredCase(id: string) {
-  const registered = FAMILY_CASES.resources?.find((row) => row.requirements.some((record) => record.id === id));
+  // Since 7f9a92058c the co-located stored-state reader case also cites 8.L2419a; these tests judge the failure-probe case.
+  const registered = FAMILY_CASES.resources?.find(
+    (row) => row !== PRE_LOCK_READER_CASE && row.requirements.some((record) => record.id === id)
+  );
   assert.ok(registered, `${id} must have a registered case`);
   assert.equal(registered.requirements.length, 1, "Each refusal duty is decided independently.");
   return registered;
@@ -46,12 +50,17 @@ for (const id of records) {
   });
 }
 
-test("a product that never answers HTTP 429 leaves the rate-limit refusal not exercised, not passed", async () => {
+test("a product that never answers HTTP 429 in a bounded burst is Not applicable under Core 2431, not passed", async () => {
   const unlimited = await startResourceStandIn();
   try {
     for (const id of records) {
       const result = await decideTyped(id, unlimited);
-      assert.equal(result.outcome, "not-run", JSON.stringify(result));
+      assert.equal(result.outcome, "not-applicable", JSON.stringify(result));
+      if (result.outcome === "not-applicable") {
+        assert.equal(result.condition.coreLine, 2431);
+        assert.ok(result.evidence.some(({ observation }) => observation.includes("none was answered HTTP 429")));
+        assert.ok(result.evidence.some(({ source }) => source.startsWith("Core 1739")));
+      }
     }
   } finally {
     await unlimited.close();
@@ -85,7 +94,10 @@ for (const [id, sibling] of Object.entries(storageSiblings) as [keyof typeof sto
     assert.equal(legacyOutcomeName(missing.outcome), "not-verified");
     if (missing.outcome === "not-verified") {
       assert.equal(missing.cause, "target");
-      assert.ok(missing.missingInput.includes("openFailureProbe"));
+      // Since 50773a18cc RS-32b without the probe reads the order from ordinary exchanges (field-refusal-order-1204), and
+      // names the control read that route lacks on this stand-in.
+      const named = id === "RS-32b" ? "absent record that answers 404 not_found" : "openFailureProbe";
+      assert.ok(missing.missingInput.includes(named), missing.missingInput);
     }
   });
 }

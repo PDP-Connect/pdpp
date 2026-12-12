@@ -167,11 +167,15 @@ function capturedBodyShape(body: unknown): string {
  */
 export function capturedExchangeEvidence(exchange: CapturedExchange | null | undefined): Evidence | undefined {
   const sent = exchange?.request;
-  const url = sent ? URL.parse(sent.url) : null;
-  if (!(exchange && sent && url && Number.isInteger(exchange.status))) {
+  // A request an adapter took from `request()`'s own evidence arrives already redacted (a disposable server's origin
+  // is not a configured base origin). It is the recorded exchange, so it is kept as it is; redacting it again would
+  // fail to parse it and drop the exchange the verdict rests on.
+  const alreadyRedacted = sent?.url.startsWith(`${REDACTED_TARGET_ORIGIN}/`) === true;
+  const url = sent && !alreadyRedacted ? URL.parse(sent.url) : null;
+  if (!(exchange && sent && (url || alreadyRedacted) && Number.isInteger(exchange.status))) {
     return;
   }
-  const redacted = redactUrl(url, caseRoutes.getStore());
+  const redacted = url ? redactUrl(url, caseRoutes.getStore()) : sent.url;
   if (redacted === REDACTED) {
     return;
   }
@@ -294,6 +298,15 @@ export function responseJsonOnWire(evidence: Evidence): unknown {
 /** Internal wire assertion utility. The captured Evidence object never contains this URL. */
 export function requestUrlOnWire(evidence: Evidence): string | undefined {
   return observedRequestUrls.get(evidence);
+}
+
+/** A copy of evidence (with its wire record attached, say) still answers `requestUrlOnWire` as the original did. */
+export function keepingRequestUrl<Copy extends Evidence>(original: Evidence, copy: Copy): Copy {
+  const url = observedRequestUrls.get(original);
+  if (url !== undefined && !observedRequestUrls.has(copy)) {
+    observedRequestUrls.set(copy, url);
+  }
+  return copy;
 }
 
 /** Resolve protocol links against the wire response, never the URL published in evidence. */

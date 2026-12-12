@@ -104,3 +104,29 @@ it("names a missing single-child fixture when the list control has two related r
   assert.match(evaluation.findings[0]?.detail ?? "", FIXTURE);
   assert.doesNotMatch(evaluation.findings[0]?.detail ?? "", SUPPORT);
 });
+
+const relationForms: ReadonlyArray<readonly [string, unknown]> = [
+  ["a list envelope", { object: "list", data: [CHILD], has_more: false }],
+  ["a single record", CHILD],
+  ["an array", [CHILD]],
+];
+
+for (const [name, children] of relationForms) {
+  it(`reads an expanded relation served as ${name}`, () => {
+    const withChild = { ...PARENT, expanded: { children } };
+    const list = { object: "list", has_more: false, data: [withChild] };
+    assert.equal(state(evaluateOwnerDetailExpansion(owner(withChild, list), STREAMS)), "verified");
+  });
+
+  it(`still fails an out-of-instance child served as ${name}`, () => {
+    const wrong = { ...CHILD, instance_id: "another-instance" };
+    const value = Array.isArray(children)
+      ? [wrong]
+      : (children as { object?: string }).object === "list"
+        ? { object: "list", data: [wrong], has_more: false }
+        : wrong;
+    const withChild = { ...PARENT, expanded: { children: value } };
+    const list = { object: "list", has_more: false, data: [{ ...PARENT, expanded: { children } }] };
+    assert.equal(state(evaluateOwnerDetailExpansion(owner(withChild, list), STREAMS)), "violated");
+  });
+}

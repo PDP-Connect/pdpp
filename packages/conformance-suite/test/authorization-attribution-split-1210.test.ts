@@ -11,11 +11,14 @@ import type { DisclosureStatement } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { relativeLabelVerdict } from "../src/tests/authorization-family-grants.ts";
 import {
   accessModeVerdict,
   claimRegisterVerdict,
   defaultDisplayLabelVerdict,
   deletionInstructionWording,
+  dataContainerVerdict,
+  uiLocalesSupportedVerdict,
   exactClaimBindingVerdict,
   noTechnicalPreventionVerdict,
   retainedLinksVerdict,
@@ -391,6 +394,7 @@ test("6.R1053-1: perturbing one covered claim or the attribution breaks the exac
     artifactClaims: sent,
     retainedClaims: sent,
     attributionOk: true,
+    retainedAttributionOk: true,
     sent,
   };
   assert.equal(exactClaimBindingVerdict(base).outcome, "pass");
@@ -399,6 +403,7 @@ test("6.R1053-1: perturbing one covered claim or the attribution breaks the exac
     { ...base, artifactClaims: ["Changed.", "Another promise."] },
     { ...base, retainedClaims: ["A promise."] },
     { ...base, attributionOk: false },
+    { ...base, retainedAttributionOk: false },
   ]) {
     assert.equal(exactClaimBindingVerdict(perturbed).outcome, "fail");
   }
@@ -450,6 +455,19 @@ test("6.R1081-1: the explicitly empty preference must select the configured defa
     defaultDisplayLabelVerdict([row(""), { ...row("eo"), renderedHtml: "<main>Fixture library</main>" }]).outcome,
     "fail"
   );
+  // A page that tags no language on the label is read on member and text; the artifact still carries the language.
+  const untagged = (locale: string) => ({ ...row(locale), shown: { ...expected, language: null } });
+  assert.equal(defaultDisplayLabelVerdict([untagged(""), untagged("eo")]).outcome, "pass");
+  assert.equal(
+    defaultDisplayLabelVerdict([untagged(""), { ...untagged("eo"), shown: { ...expected, language: null, text: "Fixture library" } }])
+      .outcome,
+    "fail"
+  );
+  // A page that tags another language is not the default version.
+  assert.equal(
+    defaultDisplayLabelVerdict([row(""), { ...row("eo"), shown: { ...expected, language: "en" } }]).outcome,
+    "fail"
+  );
 });
 
 test("7-1379-7/AS-7d: two absences do not pass; both targets and the absent control decide", () => {
@@ -499,6 +517,44 @@ test("7-1379-7/AS-7d: two absences do not pass; both targets and the absent cont
       absentDisplay: {},
       absentShownDisplay: { name: "client" },
     }).outcome,
+    "not-run"
+  );
+});
+
+test("6.R1069: the data container is judged only from a reading of a rendered review", () => {
+  const html = "<main>Data requested</main>";
+  assert.equal(dataContainerVerdict(undefined, "distinct").outcome, "not-run");
+  assert.equal(dataContainerVerdict(html, undefined).outcome, "not-run");
+  assert.equal(dataContainerVerdict(html, null).outcome, "not-run");
+  assert.equal(dataContainerVerdict(html, "distinct").outcome, "pass");
+  assert.equal(dataContainerVerdict(html, "merged").outcome, "fail");
+});
+
+test("AS-28b: a review with no relative wording shows no relative label; relative wording goes to a reader", () => {
+  assert.equal(
+    relativeLabelVerdict("Records since 2030-01-02 (inclusive) until 2030-03-04 (exclusive). Access ends 2027-12-11T22:01:53.855Z", "review").outcome,
+    "pass"
+  );
+  for (const wording of ["Records from last month", "Records from 3 days ago", "Access ends in two weeks", "within the next 30 days"]) {
+    assert.equal(relativeLabelVerdict(wording, "review").outcome, "not-run", wording);
+  }
+});
+
+test("6.5-2: ui_locales support is the observed effect on the shown label, and decides the published list", () => {
+  const label = (language: string) => ({ language });
+  const honoured = [
+    { accepted: true, locale: "eo es-MX en-US", language: "es", shown: label("es"), matched: true },
+    { accepted: true, locale: "zz-ZZ", language: "FR", shown: label("FR"), matched: true },
+  ];
+  assert.equal(uiLocalesSupportedVerdict(honoured, "FR", undefined).outcome, "fail");
+  assert.equal(uiLocalesSupportedVerdict(honoured, "FR", []).outcome, "fail");
+  assert.equal(uiLocalesSupportedVerdict(honoured, "FR", ["en", "fr"]).outcome, "fail");
+  assert.equal(uiLocalesSupportedVerdict(honoured, "FR", ["es", "fr-FR"]).outcome, "pass");
+  const ignored = [{ accepted: true, locale: "eo es-MX en-US", language: "es", shown: label("FR"), matched: false }];
+  assert.equal(uiLocalesSupportedVerdict(ignored, "FR", undefined).outcome, "not-applicable");
+  assert.equal(uiLocalesSupportedVerdict([], "FR", undefined).outcome, "not-run");
+  assert.equal(
+    uiLocalesSupportedVerdict([{ accepted: false, locale: "eo es-MX en-US", language: "es", shown: undefined, matched: false }], "FR", undefined).outcome,
     "not-run"
   );
 });

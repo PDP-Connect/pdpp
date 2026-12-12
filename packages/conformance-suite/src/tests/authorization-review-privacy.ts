@@ -9,7 +9,9 @@ import type {
   AuthorizationReviewEvent,
   PrivateSelectionVariant,
 } from "../harness/adapter.ts";
-import { decidingRun } from "../harness/case-exchanges.ts";
+import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
+import { wireTarget } from "../harness/wire-redaction.ts";
+import type { Evidence, RecordedWire } from "../report/result.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
@@ -279,14 +281,30 @@ function promptNotRead(probes: NonNullable<AuthorizationPrivacyFixture["promptPr
       );
     }
   }
+  const evidence = probes.map((probe) => ({
+    source: probe.entryPoint,
+    observation: `prompt=none (and with login_hint) answered HTTP ${probe.promptNone.status}/${probe.promptNoneWithHint.status} like the ordinary request (HTTP ${probe.control[0].status}) outside the members that vary between two identical ordinary requests; no credential issued.`,
+  }));
   return notApplicable(
     "No entry point reads prompt: prompt=none, with and without a login_hint, and no owner session got the same answer as an ordinary request and issued no credential, so no request is handled as noninteractive.",
     {
       condition: NONINTERACTIVE_CONDITION,
-      evidence: probes.map((probe) => ({
-        source: probe.entryPoint,
-        observation: `prompt=none (and with login_hint) answered HTTP ${probe.promptNone.status}/${probe.promptNoneWithHint.status} like the ordinary request (HTTP ${probe.control[0].status}) outside the members that vary between two identical ordinary requests; no credential issued.`,
-      })),
+      evidence,
+      // A record whose sentence names every entry point (Core 1232) is not decided by the absence of one: the
+      // measured absence is carried beside it and the record's own cases decide it.
+      recordEvidenceGap:
+        "A statement of every supported authorization entry point; no entry point here handles a noninteractive request, which leaves the other entry points to that statement.",
+      declaredAbsentPath: {
+        path: "noninteractive-authorization",
+        discovery: {
+          source: "prompt=none requests",
+          observation: "No entry point answered prompt=none differently from an ordinary request.",
+        },
+        refusal: {
+          source: "prompt=none requests, with and without login_hint, and no owner session",
+          observation: "Each answered like an ordinary request and issued no credential.",
+        },
+      },
     }
   );
 }
@@ -322,6 +340,169 @@ function archivedComparison(capture: AuthorizationPrivacyArchive["observations"]
   return variants.length === PRIVATE_VARIANTS.length
     ? pass()
     : notRun(reason.fixture("matched-authorization-privacy-captures", MATCHED_CAPTURE_INPUT));
+}
+
+/** A recorded exchange whose request and answer the suite kept whole, or undefined. */
+function keptWhole(row: Evidence | undefined): RecordedWire | undefined {
+  const wire = row?.wire;
+  return wire && !wire.response.bodyTruncated ? wire : undefined;
+}
+
+/**
+ * Each client answer as the exchange the suite's recorder kept for it, in capture order: the next recorded exchange with
+ * the answer's method and target. Undefined when an answer names no recorded exchange, or the recorder did not keep it
+ * whole, so nothing the client saw is read from the adapter's account.
+ */
+function recordedAnswers(
+  answers: readonly AuthorizationPrivacyTranscript[],
+  recorded: readonly Evidence[]
+): { readonly at: number; readonly wire: RecordedWire }[] | undefined {
+  const found: { at: number; wire: RecordedWire }[] = [];
+  let from = 0;
+  for (const answer of answers) {
+    const named = answer.recorded;
+    if (!named) {
+      return;
+    }
+    const target = wireTarget(named.url);
+    const at = recorded.findIndex(
+      (row, index) =>
+        index >= from && row.request.method === named.method.toUpperCase() && row.wire?.request.target === target
+    );
+    const wire = keptWhole(recorded[at]);
+    if (at < 0 || !wire) {
+      return;
+    }
+    found.push({ at, wire });
+    from = at + 1;
+  }
+  return found;
+}
+
+/** The URLs a recorded answer sends its user agent to: its Location header and any absolute URL in its body. */
+function redirectTargets(wire: RecordedWire): URL[] {
+  const candidates = [
+    wire.response.headers.location ?? "",
+    ...(wire.response.body.replaceAll("\\/", "/").match(/https?:\/\/[^\s"'<>\\]+/gu) ?? []),
+  ];
+  return candidates.flatMap((candidate) => {
+    const url = URL.parse(candidate);
+    return url ? [url] : [];
+  });
+}
+
+const sameQuery = (left: URLSearchParams, right: URLSearchParams) => {
+  const sorted = (params: URLSearchParams) => [...params.entries()].map(([key, value]) => `${key}=${value}`).sort();
+  return isDeepStrictEqual(sorted(left), sorted(right));
+};
+
+/**
+ * A redirect the client received: the recorded request to the client's callback carries the client's state, and an
+ * earlier recorded answer of the server sent the user agent to that same callback path and query (the redirect hop).
+ */
+function deliveredRedirect(
+  answer: { readonly at: number; readonly wire: RecordedWire },
+  recorded: readonly Evidence[],
+  requestState: string | undefined
+): boolean {
+  const delivered = URL.parse(answer.wire.request.target, "http://client.invalid");
+  if (!(delivered && delivered.search && requestState && delivered.searchParams.get("state") === requestState)) {
+    return false;
+  }
+  return recorded.slice(0, answer.at).some((row) => {
+    const wire = keptWhole(row);
+    return (
+      wire !== undefined &&
+      redirectTargets(wire).some(
+        (target) =>
+          target.pathname === delivered.pathname &&
+          sameQuery(new URLSearchParams(wireTarget(target.href).split("?")[1] ?? ""), delivered.searchParams)
+      )
+    );
+  });
+}
+
+/**
+ * Core 1228: the AS MUST NOT disclose the owner-facing ineligibility explanation to the client. The duty has a premise:
+ * an explanation exists. A pass therefore needs a non-empty explanation captured on the owner's surface during the
+ * ineligible review and the client's own answer after it; without them nothing was there to disclose and the case is
+ * Not run. What the client saw is read from the exchanges the suite's recorder kept while the fixture ran, never from the
+ * adapter's transcript: every client answer of both paired flows must name its recorded exchange, kept whole, and the
+ * ineligible flow's final answer must be a redirect the client's callback received, with the server's answer that sent it
+ * also recorded. The explanation is searched for in each recorded answer's target, headers and body as written,
+ * JSON-escaped, percent-encoded and form-encoded (a redirect's query encodes a space as "+").
+ */
+export function explanationWithheld(
+  fixture: AuthorizationPrivacyFixture | null | undefined,
+  recorded: readonly Evidence[] = []
+): CaseVerdict {
+  const boundary = fixture?.reviewBoundary;
+  if (!boundary) {
+    return notRun(
+      reason.control(
+        "owner-review",
+        "Requires paired chronological owner and client captures from ordinary synthetic interactive authorization."
+      )
+    );
+  }
+  const { declined, ineligible } = boundary;
+  const explained = ineligible.findIndex(
+    (event) => event.kind === "owner-eligibility-explained" && event.text.trim().length > 0
+  );
+  const explanations = ineligible.flatMap((event) =>
+    event.kind === "owner-eligibility-explained" && event.text.trim() ? [event.text.trim()] : []
+  );
+  const finalAnswer = ineligible.findLastIndex((event) => event.kind === "client");
+  if (!(ordered(ineligible) && explanations.length > 0 && explained >= 0 && finalAnswer > explained)) {
+    return notRun(
+      reason.fixture(
+        "owner-eligibility-explanation",
+        "A non-empty owner-facing ineligibility explanation captured during the owner's review, followed by the client's own answer."
+      )
+    );
+  }
+  const clientOf = (events: readonly AuthorizationReviewEvent[]) =>
+    events.flatMap((event) => (event.kind === "client" ? [event.transcript] : []));
+  const answers = [...clientOf(declined), ...clientOf(ineligible)];
+  const kept = recordedAnswers(answers, recorded);
+  const last = kept?.at(-1);
+  const lastTranscript = answers.at(-1);
+  if (!(kept && last && lastTranscript && deliveredRedirect(last, recorded, lastTranscript.requestState))) {
+    return notRun(
+      reason.fixture(
+        "recorded-client-answers",
+        "Every client answer of both paired flows named as an exchange the suite's recorder kept whole, the ineligible flow's final answer being the client's callback request, sent there by a recorded answer of the server."
+      )
+    );
+  }
+  const spellings = (text: string) => [
+    ...new Set([
+      text,
+      JSON.stringify(text).slice(1, -1),
+      encodeURIComponent(text),
+      new URLSearchParams({ x: text }).toString().slice(2),
+    ]),
+  ];
+  const seen = [
+    ...kept.map(({ wire }) => [wire.request.target, JSON.stringify(wire.response.headers), wire.response.body].join("\n")),
+    // The adapter's own account is searched too: a disclosure there is still a disclosure.
+    ...[...answers, ...(fixture?.declined ? [fixture.declined] : []), ...(fixture?.ineligible ? [fixture.ineligible] : [])].map(
+      (transcript) => JSON.stringify(transcript)
+    ),
+  ];
+  const disclosed = seen.some((captured) =>
+    explanations.some((text) =>
+      spellings(text).some((form) => captured.includes(form) || captured.includes(JSON.stringify(form).slice(1, -1)))
+    )
+  );
+  if (disclosed) {
+    return fail("The owner-facing eligibility explanation appeared in a client-visible answer.");
+  }
+  if (answers.some(usedAdapterCorrelation)) {
+    return suiteError(PRIVACY_CORRELATION_INPUT);
+  }
+  // The explanation itself is not published: a pass says only that it was captured and found in no recorded client answer.
+  return pass();
 }
 
 export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
@@ -552,6 +733,19 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       return [eligible, ineligible, withHint].some(usedAdapterCorrelation)
         ? suiteError(PRIVACY_CORRELATION_INPUT)
         : pass();
+    },
+  },
+  {
+    requirementId: "AS-52",
+    caseId: "AS-52/owner-eligibility-explanation-withheld-from-client",
+    assertion:
+      "The owner-facing explanation of a private ineligibility, captured during the owner's review, appears in no client-visible response, header, redirect or transaction state of either paired flow.",
+    observation: { kind: "adapter-observed" },
+    async run({ adapter }) {
+      const { value: fixture, exchanges } = await decidingRun(
+        async () => await withExchangeLog(async () => await adapter.authorizationPrivacyFixture?.())
+      );
+      return explanationWithheld(fixture, exchanges);
     },
   },
 ];

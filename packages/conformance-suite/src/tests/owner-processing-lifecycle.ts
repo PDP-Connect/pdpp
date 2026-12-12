@@ -356,7 +356,10 @@ const reads = ownerCase(
   "processing-permission-and-credential-do-not-authorize-reads",
   ["RS-29a"],
   async (fixture, query) => {
-    const { permissions } = await processingInventory(fixture);
+    const { permissions, metadata } = await processingInventory(fixture);
+    if (permissions.length === 0) {
+      return { "RS-29a": noProcessing("RS-29a", metadata) };
+    }
     return {
       "RS-29a": await assessProfiles(fixture, permissions, async (profile) => {
         const { grant, binding } = await arrangeProcessing(fixture, profile);

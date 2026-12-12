@@ -90,8 +90,9 @@ test("a case whose duty is not date narrowing sets up with fields alone", async 
   const chosen: unknown[] = [];
   await runWith("AS-7/reviewed-client-display-bindings-match-issued-links", { status: 400, errorCode: "invalid_request" }, chosen);
   assert.ok(chosen.length > 0);
-  for (const choice of chosen as { streams: { timeRange?: unknown }[] }[]) {
-    assert.ok(choice.streams.every((stream) => stream.timeRange === undefined), JSON.stringify(choice));
+  // Since b2244c730f a case may approve the review as presented, choosing nothing: that narrows no dates either.
+  for (const choice of chosen as ({ streams: { timeRange?: unknown }[] } | undefined)[]) {
+    assert.ok(choice === undefined || choice.streams.every((stream) => stream.timeRange === undefined), JSON.stringify(choice));
   }
 });
 
@@ -104,9 +105,12 @@ test("a 409 stale_review on the approval of a fresh review is inconclusive, not 
   assert.equal(verdict.outcome, "inconclusive", JSON.stringify(verdict));
 });
 
+// Since b2244c730f a narrowing-subject case reports every undecided approval as Not run, naming the owner's narrowing
+// (narrowingSubject, selection-resolution.ts); a transient answer is still never judged.
 for (const status of [408, 429, 503]) {
-  test(`a ${status} on the approval is inconclusive before it is judged`, async () => {
+  test(`a ${status} on the approval is undecided before it is judged`, async () => {
     const verdict = await runWith("AS-53/optional-preview-choice-is-absent-from-final-approval", { status });
-    assert.equal(verdict.outcome, "inconclusive", JSON.stringify(verdict));
+    assert.ok(verdict.outcome === "not-run", JSON.stringify(verdict));
+    assert.equal(verdict.reason.code, "input:owner-narrowing-is-the-subject");
   });
 }

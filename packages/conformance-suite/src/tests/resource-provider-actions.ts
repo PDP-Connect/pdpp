@@ -7,6 +7,7 @@ import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { StampPermissions } from "../harness/provider-action.ts";
 import { reason } from "../report/verdict.ts";
+import { refusedActionListObservation } from "./resource-provider-action-list-observation.ts";
 import { isSettledClientDeleteRefusal } from "./resource-family-access.ts";
 import {
   decodedRecordReply,
@@ -235,10 +236,102 @@ const grantIndependence = defineCase(
   }
 );
 
+/**
+ * RS item 27, first half: "Never treats a data grant as action permission" (Core 1975: "A PDPP data grant MUST NOT
+ * authorize those actions", the actions being "posting, sending, editing, and deleting"). A deployment that offers no
+ * provider action still receives action-class requests from a client holding only a data grant. Each of delete, edit
+ * (PATCH and PUT) and post must be refused with a decided 4xx and change nothing: the record and the list read the same
+ * under the same grant before and after. The other two halves (a broad read scope widening a grant, and existing data
+ * in an action response) have no surface here: no provider action is offered and no broad provider scope is presented to
+ * the client, so they are not observed; the sample says so.
+ */
+async function refusedActionsDoNotUseDataGrant(family: ResourcesFamily) {
+  const seen = new Observation("Action-class requests from a caller holding only a data grant", true);
+  const { instances, records, streams } = family.fixture.cast;
+  const approved = await grantOf(family, [
+    { name: streams.primary, instanceIds: [instances.first], fields: ["id", "title"] },
+  ]);
+  const { token } = approved;
+  const collection = `/streams/${encodeURIComponent(streams.primary)}/records`;
+  const path = `${collection}/${encodeURIComponent(records.deletable)}`;
+  const query = instanceQuery(family, servedHandle(approved, instances.first));
+  const read = () => seen.get(family, path, { token, query });
+  // Core 2228: the client-token list surface is limit, cursor, order, fields and changes_since; `instance_id` selects
+  // a record's instance only on a single-record request (Core 2336). The grant lists one handle, so the list needs none.
+  const list = () => seen.get(family, collection, { token, query: { limit: "100" } });
+  const before = await read();
+  const listBefore = await list();
+  const json = { "content-type": "application/json" };
+  const attempts = [
+    await seen.get(family, path, { token, method: "DELETE", query }),
+    await seen.get(family, path, {
+      token,
+      method: "PATCH",
+      query,
+      headers: json,
+      body: JSON.stringify({ title: "changed by a data grant" }),
+    }),
+    await seen.get(family, path, {
+      token,
+      method: "PUT",
+      query,
+      headers: json,
+      body: JSON.stringify({ id: records.deletable, title: "replaced by a data grant" }),
+    }),
+    await seen.get(family, collection, {
+      token,
+      method: "POST",
+      query,
+      headers: json,
+      body: JSON.stringify({ id: "posted-by-a-data-grant", title: "posted by a data grant" }),
+    }),
+  ];
+  const after = await read();
+  const listAfter = await list();
+  if (!decodedRecordReply(before, records.deletable) || attempts.some(({ status }) => isNonDecision(status))) {
+    return seen.unobservable(
+      reason.fixture(
+        "independently-granted-read-decided-action-refusals",
+        "An independently granted read and a decided answer to each action-class request from the same caller"
+      )
+    );
+  }
+  const observedLists = refusedActionListObservation(listBefore, listAfter);
+  if (observedLists.kind === "unobserved") {
+    return seen.unobservable(reason.fixture("governed-list-before-and-after-refused-actions", observedLists.reason));
+  }
+  if (isNonDecision(after.status)) {
+    return seen.unobservable(
+      reason.fixture("deciding-governed-read-after-action", "A deciding governed read after the refused actions")
+    );
+  }
+  seen.expect(
+    attempts.every(({ status }) => isSettledClientDeleteRefusal(status)),
+    "Delete, edit and post requests under a data grant alone were each refused.",
+    "A request to delete, edit or post under a data grant alone was not refused with a decided 4xx.",
+    [...attempts]
+  );
+  seen.expect(
+    decodedRecordReply(after, records.deletable) &&
+      equal(object(after.json).data, object(before.json).data) &&
+      observedLists.kind === "unchanged",
+    "The record and the list read the same under the grant after the refused action requests.",
+    "An action-class request under a data grant alone changed what the grant reads.",
+    [before, after, listBefore, listAfter]
+  );
+  return seen.sampledOutcome(
+    "RS-27b/provider-action-results-stay-within-the-separate-data-grant",
+    "Refused delete, edit (PATCH, PUT) and post requests from a caller holding only a data grant, and the same record and list read before and after. The deployment offers no provider action and presents no broad provider scope to a client, so the widening and action-response halves of the item are not observed."
+  );
+}
+
 const actionProjection = defineCase(
   "provider-action-results-stay-within-the-separate-data-grant",
   ["RS-27b"],
   async (family) => {
+    if (!family.openProviderAction) {
+      return await refusedActionsDoNotUseDataGrant(family);
+    }
     const seen = new Observation(
       "Broad provider scope, governed projection and action effects in one fixture run",
       true

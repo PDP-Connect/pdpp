@@ -52,7 +52,9 @@ const PATTERN_3 = /rendered final owner review.*\(target\)/u;
 const PATTERN_4 = /time explanation of the final owner review.*\(target\)/u;
 const PATTERN_5 = /sampled ISO or unambiguous English wording.*\(target\)/u;
 const PATTERN_6 = /omits a field the unprojected read carries/u;
-const PATTERN_8 = /A valid control the target accepts: the target refused valid control 7 \(of 8\).*\(target\)/u;
+// Three typed-time-bounds controls on each of two entry points since 10ddb4020c took the leap-second control out; the
+// untimed control is the last.
+const PATTERN_8 = /A valid control the target accepts: the target refused valid control 5 \(of 6\).*\(target\)/u;
 
 const authorizationCase = (caseId: string) => {
   const found = AUTHORIZATION_CASES.find((testCase) => testCase.caseId === caseId);
@@ -325,6 +327,47 @@ test("the reviewed time records are Not verified when the review shows no time e
   }
 });
 
+test("the localized display records are not decided from a review with no captured page", async () => {
+  const results = await authorization(
+    "AS-34a/authorization-family-localized-display-binding",
+    withoutReviewInputs(() => ({ renderedHtml: undefined }))
+  );
+  for (const id of ["7.2-12", "AS-34c", "AS-34d"]) {
+    assert.notEqual(outcome(results[id]), "pass", `${id}: ${missing(results[id])}`);
+  }
+});
+
+test("the earlier-consent case is not decided from earlier steps that carry no captured page", async () => {
+  const caseId = "7.2-13/authorization-family-earlier-consent-text-retained";
+  const run = async (wrap?: (family: Family) => Family) =>
+    Object.values(await authorization(caseId, wrap)).map((result) => outcome(result));
+  assert.deepEqual(await run(), ["pass", "pass"]);
+  const without = withoutReviewInputs((review) => ({
+    earlierSteps: review.earlierSteps?.map(({ page: _page, ...step }) => step),
+  }));
+  assert.deepEqual(await run(without), ["not-verified", "not-verified"]);
+});
+
+test("a review whose stream rows state no required_fields leaves AS-51b and AS-51c unobserved, never failed or passed", async () => {
+  const dropFloor = (family: Family): Family => {
+    const wrapped = withoutReviewInputs((review) => {
+      const bare = (terms: typeof review.shown) =>
+        terms && { ...terms, streams: terms.streams.map(({ required_fields: _floor, ...rest }) => rest) };
+      return { shown: bare(review.shown), artifact: bare(review.artifact), retained: async () => bare(await review.retained()) };
+    });
+    return wrapped(family);
+  };
+  const floor = await authorization("AS-51a/authorization-family-required-fields-in-review-and-results", dropFloor);
+  assert.equal(outcome(floor["AS-51b"]), "not-verified", missing(floor["AS-51b"]));
+  const empty = await authorization("AS-51c/authorization-family-empty-required-floor-is-explicit", dropFloor);
+  assert.equal(outcome(empty["AS-51c"]), "not-verified", missing(empty["AS-51c"]));
+});
+
+test("AS-28b is Not verified when the review has wording but no captured page", async () => {
+  const results = await authorization(REVIEWED_TIME, withoutReviewInputs(() => ({ renderedHtml: undefined })));
+  assert.notEqual(outcome(results["AS-28b"]), "pass", "wording alone must not show that no label was drawn");
+});
+
 test("AS-28a decides only its sampled phrasings: other wording needs a reader, the opposite meaning fails", async () => {
   const meaning = "The statement's posted day.";
   const reworded = `${meaning} Records from 2026-01-01 up to but not including 2026-02-01. Records can hold content from outside the selected window, and you can see records leave.`;
@@ -520,7 +563,7 @@ test("8.15-3 fails when the record read injects a fetch_url without instance_id,
   assert.equal(outcome(intact["8.15-3"]), "pass", missing(intact["8.15-3"]));
 });
 
-const WHOLE_CONTRACT = /contract served under PDPP-Version 0\.1.*\(suite\)/u;
+const WHOLE_CONTRACT = /whole HTTP contract the server serves under PDPP-Version 0\.1/u;
 const PATTERN_9 = /returns the in-projection change, against which the unchanged record's absence is read/u;
 
 test("an unchanged record's absence decides nothing in a resumed session that also dropped a required change", async () => {
@@ -598,7 +641,7 @@ test("the purpose display records need the rendered review; the review terms alo
   }
 });
 
-test("8.L2498c is not decided by the alias probes that decide 8.L2482e", async () => {
+test("8.L2498c keeps the alias probes' pass and leaves the whole-contract part to a statement", async () => {
   const results = await resourceResults("RS-11a/version-selection-and-rejection", { edit: (_e, answer) => answer });
   assert.equal(outcome(results["8.L2482e"]), "pass", missing(results["8.L2482e"]));
   assert.equal(outcome(results["8.L2498c"]), "not-verified", missing(results["8.L2498c"]));
@@ -745,7 +788,8 @@ test("8.12-7 is Not verified, not passed, when the target declares no query powe
   }
 });
 
-const EXPIRED_SESSION = /410 cursor_expired, which Core allows/u;
+// Since 7e3535bdf0 a leg is left open only after a fresh second attempt also met the expiry.
+const EXPIRED_SESSION = /410 cursor_expired on a first attempt and again on a fresh one \(Core 321 and 2599 allow it\)/u;
 
 test("a continuation page expired with 410 cursor_expired leaves the horizon records Not verified, not failed", async () => {
   const results = await resourceResults("8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions", {

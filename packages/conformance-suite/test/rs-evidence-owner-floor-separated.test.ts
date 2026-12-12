@@ -55,11 +55,11 @@ test("omitting a declared owner floor fails only the schema-floor record", async
   );
 });
 
-test("one empty evidence response does not decide an item duty or establish absence of a condition", async () => {
+test("reads that serve no evidence excuse the delivery duties, but never the binding or unchecked-item conditions", async () => {
   const peer = await startResourceStandIn();
   try {
     const { openEvidenceProfile: _open, ...family } = peer;
-    assert.equal(legacyOutcomeName((await result(family, "4.7-28.1")).outcome), "not-verified");
+    assert.equal(legacyOutcomeName((await result(family, "4.7-28.1")).outcome), "not-applicable");
     assert.equal(legacyOutcomeName((await result(family, "4.7-8a")).outcome), "not-verified");
   } finally {
     await peer.close();
@@ -84,7 +84,14 @@ test("only independently evidenced co-location removes the specific separated du
         ],
       },
     };
-    for (const id of ["8.L2006b", "8.L2006c", "RS-3a", "RS-24a"]) {
+    // 8.L2006b and RS-24a are separated-only duties closed only by a measured connect trace (measuredCoLocation); a declared
+    // topology no longer removes them.
+    for (const id of ["8.L2006b", "RS-24a"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: assertions share one disposable peer.
+      const declared = await result(family, id, applicability);
+      assert.notEqual(declared.outcome, "not-applicable", id);
+    }
+    for (const id of ["8.L2006c", "RS-3a"]) {
       // biome-ignore lint/performance/noAwaitInLoops: assertions share one disposable peer.
       assert.equal(legacyOutcomeName((await result(family, id)).outcome), "not-verified", id);
       const evidenced = await result(family, id, applicability);

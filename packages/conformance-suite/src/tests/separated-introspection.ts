@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { localFrozenFloor } from "./separated-local-sepb.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
@@ -82,6 +83,85 @@ const recordCondition = (id: string): CoreCondition => {
 
 /** The Core condition 8.3-10 states for the separated RS: a co-located deployment's evidence shows it false. */
 const separatedFloorCondition = (): CoreCondition => recordCondition("8.3-10");
+
+/**
+ * The sparse-floor case cites 8.3-10, which states the separated RS only, and 8.3-16, which binds every RS. Each takes its
+ * own verdict (RESOURCE_PER_RECORD_LEGACY_CASES): the measured one, except where the topology evidence leaves 8.3-10 Not
+ * applicable (localSparseFloor). Without this the plan gave 8.3-10 the co-located measurement.
+ */
+function perRecordSparseFloor(testCase: ConformanceCase): ConformanceCase {
+  return {
+    ...testCase,
+    async run(context) {
+      const { byRecord, ...measured } = await testCase.run(context);
+      const verdict = measured as CaseVerdict;
+      return { ...verdict, byRecord: { "8.3-10": verdict, "8.3-16": verdict, ...byRecord } };
+    },
+  };
+}
+
+/**
+ * The co-located route for the sparse floor duty (8.3-16 and its siblings): the product's own answer to a sparse read under
+ * a grant whose frozen floor is empty. 8.3-10 states the separated RS only, so it keeps the Not applicable the topology
+ * evidence gives; every other record of the case takes the measured verdict.
+ */
+async function localSparseFloor(adapter: TargetAdapter): Promise<CaseVerdict> {
+  const verdict = await localFrozenFloor(adapter);
+  const gate = separatedGate(
+    { capabilities: adapter.capabilities, ...(adapter.applicability ? { applicability: adapter.applicability } : {}) },
+    separatedFloorCondition()
+  );
+  return gate?.outcome === "not-applicable" ? { ...verdict, byRecord: { "8.3-10": gate } } : verdict;
+}
+
+/**
+ * Core 2013-2015 (8.3-5, 8.3-6): handles are unique across sources, and a bindings answer never lists one instance under two
+ * sources. The owner's connections in two sources are read through each source's own owner token (owner tokens are issued
+ * per source); the two answers are the product's own, and the union of their bindings is what is judged.
+ */
+function ownerAcrossSources(first: IntrospectionExchange, second: IntrospectionExchange, subject: string): CaseVerdict {
+  const exchanges = capturedExchanges(first, second);
+  if (isNonDecision(second.status)) {
+    return inconclusive("The second source's owner introspection did not return a decision.", exchanges);
+  }
+  const context = object(second.body);
+  if (
+    !(
+      second.status === 200 &&
+      context?.active === true &&
+      context.pdpp_token_kind === "owner" &&
+      context.subject_id === subject &&
+      context.grant_id === undefined &&
+      Array.isArray(context.pdpp_instance_bindings)
+    )
+  ) {
+    return fail("The second source's owner context was not a grantless owner context for the same subject.", exchanges);
+  }
+  const listed: Json[] = [first, second].flatMap(({ body }) => {
+    const bindings = object(body)?.pdpp_instance_bindings;
+    return Array.isArray(bindings) ? bindings.map(object).filter((entry): entry is Json => entry !== undefined) : [];
+  });
+  const sources = new Set(listed.map(({ source_id }) => source_id));
+  if (sources.size < 2) {
+    return notRun(
+      reason.fixture(
+        "multi-source-owner-token",
+        `Requires an ordinary owner token with independently observed connections in two sources (the two owner contexts listed ${listed.length} binding(s) under ${sources.size} source(s)).`
+      ),
+      exchanges
+    );
+  }
+  const entries = new Map<unknown, Set<unknown>>();
+  const stored = new Map<unknown, Set<unknown>>();
+  for (const { instance_id, source_id, rs_instance } of listed) {
+    entries.set(instance_id, (entries.get(instance_id) ?? new Set()).add(source_id));
+    stored.set(rs_instance, (stored.get(rs_instance) ?? new Set()).add(`${String(source_id)}/${String(instance_id)}`));
+  }
+  const unique = [...entries.values()].every((owners) => owners.size === 1) && [...stored.values()].every((owners) => owners.size === 1);
+  return unique
+    ? pass(exchanges)
+    : fail("An instance handle or stored instance appeared under more than one source in the owner's contexts.", exchanges);
+}
 
 /**
  * Whether a case with a local-equivalent route should take it. A separated-introspection fixture alone does not show
@@ -932,6 +1012,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
         );
       }
       if (new Set(bindings.map(({ source_id }) => source_id)).size < 2) {
+        if (owner.otherSourceOwner) {
+          return ownerAcrossSources(introspection, owner.otherSourceOwner, subject);
+        }
         return notRun(
           reason.fixture(
             "multi-source-owner-token",
@@ -1047,12 +1130,15 @@ export const SEPARATED_INTROSPECTION_CASES = [
           );
     }
   ),
-  capturedRead(
-    { requirementId: "RS-30" },
-    "separated-sparse-read-follows-frozen-introspected-floor",
-    "Sample: change the current schema's required-field floor for a sparse separated list only; the same frozen grant still governs the result. Does not test other fallback inputs or read surfaces.",
-    frozenProjection,
-    separatedFloorCondition()
+  perRecordSparseFloor(
+    capturedRead(
+      { requirementId: "RS-30" },
+      "separated-sparse-read-follows-frozen-introspected-floor",
+      "Sample: change the current schema's required-field floor for a sparse separated list only; the same frozen grant still governs the result. Does not test other fallback inputs or read surfaces.",
+      frozenProjection,
+      separatedFloorCondition(),
+      localSparseFloor
+    )
   ),
   capturedRead(
     { requirementId: "RS-30" },

@@ -38,7 +38,7 @@ import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { ownerFilterRefused, ownerFilterRefusedApplicability } from "./owner-filter-offer.ts";
-import { object, rows } from "./record-wire.ts";
+import { deliversEvidenceItem, object, rows } from "./record-wire.ts";
 import { hasCoreMetadataValues } from "./resource-family-access.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
@@ -380,7 +380,7 @@ function blobRefMimeTypes(data: Record<string, unknown> | undefined): unknown[] 
   return found;
 }
 
-async function discoverBlobInstance(
+export async function discoverBlobInstance(
   adapter: TargetAdapter,
   path: (suffix: string) => string,
   fixture: BlobFixture,
@@ -1359,6 +1359,16 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
           evidence
         );
       }
+      // Core 449 projects evidence as it projects `data`. With no evidence item delivered in either read, the data
+      // projection is the whole projection observed; a delivered item needs the profile's own witness.
+      if ([row, detail].some((served) => served && deliversEvidenceItem(served as Record<string, unknown>))) {
+        return notRun(
+          reason.fixture(
+            "evidence-profile-witness",
+            "A sparse read delivered an evidence item, and no profile witness shows what the projection should have kept of it."
+          )
+        );
+      }
       return pass(evidence);
     },
   },
@@ -1610,7 +1620,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return notApplicable(
           "The target served the blob directly (200), so the redirect duties of Section 8 do not apply; RS-1/get-blob-bytes covers the direct response.",
           {
-            condition: { coreLine: 2372, condition: "The blob-fetch endpoint answers with a redirect (HTTP 302)" },
+            condition: { coreLine: 2372, condition: "Redirect response (HTTP 302)" },
             evidence: [
               {
                 source: response.evidence.request.url,

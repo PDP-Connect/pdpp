@@ -115,7 +115,9 @@ test("AS-53 still fails a trusted mapping to a different owner instance", async 
   }
 });
 
-test("a missing, stale, unrelated, or ambiguous mapping remains Not run with a named input", async () => {
+// Core does not require a handle-to-instance mapping (2d70eea39f): without a usable one, the grant's omission of the
+// ineligible stream decides. A mapping that names this grant and handle still catches a different instance (above).
+test("a missing, stale, unrelated, or ambiguous mapping does not decide the instance, so the omitted stream decides", async () => {
   const examples = [
     [main, undefined],
     [{ ...main, instance_ids: [chosen] }, undefined],
@@ -128,10 +130,7 @@ test("a missing, stale, unrelated, or ambiguous mapping remains Not run with a n
   ] as const;
   const verdicts = await Promise.all(examples.map(([row, records]) => run(issued([row], records))));
   for (const verdict of verdicts) {
-    assert.equal(verdict.outcome, "not-run");
-    if (verdict.outcome === "not-run") {
-      assert.equal(verdict.reason.code, "input:selectionFixture.instanceBindings");
-    }
+    assert.equal(verdict.outcome, "pass");
   }
 });
 

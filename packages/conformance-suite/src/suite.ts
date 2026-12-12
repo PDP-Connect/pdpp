@@ -3,12 +3,14 @@
 //
 // The suite: the set of cases, and the run that turns a target into a report.
 
+import { measureAnsweringBuild } from "./harness/answering-build.ts";
 import type { GuidedCapabilityAnswers, GuidedItem } from "./cli/guided-start-catalog.ts";
 import { guidedDeselection } from "./cli/guided-start-catalog.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
+import { withAbsenceProbes } from "./report/absence-probes.ts";
 import { subjectSha256 } from "./report/attestation.ts";
 import { isMultiInstanceCondition, withMultiInstanceDeclaration } from "./report/multi-instance-applicability.ts";
 import type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
@@ -64,6 +66,7 @@ import { LIFECYCLE_DURABILITY_CASES } from "./tests/lifecycle-durability.ts";
 import { LIFECYCLE_ELECTION_CASES } from "./tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "./tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "./tests/lifecycle-issuance.ts";
+import { LIFECYCLE_PROCESSING_AUTHORITY_CASES } from "./tests/lifecycle-processing-authority.ts";
 import { LIFECYCLE_ORDERING_CASES } from "./tests/lifecycle-ordering.ts";
 import { LIFECYCLE_RECORDED_EVENT_CASES } from "./tests/lifecycle-recorded-events.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "./tests/lifecycle-recovery.ts";
@@ -90,6 +93,7 @@ import { RESOURCE_SERVER_CASES } from "./tests/resource-server.ts";
 import { RETENTION_FORMAT_CASES } from "./tests/retention-format.ts";
 import { SELECTION_REQUEST_SHAPE_CASES } from "./tests/selection-request-shape.ts";
 import { SELECTION_RESOLUTION_CASES } from "./tests/selection-resolution.ts";
+import { MINIMUM_COLLECTION_INDEPENDENCE_CASES } from "./tests/minimum-collection-independence.ts";
 import { SELECTION_VALIDATION_CASES } from "./tests/selection-validation.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "./tests/separated-introspection.ts";
 import { SIGNED_BLOB_EXPIRY_CASES } from "./tests/signed-blob-expiry.ts";
@@ -132,6 +136,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
   ...LIFECYCLE_ISSUANCE_CASES,
+  ...LIFECYCLE_PROCESSING_AUTHORITY_CASES,
   ...TOKEN_LIFECYCLE_CASES,
   ...LIFECYCLE_REVOCATION_CASES,
   ...LIFECYCLE_RETENTION_REPORT_CASES,
@@ -149,6 +154,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...SEPARATED_INTROSPECTION_CASES,
   ...SELECTION_REQUEST_SHAPE_CASES,
   ...SELECTION_RESOLUTION_CASES,
+  ...MINIMUM_COLLECTION_INDEPENDENCE_CASES,
   ...REPRESENTATIVE_APPROVAL_CASES,
   ...CONSENT_IDENTITY_CASES,
   ...CONSENT_LANGUAGE_CASES,
@@ -338,13 +344,22 @@ export async function assessFamilies(
 
 type FamilyAssessmentTarget = Pick<
   TargetAdapter,
-  "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
+  "absenceProbes" | "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
 >;
 
 /** One family case's results, one per record it cites: the unit a rerun replaces. */
 export interface FamilyCaseResults {
   readonly caseId: string;
   readonly results: readonly AssertionResult[];
+}
+
+/** The target's absence probes, read once the cases are done. A target that cannot supply them has none. */
+function probeRows(adapter: FamilyAssessmentTarget) {
+  try {
+    return adapter.absenceProbes?.();
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -431,7 +446,7 @@ export async function assessFamiliesObserved(
         options.capabilityResourceRead,
         options.legacyResults
       );
-  const assessment = assessPlan({
+  const assessed = assessPlan({
     suite: { ...SUITE, ...readSuiteRevision() },
     subject: shareableAssessmentSubject({
       id: adapter.targetId,
@@ -442,7 +457,7 @@ export async function assessFamiliesObserved(
     plan: effectiveDeclarations === adapter.declarations ? plan : makePlan(effectiveDeclarations),
     results,
   });
-  return { assessment, family };
+  return { assessment: withAbsenceProbes(assessed, probeRows(adapter)), family };
 }
 
 /**
@@ -674,11 +689,19 @@ async function assembleRun({
     ...(report.target.subject && { subjectPinDigest: subjectSha256(report.target.subject) }),
   };
   const assessedReport = withAssessedRecords(report, assessment);
+  // Once per run, while the server still runs: the build it reports against the run's declared build.
+  const answering = adapter.answeringBuild
+    ? (await measureAnsweringBuild(adapter.answeringBuild.healthUrl, adapter.answeringBuild.declared)).comparison
+    : undefined;
   const family = observed?.family ?? [];
   const selected = rerun?.caseIds ?? options.group;
   const ranFamily = family.filter(({ caseId }) => !selected || selected.family.has(caseId));
   return {
-    report: capabilityConsistency ? { ...assessedReport, capabilityConsistency } : assessedReport,
+    report: {
+      ...assessedReport,
+      ...(capabilityConsistency && { capabilityConsistency }),
+      ...(answering && { answeringBuild: answering }),
+    },
     ...(assessment && { assessment }),
     observations: {
       legacy,

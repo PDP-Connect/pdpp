@@ -7,6 +7,8 @@ import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family
 import type { CapturedOwnerDeleteNotice, DeploymentLifetimes, LifecycleFixture } from "../lifecycle-deployment.ts";
 import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 
+
+
 export type TokenRoute =
   | "GET AS metadata"
   | "POST PAR endpoint"
@@ -22,6 +24,7 @@ export type TokenRoute =
   | "Owner approval callback"
   | "Owner erasure confirmation"
   | "Owner action ending grants"
+  | "Owner connection list"
   | "Credential store inspection";
 
 interface Capture {
@@ -77,6 +80,22 @@ export class TokenFamilyCapture {
       observation:
         `Redirect endpoint matched=${matchesRedirect}; ` +
         `state matched=${hasExpectedState}; code=${present(hasCode)}.`,
+    });
+  }
+
+  /** The suite's own request for the owner connection list: route, HTTP status and whether the body decoded. */
+  ownerConnectionList(
+    request: string,
+    status: number | undefined,
+    decoded: boolean,
+    listed: readonly unknown[] | undefined
+  ): void {
+    this.exchanges.push({
+      route: "Owner connection list",
+      decoded,
+      observation:
+        `${request}, sent with the owner's token, answered ${status === undefined ? "nothing" : `status ${status}`}; ` +
+        `connection list ${decoded ? "read" : "not readable"}; connection_ids ${listed === undefined ? "none" : JSON.stringify(listed)}.`,
     });
   }
 
@@ -369,6 +388,18 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    * no client channel to call; AS-18b then reads Not verified naming it.
    */
   readonly introspectAsClient?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
+  /**
+   * An owner token, its source, and the base URL of the deployment's owner routes. The suite itself asks the product
+   * for the owner connection list (`GET {baseUrl}/pdpp/connections?source_id=`) with that token, records the exchange,
+   * and compares the ids it decodes with the `pdpp_instance_bindings` the token's RS-channel introspection carries
+   * (Core 2002). Without a 200 answer whose body decodes to a connection list, the owner records read Not run. Absent
+   * when the adapter has no owner token.
+   */
+  readonly ownerIntrospectionScope?: () => Promise<{
+    readonly token: string;
+    readonly sourceId: string;
+    readonly baseUrl: string;
+  } | null>;
   /** Identify the issued grant from a deployment's extra token response fields for setup only. */
   readonly legacyGrantIdForSetup?: (body: Readonly<Record<string, unknown>>) => string | undefined;
   readonly metadataUrl: string;
@@ -416,6 +447,7 @@ export type TokenLifecycleFault =
   | "S10-token-security-10"
   | "S10-token-security-12"
   | "S10-token-security-13"
+  | "S10-token-security-14"
   | "S10-token-security-15"
   | "S10-token-security-16"
   | "S10-token-security-17"
@@ -437,6 +469,7 @@ export type TokenLifecycleFault =
   | "8.L2001a"
   | "8.L2028a"
   | "8.L2002a"
+  | "8.L2002b"
   | "AS-18b"
   | "S10-token-security-3"
   | "P4-5"
@@ -478,6 +511,7 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "S10-token-security-10",
   "S10-token-security-12",
   "S10-token-security-13",
+  "S10-token-security-14",
   "S10-token-security-15",
   "S10-token-security-16",
   "S10-token-security-17",
@@ -499,6 +533,7 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "8.L2001a",
   "8.L2028a",
   "8.L2002a",
+  "8.L2002b",
   "AS-18b",
   "S10-token-security-3",
   "P4-5",

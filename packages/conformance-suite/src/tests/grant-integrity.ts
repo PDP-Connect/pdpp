@@ -777,9 +777,37 @@ export const GRANT_INTEGRITY_CASES: readonly ConformanceCase[] = [
           `A family-linked access token was refused, but introspection gave no observed inactive state (${cause}). A refusal alone does not show that the AS revoked the family.`
         );
       }
-      // Core 2536 (AS item 20) names what reuse must do: return invalid_grant (leg 2) and revoke the
-      // family with every family-linked access token. Both access tokens are now refused, and
-      // introspection reports each inactive. Nothing the target could answer later changes that.
+      // Leg 4: the family also holds the successor refresh token the legitimate client kept. Core 2536 (AS item 20):
+      // reuse "revokes the family" and "requires fresh authorization", so that refresh token must mint nothing more.
+      const successorRefresh = await second.refresh(second.refreshToken);
+      if (successorRefresh && isGrant(successorRefresh)) {
+        return fail(
+          "After the superseded refresh token was replayed, the successor refresh token still issued tokens. Core 2536 requires reuse to revoke the whole family and require fresh authorization.",
+          [...introspection.evidence, afterReuse.evidence]
+        );
+      }
+      if (!successorRefresh) {
+        return notRun(
+          reason.control(
+            "refresh",
+            "The successor refresh token was refused after the replay, but the adapter reported no status or error code. Return a RefreshRefusal from the refresh hook."
+          )
+        );
+      }
+      if (
+        isNonDecision(successorRefresh.status) ||
+        successorRefresh.status < 400 ||
+        successorRefresh.status >= 500 ||
+        successorRefresh.status === 404 ||
+        successorRefresh.status === 405 ||
+        !successorRefresh.errorCode
+      ) {
+        return inconclusive(
+          `After the replay the successor refresh token answered ${successorRefresh.status}, which is not a refusal, so revocation of the family's refresh credential is not demonstrated.`
+        );
+      }
+      // invalid_grant (leg 2), both access tokens refused and introspected inactive, and the successor refresh token
+      // refused: every member of the family is revoked.
       return pass([...introspection.evidence, afterReuse.evidence]);
     },
   },

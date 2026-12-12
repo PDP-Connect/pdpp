@@ -22,13 +22,37 @@ const declared = (ids: readonly string[]): TargetDeclarations => ({
 
 const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === CASE_ID);
 
-test("a target that declares no declaration retrieval is Not applicable on every retrieval record", async () => {
+// A pointer named by URL at an address the run listens on: the product refused each request and never connected.
+const probe = (fetches: number) => ({
+  declarations: {
+    pointerProbe: () =>
+      Promise.resolve({
+        controlHits: 1,
+        fetches,
+        requests: [
+          { carrier: "declaration submission body", method: "POST", path: "/par", status: 400, answer: "invalid_request" },
+        ],
+        url: "https://127.0.0.1:9/declaration.json",
+      }),
+  },
+});
+
+test("a target that declares no declaration retrieval is Not applicable on every retrieval record beside a measured refusal", async () => {
   assert.ok(testCase);
-  const result = await testCase.run({} as never, { declarations: declared(IDS) } as never);
+  // Since d5d90bb1ef the sourced declaration alone selects nothing: with no measurement the case stops.
+  await assert.rejects(testCase.run({} as never, { declarations: declared(IDS) } as never));
+  const result = await testCase.run(probe(0) as never, { declarations: declared(IDS) } as never);
   assert.ok("byRecord" in result);
   assert.deepEqual(Object.keys(result.byRecord).sort(), [...IDS].sort());
   for (const outcome of Object.values(result.byRecord)) {
     assert.equal(outcome.outcome, "not-applicable");
+    assert.equal(outcome.evidence?.[0]?.source, "Run measurement: declaration named by URL");
+  }
+  // A product that connects to the pointer is not excused by its declaration.
+  const fetched = await testCase.run(probe(1) as never, { declarations: declared(IDS) } as never);
+  assert.ok("byRecord" in fetched);
+  for (const outcome of Object.values(fetched.byRecord)) {
+    assert.equal(outcome.outcome, "not-run");
   }
 });
 

@@ -10,6 +10,7 @@ import { arrange, fail, inconclusive, notApplicable, notRun, pass } from "../har
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { dataOf, grantOf, Observation, object, servedHandle } from "./resource-family-kit.ts";
+import { discoverBlobInstance } from "./resource-server.ts";
 
 function fixtureUrl(value: string | null, fixture: SignedBlobExpiryFixture): URL | undefined {
   const authority = URL.parse(fixture.authorityOrigin);
@@ -211,6 +212,53 @@ async function checkStorageLifetime(
   return pass(evidence);
 }
 
+/**
+ * A target with no signed-link fixture can still show the redirect duty absent through its ordinary blob route: the
+ * seeded blob, read with an issued grant, answers 200 with the bytes and no redirect (Core 2597 binds a redirect's
+ * signed URL only). Any other answer leaves the case undecided.
+ */
+async function directBlobAnswer(
+  adapter: TargetAdapter,
+  path: (suffix: string) => string,
+  record: string
+): Promise<CaseVerdict | undefined> {
+  const fixture = await adapter.blobFixture?.();
+  if (!fixture) {
+    return;
+  }
+  const grant = await adapter.issueGrant(fixture.grantRequest);
+  if (!grant) {
+    return;
+  }
+  const instanceId = await discoverBlobInstance(adapter, path, fixture, grant.accessToken);
+  if (typeof instanceId !== "string") {
+    return;
+  }
+  const response = await requestCoreBytes(adapter.baseUrl, path(`/blobs/${encodeURIComponent(fixture.blobId)}`), {
+    token: grant.accessToken,
+    query: { instance_id: instanceId },
+  });
+  if (response.status !== 200 || response.headers.get("location") !== null) {
+    return;
+  }
+  const { location: _location, ...safeHeaders } = response.evidence.response.headers;
+  const evidence = [{ ...response.evidence, response: { ...response.evidence.response, headers: safeHeaders } }];
+  const verdict = notApplicable(
+    "Core 2597: the authorized blob read answered HTTP 200 with the bytes and no redirect, so there is no signed URL to expire.",
+    {
+      condition: { coreLine: 2597, condition: "a redirect's signed URL" },
+      evidence: [
+        {
+          source: `/blobs/${fixture.blobId}`,
+          observation: "An authorized blob GET answered 200 with the blob bytes and no Location header.",
+        },
+      ],
+    },
+    evidence
+  );
+  return { ...verdict, byRecord: { [record]: verdict } };
+}
+
 const DEADLINES = ["cache", "introspection", "token", "grant"] as const;
 
 export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.map((kind) => ({
@@ -240,9 +288,13 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
     }
     const fixture = await adapter.signedBlobExpiryFixture?.(kind);
     if (!fixture) {
+      const answered = await directBlobAnswer(adapter, path, record);
+      if (answered) {
+        return answered;
+      }
       const direct = await directBlobDelivery(adapter);
       if (direct) {
-        return notApplicable(
+        const verdict = notApplicable(
           "Core 2597: the authorized blob read answered HTTP 200 with the bytes and no redirect, so there is no signed URL to expire.",
           {
             condition: { coreLine: 2597, condition: "a redirect's signed URL" },
@@ -255,6 +307,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
           },
           [direct.list.evidence, direct.response.evidence]
         );
+        return { ...verdict, byRecord: { [record]: verdict } };
       }
       return notRun(
         reason.input(

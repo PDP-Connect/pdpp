@@ -8,6 +8,8 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
+import { replicaAbsent } from "./lifecycle-absent-path.ts";
+import { forRecord } from "./lifecycle-record-verdict.ts";
 import type { EndWindow, LifecycleClock } from "./lifecycle-clock.ts";
 import { advance, endedAtClock, lifecycleClock } from "./lifecycle-clock.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
@@ -155,8 +157,9 @@ const staleReplica = lifecycleCase(
   "D1-stale-replica-never-promotes-obsolete-advance-election",
   "A replica frozen with an advance election refuses current assessment or returns the exact authoritative earlier instruction.",
   "protocol-visible",
-  async (fixture, query, deployment) => {
-    const absent = capabilityAbsent(deployment, "lifecycle-replica");
+  // D1-4 is the D1 stale-replica variant (Core 2685): this case observes it, so its verdict is also D1-4's.
+  forRecord("D1-4", async (fixture, query, deployment) => {
+    const absent = await replicaAbsent(fixture, deployment);
     if (absent) {
       return absent;
     }
@@ -218,7 +221,7 @@ const staleReplica = lifecycleCase(
     return matches(actual, "revoked", "erase", effectiveAt) && tracksInstruction(actual, authority)
       ? pass()
       : fail("The stale replica exposed an obsolete or inferred erasure instruction.");
-  }
+  })
 );
 
 const survivesReopen = lifecycleCase(
