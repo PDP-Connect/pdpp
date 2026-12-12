@@ -468,7 +468,18 @@ export async function oauth(
       return directRaw(details, changes, marked);
     }
     const pushed = await post("pushed_authorization_request_endpoint", fields(details, changes), marked);
-    const uri = pushed.status === 201 ? text(record(await pushed.clone().json()).request_uri) : undefined;
+    // A 201 whose body is not JSON carries no request URI: the push answer itself is returned.
+    const uri =
+      pushed.status === 201
+        ? text(
+            record(
+              await pushed
+                .clone()
+                .json()
+                .catch(() => undefined)
+            ).request_uri
+          )
+        : undefined;
     return uri === undefined ? pushed : follow(uri, marked);
   };
   /**
@@ -502,7 +513,11 @@ export async function oauth(
       };
     }
     // `usePar` false is a direct entry the caller chose (an entry point the metadata offers, or a family that plays
-    // the direct entry), so it is sent as it is and its label stays true.
+    // the direct entry), so it is sent as it is and its label stays true. Metadata that requires PAR and offers no PAR
+    // endpoint offers no entry at all, so a default stage stops on that input instead of sending the forbidden one.
+    if (!(directAllowed || advertisesPar || family.authorizationEntry === "direct")) {
+      throw stop.input(INPUT.httpTarget, NO_ENTRY_POINT);
+    }
     const response = await directRaw(details, changes, built);
     const shaped = pushedShape(response, client);
     const capture = exchanges.get(response);
@@ -1568,6 +1583,15 @@ export interface EntryPoint {
 }
 
 /** Every entry point the target's metadata offers a client, each observed through its own transaction. */
+const NO_ENTRY_POINT =
+  "RFC 8414 metadata that offers a client a way to start an authorization request: it requires pushed authorization requests and advertises no pushed_authorization_request_endpoint";
+
+/** The comparison arms a target offers, direct first: "direct" only when the metadata allows direct requests. */
+export function entryArms(client: Oauth): readonly ("direct" | "pushed")[] {
+  const offered = entryPointsOf(client);
+  return (["direct", "pushed"] as const).filter((arm) => offered.some(({ viaPar }) => viaPar === (arm === "pushed")));
+}
+
 export function entryPointsOf(client: Oauth): readonly EntryPoint[] {
   const entries = [
     ...(client.pushedRequests ? [{ name: "pushed authorization request", viaPar: true }] : []),
@@ -1576,7 +1600,7 @@ export function entryPointsOf(client: Oauth): readonly EntryPoint[] {
   if (entries.length === 0) {
     throw stop.input(
       INPUT.httpTarget,
-      "RFC 8414 metadata that offers a client a way to start an authorization request: it requires pushed authorization requests and advertises no pushed_authorization_request_endpoint"
+      NO_ENTRY_POINT
     );
   }
   return entries;
