@@ -37,6 +37,7 @@ import {
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import { CLIENT_RECORD_COMPONENTS } from "../requirements/other-party.ts";
 import { pendingErratumFor } from "../requirements/pending-errata.ts";
+import { SUMMARY_RECORD_COMPONENTS } from "../requirements/summary-components.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import type { StatementAnswer, StatementAnswers } from "../requirements/statements.ts";
 import { isStatementRecommendation, statementInapplicability } from "../requirements/statements.ts";
@@ -707,27 +708,48 @@ function checkRecordComponents(
   const sameShare = (a: string, b: string) =>
     shares.get(a)?.part === shares.get(b)?.part && shares.get(a)?.dataHolder === shares.get(b)?.dataHolder;
   return rows.map((row) => {
-    const componentIds = CLIENT_RECORD_COMPONENTS[row.record.id];
+    const summary = SUMMARY_RECORD_COMPONENTS[row.record.id];
+    const componentIds = CLIENT_RECORD_COMPONENTS[row.record.id] ?? summary;
     if (!(row.state === "selected" && row.verdict === "pass" && componentIds)) {
       return row;
+    }
+    // A summary that restates a failing component fails with it.
+    const failing = (summary ?? []).filter((id) => {
+      const component = byId.get(id);
+      return component?.state === "selected" && component.verdict === "fail";
+    });
+    if (failing.length > 0) {
+      const { testedOn: _testedOn, sampleNote: _sampleNote, ...judgment } = row;
+      return {
+        ...judgment,
+        verdict: "fail",
+        reasons: failing.map((id) => reason.violation(`${row.record.id} restates ${id}, which fails`)),
+      };
     }
     const unresolved = componentIds.flatMap((id) => {
       const component = byId.get(id);
       return component && isUnresolved(component) && sameShare(id, row.record.id) ? [component] : [];
     });
-    if (unresolved.length === 0) {
+    // A summary's component that is not in this report (a run of selected cases) is not decided either.
+    const absent = (summary ?? []).filter((id) => !byId.has(id));
+    if (unresolved.length === 0 && absent.length === 0) {
       return row;
     }
     const { testedOn: _testedOn, sampleNote: _sampleNote, ...judgment } = row;
     return {
       ...judgment,
       verdict: "not-run",
-      reasons: unresolved.map(({ record }) =>
-        reason.blockedBy(
-          record.id,
-          `${row.record.id} passes only with its component ${record.id}, which is not decided`
-        )
-      ),
+      reasons: [
+        ...unresolved.map(({ record }) =>
+          reason.blockedBy(
+            record.id,
+            `${row.record.id} passes only with its component ${record.id}, which is not decided`
+          )
+        ),
+        ...absent.map((id) =>
+          reason.fixture("summary-component", `${row.record.id} passes only with its component ${id}, which this report does not include`)
+        ),
+      ],
     };
   });
 }

@@ -46,10 +46,11 @@ function historicalOutcome(observation?: unknown): Result {
 }
 
 test("AS-39 is never decided by a target's own report of the lifecycle clauses it cannot show over HTTP", () => {
-  // Every arm the run observed passes: the unobserved clauses keep the aggregate Not verified, whatever the target says.
+  // Every arm the run observed passes: the case judges only those arms, whatever the target says. The unobserved clauses
+  // are their own records, and the report passes AS-39 only with them (summary-components-1212.test.ts).
   for (const report of [undefined, lifecycle, { ...lifecycle, coveringQueryStates: false }]) {
     const record = historicalOutcome(report).byRecord?.["AS-39"];
-    assert.equal(legacyOutcomeName(record?.outcome), "not-verified", JSON.stringify(report));
+    assert.equal(legacyOutcomeName(record?.outcome), "pass", JSON.stringify(report));
   }
   assert.equal(historicalOutcome(lifecycle).byRecord?.["7.21-6"]?.outcome, "pass");
   // An observed contradiction still fails it.

@@ -208,7 +208,8 @@ test("the existing historical query's observed records are planned separately fr
   const clean = classify(observed, denied, noChange);
   assert.equal(legacyOutcomeName(clean.byRecord["7.21-6"].outcome), "pass");
   assert.equal(legacyOutcomeName(clean.byRecord["7-1714-3"].outcome), "pass");
-  assert.equal(legacyOutcomeName(clean.byRecord["AS-39"].outcome), "not-verified");
+  // The observed arms only; the report gates AS-39 on its component records (SUMMARY_RECORD_COMPONENTS).
+  assert.equal(legacyOutcomeName(clean.byRecord["AS-39"].outcome), "pass");
   const changed = {
     outcome: "fail",
     detail: "A synthetic captured state read contradicted refusal.",
