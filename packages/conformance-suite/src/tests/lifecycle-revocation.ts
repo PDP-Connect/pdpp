@@ -1,9 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { withExchangeLog } from "../harness/case-exchanges.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
+import type { Evidence } from "../report/result.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -15,6 +17,7 @@ import {
   firstUnbound,
   lifecycleCase,
   lifecycleControlGap,
+  lifecycleProvenance,
   matches,
   object,
   observedTakeover,
@@ -198,12 +201,15 @@ function crashUnverified(detail: string, need: Reason<NeedCode>): CaseVerdict {
   };
 }
 
+const CRASH_CASE = "AS-44/P4-revocation-completes-after-durable-request-crash";
+
 const crashAndRetry = lifecycleCase(
   "AS-44",
   "P4-revocation-completes-after-durable-request-crash",
   "P4. An authenticated delete request interrupted after durable retention completes on retry with the same credential and receipt time.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, deployment) => {
+    const product = lifecycleProvenance(deployment.observationFor?.(CRASH_CASE)?.configurationDigest).configurationDigest;
     if (
       !(
         fixture.revokeToken &&
@@ -250,7 +256,9 @@ const crashAndRetry = lifecycleCase(
     await advance(fixture, clock, clock.T0 + 4 * clock.HOUR);
     await fixture.restartAfterRevocationCrash();
     // The state the owner and the client would see between the interruption and the retry: a lifecycle read, no effect.
-    const beforeRetry = entry(await query(grant), grant);
+    // The suite keeps its own record of that reply; S10-revocation-17 is decided on it.
+    const { value: beforeResponse, exchanges: beforeExchanges } = await withExchangeLog(() => query(grant));
+    const beforeRetry = entry(beforeResponse, grant);
     const retry = await fixture.revokeToken(grant.refreshToken, "refresh_token", request);
     const after = await query(grant);
     const entryAfter = entry(after, grant);
@@ -262,11 +270,50 @@ const crashAndRetry = lifecycleCase(
       !(await receiptMatches(fixture, grant, choseAt))
         ? fail("Restart lost the authenticated request or retry reset its original receipt clock.", [after.evidence])
         : pass([after.evidence]);
-    const ordering = recordedBeforeEnded(beforeRetry, verdict);
-    const retention = await retainedNotReplaced(fixture, query, clock, request, choseAt);
+    const ordering = onRecordedReplies(
+      recordedBeforeEnded(beforeRetry, verdict),
+      product,
+      beforeExchanges,
+      beforeResponse.evidence
+    );
+    const retention = await retainedNotReplaced(fixture, query, clock, request, choseAt, product);
     return { ...verdict, byRecord: crashRecords(verdict, retention, ordering) };
   }
 );
+
+/**
+ * S10-revocation-16 and -17 pass only on product provenance for the replies that decide them: the target names the
+ * build or configuration digest it ran (observationFor), and the suite holds its own record of those replies (the HTTP
+ * exchanges it captured while the case ran). A fixture or records without a digest leave the record not run; they can
+ * still show a defect. The deciding replies are kept as the pass's evidence.
+ */
+function onRecordedReplies(
+  verdict: CaseVerdict,
+  product: string | undefined,
+  recorded: readonly Evidence[],
+  read?: Evidence
+): CaseVerdict {
+  if (verdict.outcome !== "pass") {
+    return verdict;
+  }
+  if (!product) {
+    return notRun(
+      reason.control(
+        "lifecycleDeployment.observationFor.configurationDigest",
+        "The build or configuration digest of the product that answered the crash case; without it the replies describe a fixture"
+      )
+    );
+  }
+  if (recorded.length === 0) {
+    return notRun(
+      reason.fixture(
+        "recorded-deciding-replies",
+        "The suite's own record of the product replies that decide this record"
+      )
+    );
+  }
+  return pass([...recorded, ...(read ? [read] : []), ...(verdict.evidence ?? [])]);
+}
 
 /**
  * S10-revocation-17: before the retry, the interrupted request has either had no effect (the family still reads) or
@@ -297,7 +344,8 @@ async function retainedNotReplaced(
   query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
   clock: Awaited<ReturnType<typeof lifecycleClock>>,
   request: { readonly disposition: "delete"; readonly reportedAt: number },
-  choseAt: number
+  choseAt: number,
+  product: string | undefined
 ): Promise<CaseVerdict> {
   if (!(fixture.revokeToken && fixture.crashAfterRetainingRevocation && fixture.restartAfterRevocationCrash)) {
     return notRun(reason.control("lifecycleDeployment.open.crashAfterRetainingRevocation", CRASH_SEAMS));
@@ -317,9 +365,15 @@ async function retainedNotReplaced(
   }
   await fixture.restartAfterRevocationCrash();
   const other = { disposition: "keep" as const, reportedAt: choseAt + clock.HOUR };
-  const different = await fixture.revokeToken(grant.refreshToken, "refresh_token", other);
-  const matching = await fixture.revokeToken(grant.refreshToken, "refresh_token", request);
-  const after = await query(grant);
+  const revokeToken = fixture.revokeToken;
+  const refreshToken = grant.refreshToken;
+  // The two retries and the read after them decide the record; the suite keeps its own record of each reply.
+  const { value: decided, exchanges: deciding } = await withExchangeLog(async () => {
+    const different = await revokeToken(refreshToken, "refresh_token", other);
+    const matching = await revokeToken(refreshToken, "refresh_token", request);
+    return { different, matching, after: await query(grant) };
+  });
+  const { different, matching, after } = decided;
   const entryAfter = entry(after, grant);
   if (entryAfter.read_state !== "revoked" && (matching !== 200 || supersededRevocationUndecided(different))) {
     return inconclusive("Neither the retry with other values nor the matching retry finished the interrupted request.");
@@ -330,9 +384,9 @@ async function retainedNotReplaced(
     !(await receiptMatches(fixture, grant, choseAt))
     ? fail(
         "A retry carrying another disposition and reported_at replaced what the AS had durably retained: the grant did not end with the retained delete and the retained receipt time.",
-        [after.evidence]
+        [...deciding, after.evidence]
       )
-    : pass([after.evidence]);
+    : onRecordedReplies(pass([after.evidence]), product, deciding);
 }
 
 function objectInstruction(entryResult: Readonly<Record<string, unknown>>): boolean {
