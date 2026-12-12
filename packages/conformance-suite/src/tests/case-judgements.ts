@@ -198,12 +198,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // AS-11a and AS-24a state each cited record's own outcome in their case (verdict "per-record"), so the grant
   // records they decide (7-1403-4, 7-1403-5, 7-1376-4) carry no entry here; an entry would force every-record.
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
-  "AS-29a/authorization-family-pairwise-identifiers": {
-    "AS-29c":
-      "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the pairwise sample does not independently validate which person authenticated on the target",
-    "AS-29d":
-      "needs an owner choice to disclose a global subject identifier to one client, compared with the default pairwise identifier, and the retained consent evidence for that choice; the grant alone cannot show that the owner chose it or what was retained (setIdentifierElection covers the 7.4 identifier records, not this binding evidence)",
-  },
   // AS-30a/authorization-family-field-and-time-minima and AS-31a/authorization-family-request-commitments-and-retention-shape
   // declare their verdict per record on the case itself (verdict: "per-record"); an entry here would force every-record
   // and erase that split.

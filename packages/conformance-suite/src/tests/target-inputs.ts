@@ -34,16 +34,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       "The resource server's statement of the order in which it refuses a client filter and reads the declaration; the refusals on the wire (an undeclared and a declared field, exact and range) are the same whether the lookup came first or after, so only a declaration-first answer shows a violation."
     ),
   },
-  "AS-29a/authorization-family-pairwise-identifiers": {
-    "AS-29c": reason.fixture(
-      "login-and-id-token",
-      "A controlled representative login and the signed ID Token issued to it."
-    ),
-    "AS-29d": reason.fixture(
-      "subject-disclosure-choice",
-      "An owner choice to disclose a global subject identifier to one client, with the consent evidence retained for that choice."
-    ),
-  },
   "AS-48a/authorization-family-retrieval-policy-audit": {
     "AS-48b": reason.fixture(
       "retrieval-policy-audit",

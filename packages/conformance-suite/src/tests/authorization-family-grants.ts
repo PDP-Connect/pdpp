@@ -1181,18 +1181,122 @@ function representativeStability([first, again]: readonly RepresentativeGrant[])
 }
 
 /**
- * Whether an OpenID Connect request makes this client's token response carry an ID Token. Only an issued grant decides:
- * a refused request says nothing about what the AS would have issued, so it is unobserved.
+ * The ID Token an OpenID Connect request makes this client's token response carry: `issued` is whether one came back,
+ * `sub` its subject claim and `subjectId` the `subject.id` of the grant issued in the same response. Undefined when the
+ * request was refused, which says nothing about what the AS would have issued.
  */
-async function idTokenIssued(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
+async function openIdTokenResponse(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
   try {
     const result = await decidingRun(() => attempt(family, selection(), undefined, identity, { scope: "openid" }));
-    return result.issued ? !!text(result.body.id_token) : undefined;
+    if (!result.issued) {
+      return;
+    }
+    const idToken = text(result.body.id_token);
+    return { issued: !!idToken, sub: idToken ? jwtSubject(idToken) : undefined, subjectId: text(record(result.grant.subject).id) };
   } catch (error) {
     if (error instanceof CaseStop && error.outcome.outcome !== "error") {
       return;
     }
     throw error;
+  }
+}
+
+type OpenIdTokenResponse = Awaited<ReturnType<typeof openIdTokenResponse>>;
+
+const OPENID_RESPONSES = "Two clients' OpenID Connect token responses (scope openid)";
+
+/**
+ * AS-29c, Core 1431: the rule covers the `sub` of an ID Token "that the AS issues to the client". When both clients asked
+ * for one and neither token response carried it, the condition is measured absent. An issued ID Token is judged: with no
+ * representative, the person who authenticated is the subject, so `sub` is this client's `subject.id` and differs
+ * between the clients. A representative's login is a separate fixture.
+ */
+function idTokenSubject(
+  responses: readonly OpenIdTokenResponse[] | undefined,
+  representatives: readonly RepresentativeGrant[] = []
+): AssertionOutcome {
+  const signedIn = representatives.flatMap(({ authenticated, grantors }) =>
+    authenticated && grantors ? [{ authenticated, grantors }] : []
+  );
+  if (!responses && signedIn.length > 0 && signedIn.length === representatives.length) {
+    return observed(
+      "Representative grants and the ID Tokens issued with them",
+      signedIn.every(({ authenticated, grantors }) => grantors[authenticated.authenticatedSession] === authenticated.subject),
+      "Each ID Token's sub equals the grantors[].id of the representative who authenticated.",
+      "An ID Token's sub is not the grantors[].id of the representative who authenticated."
+    );
+  }
+  if (!responses) {
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "login-and-id-token",
+        "A controlled representative login and the signed ID Token issued to it, to compare its sub with that grantor's grantors[].id."
+      ),
+    };
+  }
+  const answered = responses.flatMap((response) => (response ? [response] : []));
+  if (answered.length < responses.length) {
+    return {
+      outcome: "not-run",
+      reason: reason.productAnswered("request", "An issued grant for each client's OpenID Connect token request"),
+    };
+  }
+  const issued = answered.filter(({ issued: carried }) => carried);
+  if (issued.length === 0) {
+    const { trigger } = requirementRecord("AS-29c");
+    if (trigger.kind !== "core-condition") {
+      throw new Error("AS-29c carries no Core condition to be not applicable under.");
+    }
+    return {
+      outcome: "not-applicable",
+      condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+      evidence: [
+        {
+          source: OPENID_RESPONSES,
+          observation: "Both clients requested scope openid; each token response issued a grant and carried no id_token member.",
+        },
+      ],
+    };
+  }
+  const subs = issued.map(({ sub }) => sub);
+  return observed(
+    OPENID_RESPONSES,
+    issued.every(({ sub, subjectId }) => !!sub && sub === subjectId) && new Set(subs).size === subs.length,
+    "Each issued ID Token's sub equals that client's grant subject.id, and the two clients' sub values differ.",
+    "An issued ID Token's sub is missing, differs from that client's grant subject.id, or is shared by both clients."
+  );
+}
+
+/**
+ * AS-29d, Core 1433: a globally resolvable `subject.id` only on the owner's explicit choice. With no owner choice
+ * arranged, two clients in distinct sectors that receive the same `subject.id` were given a global identifier unchosen.
+ * A target that offers the choice is judged on it by 7.4-4 and 7.4-5; this record then needs that choice.
+ */
+function globalSubjectOnlyByChoice(family: AuthorizationFamily, subjectId: unknown, otherSubjectId: unknown): AssertionOutcome {
+  if (family.controls?.setIdentifierElection) {
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "subject-disclosure-choice",
+        "An owner choice to disclose a global subject identifier to one client, with the consent evidence retained for that choice."
+      ),
+    };
+  }
+  return observed(
+    "Two client-facing grant series, with no owner identifier choice",
+    !!text(subjectId) && !!text(otherSubjectId) && subjectId !== otherSubjectId,
+    "No owner choice was made, and the two clients received different subject.id values, so neither was given one globally resolvable identifier.",
+    "With no owner choice to disclose it, two clients received the same subject.id."
+  );
+}
+
+/** The `sub` claim of a compact JWT's payload, or undefined when the payload does not decode to an object with one. */
+function jwtSubject(token: string): string | undefined {
+  try {
+    return text(record(JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"))).sub);
+  } catch {
+    return;
   }
 }
 
@@ -3702,6 +3806,16 @@ export const AUTHORIZATION_GRANT_CASES = [
           byRecord: {
             "7-1390-4": assessPairwiseGrantorPresence([first, again, separate].flatMap((row) => (row.issued ? [row.grant] : []))),
             "AS-29a": observed("Two client-facing grant series", false, "", failure),
+            "AS-29c": idTokenSubject(
+              family.representativeSessions
+                ? undefined
+                : [await openIdTokenResponse(family, family.client), await openIdTokenResponse(family, other)]
+            ),
+            "AS-29d": globalSubjectOnlyByChoice(
+              family,
+              record((first.issued ? first : again).grant.subject).id,
+              record(separate.grant.subject).id
+            ),
             "7.4-1": observed(
               "Two client-facing grant series",
               false,
@@ -3746,12 +3860,12 @@ export const AUTHORIZATION_GRANT_CASES = [
       const grantorStability = representativeStability(representatives);
       // An AS with no representative approval issues no `grantors`, and one whose token responses carry no ID Token
       // has no `sub` to compare. What it gives a client are then `subject.id` and the instance handles (Core 1431).
+      const openId =
+        family.representativeSessions || [first, separate].some(({ grant }) => "grantors" in grant)
+          ? undefined
+          : [await openIdTokenResponse(family, family.client), await openIdTokenResponse(family, other)];
       const noSignIn: AssertionOutcome | undefined = await (async () => {
-        if (family.representativeSessions || [first, separate].some(({ grant }) => "grantors" in grant)) {
-          return;
-        }
-        const tokens = [await idTokenIssued(family, family.client), await idTokenIssued(family, other)];
-        if (tokens.some((issued) => issued !== false)) {
+        if (!openId || openId.some((response) => response?.issued !== false)) {
           return;
         }
         const [one, two] = [first.grant, separate.grant];
@@ -3880,11 +3994,13 @@ export const AUTHORIZATION_GRANT_CASES = [
           "The subject.id is the same for one client and differs for a second client.",
           "The subject.id is not pairwise for the grant's client."
         ),
+        "AS-29c": idTokenSubject(openId, representatives),
+        "AS-29d": globalSubjectOnlyByChoice(family, subjectId, record(separate.grant.subject).id),
         "AS-29e": internalHiding,
         "7-1390-4": assessPairwiseGrantorPresence([first.grant, again.grant, separate.grant]),
       };
       if (!sectorsDiffer) {
-        for (const id of ["7.4-1", "7-1398-5", "AS-29a", "7-1378-6"]) {
+        for (const id of ["7.4-1", "7-1398-5", "AS-29a", "7-1378-6", "AS-29d"]) {
           records[id] = sectorNotShown;
         }
       }
