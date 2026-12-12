@@ -832,7 +832,9 @@ const bindings = defineCase(
         byRecord: {
           "RS-24a": measured
             ? observedConditionAbsent("RS-24a", measured)
-            : missing("Target exposes no local-equivalent capture of its outbound connections; only that measurement removes this separated-only duty (separated-reads-need-introspected-bindings)."),
+            : missing(
+                "Target exposes no local-equivalent capture of its outbound connections; only that measurement removes this separated-only duty (separated-reads-need-introspected-bindings)."
+              ),
           "RS-24b": measured
             ? observedConditionAbsent("RS-24b", measured)
             : missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),

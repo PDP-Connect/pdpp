@@ -420,6 +420,9 @@ export async function startResourceStandIn(
         outHeaders[name] = value.replaceAll(peer.url, frontUrl);
       }
     }
+    // Core 2500: every response carries Request-Id. The front answers as the resource server, so a reply its peer sent
+    // without one (the metadata document, a blob) gets one here; a fault that removes it still does so afterwards.
+    outHeaders["request-id"] ??= `stand-in-${randomBytes(4).toString("hex")}`;
     const raw = Buffer.from(await upstream.arrayBuffer());
     const type = upstream.headers.get("content-type") ?? "";
     const directBlob = exchange.path.startsWith(`${QUERY_BASE}/blobs/`) && upstream.status === 200;

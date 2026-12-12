@@ -86,13 +86,19 @@ test("the plan no longer reports either record as a suite gap", () => {
   assert.ok(gaps <= RESOURCE_SERVER_GAPS_BEFORE - RECORDS.length, `${gaps} suite gaps remain`);
 });
 
-test("the clean stand-in passes both records on captured evidence that carries no token", async () => {
+test("the clean stand-in passes 8.L2046a and keeps 8.L2045a as a statement slot, on evidence with no token", async () => {
   const { byRecord, secrets } = await outcomes();
   for (const id of RECORDS) {
     const result = byRecord[id];
-    assert.equal(result?.outcome, "pass", `${id}: ${JSON.stringify(result)}`);
-    assert.ok(result?.outcome === "pass" && result.evidence.length > 1, `${id} cites a captured exchange`);
     const text = JSON.stringify(result);
+    if (id === "8.L2045a") {
+      // The measured pass is kept as a statement slot: the inventory's completeness is the implementer's to state.
+      assert.equal(result?.outcome, "not-verified", `${id}: ${text}`);
+      assert.ok(text.includes("implements no companion-profile token kind"), text);
+    } else {
+      assert.equal(result?.outcome, "pass", `${id}: ${text}`);
+    }
+    assert.ok(result !== undefined && "evidence" in result && result.evidence.length > 1, `${id} cites a captured exchange`);
     for (const secret of secrets) {
       assert.ok(secret.length > 0 && !text.includes(secret), `${id} evidence carries no owner token`);
     }

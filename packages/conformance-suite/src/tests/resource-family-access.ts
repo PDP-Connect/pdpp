@@ -15,9 +15,9 @@ import {
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
-import { repeatedFieldFetch } from "../harness/repeated-field-fetch.ts";
 import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
+import { repeatedFieldFetch } from "../harness/repeated-field-fetch.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -39,6 +39,7 @@ import {
   Observation,
   object,
   observeBlobDelivery,
+  observeLeg,
   resourceDecision,
   rows,
   servedHandle,
@@ -581,6 +582,8 @@ async function routeRequestIds(family: ResourcesFamily, seen: Observation, grant
   };
   const primary = `/streams/${encodeURIComponent(names.primary)}`;
   const handle = instanceQuery(family, servedHandle(grant, instances.first));
+  // The scope of Core 2500 for RFC 9728 discovery documents is put to the maintainers: lead/maintainers-list-1211.md,
+  // row 8.L2500a.
   carries(await seen.raw(family, protectedResourceMetadataUrl(family.resource)), "protected resource metadata reply");
   carries(await seen.get(family, "/streams", { token }), "stream list reply");
   carries(await seen.get(family, primary, { token }), "stream metadata reply");
@@ -707,7 +710,7 @@ const errors = defineCase(
         "A protocol decision for the error resource-server reply"
       );
     }
-    await routeRequestIds(family, requestIds, grant);
+    await observeLeg(requestIds, () => routeRequestIds(family, requestIds, grant));
     const outcomeOf = (label: string): AssertionOutcome => {
       const outcome = structured.get(label);
       if (outcome === undefined) {
@@ -868,17 +871,13 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS
     "A protocol decision for the sync-shape resource-server reply"
   );
   const [first] = dataOf(ordinary);
-  const single = await seen.get(
-    family,
-    `/streams/${names.primary}/records/${encodeURIComponent(String(first?.id))}`,
-    {
-      token,
-      query: {
-        ...instanceQuery(family, typeof first?.instance_id === "string" ? first.instance_id : instances.first),
-        "filter[id][gte]": "x",
-      },
-    }
-  );
+  const single = await seen.get(family, `/streams/${names.primary}/records/${encodeURIComponent(String(first?.id))}`, {
+    token,
+    query: {
+      ...instanceQuery(family, typeof first?.instance_id === "string" ? first.instance_id : instances.first),
+      "filter[id][gte]": "x",
+    },
+  });
   seen.expectResponse(
     single,
     single.status === 400 && errorOf(single).code === "invalid_request",
@@ -925,7 +924,7 @@ export async function expansionBeforeDeclaration(
 ): Promise<{ readonly list: AssertionOutcome; readonly single: AssertionOutcome }> {
   const stream = family.fixture.cast.streams.primary;
   const listPath = `/streams/${encodeURIComponent(stream)}/records`;
-  const first = dataOf(ordinary)[0];
+  const [first] = dataOf(ordinary);
   const list = new Observation("Client list expansion request against a withdrawn stream declaration", true);
   const single = new Observation("Client single-record expansion request against a withdrawn stream declaration", true);
   const instance = typeof first?.instance_id === "string" ? first.instance_id : undefined;
@@ -956,14 +955,7 @@ export async function expansionBeforeDeclaration(
     "A reply to the client single-record expansion request"
   );
   const withdraw = family.withdrawStream;
-  if (!withdraw) {
-    const need = reason.control(
-      "resources.withdrawStream",
-      "A control that withdraws and restores the primary stream's declaration through the deployment's ordinary declaration route, to show the refusal comes before the declaration lookup."
-    );
-    list.lacks(need);
-    single.lacks(need);
-  } else {
+  if (withdraw) {
     try {
       const retained = await withdraw(stream, true);
       if (retained === null || retained.includes(stream)) {
@@ -1009,6 +1001,13 @@ export async function expansionBeforeDeclaration(
     } finally {
       await withdraw(stream, false).catch(() => undefined);
     }
+  } else {
+    const need = reason.control(
+      "resources.withdrawStream",
+      "A control that withdraws and restores the primary stream's declaration through the deployment's ordinary declaration route, to show the refusal comes before the declaration lookup."
+    );
+    list.lacks(need);
+    single.lacks(need);
   }
   return { list: list.outcome(), single: single.outcome() };
 }
@@ -1030,10 +1029,13 @@ export async function ownerSingleExpansion(family: ResourcesFamily): Promise<Ass
   let metadata = await seen.get(family, `/streams/${encodeURIComponent(stream)}`, { token: owner });
   // A deployment that declares no expandable relation is given one through its ordinary declaration route, so the owner
   // read of a declared relation is observed rather than assumed absent. A refused declaration leaves the leg unarranged.
-  if (metadata.status === 200 && declaredIn(metadata) === undefined && family.declareExpansion) {
-    if (await family.declareExpansion()) {
-      metadata = await seen.get(family, `/streams/${encodeURIComponent(stream)}`, { token: owner });
-    }
+  if (
+    metadata.status === 200 &&
+    declaredIn(metadata) === undefined &&
+    family.declareExpansion &&
+    (await family.declareExpansion())
+  ) {
+    metadata = await seen.get(family, `/streams/${encodeURIComponent(stream)}`, { token: owner });
   }
   const declared = declaredIn(metadata);
   if (metadata.status !== 200 || declared === undefined) {
@@ -1593,7 +1595,14 @@ const versioning = defineCase(
     );
 
     const [selectedAlternate] = selectedAlternates;
-    const binding = await observeCrossContractTokens(family, path, token, exact, selectedAlternate, refusedAliases.length === alternateIdentifiers.length ? refusedAliases : []);
+    const binding = await observeCrossContractTokens(
+      family,
+      path,
+      token,
+      exact,
+      selectedAlternate,
+      refusedAliases.length === alternateIdentifiers.length ? refusedAliases : []
+    );
     const caseId = "RS-11a/version-selection-and-rejection";
     const absentOutcome = absentSeen.outcome();
     const exactOutcome = exactSeen.outcome();
@@ -1937,7 +1946,8 @@ const ownerMetadata = defineCase(
       }
       // The seed must put at least one capability container in the answer: a query capability, a view or a relationship.
       // An all-empty seed would pass an owner document that carries the three containers and nothing in them.
-      populated ||= Object.keys(expected.query).length > 0 || expected.views.length > 0 || expected.relationships.length > 0;
+      populated ||=
+        Object.keys(expected.query).length > 0 || expected.views.length > 0 || expected.relationships.length > 0;
       contents.expectResponse(
         response,
         readable &&

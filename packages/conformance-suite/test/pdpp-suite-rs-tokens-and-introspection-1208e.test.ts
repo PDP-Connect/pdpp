@@ -114,7 +114,7 @@ async function runSeparated(
 
 test("the separated capability gives every record a case and evidence from the proper boundary", async () => {
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
-  assert.equal(separatedIds.length, 13);
+  assert.equal(separatedIds.length, 15);
   for (const id of separatedIds) {
     const entry = plan.entries.find(({ record }) => record.id === id);
     assert.equal(entry?.kind, "cases", id);
