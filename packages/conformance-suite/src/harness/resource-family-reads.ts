@@ -1,0 +1,101 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { ControlObservationsV1 } from "../controls/v1.ts";
+import { decidingRun } from "./case-exchanges.ts";
+import { stop } from "./case-stop.ts";
+import type { ResourcesFamily } from "./families/resources.ts";
+import { request } from "./http.ts";
+
+export function suiteBuildsResourceFamily(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PDPP_CONFORMANCE_SUITE_RESOURCES === "suite";
+}
+
+interface ResourceRoutes {
+  readonly resource: string;
+  readonly queryBase: string;
+  readonly protectedUrl?: string;
+}
+
+/** Expected identifier and probe location come from deployment configuration. */
+export function resourceReadEndpoints({ resource, queryBase, protectedUrl }: ResourceRoutes) {
+  return {
+    resource,
+    queryBase,
+    protectedUrl: protectedUrl ?? `${queryBase}/streams`,
+    requireCoreVersion: true as const,
+  };
+}
+
+/** Build the context for Core reads on a target configured over HTTP. */
+export function resourceFamilyFromReads(
+  routes: ResourceRoutes,
+  ownerCredential?: ControlObservationsV1["identities"]["ownerCredential"]
+): ResourcesFamily {
+  return {
+    ...resourceReadEndpoints(routes),
+    kind: "resources",
+    limits: [],
+    ...(ownerCredential && { ownerToken: ownerCredential }),
+    get fixture(): ResourcesFamily["fixture"] {
+      throw stop.fixture("resource-cast", "An independently seeded resource cast and its expected keys and values");
+    },
+    grant: () => {
+      throw stop.control("owner-review", "The suite authorization journey to issue the requested grant");
+    },
+  };
+}
+
+interface OwnerInventoryRoute {
+  readonly path: string;
+  readonly listMember: string;
+  readonly idMember: string;
+}
+
+function object(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+function ownerRouteUrl(baseUrl: string, path: string): string {
+  const location = new URL(path, baseUrl);
+  if (location.origin !== new URL(baseUrl).origin || location.username || location.password || location.hash) {
+    throw new TypeError("The owner inventory route must be on the configured resource origin.");
+  }
+  return location.href;
+}
+
+function identifiers(body: unknown, route: OwnerInventoryRoute): readonly string[] | undefined {
+  const rows = object(body)[route.listMember];
+  if (!Array.isArray(rows)) return;
+  const ids = rows.map((row: unknown) => object(row)[route.idMember]);
+  return ids.every((id): id is string => typeof id === "string") ? ids : undefined;
+}
+
+export function ownerGrantList(
+  baseUrl: string,
+  route: OwnerInventoryRoute
+): NonNullable<ResourcesFamily["ownerGrantList"]> {
+  return {
+    url: ownerRouteUrl(baseUrl, route.path),
+    idsOf: (body) => identifiers(body, route),
+  };
+}
+
+/** Read the deployment's owner inventory. Cases then send the tokenless Core probes themselves. */
+export function servedSourceProbes(options: {
+  readonly baseUrl: string;
+  readonly route: OwnerInventoryRoute & { readonly sourceParameter: string };
+  readonly ownerCredential: ControlObservationsV1["identities"]["ownerCredential"];
+  readonly stream: () => string;
+}): NonNullable<ResourcesFamily["servedSourceProbes"]> {
+  const { baseUrl, route, ownerCredential, stream } = options;
+  const url = ownerRouteUrl(baseUrl, route.path);
+  return async () => {
+    if (!ownerCredential) throw stop.control("identities", "An owner credential for the source inventory");
+    const reply = await decidingRun(() => request(baseUrl, url, { token: ownerCredential }));
+    const ids = reply.status === 200 ? identifiers(reply.json, route) : undefined;
+    if (!ids) return [];
+    const path = `/streams/${encodeURIComponent(stream())}/records`;
+    return ids.map((sourceId) => ({ sourceId, path, query: { [route.sourceParameter]: sourceId } }));
+  };
+}

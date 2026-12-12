@@ -69,6 +69,7 @@ export { adapterStep, CaseStop, established, needed, stop } from "./harness/case
 // ---- Reads a kit used to make itself, over Core routes (ADAPTER-MIGRATION.md B7, first slice) ------------------
 export type { OwnerRecordCountObservation, RecordReadMembers } from "./harness/core-route-reads.ts";
 export { fixtureClientRoster, ownerRecordCount, recordReadMembers } from "./harness/core-route-reads.ts";
+export { ownerGrantList, resourceReadEndpoints, servedSourceProbes } from "./harness/resource-family-reads.ts";
 export type {
   AuthorizationBrokerExchange,
   ClientActionResult,

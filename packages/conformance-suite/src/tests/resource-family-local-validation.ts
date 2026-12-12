@@ -16,7 +16,7 @@ const unresolved = (need: string): AssertionOutcome => ({
 });
 
 function observed(holds: boolean, observation: string): AssertionOutcome {
-  const evidence = [{ source: EVIDENCE_SOURCE, observation }] as const;
+  const evidence = [{ source: EVIDENCE_SOURCE, observation, origin: "kit-supplied" }] as const;
   return holds ? { outcome: "pass", evidence } : { outcome: "fail", detail: observation, evidence };
 }
 

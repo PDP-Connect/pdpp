@@ -11,6 +11,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AssertionEvidence, AssertionPlanItem, AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport, kitSuppliedPassRefusal } from "../src/report/result.ts";
+import { lifetimeDecision } from "../src/tests/resource-family-local-validation.ts";
 
 /** Rule, case and the kit member each audited pass decided on (lead/target-supplied-21.tsv, 29 rows on 12-12). */
 const AUDITED_KIT_SUPPLIED_PASSES: readonly (readonly [string, string, string])[] = [
@@ -92,6 +93,25 @@ const captured: AssertionEvidence = {
   observation: "The product answered HTTP 200 with the owner's pending actions.",
   origin: "product-capture",
 };
+
+test("the resource lifetime case cannot pass on the kit's local validation projection", () => {
+  const item = planItem("S10-token-security-5", "S10-token-security-5/separated-delayed-answers-expire-before-use");
+  const projected = lifetimeDecision({
+    independentlyCorrelated: true,
+    validationStartedAt: 1000,
+    decisionAt: 61_001,
+    expiresAt: null,
+    withinWindowControl: true,
+    use: "refused-expired-result",
+    status: 403,
+  });
+  assert.equal(projected.outcome, "pass");
+  const report = assess(item, passOn(item.caseId, [...projected.evidence, captured]));
+  const [assertion] = report.required;
+  assert.equal(assertion?.outcome, "error");
+  assert.ok(assertion && "reason" in assertion);
+  assert.match(assertion.reason.text, SUPPLIED_BY_KIT);
+});
 
 test("each audited pass decided on a kit-supplied control is refused by the result builder", () => {
   assert.equal(AUDITED_KIT_SUPPLIED_PASSES.length, 19);

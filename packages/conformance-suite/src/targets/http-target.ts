@@ -43,6 +43,7 @@ import { stop } from "../harness/case-stop.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { request } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
+import { resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import type { Role } from "../requirements/catalog.ts";
 
 /** A grant the operator minted out of band, described so cases can match it. */
@@ -169,6 +170,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   readonly targetId: string;
   readonly targetVersion: string;
   readonly baseUrl: string;
+  families?: NonNullable<TargetAdapter["families"]>;
   queryBase: string | undefined;
   readonly queryBaseRequired = true;
   readonly wellKnownPath: string | undefined;
@@ -199,6 +201,7 @@ export class HttpTargetAdapter implements TargetAdapter {
    * clear error here names the real problem instead.
    */
   async setup(): Promise<{ readonly streams: readonly SeededStream[] }> {
+    const buildResources = suiteBuildsResourceFamily() && this.roles.includes("resource-server");
     let reachable: boolean;
     try {
       const probe = await request(this.baseUrl, this.wellKnownPath ?? "/.well-known/oauth-protected-resource");
@@ -209,8 +212,12 @@ export class HttpTargetAdapter implements TargetAdapter {
         const body = probe.json;
         if (typeof body === "object" && body !== null && !Array.isArray(body)) {
           const advertised = (body as Record<string, unknown>).pdpp_core_query_base;
-          if (typeof advertised === "string" && isQueryBasePath(advertised)) {
-            this.queryBase = advertised;
+          if (typeof advertised === "string") {
+            this.queryBase = isQueryBasePath(advertised)
+              ? advertised
+              : buildResources
+                ? sameOriginQueryBasePath(advertised, this.baseUrl)
+                : undefined;
           }
         }
       }
@@ -224,6 +231,16 @@ export class HttpTargetAdapter implements TargetAdapter {
     }
     if (!reachable) {
       throw new Error(`Target ${this.targetId} at ${this.baseUrl} did not answer an HTTP probe.`);
+    }
+    if (buildResources && this.queryBase && isQueryBasePath(this.queryBase)) {
+      const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
+      this.families = {
+        ...this.families,
+        resources: resourceFamilyFromReads(
+          { resource: this.baseUrl.replace(/\/$/u, ""), queryBase },
+          this.config.ownerToken
+        ),
+      };
     }
     return { streams: this.config.streams };
   }
@@ -325,6 +342,16 @@ export class HttpTargetAdapter implements TargetAdapter {
   async expiredGrantToken(stream: string): Promise<string | null> {
     return this.config.expiredGrantStream === stream ? (this.config.expiredGrantToken ?? null) : null;
   }
+}
+
+function sameOriginQueryBasePath(value: string, base: string): string | undefined {
+  const url = URL.parse(value);
+  return url &&
+    url.origin === new URL(base).origin &&
+    !(url.username || url.password || url.search || url.hash) &&
+    isQueryBasePath(url.pathname)
+    ? url.pathname
+    : undefined;
 }
 
 function isQueryBasePath(value: string): boolean {

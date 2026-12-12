@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import type { SeededStream, SourceDeclarationSubmission, TargetAdapter } from "../src/harness/adapter.ts";
 import {
   advertisedResource,
@@ -13,9 +13,93 @@ import {
   recordReadMembers,
   suiteMakesKitReads,
 } from "../src/harness/core-route-reads.ts";
-import { requestUrlOnWire } from "../src/harness/http.ts";
-import { makeContext, runCase } from "../src/harness/runner.ts";
+import { request, requestUrlOnWire } from "../src/harness/http.ts";
+import { ownerGrantList, servedSourceProbes } from "../src/harness/resource-family-reads.ts";
+import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import { httpTargetFromConfig } from "../src/targets/http-target.ts";
 import { DECLARATION_TRUST_CASES } from "../src/tests/declaration-trust.ts";
+import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+
+const RESOURCE_PROBE_CAPABILITIES = {
+  incrementalSync: false,
+  ownerTokens: false,
+  selfExport: false,
+  separatedDeployment: false,
+  singleUseGrants: false,
+  views: false,
+};
+
+function setResourceFamilyMode(t: TestContext, mode: "suite" | "kit") {
+  const previous = process.env.PDPP_CONFORMANCE_SUITE_RESOURCES;
+  t.after(() => {
+    if (previous === undefined) delete process.env.PDPP_CONFORMANCE_SUITE_RESOURCES;
+    else process.env.PDPP_CONFORMANCE_SUITE_RESOURCES = previous;
+  });
+  process.env.PDPP_CONFORMANCE_SUITE_RESOURCES = mode;
+}
+
+test("HTTP target runs the Core metadata and challenge cases without a kit family when enabled", async (t) => {
+  const peer = await startResourceStandIn();
+  t.after(() => peer.close());
+  const target = httpTargetFromConfig({
+    baseUrl: peer.resource,
+    capabilities: RESOURCE_PROBE_CAPABILITIES,
+    roles: ["resource-server"],
+    streams: [],
+    targetId: "resource-probe",
+    targetVersion: "fixture",
+  });
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/protected-resource-metadata-and-challenge"));
+  assert.ok(probe);
+  setResourceFamilyMode(t, "kit");
+  await target.setup();
+  const before = await runFamilyAssertions(probe, target);
+  assert.ok(
+    before.every((result) => result.outcome === "not-run" && result.reason.code === "control:families.resources")
+  );
+
+  process.env.PDPP_CONFORMANCE_SUITE_RESOURCES = "suite";
+  await target.setup();
+  assert.equal(target.families?.resources?.queryBase, peer.queryBase);
+  assert.equal(target.families?.resources?.protectedUrl, peer.protectedUrl);
+  assert.equal(target.families?.resources?.requireCoreVersion, true);
+  const after = await runFamilyAssertions(probe, target);
+  const identity = after.find(({ caseId }) => caseId.endsWith("@8.L2038a"));
+  assert.equal(identity?.outcome, "pass");
+  assert.ok(identity.evidence.some(({ origin }) => origin === "product-capture"));
+  assert.ok(
+    identity.exchanges?.some(
+      ({ request, response }) => request.url.includes("oauth-protected-resource") && response.status === 200
+    )
+  );
+  const challenge = after.find(({ caseId }) => caseId.endsWith("@8.L2036a"));
+  assert.equal(challenge?.outcome, "pass");
+  assert.ok(
+    challenge.exchanges?.some(({ request, response }) => request.url.endsWith("/streams") && response.status === 401)
+  );
+});
+
+test("HTTP target compares the advertised identifier with the configured resource", async (t) => {
+  const peer = await startResourceStandIn();
+  t.after(() => peer.close());
+  peer.fault("8.L2038a");
+  setResourceFamilyMode(t, "suite");
+  const target = httpTargetFromConfig({
+    baseUrl: peer.resource,
+    capabilities: RESOURCE_PROBE_CAPABILITIES,
+    queryBase: "/v1",
+    roles: ["resource-server"],
+    streams: [],
+    targetId: "wrong-identifier",
+    targetVersion: "fixture",
+  });
+  await target.setup();
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.endsWith("/protected-resource-metadata-and-challenge"));
+  assert.ok(probe);
+  const result = await runFamilyAssertions(probe, target);
+  assert.equal(result.find(({ caseId }) => caseId.endsWith("@8.L2038a"))?.outcome, "fail");
+});
 
 test("the old path is the default; only PDPP_CONFORMANCE_SUITE_READS=suite switches the reads to the suite", () => {
   assert.equal(suiteMakesKitReads({}), false);
@@ -104,6 +188,40 @@ test("owner count follows captured pages and ignores a kit-supplied fetch", asyn
   });
 });
 
+test("served-source probes read the owner inventory and use the configured scope parameter", async () => {
+  await withServer(async (baseUrl) => {
+    const options = {
+      baseUrl,
+      route: {
+        path: "/owner-inventory",
+        listMember: "listed_sources",
+        idMember: "source_identifier",
+        sourceParameter: "source",
+      },
+      ownerCredential: "owner",
+      stream: () => "notes + files",
+    };
+    const probes = await servedSourceProbes(options)();
+    assert.deepEqual(probes, [
+      { sourceId: "first", path: "/streams/notes%20%2B%20files/records", query: { source: "first" } },
+      { sourceId: "second", path: "/streams/notes%20%2B%20files/records", query: { source: "second" } },
+    ]);
+    assert.deepEqual(await servedSourceProbes({ ...options, ownerCredential: "wrong" })(), []);
+    assert.throws(() => servedSourceProbes({ ...options, route: { ...options.route, path: "https://other.invalid" } }));
+  });
+});
+
+test("the owner grant inventory decodes only its configured product reply", async () => {
+  await withServer(async (baseUrl) => {
+    const list = ownerGrantList(baseUrl, { path: "/owner-inventory", listMember: "grants", idMember: "grant_id" });
+    const reply = await request(baseUrl, list.url, { token: "owner" });
+    assert.equal(reply.status, 200);
+    assert.deepEqual(list.idsOf(reply.json), ["grant-one"]);
+    assert.equal(list.idsOf({ grants: [{ grant_id: 42 }] }), undefined);
+    assert.equal(list.idsOf({}), undefined);
+  });
+});
+
 /** A records route that answers by bearer token, with the Core version header the suite requires on a decision. */
 async function withServer(run: (baseUrl: string) => Promise<void>) {
   const server = createServer((request, response) => {
@@ -111,6 +229,14 @@ async function withServer(run: (baseUrl: string) => Promise<void>) {
     const headers = { "content-type": "application/json", "pdpp-version": "0.1" };
     const url = new URL(request.url!, "http://localhost");
     const answer = (status: number, body: unknown) => response.writeHead(status, headers).end(JSON.stringify(body));
+    if (url.pathname === "/owner-inventory") {
+      return token === "owner"
+        ? answer(200, {
+            listed_sources: [{ source_identifier: "first" }, { source_identifier: "second" }],
+            grants: [{ grant_id: "grant-one" }],
+          })
+        : answer(403, { error: "insufficient_scope" });
+    }
     if (url.pathname.startsWith("/.well-known/oauth-protected-resource/")) {
       const path = url.pathname.slice("/.well-known/oauth-protected-resource/".length);
       const base = `http://${request.headers.host}`;
