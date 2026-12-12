@@ -458,6 +458,30 @@ const PROFILE_DUTY_INPUTS = {
   "C7-7": `${PROFILE} A processing grant with the stop time an owner sees in review.`,
 } as const;
 
+/**
+ * The failure detail of the ordinary-grant control in AS-36d: the control passes only when all four conditions hold, so
+ * the detail names each one with the value observed. Diagnosis only: the verdict is the control's own conjunction.
+ */
+export function ordinaryGrantControlFailure(
+  legacy: {
+    readonly response?: { readonly status: number } | undefined;
+    readonly grant?: Readonly<Record<string, unknown>>;
+  },
+  introspected: Readonly<Record<string, unknown>>
+): string {
+  const grant = legacy.grant ?? {};
+  const shown = (owner: Readonly<Record<string, unknown>>, member: string) =>
+    member in owner && owner[member] !== undefined ? JSON.stringify(owner[member]) : "absent";
+  const conditions = [
+    `token exchange HTTP 200 (observed ${legacy.response?.status ?? "no response"})`,
+    `grant purpose_code https://pdpp.dev/purpose/ai_training (observed ${shown(grant, "purpose_code")})`,
+    `no processing_permissions in the token result's grant (observed ${shown(grant, "processing_permissions")})`,
+    `no processing_permissions in the introspected grant (observed ${shown(introspected, "processing_permissions")})`,
+    `introspected grant_id equals the token result's (observed ${shown(introspected, "grant_id")} against ${shown(grant, "grant_id")})`,
+  ];
+  return `An ordinary grant gained processing authority that the client did not request, or the control could not show it did not. Conditions: ${conditions.join("; ")}.`;
+}
+
 const processingAuthority: FamilyCase<"authorization"> = {
   ...defineAuthorizationCase(
     ["AS-36d", "6.8-24b", "6.8-24a", "AS-37c", "AS-37d", "C7-3", "C7-4", "C7-7"],
@@ -488,7 +512,7 @@ const processingAuthority: FamilyCase<"authorization"> = {
           !("processing_permissions" in result) &&
           result.grant_id === legacy.grant.grant_id,
         "The earlier training purpose spelling grants ordinary access without any processing permission.",
-        "An ordinary grant gained processing authority that the client did not request."
+        ordinaryGrantControlFailure(legacy, result)
       );
       const found = { metadata: await discovery(family), source: family.metadataUrl };
       const duties = Object.fromEntries(
