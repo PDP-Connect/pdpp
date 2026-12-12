@@ -74,3 +74,21 @@ it("D2-3 ignores a header that differs only because of the transport (date, requ
   });
   assert.equal(legacyOutcomeName(result?.outcome), "pass", JSON.stringify(result));
 });
+
+it("D2-3 fails when one denied category sets server-timing the others lack", async (t) => {
+  const result = await d2(t, (reply, text) => {
+    const headers = new Headers(reply.headers);
+    headers.set("server-timing", 'foreign-lookup;dur=1');
+    return new Response(text, { status: reply.status, headers });
+  });
+  assert.equal(legacyOutcomeName(result?.outcome), "fail", JSON.stringify(result));
+});
+
+it("D2-3 fails when one denied category sets etag the others lack", async (t) => {
+  const result = await d2(t, (reply, text) => {
+    const headers = new Headers(reply.headers);
+    headers.set("etag", 'W/"foreign"');
+    return new Response(text, { status: reply.status, headers });
+  });
+  assert.equal(legacyOutcomeName(result?.outcome), "fail", JSON.stringify(result));
+});
