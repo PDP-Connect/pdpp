@@ -43,7 +43,17 @@ const issued: SelectionDecision = {
 };
 const refused: SelectionDecision = { outcome: { status: 403, errorCode: "access_denied" } };
 
-function run(options: { afterReceipt: SelectionDecision; receipt?: { liveCount: number } | null; hook?: boolean }) {
+/** The same grant with a different minimum: the owner's window is widened by an hour. */
+const otherMinimum: SelectionDecision = JSON.parse(
+  JSON.stringify(issued).replace(ORDINARY_INSTANT_RANGE.until, "2026-01-01T02:00:00.000Z")
+) as SelectionDecision;
+
+function run(options: {
+  afterReceipt: SelectionDecision;
+  receipt?: { liveCount: number } | null;
+  hook?: boolean;
+  status?: (complete: boolean) => "complete" | "not-complete" | null;
+}) {
   const [scenario] = MINIMUM_COLLECTION_INDEPENDENCE_CASES;
   assert.ok(scenario);
   let complete = false;
@@ -58,6 +68,8 @@ function run(options: { afterReceipt: SelectionDecision; receipt?: { liveCount: 
             complete = true;
             return Promise.resolve(options.receipt === undefined ? { liveCount: 0 } : options.receipt);
           },
+          readStreamCompleteness: () =>
+            Promise.resolve((options.status ?? ((done) => (done ? "complete" : "not-complete")))(complete)),
         }),
     submit: () =>
       Promise.resolve({
@@ -77,6 +89,19 @@ test("the same grant before and after the completion receipt passes", async () =
 
 test("a refusal once the stream is recorded complete fails", async () => {
   assert.equal((await run({ afterReceipt: refused })).outcome, "fail");
+});
+
+test("two approvals that issue different minima fail", async () => {
+  assert.equal((await run({ afterReceipt: otherMinimum })).outcome, "fail");
+});
+
+test("a stream already served as complete before the completion is Not run", async () => {
+  assert.equal((await run({ afterReceipt: issued, status: () => "complete" })).outcome, "not-run");
+});
+
+test("no readable status, or one that does not turn complete, is Not run", async () => {
+  assert.equal((await run({ afterReceipt: issued, status: () => null })).outcome, "not-run");
+  assert.equal((await run({ afterReceipt: issued, status: () => "not-complete" })).outcome, "not-run");
 });
 
 test("no completion hook, or no receipt of an empty complete collection, is Not run", async () => {

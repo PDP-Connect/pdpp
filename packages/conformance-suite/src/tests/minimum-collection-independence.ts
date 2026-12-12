@@ -72,11 +72,20 @@ export const MINIMUM_COLLECTION_INDEPENDENCE_CASES = [
     "minimum-ignores-collection-completeness",
     "On an empty stream, the owner's exact narrowing to the minimum issues the same grant before and after the deployment records the stream's collection as complete.",
     async (fixture) => {
-      if (fixture.recordStreamComplete === undefined) {
+      if (fixture.recordStreamComplete === undefined || fixture.readStreamCompleteness === undefined) {
         return notRun(
           reason.control(
-            "selectionFixture.recordStreamComplete",
-            "Requires the deployment's own owner route that records a stream's collection as complete."
+            "selectionFixture.readStreamCompleteness",
+            "Requires a deployment route that serves a stream's collection completeness, and the owner route that records it complete."
+          )
+        );
+      }
+      // The two states must each be read back from the deployment: an owner count of zero says nothing about status.
+      if ((await arrange("readStreamCompleteness", async () => fixture.readStreamCompleteness?.(FIXTURE.dateTime))) !== "not-complete") {
+        return notRun(
+          reason.control(
+            "selectionFixture.readStreamCompleteness",
+            `Requires the deployment to serve ${FIXTURE.dateTime} as not complete before the completion.`
           )
         );
       }
@@ -98,6 +107,14 @@ export const MINIMUM_COLLECTION_INDEPENDENCE_CASES = [
           reason.control(
             "selectionFixture.recordStreamComplete",
             `Requires the deployment's own receipt that ${FIXTURE.dateTime} holds its complete collection of zero records.`
+          )
+        );
+      }
+      if ((await arrange("readStreamCompleteness", async () => fixture.readStreamCompleteness?.(FIXTURE.dateTime))) !== "complete") {
+        return notRun(
+          reason.control(
+            "selectionFixture.readStreamCompleteness",
+            `Requires the deployment to serve ${FIXTURE.dateTime} as complete after the completion.`
           )
         );
       }
