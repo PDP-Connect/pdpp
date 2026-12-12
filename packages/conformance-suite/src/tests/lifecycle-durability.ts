@@ -1691,21 +1691,6 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
 
 /** A failed prerequisite does not judge either child, and one child's result cannot decide the other. */
 export function withWithdrawalRecordOutcomes(verdict: CaseVerdict): CaseVerdict {
-  // Both records are package scenarios (Core 2656 to 2668): a deployment with no packages (declared and unadvertised)
-  // makes the case Not applicable, and each record takes that verdict rather than a Not run for an unseen child.
-  if (verdict.outcome === "not-applicable") {
-    // Each record's own trigger is "subcases for each supported capability" (Core line 2660, capability packages), so the
-    // verdict each takes states that condition with the same two observations of the absent capability.
-    const evidence = verdict.applicability?.evidence;
-    if (!evidence?.length) {
-      return verdict;
-    }
-    const absent = notApplicable("Core line 2660: this deployment supports no grant packages, so no package subcase applies.", {
-      condition: { coreLine: 2660, condition: "subcases for each supported capability" },
-      evidence,
-    });
-    return { ...verdict, byRecord: { ...verdict.byRecord, "P2-1": absent, "P2-2": absent } };
-  }
   return withUnobservedRecordOutcomes(
     verdict,
     ["P2-1", "P2-2"],
