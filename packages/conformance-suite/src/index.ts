@@ -446,6 +446,7 @@ export type { HostedClientDuty, HostedClientService } from "./requirements/other
 export { appDuty, HOLDER_DUTY_GROUPS, sharedDuty } from "./requirements/other-party.ts";
 export { requirementLevelCoverageProblems, requirementRecordProblems } from "./requirements/record-check.ts";
 export { CORE_RECORDS } from "./requirements/records/index.ts";
+export { SOURCE_ARTIFACT_CASES, SOURCE_ARTIFACT_CHECKS } from "./source/family.ts";
 export {
   EXTERNAL_ACTOR_STATEMENT_DUTIES,
   SOURCE_DECLARATION_STATEMENT_DUTIES,
