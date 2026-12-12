@@ -454,3 +454,45 @@ test("a malformed session page fails the checkpoint probe after a proved grant",
     }
   );
 });
+
+test("an owner stream that declares no range filter keeps the deletion tombstone as an observed pass and leaves the rest to a statement", async () => {
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) =>
+        bearer(exchange) === peer.ownerToken && exchange.url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.primary}`)
+          ? json(answer, { ...parsed(answer), query: {} })
+          : answer,
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-20d"), { families: { resources: family } });
+      const owner = results.find(({ caseId }) => caseId.endsWith("@RS-20d"));
+      assert.equal(owner?.outcome, "not-run", JSON.stringify(owner));
+      assert.equal(owner && "observedPass" in owner && owner.observedPass, true, JSON.stringify(owner));
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-20c"))?.outcome, "pass");
+    }
+  );
+});
+
+test("an owner stream that declares no range filter still fails the owner tombstone when it is malformed", async () => {
+  await behind(
+    (peer) => ({
+      edit: (exchange, answer) => {
+        if (bearer(exchange) === peer.ownerToken && exchange.url.pathname.endsWith(`/streams/${peer.fixture.cast.streams.primary}`)) {
+          return json(answer, { ...parsed(answer), query: {} });
+        }
+        if (bearer(exchange) !== peer.ownerToken || !sinceOf(exchange) || beginsSync(exchange)) {
+          return answer;
+        }
+        const page = parsed(answer);
+        return json(answer, {
+          ...page,
+          data: rowsOf(page).map((row) => (row.deleted === true ? { ...row, removal: "left_query" } : row)),
+        });
+      },
+    }),
+    async (family) => {
+      const results = await runFamilyAssertions(byId("RS-20d"), { families: { resources: family } });
+      assert.equal(results.find(({ caseId }) => caseId.endsWith("@RS-20d"))?.outcome, "fail");
+    }
+  );
+});
