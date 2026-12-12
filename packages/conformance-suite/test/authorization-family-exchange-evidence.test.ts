@@ -157,22 +157,41 @@ async function entryOutcome(authorization: AuthorizationFamily) {
   return results.find(({ caseId }) => caseId.endsWith("@AS-1"));
 }
 
-test("a dead-end page at the advertised endpoint fails AS-1: an HTML 200 not bound to the request is no owner interaction", async () => {
-  const entry = await entryOutcome(
-    playedWithAnswer(() => html("<html><body><h1>This link is missing its request</h1></body></html>"))
-  );
+test("a dead-end page at the advertised endpoint fails AS-1: the page shows none of the request's identifiers", async () => {
+  const standIn = createAuthorizationStandIn(undefined, { pushedRequests: false });
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    request: async (request: Request) =>
+      request.method === "GET" && new URL(request.url).pathname === "/authorize"
+        ? html("<html><body><h1>This link is missing its request</h1></body></html>")
+        : standIn.request(request),
+  };
+  const entry = await entryOutcome(authorization);
   assert.equal(entry?.outcome, "fail", JSON.stringify(entry));
+  assert.ok(entry.detail.includes("dead end"), entry.detail);
 });
 
 test("the owner's page for this request at the advertised endpoint passes AS-1", async () => {
+  // The stand-in's own direct entry: its answer leads to the owner's review of this request, which issues a code.
+  const entry = await entryOutcome(createAuthorizationStandIn(undefined, { pushedRequests: false }));
+  assert.equal(entry?.outcome, "pass", JSON.stringify(entry));
+});
+
+test("a played step never passes AS-1, even when the adapter hands over a page as the endpoint's answer", async () => {
   const entry = await entryOutcome(
     playedWithAnswer((request) =>
-      html(
-        `<html><body><form><input type="hidden" name="state" value="${request.searchParams.get("state")}">Approve</form></body></html>`
-      )
+      html(`<form><input type="hidden" name="state" value="${request.searchParams.get("state")}">Approve</form>`)
     )
   );
-  assert.equal(entry?.outcome, "pass", JSON.stringify(entry));
+  assert.equal(entry?.outcome, "not-verified", JSON.stringify(entry));
+});
+
+test("an adapter that hands back the played response as the endpoint's answer decides nothing for AS-1", async () => {
+  const base = playedWithAnswer(() => Response.json({}, { status: 404 }));
+  const played = base.playedEntry;
+  assert.ok(played);
+  const entry = await entryOutcome({ ...base, playedEntry: { ...played, clientAnswer: (response) => response } });
+  assert.equal(entry?.outcome, "not-verified", JSON.stringify(entry));
 });
 
 test("a public validation decision does not prove the retained declaration snapshot", async () => {
