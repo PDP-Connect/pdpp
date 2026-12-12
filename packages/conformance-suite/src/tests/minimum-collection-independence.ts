@@ -123,15 +123,32 @@ export const MINIMUM_COLLECTION_INDEPENDENCE_CASES = [
         return after.verdict;
       }
       const evidence = [...before.evidence, ...after.evidence];
+      // A completeness read made as an isolated control, not through a deployment route, is named on the row with the raw
+      // value each read rested on. The verdict still rests only on the two approvals.
+      const reads = fixture.streamCompletenessReads?.() ?? [];
+      const labelled = (verdict: CaseVerdict): CaseVerdict =>
+        reads.length === 0
+          ? verdict
+          : {
+              ...verdict,
+              observation: {
+                kind: "adapter-observed",
+                provenanceNote: `Collection completeness was read by an isolated control, not a deployment route: ${reads.join(" | ")}`,
+              },
+            };
       if (!(exactMinimum(before.row) && exactMinimum(after.row))) {
-        return fail(
-          "The AS did not issue the owner's exact narrowing to the minimum on the empty stream in each collection state.",
-          evidence
+        return labelled(
+          fail(
+            "The AS did not issue the owner's exact narrowing to the minimum on the empty stream in each collection state.",
+            evidence
+          )
         );
       }
-      return isDeepStrictEqual(before.row, after.row)
-        ? pass(evidence)
-        : fail("The grant for the same narrowing changed once the stream's collection was recorded complete.", evidence);
+      return labelled(
+        isDeepStrictEqual(before.row, after.row)
+          ? pass(evidence)
+          : fail("The grant for the same narrowing changed once the stream's collection was recorded complete.", evidence)
+      );
     }
   ),
 ];
