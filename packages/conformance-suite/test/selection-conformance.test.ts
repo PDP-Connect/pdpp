@@ -971,6 +971,34 @@ it("two-stream approval distinguishes malformed evidence from an unarranged or u
   }
 });
 
+it("two-stream approval reads back the revision a restoring deployment names, not only the boot revision", async () => {
+  const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/two-stream-floors-bind-owner-approval")
+  );
+  assert.ok(testCase);
+  const restored = (declarationRevision?: string): SelectionFixture => {
+    const base = fixture();
+    const read = base.readTwoStreamFloorDeclaration;
+    assert.ok(read);
+    return {
+      ...base,
+      ...(declarationRevision ? { declarationRevision } : {}),
+      readTwoStreamFloorDeclaration: async () => {
+        const declaration = await read();
+        return declaration && { ...declaration, revision: "selection-base-9" };
+      },
+    };
+  };
+  const adapter: TargetAdapter = new SelfTestAdapter();
+  adapter.selectionFixture = async () => restored("selection-base-9");
+  const named = await runCase(testCase, makeContext(adapter, []));
+  assert.ok(!legacyDetail(named).includes("independent readback of the retained declaration"), legacyDetail(named));
+  adapter.selectionFixture = async () => restored();
+  const unnamed = await runCase(testCase, makeContext(adapter, []));
+  assert.equal(legacyOutcomeName(unnamed.outcome), "not-verified", legacyDetail(unnamed));
+  assert.ok(legacyDetail(unnamed).includes("retained declaration"), legacyDetail(unnamed));
+});
+
 it("a missing approval artifact does not hide a contradictory required-field revision", async () => {
   const testCase = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
     caseId.endsWith("/floor-and-recipient-terms-bind-review-and-retained-evidence")
