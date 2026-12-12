@@ -10,6 +10,7 @@
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
+import { measuredCoLocation } from "./resource-family-introspection.ts";
 import { grantOf, object, rows } from "./resource-family-kit.ts";
 
 /** The grant objects an issuance answer carries: the frozen grant and each authorization detail's `grant`. */
@@ -19,7 +20,13 @@ function grantsIn(issuedGrant: unknown, capture: unknown): readonly Readonly<Rec
 }
 
 export async function whenNoExtensionValue(family: ResourcesFamily): Promise<AssertionOutcome | undefined> {
-  if (family.openSeparatedResources || family.resourceTopology !== "co-located") {
+  if (family.openSeparatedResources || family.resourceTopology === "separated") {
+    return undefined;
+  }
+  // Without a declared co-located topology, the connect trace (the same measurement that closes the separated-only
+  // records) must show that the server consults no introspection endpoint, so its grant is the one its issuance froze.
+  const colocation = family.resourceTopology === "co-located" ? undefined : await measuredCoLocation(family);
+  if (family.resourceTopology !== "co-located" && colocation === undefined) {
     return undefined;
   }
   const { streams, instances } = family.fixture.cast;
@@ -54,6 +61,7 @@ export async function whenNoExtensionValue(family: ResourcesFamily): Promise<Ass
           : "The grant the target's issuance answer froze",
         observation: `An ordinary grant issued in this run carries no \`extensions\` member (${issued.length} grant object${issued.length === 1 ? "" : "s"} read): no unknown extension value is present for Core to preserve or ignore (measured).`,
       },
+      ...(colocation ?? []),
     ],
     ...(capture && { exchanges: [capture.evidence] }),
   };

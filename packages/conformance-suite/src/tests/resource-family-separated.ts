@@ -25,7 +25,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { clientAnswer, openPeer, ownerAnswer, readWithPeer, servedBindings } from "./peer-as-reads.ts";
-import { describeIntrospectionCall } from "./resource-family-introspection.ts";
+import { describeIntrospectionCall, measuredCoLocation } from "./resource-family-introspection.ts";
 import {
   decodedRecordReply,
   defineCase,
@@ -811,15 +811,20 @@ const bindings = defineCase(
   "separated-resources-route-and-enforce-instance-bindings",
   ["RS-24a", "RS-24b", "RS-24c"],
   async (family, context) => {
-    const colocated = topologyEvidence(context, "co-located");
-    if (!family.openSeparatedResources && family.resourceTopology !== "separated" && colocated) {
-      // A declared topology does not remove a separated-only duty: RS-24a and RS-24b are closed (not applicable) only
-      // by the connect-trace measurement in resource-family-introspection.ts (measuredCoLocation).
+    const local = !family.openSeparatedResources && family.resourceTopology !== "separated";
+    // A declared topology does not remove a separated-only duty: RS-24a and RS-24b are closed (not applicable) only
+    // by the connect-trace measurement in resource-family-introspection.ts (measuredCoLocation).
+    const measured = local ? await measuredCoLocation(family) : undefined;
+    if (local && (topologyEvidence(context, "co-located") || measured)) {
       const ownerLocal = takesLocalRoute(family) ? await localOwnerBindings(family) : undefined;
       return {
         byRecord: {
-          "RS-24a": missing("Target exposes no local-equivalent capture of its outbound connections; only that measurement removes this separated-only duty (separated-reads-need-introspected-bindings)."),
-          "RS-24b": missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),
+          "RS-24a": measured
+            ? observedConditionAbsent("RS-24a", measured)
+            : missing("Target exposes no local-equivalent capture of its outbound connections; only that measurement removes this separated-only duty (separated-reads-need-introspected-bindings)."),
+          "RS-24b": measured
+            ? observedConditionAbsent("RS-24b", measured)
+            : missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),
           "RS-24c": ownerLocal ?? missing("Target exposes no local-equivalent capture for omitted owner bindings."),
         },
       };

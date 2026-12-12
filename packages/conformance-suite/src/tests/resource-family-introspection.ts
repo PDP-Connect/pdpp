@@ -671,7 +671,7 @@ const DNS_PORT = 53;
  * tokens itself, so the duties that apply only to a separate authorization server's answer do not apply to it. Without
  * the trace, or with any connection, nothing is selected and the records keep their reason.
  */
-function measuredCoLocation(family: ResourcesFamily): Promise<readonly [AssertionEvidence, ...AssertionEvidence[]] | undefined> {
+export function measuredCoLocation(family: ResourcesFamily): Promise<readonly [AssertionEvidence, ...AssertionEvidence[]] | undefined> {
   const key = family as object;
   const known = measuredColocation.get(key);
   if (known) return known;
