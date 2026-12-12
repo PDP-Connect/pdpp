@@ -9,7 +9,14 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { UNREGISTERED_PROCESSING_PERMISSION } from "./authorization-profile-absence.ts";
-import { lifecycleCase, lifecycleControlGap, object, restoreFromBackup, tokenDecision } from "./lifecycle-case.ts";
+import {
+  lifecycleCase,
+  lifecycleControlGap,
+  object,
+  recorded,
+  restoreFromBackup,
+  tokenDecision,
+} from "./lifecycle-case.ts";
 import { failedClosedAfterRestore, refusedByStatus } from "./lifecycle-issuance.ts";
 import { OWNER } from "./lifecycle-recovery.ts";
 import { classifyProcessingRefusal, issuesCredential } from "./processing-refusal.ts";
@@ -100,8 +107,12 @@ const recoveryAsksNoProcessing = lifecycleCase(
   "After a recovery authorization is issued for a grant, a request for processing authority is refused and issues no credential.",
   "protocol-visible",
   async (fixture) => {
-    if (!fixture.recover) {
-      return lifecycleControlGap(fixture, ["recover"], "No normal recovery authorization request.");
+    if (!(fixture.recover && fixture.read)) {
+      return lifecycleControlGap(
+        fixture,
+        ["recover", "read"],
+        "A normal recovery authorization request and a resource read with a presented token."
+      );
     }
     const control = await ordinaryControl(fixture);
     if (control.stop) {
@@ -112,13 +123,35 @@ const recoveryAsksNoProcessing = lifecycleCase(
       return notRun(reason.fixture("active-grant", "No active grant to recover."));
     }
     const recovered = await fixture.recover(live.clientId, [live.grantId]);
-    if (recovered.status !== 200 || typeof object(recovered.body).access_token !== "string") {
+    const { access_token: recoveryToken } = object(recovered.body);
+    if (recovered.status !== 200 || typeof recoveryToken !== "string") {
       return notRun(
         reason.fixture("recovery-credential", "The valid recovery request did not yield a credential to compare against.")
       );
     }
+    // Core 1808, bound to the credential recovery returned: it opens no read window (the RS rejects it on a records read)
+    // and introspection does not call it active. The processing arm below asks for processing authority afterwards.
+    const { read, introspect } = fixture;
+    const presented = await recorded(fixture, () => read(recoveryToken));
+    if (isNonDecision(presented.value)) {
+      return inconclusive(
+        `A records read with the recovery credential returned non-decision status ${presented.value}.`
+      );
+    }
+    if (presented.value !== 401 && presented.value !== 403) {
+      return fail(
+        `A records read with the recovery credential was answered ${presented.value}, not refused: recovery opened a read window.`,
+        presented.exchanges
+      );
+    }
+    const inspected = introspect ? await recorded(fixture, () => introspect(recoveryToken)) : undefined;
+    if (inspected && object(inspected.value).active !== false) {
+      return fail("Introspection did not report the recovery credential inactive.", inspected.exchanges);
+    }
     const arm = await requestProcessingAuthority(fixture, false);
-    return arm.stop ?? pass([...control.evidence, ...arm.evidence]);
+    return (
+      arm.stop ?? pass([...control.evidence, ...presented.exchanges, ...(inspected?.exchanges ?? []), ...arm.evidence])
+    );
   }
 );
 

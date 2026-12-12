@@ -6,7 +6,8 @@ import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { StampPermissions } from "../harness/provider-action.ts";
-import { reason } from "../report/verdict.ts";
+import type { AssertionOutcome } from "../report/result.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { refusedActionListObservation } from "./resource-provider-action-list-observation.ts";
 import { isSettledClientDeleteRefusal } from "./resource-family-access.ts";
 import {
@@ -249,7 +250,7 @@ async function refusedActionsDoNotUseDataGrant(family: ResourcesFamily) {
   const seen = new Observation("Action-class requests from a caller holding only a data grant", true);
   const { instances, records, streams } = family.fixture.cast;
   const approved = await grantOf(family, [
-    { name: streams.primary, instanceIds: [instances.first], fields: ["id", "title"] },
+    { name: streams.primary, instanceIds: [instances.first], fields: GRANTED_FIELDS },
   ]);
   const { token } = approved;
   const collection = `/streams/${encodeURIComponent(streams.primary)}/records`;
@@ -319,10 +320,55 @@ async function refusedActionsDoNotUseDataGrant(family: ResourcesFamily) {
     "An action-class request under a data grant alone changed what the grant reads.",
     [before, after, listBefore, listAfter]
   );
-  return seen.sampledOutcome(
-    "RS-27b/provider-action-results-stay-within-the-separate-data-grant",
-    "Refused delete, edit (PATCH, PUT) and post requests from a caller holding only a data grant, and the same record and list read before and after. The deployment offers no provider action and presents no broad provider scope to a client, so the widening and action-response halves of the item are not observed."
+  seen.expect(
+    attempts.every((reply) => disclosesOnlyGranted(reply.json, records.deletable, GRANTED_FIELDS)),
+    "No reply to an action-class request carried a field of the record outside the data grant.",
+    "A reply to an action-class request disclosed a field of the record that the data grant does not name.",
+    [...attempts]
   );
+  return withStatementPart(
+    seen.sampledOutcome(
+      "RS-27b/provider-action-results-stay-within-the-separate-data-grant",
+      "Refused delete, edit (PATCH, PUT) and post requests from a caller holding only a data grant, the same record and list read before and after, and no field outside the grant in any reply to those requests."
+    ),
+    "The RS's account that a broad read scope never widens a grant and that a provider action's response discloses existing data only under the applicable data grant. No exchange here can show it: the deployment offers no provider action and presents no broad read scope to a client. The case observed the refusals, the unchanged reads and the replies to the action-class requests."
+  );
+}
+
+const GRANTED_FIELDS = ["id", "title"];
+
+/**
+ * Core 2606, third arm, as far as a refused action shows it: every object in the reply that names the record (by its id)
+ * carries only fields the data grant names. A reply with no record in it discloses nothing.
+ */
+function disclosesOnlyGranted(value: unknown, recordId: string, granted: readonly string[]): boolean {
+  if (Array.isArray(value)) {
+    return value.every((item) => disclosesOnlyGranted(item, recordId, granted));
+  }
+  if (typeof value !== "object" || value === null) {
+    return true;
+  }
+  const entries = Object.entries(value);
+  const namesRecord = entries.some(([key, item]) => key === "id" && item === recordId);
+  return (
+    (!namesRecord || entries.every(([key]) => granted.includes(key))) &&
+    entries.every(([, item]) => disclosesOnlyGranted(item, recordId, granted))
+  );
+}
+
+/**
+ * A measured pass whose clause has a part no exchange on this deployment can show keeps its evidence and leaves the
+ * record Not run on the implementer's statement (pattern: authorization-family-grants.ts withStatementPart).
+ */
+function withStatementPart(outcome: AssertionOutcome, statementPart: string): AssertionOutcome {
+  return outcome.outcome === "pass"
+    ? {
+        outcome: "not-run",
+        reason: reason.input(INPUT.statementList, statementPart),
+        ...(outcome.evidence && { evidence: outcome.evidence }),
+        observedPass: true,
+      }
+    : outcome;
 }
 
 const actionProjection = defineCase(

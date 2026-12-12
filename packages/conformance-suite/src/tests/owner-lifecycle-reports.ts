@@ -104,6 +104,14 @@ const missingTimes = (): AssertionOutcome => ({
   ),
 });
 
+const missingDelivery = (): AssertionOutcome => ({
+  outcome: "not-run",
+  reason: reason.fixture(
+    "delivered-instruction",
+    "A first lifecycle return that carries the erasure instruction, so the owner's latest stage can be seen move to sent."
+  ),
+});
+
 const missingReceipt = (): AssertionOutcome => ({
   outcome: "not-run",
   reason: reason.fixture(
@@ -163,8 +171,13 @@ const reports = ownerCase(
       [ownerRecorded, ownerSent],
       validViews
     );
-    const stageNoDate = observed(
-      stage(before.stage) === "recorded" &&
+    // Core 2559 "the latest recorded stage": both stages are seen, recorded after acceptance and sent after the first
+    // return. A first return that carries no instruction leaves the sent stage unobserved: what was seen can still fail,
+    // but it cannot pass.
+    const stagesSeen = observed(
+      before.grantId === grantId &&
+        delivered.grantId === grantId &&
+        stage(before.stage) === "recorded" &&
         stage(delivered.stage) === (id ? "sent" : "recorded") &&
         before.receipt === undefined &&
         delivered.receipt === undefined &&
@@ -174,6 +187,7 @@ const reports = ownerCase(
       [ownerRecorded, sent, ownerSent],
       validViews
     );
+    const stageNoDate = !id && stagesSeen.outcome === "pass" ? missingDelivery() : stagesSeen;
     // Core 1652 asks what the AS records, and the owner's grant list is where Core 1654 has the owner see it. The stored
     // ledger, when served, is a second witness; a deployment that serves none is judged on the owner's display alone.
     const instructionId = instruction(sent, grantId).instruction_id;
@@ -235,6 +249,7 @@ const reports = ownerCase(
         ? observed(
             accepted(redelivery, grantId) &&
               sameInstruction(instruction(redelivery, grantId), instruction(sent, grantId)) &&
+              redelivered.grantId === grantId &&
               redelivered.receipt === undefined &&
               redelivered.deletionDate === undefined &&
               (typeof delivered.firstReturnedAt !== "string" ||

@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import { stop } from "../src/harness/case-stop.ts";
 import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
@@ -65,6 +66,15 @@ test("every shard of the fault matrix has its test file", () => {
 });
 
 const PREMISE_ONLY = "core-only-metadata-omits-capabilities";
+
+// RS-27b's widening and action-disclosure arms are a statement slot: not-run for want of the statement, observedPass kept.
+const expectStatementSlot = (result: unknown): void => {
+  const text = JSON.stringify(result);
+  const shaped = result as { outcome?: string; observedPass?: boolean; reason?: { code?: string } } | undefined;
+  assert.equal(shaped?.outcome, "not-run", text);
+  assert.equal(shaped?.observedPass, true, text);
+  assert.equal(shaped?.reason?.code, "input:statement-list", text);
+};
 
 test("each resource case passes on the clean stand-in", async () => {
   const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase)));
@@ -221,12 +231,12 @@ test("RS-27b is measured with refused delete, edit and post requests where no pr
   assert.ok(probe);
   const decide = async (family: ResourcesFamily) => {
     const { openProviderAction: _unused, ...plain } = family;
-    const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: plain } });
+    const [result] = await runFamilyAssertions(probe, { families: { resources: plain } });
     return result;
   };
   await behind({}, async (family) => {
     const result = await decide(family);
-    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+    expectStatementSlot(result);
   });
   // Core 2228 leaves `instance_id` off the client list surface; a server that refuses it there (as Vana does, 400
   // "Unsupported query parameter 'instance_id'") must still let the case read the list.
@@ -245,7 +255,7 @@ test("RS-27b is measured with refused delete, edit and post requests where no pr
     },
     async (family) => {
       const result = await decide(family);
-      assert.equal(result?.outcome, "pass", JSON.stringify(result));
+      expectStatementSlot(result);
     }
   );
   // A server that lets a data grant edit a record has treated the grant as action permission.
@@ -254,6 +264,26 @@ test("RS-27b is measured with refused delete, edit and post requests where no pr
       answer: (exchange) =>
         exchange.method === "PATCH"
           ? { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "ok" }) }
+          : undefined,
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "fail", JSON.stringify(result));
+    }
+  );
+  // A server that refuses the delete but answers with the record's ungranted fields discloses data outside the grant.
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.method === "DELETE"
+          ? {
+              status: 403,
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                error: { type: "permission_error", code: "forbidden" },
+                record: { id: decodeURIComponent(exchange.url.pathname.split("/").pop() ?? ""), secret_note: "x" },
+              }),
+            }
           : undefined,
     },
     async (family) => {
