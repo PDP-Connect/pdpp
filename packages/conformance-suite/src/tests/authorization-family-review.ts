@@ -178,6 +178,11 @@ function closedRulesVerdict(verdict: AssertionOutcome): AssertionOutcome {
   return verdict;
 }
 
+/** An absolute URI starts with a scheme (RFC 3986 3.1); anything else is a reference relative to the answering origin. */
+const ABSOLUTE_URI = /^[A-Za-z][A-Za-z0-9+.-]*:/u;
+/** The base a relative Location is read against; only its query is used, and the origin is dropped again. */
+const RELATIVE_BASE = "https://relative.invalid";
+
 async function capture(family: AuthorizationFamily, response: Response, normalize?: "par" | "interaction") {
   // Raw as the product sent it. Per-request members are found by comparing a same-owner repeat (see `exchangeMask`),
   // never from a label the adapter supplies.
@@ -190,10 +195,13 @@ async function capture(family: AuthorizationFamily, response: Response, normaliz
     }
   }
   if (normalize === "interaction" && headers.location) {
-    const location = new URL(headers.location);
+    // A Location may be relative (RFC 9110 10.2.2), as a front-end's redirect to its own page is. It is resolved only to
+    // read its query, and written back in the form the product sent.
+    const relative = !ABSOLUTE_URI.test(headers.location);
+    const location = new URL(headers.location, RELATIVE_BASE);
     if (location.searchParams.has("request")) {
       location.searchParams.set("request", "<interaction>");
-      headers.location = location.href;
+      headers.location = relative ? location.href.slice(location.origin.length) : location.href;
     }
   }
   return { headers, body, status: response.status };

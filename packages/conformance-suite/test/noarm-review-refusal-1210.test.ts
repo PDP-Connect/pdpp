@@ -63,3 +63,34 @@ test("AS-52a is decided, not not-run, when the no-instance review dead-ends afte
   assert.ok(record);
   assert.notEqual(record.outcome, "not-run");
 });
+
+/** The stand-in, except that the authorization endpoint names its own interaction page by a relative Location. */
+function relativeInteraction(): AuthorizationFamily {
+  const standIn = createAuthorizationStandIn();
+  return {
+    ...standIn,
+    request: async (request: Request) => {
+      const response = await standIn.request(request);
+      const location = response.headers.get("location");
+      const url = new URL(request.url);
+      if (!(location && url.pathname === "/authorize")) {
+        return response;
+      }
+      const target = new URL(location, url);
+      if (target.origin !== url.origin) {
+        return response;
+      }
+      const headers = new Headers(response.headers);
+      headers.set("location", `${target.pathname}${target.search}`);
+      return new Response(response.body, { status: response.status, headers });
+    },
+  };
+}
+
+test("6.12-29 and 6.12-31 read a relative interaction Location (RFC 9110 10.2.2) and still pass the clean stand-in", async () => {
+  const results = await runLegacyFamilyAssertions(TRANSCRIPTS, { families: { authorization: relativeInteraction() } });
+  assert.equal(results.length, 2);
+  for (const record of results) {
+    assert.equal(record.outcome, "pass", JSON.stringify(record));
+  }
+});
