@@ -179,6 +179,7 @@ export function shareableReport(report: ConformanceReport): ShareableReport {
   const worklist = worklistForReport(report);
   return {
     disclosure: "shareable",
+    ...(report.answeringBuild && { answeringBuild: report.answeringBuild }),
     reportVersion: report.reportVersion,
     suite: report.suite,
     processingProfileClaim: report.processingProfileClaim,

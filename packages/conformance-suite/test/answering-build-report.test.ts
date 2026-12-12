@@ -11,6 +11,7 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
+import { shareableReport } from "../src/report/shareable.ts";
 import { runSuite } from "../src/suite.ts";
 
 const DECLARED = { commit: "0123456789abcdef0123456789abcdef01234567", dirty: false };
@@ -74,6 +75,15 @@ test("the report records the answering build once per run: equal, different, abs
     declared: DECLARED,
     answered: { ...DECLARED, source: "embedded" },
   });
+
+  const published = shareableReport({
+    ...equal.report,
+    suite: { ...equal.report.suite, revision: "0".repeat(40), dirty: false },
+  });
+  assert.deepEqual(published.answeringBuild, equal.report.answeringBuild);
+
+  const unknownSource = await runWith(reporting({ ...DECLARED, source: "anything the target wrote" }), "serve");
+  assert.equal(unknownSource.report.answeringBuild?.kind, "absent");
 
   const different = await runWith(reporting({ ...DECLARED, dirty: true, source: "git" }), "serve");
   assert.equal(different.report.answeringBuild?.kind, "different");

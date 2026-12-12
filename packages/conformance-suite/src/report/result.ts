@@ -1375,6 +1375,8 @@ export interface CaseVerdictForRecord {
   readonly applicability?: CaseApplicability;
   readonly detail?: string;
   readonly evidence?: readonly Evidence[];
+  /** The record's own provenance, when it differs from the case's (a pass bound to the build that answered). */
+  readonly observation?: ObservationProvenance;
   readonly observedPass?: true;
   readonly outcome: Outcome;
   /** The typed reason of a Warning, Inconclusive, Not run or Error outcome. Absent for the others. */
