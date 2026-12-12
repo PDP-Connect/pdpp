@@ -53,6 +53,7 @@ function run(options: {
   receipt?: { liveCount: number } | null;
   hook?: boolean;
   status?: (complete: boolean) => "complete" | "not-complete" | null;
+  reads?: () => readonly string[];
 }) {
   const [scenario] = MINIMUM_COLLECTION_INDEPENDENCE_CASES;
   assert.ok(scenario);
@@ -70,6 +71,7 @@ function run(options: {
           },
           readStreamCompleteness: () =>
             Promise.resolve((options.status ?? ((done) => (done ? "complete" : "not-complete")))(complete)),
+          ...(options.reads && { streamCompletenessReads: options.reads }),
         }),
     submit: () =>
       Promise.resolve({
@@ -108,4 +110,12 @@ test("no completion hook, or no receipt of an empty complete collection, is Not 
   assert.equal((await run({ afterReceipt: issued, hook: false })).outcome, "not-run");
   assert.equal((await run({ afterReceipt: issued, receipt: null })).outcome, "not-run");
   assert.equal((await run({ afterReceipt: issued, receipt: { liveCount: 1 } })).outcome, "not-run");
+});
+
+test("a completeness read by an isolated control is named on the row with what it read", async () => {
+  const reads = ["store row absent", "store row present"];
+  const verdict = await run({ afterReceipt: issued, reads: () => reads });
+  assert.equal(verdict.outcome, "pass");
+  assert.match(verdict.observation?.provenanceNote ?? "", /isolated control, not a deployment route: store row absent \| store row present/);
+  assert.equal((await run({ afterReceipt: issued })).observation, undefined);
 });

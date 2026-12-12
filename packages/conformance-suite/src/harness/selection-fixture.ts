@@ -527,8 +527,14 @@ export interface SelectionFixture {
    * receipt holds; null when the deployment has no such state for the stream or refuses it. */
   readonly recordStreamComplete?: (stream: string) => Promise<{ readonly liveCount: number } | null>;
   /** Read, through a deployment route, whether one stream of the fixture source holds its complete collection, decoded
-   * from the field the deployment serves. Null when the deployment serves no such status or it cannot be read. */
+   * from the field the deployment serves. Null when the deployment serves no such status or it cannot be read. A
+   * deployment with no such route may supply it as an isolated control instead, and then must supply
+   * streamCompletenessReads. */
   readonly readStreamCompleteness?: (stream: string) => Promise<"complete" | "not-complete" | null>;
+  /** Only when readStreamCompleteness is an isolated control (the operator reads the deployment's own store from outside
+   * it, read-only) rather than a deployment route: one line per read so far, in order, naming the control and the raw
+   * value it read. The case names every line on its row, so a reader sees what each state rested on. */
+  readonly streamCompletenessReads?: () => readonly string[];
   /** Whose state the acceptance of this fixture's source declaration is. Omit when the target does not say. */
   readonly declarationAcceptance?: DeclarationAcceptance;
   /** Snapshot the deployment's declaration trust record and its outbound declaration retrieval audit.
