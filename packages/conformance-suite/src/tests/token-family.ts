@@ -4239,7 +4239,7 @@ export async function ownerListedConnections(
     ids.length > 0 &&
     ids.every((id): id is string => typeof id === "string" && id !== "") &&
     new Set(ids).size === ids.length;
-  capture.ownerConnectionList(response?.status, valid, ids?.length);
+  capture.ownerConnectionList(`GET ${url.pathname}${url.search}`, response?.status, valid, ids);
   return valid ? (ids as string[]) : undefined;
 }
 
@@ -4332,6 +4332,8 @@ const introspectionMembers = defineCase(
         ? observed(source, matches, success, failure)
         : unresolved(source, "A decoded introspection response for the issued token");
     const ROUTE = ["Token introspection"] as const;
+    // The owner records rest on the suite's own request for the owner connection list; the report shows it.
+    const OWNER_LIST_ROUTE = ["Token introspection", "Owner connection list"] as const;
     const ownerScope = await ownerScopeObservation(family, capture);
     // These two Core records describe the same client-facing duty (lines 2014 and 2534).
     const clientBindings = capture.attach(await bindingsToClient(family, granted), "case", ROUTE);
@@ -4398,10 +4400,10 @@ const introspectionMembers = defineCase(
           ROUTE
         ),
         "8.L2002a": capture.attach(clientBindingEntries(source, decoded, body, granted.grant), "case", ROUTE),
-        "8.L2002b": ownerScope.bindings,
+        "8.L2002b": capture.attach(ownerScope.bindings, "case", OWNER_LIST_ROUTE),
         // The context the RS enforces a request from: expiry, subject, the grant's constraints and the instance
         // bindings, each judged against what the AS issued (the grant and handles it froze) or the owner's own list.
-        "8.L2006a": allOutcomes("Token introspection context", "The introspection responses for a client token and an owner token each carried the context the resource server enforces a request from.", [
+        "8.L2006a": capture.attach(allOutcomes("Token introspection context", "The introspection responses for a client token and an owner token each carried the context the resource server enforces a request from.", [
           member(
             Number.isSafeInteger(body.exp) && Number(body.exp) > 0 && text(body.subject_id) !== undefined,
             "The client token's introspection carried its expiry and its subject.",
@@ -4415,7 +4417,7 @@ const introspectionMembers = defineCase(
           ],
           clientBindingEntries(source, decoded, body, granted.grant),
           ownerScope.context,
-        ]),
+        ]), "case", OWNER_LIST_ROUTE),
         "AS-18b": clientBindings,
         "8.3-18": clientBindings,
         "S10-token-security-3": capture.attach(await selfContainedRevocation(family, granted), "case", ROUTE),
