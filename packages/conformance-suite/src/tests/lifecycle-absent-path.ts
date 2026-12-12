@@ -176,11 +176,13 @@ export async function replicaAbsent(
  */
 export async function packagesAbsentPath(
   fixture: LifecycleFixture,
-  deployment: LifecycleDeployment
+  deployment: LifecycleDeployment,
+  /** `packageReply`: the absence is decided only with the AS's own captured answer to a package request (a client-error refusal). */
+  options: { readonly packageReply?: boolean } = {}
 ): Promise<
   | undefined
   | { readonly stopped: CaseVerdict }
-  | { readonly declared: string; readonly metadataUrl: string; readonly path: DeclaredAbsentPath }
+  | { readonly declared: string; readonly metadataUrl: string; readonly packageReply?: AssertionEvidence; readonly path: DeclaredAbsentPath }
 > {
   const support = deployment.capabilities?.packages;
   if (!(support?.supported === false && support.source.trim())) {
@@ -198,6 +200,16 @@ export async function packagesAbsentPath(
       ),
     };
   }
+  if (options.packageReply && (typeof metadata.json !== "object" || metadata.json === null || Array.isArray(metadata.json))) {
+    return {
+      stopped: notRun(
+        reason.input(
+          INPUT.capability("packages"),
+          `Packages are declared absent (${declared}), but the AS metadata is not a JSON object, so it does not show that no package endpoint is offered.`
+        )
+      ),
+    };
+  }
   if (typeof object(metadata.json).pdpp_package_disconnect_endpoint === "string") {
     return {
       stopped: notRun(
@@ -208,9 +220,38 @@ export async function packagesAbsentPath(
       ),
     };
   }
+  let packageReply: AssertionEvidence | undefined;
+  if (options.packageReply) {
+    const reply = await fixture.packageRequestReply?.();
+    if (!reply) {
+      return {
+        stopped: notRun(
+          reason.fixture(
+            "package-request-reply",
+            `Packages are declared absent (${declared}); the AS's own answer to a package request was not captured.`
+          )
+        ),
+      };
+    }
+    if (reply.status < 400 || reply.status >= 500) {
+      return {
+        stopped: notRun(
+          reason.input(
+            INPUT.capability("packages"),
+            `Packages are declared absent (${declared}), but the AS answered a package request with HTTP ${reply.status}, not a client-error refusal.`
+          )
+        ),
+      };
+    }
+    packageReply = {
+      source: reply.url,
+      observation: `Measured: the AS answered a request for a package (several grant details in one authorization) with HTTP ${reply.status} ${redactCredentials(JSON.stringify(reply.body) ?? "")}.`,
+    };
+  }
   return {
     declared,
     metadataUrl: fixture.metadataUrl,
+    ...(packageReply && { packageReply }),
     path: {
       path: "package disconnect endpoint",
       discovery: {

@@ -58,3 +58,44 @@ it("no packages: the package scenario's Not applicable carries a declared absent
   assert.match(text, /Declared, not observable: that no package is issued or refreshed/u);
   assert.match(text, /Measured: the AS metadata advertises no pdpp_package_disconnect_endpoint/u);
 });
+
+// P2-1 and P2-2: with no packages declared, the case is Not applicable only from the AS's own captured answer to a package request.
+const withReply = (target: TargetAdapter, reply: (() => Promise<{ url: string; status: number; body: unknown } | null>) | undefined) => {
+  const deployment = target.lifecycleDeployment as NonNullable<TargetAdapter["lifecycleDeployment"]>;
+  return {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      open: async (time: number, lifetimes?: Parameters<typeof deployment.open>[1]) => {
+        const fixture = await deployment.open(time, lifetimes);
+        if (!fixture) return fixture;
+        const { packageRequestReply: _own, ...rest } = fixture;
+        return { ...rest, ...(reply && { packageRequestReply: reply }) };
+      },
+    },
+  };
+};
+const REFUSED = async () => ({ url: "https://as.example/par", status: 400, body: { error: "invalid_authorization_details" } });
+const P2 = "P2-package-sibling-remains-readable";
+
+it("no packages: P2-1 and P2-2 are Not applicable only with the AS's captured refusal of a package request", async () => {
+  const result = await runWithWireEdit(find(P2), withReply(declared(lifecycleTarget(), NO_PACKAGES), REFUSED), noPackageEndpoint);
+  const text = JSON.stringify(result);
+  assert.equal(result.outcome, "not-applicable", result.detail ?? "");
+  assert.match(text, /answered a request for a package/u);
+  assert.match(text, /invalid_authorization_details/u);
+  assert.match(text, /"coreLine":2660/u);
+  assert.match(text, /P2-1/u);
+  assert.match(text, /P2-2/u);
+});
+
+it("no packages: a declaration and metadata alone, with no captured package reply, leave P2-1 and P2-2 Not run", async () => {
+  const result = await runWithWireEdit(find(P2), withReply(declared(lifecycleTarget(), NO_PACKAGES), undefined), noPackageEndpoint);
+  assert.notEqual(result.outcome, "not-applicable", result.detail ?? "");
+});
+
+it("no packages: an AS that answers a package request with a grant is not declared absent by its own reply", async () => {
+  const issued = async () => ({ url: "https://as.example/par", status: 201, body: { request_uri: "urn:x" } });
+  const result = await runWithWireEdit(find(P2), withReply(declared(lifecycleTarget(), NO_PACKAGES), issued), noPackageEndpoint);
+  assert.notEqual(result.outcome, "not-applicable", result.detail ?? "");
+});
