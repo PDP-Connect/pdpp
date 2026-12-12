@@ -578,7 +578,8 @@ test("AS-3 accepts an issuer parameter alongside the protected callback code", a
 // Since 7a903f5abf the case sends resources beside two handles the AS issued; with no second handle it stays Not verified.
 test("AS-11b requires an observation with resources and two selected instance handles", async () => {
   const base = standIn();
-  const oneHandle = { ...base, controls: { ...base.controls, otherSourceInstance: undefined } };
+  const { otherSourceInstance: _secondHandle, ...oneHandleControls } = base.controls ?? {};
+  const oneHandle = { ...base, controls: oneHandleControls };
   assert.equal(await outcome("AS-11a", oneHandle, "AS-11b"), "not-verified");
   assert.equal(await outcome("AS-11a", standIn(), "AS-11b"), "pass");
   assert.equal(await outcome("AS-11a", standIn(), "AS-11c"), "pass");

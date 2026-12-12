@@ -137,10 +137,8 @@ test("7-1403-5 passes a refused resources-with-two-handles request, is Not verif
   const clean = await outcomeOf("7-1403-5", createAuthorizationStandIn());
   assert.equal(clean.outcome, "pass", JSON.stringify(clean));
   const standIn = createAuthorizationStandIn();
-  const oneHandle = await outcomeOf("7-1403-5", {
-    ...standIn,
-    controls: { ...standIn.controls, otherSourceInstance: undefined },
-  });
+  const { otherSourceInstance: _secondHandle, ...oneHandleControls } = standIn.controls ?? {};
+  const oneHandle = await outcomeOf("7-1403-5", { ...standIn, controls: oneHandleControls });
   assert.equal(oneHandle.outcome, "not-verified", JSON.stringify(oneHandle));
   assert.match(JSON.stringify(oneHandle), SECOND_HANDLE);
   const broken = await outcomeOf(
