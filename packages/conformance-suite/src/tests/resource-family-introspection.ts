@@ -1172,7 +1172,7 @@ async function peerClientRead(
 
 export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
   // Core 2603: "In a separated deployment, resolves every handle through `pdpp_instance_bindings`."
-  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "RS-24a", "RS-24b", "D1a-6"], async (family, context) => {
+  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "RS-24a", "RS-24b"], async (family, context) => {
     // Both records are conditional on a separated deployment (Core 2014, 2603). Valid topology evidence that the target is
     // co-located, and no separated fixture to open, observes that condition absent. 8.L2014c has its own case.
     const measured =
@@ -1183,8 +1183,6 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
           "8.3-17a": observedConditionAbsent("8.3-17a", measured),
           "RS-24a": observedConditionAbsent("RS-24a", measured),
           "RS-24b": observedConditionAbsent("RS-24b", measured),
-          // Core 2686 limits a cached introspection result; a server that makes no introspection call holds none.
-          "D1a-6": observedConditionAbsent("D1a-6", measured),
         },
       };
     }
@@ -1223,18 +1221,35 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
             "A measurement that the server makes no introspection call, or a separated deployment whose bindings can be left missing or unstored"
           ),
         },
-        "D1a-6": {
-          outcome: "not-run",
-          reason: reason.fixture(
-            "cached-introspection-limits",
-            "A measurement that the server makes no introspection call, or a restore that is observed not to restart a cached result's limits"
-          ),
-        },
       },
     };
   }),
   verdict: "per-record",
 };
+
+/**
+ * Core 2686 (D1a): "The restore MUST NOT restart either limit" of a cached introspection result. The restore is the AS's, so
+ * D1a-6 is an authorization-server record and has its own case: a case cites records of one role (family-dispatch-scope).
+ * It reads the same outbound-connection measurement as the separated-handle case: a server that makes no introspection
+ * call holds no cached result, so the limit has nothing to govern.
+ */
+export const CACHED_INTROSPECTION_RESTORE_CASE: FamilyCase<"resources"> = defineCase(
+  "restore-keeps-cached-introspection-limits",
+  ["D1a-6"],
+  async (family) => {
+    const measured =
+      !family.openSeparatedResources && family.resourceTopology !== "separated" ? await measuredCoLocation(family) : undefined;
+    return measured
+      ? observedConditionAbsent("D1a-6", measured)
+      : {
+          outcome: "not-run",
+          reason: reason.fixture(
+            "cached-introspection-limits",
+            "A measurement that the server makes no introspection call, or a restore that is observed not to restart a cached result's limits"
+          ),
+        };
+  }
+);
 
 export const OWNER_BINDING_LIST_CASE = defineCase(
   "owner-list-follows-remaining-bindings",

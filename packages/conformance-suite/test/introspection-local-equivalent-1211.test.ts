@@ -15,7 +15,11 @@ import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
-import { PRE_LOCK_READER_CASE, SEPARATED_HANDLE_CASE } from "../src/tests/resource-family-introspection.ts";
+import {
+  CACHED_INTROSPECTION_RESTORE_CASE,
+  PRE_LOCK_READER_CASE,
+  SEPARATED_HANDLE_CASE,
+} from "../src/tests/resource-family-introspection.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
@@ -240,7 +244,13 @@ test("a measured co-located target leaves the separated-only handle records not 
       applicability: APPLICABILITY,
     });
     assert.notEqual(unmeasured.find(({ caseId }) => caseId.endsWith("@8.3-17a"))?.outcome, "not-applicable");
-    assert.notEqual(unmeasured.find(({ caseId }) => caseId.endsWith("@D1a-6"))?.outcome, "not-applicable");
+    // D1a-6 has its own case since it is an authorization-server record (Core 2686: the restore is the AS's).
+    const unmeasuredRestore = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
+      families: { resources: colocated(resources, true, null) },
+      applicability: APPLICABILITY,
+    });
+    assert.equal(unmeasuredRestore.length, 1);
+    assert.notEqual(unmeasuredRestore[0]?.outcome, "not-applicable");
     const rows = await runFamilyAssertions(SEPARATED_HANDLE_CASE, {
       families: { resources: colocated(resources) },
       applicability: APPLICABILITY,
@@ -249,7 +259,14 @@ test("a measured co-located target leaves the separated-only handle records not 
     assert.equal(byId("8.3-17a"), "not-applicable");
     assert.equal(byId("RS-24a"), "not-applicable");
     assert.equal(byId("RS-24b"), "not-applicable");
-    assert.equal(byId("D1a-6"), "not-applicable");
+    const restore = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
+      families: { resources: colocated(resources) },
+      applicability: APPLICABILITY,
+    });
+    assert.deepEqual(
+      restore.map(({ outcome }) => outcome),
+      ["not-applicable"]
+    );
     assert.equal(byId("8.L2014c"), undefined);
   } finally {
     await resources.close();
