@@ -11,10 +11,12 @@ import { OBSERVED_CLIENT_CONSENT_CASES } from "./observed-client-consent.ts";
 import { OWNER_DIRECT_READ_CASES } from "./owner-direct-reads.ts";
 import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "./owner-lifecycle-authority.ts";
 import { OWNER_DURABILITY_CASES } from "./owner-lifecycle-durability.ts";
+import { OWNER_ENDING_CASES } from "./owner-lifecycle-ending.ts";
 import { OWNER_INSTRUCTION_CASES } from "./owner-lifecycle-instructions.ts";
 import { OWNER_PACKAGE_CASES } from "./owner-lifecycle-package.ts";
 import { OWNER_RESTORE_CASES } from "./owner-lifecycle-restore.ts";
 import { OWNER_REPORT_CASES } from "./owner-lifecycle-reports.ts";
+import { OWNER_PROCESSING_CASES } from "./owner-processing-lifecycle.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflict.ts";
 import { AUTHENTICATED_SCOPE_CASES } from "./resource-family-authenticated-scope.ts";
 import { DECLARATION_REVISION_CASE } from "./resource-family-declaration-revision.ts";
@@ -40,6 +42,7 @@ import { withTargetInputs } from "./target-inputs.ts";
 import { NOTEST_N2_02_CASES } from "./owner-deletion-date-receipt.ts";
 import { NOTEST_N2_05_CASES } from "./resource-canonical-clamp-warning.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
+import { OWNER_QUOTA_MOVABLE_CLOCK_CASES } from "./owner-quota-movable-clock.ts";
 
 /**
  * Every registered family's cases. A family joins the assessment plan by adding
@@ -77,14 +80,17 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
   ],
   tokens: [
     ...TOKEN_LIFECYCLE_CASES,
+    ...OWNER_ENDING_CASES,
     ...OWNER_LIFECYCLE_AUTHORITY_CASES,
     ...OWNER_DIRECT_READ_CASES,
+    ...OWNER_PROCESSING_CASES,
     ...OWNER_INSTRUCTION_CASES,
     ...OWNER_REPORT_CASES,
     ...OWNER_PACKAGE_CASES,
     ...OWNER_RESTORE_CASES,
     ...OWNER_DURABILITY_CASES,
     ...NOTEST_N2_02_CASES,
+    ...OWNER_QUOTA_MOVABLE_CLOCK_CASES,
   ],
 };
 
