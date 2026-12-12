@@ -280,18 +280,43 @@ test("matrix-linked legacy cases decide client records for the role the case obs
 // The authorization-server and resource-server bridge: the same crediting rules as the client's,
 // plus a pass must rest on an exchange the case recorded in the same run.
 const SERVER_ROWS = [
-  // A full row linking two role-matched cases, and a partial row with a gap note.
-  { role: "authorization-server", full: "6.15-16", partial: "7.14-1" },
-  { role: "resource-server", full: "8.13-5", partial: "3.0-1" },
+  // A full row linking two role-matched cases, and a partial row with a gap note. No authorization-server row in the
+  // shipped matrix still carries a distinct partial (6.12-24 lost it in d071d3abcc, 7.14-1 in
+  // 854c20de53), so that row's partial is laid over a real two-case row (see distinctPartial).
+  { role: "authorization-server", full: "6.15-16", partial: "6.1-4", overlay: true },
+  { role: "resource-server", full: "8.13-5", partial: "3.0-1", overlay: false },
 ] as const;
+
+/** The plan with every legacy link of one record marked as a distinct partial with a gap note, as the matrix would. */
+function distinctPartial(plan: ReturnType<typeof buildAssessmentPlan>, id: string): ReturnType<typeof buildAssessmentPlan> {
+  const mark = <Item extends { readonly requirement: { readonly id: string }; readonly legacy?: object }>(item: Item): Item =>
+    item.requirement.id === id && item.legacy
+      ? {
+          ...item,
+          legacy: {
+            ...item.legacy,
+            partial: { scope: "distinct", reason: "Fixture: a separate observation this suite still owes." },
+            gapNote: "Fixture: the linked cases observe only part of the duty.",
+          },
+        }
+      : item;
+  return {
+    ...plan,
+    entries: plan.entries.map((entry) =>
+      entry.kind === "cases" && entry.record.id === id ? { ...entry, cases: entry.cases.map(mark) } : entry
+    ),
+    cases: plan.cases.map(mark),
+  };
+}
 const exchange = {
   request: { method: "POST", url: "<target-origin>/lifecycle", headers: {} },
   response: { status: 200, headers: {}, body: "{}" },
 };
 const recorded = [{ source: "legacy case", observation: "observed" }] as const;
 
-for (const { role, full, partial } of SERVER_ROWS) {
-  const plan = buildAssessmentPlan({ roles: [role] });
+for (const { role, full, partial, overlay } of SERVER_ROWS) {
+  const shipped = buildAssessmentPlan({ roles: [role] });
+  const plan = overlay ? distinctPartial(shipped, partial) : shipped;
   const entryFor = (id: string) => {
     const entry = plan.entries.find(({ record }) => record.id === id);
     assert.ok(entry && entry.kind === "cases", id);
@@ -391,9 +416,9 @@ for (const { role, full, partial } of SERVER_ROWS) {
 }
 
 test("distinct observations and maker statements cannot be established by cases for only part of a duty", () => {
-  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const plan = distinctPartial(buildAssessmentPlan({ roles: ["authorization-server"] }), "6.1-4");
   for (const [id, scope] of [
-    ["7.14-1", "distinct"],
+    ["6.1-4", "distinct"],
     ["5.6-8", "statement"],
   ] as const) {
     const entry = plan.entries.find(({ record: planned }) => planned.id === id);
