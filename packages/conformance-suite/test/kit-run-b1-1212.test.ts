@@ -371,19 +371,34 @@ test("down waits for interrupted up and its grandchild to stop", { timeout: 20_0
   }
 });
 
-async function interruptWithGroupProbe(groupEmpties: boolean) {
+async function interruptWithGroupProbe(mode: "empty" | "populated" | "receipt-write-fails" | "slots") {
   const dir = scratch();
   const log = join(dir, "calls.log");
   const lock = join(dir, "lock");
+  const slotLock = mode === "slots" ? `${lock}.slot-1` : lock;
   const out = join(dir, "out");
+  const receipt = join(out, "provenance.json");
   const probe = join(dir, "probe.cjs");
   // This models a surviving group member after SIGKILL without relying on kernel exit timing.
   // Only the outer CLI uses the preload. The launcher's actual signals still go to the OS.
   writeFileSync(
     probe,
     `
-    const { appendFileSync } = require("node:fs");
+    const fs = require("node:fs");
+    const { appendFileSync } = fs;
     const { spawnSync } = require("node:child_process");
+    if (${mode === "receipt-write-fails"}) {
+      const write = fs.writeFileSync;
+      fs.writeFileSync = (path, ...args) => {
+        if (path === ${JSON.stringify(receipt)}) {
+          const status = spawnSync("flock", ["-n", ${JSON.stringify(lock)}, "true"]).status;
+          appendFileSync(${JSON.stringify(log)}, "receipt write, lock contender exit " + status + "\\n");
+          throw Object.assign(new Error("no space left for the receipt"), { code: "ENOSPC" });
+        }
+        return write(path, ...args);
+      };
+      require("node:module").syncBuiltinESMExports();
+    }
     const kill = process.kill;
     let group;
     let killed = false;
@@ -402,12 +417,12 @@ async function interruptWithGroupProbe(groupEmpties: boolean) {
       }
       if (pid === group && signal === 0) {
         if (!killed) return true;
-        if (checked && ${groupEmpties}) {
+        if (checked && ${mode === "empty"}) {
           appendFileSync(${JSON.stringify(log)}, "empty\\n");
           throw Object.assign(new Error("no such process group"), { code: "ESRCH" });
         }
         if (!checked) {
-          const status = spawnSync("flock", ["-n", ${JSON.stringify(lock)}, "true"]).status;
+          const status = spawnSync("flock", ["-n", ${JSON.stringify(slotLock)}, "true"]).status;
           appendFileSync(${JSON.stringify(log)}, "populated, lock contender exit " + status + "\\n");
           checked = true;
         }
@@ -424,9 +439,11 @@ async function interruptWithGroupProbe(groupEmpties: boolean) {
     const { spawnSync } = require("node:child_process");
     const log = ${JSON.stringify(log)};
     if (process.argv[2] === "down") {
-      const status = spawnSync("flock", ["-n", ${JSON.stringify(lock)}, "true"]).status;
+      const status = spawnSync("flock", ["-n", ${JSON.stringify(slotLock)}, "true"]).status;
       appendFileSync(log, "down, lock contender exit " + status + "\\n");
       console.log('{"state":"stopped"}');
+    } else if (process.env.PDPP_CONFORMANCE_SLOT === "0") {
+      console.log('{"env":{"FAKE_BASE":"http://127.0.0.1:9"},"servingInstance":{"commit":"stale"}}');
     } else {
       appendFileSync(log, "up\\n");
       setTimeout(() => process.exit(0), 8000);
@@ -435,21 +452,42 @@ async function interruptWithGroupProbe(groupEmpties: boolean) {
   );
   const args = launcherArgs(out, ["--lock", lock]);
   args[2] = launcher;
-  const child = spawn(process.execPath, [...process.execArgv, "--require", probe, cli, ...args], { stdio: "ignore" });
+  if (mode === "slots") {
+    args.push(
+      "--group",
+      join(fixtures, "group.txt"),
+      "--slots",
+      "2",
+      "--stagger-ms",
+      "0",
+      "--expect-commit",
+      "expected"
+    );
+  }
+  const child = spawn(process.execPath, [...process.execArgv, "--require", probe, cli, ...args], {
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let stderr = "";
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
+    stderr += chunk;
+  });
   const closed = once(child, "close");
   await waitForLog(log, /^up$/mu);
+  if (mode === "slots") {
+    await waitForLog(join(out, "slot-0", "provenance.json"), /"exitCode": 0/u);
+  }
   child.kill("SIGTERM");
   const exit = await closed;
   const lines = readFileSync(log, "utf8").trim().split("\n");
-  const provenance = JSON.parse(readFileSync(join(out, "provenance.json"), "utf8"));
-  assert.equal(spawnSync("flock", ["-n", lock, "true"]).status, 0);
-  return { exit, lines, provenance };
+  assert.equal(spawnSync("flock", ["-n", slotLock, "true"]).status, 0);
+  return { dir, exit, lines, lock, out, receipt, stderr };
 }
 
 test("down and lock release wait for the interrupted up group to empty after SIGKILL", {
   timeout: 25_000,
 }, async () => {
-  const { exit, lines } = await interruptWithGroupProbe(true);
+  const { exit, lines, receipt } = await interruptWithGroupProbe("empty");
+  assert.ok(existsSync(receipt));
   assert.deepEqual(exit, [143, null]);
   assert.deepEqual(lines, [
     "up",
@@ -463,7 +501,8 @@ test("down and lock release wait for the interrupted up group to empty after SIG
 test("a group still populated at the cleanup deadline records incomplete cleanup and exits 70", {
   timeout: 25_000,
 }, async () => {
-  const { exit, lines, provenance } = await interruptWithGroupProbe(false);
+  const { exit, lines, lock, receipt } = await interruptWithGroupProbe("populated");
+  const provenance = JSON.parse(readFileSync(receipt, "utf8"));
   assert.deepEqual(exit, [70, null]);
   assert.deepEqual(lines, ["up", "SIGKILL", "populated, lock contender exit 1", "down, lock contender exit 1"]);
   assert.equal(provenance.exitCode, 70);
@@ -471,6 +510,41 @@ test("a group still populated at the cleanup deadline records incomplete cleanup
   assert.equal(provenance.launcher.down.ok, true);
   assert.equal(provenance.incompleteCleanup[0].stage, "up");
   assert.match(provenance.incompleteCleanup[0].error, /still be populated.*10000 ms/u);
+  const next = await acquireLock(lock, "next run after receipt");
+  await next.release();
+});
+
+test("a failed cleanup receipt write exits 74 and blocks the next run using the same lock", {
+  timeout: 25_000,
+}, async () => {
+  const { dir, exit, lines, lock, receipt, stderr } = await interruptWithGroupProbe("receipt-write-fails");
+  const retryLog = join(dir, "retry.log");
+  const retry = cliRun(launcherArgs(join(dir, "retry"), ["--lock", lock]), {
+    FAKE_LOG: retryLog,
+    FAKE_UP_FAILS: "1",
+  });
+  assert.equal(existsSync(receipt), false);
+  assert.equal(lines.at(-1), "receipt write, lock contender exit 1");
+  assert.deepEqual({ exit, retry: retry.status }, { exit: [74, null], retry: 75 });
+  assert.match(stderr, /cleanup receipt.*no space left for the receipt/iu);
+  assert.match(stderr, /up: Could not confirm cleanup: process group/u);
+  assert.match(retry.stderr, /Cleanup outcome pending a receipt/u);
+  assert.ok(retry.stderr.includes(receipt), retry.stderr);
+  assert.ok(retry.stderr.includes(`state=${join(dir, "out", "state")}`), retry.stderr);
+  assert.equal(existsSync(retryLog), false);
+});
+
+test("incomplete cleanup takes priority over a void slot and is recorded in measure.json", {
+  timeout: 25_000,
+}, async () => {
+  const { exit, out, stderr } = await interruptWithGroupProbe("slots");
+  assert.deepEqual(exit, [70, null], stderr);
+  const measure = JSON.parse(readFileSync(join(out, "measure.json"), "utf8"));
+  assert.equal(measure.void, true);
+  assert.equal(measure.slots[0].void, true);
+  assert.equal(measure.slots[1].exitCode, 70);
+  assert.equal(measure.incompleteCleanup, true);
+  assert.equal(measure.slots[1].incompleteCleanup, true);
 });
 
 test("the run exits 75 and tears down when the lock holder dies", { timeout: 20_000 }, async () => {

@@ -16,7 +16,8 @@
 // the suite's own CLI against the target with the launcher's environment; always `down` the launcher, also on a
 // signal; write provenance. Exit codes: for one part the suite's (0 complete, 1 a failure, 2 incomplete evidence); with
 // --slots measure-par.sh's join (0 every part measured, 65 void, 70 a part failed); 64 usage or a malformed kit file,
-// 66 test hook in the source, 70 setup failure, failed down or incomplete cleanup, 75 lock held, 129/130/143 a signal.
+// 66 test hook in the source, 70 setup failure, failed down or incomplete cleanup, 74 cleanup receipt not written,
+// 75 lock held, lost or blocked by pending cleanup, 129/130/143 a signal.
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: a port of the shell runners; the style rule is not about behaviour.
 // biome-ignore-all lint/complexity/noForEach: a port of the shell runners; the style rule is not about behaviour.
 // biome-ignore-all lint/performance/noAwaitInLoops: a port of the shell runners; the style rule is not about behaviour.
@@ -50,7 +51,7 @@ import {
 import { CompareError, caseView, compareRuns } from "../kit/compare.ts";
 import { LauncherError, runLauncher } from "../kit/launcher.ts";
 import type { Lock } from "../kit/lock.ts";
-import { acquireLock, LockBusyError, LockLostError } from "../kit/lock.ts";
+import { acquireLock, LockBusyError, LockCleanupPendingError, LockLostError } from "../kit/lock.ts";
 import { fetchSuite, movePin, PinError } from "../kit/pin.ts";
 import { IncompleteCleanupError, stopProcessGroup } from "../kit/process-group.ts";
 import { KitFileError } from "../kit/schemas.ts";
@@ -62,6 +63,7 @@ import { envNamesOf, loadKitTarget, readKitJson } from "../kit/target-config.ts"
 const SUITE_CLI = fileURLToPath(new URL("../cli.ts", import.meta.url));
 const SUITE_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const CONTROL_HEADER = "x-pdpp-conformance-control";
+const CLEANUP_RECEIPT_WRITE_FAILED = 74;
 
 class UsageError extends Error {}
 class SetupError extends Error {
@@ -161,7 +163,7 @@ interface PartOptions {
   readonly kitDir: string;
   readonly launcher: string;
   readonly legacyAdapterModule: boolean;
-  readonly lock?: string;
+  readonly lock: string;
   readonly out: string;
   readonly pics?: string;
   readonly pixit?: string;
@@ -229,6 +231,7 @@ async function runPart(o: PartOptions): Promise<PartResult> {
   const started = Date.now();
   mkdirSync(o.out, { recursive: true });
   const state = join(o.out, "state");
+  const receipt = join(o.out, "provenance.json");
   const slotEnv: NodeJS.ProcessEnv = o.slot
     ? { PDPP_CONFORMANCE_SLOT: String(o.slot.index), PDPP_CONFORMANCE_SLOTS: String(o.slot.count) }
     : {};
@@ -242,6 +245,7 @@ async function runPart(o: PartOptions): Promise<PartResult> {
     ...slotEnv,
   };
   let lock: Lock | undefined;
+  let clearCleanupPending: (() => void) | undefined;
   let up: Record<string, unknown> | undefined;
   let launchStarted = false;
   let rc = 0;
@@ -253,8 +257,8 @@ async function runPart(o: PartOptions): Promise<PartResult> {
   let ignoredLauncherEnv: string[] = [];
   let adapterModule: { path: string; sha256: string } | undefined;
   try {
-    lock = o.lock ? await acquireLock(o.lock, o.cases ?? "full") : undefined;
-    const signal = lock ? AbortSignal.any([abortCtl.signal, lock.signal]) : abortCtl.signal;
+    lock = await acquireLock(o.lock, o.cases ?? "full");
+    const signal = AbortSignal.any([abortCtl.signal, lock.signal]);
     mkdirSync(state, { recursive: true });
     const { answers, target } = checkKit(o.targetPath, o.kitDir);
     unused = unusedKitParts(o.kitDir, target, answers);
@@ -290,6 +294,9 @@ async function runPart(o: PartOptions): Promise<PartResult> {
     if (signal.aborted) {
       throw new SetupError("Interrupted before the launcher started.", interrupted ?? 130);
     }
+    clearCleanupPending = lock.markCleanupPending(
+      `launcher=${o.launcher}\ntarget=${o.targetPath}\nstate=${state}\ncleanup receipt=${receipt}`
+    );
     launchStarted = true;
     try {
       up = await runLauncher({
@@ -389,7 +396,7 @@ async function runPart(o: PartOptions): Promise<PartResult> {
         process.stderr.write(`${downError}\n`);
       }
     }
-    if (incompleteCleanup.length === 0) {
+    if (!launchStarted) {
       await lock?.release();
     }
   }
@@ -409,10 +416,11 @@ async function runPart(o: PartOptions): Promise<PartResult> {
   if (cleanupFailed) {
     rc = 70;
   }
+  let receiptWritten = false;
   try {
     const suiteHead = spawnSync("git", ["-C", dirname(SUITE_CLI), "rev-parse", "HEAD"], { encoding: "utf8" });
     writeFileSync(
-      join(o.out, "provenance.json"),
+      receipt,
       `${JSON.stringify(
         {
           suite: { commit: suiteHead.status === 0 ? suiteHead.stdout.trim() : null },
@@ -440,10 +448,31 @@ async function runPart(o: PartOptions): Promise<PartResult> {
         },
         null,
         2
-      )}\n`
+      )}\n`,
+      { flush: true }
     );
+    receiptWritten = true;
+  } catch (error) {
+    if (!launchStarted) {
+      throw failure ?? error;
+    }
+    process.stderr.write(`Could not write cleanup receipt ${receipt}: ${errorText(error)}\n`);
+    for (const cleanup of incompleteCleanup) {
+      process.stderr.write(`${cleanup.stage}: ${cleanup.error}\n`);
+    }
+    return {
+      incompleteCleanup: cleanupFailed,
+      rc: CLEANUP_RECEIPT_WRITE_FAILED,
+      void: isVoid,
+      wallSeconds: Math.round((Date.now() - started) / 1000),
+    };
   } finally {
-    if (cleanupFailed) {
+    // Release only after recording the outcome or leaving the prewritten marker in place.
+    try {
+      if (receiptWritten) {
+        clearCleanupPending?.();
+      }
+    } finally {
       await lock?.release();
     }
   }
@@ -635,6 +664,7 @@ async function runCommand(argv: readonly string[]): Promise<number> {
   const rerun = v["rerun-failed"] ? fileArg("rerun pack", v["rerun-failed"]) : undefined;
   const group = groupFile ? fileArg("group file", groupFile) : undefined;
   const before = readResults(v.before);
+  const lockPath = v.lock ? abs(v.lock) : (process.env.PDPP_MEASURE_LOCK ?? DEFAULT_LOCK);
   checkKit(targetPath, kitDir);
   testHookGuard(kitDir);
   const common = {
@@ -662,12 +692,12 @@ async function runCommand(argv: readonly string[]): Promise<number> {
     const result = await runPart({
       ...common,
       out,
-      lock: v.lock ? abs(v.lock) : (process.env.PDPP_MEASURE_LOCK ?? DEFAULT_LOCK),
+      lock: lockPath,
       ...(group ? { cases: group } : {}),
     });
     process.stderr.write(`Reports in ${out} (exit ${result.rc})\n`);
-    if (result.incompleteCleanup) {
-      return 70;
+    if (result.rc === CLEANUP_RECEIPT_WRITE_FAILED || result.incompleteCleanup) {
+      return result.rc;
     }
     return interrupted ?? (result.void ? 65 : result.rc);
   }
@@ -702,11 +732,15 @@ async function runCommand(argv: readonly string[]): Promise<number> {
         ...common,
         out: join(out, `slot-${j}`),
         cases: join(out, "groups", `slot-${j}.txt`),
-        // --lock names a base: each part needs its own lock, as measure-par.sh gave each its own PDPP_MEASURE_LOCK.
-        lock: v.lock ? `${abs(v.lock)}.slot-${j}` : join(out, "state", `slot-${j}.lock`),
+        // Keep slot locks outside --out so a retry in a fresh directory still sees pending cleanup.
+        lock: `${lockPath}.slot-${j}`,
         slot: { index: j, count: slots },
       }).catch((error: unknown): PartResult => {
-        writeFileSync(join(out, "logs", `slot-${j}.log`), `${errorText(error)}\n`);
+        try {
+          writeFileSync(join(out, "logs", `slot-${j}.log`), `${errorText(error)}\n`);
+        } catch (logError) {
+          process.stderr.write(`Could not write slot-${j} log: ${errorText(logError)}\n${errorText(error)}\n`);
+        }
         if (error instanceof LockLostError) {
           process.stderr.write(`${error.message}\n`);
           return { rc: 75, void: false, wallSeconds: 0, lockLost: true };
@@ -721,11 +755,21 @@ async function runCommand(argv: readonly string[]): Promise<number> {
   }
   const results = await Promise.all(running);
   const wall = Math.round((Date.now() - started) / 1000);
-  const joined = joinSlots(out, parts, results, wall, before?.value, slots);
-  if (results.some((result) => result.incompleteCleanup)) {
-    return 70;
+  const cleanupExit = results.some((result) => result.rc === CLEANUP_RECEIPT_WRITE_FAILED)
+    ? CLEANUP_RECEIPT_WRITE_FAILED
+    : results.some((result) => result.incompleteCleanup)
+      ? 70
+      : undefined;
+  try {
+    const joined = joinSlots(out, parts, results, wall, before?.value, slots);
+    return cleanupExit ?? interrupted ?? (results.some((result) => result.lockLost) ? 75 : joined);
+  } catch (error) {
+    if (cleanupExit === undefined) {
+      throw error;
+    }
+    process.stderr.write(`Could not write measurement summary: ${errorText(error)}\n`);
+    return cleanupExit;
   }
-  return interrupted ?? (results.some((result) => result.lockLost) ? 75 : joined);
 }
 
 function sleepUnlessAborted(ms: number): Promise<void> {
@@ -747,7 +791,7 @@ function exitCodeFor(error: unknown): number {
   if (error instanceof SetupError) {
     return error.code;
   }
-  if (error instanceof LockBusyError || error instanceof LockLostError) {
+  if (error instanceof LockBusyError || error instanceof LockCleanupPendingError || error instanceof LockLostError) {
     return 75;
   }
   if (error instanceof LauncherError) {
@@ -804,7 +848,15 @@ function joinSlots(
         toUnfinished++;
       }
     }
-    return { slot: j, exitCode: r.rc, void: r.void, failed, cases: parts[j]?.length ?? 0, wallSeconds: r.wallSeconds };
+    return {
+      slot: j,
+      exitCode: r.rc,
+      void: r.void,
+      failed,
+      incompleteCleanup: r.incompleteCleanup ?? false,
+      cases: parts[j]?.length ?? 0,
+      wallSeconds: r.wallSeconds,
+    };
   });
   for (const t of tests) {
     process.stdout.write(`${t.id}  ${t.before ?? "-"} -> ${t.after ?? "missing"}  ${t.reason ?? "-"}\n`);
@@ -820,7 +872,7 @@ function joinSlots(
   process.stdout.write(`wall ${wall} s with ${slotCount} slots${anyVoid ? "; VOID" : ""}\n`);
   writeFileSync(
     join(out, "measure.json"),
-    `${JSON.stringify({ void: anyVoid, failed: anyFailed, slots: slotInfo, wallSeconds: wall, movedToFinished: before ? toFinished : null, movedToUnfinished: before ? toUnfinished : null, tests }, null, 2)}\n`
+    `${JSON.stringify({ void: anyVoid, failed: anyFailed, incompleteCleanup: slotInfo.some((slot) => slot.incompleteCleanup), slots: slotInfo, wallSeconds: wall, movedToFinished: before ? toFinished : null, movedToUnfinished: before ? toUnfinished : null, tests }, null, 2)}\n`
   );
   return anyVoid ? 65 : anyFailed ? 70 : 0;
 }
