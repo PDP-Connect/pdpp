@@ -2323,7 +2323,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2603, condition: "In a separated deployment" },
     text: "Fails a client request with 403 `grant_invalid` when a handle the request needs has no binding or names no stored instance.",
   },
   {
@@ -4460,7 +4460,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      capability: "packages",
+      coreLine: 2660,
+      condition: "subcases for each supported capability",
+    },
     text: "A direct package fan-out sub-call also fails for G.",
   },
   {
@@ -4498,7 +4503,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2686,
+      condition: "the RS retains a positive introspection result computed before revocation, still within its original cache lifetime and applicable read deadline",
+    },
     text: "The restore MUST NOT restart either limit.",
   },
   {
@@ -5265,7 +5274,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2743,
     level: "must-not",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    evidenceMethod: "signed-statement",
     trigger: { kind: "core-condition", coreLine: 2743, condition: "On upgrade" },
     text: "On upgrade, an implementation MUST NOT infer family linkage for an existing bearer.",
   },
@@ -5274,7 +5283,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2743,
     level: "must",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    evidenceMethod: "signed-statement",
     trigger: {
       kind: "core-condition",
       coreLine: 2743,
@@ -5287,7 +5296,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2743,
     level: "must",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    evidenceMethod: "signed-statement",
     trigger: {
       kind: "core-condition",
       coreLine: 2743,

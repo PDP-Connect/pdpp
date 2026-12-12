@@ -27,6 +27,7 @@ import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
+import { pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
 import {
@@ -1090,10 +1091,10 @@ async function representativeGrant(family: AuthorizationFamily, identity: Author
   };
 }
 
-type RepresentativeGrant = Awaited<ReturnType<typeof representativeGrant>>;
+export type RepresentativeGrant = Awaited<ReturnType<typeof representativeGrant>>;
 
 /** An unobservable representative exchange cannot erase earlier ordinary subject/instance evidence. */
-async function tryRepresentativeGrant(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
+export async function tryRepresentativeGrant(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
   try {
     return await representativeGrant(family, identity);
   } catch (error) {
@@ -1317,26 +1318,27 @@ export function assessPairwiseGrantorPresence(ordinary: readonly Detail[]): Asse
   );
 }
 /**
- * The representative records of the pairwise exchange, from the representative grants
- * `[first client, first client again, second client]`. A record is observed only when the grants it reads were issued.
+ * Core 1390: a grantor identifier is pairwise for the grant's client, from the representative grants
+ * `[first client, first client again, second client]`. Observed only when all three were issued.
  */
-function representativeOutcomes([first, again, other]: readonly RepresentativeGrant[]) {
-  const outcomes: Record<string, AssertionOutcome> = {};
-  if (first?.issued && again?.issued && other?.issued) {
-    const firstIds = grantorIds(first.grant);
-    const otherIds = grantorIds(other.grant);
-    outcomes["7-1390-10"] = observed(
-      "Two client-facing representative grants",
-      firstIds.length > 0 &&
-        otherIds.length > 0 &&
-        [...firstIds, ...otherIds].every(Boolean) &&
-        sameFields(firstIds, grantorIds(again.grant)) &&
-        firstIds.every((id) => !otherIds.includes(id)),
-      "Each grantors[].id is the same in one client's two representative grants and differs for a second client.",
-      "A grantors[].id changed for one client or matched a second client's."
-    );
+export function assessRepresentativeGrantorIds([first, again, other]: readonly RepresentativeGrant[]):
+  | AssertionOutcome
+  | undefined {
+  if (!(first?.issued && again?.issued && other?.issued)) {
+    return undefined;
   }
-  return outcomes;
+  const firstIds = grantorIds(first.grant);
+  const otherIds = grantorIds(other.grant);
+  return observed(
+    "Two client-facing representative grants",
+    firstIds.length > 0 &&
+      otherIds.length > 0 &&
+      [...firstIds, ...otherIds].every(Boolean) &&
+      sameFields(firstIds, grantorIds(again.grant)) &&
+      firstIds.every((id) => !otherIds.includes(id)),
+    "Each grantors[].id is the same in one client's two representative grants and differs for a second client.",
+    "A grantors[].id changed for one client or matched a second client's."
+  );
 }
 
 /**
@@ -2165,7 +2167,6 @@ const PAIRWISE_IDENTIFIER_RECORDS = [
   "7.4-2b",
   "7-1398-5",
   "7-1390-4",
-  "7-1390-10",
 ] as const;
 
 export const AUTHORIZATION_GRANT_CASES = [
@@ -3701,7 +3702,6 @@ export const AUTHORIZATION_GRANT_CASES = [
             await tryRepresentativeGrant(family, other),
           ]
         : [];
-      const representedRecords = representativeOutcomes(representatives);
       const distinct = distinctAcrossClients(first.grant, separate.grant, representatives);
       const grantorStability = representativeStability(representatives);
       // An AS with no representative approval issues no `grantors`, and one whose token responses carry no ID Token
@@ -3819,12 +3819,19 @@ export const AUTHORIZATION_GRANT_CASES = [
                     "The AS's account that a handle is scoped to issuer, subject and client and is unique across sources, naming a test that changes only the subject, the instance or the issuer: the exchange holds one subject, one issuer and one source's handles. The case observed the client's handles staying the same across its grants, differing for a second client, and the same in every stream of one source."
                   ),
         "AS-29a": pairwiseIdToken(distinct, representatives, noSignIn),
-        "AS-29b": observed(
-          "Two client-facing grant series",
+        // Core 2545: the identifiers stay the same for one client (observed across its two grants), are never given to
+        // another client (observed against the second client), and cannot be reversed by a client: the client-facing
+        // identifiers are tried against the usual encodings and digests of the internal identifier the RS knows. A clean
+        // attempt is a sample of known attacks, not proof of unguessability.
+        "AS-29b": pairwiseNotReversed({
           stableForOneClient,
-          "The subject and instance identifiers of one client are the same in its two grants.",
-          "A client's subject or instance identifier changed between its two grants."
-        ),
+          subjectId: text(subjectId),
+          handles: [...handlesOf(first.grant), ...handlesOf(again.grant)],
+          otherSubjectId: text(record(separate.grant.subject).id),
+          otherHandles: handlesOf(separate.grant),
+          internalId: text(resourceResult.subject_id),
+          known: [family.client.id, family.client.redirectUri, text(first.grant.grant_id) ?? ""].filter(Boolean),
+        }),
         "7-1378-6": observed(
           "Two client-facing grant series",
           !!text(subjectId) &&
@@ -3833,7 +3840,6 @@ export const AUTHORIZATION_GRANT_CASES = [
           "The subject.id is the same for one client and differs for a second client.",
           "The subject.id is not pairwise for the grant's client."
         ),
-        ...representedRecords,
         "AS-29e": internalHiding,
         "7-1390-4": assessPairwiseGrantorPresence([first.grant, again.grant, separate.grant]),
       };

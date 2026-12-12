@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import type { StructuredOwnerDeleteNotice } from "../harness/lifecycle-deployment.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -163,31 +164,70 @@ function renderedDeleteNotice(value: unknown): string | undefined {
 }
 
 /**
- * `deleteNotice`, then an independent review of the exact words when the case's own check could not match them to
- * Core 1652. The review decides only what the check left Not run: a contradiction or a contrary period the check
- * found still fails, and words nobody has reviewed stay Not run.
+ * A recorded independent reading of the exact words shown. The suite does not take a verdict on trust: the reading must
+ * be keyed by sha256 of the exact text the case judged (no normalisation), and must name a reader that is not the
+ * target's own kit. A reading that fails either test is no reading, and the words stay Not run.
+ */
+export interface OwnerNoticeReading {
+  readonly verdict: boolean;
+  /** sha256 (hex) of the exact rendered text the reader judged. */
+  readonly textSha256: string;
+  /** The reader's identity, as recorded; never the kit author. */
+  readonly reviewer: string;
+}
+
+const KIT_AUTHOR = /^\s*(?:kit|the kit|conformance kit|vana kit|self|none|unknown|n\/a)\b/iu;
+
+export function ownerNoticeTextDigest(renderedText: string): string {
+  return createHash("sha256").update(renderedText, "utf8").digest("hex");
+}
+
+function standingReading(reading: unknown, text: string): OwnerNoticeReading | null {
+  if (!(reading && typeof reading === "object")) {
+    return null;
+  }
+  const { verdict, textSha256, reviewer } = reading as Partial<OwnerNoticeReading>;
+  return typeof verdict === "boolean" &&
+    textSha256 === ownerNoticeTextDigest(text) &&
+    typeof reviewer === "string" &&
+    reviewer.trim() !== "" &&
+    !KIT_AUTHOR.test(reviewer)
+    ? { verdict, textSha256, reviewer }
+    : null;
+}
+
+/**
+ * `deleteNotice`, then an independent reading of the exact words when the case's own check could not match them to
+ * Core 1652. The reading decides only what the check left Not run: a contradiction or a contrary period the check
+ * found still fails, and words with no standing reading (none, a bare boolean, one keyed to other words, or one with
+ * no independent reader) stay Not run.
  */
 export async function deleteNoticeReviewed(
   value: unknown,
   grantId: string,
   normalized?: StructuredOwnerDeleteNotice | null,
-  review?: (grantId: string, renderedText: string) => Promise<boolean | null>
+  review?: (grantId: string, renderedText: string) => Promise<OwnerNoticeReading | null>
 ): Promise<AssertionOutcome> {
   const own = deleteNotice(value, grantId, normalized);
   const text = renderedDeleteNotice(value);
   if (own.outcome !== "not-run" || !review || text === undefined) {
     return own;
   }
-  const verdict = await review(grantId, text);
-  if (verdict === null) {
+  const reading = standingReading(await review(grantId, text), text);
+  if (reading === null) {
     return own;
   }
-  const evidence = [{ source: "Independent review of the captured owner delete notice", observation: text }] as const;
-  return verdict
+  const evidence = [
+    {
+      source: `Independent reading of the captured owner delete notice by ${reading.reviewer}`,
+      observation: text,
+    },
+  ] as const;
+  return reading.verdict
     ? { outcome: "pass", evidence }
     : {
         outcome: "fail",
-        detail: "An independent review found that the captured owner delete notice omits or contradicts a statement Core 1652 requires.",
+        detail: "An independent reading found that the captured owner delete notice omits or contradicts a statement Core 1652 requires.",
         evidence,
       };
 }

@@ -7,6 +7,7 @@ import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { StampPermissions } from "../harness/provider-action.ts";
 import { reason } from "../report/verdict.ts";
+import { refusedActionListObservation } from "./resource-provider-action-list-observation.ts";
 import { isSettledClientDeleteRefusal } from "./resource-family-access.ts";
 import {
   decodedRecordReply,
@@ -293,7 +294,11 @@ async function refusedActionsDoNotUseDataGrant(family: ResourcesFamily) {
       )
     );
   }
-  if (isNonDecision(after.status) || isNonDecision(listAfter.status) || isNonDecision(listBefore.status)) {
+  const observedLists = refusedActionListObservation(listBefore, listAfter);
+  if (observedLists.kind === "unobserved") {
+    return seen.unobservable(reason.fixture("governed-list-before-and-after-refused-actions", observedLists.reason));
+  }
+  if (isNonDecision(after.status)) {
     return seen.unobservable(
       reason.fixture("deciding-governed-read-after-action", "A deciding governed read after the refused actions")
     );
@@ -307,7 +312,7 @@ async function refusedActionsDoNotUseDataGrant(family: ResourcesFamily) {
   seen.expect(
     decodedRecordReply(after, records.deletable) &&
       equal(object(after.json).data, object(before.json).data) &&
-      equal(object(listAfter.json).data, object(listBefore.json).data),
+      observedLists.kind === "unchanged",
     "The record and the list read the same under the grant after the refused action requests.",
     "An action-class request under a data grant alone changed what the grant reads.",
     [before, after, listBefore, listAfter]

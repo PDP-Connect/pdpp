@@ -162,6 +162,8 @@ export interface SeparatedIntrospectionFixture {
       readonly source_id: string;
     }[];
     readonly introspection: IntrospectionExchange;
+    /** The same owner's context from the owner token of a second source (owner tokens are issued per source). */
+    readonly otherSourceOwner?: IntrospectionExchange;
     readonly subject: string;
   };
   /** New grant for the original client under the same subject, sector, source, and instance scope. */

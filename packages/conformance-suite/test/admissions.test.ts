@@ -7,7 +7,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { admissionExitCode, runAdmissions } from "../src/cli/admissions.ts";
+import { admissionExitCode, excludedSummary, runAdmissions } from "../src/cli/admissions.ts";
 import type { IntakeFacts } from "../src/report/admissions.ts";
 import { admissionIntakePayload, admissionPlanSha256, assessAdmissions } from "../src/report/admissions.ts";
 import type { AttestedStatement } from "../src/report/attestation.ts";
@@ -783,4 +783,54 @@ test("the public view of a declared Not applicable still fails when its evidence
   ).plan;
   const wrongPlan = fixtureAdmissions(view, intake, { plan: otherPlan });
   assert.equal(wrongPlan.roles[0]?.registered.eligible, false);
+});
+
+test("a record the not-tested list holds out does not block admission, and the output names it", () => {
+  const AS_RECORD = CORE_RECORDS.find(
+    (r) => r.role === "authorization-server" && r.level === "must" && r.evidenceMethod === "exchange"
+  );
+  const listed = ["7-1382-4", "P3-5"].map((id) => CORE_RECORDS.find((r) => r.id === id));
+  assert.ok(AS_RECORD && listed.every((r) => r?.level === "normative-statement"));
+  const records = [AS_RECORD, ...listed.flatMap((r) => (r ? [r] : []))];
+  const plan = buildAssessmentPlan({
+    roles: ["authorization-server"],
+    cases: [{ caseId: "executed", requirement: AS_RECORD }],
+    records,
+  });
+  const report = assessPlan({
+    subject: { id: "app", version: "1", limits: [] },
+    plan,
+    results: [{ caseId: "executed", outcome: "pass", evidence: [{ source: "fixture", observation: "exact pass" }] }],
+    suite: { name: "fixture suite", version: "1", dirty: false, revision: "a".repeat(40) },
+  });
+  const asIntake = { ...intake, roles: ["authorization-server"] as IntakeFacts["roles"] };
+  const decision = fixtureAdmissions(report, asIntake, { plan });
+  const [role] = decision.roles;
+  assert.equal(role?.registered.eligible, true);
+  assert.equal(role?.excluded.count, 2);
+  assert.deepEqual(
+    role?.excluded.records.map(({ id }) => id),
+    ["7-1382-4", "P3-5"]
+  );
+  for (const row of role?.excluded.records ?? []) {
+    assert.equal(row.quote, CORE_RECORDS.find((r) => r.id === row.id)?.text);
+    assert.ok(row.reason.length > 0);
+  }
+  assert.deepEqual(excludedSummary(decision), ["excluded: 2 (authorization-server) 7-1382-4, P3-5"]);
+  // The same record without a not-tested entry is a required record nothing decided: admission blocks on it.
+  const bare = buildAssessmentPlan({
+    roles: ["authorization-server"],
+    cases: [{ caseId: "executed", requirement: AS_RECORD }],
+    records,
+    notTested: [],
+  });
+  const bareReport = assessPlan({
+    subject: report.subject,
+    plan: bare,
+    results: [{ caseId: "executed", outcome: "pass", evidence: [{ source: "fixture", observation: "exact pass" }] }],
+    suite: { name: "fixture suite", version: "1", dirty: false, revision: "a".repeat(40) },
+  });
+  const blocked = fixtureAdmissions(bareReport, asIntake, { plan: bare });
+  assert.equal(blocked.roles[0]?.registered.eligible, false);
+  assert.equal(blocked.roles[0]?.excluded.count, 0);
 });

@@ -408,7 +408,7 @@ async function evidenceFailure(fixture: OwnerLifecycleFixture): Promise<Assertio
 
 const restoreAcrossPaths = open(
   "token-family-restore-across-issuance-paths",
-  ["D1-1", "D1-2", "D1-4", "D1a-1", "D1a-2", "D1a-3", "D1a-4", "D1a-6", "D1a-8"],
+  ["D1-1", "D1-2", "D1-4", "D1a-1", "D1a-3", "D1a-4", "D1a-8"],
   async (fixture, query) => {
     const restored = await restoreScenario(fixture, query);
     const closed = closedFor(restored.afterKept);
@@ -439,10 +439,8 @@ const restoreAcrossPaths = open(
           : undecided(`The lifecycle query gave no decoded temporarily_unavailable answer (HTTP ${p.lifecycle.status}).`),
       "D1-4": absent("lifecycle-replica"),
       "D1a-1": refreshFails,
-      "D1a-2": absent("package-fan-out"),
       "D1a-3": write,
       "D1a-4": introspection,
-      "D1a-6": absent("cached-introspection-limits"),
       "D1a-8": await singleUseAfterRecovery(fixture),
     };
   }

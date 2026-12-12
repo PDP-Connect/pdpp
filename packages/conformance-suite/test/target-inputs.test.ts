@@ -12,7 +12,7 @@ import { describe, it } from "node:test";
 
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
-import { ownerOf, reason } from "../src/report/verdict.ts";
+import { INPUT, ownerOf, reason } from "../src/report/verdict.ts";
 import { requirementRecords } from "../src/requirements/records/index.ts";
 import { LEGACY_RECORD_CASES } from "../src/tests/case-judgements.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
@@ -21,8 +21,6 @@ import { SUITE_INPUT_GAPS, TARGET_INPUTS } from "../src/tests/target-inputs.ts";
 const NAMES_MEMBER = /openCollectionTimeline|separatedIntrospectionFixture|defines no member for this yet/u;
 const NO_MEMBER = /defines no member for this yet/u;
 const CORE_2658 = /Core 2658/u;
-const UPGRADE_SEAM =
-  /issueLegacyFamily and upgradeFamilies.+AS-21\/upgrade-requires-fresh-consent-for-unlinked-family/u;
 const REGISTERED_PROFILE = /registered processing profile/u;
 
 const cases = new Map(registeredFamilyCaseList().map((testCase) => [testCase.caseId, testCase]));
@@ -61,6 +59,58 @@ describe("target inputs", () => {
     };
     assert.equal(cause(target), "developer");
     assert.equal(cause(suite), "suite");
+  });
+
+  it("keeps an observed pass for the statement-residue records, with the statement need beside it", () => {
+    // Without observedPass a signed statement could not close the part no exchange shows, and the record stayed open.
+    const residue = new Map(
+      [...cases.values()].map((testCase) => [testCase.caseId, testCase.statementResidue ?? []] as const)
+    );
+    for (const [caseId, recordId] of [
+      ["RS-5b/client-request-predicates-rejected", "8.L2234a"],
+      ["RS-9a/filter-rejected-before-declaration", "RS-9a-lookup-order"],
+    ] as const) {
+      assert.deepEqual(residue.get(caseId), [recordId]);
+      assert.equal(cases.get(caseId)?.recordNeeds?.[recordId]?.code, `input:${INPUT.statementList}`);
+    }
+  });
+
+  it("turns a passing observation of a statement-residue record into Not run with the pass kept, and a failure stands", async () => {
+    const [id] = ["8.L2234a"] as const;
+    const need = reason.input(INPUT.statementList, "the resource server's statement of the lookup order");
+    const evidence = [{ source: "GET /x", observation: "400 invalid_request" }] as const;
+    const build = (own: object): FamilyCase<"authorization"> => ({
+      caseId: "synthetic/statement-residue",
+      family: "authorization",
+      requirements: requirementRecords([id, "8.L2234b"]),
+      verdict: "per-record",
+      run: async () => ({ byRecord: { [id]: own, "8.L2234b": own } }) as never,
+      unjudged: { [id]: need.text },
+      recordNeeds: { [id]: need },
+      statementResidue: [id],
+    });
+    const adapter = { families: { authorization: {} } } as never;
+    const passed = await runFamilyAssertions(build({ outcome: "pass", evidence }), adapter);
+    const own = passed.find(({ caseId }) => caseId.endsWith(id)) as unknown as Record<string, unknown>;
+    assert.equal(own.outcome, "not-run");
+    assert.equal(own.observedPass, true);
+    assert.deepEqual(own.evidence, evidence);
+    // The record next to it has no statement need: it keeps its own verdict.
+    const other = passed.find(({ caseId }) => caseId.endsWith("8.L2234b"));
+    assert.equal(other?.outcome, "pass");
+    const failed = await runFamilyAssertions(
+      build({ outcome: "fail", detail: "refused after the lookup", evidence }),
+      adapter
+    );
+    assert.equal(failed.find(({ caseId }) => caseId.endsWith(id))?.outcome, "fail");
+    // A case that decided nothing leaves the plain need, with no pass to keep.
+    const undecided = await runFamilyAssertions(
+      build({ outcome: "inconclusive", detail: "no list", evidence }),
+      adapter
+    );
+    const rest = undecided.find(({ caseId }) => caseId.endsWith(id)) as unknown as Record<string, unknown>;
+    assert.equal(rest.outcome, "not-run");
+    assert.equal(rest.observedPass, undefined);
   });
 
   it("names the adapter member that supplies each adapter-observed input, or says the suite defines none", () => {
@@ -103,17 +153,6 @@ describe("target inputs", () => {
         assert.equal(testCase.unjudged?.[recordId], gap, `${caseId} must keep ${recordId} unjudged`);
         assert.equal(testCase.recordNeeds?.[recordId], undefined, `${caseId} blames the target for ${recordId}`);
       }
-    }
-  });
-
-  it("names the lifecycle upgrade seam and the case that reads it for the pre-upgrade records", () => {
-    const inputs = new Map(
-      Object.values(TARGET_INPUTS).flatMap((entries) =>
-        Object.entries(entries).map(([id, need]) => [id, need.text] as const)
-      )
-    );
-    for (const id of ["S10-token-security-20", "S10-token-security-21a", "S10-token-security-21b"]) {
-      assert.match(inputs.get(id) ?? "", UPGRADE_SEAM, id);
     }
   });
 

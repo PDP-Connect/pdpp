@@ -26,7 +26,7 @@ import { REAL_EXPIRY_CLIENT, recordedWithinRequest } from "./lifecycle-real-expi
 import { missingLifetime, usableLifetime } from "./real-lifetime.ts";
 
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
-const OWNER = "recovery-fixture-owner";
+export const OWNER = "recovery-fixture-owner";
 
 /** No status at all or a service failure: the server decided nothing about the request. */
 const undecided = (status: number) => status === 0 || status >= 500;
@@ -257,7 +257,7 @@ const reviewShowsGrantFacts = lifecycleCase(
     const shown = staged.review.grants;
     return shown.length === expected.length &&
       expected.every((row) => shown.some((actual) => isDeepStrictEqual(row, actual)))
-      ? pass(capturedExchanges(staged))
+      ? pass(capturedExchanges(staged, staged.review.exchange))
       : fail("Owner review did not present the client, source, purpose and issue date for every requested grant.");
   }
 );
@@ -278,7 +278,7 @@ const reviewStatesOperations = lifecycleCase(
     // A structured statement that is wrong fails; the words are otherwise read by a person (Core 1804 fixes no fields).
     if (operations) {
       return isDeepStrictEqual(sorted(operations), ["erase", "query", "report"])
-        ? pass(capturedExchanges(staged))
+        ? pass(capturedExchanges(staged, staged.review?.exchange))
         : fail("Owner review did not distinguish lifecycle-only operations from read and processing authority.");
     }
     if (!prose) {

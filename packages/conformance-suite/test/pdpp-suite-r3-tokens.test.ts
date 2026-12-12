@@ -42,9 +42,6 @@ const CLOSED_AUTHORIZATION_SERVER_RECORDS = [
   "S10-token-security-13",
   "S10-token-security-14",
   "S10-token-security-15",
-  "S10-token-security-20",
-  "S10-token-security-21a",
-  "S10-token-security-21b",
 ] as const;
 
 const NOT_APPLICABLE = "not-applicable";
@@ -246,4 +243,32 @@ test("the concurrent probe lists every round it tested and passes only on the sa
   assert.equal(pass?.outcome, "pass");
   assert.ok(pass?.outcome === "pass" && pass.testedOn?.length === 3);
   assert.ok(pass?.outcome === "pass" && pass.testedOn?.every(({ exchanges }) => exchanges.length === 4));
+});
+
+const RACE_CASE = "S10-token-security-14/token-family-refresh-races-family-revocation";
+
+test("S10-token-security-14 is judged by the refresh and revocation probe: the late-issuance fault fails it and the clean stand-in passes", async () => {
+  const [seeded] = await runWith(RACE_CASE, "S10-token-security-14");
+  assert.equal(seeded?.outcome, "fail", JSON.stringify(seeded));
+  const [clean] = await runWith(RACE_CASE);
+  assert.equal(clean?.outcome, "pass", JSON.stringify(clean));
+});
+
+test("the refresh and revocation probe lists every round it tested and passes only on the sampled scope", async () => {
+  const [pass] = await runWith(RACE_CASE);
+  assert.equal(pass?.outcome, "pass");
+  assert.ok(pass?.outcome === "pass" && pass.testedOn?.length === 6);
+  assert.ok(pass?.outcome === "pass" && pass.testedOn?.every(({ exchanges }) => exchanges.length === 2));
+});
+
+test("the late-issuance fault is caught by the simultaneous probe and not by the sequential refresh case", async () => {
+  const racing = await runWith(RACE_CASE, "S10-token-security-14");
+  assert.deepEqual(
+    racing.map(({ outcome }) => outcome),
+    ["fail"]
+  );
+  const sequential = await runWith("AS-20/token-family-no-single-use-refresh-token", "S10-token-security-14");
+  for (const result of sequential) {
+    assert.notEqual(result.outcome, "fail", JSON.stringify(result));
+  }
 });

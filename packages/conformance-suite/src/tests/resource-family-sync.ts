@@ -11,7 +11,7 @@ import { isCursorExpired, isNonDecision } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
 import {
   carriedValues,
@@ -386,7 +386,28 @@ const tombstones = {
   verdict: "per-record" as const,
 };
 
-function ownerLeftQuery(family: ResourcesFamily, owner: string): Promise<AssertionOutcome> {
+/** An observed pass keeps its evidence and leaves the record Not run for the part only the implementer can state. */
+function withStatementPart(outcome: AssertionOutcome, statementPart: string): AssertionOutcome {
+  return outcome.outcome === "pass"
+    ? {
+        outcome: "not-run" as const,
+        reason: reason.input(INPUT.statementList, statementPart),
+        evidence: outcome.evidence,
+        observedPass: true as const,
+      }
+    : outcome;
+}
+
+/**
+ * The part of an owner tombstone that needs a record to leave an owner query. `rangeAbsent` is set only when the owner
+ * stream metadata (a 200 answer) declares no `gte` range for created_at: the case then has no ordinary change that moves
+ * a record out of an owner query, and the leg is not arranged.
+ */
+function ownerLeftQuery(
+  family: ResourcesFamily,
+  owner: string
+): Promise<{ readonly outcome: AssertionOutcome; readonly rangeAbsent: () => boolean }> {
+  let absent = false;
   const { instances, records, streams } = family.fixture.cast;
   const seen = new Observation("Owner tombstone after a record leaves its original query", true);
   const write = needed(
@@ -397,9 +418,10 @@ function ownerLeftQuery(family: ResourcesFamily, owner: string): Promise<Asserti
     )
   );
   const path = `/streams/${streams.primary}/records`;
-  return observeLeg(seen, async () => {
+  const leg = observeLeg(seen, async () => {
     const metadata = await seen.get(family, `/streams/${streams.primary}`, { token: owner });
     const range = object(object(object(metadata.json).query).range_filters).created_at;
+    absent = metadata.status === 200 && !rows(range).includes("gte");
     established(
       metadata.status === 200 && rows(range).includes("gte"),
       reason.fixture("current-owner-query-declaring-range", "A current owner query declaring a range over created_at")
@@ -481,6 +503,7 @@ function ownerLeftQuery(family: ResourcesFamily, owner: string): Promise<Asserti
       await patch(at);
     }
   });
+  return leg.then((outcome) => ({ outcome, rangeAbsent: () => absent }));
 }
 
 const ownerTombstones: FamilyCase<"resources"> = {
@@ -566,11 +589,21 @@ const ownerTombstones: FamilyCase<"resources"> = {
     } else {
       clients.unresolved("A successful opening client sync page with a terminal checkpoint before deletion");
     }
-    const ownerOutcome: AssertionOutcome = owner
-      ? joinOutcomes([
-          owned.sampledOutcome("RS-20d", "Owner tombstone after deletion of a record visible at the previous horizon"),
-          await ownerLeftQuery(family, owner),
-        ])
+    const observed = owned.sampledOutcome(
+      "RS-20d",
+      "Owner tombstone after deletion of a record visible at the previous horizon"
+    );
+    const left = owner ? await ownerLeftQuery(family, owner) : undefined;
+    // The stream metadata the owner reads declares no range filter, so no ordinary change moves a record out of an owner
+    // query: the left_query tombstone is not arranged, the deletion tombstone stays an observed pass, and the rest is the
+    // implementer's to state.
+    const ownerOutcome: AssertionOutcome = left
+      ? left.rangeAbsent()
+        ? withStatementPart(
+            observed,
+            "That a record leaving an owner query is served as a left_query tombstone without deletion times. The owner stream metadata declares no range filter, so the case could not move a record out of an owner query."
+          )
+        : joinOutcomes([observed, left.outcome])
       : { outcome: "not-run", reason: reason.fixture("owner-token-store", "Owner token for the store") };
     return { byRecord: { "RS-20d": ownerOutcome, "RS-20c": clients.outcome() } };
   }),

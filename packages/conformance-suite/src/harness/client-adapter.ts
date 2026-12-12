@@ -1477,12 +1477,18 @@ async function startFixture(
       Promise.resolve(
         structuredClone(token === STAND_IN_OWNER.token ? ownerIntrospection() : authorize.grants.introspect(token))
       ),
-    // The owner's own connection list is read apart from introspection; the stand-in holds the same list for both.
+    // The owner's own connection list, answered as the owner route would; the stand-in holds the same list for both.
     ownerIntrospectionScope: () =>
       Promise.resolve({
         token: STAND_IN_OWNER.token,
         sourceId: STAND_IN_OWNER.sourceId,
-        connectionIds: [...STAND_IN_OWNER.connectionIds],
+        connectionList: {
+          url: `${url}/pdpp/connections?${new URLSearchParams({ source_id: STAND_IN_OWNER.sourceId })}`,
+          status: 200,
+          body: JSON.stringify({
+            connections: STAND_IN_OWNER.connectionIds.map((connection_id) => ({ connection_id, source_id: STAND_IN_OWNER.sourceId })),
+          }),
+        },
       }),
     observeTokenIssuedAt: (token) => Promise.resolve(observedTokenIssuance.get(tokenKey(token))),
     // The stand-in's introspection takes no caller credential, so a client asking gets the same answer.

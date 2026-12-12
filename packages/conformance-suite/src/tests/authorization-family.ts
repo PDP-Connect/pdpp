@@ -18,6 +18,7 @@ import { requirementRecord, requirementRecords } from "../requirements/records/i
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
 import { CLIENT_VIEW_CASE } from "./authorization-family-client-view.ts";
 import { AUTHORIZATION_GRANT_CASES, issue, measureIneligibleStreams } from "./authorization-family-grants.ts";
+import { AUTHORIZATION_REPRESENTATIVE_GRANTOR_CASES } from "./authorization-family-representative-grantors.ts";
 import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import type { Sent } from "./authorization-family-support.ts";
@@ -775,7 +776,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   },
   {
     ...defineAuthorizationCase(
-      ["AS-14a", "AS-14b", "AS-14c", "6.8-1", "6.8-2", ...PROCESSING_ABSENCE_RECORDS],
+      ["AS-14a", "AS-14b", "AS-14c", "6.8-1", "6.8-2", "6.8-3", ...PROCESSING_ABSENCE_RECORDS],
       "closed-processing-permissions",
       async (family) => {
         const metadata = await discovery(family);
@@ -880,6 +881,10 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             ),
             "6.8-1": withExchangeEvidence(closed, evidence),
             "6.8-2": withExchangeEvidence(noSubstitution, evidence),
+            // Core 1144 has two halves, both seen here: what the AS advertises (no unregistered permission, and a
+            // non-empty list stays Not run until each advertised permission's contract is observed) and what it grants
+            // (no unsupported permission probe ends in a grant).
+            "6.8-3": withExchangeEvidence(combineOutcomes([advertisement, noSubstitution]), evidence),
             ...processingAbsenceOutcomes(metadata, closed.outcome === "pass", evidence),
           },
         };
@@ -1267,6 +1272,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   ...AUTHORIZATION_PUSHED_REQUEST_CASES,
   ...AUTHORIZATION_GRANT_CASES,
   ...AUTHORIZATION_ADMISSION_CASES,
+  ...AUTHORIZATION_REPRESENTATIVE_GRANTOR_CASES,
   CLIENT_VIEW_CASE,
 ].map((testCase) => {
   const attributed = judged(testCase);

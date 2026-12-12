@@ -20,7 +20,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision } from "../harness/http.ts";
 import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import type { AssertionOutcome } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { clientAnswer, openPeer, readWithPeer, servedBindings } from "./peer-as-reads.ts";
 import {
@@ -247,17 +247,16 @@ const oneAuthenticatedCall = defineCase(
   ["8.L2006c", "8.3-1", "8.L1957a"],
   async (family, context) => {
     const colocated = topologyEvidence(context, "co-located");
-    if (
-      !(capturesIntrospectionCalls(family) || family.openSeparatedResources) &&
-      family.resourceTopology !== "separated" &&
-      colocated
-    ) {
+    const peerCapture = capturesIntrospectionCalls(family) && !resolvesLocally(family);
+    if (!(peerCapture || family.openSeparatedResources) && family.resourceTopology !== "separated" && colocated) {
+      // Core 1957 allows "a local equivalent for co-located deployments": the revoked-grant read shows the server
+      // resolving each bearer itself. Where no facet can revoke, the record keeps its capture reason.
       const uncaptured = { outcome: "not-run", reason: reason.fixture("capture", CAPTURE) } as const;
       return {
         byRecord: {
           "8.L2006c": observedConditionAbsent("8.L2006c", colocated),
           "8.3-1": observedConditionAbsent("8.3-1", colocated),
-          "8.L1957a": uncaptured,
+          "8.L1957a": family.introspection ? await localRevokedRead(family) : uncaptured,
         },
       };
     }
@@ -613,6 +612,135 @@ function inactivePeerRead(family: ResourcesFamily): Promise<AssertionOutcome> {
   });
 }
 
+/** A co-located facet resolves tokens from the server's own state: no RS-to-AS call exists to capture (Core 1957, 2006). */
+function resolvesLocally(family: ResourcesFamily): boolean {
+  return family.introspection?.localEquivalent === true;
+}
+
+/**
+ * Core 1957 for a co-located server ("a local equivalent for co-located deployments"): an unrevoked client grant is served and another is
+ * ended through the product's ordinary revocation, and the next read is refused as an inactive token. The server
+ * resolved the bearer from its own state, so the refusal can only come from that resolution.
+ */
+function localRevokedRead(family: ResourcesFamily): Promise<AssertionOutcome> {
+  const seen = new Observation("Client read before and after the product revokes the grant");
+  return observeLeg(seen, async () => {
+    const facet = facetOf(family);
+    const path = `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`;
+    // The control is a second, unrevoked grant, so a refusal of the revoked one cannot come from an answer cached
+    // before the revocation (Core 2018 lets a server keep one for up to 60 seconds).
+    const before = await seen.get(family, path, { token: await freshGrant(family), query: { limit: "1" } });
+    established(
+      decodedListReply(before),
+      reason.fixture(
+        "read-unchanged-grant-rs-serves",
+        `A read under an unchanged grant that the RS serves (it answered ${before.status})`
+      )
+    );
+    seen.expect(true, "An unrevoked grant of the same kind was served.", "", [before]);
+    const token = await freshGrant(family);
+    await facet.answer(token, "inactive");
+    const after = await seen.get(family, path, { token, query: { limit: "1" } });
+    if (!decidedRead(after)) {
+      seen.unresolved("a decided protected reply after the product revoked the grant");
+      return;
+    }
+    seen.expectResponse(
+      after,
+      challengesInvalidToken(after),
+      "The revoked bearer was challenged with error=invalid_token.",
+      "The response omitted the required Bearer invalid_token challenge.",
+      "a response to the revoked bearer"
+    );
+    expectRefused(seen, after, "a grant the product revoked", { status: 401, code: "authentication_error" });
+    seen.cite(
+      "A client token with an active answer but no resolved grant cannot be built on a co-located server: token_kind is NOT NULL, and a token with no grant resolves inactive (tokens.ts:489-497). The revoked grant is the reachable arm."
+    );
+  });
+}
+
+const measuredColocation = new WeakMap<object, Promise<readonly [AssertionEvidence, ...AssertionEvidence[]] | undefined>>();
+
+/** A connect to a name server is not a request to an authorization server. */
+const DNS_PORT = 53;
+
+/**
+ * The co-located deployment, measured: the server's outbound connections are traced from outside its process while it
+ * serves an unrevoked grant and refuses a revoked one at once. A server that asked an authorization server about either
+ * bearer would have opened a connection. No connection (other than DNS) is the observation that the server resolves
+ * tokens itself, so the duties that apply only to a separate authorization server's answer do not apply to it. Without
+ * the trace, or with any connection, nothing is selected and the records keep their reason.
+ */
+function measuredCoLocation(family: ResourcesFamily): Promise<readonly [AssertionEvidence, ...AssertionEvidence[]] | undefined> {
+  const key = family as object;
+  const known = measuredColocation.get(key);
+  if (known) return known;
+  const measured = (async () => {
+    const outbound = family.introspection?.outbound;
+    if (!(outbound && resolvesLocally(family))) return undefined;
+    const mark = await outbound.mark();
+    const reads = await localRevokedRead(family);
+    if (reads.outcome !== "pass") return undefined;
+    const connects = (await outbound.since(mark)).filter(({ port }) => port !== DNS_PORT);
+    if (connects.length > 0) return undefined;
+    return [
+      {
+        source: "host trace of the resource server's connect calls (strace -f -e trace=connect, started by the launcher outside the process)",
+        observation:
+          "While the server served an unrevoked client grant and refused a revoked one, its process opened no outbound connection (DNS excepted), so it asked no introspection endpoint.",
+      },
+    ] as const;
+  })().catch(() => undefined);
+  measuredColocation.set(key, measured);
+  return measured;
+}
+
+/**
+ * Core 2014 for a co-located server: a client grant over one instance is served, the owner then ends that connection
+ * through the product's own owner route, and the same client read names an instance the store no longer holds.
+ */
+function localUnstoredBinding(family: ResourcesFamily): Promise<AssertionOutcome> {
+  const seen = new Observation("Client read before and after the owner ends the granted connection");
+  return observeLeg(seen, async () => {
+    const disconnect = needed(
+      family.disconnectOwnerInstance?.bind(family),
+      reason.control("resources.disconnectOwnerInstance", "An owner route that ends one of the owner's connections")
+    );
+    const { instances, streams } = family.fixture.cast;
+    const declared = family.fixture.streams.find(({ name }) => name === streams.primary);
+    // The selection other client-read cases use for one instance (resource-family-authenticated-scope.ts): a grant over a
+    // single instance is read without an instance parameter.
+    const fields = [...new Set(["id", "title", ...(declared?.consentTime ? [declared.consentTime.field] : []), "blob_ref"])];
+    const grant = await grantOf(family, [{ name: streams.primary, fields, instanceIds: [instances.second] }]);
+    const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
+    const query = { limit: "1" };
+    const before = await seen.get(family, path, { token: grant.token, query });
+    established(
+      decodedListReply(before),
+      reason.fixture(
+        "read-unchanged-grant-rs-serves",
+        `A read under an unchanged grant that the RS serves (it answered ${before.status})`
+      )
+    );
+    seen.expect(true, "The grant over the stored instance was served.", "", [before]);
+    const ended = await disconnect(instances.second);
+    established(
+      ended.status >= 200 && ended.status < 300,
+      reason.fixture(
+        "owner-connection-ended-through-owner-route",
+        `An owner connection ended through the owner route (it answered ${ended.status})`
+      )
+    );
+    seen.cite("The owner ended the granted connection through the product's own owner route and the product accepted it.");
+    const after = await seen.get(family, path, { token: grant.token, query });
+    if (!decidedRead(after)) {
+      seen.unresolved("a decided protected reply after the owner ended the granted connection");
+      return;
+    }
+    expectRefused(seen, after, "a binding that names no stored instance", GRANT_INVALID);
+  });
+}
+
 const activityAndKind = defineCase(
   "rs-enforces-activity-and-kind-from-the-answer",
   ["8.1-4", "8.L1959a", "8.3-19", "8.L1961a", "8.L2016e"],
@@ -649,6 +777,22 @@ const activityAndKind = defineCase(
     const companion = refused(kindArms[0], "an unrecognized companion-profile kind");
     const casing = refused(kindArms[1], 'a kind spelled "Client"');
     const absent = refused(kindArms[2], "an answer with no pdpp_token_kind");
+    if (resolvesLocally(family) && !family.openSeparatedResources) {
+      const revoked = await localRevokedRead(family);
+      // A co-located server resolves the bearer from its own state. Revoking the grant (inactive) and rewriting the stored
+      // kind to a value no profile defines each refuse a token whose syntax is unchanged, so activity and kind come from
+      // that state, not the token. An absent kind cannot be stored (token_kind is NOT NULL), so the arm of 8.L1961a
+      // that needs it is not measurable here; the unrecognized and case-variant kinds are the "other kinds" it can reach.
+      return {
+        byRecord: {
+          "8.1-4": joinOutcomes([revoked, companion, casing]),
+          "8.L1959a": revoked,
+          "8.3-19": companion,
+          "8.L1961a": joinOutcomes([companion, casing]),
+          "8.L2016e": casing,
+        },
+      };
+    }
     const inactive = await inactivePeerRead(family);
     return {
       byRecord: {
@@ -737,23 +881,9 @@ const grantContext = defineCase(
   "rs-enforces-the-grant-context-from-the-answer",
   GRANT_CONTEXT_RECORDS,
   async (family, context) => {
-    const colocated = topologyEvidence(context, "co-located");
-    if (
-      !(capturesIntrospectionCalls(family) || family.openSeparatedResources) &&
-      family.resourceTopology !== "separated" &&
-      colocated
-    ) {
-      return {
-        byRecord: Object.fromEntries(
-          GRANT_CONTEXT_RECORDS.map((id) => [
-            id,
-            id === "8.L2006b" || id === "8.3-17b"
-              ? observedConditionAbsent(id, colocated)
-              : ({ outcome: "not-run", reason: reason.fixture("capture", CAPTURE) } as const),
-          ])
-        ),
-      };
-    }
+    // Measured, not declared: the server's outbound connections were traced while it decided client reads.
+    const measured =
+      family.openSeparatedResources || family.resourceTopology === "separated" ? undefined : await measuredCoLocation(family);
     facetOf(family);
     await control(family);
     const { primary } = family.fixture.cast.streams;
@@ -800,22 +930,28 @@ const grantContext = defineCase(
         );
       }
     }
-    // The two records Core states only for a separated RS stay Not applicable on a target whose valid topology evidence is
-    // co-located, whether or not a throwaway facet could change the stored state (the arms below still run for the others).
-    const condition = (id: "8.L2006b" | "8.3-17b", observed: AssertionOutcome) =>
-      colocated && facetOf(family).localEquivalent ? observedConditionAbsent(id, colocated) : observed;
+    // The records Core states only for a separated RS are Not applicable on a server whose outbound connections were measured
+    // absent (measuredCoLocation); without that measurement they keep the arm's own outcome.
+    const condition = (id: "8.L2006b" | "8.3-17b" | "8.L2002d" | "8.3-7", observed: AssertionOutcome) =>
+      measured && facetOf(family).localEquivalent ? observedConditionAbsent(id, measured) : observed;
     return {
       byRecord: {
         "8.L2006b": condition("8.L2006b", refused(streamDropped, "an answer whose grant does not list the requested stream")),
-        "8.L2002d": refused(
-          await changedRead(family, "Read under conflicting bindings", "binding-conflict"),
-          "bindings that name two rs_instance values for one instance",
-          GRANT_INVALID
+        "8.L2002d": condition(
+          "8.L2002d",
+          refused(
+            await changedRead(family, "Read under conflicting bindings", "binding-conflict"),
+            "bindings that name two rs_instance values for one instance",
+            GRANT_INVALID
+          )
         ),
-        "8.3-7": refused(
-          await changedRead(family, "Read under a cross-source binding", "binding-cross-source"),
-          "bindings that put one instance_id under two source_id values",
-          GRANT_INVALID
+        "8.3-7": condition(
+          "8.3-7",
+          refused(
+            await changedRead(family, "Read under a cross-source binding", "binding-cross-source"),
+            "bindings that put one instance_id under two source_id values",
+            GRANT_INVALID
+          )
         ),
         "8.3-17b": condition(
           "8.3-17b",
@@ -825,11 +961,13 @@ const grantContext = defineCase(
             GRANT_INVALID
           )
         ),
-        "8.L2014b": refused(
-          await changedRead(family, "Read through a binding to no stored instance", "binding-unstored"),
-          "a binding that names no stored instance",
-          GRANT_INVALID
-        ),
+        "8.L2014b": resolvesLocally(family)
+          ? await localUnstoredBinding(family)
+          : refused(
+              await changedRead(family, "Read through a binding to no stored instance", "binding-unstored"),
+              "a binding that names no stored instance",
+              GRANT_INVALID
+            ),
         "8.3-14": malformedGrant,
         "8.L2426a": refusedExactly(
           "Error-table classification of the malformed grant",
@@ -936,36 +1074,6 @@ async function ownerReadsAroundDisconnect(
   return { before, after: await seen.get(family, path, { token, query }) };
 }
 
-async function ownerHandleDecision(family: ResourcesFamily, path: string): Promise<AssertionOutcome> {
-  const { instances, records } = family.fixture.cast;
-  const seen = new Observation("Owner record read with and without an introspected instance binding", true);
-  await observeLeg(seen, async () => {
-    const detail = `${path}/${encodeURIComponent(records.shared)}`;
-    const { before, after } = await ownerBindingReads(family, seen, detail, { instance_id: instances.first });
-    const servedTarget = (reply: PdppResponse) =>
-      decodedRecordReply(reply, records.shared) && object(reply.json).instance_id === instances.first;
-    established(
-      servedTarget(before),
-      reason.fixture(
-        "authorized-owner-response-exact-stored",
-        "An authorized owner response for the exact stored record and handle"
-      )
-    );
-    seen.expect(true, "The original owner binding let the owner read the selected record.", "", [before]);
-    seen.expectResponse(
-      after,
-      matchesResourceError(after, "not_found"),
-      "The same owner could no longer read the stored record after its binding was removed.",
-      "The RS did not treat the omitted introspected owner handle as outside the owner scope.",
-      "A deciding owner read after withdrawing its binding"
-    );
-  });
-  return seen.sampledOutcome(
-    "8.3-17a/separated-reads-need-introspected-bindings",
-    "An owner detail request with a missing binding."
-  );
-}
-
 const SEPARATED =
   "Target exposes no separated resource fixture, which the suite's peer authorization server needs to point the resource server at it";
 
@@ -1015,11 +1123,23 @@ async function peerClientRead(
 
 export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
   // Core 2603: "In a separated deployment, resolves every handle through `pdpp_instance_bindings`."
-  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "8.L2014c", "RS-24a"], async (family) => {
-    const { instances, streams } = family.fixture.cast;
-    const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
-    // The owner leg uses the cooperating AS of the ordinary deployment; the peer binds the RS to another AS after it.
-    const owner = await ownerHandleDecision(family, path);
+  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "RS-24a", "RS-24b", "D1a-6"], async (family, context) => {
+    // Both records are conditional on a separated deployment (Core 2014, 2603). Valid topology evidence that the target is
+    // co-located, and no separated fixture to open, observes that condition absent. 8.L2014c has its own case.
+    const measured =
+      !family.openSeparatedResources && family.resourceTopology !== "separated" ? await measuredCoLocation(family) : undefined;
+    if (measured) {
+      return {
+        byRecord: {
+          "8.3-17a": observedConditionAbsent("8.3-17a", measured),
+          "RS-24a": observedConditionAbsent("RS-24a", measured),
+          "RS-24b": observedConditionAbsent("RS-24b", measured),
+          // Core 2686 limits a cached introspection result; a server that makes no introspection call holds none.
+          "D1a-6": observedConditionAbsent("D1a-6", measured),
+        },
+      };
+    }
+    const { instances } = family.fixture.cast;
     const seen = new Observation("Client read under an introspection answer with an omitted binding", true);
     await observeLeg(seen, async () => {
       const read = await peerClientRead(family, seen, {
@@ -1043,11 +1163,24 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
           "8.3-17a/separated-reads-need-introspected-bindings",
           "A client list read with a missing binding."
         ),
-        "8.L2014c": owner,
         "RS-24a": seen.sampledOutcome(
           "RS-24a/separated-reads-need-introspected-bindings",
           "The separated client list refuses a missing binding; only that handle case is sampled."
         ),
+        "RS-24b": {
+          outcome: "not-run",
+          reason: reason.fixture(
+            "separated-binding-faults",
+            "A measurement that the server makes no introspection call, or a separated deployment whose bindings can be left missing or unstored"
+          ),
+        },
+        "D1a-6": {
+          outcome: "not-run",
+          reason: reason.fixture(
+            "cached-introspection-limits",
+            "A measurement that the server makes no introspection call, or a restore that is observed not to restart a cached result's limits"
+          ),
+        },
       },
     };
   }),

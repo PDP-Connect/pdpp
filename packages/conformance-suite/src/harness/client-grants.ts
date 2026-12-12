@@ -36,6 +36,8 @@ export interface ClientFixtureReport {
   readonly retained_until?: string;
   readonly retention_basis?: string;
   readonly retention_scope?: string;
+  /** Seeded fault: a receipt the AS recorded but does not show the owner. */
+  readonly hidden?: true;
 }
 
 interface GrantState {
@@ -226,6 +228,8 @@ export function createFixtureGrants(
   ownerHistory?: {
     readonly journal: OwnerInstructionJournal;
     readonly queryLimitEnabled?: () => boolean;
+    /** Queries admitted per client and grant in one retry interval (default one). */
+    readonly queriesPerInterval?: number;
     readonly fault: () => OwnerLifecycleFault | undefined;
   },
   encodeAccessToken?: (grant: FixtureGrant, expires: number) => string
@@ -236,7 +240,7 @@ export function createFixtureGrants(
   const grants = new Map<string, GrantState>();
   const credentials = new Map<string, Credential>();
   const disabled = new Set<string>();
-  const queriedUntil = new Map<string, number>();
+  const queriedUntil = new Map<string, { until: number; count: number }>();
   const reports: ClientFixtureReport[] = [];
   let answeredQueries = 0;
   let acceptedReports = 0;
@@ -355,7 +359,12 @@ export function createFixtureGrants(
     };
   }
 
-  function refresh(token: string, clientId = client.id) {
+  /**
+   * The checks of a refresh exchange, then the issuance it admits. A refresh answers with both at once; the
+   * S10-token-security-14 fault reads the grant at admission and issues later from that read, as a check-then-act
+   * refresh does, so a family revocation sent at the same moment lands between the two and the late token still serves.
+   */
+  function admitRefresh(token: string, clientId = client.id) {
     const key = digest(token);
     const credential = credentials.get(key);
     if (
@@ -380,17 +389,26 @@ export function createFixtureGrants(
     if (!faultEnabled("AS-44c") && readState(family.state, clock()).read_state !== "active") {
       return;
     }
-    // S10-token-security-13 hands back the presented credential: nothing rotates, so the family keeps the same credential.
-    const { authorization_details, ...tokens } = accessResult(
-      family.state,
-      family,
-      faultEnabled("S10-token-security-13") ? token : undefined
-    );
-    // S10-token-security-15 keeps the presented credential current, so the successor it returned is not active.
-    if (faultEnabled("S10-token-security-15")) {
-      family.current = key;
-    }
-    return faultEnabled("AS-32") ? tokens : { ...tokens, authorization_details };
+    const read = faultEnabled("S10-token-security-14") ? { ...family.state } : family.state;
+    return () => {
+      // The fault issues from its earlier read only when the grant ended in the gap: the late token is then not tied to the ending.
+      const state = read !== family.state && family.state.ending ? read : family.state;
+      // S10-token-security-13 hands back the presented credential: nothing rotates, so the family keeps the same credential.
+      const { authorization_details, ...tokens } = accessResult(
+        state,
+        family,
+        faultEnabled("S10-token-security-13") ? token : undefined
+      );
+      // S10-token-security-15 keeps the presented credential current, so the successor it returned is not active.
+      if (faultEnabled("S10-token-security-15")) {
+        family.current = key;
+      }
+      return faultEnabled("AS-32") ? tokens : { ...tokens, authorization_details };
+    };
+  }
+
+  function refresh(token: string, clientId = client.id) {
+    return admitRefresh(token, clientId)?.();
   }
 
   function recordReport(report: ClientFixtureReport) {
@@ -513,6 +531,17 @@ export function createFixtureGrants(
     state.erasure ??= instruction(now);
     const receiptTime =
       ownerFault("arrival-as-receipt") || (receipt === undefined && ownerFault("infer-client-receipt")) ? at : receipt;
+    if (receipt === undefined && ownerFault("hide-unreported-receipt")) {
+      // The seeded fault records a receipt for a request with no reported_at, and shows the owner none.
+      recordReport({
+        grant_id: state.grant.grant_id,
+        instruction_id: state.erasure.instruction_id,
+        report: "received",
+        reported_at: at,
+        recorded_at: at,
+        hidden: true,
+      });
+    }
     if (receiptTime !== undefined) {
       recordReport({
         grant_id: state.grant.grant_id,
@@ -664,13 +693,22 @@ export function createFixtureGrants(
     const keys = grantsAsked.flatMap(({ id, state }) =>
       state ? [JSON.stringify(ownerFault("share-lifecycle-query-quota") ? [clientId] : [clientId, id])] : []
     );
-    const ends = keys.map((key) => queriedUntil.get(key) ?? 0);
-    if (ends.length > 0 && ends.every((until) => until > now)) {
-      return Math.ceil((Math.min(...ends) - now) / 1000);
+    const limit = ownerHistory.queriesPerInterval ?? 1;
+    // Seeded fault: a window that has run out of queries never opens again.
+    const open = (key: string) => {
+      const window = queriedUntil.get(key);
+      return !!window && (window.until > now || (ownerFault("quota-never-resets") && window.count >= limit));
+    };
+    const full = keys.every((key) => open(key) && (queriedUntil.get(key)?.count ?? 0) >= limit);
+    if (keys.length > 0 && full) {
+      return Math.ceil((Math.min(...keys.map((key) => queriedUntil.get(key)?.until ?? now)) - now) / 1000);
     }
     for (const key of keys) {
-      if ((queriedUntil.get(key) ?? 0) <= now) {
-        queriedUntil.set(key, now + QUERY_RETRY_SECONDS * 1000);
+      const window = queriedUntil.get(key);
+      if (window && open(key)) {
+        window.count += 1;
+      } else {
+        queriedUntil.set(key, { until: now + QUERY_RETRY_SECONDS * 1000, count: 1 });
       }
     }
     return undefined;
@@ -1066,7 +1104,7 @@ export function createFixtureGrants(
       }));
     },
     reportsFor(id: string) {
-      return reports.filter((report) => report.grant_id === id);
+      return reports.filter((report) => report.grant_id === id && !report.hidden);
     },
     reopenInstructions() {
       const records = ownerHistory?.journal.read();
@@ -1095,6 +1133,7 @@ export function createFixtureGrants(
     owner,
     issueRecovery,
     refresh,
+    admitRefresh,
     lifecycle,
     revoke,
     readAccess,

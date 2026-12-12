@@ -61,7 +61,10 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   { record: "6.R1069-1", reason: /Human reading of data container/u },
   { record: "6.R1069-2", reason: /Human reading of data container/u },
   // Core 879 accepts the declared meaning in other words, so the review's wording is left for a human reading.
-  { caseId: "5.R879-1/authorization-family-consent-time-meaning-rendered", reason: /A human reading of whether the captured review/u },
+  {
+    caseId: "5.R879-1/authorization-family-consent-time-meaning-rendered",
+    reason: /A human reading of whether the captured review/u,
+  },
   // The stand-in's one issued grant has no processing permission beside an extension and one eligible instance.
   { record: "7-1391-7", reason: /no approved processing permission alongside an independently supported extension/u },
   { record: "7-1398-4", reason: /at least two independently verified eligible instances/u },
@@ -172,6 +175,11 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-53a": ["AS-2a/authorization-family-public-capabilities"],
   // The AS-3a fault puts the reviewed claims into the grant, which the 7.2-16 case searches for.
   "AS-3a": ["7.2-16/authorization-family-claims-and-bound-display-text-stay-outside-the-grant"],
+  // The 7.4-1 fault also gives both clients one grantor identifier, which the representative-grantor case reads.
+  "7.4-1": ["7-1390-10/authorization-family-representative-grantor-ids-are-pairwise"],
+  // The 7-1390-10 fault makes grantors[].id the same for both clients; the pairwise case reads the representative grants for
+  // AS-29a's correlated grantor and ID Token subjects and sees the same wrong identifier.
+  "7-1390-10": ["AS-29a/authorization-family-pairwise-identifiers"],
   // The dedicated expiry case sees the issued expiry omitted or changed independently of AS-3a's delivery duty.
   "7.3-4": [EXPIRY_CASE],
   "6.16-13": [ALL_LISTED_TERMS],
@@ -207,8 +215,6 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
     "AS-15a/authorization-family-exact-review-and-stale-approval",
     "AS-31a/authorization-family-request-commitments-and-retention-shape",
   ],
-  // Core 7-1379-5: a retained client_display that differs from the reviewed one also breaks the exact-review case.
-  "7-1379-5": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
   "O7-2": ["AS-14a/authorization-family-closed-processing-permissions"],
   // The 6.9-7 fault advertises and accepts the reserved identifier, which the AS-14a processing case also observes.
   "6.9-7": ["AS-14a/authorization-family-closed-processing-permissions"],

@@ -357,8 +357,14 @@ export function assessClause(
         sampled = sampledPass(examples);
       }
     }
+    // A case that measured the clause's trigger absent decides the record does not apply; a failure still stands.
+    const triggerAbsent =
+      executable.result !== "fail" &&
+      clause.triggerAbsentCaseIds?.some((caseId) => results.get(caseId)?.outcome === "not-applicable") === true;
     return {
-      ...closeSlots(executable, clause, role, reviews.get(`${clause.clauseId}/${role}`), gapNote, sampled),
+      ...(triggerAbsent
+        ? rolled("not-applicable")
+        : closeSlots(executable, clause, role, reviews.get(`${clause.clauseId}/${role}`), gapNote, sampled)),
       role,
     };
   });

@@ -413,10 +413,22 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
     applicabilityEvidence:
       "Record disabled client credentials, ownership of requested grants, and the OAuth recovery type and supported endpoint.",
   },
+  {
+    id: "durability-storage-placement",
+    clauseIds: ["7.23-1", "7.23-33"],
+    method: "executable-coverage",
+    setup:
+      "Have the operator read, from outside the server, the device of the database, the history anchor and the pending-action journal. Read the durability statement the server serves.",
+    controls:
+      "Compare the device reads: one device means the statement is judged; more than one means the clause does not apply.",
+    observe:
+      "Capture the device reads and the reader's verdict on whether the served statement claims the record survives loss of that disk.",
+    applicabilityEvidence: "Record the operator's device reads for each history file.",
+  },
   ...withReviewOnlyClauses(
     {
       id: "durability-disclosure",
-      clauseIds: ["7.23-1", "7.23-29", "7.23-33"],
+      clauseIds: ["7.23-29"],
       method: "mixed-evidence",
       review:
         "Does the disclosure identify every evidenced storage and recovery boundary on this deployment, with accurate owner-facing limits?",

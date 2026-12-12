@@ -286,10 +286,12 @@ function dateSamples(
 /** Require independent rank evidence that can actually distinguish the two orders. */
 export function distinguishesKeyOrderFromDateOrder(
   keys: readonly Identity[],
-  dates: readonly Identity[]
+  dates: readonly Identity[],
+  /** Instances the read spans. A server that refuses fan-in lists one instance per grant, so each such read spans one. */
+  instancesRead = 2
 ): boolean {
   const handles = new Set(keys.map(([instance]) => instance));
-  if (handles.size < 2) return false;
+  if (handles.size < Math.min(2, instancesRead)) return false;
   let differs = false;
   for (const instance of handles) {
     const keyRank = keys.filter(([handle]) => handle === instance).map(([, key]) => key);
@@ -317,6 +319,19 @@ export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
         { name: streams.primary, fields: ["id", "title", "created_at"], instanceIds },
       ]);
       const judged: Record<string, AssertionOutcome>[] = [];
+      // Core 2245's fallback order is judged against an independent date order only where that order differs from the
+      // key order inside what one read spans: a list sorted by date cannot then pass as a list sorted by key.
+      let contrasts = false;
+      const withContrast = (outcome: AssertionOutcome): AssertionOutcome =>
+        outcome.outcome === "pass" && !contrasts
+          ? {
+              outcome: "not-run",
+              reason: reason.fixture(
+                "independent-fallback-key-order-contrast",
+                "At least two records per independently authorized instance, with an independent date order that differs from key order."
+              ),
+            }
+          : outcome;
       for (const [index, keyed_] of byKeyFor.issued.entries()) {
         const byKey = keyed_.grant;
         const covered = keyed_.selections[0]?.instanceIds ?? instanceIds;
@@ -357,21 +372,14 @@ export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
           dateLegs && byDate
             ? dateSamples(family, byDate, dated, await request(dated, byDate), dateFor?.selections[0]?.instanceIds)
             : undefined;
+        contrasts ||= distinguishesKeyOrderFromDateOrder(
+          expected ?? [],
+          witness(family.fixture.cast, orders.time, byKey, covered) ?? [],
+          covered.length
+        );
         judged.push({
           "RS-33a": fallback,
-          "8.L2245d":
-            allDirections.outcome === "pass" &&
-              !distinguishesKeyOrderFromDateOrder(
-                expected ?? [], witness(family.fixture.cast, orders.time, byKey, covered) ?? []
-              )
-              ? {
-                  outcome: "not-run",
-                  reason: reason.fixture(
-                    "independent-fallback-key-order-contrast",
-                    "At least two records per independently authorized instance, with an independent date order that differs from key order."
-                  ),
-                }
-              : allDirections,
+          "8.L2245d": allDirections,
           "8.L2220a": direction,
           ...(date && {
             "8.L2245b": date.dates,
@@ -384,14 +392,16 @@ export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
       }
       const [only] = judged;
       if (judged.length === 1 && only) {
-        return { byRecord: only };
+        return { byRecord: { ...only, "8.L2245d": withContrast(only["8.L2245d"] as AssertionOutcome) } };
       }
       return {
         byRecord: Object.fromEntries(
-          Object.keys(judged[0] ?? {}).map((key) => [
-            key,
-            joinOutcomes(judged.flatMap((record) => (record[key] ? [record[key] as AssertionOutcome] : []))),
-          ])
+          Object.keys(judged[0] ?? {}).map((key) => {
+            const joined = joinOutcomes(
+              judged.flatMap((record) => (record[key] ? [record[key] as AssertionOutcome] : []))
+            );
+            return [key, key === "8.L2245d" ? withContrast(joined) : joined];
+          })
         ),
       };
     }

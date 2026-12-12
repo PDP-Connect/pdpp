@@ -153,7 +153,7 @@ test("the clean stand-in passes the observed error, version and blob records", a
   );
   for (const [prefix, outcomes] of runs) {
     for (const [record, outcome] of Object.entries(outcomes)) {
-      // 8.L2498c stays unjudged: the alias probes do not compare the contract served under 0.1 with Core 0.1.
+      // 8.L2498c stays Not run: the alias probes pass, and the whole-contract part is the implementer's statement.
       assert.equal(outcome, UNJUDGED.has(record) ? "not-verified" : "pass", `${prefix} ${record}`);
     }
   }

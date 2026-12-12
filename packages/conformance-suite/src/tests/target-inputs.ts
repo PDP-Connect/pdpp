@@ -15,8 +15,6 @@ import { INPUT, reason } from "../report/verdict.ts";
 // Each input names the adapter member that supplies it, and the case that reads that member. Where the suite defines no
 // member yet, the input says so: the target cannot supply it until the suite does.
 const NO_MEMBER = "The suite's target adapter defines no member for this yet";
-const PRE_UPGRADE_STATE =
-  "The lifecycle deployment adapter's issueLegacyFamily and upgradeFamilies members (Core 2743, On upgrade), which AS-21/upgrade-requires-fresh-consent-for-unlinked-family reads; this token case does not read them yet. It needs a bearer issued before the upgrade, to present after it.";
 const SEPARATED_INTROSPECTION =
   "Authenticated resource-server introspection captures from the target adapter's separatedIntrospectionFixture member: the suite introspects as a client, which must not receive instance bindings.";
 const COLLECTION_TIMELINE =
@@ -37,10 +35,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
     ),
   },
   "AS-29a/authorization-family-pairwise-identifiers": {
-    "AS-29b": reason.input(
-      INPUT.statementList,
-      "The AS's account of how it derives each identifier; no exchange shows a client cannot reverse one."
-    ),
     "AS-29c": reason.fixture(
       "login-and-id-token",
       "A controlled representative login and the signed ID Token issued to it."
@@ -72,15 +66,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       `Two collections run in a known order. ${COLLECTION_TIMELINE}`
     ),
   },
-  "AS-20/token-family-no-single-use-refresh-token": {
-    "S10-token-security-14": reason.input(
-      INPUT.statementList,
-      "The implementer's account of how refresh issuance and family revocation are serialized; one exchange at a time cannot interleave them."
-    ),
-    "S10-token-security-20": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
-    "S10-token-security-21a": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
-    "S10-token-security-21b": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
-  },
   "8.L1995a/token-family-introspection-response-members": {
     "AS-18a": reason.control("resources.separatedIntrospectionFixture", SEPARATED_INTROSPECTION),
   },
@@ -97,6 +82,15 @@ export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, s
 };
 
 /**
+ * Case id → records whose need above is the implementer's statement and whose case observed the part an exchange can
+ * show (the refusals on the wire). The pass stays as measured; the statement covers the lookup order only.
+ */
+const STATEMENT_RESIDUE: Readonly<Record<string, readonly string[]>> = {
+  "RS-5b/client-request-predicates-rejected": ["8.L2234a"],
+  "RS-9a/filter-rejected-before-declaration": ["RS-9a-lookup-order"],
+};
+
+/**
  * The case with the inputs the target must expose declared on it as typed needs, each also kept in `unjudged`. A suite
  * input gap is kept in `unjudged` only, so it stays the suite's error.
  */
@@ -109,6 +103,7 @@ export function withTargetInputs<Kind extends keyof FamilyAdapters>(testCase: Fa
   return {
     ...testCase,
     ...(inputs === undefined ? {} : { recordNeeds: inputs }),
+    ...(STATEMENT_RESIDUE[testCase.caseId] && { statementResidue: STATEMENT_RESIDUE[testCase.caseId] }),
     unjudged: {
       ...testCase.unjudged,
       ...gaps,

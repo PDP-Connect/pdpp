@@ -36,6 +36,8 @@ export { FIXTURE_AS_PATHS } from "./evidence-routes.ts";
 
 const PAR_SECONDS = 60;
 const CODE_MS = 60_000;
+/** The gap the S10-token-security-14 fault leaves between checking a refresh and issuing its successor. */
+const LATE_ISSUANCE_MS = 40;
 
 const PKCE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/u;
 const PKCE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/u;
@@ -332,12 +334,22 @@ export function createFixtureAuthorization(
     const type = form.get("grant_type");
     if (type === "refresh_token") {
       const refresh = form.get("refresh_token");
-      const result = refresh && grants.refresh(refresh, clientId);
-      if (result) {
+      const admitted = refresh ? grants.admitRefresh(refresh, clientId) : undefined;
+      if (!admitted) {
+        oauthJson(response, 400, { error: refresh ? "invalid_grant" : "invalid_request" });
+        return;
+      }
+      const issue = () => {
+        const result = admitted();
         options.onTokenIssued?.({ issuedAt: clock(), response: result });
         tokenReply(response, result);
+      };
+      // S10-token-security-14 fault: the family was checked above, and the successor is issued a moment later without
+      // checking again, so a revocation of the family that arrives in between does not stop it.
+      if (grants.faultEnabled("S10-token-security-14")) {
+        setTimeout(issue, LATE_ISSUANCE_MS);
       } else {
-        oauthJson(response, 400, { error: refresh ? "invalid_grant" : "invalid_request" });
+        issue();
       }
       return;
     }

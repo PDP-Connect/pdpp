@@ -1529,6 +1529,34 @@ test("the Core-only case decides from the published metadata, and withholds the 
   }
 });
 
+test("S12-extensions-2 is a measured pass where no extension profile exists to provision, and never Not applicable", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "S12-extensions-2"));
+  assert.ok(probe);
+  const peer = await startResourceStandIn();
+  const open = peer.openExtensionDeployment;
+  assert.ok(open);
+  const decide = async (family: ResourcesFamily) => {
+    const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
+    return result;
+  };
+  const coreOnly: ResourcesFamily = {
+    ...peer,
+    openExtensionDeployment: async (configuration) => {
+      if (configuration === "registered-evidence") {
+        throw stop.control("openExtensionDeployment.registered-evidence", "No extension profile can be provisioned.");
+      }
+      return open(configuration);
+    },
+  };
+  try {
+    const result = await decide(coreOnly);
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+    assert.match(JSON.stringify(result), /declare no optional capability/u);
+  } finally {
+    await peer.close();
+  }
+});
+
 test("S12-extensions-1 is Not applicable where no extension profile exists to provision, and keeps its duty otherwise", async () => {
   const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "S12-extensions-1"));
   assert.ok(probe);

@@ -4,7 +4,7 @@
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { HeldPositiveIntrospection, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { firstMissing } from "./first-missing.ts";
 import { T0 } from "./held-data.ts";
@@ -608,7 +608,84 @@ const revokedTokenInactive = deploymentCase(
   }
 );
 
+/** Seconds after the revocation at which the revoked grant is read again. The last read is inside the 60 second Core limit. */
+export const NO_CACHE_READ_OFFSETS_SECONDS = [0, 5, 15, 30, 55] as const;
+
+/**
+ * Core 1819: "A resource server MAY authorize a read using an introspection result cached under Section 8". The case
+ * measures whether the RS keeps a positive result at all. It warms a grant's read, has the owner revoke it, and reads
+ * with its token at once and again several times inside 60 seconds, with a second, unrevoked grant read at the same
+ * moments as the control (so token expiry and a broken RS cannot explain a refusal). If every read after the
+ * revocation is a decided refusal while every control read is served, no cached positive result authorizes anything
+ * and the condition of the cache rules is absent, measured. A read that is served after the revocation shows a cache
+ * in use: this case decides nothing then and the RS-3 cases decide.
+ */
+const noPositiveCacheUsed = lifecycleCase(
+  "RS-3",
+  "D1a-no-positive-cache-authorizes-after-revocation",
+  "D1a. Core 1819 lets an RS authorize a read from a cached positive introspection result. If the RS answers a read of a just-revoked grant with a refusal at once and on every read within 60 seconds, while an unrevoked control grant is served, it uses no cached positive result.",
+  "protocol-visible",
+  async (fixture, _query) => {
+    const probe = fixture.introspectionProbe;
+    if (!probe) {
+      return notRun(reason.control("introspectionProbe", "No introspection probe on the RS read path."));
+    }
+    const grant = await fixture.issue({});
+    const control = await fixture.issue({});
+    if (!(grant && control && grant.grantId !== control.grantId && grant.accessToken !== control.accessToken)) {
+      return notRun(
+        reason.fixture("separate-revoked-and-control-grants", "No two distinct grants with their own access tokens.")
+      );
+    }
+    const warm = [await probe.read(grant.accessToken, "records"), await probe.read(control.accessToken, "records")];
+    if (!warm.every((read) => read.authorized)) {
+      return inconclusive("The grant and its control were not both readable before the revocation.");
+    }
+    const ended = await recorded(fixture, () => fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" }));
+    if (!ended.value.acknowledged) {
+      return inconclusive("No acknowledged revocation of the warmed grant.");
+    }
+    const revokedAt = Date.now();
+    const reads: Read[] = [];
+    for (const offset of NO_CACHE_READ_OFFSETS_SECONDS) {
+      await sleepUntil(revokedAt + offset * 1000);
+      const after = await probe.read(grant.accessToken, "records");
+      const sibling = await probe.read(control.accessToken, "records");
+      if (served(after)) {
+        return inconclusive(
+          `A read of the revoked grant was served ${offset} seconds after its revocation: the RS may be using a cached positive result, which the RS-3 cache cases judge.`,
+          capturedExchanges(after)
+        );
+      }
+      if (!decidedRefusal(after)) {
+        return inconclusive(`The read ${offset} seconds after the revocation was neither served nor refused.`);
+      }
+      if (!sibling.authorized) {
+        return inconclusive("The unrevoked control grant was not readable at the same time.");
+      }
+      reads.push(after, sibling);
+    }
+    return notApplicable(
+      "Core line 1819: this RS authorized no read from a cached positive introspection result (measured).",
+      {
+        condition: {
+          coreLine: 1819,
+          condition: "A resource server authorizes a read using an introspection result cached under Section 8",
+        },
+        evidence: [
+          {
+            source: `reads of the revoked grant at ${NO_CACHE_READ_OFFSETS_SECONDS.join(", ")} seconds after its acknowledged revocation, each beside a read of an unrevoked control grant`,
+            observation: `After a warm read of both grants, every one of ${NO_CACHE_READ_OFFSETS_SECONDS.length} reads of the revoked grant was refused and every control read was served, so no cached positive result authorized a read.`,
+          },
+        ],
+      },
+      capturedExchanges(...reads)
+    );
+  }
+);
+
 export const LIFECYCLE_CACHE_CASES = [
+  noPositiveCacheUsed,
   coldReadAfterRestore,
   originalBound(false),
   originalBound(true),

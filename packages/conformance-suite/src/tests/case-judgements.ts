@@ -108,6 +108,9 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     ],
   },
   "AS-46d": { caseIds: ["AS-42/P1-keep-then-owner-erasure"] },
+  // Core 2686's package fan-out duty binds an AS that issues packages (Core 2660, 1987). Whether it does is measured: a
+  // refused package request of two details the AS grants singly makes the record Not applicable on its own condition.
+  "D1a-2": { caseIds: ["AS-44/D1a-package-request-refused-so-no-fan-out"] },
   "8.L2424a": {
     caseIds: ["RS-19/expired-grant-refused"],
     sample: "Authentication error for a record list with an expired-grant bearer.",
@@ -138,10 +141,7 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     ],
     sample: "Token and grant expiration as the binding signed-URL deadlines.",
   },
-  "RS-26b": {
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
-    sample: "A numeric amount that cannot be disclosed independently of its withheld unit.",
-  },
+  // RS-26b has no case: maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26). See SKIPPED_RECORD_DISCLOSURE_CASES.
   "RS-25d": {
     caseIds: ["RS-25/freshness-snapshot-survives-collection-between-sync-pages"],
     sample: "A sync continuation after collection, with a separately opened session that shows the new freshness.",
@@ -197,8 +197,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // records they decide (7-1403-4, 7-1403-5, 7-1376-4) carry no entry here; an entry would force every-record.
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
   "AS-29a/authorization-family-pairwise-identifiers": {
-    "AS-29b":
-      "the exchange sees two grants of one client keep the same subject.id and instance handles, but not whether a client can reverse the identifier; no probe derives the internal identifier from the client's value. A shared or changed identifier still fails this record",
     "AS-29c":
       "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the pairwise sample does not independently validate which person authenticated on the target",
     "AS-29d":
@@ -293,16 +291,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "CL-30/O5-independent-reuse-is-not-processor-use": ALL,
   // Resource cases.
   "RS-6/structured-errors": ALL,
-  "RS-2b/each-disclosure-under-one-grant": {
-    "RS-2a":
-      "the paired reads exercise only the grants' instance and field isolation, without other frozen constraints",
-  },
-  // Core 2498 is about the whole contract served under 0.1, which the alias probes do not read: they show only that
-  // other identifiers do not select 0.1 (8.L2482e). The resource-server records judge that contract piece by piece.
-  "RS-11a/version-selection-and-rejection": {
-    "8.L2498c":
-      "a comparison of the whole HTTP contract served under PDPP-Version 0.1 with Core 0.1; the alias probes show only that other identifiers do not select 0.1",
-  },
+  // The paired reads decide RS-2b, and the instance and field isolation they read is the part of RS-2a they observe.
+  "RS-2b/each-disclosure-under-one-grant": ALL,
   "RS-16a/metadata-names-issuer-and-query-base": ALL,
   // One time-bounded read per probe decides both the inclusive lower bound and the exclusive upper bound.
   "RS-22a/time-bounds-follow-the-frozen-type": ALL,
@@ -328,16 +318,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "8.L2000b":
       "the record duty applies only to a token with no expiration; the clean stand-in issues none, and the no-expiration omission is judged in S10-token-security-9 under its stated condition",
   },
-  "AS-20/token-family-no-single-use-refresh-token": {
-    "S10-token-security-14":
-      "serialized refresh and family revocation needs a revocation that races a refresh; the suite sends one exchange at a time, so no interleaving is observed",
-    "S10-token-security-20":
-      "the upgrade rule concerns a bearer issued before an upgrade; the stand-in is a fresh instance with no pre-upgrade state, so no upgrade is observed",
-    "S10-token-security-21a":
-      "the upgrade rule concerns a live refresh family left from before an upgrade; the stand-in has no pre-upgrade family, so no upgrade is observed",
-    "S10-token-security-21b":
-      "the same upgrade state as S10-token-security-21a, reached only when the covered bearer is presented for renewal; no pre-upgrade family exists to present",
-  },
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
   "8.L1995a/token-family-introspection-response-members": {
     "AS-18a":
@@ -349,6 +329,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   "S10-token-security-12/token-family-code-replay-refused": ALL,
   "AS-19a/token-family-concurrent-code-redemption": ALL,
+  "S10-token-security-14/token-family-refresh-races-family-revocation": ALL,
   // Its interruption control, `crashAfterNextRevocation`, stops the AS after every effect. The records that need a stop
   // between durable retention and the first effect (S10-revocation-16, S10-revocation-17, P4-7) are decided by
   // AS-44/P4-revocation-completes-after-durable-request-crash, which reads the lifecycle deployment's crash seams.

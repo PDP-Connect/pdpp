@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed, stop } from "../harness/case-stop.ts";
 import type { OwnerQueryFixture, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -373,12 +374,57 @@ function isolatedOwnerScopes({ insideIdentity, outside }: NonNullable<OwnerQuery
   return outside;
 }
 
+// Core 2236: subject, source and connection scope are enforced independently. Each scope the target arranged is
+// judged; a product that mints one owner subject has no second subject to name, and its recorded owner-credential
+// exchange stands for that leg (the same single-owner-subject rule as the owner blob and authenticated-scope cases).
 const ownerScope: Inspect = async (probe) => {
-  const { stream, inside } = probe.scope;
-  const outside = isolatedOwnerScopes(probe.scope);
-  const local = await probe.list(stream);
+  const { stream, inside, insideIdentity, insideToken, outside } = probe.scope;
+  const own = needed(
+    insideIdentity,
+    reason.fixture(
+      "independently-seeded-identity-scope-owner",
+      "Independently seeded identity of the in-scope owner record"
+    )
+  );
+  const axes = ["subject", "source", "connection"] as const;
+  const arranged = axes.filter((axis) => outside.some(({ boundary }) => boundary === axis));
+  established(
+    arranged.length > 0,
+    reason.fixture("seeded-owner-witness-differs-only", "A seeded owner witness that differs in one scope")
+  );
+  for (const axis of arranged) {
+    const partner = outside.find(({ boundary }) => boundary === axis)?.identity;
+    established(
+      partner &&
+        axes.every(
+          (dimension) =>
+            // A connection belongs to one source, so a partner source may name another connection too.
+            (axis === "source" && dimension === "connection") ||
+            (partner[dimension] !== own[dimension]) === (dimension === axis)
+        ),
+      reason.fixture("seeded-owner-witness-differs-only", `A seeded owner witness that differs only in ${axis}`)
+    );
+  }
+  const unarranged = axes.filter((axis) => !arranged.includes(axis));
+  if (unarranged.length > 0) {
+    const exchange = needed(
+      unarranged.length === 1 && unarranged[0] === "subject" ? probe.family.fixture.ownerQuery?.ownerSubjectExchange : undefined,
+      reason.fixture("seeded-owner-witness-differs-only", `A seeded owner witness that differs only in ${unarranged[0]}`)
+    );
+    await decidingRun(exchange);
+    probe.expect(
+      true,
+      "The second-subject leg does not apply (single-owner-subject): the recorded owner-credential exchange takes only a source and returns one bearer, so the owner has one subject and no second subject to name.",
+      ""
+    );
+  }
+  const local = await probe.list(stream, {}, insideToken);
   const controls = await Promise.all(
-    outside.map(async ({ token, id, boundary }) => ({ id, boundary, response: await probe.list(stream, {}, token) }))
+    outside.map(async ({ token, id, boundary, stream: own }) => ({
+      id,
+      boundary,
+      response: await probe.list(own ?? stream, {}, token),
+    }))
   );
   probe.control(ownerList(local) && Boolean(rowWith(local, inside)), "the in-scope record", local);
   for (const { id, boundary, response } of controls) {
@@ -388,7 +434,11 @@ const ownerScope: Inspect = async (probe) => {
       response
     );
   }
-  probe.decision(local, hasExactlyIds(local, [inside]), "an owner list restricted by subject, source, and connection");
+  probe.decision(
+    local,
+    controls.every(({ id }) => !rowWith(local, id)),
+    "an owner list restricted by subject, source, and connection"
+  );
 };
 
 function firstOwnerRecord(probe: OwnerProbe, reply: PdppResponse) {
@@ -841,6 +891,77 @@ const currentSort: Inspect = async (probe) => {
   }
 };
 
+/** Two ids of one instance whose order by Unicode code point differs from their order by UTF-16 code unit. */
+export function hasCodePointWitness(handles: readonly string[]): boolean {
+  const byInstance = new Map<string, string[]>();
+  for (const handle of handles) {
+    const at = handle.indexOf("/");
+    byInstance.set(handle.slice(0, at), [...(byInstance.get(handle.slice(0, at)) ?? []), handle.slice(at + 1)]);
+  }
+  return [...byInstance.values()].some((ids) =>
+    ids.some((a) => ids.some((b) => compareCodePoints(a, b) < 0 && a > b))
+  );
+}
+
+/**
+ * Core 2245: an owner list of a stream with no current cursor field orders by `instance_id`, then canonical key, in the
+ * direction `order` selects, comparing both by Unicode code point (Core 2245, last sentence). The stream's records are
+ * the fixture's: keys held in both instances, and two keys that order one way by code point and the other by code
+ * unit. Each of the default, ascending and descending lists is walked one record per page, so a server that orders
+ * the pages by key first, by code unit, or differently from one page to the next, is caught on the page it breaks.
+ */
+const ownerKeyOrder: Inspect = async (probe) => {
+  const { keyOnly } = probe.order;
+  needed(keyOnly, reason.fixture("owner-key-only-stream", "An owner stream with no current cursor field and its expected key order"));
+  const { stream, descending } = keyOnly as NonNullable<typeof keyOnly>;
+  established(
+    hasComparableOwnerSortWitness(descending) && hasCodePointWitness(descending),
+    reason.fixture(
+      "owner-code-point-key-witness",
+      "Two keys of one instance that order differently by Unicode code point and by UTF-16 code unit, beside a key held in both instances"
+    )
+  );
+  const { reply: metadataReply, document } = await probe.metadata(stream);
+  probe.control(!("cursor_field" in document), "a stream with no owner cursor field", metadataReply);
+  for (const [label, query, expected] of [
+    ["default", {}, descending],
+    ["descending", { order: "desc" }, descending],
+    ["ascending", { order: "asc" }, descending.toReversed()],
+  ] as const satisfies readonly (readonly [string, Query, readonly string[]])[]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each order is walked from its own first page.
+    const baseline = await probe.list(stream, query);
+    probe.control(
+      ownerList(baseline) && same([...idsOf(baseline)].sort(compareCodePoints), [...expected].sort(compareCodePoints)),
+      `the owner key-order witnesses (${label})`,
+      baseline
+    );
+    const items: string[] = [];
+    const pages: PdppResponse[] = [];
+    let cursor: string | undefined;
+    for (const _witness of expected) {
+      // biome-ignore lint/performance/noAwaitInLoops: each request depends on the previous page cursor.
+      const page = await probe.list(stream, { ...query, limit: "1", ...(cursor && { cursor }) });
+      if (!ownerList(page)) {
+        probe.decision(page, false, `a usable owner continuation under the ${label} key order`);
+        return;
+      }
+      pages.push(page);
+      items.push(...idsOf(page));
+      const next = object(page.json).next_cursor;
+      cursor = typeof next === "string" && next ? next : undefined;
+      if (!cursor) {
+        break;
+      }
+    }
+    probe.expect(
+      same(items, expected) && cursor === undefined,
+      `The owner walked the ${label} list one record per page in instance, then key order by code point.`,
+      `The owner's ${label} pages diverged from instance, then key order by code point.`,
+      [baseline, ...pages]
+    );
+  }
+};
+
 const checkpoint = (reply: PdppResponse) => {
   const value = object(reply.json).next_changes_since;
   return ownerList(reply) && object(reply.json).has_more === false && typeof value === "string" && value
@@ -1036,6 +1157,7 @@ export const OWNER_QUERY_CASES = [
   ownerCase("owner-expansion-cardinality", [["8.L2243b", relationship("limit")]], { ownerExpansion: true }),
   ownerCase("owner-same-instance-join", [["8.L2243c", relationship("instance")]], { ownerExpansion: true }),
   ownerCase("owner-current-cursor-sort", [["8.L2245a", currentSort]]),
+  ownerCase("owner-key-order-by-code-point", [["8.12-32", ownerKeyOrder]]),
   syncProjectionCase,
   ownerCase("owner-sync-view-binding", [["8.L2253b", syncViewBinding]]),
   ownerCase("owner-expansion-declaration", [["8.L2259b", relationship("undeclared")]], { ownerExpansion: true }),
