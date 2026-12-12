@@ -7,7 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed, stop } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
-import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
+import { MIXED_INVENTED_FIELD, SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -1083,7 +1083,98 @@ const mixedFields: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
-const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS-32a", "4.7-18"], async (family) => {
+/**
+ * Core 449 (4.7-18): the same request and grant get the identical reply whether a denied name exists in the current
+ * source schema or not. Two differently named requests are not that pair. Withdrawing the stream's declaration takes
+ * the declared field out of the current schema while the request and grant stay the same.
+ */
+/** The narrow pair: only the denied field's presence in the live declaration changes between two identical reads. */
+async function sameRequestWithLookupField(
+  probe: Parameters<typeof grantOf>[0],
+  setField: (present: boolean) => Promise<void>,
+  stable: (response: PdppResponse, denied: string) => unknown
+): Promise<AssertionOutcome> {
+  const seen = new Observation("The same ungranted-field request with the denied field absent, then declared in the current schema", true);
+  const { instances, streams } = probe.fixture.cast;
+  const { token } = await grantOf(probe, [{ name: streams.primary, fields: ["id", "title"], instanceIds: [instances.first] }]);
+  const read = () =>
+    seen.get(probe, `/streams/${streams.primary}/records`, { token, query: { fields: `title,${MIXED_INVENTED_FIELD}` } });
+  const absent = await read();
+  await setField(true);
+  const declared = await read();
+  if ([absent, declared].some(({ status }) => isNonDecision(status))) {
+    seen.unresolved("A field refusal in the current-schema pair returned no protocol decision");
+    return seen.outcome();
+  }
+  seen.expect(
+    absent.status === 403 &&
+      isDeepStrictEqual(stable(absent, MIXED_INVENTED_FIELD), stable(declared, MIXED_INVENTED_FIELD)),
+    "The same request and grant got the same refusal with the denied field absent from and declared in the current schema.",
+    "The same request and grant got a different reply when only the denied field's presence in the current schema changed.",
+    [absent, declared]
+  );
+  return seen.outcome();
+}
+
+async function sameRequestWithoutDeclaredName(
+  family: Parameters<typeof grantOf>[0],
+  token: string,
+  origin: Observation,
+  declared: PdppResponse,
+  field: string,
+  stable: (response: PdppResponse, denied: string) => unknown
+): Promise<AssertionOutcome> {
+  const stream = family.fixture.cast.streams.primary;
+  const probe = await family.openFailureProbe?.("field-lookup").catch(() => undefined);
+  if (probe?.setLookupField) {
+    try {
+      return await sameRequestWithLookupField(probe, probe.setLookupField, stable);
+    } finally {
+      await probe.close();
+    }
+  }
+  await probe?.close();
+  if (!family.withdrawStream) {
+    return {
+      outcome: "not-run",
+      reason: reason.control(
+        "resources.withdrawStream",
+        "A control that withdraws and restores the primary stream's declaration, so the same field request meets the denied name absent from the current schema"
+      ),
+    };
+  }
+  const seen = new Observation("The same ungranted-field request with the denied field declared, then with its stream declaration withdrawn", true);
+  seen.adopt(origin, declared);
+  const retained = await family.withdrawStream(stream, true);
+  try {
+    if (retained === null || retained.includes(stream)) {
+      return {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "withdrawn-stream-declaration",
+          "The product reporting the primary stream withdrawn from its retained declaration"
+        ),
+      };
+    }
+    const undeclared = await seen.get(family, `/streams/${stream}/records`, { token, query: { fields: `title,${field}` } });
+    if (isNonDecision(undeclared.status)) {
+      seen.unresolved("The repeated field refusal with the declaration withdrawn returned no protocol decision");
+      return seen.outcome();
+    }
+    seen.expect(
+      isDeepStrictEqual(stable(declared, field), stable(undeclared, field)),
+      "The same request and grant got the same refusal with the denied field declared and with it absent from the current schema.",
+      "The same request and grant got a different reply once the denied field was absent from the current schema.",
+      [declared, undeclared]
+    );
+  } finally {
+    await family.withdrawStream(stream, false).catch(() => undefined);
+  }
+  return seen.outcome();
+}
+
+const sameRefusal: FamilyCase<"resources"> = {
+  ...defineCase("existing-and-invented-names-refused-alike", ["RS-32a", "4.7-18"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Independent refusals of a declared field and an invented field", true);
   const { token } = await grantOf(family, [
@@ -1144,7 +1235,7 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
   }
   const sampled = seen.outcome();
   if (sampled.outcome !== "pass") {
-    return sampled;
+    return { byRecord: { "RS-32a": sampled, "4.7-18": sampled } };
   }
   // Compare only the captured pair. A field spelling is part of the required
   // error message; a disagreement outside that spelling is not attributable
@@ -1167,21 +1258,24 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     );
     return { status: response.status, headers, body: { ...body, error } };
   };
-  if (isDeepStrictEqual(stable(existing, "body"), stable(invented, "zzzzzz"))) {
-    return seen.sampledOutcome(
-      "RS-32a/existing-and-invented-names-refused-alike",
-      "The two refusals match apart from each denied field name and per-reply metadata; the same request under changed schema and the absence of schema or record lookups were not observed."
-    );
-  }
-  return {
-    outcome: "not-run" as const,
-    reason: reason.fixture(
-      "same-request-current-schema-pair",
-      "The two independent refusals differ after normalization. The same grant and request with the denied name present and absent in the current schema is needed to attribute the difference."
-    ),
-    evidence: sampled.evidence,
-  };
-});
+  const matchedPair = await sameRequestWithoutDeclaredName(family, token, seen, existing, "body", stable);
+  const alike = isDeepStrictEqual(stable(existing, "body"), stable(invented, "zzzzzz"))
+    ? seen.sampledOutcome(
+        "RS-32a/existing-and-invented-names-refused-alike",
+        "The two refusals match apart from each denied field name and per-reply metadata; the absence of schema or record lookups was not observed."
+      )
+    : {
+        outcome: "not-run" as const,
+        reason: reason.fixture(
+          "same-request-current-schema-pair",
+          "The two independent refusals differ after normalization. The same grant and request with the denied name present and absent in the current schema is needed to attribute the difference."
+        ),
+        evidence: sampled.evidence,
+      };
+  return { byRecord: { "RS-32a": alike, "4.7-18": matchedPair } };
+  }),
+  verdict: "per-record",
+};
 
 // A list without `limit` is one page of 25; a `limit` above 100 is bounded to 100 with a limit_clamped warning.
 // The store is filled past 100 records for the probe and emptied again, so the page sizes are observable.
