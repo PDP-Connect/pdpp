@@ -11,6 +11,7 @@
 // here; it keeps running until it ends on its own.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { appendFileSync } from "node:fs";
 import { stop } from "./stop.ts";
 
 /**
@@ -58,8 +59,32 @@ export function caseTimeLimitMs(): number {
   return Number.isFinite(set) && set > 0 ? set : CASE_TIME_LIMIT_MS;
 }
 
-/** Start one case's clock. `declaredMs` is a case's own longer limit (FamilyCase.timeLimitMs); absent, the generic one. */
-export function startCaseTimeLimit(caseId: string, declaredMs?: number): CaseTimeLimit {
+/**
+ * With `PDPP_CASE_TIMES_FILE` set, each case appends one line "<kind>:<caseId>\t<ms>" to that file when its clock
+ * stops: how long it ran, for an operator who splits a run into shards of equal duration. Unset, nothing is written.
+ */
+function recordCaseTime(kind: "legacy" | "family", caseId: string, ms: number): void {
+  const file = process.env.PDPP_CASE_TIMES_FILE;
+  if (!file) {
+    return;
+  }
+  try {
+    appendFileSync(file, `${kind}:${caseId}\t${ms}\n`);
+  } catch {
+    // The timing is advice for the operator; a run never fails for it.
+  }
+}
+
+/**
+ * Start one case's clock. `declaredMs` is a case's own longer limit (FamilyCase.timeLimitMs); absent, the generic one.
+ * `kind` names the case's registry (a legacy and a family case can share an id) for the time record.
+ */
+export function startCaseTimeLimit(
+  caseId: string,
+  declaredMs?: number,
+  kind: "legacy" | "family" = "legacy"
+): CaseTimeLimit {
+  const startedAt = Date.now();
   const limitMs = declaredMs ?? caseTimeLimitMs();
   const controller = new AbortController();
   const seconds = Math.round(limitMs / 100) / 10;
@@ -84,6 +109,7 @@ export function startCaseTimeLimit(caseId: string, declaredMs?: number): CaseTim
     },
     end() {
       clearTimeout(timer);
+      recordCaseTime(kind, caseId, Date.now() - startedAt);
     },
   };
 }
