@@ -235,12 +235,12 @@ for (const caseId of PRIVATE_CASES) {
   });
 }
 
-it("the cursor-only time_range case without public capabilities is not run for want of a cursor-only fixture stream", async () => {
-  const outcome = await privateOutcome(
-    "AS-2/time-range-refused-where-only-a-cursor-field-is-declared",
-    stagedThenAnswered(ACCESS_DENIED)
-  );
-  assert.equal(outcome, "not-verified");
+it("without public capabilities, cursor-only time_range is decided on the provisioned review fixture", async () => {
+  const caseId = "AS-2/time-range-refused-where-only-a-cursor-field-is-declared";
+  assert.equal(await privateOutcome(caseId, stagedThenAnswered(ACCESS_DENIED)), "pass");
+  assert.equal(await privateOutcome(caseId, stagedThenGranted), "fail");
+  assert.equal(await privateOutcome(caseId, stagedThenAnswered(INVALID)), "fail");
+  assert.equal(await privateOutcome(caseId, undefined), "not-verified");
 });
 
 it("a faulty public target still fails the dotted-nested-field case", async () => {
