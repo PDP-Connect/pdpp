@@ -660,7 +660,7 @@ function fixture(defect?: string): SelectionFixture {
         descriptions: [defect === "refusal-names-private-record" ? "record-canary ineligible" : "Owner declined."],
       }),
     },
-    recipientAuthority: authority,
+    recipientAuthority: async () => authority,
     untaggedLabel: label,
     instanceId: INSTANCE,
     submit,
@@ -1492,7 +1492,7 @@ it("AS-45 expiry compares the surfaces to the expiry the product issued, not to 
   const adapter: TargetAdapter = new SelfTestAdapter();
   adapter.selectionFixture = async () => ({
     ...fixture(),
-    recipientAuthority: { id: "urn:fixture:terms:catalogue", version: "revision-2", expiresAt: "2031-06-01T00:00:00Z" },
+    recipientAuthority: async () => ({ id: "urn:fixture:terms:catalogue", version: "revision-2" }),
   });
   const result = await runCase(caseUnderTest, makeContext(adapter, []));
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
