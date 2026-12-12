@@ -84,11 +84,18 @@ export class TokenFamilyCapture {
   }
 
   /** The suite's own request for the owner connection list: route, HTTP status and whether the body decoded. */
-  ownerConnectionList(status: number | undefined, decoded: boolean, listed: number | undefined): void {
+  ownerConnectionList(
+    request: string,
+    status: number | undefined,
+    decoded: boolean,
+    listed: readonly unknown[] | undefined
+  ): void {
     this.exchanges.push({
       route: "Owner connection list",
       decoded,
-      observation: `HTTP ${String(status)}; connections listed=${String(listed)}.`,
+      observation:
+        `${request} with the owner bearer: ${status === undefined ? "no HTTP answer" : `HTTP ${status}`}; ` +
+        `connection list decoded=${String(decoded)}; connection_ids=${listed === undefined ? "none" : JSON.stringify(listed)}.`,
     });
   }
 

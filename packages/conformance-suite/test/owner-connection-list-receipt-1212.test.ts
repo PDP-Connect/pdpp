@@ -53,6 +53,24 @@ test("the owner records pass when the suite's own request returns a list matchin
   assert.deepEqual(await ownerRecords(), { bindings: "pass", context: "pass" });
 });
 
+test("both owner records carry the suite's own connection-list exchange as evidence", async () => {
+  assert.ok(CASE);
+  const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
+    clock: () => Date.parse("2026-12-01T00:00:00Z"),
+  });
+  try {
+    const rows = await runFamilyAssertions(CASE, { families: { tokens: peer.tokenLifecycle } });
+    for (const id of ["8.L2002b", "8.L2006a"]) {
+      const row = rows.find(({ caseId }) => caseId.endsWith(`@${id}`));
+      const shown = JSON.stringify(row);
+      assert.match(shown, /Owner connection list/u, id);
+      assert.match(shown, /GET \/pdpp\/connections\?source_id=stand-in-owner-source with the owner bearer: HTTP 200/u, id);
+    }
+  } finally {
+    await peer.close();
+  }
+});
+
 test("a list the target supplies, with no owner route for the suite to ask, does not pass", async () => {
   const outcome = await ownerRecords(({ token, sourceId }) => ({
     token,
