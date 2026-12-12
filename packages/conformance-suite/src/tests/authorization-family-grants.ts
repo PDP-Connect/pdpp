@@ -4959,11 +4959,21 @@ export const AUTHORIZATION_GRANT_CASES = [
     ] as const;
     // A surface whose stream row states no required_fields at all is unread, not wrong: absence stays absence.
     // A review that lists no stream row at all omitted the access section: that is wrong, not unread.
-    const states = (surface: (typeof evidence)[number][1]) =>
-      surface?.streams[0] === undefined || Array.isArray(surface.streams[0].required_fields);
-    const carriesFloor = (surface: (typeof evidence)[number][1]) =>
-      isDeepStrictEqual(surface?.streams[0]?.required_fields, [FIXTURE.floor]);
-    const floorKept = (grant: Detail) => hasFrozenRequiredFloor(stream(grant), [FIXTURE.floor]);
+    const matchingRows = (surface: (typeof evidence)[number][1]) =>
+      surface?.streams.filter((row) => row.name === FIXTURE.stream) ?? [];
+    const states = (surface: (typeof evidence)[number][1]) => {
+      const rows = matchingRows(surface);
+      return rows.length !== 1 || Array.isArray(rows[0]?.required_fields);
+    };
+    const carriesFloor = (surface: (typeof evidence)[number][1]) => {
+      const rows = matchingRows(surface);
+      return rows.length === 1 && isDeepStrictEqual(rows[0]?.required_fields, [FIXTURE.floor]);
+    };
+    const floorKept = (grant: Detail) => {
+      const rows = Array.isArray(grant.streams) ? grant.streams.map(record).filter((row) => row.name === FIXTURE.stream) : [];
+      const [row] = rows;
+      return rows.length === 1 && row !== undefined && hasFrozenRequiredFloor(row, [FIXTURE.floor]);
+    };
     const grantsFrozen = [issued.grant, rs].every(floorKept);
     const unmetFloor = failedChecks({
       [`the client-visible grant's required_fields is exactly the floor (${shownValue(stream(issued.grant).required_fields)})`]:
