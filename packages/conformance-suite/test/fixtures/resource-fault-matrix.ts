@@ -33,8 +33,17 @@ const UNDECIDED_FAULTS: readonly ResourceFault[] = [
   // Likewise for owner expansion: pdpp-suite-owner-expansion-offer.test.ts proves the expansion cases report it.
   "owner-expansions-not-offered",
 ];
+// The single-instance delete fault acts only when the owner scope covers one instance. Since fff9938c1f the default
+// stand-in's owner scope covers two, so here it changes nothing; pdpp-suite-rs-change-tracking-1208c.test.ts proves it
+// fails 8.L2345c under the one-instance owner scope.
+const ONE_INSTANCE_SCOPE_FAULTS: readonly ResourceFault[] = [FAMILY_AUDIT_PROOFS.ownerDelete.singleInstanceDefect];
 export const LEGACY_RESOURCE_FAULTS = RESOURCE_FAULTS.filter(
-  (fault) => !((OWNER_QUERY_FAULTS as readonly ResourceFault[]).includes(fault) || UNDECIDED_FAULTS.includes(fault))
+  (fault) =>
+    !(
+      (OWNER_QUERY_FAULTS as readonly ResourceFault[]).includes(fault) ||
+      UNDECIDED_FAULTS.includes(fault) ||
+      ONE_INSTANCE_SCOPE_FAULTS.includes(fault)
+    )
 );
 
 /** The same store under other names: nothing a case may look up by its default spelling. */
@@ -130,9 +139,6 @@ export const ALSO_FAILS: Readonly<Partial<Record<ResourceFault, readonly string[
   // that requires one entry per authorized instance (Core 2179) fails.
   [FAMILY_AUDIT_PROOFS.freshness.defect]: [FAMILY_AUDIT_PROOFS.freshness.record],
   [FAMILY_AUDIT_PROOFS.ownerDelete.defect]: [FAMILY_AUDIT_PROOFS.ownerDelete.record],
-  // The single-instance delete fault acts only when the owner scope covers one instance. Since fff9938c1f this
-  // stand-in's owner scope covers two, so the fault changes nothing here; pdpp-suite-rs-change-tracking-1208c.test.ts
-  // proves it fails 8.L2345c under the one-instance owner scope.
   [FAMILY_AUDIT_PROOFS.syncOrder.defect]: [FAMILY_AUDIT_PROOFS.syncOrder.record],
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.defect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
   [FAMILY_AUDIT_PROOFS.pinnedHorizon.nextSessionDefect]: [FAMILY_AUDIT_PROOFS.pinnedHorizon.record],
@@ -227,7 +233,8 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
   ],
   // Since c6cc9d9942 RS-10 reads the owner's stream metadata for a valid view and an expandable relation.
   "RS-14": [
-    ["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"],
+    // Since 3b90df5226 RS-20d names the missing range filter in the owner stream metadata.
+    ["RS-20d/owner-tombstones-say-why", "The owner stream metadata declares no range filter"],
     ["RS-10/unknown-parameters-and-shapes-rejected", "The views the stream publishes in its owner metadata"],
   ],
   "8.L2107b": [
