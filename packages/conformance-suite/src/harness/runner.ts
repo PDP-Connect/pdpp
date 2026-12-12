@@ -16,6 +16,7 @@
 //     body never runs, so it cannot accidentally report success
 //   - a case that cannot arrange its precondition is `not-verified`, naming the input
 
+import { types } from "node:util";
 import type {
   AssertionOutcome,
   AssertionPlanItem,
@@ -497,21 +498,20 @@ function unjudged(caseId: string, error: unknown, recordId?: string): AssertionR
 }
 
 /**
- * The thrown value, or a plain Error when testing its class throws. A thrown value can be any object, and a Proxy's
- * getPrototypeOf trap makes instanceof throw; without this the catch that classifies it throws a second exception and
- * the case result is lost. Each class a catch here tests is tried, without short-circuit, since each walks the chain.
+ * The thrown value, or a plain Error when testing its class could run code the thrown value supplies. instanceof walks
+ * the prototype chain; on ordinary objects that walk runs no user code, so every later test of the same value gives the
+ * same answer. A Proxy anywhere on the chain has a getPrototypeOf trap that may throw or answer differently on each
+ * call, so such a value is replaced once, here, and no catch below tests it again.
  */
 export function classifiable(error: unknown): unknown {
-  try {
-    const classes = [Error, CaseStop, ProductAnswer, ObservedConformanceFailure, DOMException];
-    for (const kind of classes) {
-      // The test is run only for whether it throws.
-      void (error instanceof kind);
+  let link: unknown = error;
+  while ((typeof link === "object" && link !== null) || typeof link === "function") {
+    if (types.isProxy(link)) {
+      return new Error("The thrown value could not be classified: its class is decided by a Proxy.");
     }
-    return error;
-  } catch {
-    return new Error("The thrown value could not be classified: testing its class threw.");
+    link = Object.getPrototypeOf(link);
   }
+  return error;
 }
 
 /** An Error result that an exception produced keeps that exception for the private results. */

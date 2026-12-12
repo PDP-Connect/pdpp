@@ -160,9 +160,24 @@ test("an exception that cannot be read or converted is summarised without throwi
   assert.equal(thrownException(getter).message, "(unreadable)");
 });
 
-test("a thrown value whose class cannot be tested still ends as a private suite Error, through both runners", async () => {
-  // A Proxy whose getPrototypeOf trap throws makes every instanceof test on it throw.
-  const unclassifiable = () =>
+const UNCLASSIFIABLE = "The thrown value could not be classified: its class is decided by a Proxy.";
+
+/** Thrown values whose class answers come from a Proxy trap: one that always throws, one that answers differently on each
+ * call (an Error the first time, then a throw), and an ordinary object with such a Proxy further down its chain. */
+const unclassifiables = (): readonly [string, () => object][] => {
+  const flipping = () => {
+    let calls = 0;
+    return new Proxy(new Error(`flipping (${MARKER})`), {
+      getPrototypeOf(target) {
+        calls += 1;
+        if (calls > 1) {
+          throw new Error(`prototype refuses on a later call (${MARKER})`);
+        }
+        return Object.getPrototypeOf(target);
+      },
+    });
+  };
+  const throwing = () =>
     new Proxy(
       {},
       {
@@ -171,35 +186,49 @@ test("a thrown value whose class cannot be tested still ends as a private suite 
         },
       }
     );
-  const [family] = await runFamilyAssertions(
-    {
-      caseId: "AS-1/fixture-unclassifiable",
-      family: "authorization",
-      requirements: requirementRecords(["AS-1"]),
-      run: () => {
-        throw unclassifiable();
-      },
-    },
-    { families: { authorization: { kind: "authorization", limits: [] } as never } }
-  );
-  assert.equal(family?.outcome, "error");
-  assert.ok(family.outcome === "error");
-  assert.equal(family.reason.code, "suite-error");
-  assert.equal(family.thrown?.name, "Error");
-  assert.equal(family.thrown?.message, "The thrown value could not be classified: testing its class threw.");
+  return [
+    ["always throws", throwing],
+    ["answers differently on each call", flipping],
+    ["deeper in the chain", () => Object.create(Object.create(flipping()))],
+  ];
+};
 
-  const context = { adapter: { baseUrl: "https://fixture.invalid" }, streams: [], path: (p: string) => p } as never;
-  const legacy = await runCase(
-    {
-      caseId: "AS-1/fixture-legacy-unclassifiable",
-      requirementId: "AS-1",
-      assertion: "A fixture legacy case.",
-      run: () => {
-        throw unclassifiable();
+for (const [label, unclassifiable] of unclassifiables()) {
+  test(`a thrown value whose class a Proxy decides (${label}) ends as a private suite Error, through both runners`, async () => {
+    const caseId = "AS-1/fixture-unclassifiable";
+    const [family] = await runFamilyAssertions(
+      {
+        caseId,
+        family: "authorization",
+        requirements: requirementRecords(["AS-1"]),
+        run: () => {
+          throw unclassifiable();
+        },
       },
-    },
-    context
-  );
-  assert.equal(legacy.outcome, "error");
-  assert.equal(legacy.thrown?.message, "The thrown value could not be classified: testing its class threw.");
-});
+      { families: { authorization: { kind: "authorization", limits: [] } as never } }
+    );
+    assert.equal(family?.outcome, "error");
+    assert.ok(family.outcome === "error");
+    assert.equal(family.reason.code, "suite-error");
+    assert.equal(family.thrown?.name, "Error");
+    assert.equal(family.thrown?.message, UNCLASSIFIABLE);
+    const { privateResults, publicFiles } = throughPack(family, caseId);
+    assert.ok(privateResults.includes(UNCLASSIFIABLE));
+    assert.ok(publicFiles.every((text) => !(text.includes(MARKER) || text.includes('"thrown"'))));
+
+    const context = { adapter: { baseUrl: "https://fixture.invalid" }, streams: [], path: (p: string) => p } as never;
+    const legacy = await runCase(
+      {
+        caseId: "AS-1/fixture-legacy-unclassifiable",
+        requirementId: "AS-1",
+        assertion: "A fixture legacy case.",
+        run: () => {
+          throw unclassifiable();
+        },
+      },
+      context
+    );
+    assert.equal(legacy.outcome, "error");
+    assert.equal(legacy.thrown?.message, UNCLASSIFIABLE);
+  });
+}
