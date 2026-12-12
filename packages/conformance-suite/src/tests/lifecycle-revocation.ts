@@ -312,7 +312,14 @@ function onRecordedReplies(
       )
     );
   }
-  return pass([...recorded, ...(read ? [read] : []), ...(verdict.evidence ?? [])]);
+  // A digest the target names is not yet tied to the server that gave these replies: nothing compares it to the run's
+  // pinned build or to the answering process. Until that binding is measured the records stay not run.
+  return notRun(
+    reason.control(
+      "lifecycleDeployment.observationFor.answeringBuild",
+      "A build identity measured from the server that gave the deciding replies and matched to the run's pinned build; a digest the target names is not enough"
+    )
+  );
 }
 
 /**
