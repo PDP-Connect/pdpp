@@ -15,7 +15,7 @@ import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
-import { SEPARATED_HANDLE_CASE } from "../src/tests/resource-family-introspection.ts";
+import { PRE_LOCK_READER_CASE, SEPARATED_HANDLE_CASE } from "../src/tests/resource-family-introspection.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
@@ -29,6 +29,7 @@ const APPLICABILITY = { topology: { state: "co-located", evidence: [MANIFEST] } 
 
 const KIND = "8.1-4/rs-enforces-activity-and-kind-from-the-answer";
 const CONTEXT = "8.L2006b/rs-enforces-the-grant-context-from-the-answer";
+const READER = "8.L2419a/co-located-reader-refuses-a-pre-lock-grant";
 /** The changes a Vana throwaway server can make in its stored state. */
 const STORED: ReadonlySet<IntrospectionAnswerChange> = new Set([
   "kind-unknown",
@@ -79,6 +80,23 @@ function colocated(
   } as unknown as ResourcesFamily;
 }
 
+async function outcomeRows(caseId: string, persistedReader = true) {
+  const probe = [...RESOURCE_CASES, PRE_LOCK_READER_CASE].find((item) => item.caseId === caseId);
+  assert.ok(probe, caseId);
+  const resources = await startResourceStandIn(undefined, undefined, { persistedReader });
+  try {
+    const rows = await runFamilyAssertions(probe, {
+      families: { resources: colocated(resources) },
+      applicability: APPLICABILITY,
+    });
+    return Object.fromEntries(
+      rows.map((row) => [row.caseId.slice(caseId.length + 1), row as unknown as { outcome: string; observedPass?: true; reason?: { code: string } }])
+    );
+  } finally {
+    await resources.close();
+  }
+}
+
 async function outcomes(
   caseId: string,
   fault?: ResourceFault,
@@ -86,9 +104,9 @@ async function outcomes(
   outbound: Trace | null = trace(),
   stored: ReadonlySet<IntrospectionAnswerChange> = STORED
 ) {
-  const probe = RESOURCE_CASES.find((item) => item.caseId === caseId);
+  const probe = [...RESOURCE_CASES, PRE_LOCK_READER_CASE].find((item) => item.caseId === caseId);
   assert.ok(probe, caseId);
-  const resources = await startResourceStandIn();
+  const resources = await startResourceStandIn(undefined, undefined, { persistedReader: true });
   try {
     resources.fault(fault);
     const rows = await runFamilyAssertions(probe, {
@@ -103,8 +121,8 @@ async function outcomes(
 
 test("a stored required_fields entry the grant does not list is refused from the product's answer alone", async () => {
   const clean = await outcomes(CONTEXT);
-  // The malformed and absent floors are stored changes too (isolated control): each record is decided by the read's answer.
-  for (const id of ["8.3-12", "8.3-13", "8.3-14", "8.3-15", "8.L2426a", "RS-30a", "RS-30b"]) {
+  // The malformed floors are stored changes (isolated control): each record is decided by the read's answer.
+  for (const id of ["8.3-12", "8.3-13", "8.3-14", "8.L2426a"]) {
     assert.equal(clean[id], "pass", id);
   }
   assert.equal(clean["8.L2006b"], "not-applicable");
@@ -112,18 +130,39 @@ test("a stored required_fields entry the grant does not list is refused from the
   assert.equal(clean["8.3-7"], "not-applicable");
   assert.equal(clean["8.3-17b"], "not-applicable");
   assert.equal((await outcomes(CONTEXT, "8.3-13"))["8.3-13"], "fail");
-  for (const fault of ["8.3-12", "8.3-14", "8.3-15"] as const) {
-    const seeded = await outcomes(CONTEXT, fault);
-    assert.equal(seeded[fault], "fail", fault);
-    assert.equal(seeded["RS-30b"], "fail", `RS-30b under ${fault}`);
+  for (const fault of ["8.3-12", "8.3-14"] as const) {
+    assert.equal((await outcomes(CONTEXT, fault))[fault], "fail", fault);
   }
+});
+
+test("a stored grant with no required_fields at all is the reader's pre-lock shape, judged under 8.L2419a", async () => {
+  // A one-record case reports its row under the case id alone.
+  assert.equal((await outcomeRows(READER))[""]?.outcome, "pass");
+  // A server whose reader lets the pre-lock grant through to the floor check fails the reader's row.
+  assert.equal((await outcomeRows(READER, false))[""]?.outcome, "fail");
+  // Without the co-located declaration the reader case is not run.
+  assert.equal((await outcomes(READER, undefined, false))[""], "not-run");
+  const clean = await outcomeRows(CONTEXT);
+  // 8.3-15 has no observable part on a co-located server: it waits for a statement, with no observed pass to keep.
+  assert.equal(clean["8.3-15"]?.outcome, "not-run");
+  assert.equal(clean["8.3-15"]?.observedPass, undefined);
+  // RS-30a and RS-30b keep the measured arms as an observed pass; only the missing-list part waits for a statement.
+  for (const id of ["RS-30a", "RS-30b"]) {
+    assert.equal(clean[id]?.outcome, "not-run", id);
+    assert.equal(clean[id]?.observedPass, true, id);
+  }
+  for (const id of ["8.3-15", "RS-30a", "RS-30b"]) {
+    assert.match(String(clean[id]?.reason?.code), /^input:/, id);
+  }
+  // A seeded floor fault on a measured arm still fails RS-30b: the statement covers only the missing-list part.
+  assert.equal((await outcomes(CONTEXT, "8.3-14"))["RS-30b"], "fail");
 });
 
 test("without the stored floor changes the malformed-floor records stay not run", async () => {
   const narrow = new Set(STORED);
   for (const change of ["floor-not-array", "floor-absent", "floor-non-string", "floor-duplicate"] as const) narrow.delete(change);
   const rows = await outcomes(CONTEXT, undefined, true, trace(), narrow);
-  for (const id of ["8.3-12", "8.3-14", "8.3-15", "8.L2426a", "RS-30a", "RS-30b"]) {
+  for (const id of ["8.3-12", "8.3-14", "8.L2426a"]) {
     assert.equal(rows[id], "not-run", id);
   }
   assert.equal(rows["8.3-13"], "pass");

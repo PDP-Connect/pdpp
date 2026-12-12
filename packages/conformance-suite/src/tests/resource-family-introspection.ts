@@ -21,7 +21,8 @@ import { isCursorExpired, isNonDecision } from "../harness/http.ts";
 import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
+import { statementResidue } from "./statement-residue.ts";
 import { clientAnswer, openPeer, readWithPeer, servedBindings } from "./peer-as-reads.ts";
 import {
   clientInstanceQuery,
@@ -536,7 +537,7 @@ function expectRefused(
 function refused(
   read: Leg | { readonly missing: string },
   what: string,
-  exact?: { readonly code: string; readonly status: number }
+  exact?: { readonly code: string; readonly status: number; readonly tableType?: true }
 ): AssertionOutcome {
   if ("missing" in read) {
     return { outcome: "not-run", reason: reason.fixture("read-missing", read.missing) };
@@ -870,6 +871,32 @@ async function changedArrayFloor(
   }
 }
 
+/**
+ * On a co-located server the only stored grant with no `required_fields` the kit can make is a 0.1.0 grant with no floor on
+ * any StreamGrant: the pre-lock shape. Its persisted-state reader rejects that grant before any RS check runs (Core 1477; AS
+ * item 21, line 2537), with 401 `authorization_state.unsupported_legacy_shape` (Core error row 2419). So that read is evidence
+ * for the reader's row, 8.L2419a, not for Core 2010-2012. A supported-shape grant without the member cannot be produced
+ * through the product's routes there: 8.3-15 and the missing-list part of RS-30a and RS-30b wait for the implementer's
+ * statement (the precedence of Core 1477 over 2010-2012 for that grant is on the maintainers' list); the arms the stored
+ * changes do reach stay as measured. The reader's own answer is judged in PRE_LOCK_READER_CASE.
+ */
+function localMissingFloor(
+  reached: readonly (readonly [Leg | { readonly missing: string }, string])[],
+  malformedRefused: AssertionOutcome,
+  outsideRefused: AssertionOutcome
+) {
+  const missingPart =
+    "That a supported-shape grant with a StreamGrant missing required_fields is refused 403 grant_invalid: on a co-located server no product route stores one, and the only grant without the member the operator can store is the pre-lock shape the persisted-state reader refuses first (8.L2419a)";
+  return {
+    "8.3-15": { outcome: "not-run" as const, reason: reason.input(INPUT.statementList, missingPart) },
+    "RS-30a": statementResidue(joinOutcomes([malformedRefused, outsideRefused]), missingPart),
+    "RS-30b": statementResidue(
+      refusedExactly("Classification of malformed frozen required fields", reached, GRANT_INVALID),
+      missingPart
+    ),
+  };
+}
+
 const GRANT_CONTEXT_RECORDS = [
   "8.L2006b",
   "8.L2002d",
@@ -908,8 +935,9 @@ const grantContext = defineCase(
     ] as const;
     const malformedRefused = joinOutcomes(arrayProblems.map(([read, description]) => refused(read, description)));
     const outsideRefused = refused(notGranted, NOT_GRANTED);
-    const absentRefused = refused(noFloor, noFloorDescription, GRANT_INVALID);
-    const exactFloorRefusals = refusedExactly(
+    // Each judgement records into the read's own observation, so only the route that decides a read judges it.
+    const absentRefused = () => refused(noFloor, noFloorDescription, GRANT_INVALID);
+    const exactFloorRefusals = () => refusedExactly(
       "Classification of missing or malformed frozen required fields",
       [...arrayProblems, [notGranted, NOT_GRANTED], [noFloor, noFloorDescription]],
       GRANT_INVALID
@@ -984,9 +1012,13 @@ const grantContext = defineCase(
         ),
         "8.3-12": malformedRefused,
         "8.3-13": outsideRefused,
-        "8.3-15": absentRefused,
-        "RS-30a": joinOutcomes([malformedRefused, outsideRefused, absentRefused]),
-        "RS-30b": exactFloorRefusals,
+        ...(resolvesLocally(family)
+          ? localMissingFloor([...arrayProblems, [notGranted, NOT_GRANTED]], malformedRefused, outsideRefused)
+          : {
+              "8.3-15": absentRefused(),
+              "RS-30a": joinOutcomes([malformedRefused, outsideRefused, absentRefused()]),
+              "RS-30b": exactFloorRefusals(),
+            }),
       },
     };
   }
@@ -1234,6 +1266,43 @@ export const OWNER_BINDING_LIST_CASE = defineCase(
       "8.L2014c/owner-list-follows-remaining-bindings",
       "A complete owner list when one of two known bindings is absent."
     );
+  }
+);
+
+/**
+ * Core 1477 (and AS item 21, line 2537; error row 2419) on a co-located server: a stored 0.1.0 grant with no
+ * `required_fields` on any StreamGrant is pre-lock persisted state. The reader refuses it 401
+ * `authorization_state.unsupported_legacy_shape` before introspection or route handling. Isolated control: the kit makes
+ * the grant in the stopped throwaway server's store; an unchanged grant of the same server is served first.
+ */
+export const PRE_LOCK_READER_CASE = defineCase(
+  "co-located-reader-refuses-a-pre-lock-grant",
+  ["8.L2419a"] as const,
+  async (family) => {
+    if (!resolvesLocally(family)) {
+      return {
+        byRecord: {
+          "8.L2419a": {
+            outcome: "not-run" as const,
+            reason: reason.control(
+              "resources.introspection.localEquivalent",
+              "A co-located server whose operator control stores a grant in the pre-lock shape"
+            ),
+          },
+        },
+      };
+    }
+    await control(family);
+    const read = await changedRead(family, "Read under a stored grant with no required_fields", "floor-absent");
+    return {
+      byRecord: {
+        "8.L2419a": refused(
+          read,
+          "a stored 0.1.0 grant whose StreamGrants carry no required_fields (the pre-lock shape)",
+          { status: 401, code: "authorization_state.unsupported_legacy_shape", tableType: true }
+        ),
+      },
+    };
   }
 );
 
