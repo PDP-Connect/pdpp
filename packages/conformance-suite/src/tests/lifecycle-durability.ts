@@ -24,6 +24,7 @@ import { INPUT, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient, LifecycleScenario, WireObject } from "./lifecycle-case.ts";
+import { packagesAbsentPath } from "./lifecycle-absent-path.ts";
 import {
   endedAsAnswered,
   entry,
@@ -1411,43 +1412,25 @@ async function packagesAbsent(
   deployment: LifecycleDeployment,
   perRecord: Readonly<Record<string, CaseVerdict>>
 ): Promise<CaseVerdict | undefined> {
-  const support = deployment.capabilities?.packages;
-  if (!(support?.supported === false && support.source.trim())) {
+  const absent = await packagesAbsentPath(fixture, deployment);
+  if (!absent) {
     return undefined;
   }
-  const declared = redactCredentials(support.source.trim());
-  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
-  if (metadata.status !== 200) {
-    return notRun(
-      reason.input(
-        INPUT.capability("packages"),
-        `Packages are declared absent (${declared}), but the AS metadata that would show it was not read (HTTP ${metadata.status}).`
-      )
-    );
+  if ("stopped" in absent) {
+    return absent.stopped;
   }
-  if (typeof object(metadata.json).pdpp_package_disconnect_endpoint === "string") {
-    return notRun(
-      reason.input(
-        INPUT.capability("packages"),
-        `Packages are declared absent (${declared}), but the AS metadata advertises pdpp_package_disconnect_endpoint.`
-      )
-    );
-  }
-  const verdict = notApplicable("Core line 1987: this deployment declares no grant packages and advertises none.", {
+  const verdict = notApplicable("Core line 1987: this AS advertises no package disconnect endpoint (measured); that it issues or refreshes no package is declared, not observable.", {
     condition: {
       coreLine: 1987,
       condition: "The optional extended access profile defines owner-selected authorization, grant packages, and bounded presentation reads",
     },
     evidence: [
-      { source: `lifecycleDeployment ${deployment.adapterId} capabilities.packages: ${declared}`, observation: "The deployment declares grant packages absent and cites the product code." },
-      {
-        source: fixture.metadataUrl,
-        observation:
-          "The AS metadata advertises no pdpp_package_disconnect_endpoint, the signal an AS gives for package support (extended access profile, section 5).",
-      },
+      { source: `lifecycleDeployment ${deployment.adapterId} capabilities.packages: ${absent.declared}`, observation: "The deployment declares grant packages absent and cites the product code (declared, not observable: package issuance and refresh; no verdict rests on it)." },
+      absent.path.discovery,
     ],
     recordEvidenceGap:
       "A deciding observation of the same duty without a package: the records this scenario shares are decided by their other cases or stay Not run where none exists.",
+    declaredAbsentPath: absent.path,
   });
   return Object.keys(perRecord).length > 0 ? { ...verdict, byRecord: perRecord } : verdict;
 }
