@@ -4440,7 +4440,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2685,
+      condition: "a stale replica holds an advance election for grant G",
+    },
     text: "Queried after the originally scheduled time, the replica returns the authoritative effective instruction or `temporarily_unavailable`, never the old `effective_at` or `stop_use_by`.",
   },
   {
@@ -4460,7 +4464,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      capability: "packages",
+      coreLine: 2660,
+      condition: "subcases for each supported capability",
+    },
     text: "A direct package fan-out sub-call also fails for G.",
   },
   {
