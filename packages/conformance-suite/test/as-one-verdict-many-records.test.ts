@@ -64,11 +64,30 @@ test("an unavailable below-minimum leg does not erase the review and ceiling ver
   assert.equal(legacyOutcomeName(rows["AS-30c"]?.outcome), "not-verified", reason(rows["AS-30c"]));
 });
 
-test("subject and instance evidence without representative credentials does not prove every pairwise member", async () => {
-  const { representativeSessions: _unobserved, ...target } = createAuthorizationStandIn(undefined, FIXTURE_OPTIONS);
+test("subject and instance evidence without representative credentials does not prove every pairwise member when the AS signs clients in", async () => {
+  const { representativeSessions: _unobserved, ...standIn } = createAuthorizationStandIn(undefined, FIXTURE_OPTIONS);
+  // Each token response carries an ID Token, so the client also receives a `sub` that this evidence never compares.
+  const target = {
+    ...standIn,
+    async request(request: Request) {
+      const response = await standIn.request(request);
+      const body: unknown = response.status === 200 ? await response.clone().json() : undefined;
+      return body && typeof body === "object" && "access_token" in body
+        ? Response.json({ ...body, id_token: "fixture-id-token" }, { status: 200, headers: response.headers })
+        : response;
+    },
+  };
   const rows = await recordsOf(PAIRWISE, target);
   assert.equal(legacyOutcomeName(rows["7-1378-6"]?.outcome), "pass", reason(rows["7-1378-6"]));
   assert.equal(legacyOutcomeName(rows["7.4-1"]?.outcome), "not-verified", reason(rows["7.4-1"]));
+});
+
+test("with no representative approval and no ID Token, subject.id and the instance handles decide every pairwise member", async () => {
+  const { representativeSessions: _unobserved, ...target } = createAuthorizationStandIn(undefined, FIXTURE_OPTIONS);
+  const rows = await recordsOf(PAIRWISE, target);
+  assert.equal(legacyOutcomeName(rows["7-1378-6"]?.outcome), "pass", reason(rows["7-1378-6"]));
+  assert.equal(legacyOutcomeName(rows["7.4-1"]?.outcome), "pass", reason(rows["7.4-1"]));
+  assert.match(JSON.stringify(rows["7.4-1"]), /carry no ID Token/u);
 });
 
 test("the multi-form retention grammar exchange, not a single calendar-month probe, owns AS-31b", async () => {

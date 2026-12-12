@@ -1375,6 +1375,17 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof:
       "lifecycle-no-positive-cache-1212.test.ts: a server that refuses every read after revocation reads Not applicable (measured); one that serves a read of the revoked grant, or answers 503, is never Not applicable and never a pass",
   },
+  {
+    // D1a-2 binds only an AS that issues packages; the case measures that, and a fan-out restore control is not yet defined.
+    caseId: "AS-44/D1a-package-request-refused-so-no-fan-out",
+    proof:
+      "d1a-2-package-request-1212.test.ts: only a refused package of two singly granted details reads Not applicable; an AS that grants the package, or refuses the single details, is never Not applicable and never a pass",
+  },
+  {
+    caseId: "AS-53/minimum-ignores-collection-completeness",
+    proof:
+      "as53-minimum-collection-independence-1212.test.ts: fails a stand-in that refuses the same grant once the stream is recorded complete",
+  },
   ...LIFECYCLE_PROCESSING_AUTHORITY_CASES.map(({ caseId }) => ({
     caseId,
     proof:
