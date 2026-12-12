@@ -39,6 +39,8 @@ export const NOT_VERIFIED_CLEAN = [
   "AS-9/",
   "AS-26/",
   "P4-3/",
+  // The owner-page deletion date needs the deployment's own owner page; its judge is proved in owner-deletion-date-1212.test.ts.
+  "7.18-30/C4-",
   "AS-44a/",
   "AS-44b/",
   "AS-44g/",

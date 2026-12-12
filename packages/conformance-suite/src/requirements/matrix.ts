@@ -7987,6 +7987,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       "AS-43/D5-deletion-date-only-after-authenticated-receipt",
       "AS-25/P4-family-delete-without-owner-receipt-date",
       "AS-39/D5-conveyed-delete-without-receipt-date",
+      "7.18-30/C4-owner-display-deletion-date",
     ],
   },
   {

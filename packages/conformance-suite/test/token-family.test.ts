@@ -159,7 +159,8 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
   // 7.L1483-1 (the first single-use token's expiration SHOULD be short) left AS-10 for a signed statement: Core gives no bound.
   // 7.15-4 reads the owner's own grants page, which this client stand-in does not have.
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 10);
+  // 7.18-30 and 7-1654-1 from the owner-page deletion-date case need the deployment's own owner page.
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 12);
   for (const result of clean) {
     // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
     if (result.outcome === "pass") {
@@ -178,7 +179,7 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   }
   const report = buildAssessmentReport({ subject, plan, results: cleanTyped });
   assert.equal(report.exitCode, 2);
-  assert.equal(report.required.length + report.should.length, plan.length);
+  assert.equal(report.required.length + report.should.length + report.may.length, plan.length);
   assert.ok(report.should.some(({ requirement }) => requirement.id === "AS-35"));
   assert.deepEqual(report.subject.limits, [TOKEN_LIFECYCLE_MEMORY_LIMIT]);
 });

@@ -25,6 +25,7 @@ import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
 import { INPUT, isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
+import { judgeDeletionDate } from "./owner-deletion-date.ts";
 import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
 
 const BEARER_CHALLENGE = /^\s*Bearer\b/iu;
@@ -5146,6 +5147,147 @@ const receiptTimeView = defineCase(
   "per-record"
 );
 
+/**
+ * Section 9 C4.owner-deletion-date on the owner's own page (Core 1654). The client revokes with `delete` and no
+ * reported time, then queries the grant's lifecycle: the instruction is delivered and nothing reports receipt. The
+ * owner's page and the server's raw `deletion_due_by` are read. The client then takes a recovery token (its grant has
+ * ended, so its own tokens no longer authenticate a write, Core 1714) and reports receipt with the delivery time, reads
+ * both again, reports receipt a second time with a later time, and reads both a last time.
+ */
+const ownerDisplayDeletionDate = defineCase(
+  "7.18-30",
+  "C4-owner-display-deletion-date",
+  async (family) => {
+    const { capture } = family;
+    const observe = needed(
+      family.observeOwnerDeletionDate,
+      reason.control(
+        "tokens.observeOwnerDeletionDate",
+        "The owner's own page and the server's raw deletion date for a grant's erasure instruction"
+      )
+    );
+    const as = await oauth(family);
+    const first = await issue(family, as);
+    const refresh = needed(first.refresh, reason.fixture("current-refresh-credential", "Current refresh credential"));
+    const run = await decidingRun(async () => {
+      const revoked = await as.revoke(refresh, { pdpp_disposition: "delete" });
+      established(
+        revoked.status === 200,
+        reason.fixture("acknowledged-delete-revocation", "An acknowledged client revocation that conveys delete")
+      );
+      const delivered = lifecycleObservation(await as.lifecycle(first.id, first.token), first.id);
+      const deliveredAt = new Date().toISOString();
+      const instructionId = needed(
+        instructionIdOf(delivered),
+        reason.fixture("delivered-erasure-instruction", "The erasure instruction in the grant's lifecycle answer")
+      );
+      const beforeReceipt = needed(
+        await observe(first.id),
+        reason.fixture("owner-page-before-receipt", "The owner's page after delivery and before any received report")
+      );
+      const recoveryReply = await as.exchange([{ type: RECOVERY, grant_ids: [first.id] }]);
+      const recovered = needed(
+        recoveryReply.status === 200 ? text(object(recoveryReply.json).access_token) : undefined,
+        reason.fixture("lifecycle-recovery-token", "A recovery token for the ended grant, to report receipt")
+      );
+      const report = async (reportedAt: string) =>
+        lifecycleObservation(
+          await as.lifecycle(first.id, recovered, {
+            report: "received",
+            instruction_id: instructionId,
+            reported_at: reportedAt,
+          }),
+          first.id
+        );
+      const accepted = (reply: ReturnType<typeof lifecycleObservation>) =>
+        reply.decoded && reply.bound && reply.answer?.error === undefined;
+      const received = await report(deliveredAt);
+      const afterReceipt = needed(
+        accepted(received) ? await observe(first.id) : undefined,
+        reason.fixture("owner-page-after-receipt", "An accepted received report and the owner's page after it")
+      );
+      const repeatedAt = new Date(Math.max(Date.now(), Date.parse(deliveredAt) + 1000)).toISOString();
+      const repeated = await report(repeatedAt);
+      const afterRepeat = needed(
+        accepted(repeated) ? await observe(first.id) : undefined,
+        reason.fixture("owner-page-after-repeat", "An accepted second received report and the owner's page after it")
+      );
+      return { beforeReceipt, deliveredAt, afterReceipt, repeatedAt, afterRepeat };
+    });
+    const dateJudgement = judgeDeletionDate({
+      grantId: first.id,
+      beforeReceipt: run.beforeReceipt,
+      firstReceipt: run.deliveredAt,
+      afterReceipt: run.afterReceipt,
+      afterRepeat: run.afterRepeat,
+    });
+    if (!dateJudgement.decided) {
+      const stopped = { outcome: "not-run", reason: reason.fixture("owner-deletion-date-run", dateJudgement.missing) } as const;
+      return { byRecord: { "7.18-30": stopped, "7-1654-1": stopped } };
+    }
+    const source = "Owner page and server deletion date before receipt, after it, and after a repeated receipt";
+    const dates = `server ${run.beforeReceipt.ps ?? "none"} / ${run.afterReceipt.ps ?? "none"} / ${run.afterRepeat.ps ?? "none"}; first receipt reported at ${run.deliveredAt}, repeat at ${run.repeatedAt}`;
+    const basis = observed(
+      source,
+      dateJudgement.receiptBasis.length === 0,
+      `No date before receipt on the server or the page; after it the server's date is the first reported receipt plus 30 days and a repeated receipt moves it nowhere (${dates}).`,
+      `The deletion date is not measured from the first reported receipt (${dateJudgement.receiptBasis.join(", ")}; ${dates}).${
+        dateJudgement.receiptBasis.includes("shown-date-before-receipt")
+          ? " The page shows a date before any receipt, which 7.18-32 also forbids."
+          : ""
+      }`
+    );
+    const display = shownDateOutcome(dateJudgement.shownDate, source, dates);
+    return {
+      byRecord: {
+        "7.18-30": capture.attach(basis, "case", PASS_ROUTES["7.18-30"]),
+        "7-1654-1": capture.attach(display, "case", PASS_ROUTES["7-1654-1"]),
+      },
+    };
+  },
+  ["7-1654-1"],
+  "per-record"
+);
+
+/** 7-1654-1 from the owner-page date judgement. A page without the optional date uses no MAY: a product finding, not a fail. */
+function shownDateOutcome(
+  shown: Extract<ReturnType<typeof judgeDeletionDate>, { decided: true }>["shownDate"],
+  source: string,
+  dates: string
+): AssertionOutcome {
+  switch (shown.outcome) {
+    case "pass":
+      return observed(
+        source,
+        true,
+        `The page shows ${shown.shown}, the first ten characters of the server's UTC date, before and after the repeat (${dates}).`,
+        ""
+      );
+    case "fail":
+      return observed(
+        source,
+        false,
+        "",
+        `The page's date is not the server's date for the reported receipt (${shown.causes.join(", ")}; ${dates}).`
+      );
+    default: {
+      const { trigger } = requirementRecords(["7-1654-1"])[0];
+      if (trigger.kind === "unconditional") {
+        return unresolved(source, "A date on the owner's page to compare with the server's");
+      }
+      const observation =
+        shown.outcome === "not-shown"
+          ? `Product finding: the server has deletion_due_by ${shown.ps}, the owner's page shows no date; the optional date is not shown.`
+          : "Product finding: the server sent no deletion_due_by after an accepted received report, so no date is shown.";
+      return {
+        outcome: "not-applicable",
+        condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+        evidence: [{ source, observation }],
+      };
+    }
+  }
+}
+
 const changedRetry = defineCase(
   "S10-revocation-19",
   "token-family-retry-authorizes-no-new-disposition",
@@ -5259,6 +5401,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationAdvertised,
   sharedCredentialEnding,
   receiptTimeView,
+  ownerDisplayDeletionDate,
   changedRetry,
   perGrantResults,
   tokenDigests,
