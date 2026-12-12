@@ -1970,14 +1970,14 @@ export function decisionMembers(
   const rendered = Object.fromEntries(
     Object.entries(clientDisplay ?? {}).filter(
       ([name, value]) =>
-        !(boundTo && name === "name" && value === clientId && boundTo.clientDisplay?.name === undefined)
+        !(boundTo && name === "name" && value === clientId && boundTo.clientDisplay === undefined)
     )
   );
   // The artifact's label counts only when it is its client_id or a display name it binds. The page's label is what it rendered.
   const boundLabel =
     boundTo || requesterLabel === clientId || requesterLabel === clientDisplay?.name ? requesterLabel : undefined;
   return {
-    clientDisplay: Object.keys(rendered).length === 0 ? undefined : rendered,
+    clientDisplay: clientDisplay === undefined ? undefined : Object.keys(rendered).length === 0 && boundTo?.clientDisplay === undefined ? undefined : rendered,
     clientId,
     declarationLabel,
     earlierDeclarationLabels,
