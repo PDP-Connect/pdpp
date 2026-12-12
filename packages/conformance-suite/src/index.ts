@@ -22,6 +22,7 @@ export type {
   UnobservableAbsenceProbe,
   UnsentAbsenceProbe,
 } from "./harness/absence-probes.ts";
+export { absenceProbeReport, confirmedByProbe } from "./report/absence-probes.ts";
 export type {
   BlobFixture,
   ConsumedGrantIssuance,
@@ -317,6 +318,9 @@ export { startResourceStandIn } from "./harness/standins/resources.ts";
 export { DEFAULT_NAMES, resourceData } from "./harness/standins/resources-data.ts";
 export type { RecordedListExchange, SyncExpansionTranscript } from "./harness/sync-expansion-transcript.ts";
 export type { WithheldRecordCapture } from "./harness/withheld-record-evidence.ts";
+export { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
+export { renderAssessmentText } from "./report/assessment-text.ts";
+export { assessmentView } from "./report/assessment-view.ts";
 export type {
   AttestationContext,
   AttestedStatement,
@@ -324,8 +328,10 @@ export type {
   SlotAttestation,
 } from "./report/attestation.ts";
 export { ed25519Verifier, screenAttestations, statementSha256 } from "./report/attestation.ts";
+export { renderMarkdown } from "./report/markdown.ts";
 export type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
 export { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "./report/plan.ts";
+export { buildAttestationContext, readStatements, screenAssessment } from "./report/publish.ts";
 export type {
   CapabilityBasis,
   NotApplicableRecord,
