@@ -827,6 +827,13 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    * through the operator's normal registration path. Same duty as the facet's `publishPreset`.
    */
   readonly publishPreset?: (name: string, streams: readonly ResourceStreamSelection[]) => Promise<void>;
+  /**
+   * Publish a current declaration, through the operator's normal registration path and preserving the source identity and
+   * its records, under which the primary stream declares one relationship to the related stream and lists it under
+   * `query.expand`. Returns the relation's name, or null when the product did not accept the declaration. The family
+   * restores the boot declaration before each later case.
+   */
+  readonly declareExpansion?: () => Promise<{ readonly relation: string } | null>;
   /** Publish a new declaration through the operator's normal registration path, preserving the source identity and its records. */
   readonly publishTimeRevision?: (revision: ResourceTimeRevision) => Promise<void>;
   /** Absolute URL the Core endpoint paths extend, as the adapter declares it (no trailing slash). */
