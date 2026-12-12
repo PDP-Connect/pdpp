@@ -1152,7 +1152,14 @@ export function createLifecycleDeployment(
         async ownerErase(id, timing) {
           if (failEvidence) {
             failEvidence = false;
-            return { acknowledged: defect === "ack-without-currency-evidence", status: 503 };
+            const told = defect === "ack-without-currency-evidence";
+            return {
+              acknowledged: told,
+              status: 503,
+              reply: told
+                ? { status: 200, retryAfter: null, body: { result: { complete: true } } }
+                : { status: 503, retryAfter: "5", body: { result: { complete: false } } },
+            };
           }
           const grant = history.get(id);
           if (grant) {
@@ -1163,6 +1170,10 @@ export function createLifecycleDeployment(
           }
           return {
             acknowledged: grant !== undefined,
+            reply:
+              grant === undefined
+                ? { status: 404, retryAfter: null, body: { error: "not_found" } }
+                : { status: 200, retryAfter: null, body: { result: { complete: true } } },
             ...(grant?.erasure && {
               instruction: { id: grant.erasure.id ?? `erasure-${id}`, acceptedAt: grant.erasure.accepted },
             }),

@@ -123,6 +123,31 @@ it("a delete surface that states every required term passes", async () => {
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
+it("a wrong delete surface fails even when the paired grant's capture is missing", async () => {
+  const noScope = PROSE.filter((line) => !line.includes("covers all data"));
+  for (const finiteWrong of [true, false]) {
+    const result = await outcome(
+      NOTICES,
+      target((fixture) => {
+        assert.ok(fixture.erasureEvidence);
+        const { ownerNotice: _unused, ...evidence } = fixture.erasureEvidence;
+        let calls = 0;
+        return {
+          erasureEvidence: {
+            ...evidence,
+            async ownerDeleteProse(grantId) {
+              calls += 1;
+              const finite = calls === 1;
+              return finite === finiteWrong ? { grantId, statements: finite ? noScope : unlimited(noScope) } : null;
+            },
+          },
+        };
+      })
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  }
+});
+
 it("a delete surface that says daily about something other than the running app's attempts fails", async () => {
   const lines = (finite: boolean) =>
     (finite ? PROSE : unlimited(PROSE)).map((line) =>

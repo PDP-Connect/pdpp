@@ -413,14 +413,17 @@ type ErasureAnswer = Awaited<ReturnType<OwnerLifecycleFixture["ownerErase"]>>;
  * token, no answer) shows the fault did not land where it was meant to, so it decides nothing.
  */
 export function judgeEvidenceRefusal(unfaulted: ErasureAnswer, faulted: ErasureAnswer): AssertionOutcome {
+  // An observed failure wins over a missing or inconclusive control: the product told the owner the erasure was recorded
+  // although the evidence write was refused, whether the adapter flagged it or the raw reply says so.
+  const answered = faulted.reply;
+  if (faulted.acknowledged || (answered?.status === 200 && object(object(answered.body).result).complete === true)) {
+    return fail("The owner received acknowledgement although the write of the currency evidence failed.");
+  }
   const served = unfaulted.reply;
   if (!(unfaulted.acknowledged && served?.status === 200 && object(object(served.body).result).complete === true)) {
     return undecided(
       "An erasure with no fault armed was not answered 200 with result.complete true, so a refusal under the fault shows nothing about the evidence write."
     );
-  }
-  if (faulted.acknowledged) {
-    return fail("The owner received acknowledgement although the write of the currency evidence failed.");
   }
   const reply = faulted.reply;
   if (!reply) {
