@@ -51,6 +51,12 @@ export const PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "AS-53/minimum-time-window-requires-declared-time-field",
 ]);
 
+/** Lifecycle cases whose linked records state different Core conditions: AS-46a (Core 2777) and 7.15-4 (Core 1572). A
+ * declared absent security ending settles only the first. */
+export const LIFECYCLE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
+  "AS-46/P7-security-revocation-offers-later-disposition",
+]);
+
 /** These resource cases split related wire observations without running a destructive fixture again. */
 export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-11/http-contract-confirmation-on-read",
@@ -64,11 +70,19 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-28/served-evidence-stays-inside-record-envelope",
   "RS-16/resource-discovery-matches-independent-identifier-and-issuer",
   "RS-30/separated-sparse-read-follows-frozen-introspected-floor",
+  // Each deadline judges its RS-18 statement (Core 2597) and the 2376 sentence for the same deadline, each under its
+  // own Core condition (signed-blob-expiry.ts DEADLINE_RECORDS).
+  "RS-18/loopback-signed-url-expires-by-cache-deadline",
+  "RS-18/loopback-signed-url-expires-by-introspection-deadline",
+  "RS-18/loopback-signed-url-expires-by-token-deadline",
+  "RS-18/loopback-signed-url-expires-by-grant-deadline",
 ]);
 
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
 export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly string[]; sample?: string }>> = {
-  ...Object.fromEntries(Object.entries(REPRESENTATIVE_APPROVAL_CASE_RECORDS).map(([caseId, id]) => [id, { caseIds: [caseId] }])),
+  ...Object.fromEntries(
+    Object.entries(REPRESENTATIVE_APPROVAL_CASE_RECORDS).map(([caseId, id]) => [id, { caseIds: [caseId] }])
+  ),
   "4.7-23": {
     caseIds: [
       "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",

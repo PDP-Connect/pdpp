@@ -16,3 +16,18 @@ export function forRecord(recordId: string, scenario: LifecycleScenario): Lifecy
     return { ...verdict, byRecord: { ...verdict.byRecord, [recordId]: single as CaseVerdict } };
   };
 }
+
+/**
+ * `forRecord` for a case the matrix links to several records: the scenario's verdict is each record's own verdict,
+ * unless the scenario returned one for that record itself (a Core condition the records do not share).
+ */
+export function forRecords(recordIds: readonly string[], scenario: LifecycleScenario): LifecycleScenario {
+  return async (...args): Promise<CaseVerdict> => {
+    const verdict = await scenario(...args);
+    const { byRecord: own, ...single } = verdict;
+    return {
+      ...verdict,
+      byRecord: { ...Object.fromEntries(recordIds.map((id) => [id, single as CaseVerdict])), ...own },
+    };
+  };
+}

@@ -20,6 +20,7 @@ import { CORE_CLIENT_DUTIES } from "../requirements/other-party.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import {
   LEGACY_RECORD_CASES,
+  LIFECYCLE_PER_RECORD_LEGACY_CASES,
   PER_RECORD_LEGACY_CASES,
   RESOURCE_PER_RECORD_LEGACY_CASES,
 } from "../tests/case-judgements.ts";
@@ -183,7 +184,9 @@ function legacyPlanItems(record: RequirementRecord): readonly AssertionPlanItem[
       requirement: record,
       legacy: {
         caseId,
-        ...((PER_RECORD_LEGACY_CASES.has(caseId) || RESOURCE_PER_RECORD_LEGACY_CASES.has(caseId)) && {
+        ...((PER_RECORD_LEGACY_CASES.has(caseId) ||
+          RESOURCE_PER_RECORD_LEGACY_CASES.has(caseId) ||
+          LIFECYCLE_PER_RECORD_LEGACY_CASES.has(caseId)) && {
           perRecord: true as const,
         }),
         ...(clause.partial?.[record.role] && { partial: clause.partial[record.role] }),
