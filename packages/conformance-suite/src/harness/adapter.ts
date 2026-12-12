@@ -23,6 +23,7 @@ import type { AbsenceProbeRow } from "./absence-probes.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
 import type { ProductionRelease, SubjectPins } from "../report/subject.ts";
+import type { DeclaredBuild } from "./answering-build.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { TargetDeclarations } from "../requirements/declared-outcomes.ts";
@@ -1882,6 +1883,12 @@ export interface TargetAdapter {
   stageApproval?: (request: GrantRequest) => Promise<StagedApproval | null>;
   /** The exact party, artifacts and configuration the run assesses. A review packet must match it. */
   readonly subject?: SubjectPins;
+  /**
+   * The build the run declares it measured for the server under test (its pin: commit and dirty flag) and that server's
+   * health route (GET, no credential), where it reports the build it runs. Read once per run; the report records the
+   * comparison (`ConformanceReport.answeringBuild`).
+   */
+  readonly answeringBuild?: { readonly declared?: DeclaredBuild; readonly healthUrl?: string };
 
   /**
    * Offer a source declaration to the AS's onboarding surface and report
