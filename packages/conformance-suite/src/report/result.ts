@@ -139,6 +139,12 @@ export interface RecordedWire {
   };
   readonly response: {
     readonly body: string;
+    /**
+     * SHA-256 (hex) of the whole response body as received, before redaction or truncation. A case that needs a body
+     * longer than the kept text compares a copy the adapter hands it with this digest, so the copy is the one the
+     * recorder saw. Absent when the body was not read.
+     */
+    readonly bodySha256?: string;
     readonly bodyTruncated?: true;
     readonly headers: Readonly<Record<string, string>>;
   };

@@ -390,6 +390,16 @@ export interface SelectionDecision {
    * was not read; an empty list is a read that found no grant issued, which a refused transaction reports.
    */
   readonly issuance?: readonly { readonly phase: "choices-unresolved" | "approved"; readonly grant: unknown }[];
+  /**
+   * The owner's grant listing for the transaction's client, read through an owner route before the client's request
+   * was sent and again after the outcome: each the GET the adapter made and the whole body it received. The suite finds
+   * both among the exchanges it recorded for the transaction (same target, same body digest) and reads the grant ids
+   * itself, so a supplied list is never taken on trust.
+   */
+  readonly issuanceReads?: {
+    readonly before: { readonly url: string; readonly body: string };
+    readonly after: { readonly url: string; readonly body: string };
+  };
   /** Actual OAuth client result or refusal, observed after the owner interaction. */
   readonly outcome: SelectionOutcome;
   /** Refresh the same authorized grant through the target token endpoint and capture the raw result. */

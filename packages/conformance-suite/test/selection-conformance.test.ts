@@ -393,12 +393,7 @@ function fixture(defect?: string): SelectionFixture {
         );
         const refused = streams.length === 0 || requiredMissing;
         if (refused && defect !== "issue-denied-choice") {
-          // The refused transaction's issuance history, as an owner route reads it: none, unless the fault wrote one.
-          const issuance =
-            defect === "issue-before-refusal"
-              ? [{ phase: "choices-unresolved" as const, grant: { grant_id: "written-before-refusal" } }]
-              : [];
-          return { refusal: { ...((defect && REDIRECT_DEFECTS[defect]) || REFUSED), issuance } };
+          return { refusal: { ...((defect && REDIRECT_DEFECTS[defect]) || REFUSED), issuance: [] } };
         }
         const clientDisplay =
           options?.clientDisplay &&
@@ -842,9 +837,6 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "optional-preview-choice-is-absent-from-final-approval": "compulsory-optional-label",
   "unmet-required-field-minimum-denies": "issue-denied-choice",
   "unmet-required-time-minimum-denies": "issue-unmet-time",
-  "declining-required-stream-issues-nothing": "issue-before-refusal",
-  "unmet-required-field-minimum-issues-nothing": "issue-before-refusal",
-  "unmet-required-time-minimum-issues-nothing": "issue-before-refusal",
   "declining-all-optional-streams-denies": "issue-denied-choice",
   "optional-unmet-minimum-omits-whole-stream": "weaken-optional",
   "floor-and-recipient-terms-bind-review-and-retained-evidence": "wrong-revision-binding",
@@ -871,9 +863,16 @@ const DEFECTS: Readonly<Record<string, string>> = {
 const TRACE_ONLY_PASS = "representative-authority-precedes-private-review";
 
 // AS-22 source kind now runs on the authorization family's live issuance: rd-state-forgin-2-source-kind.test.ts.
-const LIVE_FAMILY_CASES = new Set(["AS-22/issued-grant-records-the-declared-source-kind"]);
+const RUN_ELSEWHERE = new Set([
+  "AS-22/issued-grant-records-the-declared-source-kind",
+  // These read the owner's grant listing from exchanges the suite records, which this simulated fixture never makes:
+  // observed-premises-1211.test.ts runs them on a loopback product.
+  "AS-53/declining-required-stream-issues-nothing",
+  "AS-53/unmet-required-field-minimum-issues-nothing",
+  "AS-53/unmet-required-time-minimum-issues-nothing",
+]);
 
-for (const testCase of SELECTION_RESOLUTION_CASES.filter(({ caseId }) => !LIVE_FAMILY_CASES.has(caseId))) {
+for (const testCase of SELECTION_RESOLUTION_CASES.filter(({ caseId }) => !RUN_ELSEWHERE.has(caseId))) {
   it(`${testCase.caseId} discriminates a faulty captured decision`, async () => {
     const adapter: TargetAdapter = new SelfTestAdapter();
     const defect = DEFECTS[testCase.caseId.split("/")[1] ?? ""];
