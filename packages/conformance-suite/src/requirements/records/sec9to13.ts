@@ -4486,7 +4486,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2686,
+      condition: "the RS retains a positive introspection result computed before revocation, still within its original cache lifetime and applicable read deadline",
+    },
     text: "The restore MUST NOT restart either limit.",
   },
   {

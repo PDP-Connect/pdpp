@@ -162,6 +162,7 @@ test("a measured co-located target leaves the separated-only handle records not 
       applicability: APPLICABILITY,
     });
     assert.notEqual(unmeasured.find(({ caseId }) => caseId.endsWith("@8.3-17a"))?.outcome, "not-applicable");
+    assert.notEqual(unmeasured.find(({ caseId }) => caseId.endsWith("@D1a-6"))?.outcome, "not-applicable");
     const rows = await runFamilyAssertions(SEPARATED_HANDLE_CASE, {
       families: { resources: colocated(resources) },
       applicability: APPLICABILITY,
@@ -169,6 +170,7 @@ test("a measured co-located target leaves the separated-only handle records not 
     const byId = (id: string) => rows.find(({ caseId }) => caseId.endsWith(`@${id}`))?.outcome;
     assert.equal(byId("8.3-17a"), "not-applicable");
     assert.equal(byId("RS-24a"), "not-applicable");
+    assert.equal(byId("D1a-6"), "not-applicable");
     assert.equal(byId("8.L2014c"), undefined);
   } finally {
     await resources.close();

@@ -708,10 +708,12 @@ function localUnstoredBinding(family: ResourcesFamily): Promise<AssertionOutcome
     );
     const { instances, streams } = family.fixture.cast;
     const declared = family.fixture.streams.find(({ name }) => name === streams.primary);
-    const fields = [...new Set([...(declared?.requiredFields ?? []), "id", "title"])];
+    // The selection other client-read cases use for one instance (resource-family-authenticated-scope.ts): a grant over a
+    // single instance is read without an instance parameter.
+    const fields = [...new Set(["id", "title", ...(declared?.consentTime ? [declared.consentTime.field] : []), "blob_ref"])];
     const grant = await grantOf(family, [{ name: streams.primary, fields, instanceIds: [instances.second] }]);
     const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
-    const query = clientInstanceQuery(family, grant, instances.second);
+    const query = { limit: "1" };
     const before = await seen.get(family, path, { token: grant.token, query });
     established(
       decodedListReply(before),
@@ -1121,7 +1123,7 @@ async function peerClientRead(
 
 export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
   // Core 2603: "In a separated deployment, resolves every handle through `pdpp_instance_bindings`."
-  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "RS-24a"], async (family, context) => {
+  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "RS-24a", "D1a-6"], async (family, context) => {
     // Both records are conditional on a separated deployment (Core 2014, 2603). Valid topology evidence that the target is
     // co-located, and no separated fixture to open, observes that condition absent. 8.L2014c has its own case.
     const measured =
@@ -1131,6 +1133,8 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
         byRecord: {
           "8.3-17a": observedConditionAbsent("8.3-17a", measured),
           "RS-24a": observedConditionAbsent("RS-24a", measured),
+          // Core 2686 limits a cached introspection result; a server that makes no introspection call holds none.
+          "D1a-6": observedConditionAbsent("D1a-6", measured),
         },
       };
     }
@@ -1162,6 +1166,13 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
           "RS-24a/separated-reads-need-introspected-bindings",
           "The separated client list refuses a missing binding; only that handle case is sampled."
         ),
+        "D1a-6": {
+          outcome: "not-run",
+          reason: reason.fixture(
+            "cached-introspection-limits",
+            "A measurement that the server makes no introspection call, or a restore that is observed not to restart a cached result's limits"
+          ),
+        },
       },
     };
   }),
