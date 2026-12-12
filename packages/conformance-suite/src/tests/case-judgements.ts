@@ -301,6 +301,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "CL-30/O5-independent-reuse-is-not-processor-use": ALL,
   // Resource cases.
   "RS-6/structured-errors": ALL,
+  // The paired reads decide RS-2b, and the instance and field isolation they read is the part of RS-2a they observe.
+  "RS-2b/each-disclosure-under-one-grant": ALL,
   "RS-16a/metadata-names-issuer-and-query-base": ALL,
   // One time-bounded read per probe decides both the inclusive lower bound and the exclusive upper bound.
   "RS-22a/time-bounds-follow-the-frozen-type": ALL,

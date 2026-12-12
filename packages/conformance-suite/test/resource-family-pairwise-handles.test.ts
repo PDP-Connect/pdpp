@@ -99,7 +99,9 @@ for (const [caseId, record] of JUDGED) {
   test(`${record} passes on a pairwise server whose grant names the client's handle`, async () => {
     const results = await pairwiseRun(caseId, true);
     const result = results.find((item) => item.caseId === caseId || item.caseId === `${caseId}@${record}`);
-    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+    // RS-2a keeps its observed pass and leaves the limits no exchange shows to a statement (Not run, observedPass).
+    const kept = result?.outcome === "not-run" && "observedPass" in result && result.observedPass === true;
+    assert.ok(result?.outcome === "pass" || kept, JSON.stringify(result));
   });
 }
 

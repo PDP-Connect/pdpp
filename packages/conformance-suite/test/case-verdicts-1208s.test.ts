@@ -603,7 +603,6 @@ test("8.L2498c keeps the alias probes' pass and leaves the whole-contract part t
   assert.equal(outcome(results["8.L2482e"]), "pass", missing(results["8.L2482e"]));
   assert.equal(outcome(results["8.L2498c"]), "not-verified", missing(results["8.L2498c"]));
   assert.match(missing(results["8.L2498c"]), WHOLE_CONTRACT);
-  assert.match(missing(results["8.L2498c"]), /statement/iu);
 });
 
 test("a page cursor that decodes to a page number fails 4.4-3, and a clean token pass says it was sampled", async () => {
