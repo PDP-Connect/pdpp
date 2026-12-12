@@ -6,6 +6,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { familyPlanItems } from "../harness/runner.ts";
 import type { AssertionPlanItem } from "../report/result.ts";
 import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
+import { AUTHORIZATION_CASES } from "./authorization-family.ts";
 import { HELD_DATA_FAMILY_CASES } from "./held-data-family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
 import { OBSERVED_CLIENT_CONSENT_CASES } from "./observed-client-consent.ts";
@@ -58,7 +59,7 @@ import { OWNER_QUOTA_MOVABLE_CLOCK_CASES } from "./owner-quota-movable-clock.ts"
  * and each reports the missing family adapter as a named input.
  */
 export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly FamilyCase<Kind>[] } = {
-  authorization: [...NOTEST_VAC_04_CASES],
+  authorization: [...AUTHORIZATION_CASES, ...NOTEST_VAC_04_CASES],
   heldData: [
     ...HELD_DATA_FAMILY_CASES,
     ...HOSTED_CLIENT_PROTOCOL_CASES,
