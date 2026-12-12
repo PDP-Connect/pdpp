@@ -461,6 +461,7 @@ export {
   reviewFrom as authorizationFamilyReview,
   selection as authorizationFamilySelection,
 } from "./tests/authorization-family-support.ts";
+export { AUTHORIZATION_SERVER_CASES } from "./tests/authorization-server.ts";
 export type { CapabilityObservations } from "./tests/capability-consistency.ts";
 export { CLIENT_CASES } from "./tests/client.ts";
 /** The client fixture's stream names, as a target's test catalog must name them. */
