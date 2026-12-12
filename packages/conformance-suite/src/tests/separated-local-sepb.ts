@@ -402,13 +402,12 @@ export function localBindings(family: ResourcesFamily): Promise<Record<"RS-24b" 
         "The owner's other connection stayed readable.",
         "The resource server did not preserve the owner's unrelated handle."
       );
-      decide(
-        client,
-        clientAfter,
-        family,
+      // The product may answer with a code Core does not define for this read; that is a decided answer, not a missing one.
+      client.expect(
         refusal(clientAfter.response, 403, "grant_invalid"),
         "The client handle whose connection the owner ended was refused 403 grant_invalid.",
-        "The resource server did not return 403 grant_invalid for a client handle that names no stored instance."
+        `The resource server answered HTTP ${clientAfter.response.status} (${String(errorOf(clientAfter.response).code)}) instead of 403 grant_invalid for a client handle that names no stored instance.`,
+        [clientAfter.response]
       );
       decide(
         client,
