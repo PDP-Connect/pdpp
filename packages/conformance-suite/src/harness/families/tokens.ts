@@ -25,6 +25,7 @@ export type TokenRoute =
   | "Owner erasure confirmation"
   | "Owner action ending grants"
   | "Owner connection list"
+  | "Owner deletion date page"
   | "Credential store inspection";
 
 interface Capture {
@@ -116,6 +117,18 @@ export class TokenFamilyCapture {
       route: "Credential store inspection",
       decoded: Number.isSafeInteger(storage.inspected) && storage.inspected > 0,
       observation: `Credentials inspected=${storage.inspected}; representation=${storage.representation}.`,
+    });
+  }
+
+  /** One read of the owner's page for a grant's deletion date: when, and the server's value the page rendered. */
+  ownerDeletionDatePage(moment: OwnerDeletionDateMoment, view: OwnerDeletionDateView | null): void {
+    this.exchanges.push({
+      route: "Owner deletion date page",
+      decoded: view !== null,
+      observation:
+        view === null
+          ? `Owner page read ${moment}: no entry for the grant.`
+          : `Owner page read ${moment}; server deletion_due_by=${view.ps ?? "absent"}.`,
     });
   }
 

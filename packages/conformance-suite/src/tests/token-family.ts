@@ -9,6 +9,7 @@ import { established, isStop, needed, stop } from "../harness/case-stop.ts";
 import type {
   CapturedLifecycleDuties,
   CapturedTokenIntrospectionLifecycle,
+  OwnerDeletionDateMoment,
   TokenLifecycleFamily,
   TokenOwnerChoice,
   TokenRoute,
@@ -494,6 +495,8 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   "S10-revocation-13": ["POST revocation endpoint"],
   "S10-revocation-19": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "P4-3": ["POST revocation endpoint", "POST lifecycle endpoint"],
+  "7.18-30": ["POST revocation endpoint", "POST lifecycle endpoint", "Owner deletion date page"],
+  "7-1654-1": ["POST lifecycle endpoint", "Owner deletion date page"],
   "P4-4": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "S10-revocation-15": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "AS-8": ["Token introspection"],
@@ -5159,13 +5162,18 @@ const ownerDisplayDeletionDate = defineCase(
   "C4-owner-display-deletion-date",
   async (family) => {
     const { capture } = family;
-    const observe = needed(
+    const observeHook = needed(
       family.observeOwnerDeletionDate,
       reason.control(
         "tokens.observeOwnerDeletionDate",
         "The owner's own page and the server's raw deletion date for a grant's erasure instruction"
       )
     );
+    const observe = async (grantId: string, moment: OwnerDeletionDateMoment) => {
+      const view = await observeHook(grantId, moment);
+      capture.ownerDeletionDatePage(moment, view);
+      return view;
+    };
     const as = await oauth(family);
     const first = await issue(family, as);
     const refresh = needed(first.refresh, reason.fixture("current-refresh-credential", "Current refresh credential"));
