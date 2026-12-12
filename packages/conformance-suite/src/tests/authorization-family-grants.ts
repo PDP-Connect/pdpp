@@ -3362,8 +3362,13 @@ export const AUTHORIZATION_GRANT_CASES = [
     // approval call answers (a JSON body, no callback) stays there; a callback to the client would end the interaction.
     // A callback is not judged here: whether it is the interaction's conclusion is a reading the suite does not make.
     let eligibilityInReview: Part = lacks("Isolated owner eligibility control");
-    let noChoiceRefused: Part = lacks("Second eligible instance control");
-    let chosenKept: Part = lacks("Second eligible instance control");
+    // Each is undefined when the target cannot show its step; the record is then judged without it, as with no
+    // second-instance control.
+    let noChoiceRefused: Part | undefined = lacks("Second eligible instance control");
+    let chosenKept: Part | undefined = lacks("Second eligible instance control");
+    // The second instance stays registered for the rest of the case, so its probes run after every probe that issues
+    // a grant without an instance choice.
+    let secondInstanceReady = false;
     if (eligibilityControl) {
       const removed = await stage(family, detail);
       await eligibilityControl("no-instance");
@@ -3390,35 +3395,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         () => true,
         () => false
       );
-      if (restored && secondInstanceControl) {
-        await secondInstanceControl();
-        // A target whose review cannot show the owner's instance choice step leaves these two parts unobserved; the
-        // records that rest on the earlier exchanges keep their outcomes.
-        try {
-          const noChoice = await (await stage(family, detail)).finish();
-          noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
-        } catch (error) {
-          if (!unshownInstanceChoice(error)) throw error;
-          noChoiceRefused = lacks("An owner review of the instance choice when two instances are eligible");
-        }
-        try {
-          chosenKept =
-            instance === undefined
-              ? lacks("Previous review's eligible instance handle")
-              : held(
-                  isDeepStrictEqual(
-                    stream(
-                      (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
-                    ).instance_ids,
-                    [instance]
-                  ),
-                  "the instance the owner chose stayed the only instance in the later grant"
-                );
-        } catch (error) {
-          if (!unshownInstanceChoice(error)) throw error;
-          chosenKept = lacks("A grant issued after the owner chose one of two eligible instances");
-        }
-      }
+      secondInstanceReady = restored;
     }
     // Facts the shown review decides. With no shown review there is nothing to compare, so each is a missing input.
     const fromShown = (name: string, check: (terms: NonNullable<typeof output>) => boolean): Part =>
@@ -3477,6 +3454,34 @@ export const AUTHORIZATION_GRANT_CASES = [
             )
           : lacks("A successful read under the client's handle and a successful owner read of the reviewed connection");
     }
+    if (secondInstanceReady && secondInstanceControl) {
+      await secondInstanceControl();
+      // A step the target's review cannot show leaves its part out.
+      try {
+        const noChoice = await (await stage(family, detail)).finish();
+        noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
+      } catch (error) {
+        if (!unshownInstanceChoice(error)) throw error;
+        noChoiceRefused = undefined;
+      }
+      try {
+        chosenKept =
+          instance === undefined
+            ? lacks("Previous review's eligible instance handle")
+            : held(
+                isDeepStrictEqual(
+                  stream(
+                    (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
+                  ).instance_ids,
+                  [instance]
+                ),
+                "the instance the owner chose stayed the only instance in the later grant"
+              );
+      } catch (error) {
+        if (!unshownInstanceChoice(error)) throw error;
+        chosenKept = undefined;
+      }
+    }
     const exactlyBound = [
       fromShown("the final review names the requesting client", (terms) => terms.clientId === family.client.id),
       fromArtifact(
@@ -3503,8 +3508,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       // eligible instance the AS resolves it, which the facts above judge; Core asks for one branch or the other.
       ...(secondInstanceControl
         ? [
-            namedPart(noChoiceRefused, "approval without an eligible choice was refused"),
-            namedPart(chosenKept, "the chosen instance was kept"),
+            ...(noChoiceRefused ? [namedPart(noChoiceRefused, "approval without an eligible choice was refused")] : []),
+            ...(chosenKept ? [namedPart(chosenKept, "the chosen instance was kept")] : []),
           ]
         : []),
     ];
