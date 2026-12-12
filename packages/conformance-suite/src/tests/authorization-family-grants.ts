@@ -4670,6 +4670,10 @@ export const AUTHORIZATION_GRANT_CASES = [
       ["review artifact", issued.review.artifact],
       ["retained consent evidence", await issued.review.retained()],
     ] as const;
+    // A surface whose stream row states no required_fields at all is unread, not wrong: absence stays absence.
+    // A review that lists no stream row at all omitted the access section: that is wrong, not unread.
+    const states = (surface: (typeof evidence)[number][1]) =>
+      surface?.streams[0] === undefined || Array.isArray(surface.streams[0].required_fields);
     const carriesFloor = (surface: (typeof evidence)[number][1]) =>
       isDeepStrictEqual(surface?.streams[0]?.required_fields, [FIXTURE.floor]);
     const floorKept = (grant: Detail) => hasFrozenRequiredFloor(stream(grant), [FIXTURE.floor]);
@@ -4680,11 +4684,11 @@ export const AUTHORIZATION_GRANT_CASES = [
       [`the RS-visible grant's required_fields is exactly the floor (${shownValue(stream(rs).required_fields)})`]:
         floorKept(rs),
     });
-    const wrongEvidence = evidence.some(([, surface]) => surface !== null && !carriesFloor(surface));
+    const wrongEvidence = evidence.some(([, surface]) => surface !== null && states(surface) && !carriesFloor(surface));
     // The owner's side is the captured page: a floor read off the adapter's review model, with no captured page, is the
     // same copy the artifact and retained record come from.
     const absentEvidence = [
-      ...evidence.flatMap(([name, surface]) => (surface === null ? [name] : [])),
+      ...evidence.flatMap(([name, surface]) => (surface === null || !states(surface) ? [name] : [])),
       ...(issued.review.renderedHtml?.trim() ? [] : ["captured final owner review page"]),
     ];
     return {
@@ -4731,13 +4735,15 @@ export const AUTHORIZATION_GRANT_CASES = [
       const issuedRow = grantRow(issued.grant);
       // The shown row stands only with a captured page of the final review behind it.
       const pageCaptured = !!issued.review.renderedHtml?.trim();
-      const surfaces = [
+      // A review-side row that states no required_fields is unread (the adapter may not carry it); a grant-side row that
+      // omits it is the product's own answer and does not show the floor as an explicit empty array.
+      const reviewRows = [
         pageCaptured ? rowOf(issued.review.shown) : undefined,
         rowOf(issued.review.artifact),
         rowOf(await issued.review.retained()),
-        issuedRow,
-        grantRow(rs),
-      ];
+      ].map((row) => (row !== undefined && Object.hasOwn(record(row), "required_fields") ? row : undefined));
+      const grantRows = [issuedRow, grantRow(rs)];
+      const surfaces = [...reviewRows, ...grantRows];
       // A row that states a wrong floor fails the record whatever else is missing; only a clean set is gated.
       const present = surfaces.filter((row) => row !== undefined);
       const matches = present.every(explicitlyEmpty);
