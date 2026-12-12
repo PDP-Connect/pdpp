@@ -1620,7 +1620,7 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return notApplicable(
           "The target served the blob directly (200), so the redirect duties of Section 8 do not apply; RS-1/get-blob-bytes covers the direct response.",
           {
-            condition: { coreLine: 2372, condition: "The blob-fetch endpoint answers with a redirect (HTTP 302)" },
+            condition: { coreLine: 2372, condition: "Redirect response (HTTP 302)" },
             evidence: [
               {
                 source: response.evidence.request.url,

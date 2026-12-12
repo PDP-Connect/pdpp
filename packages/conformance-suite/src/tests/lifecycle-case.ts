@@ -255,14 +255,14 @@ const OPTIONAL_LIFECYCLE_FEATURE = {
     feature: "a replica of its authorization history",
     coreLine: 1820,
     condition:
-      "A replica or restored store may be unable to show that it includes those events (the replica half of the sentence)",
-    gap: "A deciding observation of a restored store (the other half of the sentence), which the restore cases make; no replica exists to observe here.",
+      "A replica or restored store may be unable to show that it includes those events",
+    gap: "A deciding observation of a restored store (the other half of the sentence), which the restore cases make; no replica exists to observe here, so the replica half of the sentence does not apply.",
   },
   "lifecycle-compaction": {
     feature: "compaction of resolved history",
     coreLine: 1829,
-    condition: "It MAY compact resolved history to minimal terminal records (these records MUST NOT contain deleted source data)",
-    gap: "A deciding observation of the terminal records the AS keeps without compaction; none are compacted here.",
+    condition: "It MAY compact resolved history to minimal terminal records",
+    gap: "A deciding observation of the terminal records the AS keeps without compaction; none are compacted here, so the rule that compacted records hold no deleted source data has nothing to judge.",
   },
 } as const;
 

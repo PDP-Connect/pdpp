@@ -3230,6 +3230,8 @@ const requestErrors = defineCase(
                   coreLine: 1739,
                   condition: "failed client authentication (the AS registers confidential clients)",
                 },
+                recordEvidenceGap:
+                  "A deciding observation of failed client authentication; the public-client fixture has no secret to get wrong.",
                 evidence: [
                   {
                     source: "Lifecycle request with client credentials for an unknown client",

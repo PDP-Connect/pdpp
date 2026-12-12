@@ -170,7 +170,7 @@ function conditionedOnFreshness(trigger: Trigger): trigger is Exclude<Trigger, {
  */
 export function whenFreshnessAbsent(
   records: readonly string[],
-  absent: Extract<AssertionOutcome, { outcome: "not-applicable" }>
+  absent: Omit<Extract<AssertionOutcome, { outcome: "not-applicable" }>, "condition">
 ) {
   return {
     byRecord: Object.fromEntries(
@@ -215,7 +215,6 @@ function freshnessNotAttached(
   }
   return whenFreshnessAbsent(records, {
     outcome: "not-applicable",
-    condition: { coreLine: 2175, condition: "" },
     evidence: [
       {
         source: "Client stream listing, stream metadata and records page",
@@ -765,7 +764,6 @@ const snapshotCase: FamilyCase<"resources"> = {
       // session's pages only to a snapshot it took. A decoded first page without the array has none to repeat.
       return whenFreshnessAbsent(SNAPSHOT_RECORDS, {
         outcome: "not-applicable",
-        condition: { coreLine: 2175, condition: "" },
         evidence: [
           {
             source: "The first page of a client sync session",
