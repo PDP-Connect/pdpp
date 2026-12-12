@@ -2158,7 +2158,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
     };
   }),
 
-  defineAuthorizationCase(LOCALIZED_DISPLAY_RECORDS, "localized-display-binding", async (family) => {
+  // AS-34d is cited here but stays Not run until the target supplies earlier-step display evidence (TARGET_INPUTS).
+  defineAuthorizationCase([...LOCALIZED_DISPLAY_RECORDS, "AS-34d"], "localized-display-binding", async (family) => {
     const client = await oauth(family);
     // The declaration publisher supplies the language versions this case reads back.
     await family.controls?.setLocalizedDeclarationName?.(
