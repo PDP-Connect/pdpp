@@ -50,7 +50,7 @@ Clauses enumerated: **792**.
 | Without a case · deployment-review | **30** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **470** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **471** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,7 +58,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 374 | 105 | 244 | 25 |
+| authorization-server | 374 | 104 | 245 | 25 |
 | resource-server | 201 | 27 | 165 | 9 |
 | client | 132 | 44 | 86 | 2 |
 
@@ -523,7 +523,7 @@ Resolves each request as Request resolution defines before final approval. Treat
 | `6.15-14` | 1268 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum` | — | — |
 | `6.15-16` | 1270 | MUST | black-box-http | `AS-53/minimum-validates-field-members-and-ceiling`<br>`AS-53/minimum-validates-time-window-and-capability`<br>`AS-53/unmet-required-field-minimum-denies` | — | — |
 | `6.15-17` | 1270 | MUST | black-box-http | `AS-52/private-review-finishes-before-client-denial`<br>`AS-53/unmet-required-field-minimum-denies` | authorization-server · sample. Other minimum checks (time window, capability) are other instances of applying the privacy boundary to a check.<br>Covers public minimum syntax and separate authenticated ineligibility. Use a privately accepted declaration whose minimum cannot be met to observe this combined path. | [authorization-minima](#authorization-minima) |
-| `6.15-18` | 1270 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum`<br>`AS-53/minimum-ignores-collection-completeness` | — | — |
+| `6.15-18` | 1270 | MUST | black-box-http | `AS-53/empty-stream-permission-minimum`<br>`AS-53/minimum-ignores-collection-completeness` | authorization-server · statement. Whether the minimum decision reads completeness or collection status is internal; the AS must state the inputs its decision reads.<br>The tested empty stream still issues the allowed minimum. Review the decision trace for independence from collection status and completeness, and compare those fixture states separately. | [authorization-minima](#authorization-minima) |
 | `6.15-19` | 1262 | MUST | black-box-http | `AS-53/instant-minimum-keeps-exact-window` | authorization-server · statement. How the AS stores and reads back a minimum bound unchanged is internal; the AS must state its storage of bounds.<br>Checks a matched exact approval and refusal one nanosecond inside either bound of a required stream. Other date-time forms, calendar windows and optional minima remain unobserved. Verify lexical preservation with an independent read of the retained minimum. | [exact-authorization-minimum-bounds](#exact-authorization-minimum-bounds) |
 | `6.16-1` | 1274 | MUST | black-box-http | `AS-45/owner-narrowing-does-not-accept-new-recipient-terms` | authorization-server · sample. Purpose-change and standing-term variants are other instances of the same no-acceptance rule.<br>Exercises a proposed retention change for which the recipient supplies no acceptance. Repeat for a purpose change, capability-only advertisement, standing terms, and successful acceptance before revised review. | [recipient-authority](#recipient-authority) |
 | `6.16-2` | 1274 | MUST | black-box-http | `AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence` | authorization-server · sample. Standing terms and conflicting request terms are other instances of the same resolution rule.<br>Uses recipient terms from the current request and observes final review. Repeat with independently authorized, versioned standing terms and conflicting request terms. | [recipient-authority](#recipient-authority) |
@@ -3302,6 +3302,7 @@ own evidence record and leaves the automated result unchanged.
 - [`6.15-9` (line 1262)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server
 - [`6.15-10` (line 1262)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server
 - [`6.15-17` (line 1270)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server
+- [`6.15-18` (line 1270)](../../packages/conformance-suite/spec/spec-core.md#explicit-authorization-minima) — authorization-server
 
 ### exact-authorization-minimum-bounds
 

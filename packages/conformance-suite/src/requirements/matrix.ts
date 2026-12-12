@@ -5305,7 +5305,16 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#explicit-authorization-minima",
     applicability: "always",
     observable: "black-box-http",
+    partial: {
+      "authorization-server": {
+        scope: "statement",
+        reason:
+          "Whether the minimum decision reads completeness or collection status is internal; the AS must state the inputs its decision reads.",
+      },
+    },
     caseIds: ["AS-53/empty-stream-permission-minimum", "AS-53/minimum-ignores-collection-completeness"],
+    gapNote:
+      "The tested empty stream still issues the allowed minimum. Review the decision trace for independence from collection status and completeness, and compare those fixture states separately.",
   },
   {
     clauseId: "6.15-19",
