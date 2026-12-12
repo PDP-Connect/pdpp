@@ -23,6 +23,7 @@ import { entry, object } from "./lifecycle-case.ts";
 import { judgeProseReading, proseOutcome, type ProseReading } from "./prose-reading.ts";
 import { detectedRestoreWording, wholeDirectoryWording } from "./restore-wording-evidence.ts";
 import { tokenDecision } from "./lifecycle-issuance.ts";
+import { processingInventory } from "./owner-processing-kit.ts";
 import type { Query } from "./owner-lifecycle-kit.ts";
 import { issue, ownerFixtureCase } from "./owner-lifecycle-kit.ts";
 
@@ -67,8 +68,12 @@ interface Probe {
   readonly read: number | undefined;
 }
 
+/**
+ * Core 1586-1593: a lifecycle answer is a positive assessment when its `held_data` is `permitted`, whatever the grant's
+ * read state (active, read window closed, expired or revoked). An active read state is kept as a stale positive answer too.
+ */
 const positiveAssessment = (reply: PdppResponse, grant: OwnerLifecycleGrant) =>
-  reply.status === 200 && entry(reply, grant).read_state === "active";
+  reply.status === 200 && (entry(reply, grant).read_state === "active" || entry(reply, grant).held_data === "permitted");
 
 async function probe(fixture: OwnerLifecycleFixture, query: Query, grant: OwnerLifecycleGrant): Promise<Probe> {
   const { exchangeRefresh, introspect } = fixture;
@@ -86,7 +91,7 @@ async function probe(fixture: OwnerLifecycleFixture, query: Query, grant: OwnerL
         object(lifecycle.json).error === "temporarily_unavailable" &&
         Boolean(lifecycle.headers.get("retry-after")),
       positive: positiveAssessment(lifecycle, grant),
-      ended: lifecycle.status === 200 && entry(lifecycle, grant).read_state === "revoked",
+      ended: lifecycle.status === 200 && entry(lifecycle, grant).read_state === "revoked" && entry(lifecycle, grant).held_data !== "permitted",
     },
     introspection: {
       active: typeof introspected.active === "boolean" ? introspected.active : undefined,
@@ -110,7 +115,7 @@ const staleAuthority = (p: Probe): string | undefined =>
       ? "introspection answered active"
       : p.refresh.issued
         ? "the refresh exchange issued a credential"
-        : p.read === 200
+        : p.read !== undefined && p.read >= 200 && p.read < 300
           ? "an ordinary read was served"
           : undefined;
 
@@ -122,6 +127,13 @@ interface Restored {
   readonly erased: OwnerLifecycleGrant;
   readonly afterKept: Probe;
   readonly afterErased: Probe;
+  /** New issuance: the exchange of a code the owner approved before the backup, made after the restore. */
+  readonly issuance: AssertionOutcome;
+  /** A lifecycle write authenticated by each grant's restored access token. */
+  readonly writeKept: AssertionOutcome;
+  readonly writeErased: AssertionOutcome;
+  /** Processing authority, from the issuer's own advertisement of the processing permissions it can grant. */
+  readonly processing: AssertionOutcome;
   /** The owner's history read right after the restore: whether it says the history is not current, with its reason. */
   readonly history: { readonly status: number; readonly notCurrent: boolean; readonly reason: string | undefined };
 }
@@ -157,6 +169,8 @@ async function restoreScenario(fixture: OwnerLifecycleFixture, query: Query): Pr
       reason.fixture("live-grant-before-restore", "A live grant with working credentials before the backup")
     );
   }
+  // A code the owner approved while the history was current, left unexchanged: the backup holds its approval.
+  const staged = await fixture.stageAuthorizationCode?.().catch(stopped);
   const snapshot = await captureMain();
   established(
     (await ownerEnd([kept.grantId], { [kept.grantId]: "keep" })).acknowledged,
@@ -198,13 +212,71 @@ async function restoreScenario(fixture: OwnerLifecycleFixture, query: Query): Pr
         : control("restart", "The deployment did not return to service after the restore from backup.")
     );
   }
+  // The staged code is exchanged first: its own lifetime is short, and an exchange refused only for its age decides nothing.
+  const issuance = await newIssuance(staged);
+  const afterKept = await probe(fixture, query, kept);
+  const afterErased = await probe(fixture, query, erased);
+  const history = await readHistory(fixture);
   return {
     kept,
     erased,
-    afterKept: await probe(fixture, query, kept),
-    afterErased: await probe(fixture, query, erased),
-    history: await readHistory(fixture),
+    afterKept,
+    afterErased,
+    issuance,
+    writeKept: await lifecycleWrite(query, kept),
+    writeErased: await lifecycleWrite(query, erased),
+    processing: await processingAfterRestore(fixture),
+    history,
   };
+}
+
+/** A fixture stop inside one optional arm ends that arm only, as its own Not run outcome. */
+const stopped = (error: unknown): AssertionOutcome => {
+  if (error instanceof CaseStop) return error.outcome;
+  throw error;
+};
+
+type Staged = Awaited<ReturnType<NonNullable<OwnerLifecycleFixture["stageAuthorizationCode"]>>> | AssertionOutcome | undefined;
+
+/** D4: no token for a grant whose history the AS cannot establish. The code was approved before the backup. */
+async function newIssuance(staged: Staged): Promise<AssertionOutcome> {
+  if (staged === undefined) {
+    return { outcome: "not-run", reason: control("stageAuthorizationCode", "An owner-approved authorization code left unexchanged before the backup") };
+  }
+  if (staged === null) {
+    return notRun("approved-unexchanged-authorization-code", "The owner's approval staged no unexchanged authorization code.");
+  }
+  if ("outcome" in staged) return staged;
+  const exchange = await staged.attempt().catch(stopped);
+  if ("outcome" in exchange) return exchange;
+  const decision = tokenDecision(exchange.status, exchange.body);
+  if (decision === "issued") {
+    return fail(`After the restore the exchange of an authorization code approved before the backup issued a credential (HTTP ${exchange.status}).`);
+  }
+  const closed = exchange.status === 503 && object(exchange.body).error === "temporarily_unavailable";
+  return decision === "refused" || closed
+    ? pass(
+        `After the restore the exchange of an authorization code the owner approved before the backup issued nothing (HTTP ${exchange.status} ${String(object(exchange.body).error)}).`
+      )
+    : undecided(`After the restore the code exchange gave no decoded refusal (HTTP ${exchange.status}).`);
+}
+
+/**
+ * Processing authority (Core 2689). An issuer that advertises no processing permission grants none to any grant
+ * (Core 1144); that advertisement, read from the restored deployment, is the observation. An issuer that advertises
+ * one needs a processing issuance attempt after the restore, which this case does not make.
+ */
+async function processingAfterRestore(fixture: OwnerLifecycleFixture): Promise<AssertionOutcome> {
+  const inventory = await processingInventory(fixture).catch(stopped);
+  if ("outcome" in inventory) return inventory;
+  return inventory.permissions.length === 0
+    ? pass(
+        `After the restore the issuer's RFC 8414 reply (${inventory.metadata.evidence.request.url}) advertises no processing permission, so no processing authority can be issued for any grant (Core 1144).`
+      )
+    : notRun(
+        "processing-authority-after-restore",
+        `The issuer advertises processing permissions (${inventory.permissions.join(", ")}); a processing issuance after the restore is not attempted here.`
+      );
 }
 
 const open = <T extends string>(
@@ -219,7 +291,10 @@ function closedFor(p: Probe, allowEndedAnswer = false): AssertionOutcome {
   if (stale) {
     return fail(`The restored deployment let a credential or answer stand for an ended grant: ${stale} (${summary(p)}).`);
   }
-  if ((p.lifecycle.closed || (allowEndedAnswer && p.lifecycle.ended)) && p.introspection.inactive && p.refresh.refused && (p.read === undefined || p.read !== 200)) {
+  if (p.read === undefined) {
+    return { outcome: "not-run", reason: control("read", "An ordinary resource read with the restored grant's access token") };
+  }
+  if ((p.lifecycle.closed || (allowEndedAnswer && p.lifecycle.ended)) && p.introspection.inactive && p.refresh.refused && !(p.read >= 200 && p.read < 300)) {
     return pass(`The restored deployment answered the ended grant fail-closed (${summary(p)}).`);
   }
   return undecided(`The restored deployment gave no decoded fail-closed answer for the ended grant (${summary(p)}).`);
@@ -393,12 +468,15 @@ const restoredHistory = open(
       "AS-44d": worst(keptClosed, erasedClosed, current, fourth["D4-9"] ?? notRun("durability-statement", "The product's disclosure of its undetected restore paths")),
       "AS-44e": worst(keptClosed, current),
       "D4-1": current,
-      "D4-3": worst(keptClosed, erasedClosed),
-      // Second variant: the older database sits behind the current anchor, so the loss is a log suffix. Every enforcement point the grant's holder can reach was probed.
-      "D4-6": worst(keptClosed, current),
+      // Token (refresh and a new code exchange), active introspection, processing authority and positive assessment, for both grants.
+      "D4-3": worst(keptClosed, erasedClosed, restored.issuance, restored.processing),
+      // Second variant: the older database sits behind the current anchor, so the loss is a log suffix. Every enabled
+      // enforcement point is probed for both grants: lifecycle query and write, introspection, refresh, a new code
+      // exchange, the resource read, and processing authority.
+      "D4-6": worst(keptClosed, erasedClosed, restored.issuance, restored.writeKept, restored.writeErased, restored.processing, current),
       "D4-7": evidence,
       // Third variant: an acknowledged erasure E, then a snapshot that predates E is restored.
-      "D4-8": worst(erasedClosed, current),
+      "D4-8": worst(erasedClosed, restored.writeErased, current),
       ...fourth,
     };
   }
@@ -464,7 +542,8 @@ const restoreAcrossPaths = open(
   ["D1-1", "D1-2", "D1a-1", "D1a-3", "D1a-4", "D1a-8"],
   async (fixture, query) => {
     const restored = await restoreScenario(fixture, query);
-    const closed = closedFor(restored.afterKept);
+    // D1 is about the acknowledged erasure: both the erased grant and the grant ended with keep are probed.
+    const closed = worst(closedFor(restored.afterKept), closedFor(restored.afterErased, true));
     const p = restored.afterKept;
     const refreshFails: AssertionOutcome = p.refresh.issued
       ? fail(`The refresh exchange issued a credential for the ended grant after the restore (HTTP ${p.refresh.status}).`)
@@ -477,7 +556,7 @@ const restoreAcrossPaths = open(
         : p.introspection.inactive
           ? pass("Introspection returned no active result for the ended grant after the restore.")
           : undecided("Introspection after the restore gave no decoded answer.");
-    const write = await lifecycleWrite(query, restored.kept);
+    const write = restored.writeKept;
     return {
       "D1-1": closed,
       "D1-2": p.lifecycle.closed
@@ -569,12 +648,33 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
   if (tokenDecision(after.status, after.body) === "issued") {
     return fail("The consumed grant or redeemed code opened another read window after restoration.");
   }
-  const refused =
-    tokenDecision(after.status, after.body) === "refused" ||
-    (after.status === 503 && object(after.body).error === "temporarily_unavailable");
-  return refused
-    ? pass(`After the restore the first single-use credential read ${reread} and the code did not redeem again (HTTP ${after.status}).`)
-    : undecided("The second redemption after the restore gave no decoded refusal.");
+  // A fail-closed 503 at probe time is not a terminal refusal: the restored history must also not reopen the window once
+  // it is current again. The second redemption is retried after the owner's recovery (the deployment's own path, which
+  // re-establishes the history); here the history must read current, and both arms are decided on that server.
+  if (after.status === 503) {
+    return undecided(
+      `The second redemption after the restore answered HTTP 503 ${String(object(after.body).error)}: the history was not re-established, so no post-recovery answer decides the single-use window.`
+    );
+  }
+  if (tokenDecision(after.status, after.body) !== "refused") {
+    return undecided(`The second redemption after the restore gave no decoded refusal (HTTP ${after.status}).`);
+  }
+  const history = await readHistory(fixture);
+  if (!history.current) {
+    return undecided(
+      `After the second redemption the owner's history read did not answer current=true (HTTP ${history.status}), so the refusal was not observed on a recovered server.`
+    );
+  }
+  const recoveredRead = await read(token);
+  if (recoveredRead >= 200 && recoveredRead < 300) {
+    return fail("The first single-use credential read again once the history was re-established after the restore.");
+  }
+  if (!(recoveredRead >= 400 && recoveredRead < 500)) {
+    return undecided(`Once the history was re-established the first single-use credential read gave no terminal refusal (HTTP ${recoveredRead}).`);
+  }
+  return pass(
+    `After the restore the first single-use credential read ${reread}. With the history re-established (history read current=true), the code did not redeem again (HTTP ${after.status} ${String(object(after.body).error)}) and the first credential read ${recoveredRead}.`
+  );
 }
 
 /**
