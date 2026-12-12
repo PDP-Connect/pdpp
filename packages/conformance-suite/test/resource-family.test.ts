@@ -1300,7 +1300,10 @@ test("a fault in one blob exchange leaves the other blob case's records passing"
   }
 });
 
-test("client DELETE rejects an error with an invalid Core status and type pair", async () => {
+// Core 2400-2403: the status is authoritative and a malformed or status-incompatible error type or code is opaque, so
+// RS-1 (209a07a8ba) judges the client DELETE by its settled 4xx status. The type and code pair is judged by RS-6 and
+// 8.L2429a on the error-table probes.
+test("a client DELETE refused with an error whose type and code do not fit the status still passes RS-1 on the status", async () => {
   await behind(
     (peer) => ({
       edit: ({ method, headers }, answer) =>
@@ -1320,7 +1323,23 @@ test("client DELETE rejects an error with an invalid Core status and type pair",
     }),
     async (family) => {
       const result = await runLegacyFamilyCase(byId("RS-1"), { families: { resources: family } });
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
+  );
+});
+
+test("a client DELETE that succeeds fails RS-1", async () => {
+  await behind(
+    (peer) => ({
+      edit: ({ method, headers }, answer) =>
+        method === "DELETE" && headers.authorization !== `Bearer ${peer.ownerToken}`
+          ? { ...answer, status: 204, body: "" }
+          : answer,
+    }),
+    async (family) => {
+      const result = await runLegacyFamilyCase(byId("RS-1"), { families: { resources: family } });
       assert.equal(result.outcome, "fail", JSON.stringify(result));
+      assert.ok(result.detail.includes("client DELETE"), result.detail);
     }
   );
 });
@@ -1406,7 +1425,7 @@ test("a client DELETE refusal passes RS-1 without body request_id, because Core 
   );
 });
 
-test("a client DELETE refusal fails RS-1 when it carries the wrong error code", async () => {
+test("a client DELETE refusal with a wrong error code still passes RS-1, because the status decides (Core 2400-2403)", async () => {
   await behind(
     {
       edit: ({ method }, answer) => {
@@ -1419,8 +1438,7 @@ test("a client DELETE refusal fails RS-1 when it carries the wrong error code", 
     },
     async (family) => {
       const result = await runLegacyFamilyCase(byId("RS-1"), { families: { resources: family } });
-      assert.equal(result.outcome, "fail");
-      assert.ok(result.detail.includes("client DELETE"));
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
     }
   );
 });
@@ -1506,12 +1524,6 @@ test("the Core-only case decides from the published metadata, and withholds the 
           ],
         }),
       },
-      {
-        resource: (body: Record<string, unknown>) => ({
-          ...body,
-          capabilities: { "https://example.test/profile/search": true },
-        }),
-      },
     ]) {
       // biome-ignore lint/performance/noAwaitInLoops: one front at a time
       const mismatch = await run(publishing(edits));
@@ -1519,6 +1531,15 @@ test("the Core-only case decides from the published metadata, and withholds the 
       assert.equal(mismatch.reason.code, "fixture:installed-profile-mismatch", JSON.stringify(mismatch));
       assert.ok(mismatch.reason.text.includes("[]"), mismatch.reason.text);
     }
+    // A `capabilities` member on a deployment whose inventory independently shows no extension is the Core 2056 breach
+    // whatever it lists (d92e2b4e3c): the field under test does not redefine the declared configuration.
+    const listed = await run(
+      publishing({
+        resource: (body) => ({ ...body, capabilities: { "https://example.test/profile/search": true } }),
+      })
+    );
+    assert.equal(listed.outcome, "fail", JSON.stringify(listed));
+    assert.ok(listed.detail.includes("Core 2056"), listed.detail);
     // An authorization server that publishes no metadata leaves the installed set underivable.
     const unreadable = await run(publishing({ authorizationServer: () => ({}) }));
     assert.equal(unreadable.outcome, "not-run", JSON.stringify(unreadable));

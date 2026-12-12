@@ -619,6 +619,12 @@ export function createFixtureResources(
       resourceError(response, 403, "grant_stream_not_allowed");
       return;
     }
+    // A source that no longer declares the granted stream has nothing to read it by.
+    const source = declarations.find(({ id }) => id === grant.source.id);
+    if (source && !source.streams.some(({ name }) => name === selected.name)) {
+      resourceError(response, 404, "not_found");
+      return;
+    }
     serveStream(url, path, grant, selected, response, contract);
   }
 
