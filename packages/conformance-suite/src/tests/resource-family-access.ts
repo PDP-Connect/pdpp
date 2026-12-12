@@ -981,10 +981,19 @@ async function ownerSingleExpansion(family: ResourcesFamily): Promise<AssertionO
     seen.lacks(reason.control("resources.ownerToken", "An owner token to read the stream's declared expansions."));
     return seen.outcome();
   }
-  const metadata = await seen.get(family, `/streams/${encodeURIComponent(stream)}`, { token: owner });
-  const declared = rows(object(object(metadata.json).query).expand)
-    .map((entry) => object(entry).name)
-    .find((name): name is string => typeof name === "string");
+  const declaredIn = (reply: PdppResponse) =>
+    rows(object(object(reply.json).query).expand)
+      .map((entry) => object(entry).name)
+      .find((name): name is string => typeof name === "string");
+  let metadata = await seen.get(family, `/streams/${encodeURIComponent(stream)}`, { token: owner });
+  // A deployment that declares no expandable relation is given one through its ordinary declaration route, so the owner
+  // read of a declared relation is observed rather than assumed absent. A refused declaration leaves the leg unarranged.
+  if (metadata.status === 200 && declaredIn(metadata) === undefined && family.declareExpansion) {
+    if (await family.declareExpansion()) {
+      metadata = await seen.get(family, `/streams/${encodeURIComponent(stream)}`, { token: owner });
+    }
+  }
+  const declared = declaredIn(metadata);
   if (metadata.status !== 200 || declared === undefined) {
     seen.lacks(
       reason.fixture(
@@ -1014,6 +1023,19 @@ async function ownerSingleExpansion(family: ResourcesFamily): Promise<AssertionO
     "An owner single-record read expanded the declared relation.",
     "An owner single-record read did not expand the declared relation.",
     "A reply to the owner single-record expansion request"
+  );
+  // Core 1319: an owner read that names a relation nothing declares is refused 400 invalid_expand.
+  const undeclared = await seen.get(
+    family,
+    `/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(row.id)}`,
+    { token: owner, query: { instance_id: row.instance_id, "expand[]": `${declared}-undeclared` } }
+  );
+  seen.expectResponse(
+    undeclared,
+    undeclared.status === 400 && errorOf(undeclared).code === "invalid_expand",
+    "An owner read naming an undeclared relation was refused as invalid_expand.",
+    "An owner read naming an undeclared relation was not refused as 400 invalid_expand.",
+    "A reply to the undeclared owner expansion request"
   );
   return seen.outcome();
 }
