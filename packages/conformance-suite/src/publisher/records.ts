@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// How each of the 72 publisher and collection-runtime rule records ends. A record ends as a check (a registered case
+// How each publisher and collection-runtime rule record ends. A record ends as a check (a registered case
 // reads the actor's artefact, and a reference twin that breaks the rule fails it), a statement the actor signs (the
 // rule's own text is what is signed, and the suite's own text says why no artefact shows it), a permission that needs
 // no test, or a maintainers' row (a test would ask more than Core defines). Nothing here changes how the suite plans
@@ -66,13 +66,6 @@ export const PUBLISHER_RECORDS: readonly PublisherRecord[] = [
     "4.6-9a"
   ),
   ...permission("4.6-1b"),
-  // The profile-defined write interface the runtime writes through; the resources family observes it.
-  ...check(
-    "4.2-2a/append-only-conflict-producer-and-owner",
-    "Registered resources-family case on captured producer and owner exchanges; fault twins in test/pdpp-suite-partial-rs-distinct.test.ts",
-    "4.2-2a",
-    "4.2-2b"
-  ),
   ...statement("S10-credential-handling-1", "S10-connector-trust-1"),
   // Profile publisher.
   ...permission("4.6-14", "4.7-32", "6.R1112-4", "8.L2016c"),

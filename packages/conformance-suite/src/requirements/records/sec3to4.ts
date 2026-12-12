@@ -87,7 +87,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "isolated-control",
     id: "4.2-2a",
     level: "must",
-    role: "collection-runtime",
+    role: "resource-server",
     text: "Differing `data` is a conflict: a profile-defined ingest or write interface that receives one MUST report the conflict to the producer and SHOULD make it visible to the owner.",
     trigger: {
       kind: "core-condition",
@@ -100,7 +100,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "isolated-control",
     id: "4.2-2b",
     level: "should",
-    role: "collection-runtime",
+    role: "resource-server",
     text: "Differing `data` is a conflict: a profile-defined ingest or write interface that receives one MUST report the conflict to the producer and SHOULD make it visible to the owner.",
     trigger: {
       kind: "core-condition",

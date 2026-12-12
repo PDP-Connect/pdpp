@@ -74,25 +74,30 @@ test("append-only conflict judges producer and owner separately, with shape-only
   assert.equal(legacyOutcomeName(noOwner["4.2-2b"]?.outcome), "not-verified");
 });
 
-test("an assessed collection runtime receives two independently attributed plan entries", () => {
+test("only the receiving resource server gets the two append-only conflict checks", () => {
   const records = CORE_RECORDS.filter((record) => ["4.2-2a", "4.2-2b"].includes(record.id));
   const cases = registeredFamilyCases().filter((item) => records.some((record) => record.id === item.requirement.id));
-  const opts = { roles: ["collection-runtime"], artifacts: ["collection-runtime"], records, notTested: [] } as const;
-  const before = buildAssessmentPlan({
-    ...opts,
-    cases: cases.filter((item) => !item.caseId.startsWith(APPEND_ONLY_CONFLICT_CASE.caseId)),
+  const producer = buildAssessmentPlan({
+    roles: ["collection-runtime"],
+    artifacts: ["collection-runtime"],
+    records,
+    cases,
+    notTested: [],
   });
-  const after = buildAssessmentPlan({ ...opts, cases });
-  assert.equal(before.entries.filter((item) => item.kind === "gap").length, 2);
-  assert.equal(after.entries.filter((item) => item.kind === "gap").length, 0);
-  for (const entry of after.entries) {
-    assert.equal(entry.kind, "cases");
-    if (entry.kind === "cases") {
-      assert.deepEqual(
-        entry.cases.map((item) => item.caseId),
-        [`${APPEND_ONLY_CONFLICT_CASE.caseId}@${entry.record.id}`]
-      );
-    }
+  assert.deepEqual(producer.entries, []);
+  assert.deepEqual(producer.outOfScope, records);
+
+  const receiver = buildAssessmentPlan({ roles: ["resource-server"], records, cases, notTested: [] });
+  assert.deepEqual(
+    receiver.entries.map(({ record }) => record.id),
+    ["4.2-2a", "4.2-2b"]
+  );
+  for (const entry of receiver.entries) {
+    assert.ok(entry.kind === "cases");
+    assert.deepEqual(
+      entry.cases.map((item) => item.caseId),
+      [`${APPEND_ONLY_CONFLICT_CASE.caseId}@${entry.record.id}`]
+    );
   }
 });
 

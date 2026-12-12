@@ -89,8 +89,8 @@ test("fx20 requirement records split duties at their evidence boundaries", () =>
   assert.ok(triggerCondition("6.R1090-5b").includes("outside Appendix A"));
   assert.equal(requirementRecord("5.5-4").role, "declaration-publisher");
   assert.equal(requirementRecord("6.8-12b").role, "client");
-  assert.equal(requirementRecord("4.2-2a").role, "collection-runtime");
-  assert.equal(requirementRecord("4.2-2b").role, "collection-runtime");
+  assert.equal(requirementRecord("4.2-2a").role, "resource-server");
+  assert.equal(requirementRecord("4.2-2b").role, "resource-server");
   assert.equal(requirementRecord("4.3-1").trigger.kind, "core-condition");
   assert.ok(triggerCondition("4.3-1").includes("stored record version has a value"));
   assert.equal(requirementRecord("8.4-4a").trigger.kind, "unconditional");

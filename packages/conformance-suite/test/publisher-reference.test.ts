@@ -48,10 +48,10 @@ const observed = await observeAll();
 const findingsOf = (document: string) =>
   Object.values(observed[document]?.results ?? {}).flatMap(({ findings }) => Object.entries(findings));
 
-test("the 72 publisher and runtime records each end exactly once, and the table is current", () => {
+test("the 70 publisher and runtime records each end exactly once, and the table is current", () => {
   const ids = PUBLISHER_RECORDS.map(({ id }) => id);
-  assert.equal(ids.length, 72);
-  assert.equal(new Set(ids).size, 72);
+  assert.equal(ids.length, 70);
+  assert.equal(new Set(ids).size, 70);
   for (const id of ids) {
     const record = CORE_RECORDS.find((entry) => entry.id === id);
     assert.ok(record, `${id} is a catalog record`);
@@ -62,7 +62,6 @@ test("the 72 publisher and runtime records each end exactly once, and the table 
 
 test("a record that ends as a check is decided by a finding of a reference target, and the twin of it fails", () => {
   for (const { id, ending, caseId } of PUBLISHER_RECORDS) {
-    // 4.2-2a and 4.2-2b are decided by a resources-family case; its twins are in pdpp-suite-partial-rs-distinct.test.ts.
     if (ending !== "check" || !caseId?.startsWith("publisher/")) {
       continue;
     }
