@@ -2355,8 +2355,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
         accepted,
         locale,
         language: expected.language,
-        shown: surfaces?.shown,
-        matched: surfaces !== undefined && isDeepStrictEqual(surfaces.shown, expected),
+        // The language the AS chose is the tag on the label its review states (the artifact); the owner page marks no language
+        // of its own, so the page supplies the text the owner was shown, which must be that label's text.
+        shown: surfaces?.artifact,
+        matched:
+          surfaces !== undefined &&
+          isDeepStrictEqual(surfaces.artifact, expected) &&
+          surfaces.shown?.text === expected.text,
       })),
       "FR",
       (await discovery(family)).ui_locales_supported
