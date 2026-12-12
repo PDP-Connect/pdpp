@@ -4440,7 +4440,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1820,
+      condition: "A replica or restored store may be unable to show that it includes those events",
+    },
     text: "Queried after the originally scheduled time, the replica returns the authoritative effective instruction or `temporarily_unavailable`, never the old `effective_at` or `stop_use_by`.",
   },
   {
