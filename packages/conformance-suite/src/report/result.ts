@@ -258,6 +258,11 @@ export interface AssertionPlanItem {
   /** Selected only by a hosted deployment that assesses this part of a Core duty. */
   readonly hostedClientOnly?: true;
   /**
+   * Run and reported as supporting evidence, never as a decider: a record whose only cases are supporting ones is
+   * uncovered, and a supporting case beside a deciding one adds nothing to the record's verdict.
+   */
+  readonly supportingOnly?: true;
+  /**
    * Set when this item is a legacy case the clause matrix links to the record
    * (`caseId` is then `<legacy caseId>@<record id>`). A sampled case can
    * pass with evidence of its examples. A case filed under another role

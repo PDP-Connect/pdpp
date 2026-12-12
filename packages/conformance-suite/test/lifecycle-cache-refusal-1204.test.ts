@@ -15,6 +15,7 @@ import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployme
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import { labelHistoryLossVerdict } from "../src/tests/lifecycle-durability.ts";
+import { declaredAbsenceOnlyForNotRun } from "../src/tests/lifecycle-case.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Read = Awaited<ReturnType<LifecycleIntrospectionProbe["read"]>>;
@@ -311,4 +312,38 @@ it("the moved-clock label names the control and, for a case that registers its o
   const registered = labelHistoryLossVerdict(passed, "movable clock (libfaketime preload)", { registeredKind: true });
   assert.equal(registered.outcome === "pass" ? registered.observation?.kind : "not-a-pass", undefined);
   assert.match(JSON.stringify(registered), /Isolated control: movable clock \(libfaketime preload\)\./u);
+});
+
+// A declaration never replaces a reading: where the deployment offers the hold, the case observes, whatever it declares.
+for (const [suffix, capability] of [
+  ["D1a-late-positive-introspection-cannot-authorize-signed-blob", "signed-blobs"],
+  ["D1a-late-positive-introspection-cannot-authorize-records", "introspection-cache"],
+] as const) {
+  it(`${suffix} still observes when ${capability} is declared absent and the hold is offered`, async () => {
+    const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+    assert.ok(scenario);
+    const target = targetWith((read) => read);
+    const deployment = target.lifecycleDeployment;
+    assert.ok(deployment);
+    const declared: TargetAdapter = {
+      ...target,
+      lifecycleDeployment: {
+        ...deployment,
+        capabilities: { [capability]: { supported: false, source: "packages/x/y.ts:1: declared absent" } },
+      },
+    };
+    const result = await runCase(scenario, makeContext(declared, []));
+    assert.notEqual(legacyOutcomeName(result.outcome), "not-applicable", JSON.stringify(result));
+    assert.equal(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result));
+  });
+}
+
+it("a declared absence replaces a not-run and nothing else", () => {
+  const absent = { outcome: "not-applicable", detail: "declared" } as unknown as CaseVerdict;
+  const stillRun = { outcome: "not-run", reason: { code: "control", text: "x" } } as unknown as CaseVerdict;
+  assert.equal(declaredAbsenceOnlyForNotRun(stillRun, absent), absent);
+  assert.equal(declaredAbsenceOnlyForNotRun(stillRun, undefined), stillRun);
+  for (const measured of [pass([]) as CaseVerdict, { outcome: "fail", detail: "d" } as unknown as CaseVerdict]) {
+    assert.equal(declaredAbsenceOnlyForNotRun(measured, absent), measured);
+  }
 });

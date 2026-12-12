@@ -9,7 +9,7 @@ import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runn
 import { reason } from "../report/verdict.ts";
 import { firstMissing } from "./first-missing.ts";
 import { T0 } from "./held-data.ts";
-import { capabilityAbsent, deploymentCase, lifecycleCase, object, recorded, restoreFromBackup } from "./lifecycle-case.ts";
+import { capabilityAbsent, declaredAbsenceOnlyForNotRun, deploymentCase, lifecycleCase, object, recorded, restoreFromBackup } from "./lifecycle-case.ts";
 import { labelHistoryLossVerdict } from "./lifecycle-durability.ts";
 import { MARGIN_MS, missingLifetime, sleepUntil, usableLifetime } from "./real-lifetime.ts";
 
@@ -193,22 +193,21 @@ const lateIntrospection = (surface: "records" | "signed-blob", tokenExpiresFirst
     "D1a. Positive introspection delivered beyond the earlier of token expiry and the original 60 second window cannot authorize the requested RS operation.",
     "protocol-visible",
     async (fixture, _query, deployment) => {
-      const absent = surface === "signed-blob" && capabilityAbsent(deployment, "signed-blobs");
-      if (absent) {
-        return absent;
-      }
       const probe = fixture.introspectionProbe;
       if (!probe?.holdNextPositive) {
-        // Only where the deployment offers no hold: a declared absence, citing its code, never replaces a reading.
-        const declared = capabilityAbsent(deployment, "introspection-cache");
-        if (declared) {
-          return declared;
-        }
-        return notRun(
-          reason.control(
-            "holdNextPositive",
-            "No interception of computed introspection responses on the actual RS read path."
-          )
+        // Only where the deployment offers no hold, so nothing was observed: a declared absence, citing its code,
+        // replaces the not-run and never a reading.
+        const declared =
+          (surface === "signed-blob" && capabilityAbsent(deployment, "signed-blobs")) ||
+          capabilityAbsent(deployment, "introspection-cache");
+        return declaredAbsenceOnlyForNotRun(
+          notRun(
+            reason.control(
+              "holdNextPositive",
+              "No interception of computed introspection responses on the actual RS read path."
+            )
+          ),
+          declared || undefined
         );
       }
       const grantDeadline = T0 + 10 * CACHE_LIMIT;
@@ -283,12 +282,12 @@ const sixtySeconds = lifecycleCase(
     const cacheSeconds = fixture.lifetimes?.positiveCacheSeconds;
     if (!(usableLifetime(cacheSeconds) && cacheSeconds <= CACHE_LIMIT / 1000)) {
       // Only where the deployment gave no lifetime to measure: a declared absence, citing its code, never replaces a reading.
-      return (
-        capabilityAbsent(deployment, "introspection-cache", undefined, NO_POSITIVE_CACHE) ??
+      return declaredAbsenceOnlyForNotRun(
         missingLifetime(
           "positiveCacheSeconds",
           "the positive introspection cache must end within a few seconds, and within the 60 second Core limit."
-        )
+        ),
+        capabilityAbsent(deployment, "introspection-cache", undefined, NO_POSITIVE_CACHE)
       );
     }
     const tokenSeconds = fixture.lifetimes?.accessTokenSeconds;

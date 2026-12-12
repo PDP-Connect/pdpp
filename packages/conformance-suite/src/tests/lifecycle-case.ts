@@ -312,6 +312,14 @@ export function capabilityAbsent(
   });
 }
 
+/**
+ * A declared absence replaces only a verdict that observed nothing. It never replaces a pass, a fail or an
+ * inconclusive reading: `measured` is what the run produced, `absent` what the declaration would say instead.
+ */
+export function declaredAbsenceOnlyForNotRun(measured: CaseVerdict, absent: CaseVerdict | undefined): CaseVerdict {
+  return measured.outcome === "not-run" && absent ? absent : measured;
+}
+
 const HTTP_ENDPOINT = /^https?:\/\//iu;
 function hasUrlControl(value: string): boolean {
   return Array.from(value).some((character) => {
@@ -437,6 +445,27 @@ export function lifecycleProvenance(value: unknown) {
   };
 }
 
+/**
+ * A case's per-record verdicts are read one by one by the report. One that carries no deployment of its own (it has
+ * none, or only a provenance label from an isolated control) is the same deployment's observation, so it names the
+ * same operation, storage and failure-domain surfaces; what it carries itself (kind, provenance) stays.
+ */
+function withRecordObservation(verdict: CaseVerdict, observation: CaseObservation): CaseVerdict {
+  const records = (verdict as { byRecord?: Readonly<Record<string, CaseVerdict>> }).byRecord;
+  if (!records) {
+    return verdict;
+  }
+  return {
+    ...verdict,
+    byRecord: Object.fromEntries(
+      Object.entries(records).map(([id, record]) => [
+        id,
+        record.observation?.deployment ? record : { ...record, observation: { ...observation, ...record.observation } },
+      ])
+    ),
+  } as CaseVerdict;
+}
+
 function scopedLifecycleVerdict(
   verdict: CaseVerdict,
   observation: CaseObservation,
@@ -444,7 +473,7 @@ function scopedLifecycleVerdict(
   incomplete: boolean
 ): CaseVerdict {
   if (verdict.outcome !== "pass") {
-    return { ...verdict, observation };
+    return withRecordObservation({ ...verdict, observation }, observation);
   }
   if (incomplete) {
     return {
@@ -458,7 +487,10 @@ function scopedLifecycleVerdict(
     };
   }
   const provenance = verdict.observation?.provenanceNote ? verdict.observation : lifecycleProvenance(digest);
-  return { ...verdict, observation: { ...observation, ...provenance } };
+  return withRecordObservation({ ...verdict, observation: { ...observation, ...provenance } }, {
+    ...observation,
+    ...provenance,
+  });
 }
 
 export function deploymentCase(

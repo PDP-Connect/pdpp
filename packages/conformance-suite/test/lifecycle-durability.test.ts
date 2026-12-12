@@ -984,3 +984,19 @@ it("a server with no introspection cache passes the clock-rollback case on a ref
   const served = await runCase(scenario, makeContext(noCache(true), []));
   assert.equal(legacyOutcomeName(served.outcome), "fail", legacyDetail(served));
 });
+
+it("every per-record verdict of a deployment case names the deployment's failure domains, labelled or not", async () => {
+  const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/D4-history-loss-pends-owner-action-and-fails-closed")
+  );
+  assert.ok(scenario);
+  const result = (await runCase(scenario, makeContext(createTarget(), []))) as unknown as {
+    byRecord?: Record<string, { observation?: { deployment?: { failureDomains?: readonly string[] }; provenanceNote?: string } }>;
+  };
+  const records = Object.entries(result.byRecord ?? {});
+  assert.ok(records.some(([id]) => id === "7-1739-3"));
+  for (const [id, record] of records) {
+    assert.ok(record.observation?.deployment?.failureDomains?.length, `${id} names no failure domain`);
+  }
+  assert.match(result.byRecord?.["7-1739-3"]?.observation?.provenanceNote ?? "", /^Isolated control:/u);
+});

@@ -273,7 +273,7 @@ function regularEntry(
   if (record.evidenceMethod === "signed-statement") {
     return { kind: "statement-slot", record };
   }
-  const cases = candidates.filter((item) => !item.hostedClientOnly);
+  const cases = candidates.filter((item) => !item.hostedClientOnly && !item.supportingOnly);
   return cases.length ? { kind: "cases", record, cases } : uncoveredEntry(record, reasons);
 }
 

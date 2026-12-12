@@ -134,6 +134,13 @@ export function flattenFamilyCases(
   return cases;
 }
 
+/**
+ * Cases that run and report but never decide a record. The moved-clock quota case jumps wall time inside the product
+ * process to skip a retry wait, which is a clock jump on a wait premise and no isolated control; 7.21-21b closes
+ * only by the real one-hour wait.
+ */
+const SUPPORTING_ONLY_CASES: ReadonlySet<string> = new Set(["7.21-21b/lifecycle-query-quota-holds-under-movable-clock"]);
+
 /** Every registered case, once. A case that cites several records is still one case to run. */
 export function registeredFamilyCaseList(): readonly FamilyCase<keyof FamilyAdapters>[] {
   return flattenFamilyCases(FAMILY_CASES).map(withTargetInputs);
@@ -143,6 +150,10 @@ export function registeredFamilyCaseList(): readonly FamilyCase<keyof FamilyAdap
 export function registeredFamilyCases(): readonly AssertionPlanItem[] {
   const scoped = new Set(HOSTED_CLIENT_PROTOCOL_CASES.map(({ caseId }) => caseId));
   return registeredFamilyCaseList().flatMap((testCase) =>
-    familyPlanItems(testCase).map((item) => (scoped.has(testCase.caseId) ? { ...item, hostedClientOnly: true } : item))
+    familyPlanItems(testCase).map((item) => ({
+      ...item,
+      ...(scoped.has(testCase.caseId) && { hostedClientOnly: true as const }),
+      ...(SUPPORTING_ONLY_CASES.has(testCase.caseId) && { supportingOnly: true as const }),
+    }))
   );
 }
