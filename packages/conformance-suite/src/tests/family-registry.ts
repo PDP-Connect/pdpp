@@ -7,6 +7,7 @@ import { familyPlanItems } from "../harness/runner.ts";
 import type { AssertionPlanItem } from "../report/result.ts";
 import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
+import { OBSERVED_CLIENT_CONSENT_CASES } from "./observed-client-consent.ts";
 import { withTargetInputs } from "./target-inputs.ts";
 
 /**
@@ -18,6 +19,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
   authorization: [],
   heldData: [
     ...HOSTED_CLIENT_PROTOCOL_CASES,
+    ...OBSERVED_CLIENT_CONSENT_CASES,
   ],
   resources: [
   ],
