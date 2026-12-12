@@ -3031,6 +3031,6 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "source-declaration",
     text: "Each selection preset MUST NOT contain the same stream name more than once.",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 1318, condition: "The declaration includes a selection preset" },
   },
 ];

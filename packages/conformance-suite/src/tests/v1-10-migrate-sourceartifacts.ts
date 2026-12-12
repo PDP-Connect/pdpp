@@ -6,6 +6,8 @@ import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { isObject } from "../source/family-oracles.ts";
 
+const requirement = requirementRecord("6.17-1");
+
 function presetStreamNames(declaration: unknown): "duplicate" | "unique" | "unreadable" {
   if (!(isObject(declaration) && Array.isArray(declaration.selection_presets))) {
     return "unreadable";
@@ -35,10 +37,21 @@ export const V1_10_SOURCE_ARTIFACT_CASES: readonly FamilyCase<"sourceArtifacts">
   {
     caseId: "6.17-1/unique-stream-names-per-published-preset",
     family: "sourceArtifacts",
-    requirements: [requirementRecord("6.17-1")],
+    requirements: [requirement],
     run({ declaration }) {
-      const verdict = presetStreamNames(declaration);
       const source = "Parsed source declaration";
+      if (isObject(declaration) && !Object.hasOwn(declaration, "selection_presets")) {
+        const { trigger } = requirement;
+        if (trigger.kind !== "core-condition") {
+          throw new Error("6.17-1 must have a Core condition for selection presets.");
+        }
+        return Promise.resolve({
+          outcome: "not-applicable",
+          condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+          evidence: [{ source, observation: "The published declaration omits selection_presets." }],
+        });
+      }
+      const verdict = presetStreamNames(declaration);
       if (verdict === "duplicate") {
         const observation = "A published selection preset contains the same stream name twice.";
         return Promise.resolve({ outcome: "fail", detail: observation, evidence: [{ source, observation }] });
