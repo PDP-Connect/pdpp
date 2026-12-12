@@ -713,10 +713,29 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
     readonly ownerAfter: boolean | null;
     /** Redacted exchanges from the producer write and the independent owner surface. */
     readonly exchanges?: {
+      /** The answer to the same-key write with different data; its `wire.request.body` is the body as sent. */
       readonly producer?: Evidence;
       readonly ownerBefore?: Evidence;
       readonly ownerAfter?: Evidence;
+      /**
+       * Every owner read that could show the conflict, as captured just before the differing write and again just after
+       * it, the same reads in the same order. The suite decodes the owner's view from these, never from the booleans.
+       */
+      readonly ownerReadsBefore?: readonly Evidence[];
+      readonly ownerReadsAfter?: readonly Evidence[];
     };
+    /**
+     * The fixture the captures are bound to: the instance, the record key, and the `data` of the stored record and of
+     * the same-key write. The suite ties the producer answer to that write and the owner reads to that record.
+     */
+    readonly fixture?: {
+      readonly instanceId: string;
+      readonly key: string;
+      readonly first: unknown;
+      readonly differing: unknown;
+    };
+    /** The profile-defined marks by which an answer names this conflict, such as a flag value. */
+    readonly conflictMarks?: readonly string[];
   } | null>;
   /** Complete deployment inventory of profile-defined ingest or write interfaces. Empty declares that none is offered. */
   readonly profileWriteInterfaces?: {

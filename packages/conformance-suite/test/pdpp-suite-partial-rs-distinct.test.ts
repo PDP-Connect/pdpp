@@ -11,33 +11,72 @@ import { registeredFamilyCases } from "../src/tests/family-registry.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "../src/tests/resource-family-append-only-conflict.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
-const exchange = (method: string, status: number) => ({
+const exchange = (method: string, status: number, body = "{}", sent?: unknown) => ({
   request: { method, url: "https://fixture.invalid/observed", headers: {} },
-  response: { status, headers: {}, body: "{}" },
+  response: { status, headers: {}, body },
+  ...(sent === undefined
+    ? {}
+    : {
+        wire: {
+          request: { body: JSON.stringify(sent), headers: {}, target: "/observed" },
+          response: { body, headers: {} },
+        },
+      }),
 });
 
-type Fault = "producer" | "owner";
+type Fault = "producer" | "owner" | "untied" | "unbound" | "booleans";
 const FIXTURE_VALUES = /sample|original|replacement/u;
-/** The test double serves its own synthetic producer decision and independent owner display state. */
+const KEY = "k-0001";
+const INSTANCE = "instance-a";
+const FIRST = { id: KEY, label: "original-value" };
+const DIFFERING = { id: KEY, label: "replacement-0001" };
+const MARK = "append_only_conflict";
+const read = (url: string, body: string) => ({
+  request: { method: "GET", url, headers: {} },
+  response: { status: 200, headers: {}, body },
+});
+
+/**
+ * The test double serves its own synthetic producer decision and owner display state, with the captures the suite
+ * decodes: the differing write as sent, the producer's answer, and the owner's reads before and after the write.
+ */
 function fixture(fault?: Fault): ResourcesFamily {
   return {
     observeAppendOnlyConflict() {
       const ownerSurface = new Set<string>();
-      const store = new Map([["sample", "original"]]);
-      const ownerBefore = ownerSurface.has("sample");
-      const conflict = store.has("sample") && store.get("sample") !== "replacement";
+      const store = new Map([[KEY, FIRST]]);
+      const ownerBefore = ownerSurface.has(KEY);
+      const shownBefore = [
+        read("https://fixture.invalid/records", JSON.stringify([{ key: KEY, data: store.get(KEY) }])),
+      ];
+      const conflict = store.has(KEY) && JSON.stringify(store.get(KEY)) !== JSON.stringify(DIFFERING);
       if (conflict && fault !== "owner") {
-        ownerSurface.add("sample");
+        ownerSurface.add(KEY);
       }
+      const after = JSON.stringify([
+        { key: KEY, data: store.get(KEY), ...(ownerSurface.has(KEY) ? { flag: MARK } : {}) },
+      ]);
+      const shownAfter = [read("https://fixture.invalid/records", fault === "unbound" ? "[]" : after)];
+      const sent = [{ key: KEY, instance: INSTANCE, data: fault === "untied" ? FIRST : DIFFERING }];
       return Promise.resolve({
         producerReportedConflict: conflict && fault !== "producer",
         ownerBefore,
-        ownerAfter: ownerSurface.has("sample"),
+        ownerAfter: ownerSurface.has(KEY),
         exchanges: {
-          producer: exchange("POST", fault === "producer" ? 200 : 409),
+          producer: exchange(
+            "POST",
+            200,
+            JSON.stringify({ results: [{ outcome: "unchanged", ...(fault === "producer" ? {} : { flag: MARK }) }] }),
+            fault === "booleans" ? undefined : sent
+          ),
           ownerBefore: exchange("GET", 200),
           ownerAfter: exchange("GET", 200),
+          ...(fault === "booleans" ? {} : { ownerReadsBefore: shownBefore, ownerReadsAfter: shownAfter }),
         },
+        ...(fault === "booleans"
+          ? {}
+          : { fixture: { instanceId: INSTANCE, key: KEY, first: FIRST, differing: DIFFERING } }),
+        conflictMarks: [MARK],
       });
     },
   } as ResourcesFamily;
@@ -57,22 +96,37 @@ test("append-only conflict judges producer and owner separately, with shape-only
   ] as const) {
     // biome-ignore lint/performance/noAwaitInLoops: each isolated fault gets an independent fixture.
     const result = await outcomes(fixture(fault));
-    assert.deepEqual([result["4.2-2a"]?.outcome, result["4.2-2b"]?.outcome], expected);
+    assert.deepEqual([result["4.2-2a"]?.outcome, result["4.2-2b"]?.outcome], expected, String(fault));
     assert.doesNotMatch(JSON.stringify(result), FIXTURE_VALUES);
   }
   const missing = await outcomes({} as ResourcesFamily);
   assert.equal(legacyOutcomeName(missing["4.2-2a"]?.outcome), "not-verified");
   assert.equal(legacyOutcomeName(missing["4.2-2b"]?.outcome), "not-verified");
-  const noOwner = await outcomes({
-    observeAppendOnlyConflict: async () => ({
-      producerReportedConflict: false,
-      ownerBefore: false,
-      ownerAfter: null,
-      exchanges: { producer: exchange("POST", 200) },
-    }),
-  } as ResourcesFamily);
-  assert.equal(noOwner["4.2-2a"]?.outcome, "fail");
-  assert.equal(legacyOutcomeName(noOwner["4.2-2b"]?.outcome), "not-verified");
+});
+
+test("the adapter's booleans alone decide neither append-only conflict check", async () => {
+  // Captures without the sent write, the fixture or the owner's reads: the suite has nothing of its own to decode.
+  const result = await outcomes(fixture("booleans"));
+  assert.equal(legacyOutcomeName(result["4.2-2a"]?.outcome), "not-verified");
+  assert.equal(legacyOutcomeName(result["4.2-2b"]?.outcome), "not-verified");
+});
+
+test("a producer answer to a write that is not the same-key write with different data decides nothing", async () => {
+  const result = await outcomes(fixture("untied"));
+  assert.equal(legacyOutcomeName(result["4.2-2a"]?.outcome), "not-verified");
+});
+
+test("owner reads after the write that do not show the fixture record decide nothing", async () => {
+  const result = await outcomes(fixture("unbound"));
+  assert.equal(legacyOutcomeName(result["4.2-2b"]?.outcome), "not-verified");
+});
+
+test("the conflict case judges only the two conflict records, never the duplicate's storage", async () => {
+  // A product that reports the conflict but replaced the stored record still passes 4.2-2a here: storage invariance is
+  // 4.2-1a and 4.2-1b, which this case neither reads nor claims.
+  const result = await outcomes(fixture());
+  assert.deepEqual(Object.keys(result).sort(), ["4.2-2a", "4.2-2b"]);
+  assert.deepEqual(APPEND_ONLY_CONFLICT_CASE.requirements.map(({ id }) => id).sort(), ["4.2-2a", "4.2-2b"]);
 });
 
 test("only the receiving resource server gets the two append-only conflict checks", () => {
