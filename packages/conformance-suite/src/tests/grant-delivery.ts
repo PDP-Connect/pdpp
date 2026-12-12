@@ -14,15 +14,18 @@ import { capabilityAbsent, lifecycleCase, object, recorded } from "./lifecycle-c
 
 const DATA_ACCESS = "https://pdpp.dev/data-access";
 const RECOVERY = "https://pdpp.dev/grant-lifecycle";
-function grantsFrom(body: unknown): readonly Record<string, unknown>[] | undefined {
+/** Decode every member before extracting grants. A recovery token has its own case and never enters this path. */
+export function dataAccessEntries(body: unknown): readonly Record<string, unknown>[] | undefined {
   const details = object(body).authorization_details;
-  if (!(Array.isArray(details) && details.length)) {
-    return undefined;
-  }
-  const entries = details.map(object).filter((entry) => entry.type === DATA_ACCESS);
-  if (entries.length === 0 || entries.some((entry) => grantSchemaViolations(entry.grant).length)) {
-    return undefined;
-  }
+  if (!(Array.isArray(details) && details.length > 0)) return undefined;
+  const entries = details.map(object);
+  if (entries.some((entry) => entry.type !== DATA_ACCESS)) return undefined;
+  return entries;
+}
+
+function grantsFrom(body: unknown): readonly Record<string, unknown>[] | undefined {
+  const entries = dataAccessEntries(body);
+  if (!entries || entries.some((entry) => grantSchemaViolations(entry.grant).length > 0)) return undefined;
   return entries.map((entry) => normalizeGrant(object(entry.grant)));
 }
 
@@ -72,14 +75,12 @@ const refresh: ConformanceCase = {
     if (original?.tokenResponseBody === undefined) {
       return notRun(reason.control("owner-review", "No initial OAuth token response from the same refresh family."));
     }
+    if (!dataAccessEntries(original.tokenResponseBody)) {
+      return fail("The initial data-access token response lacked a closed data-access authorization_details array.");
+    }
     const expected = grantsFrom(original.tokenResponseBody);
     if (expected?.length !== 1) {
-      return notRun(
-        reason.fixture(
-          "initial-immutable-grant",
-          "No complete immutable grant in the initial token result for this refresh case."
-        )
-      );
+      return fail("The initial token response did not carry one complete immutable data-access grant.");
     }
     if (!oauthResultCoversEachExpectedGrant(original.tokenResponseBody, expected.length)) {
       return fail("The initial OAuth token result carried an extra authorization detail.");
