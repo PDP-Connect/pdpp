@@ -3047,6 +3047,9 @@ export const AUTHORIZATION_GRANT_CASES = [
         const row = stream(grant);
         return row.resources !== undefined && Array.isArray(row.instance_ids) && row.instance_ids.length > 1;
       });
+      // 4.6-7a reads the issued keys alone, so it is bound to the two exchanges that issued them. A refusal probe that
+      // has not reached a deciding answer does not bear on what an issued grant holds.
+      const issuedKeysEvidence = await exchangeEvidence(ordinary.response, literal.response);
       const evidence = await exchangeEvidence(
         ordinary.response,
         literal.response,
@@ -3099,7 +3102,7 @@ export const AUTHORIZATION_GRANT_CASES = [
               "The issued resources hold the canonical key and the percent-literal key exactly as sent.",
               "An issued resource was percent-encoded or percent-decoded, so it differs from the key the client sent."
             ),
-            evidence
+            issuedKeysEvidence
           ),
           "7-1403-4":
             spelled === null

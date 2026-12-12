@@ -484,6 +484,10 @@ function unjudged(caseId: string, error: unknown, recordId?: string): AssertionR
   if (stopped) {
     return { caseId, ...redactedStop(stopped) };
   }
+  // The report keeps the suite's own wording; the exception goes to stderr so the defect can be found without a rerun.
+  process.stderr.write(
+    `[suite-error] ${caseId}: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`
+  );
   return suiteGap(caseId, `Completed observation for ${caseId}: the harness could not decode or complete this probe.`);
 }
 

@@ -159,6 +159,30 @@ test("AS-11a and AS-11c: a server that states no declaration acceptance leaves t
   assert.equal(legacyOutcomeName(records["AS-11c"]?.outcome), "pass", reason(records["AS-11c"]));
 });
 
+/** A server whose pushed request for a public-invalid key answers a redirect that decides nothing (a sign-in hop). */
+function undecidedSpelling(base: AuthorizationFamily): AuthorizationFamily {
+  return {
+    ...base,
+    request: async (request: Request) => {
+      const url = new URL(request.url);
+      if (
+        request.method === "POST" &&
+        url.pathname === "/par" &&
+        SPELLING(String((await request.clone().formData()).get("authorization_details") ?? ""))
+      ) {
+        return new Response(null, { status: 307, headers: { Location: new URL("/sign-in", url).href } });
+      }
+      return base.request(request);
+    },
+  };
+}
+
+test("4.6-7a: issued keys kept exactly as sent pass even when a refusal probe has not reached a deciding answer", async () => {
+  const records = await recordsOf(KEYS, undecidedSpelling(family()));
+  assert.equal(legacyOutcomeName(records["4.6-7a"]?.outcome), "pass", reason(records["4.6-7a"]));
+  assert.notEqual(legacyOutcomeName(records["AS-11c"]?.outcome), "pass", reason(records["AS-11c"]));
+});
+
 // ---------------------------------------------------------------------------------------------------------------------
 // AS-14a, AS-14c, 6.8-1, 6.9-7, 6.9-7-mn: a refused valid control cannot tell the probes apart.
 // ---------------------------------------------------------------------------------------------------------------------
