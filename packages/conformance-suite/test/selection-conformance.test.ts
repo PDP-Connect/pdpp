@@ -1074,8 +1074,12 @@ const denied: AuthorizationReviewEvent = {
 
 it("published privacy scope and the three archived refusal comparisons have independent controls", async () => {
   const inventory = AUTHORIZATION_REVIEW_PRIVACY_CASES.find((c) => c.requirementId === "AS-55");
-  const comparison = AUTHORIZATION_REVIEW_PRIVACY_CASES.find((c) => c.requirementId === "AS-57");
-  assert.ok(inventory && comparison);
+  const retired = AUTHORIZATION_REVIEW_PRIVACY_CASES.find((c) => c.requirementId === "AS-57");
+  assert.ok(inventory && retired);
+  // Since 78bd0a19d7 the maintainers retired this case from the run (family case AS-57a measures the duty); its source
+  // stays, so its comparison logic is still checked here with the retirement gate lifted.
+  assert.equal(retired.appliesWhen?.(new SelfTestAdapter(), []), false);
+  const comparison = { ...retired, appliesWhen: () => true };
   const variants = ["declaration-acceptance", "temporal-capability", "view-availability"] as const;
   const receipt = { channelsComplete: true, publicContextSha256: "5".repeat(64), response: denied.transcript };
   const observed = {
