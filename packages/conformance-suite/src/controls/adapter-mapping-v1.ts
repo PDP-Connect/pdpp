@@ -78,6 +78,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   reissueAgainstConsumedGrant: "suite fixture",
   renderLocalizedConsent: "owner-review",
   resourceReferenceFixture: "suite fixture",
+  resourceSelection: "declare",
   reviewedStreams: "drop: white-box",
   reviewExchange: "drop: white-box",
   reviewIdentity: "deployment",
