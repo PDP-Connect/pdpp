@@ -2314,6 +2314,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           ownerLanguage: vector.language,
           renderedHtml: review.renderedHtml,
           revision: review.revision,
+          declarationText: review.semanticReview?.declarationText,
           locale: vector.locale,
           entryRefusals: review.entryRefusals ?? [],
           expected,
@@ -2427,6 +2428,27 @@ export const AUTHORIZATION_REVIEW_CASES = [
         .map((second) => `ui_locales "${first.locale}" ("${first.expected.text}") and "${second.locale}" ("${second.expected.text}") share revision ${first.revision}`)
     );
     const labelsApproved = new Set(accepting.map(labelKey)).size;
+    // AS item 34 binds EACH declaration display value shown, and these vectors vary only the source's name. The name's
+    // binding therefore decides the record only where an independent reader of each approved page found no other
+    // declaration-authored text on it; a page that shows more leaves those values' binding unmeasured by this case.
+    const eachShownValue = (readings: readonly ("name-only" | "more-shown" | null | undefined)[]): AssertionOutcome =>
+      readings.some((value) => value === "more-shown")
+        ? {
+            outcome: "not-run" as const,
+            reason: reason.fixture(
+              "declaration-display-values",
+              "Approvals that each change one other declaration display value the final review shows (stream, field, preset or view label or meaning), to see that value bound into the artifact, the review revision and the retained evidence; these vectors change only the source's name."
+            ),
+          }
+        : readings.every((value) => value === "name-only")
+          ? binding
+          : {
+              outcome: "not-run" as const,
+              reason: reason.input(
+                INPUT.review("human-reading-of-declaration-text-beyond-name"),
+                "Human reading of each approved final review page (the run's pages folder): whether it shows declaration-authored text other than the source's display name. The source's name is the only value these vectors change."
+              ),
+            };
     const revisionBinding: AssertionOutcome =
       binding.outcome !== "pass"
         ? binding
@@ -2442,7 +2464,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 outcome: "inconclusive" as const,
                 reason: reason.rerun("Approvals under two different chosen labels are needed to see the review revision bind the label."),
               }
-            : binding;
+            : eachShownValue(accepting.map(({ declarationText }) => declarationText));
     // Core 2550: the AS does not reject a request solely because a requested language is unsupported. An entry that
     // refused a request whose tags are all well formed refused it for its language. An entry's refusal of a malformed tag
     // falls under Core 1073 ("The AS ignores each tag it cannot parse"), which has no numbered record: it is kept as
