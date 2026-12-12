@@ -234,6 +234,13 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
   ],
 };
 
+// f5074e3101 keeps the observed pass of these two cases' records and leaves the part no exchange can show to a signed
+// statement, so on every stand-in they end Not run, naming that statement, unless a fault makes them fail.
+export const LEFT_TO_STATEMENT: readonly (readonly [string, string])[] = [
+  ["RS-2a/grant-constraints-bound-every-read", "also bind every client request on every route"],
+  ["RS-11a/version-selection-and-rejection", "no other contract is served under that identifier"],
+];
+
 /** How many files the fault matrix is split over. Each holds about 1/RESOURCE_FAULT_SHARDS of the cells. */
 export const RESOURCE_FAULT_SHARDS = 8;
 
@@ -266,7 +273,11 @@ export function testResourceFaultShard(shard: number): void {
         legacyOutcomeName(result.outcome) === "not-verified" ? [[result.caseId, missingInputOf(result)] as const] : []
       );
       // These faults prevent the new case from obtaining a usable terminal checkpoint.
-      const expected = MISSING_BY_FAULT[fault] ?? [];
+      const own = MISSING_BY_FAULT[fault] ?? [];
+      const expected = [
+        ...own,
+        ...LEFT_TO_STATEMENT.filter(([caseId]) => !failing.includes(caseId) && !own.some(([id]) => id === caseId)),
+      ];
       const ids = unverified.map(([caseId]) => caseId).sort();
       assert.deepEqual(ids, expected.map(([caseId]) => caseId).sort(), JSON.stringify(unverified));
       for (const [caseId, missing] of unverified) {

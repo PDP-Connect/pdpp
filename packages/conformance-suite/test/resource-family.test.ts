@@ -16,6 +16,7 @@ import { collapsedFamilyCase } from "./family-collapse.ts";
 import { startEditProxy } from "./fixtures/edit-proxy.ts";
 import {
   ALSO_FAILS,
+  LEFT_TO_STATEMENT,
   LEGACY_RESOURCE_FAULTS,
   RENAMED,
   RESOURCE_FAULT_SHARDS,
@@ -23,7 +24,7 @@ import {
   through,
 } from "./fixtures/resource-fault-matrix.ts";
 import { behind, json, parsed as parseAnswer, rowsOf } from "./fixtures/resource-front.ts";
-import { legacyOutcomeName, runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
+import { legacyOutcomeName, missingInputOf, runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
 
 const FAULT_SHARD_FILE = /^resource-family-faults-.*\.test\.ts$/u;
 
@@ -68,14 +69,28 @@ const PREMISE_ONLY = "core-only-metadata-omits-capabilities";
 test("each resource case passes on the clean stand-in", async () => {
   const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase)));
   for (const result of results) {
-    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    const statement = LEFT_TO_STATEMENT.find(([caseId]) => caseId === result.caseId)?.[1];
+    if (statement) {
+      // Its observed records pass; the rest is the implementer's signed statement (f5074e3101).
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
+      assert.ok(missingInputOf(result).includes(statement), JSON.stringify(result));
+    } else {
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
   }
 });
 
 test("the cases take every identity from the family's fixture", async () => {
   const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase, undefined, RENAMED)));
   for (const result of results) {
-    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    const statement = LEFT_TO_STATEMENT.find(([caseId]) => caseId === result.caseId)?.[1];
+    if (statement) {
+      // Its observed records pass; the rest is the implementer's signed statement (f5074e3101).
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
+      assert.ok(missingInputOf(result).includes(statement), JSON.stringify(result));
+    } else {
+      assert.equal(result.outcome, "pass", JSON.stringify(result));
+    }
   }
 });
 
