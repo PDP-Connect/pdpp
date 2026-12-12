@@ -193,14 +193,17 @@ const lateIntrospection = (surface: "records" | "signed-blob", tokenExpiresFirst
     "D1a. Positive introspection delivered beyond the earlier of token expiry and the original 60 second window cannot authorize the requested RS operation.",
     "protocol-visible",
     async (fixture, _query, deployment) => {
-      const absent =
-        (surface === "signed-blob" && capabilityAbsent(deployment, "signed-blobs")) ||
-        capabilityAbsent(deployment, "introspection-cache");
+      const absent = surface === "signed-blob" && capabilityAbsent(deployment, "signed-blobs");
       if (absent) {
         return absent;
       }
       const probe = fixture.introspectionProbe;
       if (!probe?.holdNextPositive) {
+        // Only where the deployment offers no hold: a declared absence, citing its code, never replaces a reading.
+        const declared = capabilityAbsent(deployment, "introspection-cache");
+        if (declared) {
+          return declared;
+        }
         return notRun(
           reason.control(
             "holdNextPositive",
@@ -260,21 +263,32 @@ const lateIntrospection = (surface: "records" | "signed-blob", tokenExpiresFirst
     }
   );
 
+const NO_POSITIVE_CACHE = {
+  feature: "a positive introspection cache",
+  coreLine: 1819,
+  condition: "A resource server MAY authorize a read using an introspection result cached under Section 8",
+  gap: "A deciding observation of a cached positive result's lifetime; this deployment keeps no such cache, so the 60 second bound has nothing to judge here.",
+} as const;
+
 const sixtySeconds = lifecycleCase(
   "RS-3",
   "D1a-positive-cache-expires-by-sixty-seconds",
   "D1a. A warm positive introspection result cannot authorize a read after the deployment's cache lifetime, which is at most 60 seconds, even once the grant has been revoked.",
   "protocol-visible",
-  async (fixture, _query) => {
+  async (fixture, _query, deployment) => {
     const probe = fixture.introspectionProbe;
     if (!probe) {
       return notRun(reason.control("introspectionProbe", "No introspection probe on the RS read path."));
     }
     const cacheSeconds = fixture.lifetimes?.positiveCacheSeconds;
     if (!(usableLifetime(cacheSeconds) && cacheSeconds <= CACHE_LIMIT / 1000)) {
-      return missingLifetime(
-        "positiveCacheSeconds",
-        "the positive introspection cache must end within a few seconds, and within the 60 second Core limit."
+      // Only where the deployment gave no lifetime to measure: a declared absence, citing its code, never replaces a reading.
+      return (
+        capabilityAbsent(deployment, "introspection-cache", undefined, NO_POSITIVE_CACHE) ??
+        missingLifetime(
+          "positiveCacheSeconds",
+          "the positive introspection cache must end within a few seconds, and within the 60 second Core limit."
+        )
       );
     }
     const tokenSeconds = fixture.lifetimes?.accessTokenSeconds;

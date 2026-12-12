@@ -281,14 +281,16 @@ const OPTIONAL_LIFECYCLE_FEATURE = {
 export function capabilityAbsent(
   deployment: LifecycleDeployment,
   name: keyof NonNullable<LifecycleDeployment["capabilities"]>,
-  declaredAbsentPath?: DeclaredAbsentPath
+  declaredAbsentPath?: DeclaredAbsentPath,
+  /** The sentence this case judges, when it is not the one the capability's table entry names. */
+  feature?: { readonly feature: string; readonly coreLine: number; readonly condition: string; readonly gap: string }
 ): CaseVerdict | undefined {
   const claim = deployment.capabilities?.[name];
   if (!(claim?.supported === false && typeof claim.source === "string" && claim.source.trim())) {
     return;
   }
   const source = redactCredentials(claim.source.trim());
-  const optional = OPTIONAL_LIFECYCLE_FEATURE[name as keyof typeof OPTIONAL_LIFECYCLE_FEATURE];
+  const optional = feature ?? OPTIONAL_LIFECYCLE_FEATURE[name as keyof typeof OPTIONAL_LIFECYCLE_FEATURE];
   if (optional) {
     return notApplicable(`Core line ${optional.coreLine}: this deployment declares ${optional.feature} absent.`, {
       condition: { coreLine: optional.coreLine, condition: optional.condition },

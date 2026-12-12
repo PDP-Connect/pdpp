@@ -246,6 +246,13 @@ for (const [suffix, capability] of [
       ...target,
       lifecycleDeployment: {
         ...deployment,
+        // The Vana deployment offers no hold on the resource-to-authorization path.
+        open: async (time) => {
+          const fixture = await deployment.open(time);
+          return fixture?.introspectionProbe
+            ? { ...fixture, introspectionProbe: { ...fixture.introspectionProbe, holdNextPositive: undefined } }
+            : fixture;
+        },
         capabilities: {
           [capability]: { supported: false, source: "packages/server/src/pdpp/replica-authorization.ts:175: no introspection hop" },
         },
@@ -257,3 +264,38 @@ for (const [suffix, capability] of [
     assert.match(JSON.stringify(result), /replica-authorization\.ts:175/u);
   });
 }
+
+it("D1a-positive-cache-expires-by-sixty-seconds is Not applicable on a declared absence when no lifetime is offered", async () => {
+  const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) =>
+    caseId.endsWith("/D1a-positive-cache-expires-by-sixty-seconds")
+  );
+  assert.ok(scenario);
+  const target = targetWith((read) => read);
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  const withCapability = (open: typeof deployment.open): TargetAdapter => ({
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      open,
+      capabilities: {
+        "introspection-cache": { supported: false, source: "packages/server/src/pdpp/replica-authorization.ts:175: no positive cache" },
+      },
+    },
+  });
+  // No lifetime offered: the declaration ends the case Not applicable, citing Core 1819 and the code.
+  const noLifetime = await runCase(
+    scenario,
+    makeContext(withCapability(async (time) => {
+      const fixture = await deployment.open(time);
+      if (!fixture) {
+        return fixture;
+      }
+      const { lifetimes: _offered, ...withoutLifetimes } = fixture;
+      return withoutLifetimes;
+    }), [])
+  );
+  assert.equal(legacyOutcomeName(noLifetime.outcome), "not-applicable");
+  assert.match(JSON.stringify(noLifetime), /Core line 1819/u);
+  assert.match(JSON.stringify(noLifetime), /replica-authorization\.ts:175/u);
+});
