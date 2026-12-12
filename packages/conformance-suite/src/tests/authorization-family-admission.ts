@@ -43,6 +43,7 @@ import {
 } from "./authorization-family-support.ts";
 import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./authorization-profile-absence.ts";
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
+import { worst } from "./resource-family-kit.ts";
 import { renderedConsentText } from "./consent-artifact.ts";
 import { DATE_RANGE, INSTANT_RANGE, ORDINARY_INSTANT_RANGE } from "./selection-request-shape.ts";
 
@@ -750,7 +751,17 @@ export const AUTHORIZATION_ADMISSION_CASES = [
               "A control that removes the client binding from one stored grant while the configuration still names the client"
             ),
           };
-      return { byRecord: { "AS-21a": verdict, "AS-21b": verdict, "7-1477-0": verdict, "7-1477-1": rebuilt, "7-1477-2": verdict } };
+      // AS-21b states both halves: no fact rebuilt from current configuration (the missing-binding probe) and fresh
+      // consent when no migration applies (the clean replacement above). Both decide it.
+      return {
+        byRecord: {
+          "AS-21a": verdict,
+          "AS-21b": worst(verdict, rebuilt),
+          "7-1477-0": verdict,
+          "7-1477-1": rebuilt,
+          "7-1477-2": verdict,
+        },
+      };
     }
   ),
     verdict: "per-record" as const,
