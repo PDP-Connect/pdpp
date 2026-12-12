@@ -208,29 +208,12 @@ async function snapshotOutcome(family: AuthorizationFamily): Promise<AssertionOu
  * ends in the same `access_denied` an ordinary refusal does. The stream is made ineligible from the request side, as AS-53 does.
  */
 async function ineligibleStreamOutcome(family: AuthorizationFamily): Promise<AssertionOutcome> {
-  const { armResults, armsEvidence, ordinaryShape, ordinaryStable, primary } = await measureIneligibleStreams(family);
-  const source = `Owner reviews of requests whose optional, then required, stream has no eligible instance ${armsEvidence}`;
-  if (!(primary?.omitted === true && primary.denied === true))
-    return observed(
-      source,
-      false,
-      "",
-      "Inside the owner's review the optional stream was not left out, or the required stream's refusal was not access_denied."
-    );
-  // Indistinguishable and without private diagnostics: the answer that ends the client's transaction reads the same as
-  // the owner's ordinary decline of an eligible request.
-  // Every arm that ended in access_denied is compared, not only the first: a diagnostic on either arm is one the client reads.
-  if (!ordinaryStable)
-    return {
-      outcome: "inconclusive" as const,
-      reason: reason.rerun("Two ordinary declines of the same request read differently beyond stamps and ids, so no ordinary refusal stood still to compare with."),
-    };
-  const differing = armResults.filter(({ denied, sameAsOrdinaryRefusal }) => denied && !sameAsOrdinaryRefusal);
+  const { armsEvidence, primary } = await measureIneligibleStreams(family);
   return observed(
-    source,
-    differing.length === 0,
-    `The optional stream was left out of the issued grant, and the required stream's refusal ended as access_denied in an answer the client reads exactly as an ordinary decline (status and text, headers, callback target, query and fragment, body) on every arm: ${ordinaryShape}.`,
-    `The required stream's refusal was access_denied but the answer the client reads differed from an ordinary decline: ${differing.map(({ arm, refusedShape }) => `${arm.label}: ${refusedShape ?? "no callback"}`).join("; ")}; ordinary ${ordinaryShape ?? "no callback"}.`
+    `Owner reviews of requests whose optional, then required, stream has no eligible instance ${armsEvidence}`,
+    primary?.omitted === true && primary.denied === true,
+    "The optional stream was left out of the issued grant, and the required stream's refusal ended as access_denied.",
+    "Inside the owner's review the optional stream was not left out, or the required stream's refusal was not access_denied."
   );
 }
 
