@@ -388,7 +388,7 @@ const ALL = (report: AssessmentReport): readonly AssessedAssertion[] => [
  * statement-scoped part (`observedPass`), may be closed for that part. The observed outcomes stay as measured:
  * nothing here edits them. One undecided case with any other reason keeps the whole record out of reach.
  */
-function isStatementResidueOnly(items: readonly AssessedAssertion[]): boolean {
+export function isStatementResidueOnly(items: readonly AssessedAssertion[]): boolean {
   const undecided = items.filter(isUndecidedOutcome);
   return (
     undecided.length > 0 &&

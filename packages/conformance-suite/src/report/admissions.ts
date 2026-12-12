@@ -9,10 +9,10 @@ import { inapplicabilityProblem } from "../requirements/declared-outcomes.ts";
 import { clauseById } from "../requirements/matrix.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
-import { screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
-import { publicAssessmentReport, publicEvidenceForm, withoutSourceCitations } from "./publish.ts";
+import { isStatementResidueOnly, screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
 import { assessPlan, buildAssessmentPlan } from "./plan.ts";
+import { publicAssessmentReport, publicEvidenceForm, withoutSourceCitations } from "./publish.ts";
 import type { NotApplicableRecord, RecordResult } from "./record-result.ts";
 import type { AssertionEvidence, AssessedAssertion, AssessmentReport } from "./result.ts";
 import { isAggregateMember } from "./result.ts";
@@ -153,16 +153,16 @@ function indexedAssertions(report: AssessmentReport) {
 }
 
 interface RequiredAssessment {
-  /** Required records that fail, are absent, or are not decided by an acceptable observation. */
-  readonly missing: string[];
-  /** Duties another party holds, from a declaration in the maintainer-bound plan. Outside the subject's verdict. */
-  readonly otherParty: string[];
   /**
    * Records the plan lists as stating no duty (requirements/not-tested.ts, the one list), including those the spec
    * maintainers' list holds out. They neither block nor count toward the pass. Each is printed with its exact Core
    * text and its reason, so the exclusion is never hidden.
    */
   readonly excluded: ExcludedRecord[];
+  /** Required records that fail, are absent, or are not decided by an acceptable observation. */
+  readonly missing: string[];
+  /** Duties another party holds, from a declaration in the maintainer-bound plan. Outside the subject's verdict. */
+  readonly otherParty: string[];
   /** Required records the subject itself passed. A role whose every duty is another party's has none. */
   readonly own: number;
   /** Signed-statement slots with no screened statement yet. The level waits on the signer, not on the suite. */
@@ -392,6 +392,42 @@ function decidedByCasesStanding(
   return cases && (triggerMeasuredAbsent(id, cases, byCase) || casesPass(id, cases, byCase) ? "own" : "missing");
 }
 
+/**
+ * A record its cases observed and passed in the part they can see, and left undecided only for the statement-scoped rest
+ * (attestation.ts isStatementResidueOnly, the screen's own rule), closes when a screened, accepted statement covers it:
+ * the same slot the screen closes. Every planned case was observed once in the required bucket for the planned
+ * requirement; a decided case must be an acceptable pass or a measured absent path. A failed case, an undecided case for
+ * any other reason, or no covering statement leaves the record missing.
+ */
+function statementResidueCloses(
+  entry: PlannedRecord,
+  row: RecordResult,
+  byCase: ReturnType<typeof indexedAssertions>,
+  reviewed: ReadonlySet<string>
+): boolean {
+  const { id } = entry.record;
+  if (entry.kind !== "cases" || !reviewed.has(id) || row.state !== "selected" || row.verdict !== "not-run") {
+    return false;
+  }
+  const items: AssessedAssertion[] = [];
+  const each = entry.cases.every((planned) => {
+    const hits = byCase.get(`${id}/${planned.caseId}`);
+    const hit = hits?.[0];
+    if (
+      !(hits?.length === 1 && hit?.bucket === "required" && isDeepStrictEqual(hit.row.requirement, planned.requirement))
+    ) {
+      return false;
+    }
+    items.push(hit.row);
+    const value = hit.row;
+    if (value.outcome === "not-run") {
+      return true;
+    }
+    return isMeasuredAbsentPath(value) || (value.outcome === "pass" && acceptable(value));
+  });
+  return each && isStatementResidueOnly(items);
+}
+
 /** Where one required record stands for admission. */
 function standing(
   entry: PlannedRecord,
@@ -416,6 +452,9 @@ function standing(
   const decided = decidedByCasesStanding(entry, row, byCase);
   if (decided) {
     return decided;
+  }
+  if (statementResidueCloses(entry, row, byCase, reviewed)) {
+    return "own";
   }
   return row.state === "selected" && row.verdict === "pass" ? observedPart(entry, byCase) : "missing";
 }
