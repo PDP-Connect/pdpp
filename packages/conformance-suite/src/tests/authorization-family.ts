@@ -217,13 +217,13 @@ async function ineligibleStreamOutcome(family: AuthorizationFamily): Promise<Ass
       "",
       "Inside the owner's review the optional stream was not left out, or the required stream's refusal was not access_denied."
     );
-  // Indistinguishable and without private diagnostics: the refusal callback carries the same parameters and error text as
-  // the owner's ordinary deny of an eligible request.
+  // Indistinguishable and without private diagnostics: the answer that ends the client's transaction reads the same as
+  // the owner's ordinary decline of an eligible request.
   return observed(
     source,
     primary.sameAsOrdinaryRefusal,
-    `The optional stream was left out of the issued grant, and the required stream's refusal ended as access_denied with the same callback parameters as an ordinary deny (${ordinaryShape}).`,
-    `The required stream's refusal was access_denied but its callback differed from an ordinary deny: ineligible ${primary.refusedShape ?? "no callback"}, ordinary ${ordinaryShape ?? "no callback"}.`
+    `The optional stream was left out of the issued grant, and the required stream's refusal ended as access_denied in an answer the client reads exactly as an ordinary decline (status, headers, callback query and fragment, body): ${ordinaryShape}.`,
+    `The required stream's refusal was access_denied but the answer the client reads differed from an ordinary decline: ineligible ${primary.refusedShape ?? "no callback"}, ordinary ${ordinaryShape ?? "no callback"}.`
   );
 }
 

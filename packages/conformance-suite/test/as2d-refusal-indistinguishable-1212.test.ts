@@ -15,8 +15,10 @@ const found = AUTHORIZATION_CASES.find(({ caseId }) => caseId === "AS-2a/authori
 assert.ok(found);
 const publicCapabilities = found;
 
+type Leak = (url: URL, headers: Headers) => string | null;
+
 /** A server whose approve-ended refusals say why: only the ineligible refusal ends an approve with access_denied. */
-function leaking(): AuthorizationFamily {
+function leaking(leak: Leak): AuthorizationFamily {
   const standIn = createAuthorizationStandIn();
   const { review } = standIn;
   assert.ok(review);
@@ -33,15 +35,32 @@ function leaking(): AuthorizationFamily {
           if (decision !== "approve" || !target) return answer;
           const url = new URL(target);
           if (url.searchParams.get("error") !== "access_denied") return answer;
-          url.searchParams.set("error_description", "stream fixture has no eligible instance for this owner");
           const headers = new Headers(answer.headers);
+          const body = leak(url, headers);
           headers.set("location", url.toString());
-          return new Response(null, { status: answer.status, headers });
+          return new Response(body, { status: answer.status, headers });
         },
       };
     },
   };
 }
+
+const REASON = "stream fixture has no eligible instance for this owner";
+const LEAKS: Readonly<Record<string, Leak>> = {
+  "an error_description in the callback query": (url) => {
+    url.searchParams.set("error_description", REASON);
+    return null;
+  },
+  "a reason in the callback fragment": (url) => {
+    url.hash = new URLSearchParams({ reason: REASON }).toString();
+    return null;
+  },
+  "a reason header": (_url, headers) => {
+    headers.set("x-refusal-reason", REASON);
+    return null;
+  },
+  "a reason in the body": () => REASON,
+};
 
 const as2d = async (authorization: AuthorizationFamily) => {
   const results = await runLegacyFamilyAssertions(publicCapabilities, { families: { authorization } });
@@ -55,8 +74,10 @@ test("AS-2d passes a refusal that carries what an ordinary decline carries", asy
   assert.equal(result.outcome, "pass", JSON.stringify(result));
 });
 
-test("AS-2d fails an access_denied refusal that adds a private eligibility reason", async () => {
-  const result = await as2d(leaking());
-  assert.equal(result.outcome, "fail", JSON.stringify(result));
-  assert.match(JSON.stringify(result), /differed from an ordinary deny/u);
-});
+for (const [label, leak] of Object.entries(LEAKS)) {
+  test(`AS-2d fails an access_denied refusal that adds ${label}`, async () => {
+    const result = await as2d(leaking(leak));
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+    assert.match(JSON.stringify(result), /differed from an ordinary decline/u);
+  });
+}

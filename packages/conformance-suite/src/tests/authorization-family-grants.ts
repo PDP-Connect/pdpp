@@ -1463,6 +1463,57 @@ export function assessRepresentativeGrantorIds([first, again, other]: readonly R
  * eligible instance behind it. The stream is made ineligible from the request side, so no owner state is changed. Shared by
  * the records that judge the omission and the required refusal (AS-53a, AS-53b, AS-2d).
  */
+// Values that differ between any two answers by design, never by what the server knows about the owner: the
+// transaction's own state and code, and headers that stamp time, length or a per-request id.
+const PER_TRANSACTION_PARAMETERS = new Set(["state", "code"]);
+const PER_ANSWER_HEADERS = new Set([
+  "age",
+  "content-length",
+  "date",
+  "etag",
+  "expires",
+  "last-modified",
+  "server-timing",
+  "set-cookie",
+  "traceparent",
+  "x-request-id",
+  "x-trace-id",
+]);
+
+/**
+ * What a client can read from the answer that ends its transaction, with per-transaction values masked: status, headers
+ * (names always; values except per-answer stamps), the Location target, its query and fragment, and the body.
+ */
+async function refusalShape(response: Response | undefined): Promise<string | undefined> {
+  if (!response) return undefined;
+  const masked = "<per transaction>";
+  const location = response.headers.get("location");
+  const target = location ? new URL(location, "https://callback.invalid/") : undefined;
+  const parameters = (params: URLSearchParams) =>
+    [...new Set(params.keys())].sort().map((key) => [key, PER_TRANSACTION_PARAMETERS.has(key) ? masked : params.getAll(key)]);
+  const perTransaction = target
+    ? [...target.searchParams, ...new URLSearchParams(target.hash.slice(1))]
+        .filter(([key]) => PER_TRANSACTION_PARAMETERS.has(key))
+        .map(([, value]) => value)
+        .filter((value) => value.length > 0)
+    : [];
+  let body = response.bodyUsed ? "<read before comparison>" : await response.clone().text();
+  for (const value of [location ?? "", ...perTransaction].filter((value) => value.length > 0))
+    body = body.split(value).join(masked);
+  const headers = [...response.headers]
+    .filter(([name]) => name !== "location")
+    .map(([name, value]) => [name, PER_ANSWER_HEADERS.has(name) ? masked : value])
+    .sort(([a], [b]) => (a ?? "").localeCompare(b ?? ""));
+  return JSON.stringify({
+    status: response.status,
+    headers,
+    target: target ? `${target.origin}${target.pathname}` : null,
+    query: target ? parameters(target.searchParams) : null,
+    fragment: target ? parameters(new URLSearchParams(target.hash.slice(1))) : null,
+    body,
+  });
+}
+
 export async function measureIneligibleStreams(family: AuthorizationFamily) {
   const client = await oauth(family);
   const detail = selection({ streams: [required, optional] });
@@ -1515,25 +1566,17 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
   const callbackError = (answer: { readonly concluded?: Response | undefined }) =>
     answer.concluded ? callback(answer.concluded, family.client)?.get("error") : undefined;
   // Core 2515 item 2: the required stream's refusal is the same access_denied an ordinary refusal is, with no private
-  // diagnostics the client can see. The ordinary refusal is the owner's decline of the eligible request, and the callback
-  // it lands on is what the ineligible refusal is compared with: the same parameters, and the same error text.
+  // diagnostics the client can see. The ordinary refusal is the owner's decline of the eligible request. Everything the
+  // client can read from the answer that ends its transaction is compared with that decline: the status, every header,
+  // the callback's query and fragment, and the body.
   const ordinaryDeny = await decidingRun(async () => {
     const { review } = await stage(family, selection({ streams: [required] }));
-    return callback(await review.finish("decline", review.revision), family.client);
+    return review.finish("decline", review.revision);
   });
-  const callbackQuery = (
-    answer: { readonly value: { readonly query?: URLSearchParams | undefined } } | { readonly concluded?: Response | undefined }
-  ) => ("value" in answer ? answer.value.query : answer.concluded ? callback(answer.concluded, family.client) : undefined);
-  // `state` and `code` differ per transaction by design; every other parameter is compared by name and value.
-  const refusalShape = (query: URLSearchParams | undefined) =>
-    query === undefined
-      ? undefined
-      : JSON.stringify(
-          [...new Set(query.keys())]
-            .sort()
-            .map((key) => [key, key === "state" || key === "code" ? "<per transaction>" : query.getAll(key)])
-        );
-  const ordinaryShape = refusalShape(ordinaryDeny);
+  const refusalAnswer = (
+    answer: { readonly value: { readonly response?: Response | undefined } } | { readonly concluded?: Response | undefined }
+  ) => ("value" in answer ? answer.value.response : answer.concluded);
+  const ordinaryShape = await refusalShape(ordinaryDeny);
   const armResults = [];
   for (const arm of arms) {
     const ineligible = { instance_ids: [arm.handle] };
@@ -1557,7 +1600,7 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
       "value" in refused
         ? refused.value.query?.get("error") === "access_denied" && !refused.value.code
         : callbackError(refused) === "access_denied";
-    const refusedShape = refusalShape(callbackQuery(refused));
+    const refusedShape = await refusalShape(refusalAnswer(refused));
     armResults.push({
       arm,
       omitted,
