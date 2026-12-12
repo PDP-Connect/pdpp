@@ -986,3 +986,20 @@ test("two review packets for one clause and role cannot hide a failed review", (
     assert.equal(out.must.find((e) => e.clauseId === clause.clauseId)?.result, "fail");
   }
 });
+
+test("a case that measured the trigger absent decides the record Not applicable despite a distinct partial; a pass stays suite-error", () => {
+  const clause = clauseWith((candidate) => candidate.clauseId === "7.23-8");
+  const roles = asRoles(clause);
+  const [trigger] = clause.triggerAbsentCaseIds ?? [];
+  assert.ok(trigger && clause.caseIds.includes(trigger), "the trigger case is one of the clause's cases");
+  assert.equal(clause.partial?.["resource-server"]?.scope, "distinct");
+  const others = (outcome: CaseResult["outcome"]) =>
+    new Map(clause.caseIds.map((caseId) => [caseId, { outcome: caseId === trigger ? "not-applicable" : outcome }] as const));
+  // Measured absent decides, whatever the other cases did (here: not run, as on a product with no wire to hold).
+  assert.equal(assessClause(clause, others("not-run"), roles).result, "not-applicable");
+  assert.equal(assessClause(clause, others("pass"), roles).result, "not-applicable");
+  // A failing case still fails the clause.
+  assert.equal(assessClause(clause, others("fail"), roles).result, "fail");
+  // Every case passing meets the partial as before.
+  assert.equal(assessClause(clause, resultsFor(clause, "pass"), roles).result, "error");
+});

@@ -83,6 +83,12 @@ export interface ClauseEntry {
   /** Atomic signed-statement slots; these are not executable checks or score credit. */
   readonly statementSlotIds?: readonly string[];
   readonly text: string;
+  /**
+   * Cases (each also in `caseIds`) that measure the clause's own trigger condition. A Not applicable from one of them
+   * decides the record "does not apply" even where a `partial` limits what a pass may claim; a pass still meets the
+   * partial, and a failing case still fails the clause.
+   */
+  readonly triggerAbsentCaseIds?: readonly string[];
 }
 
 /** Whether the clause's linked cases cover only part of the duty for this role. */
@@ -9180,6 +9186,7 @@ const SECTION_7: readonly ClauseEntry[] = [
           "Replay exchange: replay a captured read after its cache window and observe whether the original lifetime is extended.",
       },
     },
+    triggerAbsentCaseIds: ["RS-3/D1a-no-positive-cache-authorizes-after-revocation"],
     caseIds: [
       "RS-3/D1a-no-positive-cache-authorizes-after-revocation",
       "RS-3/D1a-clock-rollback-keeps-original-cache-lifetime",
