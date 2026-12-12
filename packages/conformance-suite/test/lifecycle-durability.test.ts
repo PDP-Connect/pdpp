@@ -28,6 +28,7 @@ import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retenti
 import {
   type InRequestSample,
   judgeInRequestEndedScope,
+  refineKillPoints,
   judgeInRequestOrdering,
   judgeInRequestRetention,
   LIFECYCLE_REVOCATION_CASES,
@@ -1132,6 +1133,22 @@ it("S10-revocation-16 and -17 on the in-request kills: kills on both sides of th
   const other = [...straddled, killAt(10, false, "ended-with-other-values")];
   assert.equal(judgeInRequestRetention(other).outcome, "fail");
   assert.equal(judgeInRequestOrdering(other).outcome, "pass");
+});
+
+it("the consumed-grant sweep adds kills between the last untouched kill and the first answered one", () => {
+  // As measured on the product (run 20261212T065825-1896151-9a9ce485 on pco2): 0, 2, 5 ms untouched; 10 ms and later answered complete.
+  const coarse = [
+    killAt(0, false, "untouched"),
+    killAt(2, false, "untouched"),
+    killAt(5, false, "untouched"),
+    killAt(10, true, "complete"),
+    killAt(20, true, "complete"),
+  ];
+  assert.deepEqual(refineKillPoints(coarse, 8), [6, 7, 8, 9]);
+  assert.deepEqual(refineKillPoints(coarse, 2), [6, 7]);
+  // An unanswered kill already found the delete, or no kill on one side: nothing to add.
+  assert.deepEqual(refineKillPoints([...coarse, killAt(7, false, "complete")], 8), []);
+  assert.deepEqual(refineKillPoints(coarse.slice(0, 3), 8), []);
 });
 
 it("S10-revocation-16 on a split kill: retries with other values decide whether the disposition was retained", () => {

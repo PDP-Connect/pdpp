@@ -665,7 +665,7 @@ export function judgeInRequestEndedScope(samples: readonly InRequestSample[]): C
     return notRun(
       reason.fixture(
         "in-request-kill-after-effect-ended-grant",
-        "An unanswered kill that found the request's delete on the already-ended or consumed grant in its scope."
+        `An unanswered kill that found the request's delete on the already-ended or consumed grant in its scope. Kills: ${samples.map((sample) => `${sample.afterMs} ms ${sample.state} (${sample.answered ? "answered" : "cut"})`).join("; ")}.`
       )
     );
   }
@@ -761,6 +761,26 @@ async function inRequestEndedSweep(
 const CONSUMED_TOKEN_SECONDS = 120;
 
 /**
+ * Grants the consumed-grant sweep issues: one per kill point of the in-request sweep, and the rest for kills between the
+ * last kill that found the grant untouched and the first one answered, where the request's commit lies. A consumed
+ * grant's revocation is one short write, so the coarse points can all land before it or after the answer.
+ */
+const CONSUMED_GRANTS = 16;
+
+/** Kill points strictly between the latest untouched kill and the earliest answered complete kill, 1 ms apart. */
+export function refineKillPoints(samples: readonly InRequestSample[], room: number): number[] {
+  if (samples.some((sample) => !sample.answered && sample.state === "complete")) return [];
+  const before = samples.filter((sample) => sample.state === "untouched").map((sample) => sample.afterMs);
+  const after = samples
+    .filter((sample) => sample.answered && sample.state === "complete")
+    .map((sample) => sample.afterMs);
+  if (before.length === 0 || after.length === 0) return [];
+  const points: number[] = [];
+  for (let at = Math.max(...before) + 1; at < Math.min(...after) && points.length < room; at += 1) points.push(at);
+  return points;
+}
+
+/**
  * S10-revocation-16, the scope arm "including grants already ... consumed" (Core 2783, 2785). A consumed single-use grant
  * has no refresh family, so the revocation that carries its disposition is its access token's, sent once its window has
  * closed. Only current client authentication records a disposition, and only a confidential client still has it for a
@@ -780,7 +800,7 @@ const consumedScopeInRequest = lifecycleCase(
     }
     // Every grant is issued first, so one real wait closes every window.
     const grants: LifecycleGrantFixture[] = [];
-    for (const _ of IN_REQUEST_KILL_MS) {
+    for (let issued = 0; issued < CONSUMED_GRANTS; issued += 1) {
       const grant = await fixture.issue({ accessMode: "single_use", clientAuthentication: "confidential" });
       if (!grant?.lifecycleAuthentication) {
         return notRun(
@@ -808,7 +828,14 @@ const consumedScopeInRequest = lifecycleCase(
     };
     const samples: InRequestSample[] = [];
     const recorded: Evidence[] = [];
-    for (const [index, afterMs] of IN_REQUEST_KILL_MS.entries()) {
+    const points: number[] = [...IN_REQUEST_KILL_MS];
+    for (let index = 0; index < grants.length; index += 1) {
+      if (index === points.length) {
+        // The coarse points are spent: add points where the commit lies, if no unanswered kill found the delete yet.
+        points.push(...refineKillPoints(samples, grants.length - index));
+        if (index === points.length) break;
+      }
+      const afterMs = points[index] as number;
       const grant = grants[index] as LifecycleGrantFixture;
       const consumed = entry(await query(grant), grant);
       if (!matches(consumed, "window_closed", "permitted")) {
