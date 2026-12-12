@@ -13,7 +13,7 @@ import type {
   TokenOwnerChoice,
   TokenRoute,
 } from "../harness/families/tokens.ts";
-import { TokenFamilyCapture } from "../harness/families/tokens.ts";
+import { type OwnerConnectionListReceipt, TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision, request } from "../harness/http.ts";
@@ -4218,6 +4218,43 @@ export function issuedIntrospectionGrantMatches(
 const OWNER_BINDING_KEYS = ["instance_id", "rs_instance", "source_id"] as const;
 
 /**
+ * The connection ids in the product's answer to the owner connection list for `sourceId`, decoded here from the body
+ * the product sent. Undefined unless the receipt is that route for that source, answered 200, and its body is a
+ * `connections` array of objects each with a string `connection_id`, non-empty and distinct.
+ */
+export function ownerListedConnections(receipt: OwnerConnectionListReceipt | undefined, sourceId: string): string[] | undefined {
+  if (!receipt || receipt.status !== 200) {
+    return undefined;
+  }
+  let url: URL;
+  try {
+    url = new URL(receipt.url);
+  } catch {
+    return undefined;
+  }
+  if (!url.pathname.endsWith("/pdpp/connections") || url.searchParams.get("source_id") !== sourceId) {
+    return undefined;
+  }
+  let body: unknown;
+  try {
+    body = JSON.parse(receipt.body);
+  } catch {
+    return undefined;
+  }
+  const connections = typeof body === "object" && body !== null ? (body as Record<string, unknown>).connections : undefined;
+  if (!Array.isArray(connections)) {
+    return undefined;
+  }
+  const ids = connections.map((entry) =>
+    typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>).connection_id : undefined
+  );
+  if (ids.length === 0 || !ids.every((id): id is string => typeof id === "string" && id !== "") || new Set(ids).size !== ids.length) {
+    return undefined;
+  }
+  return ids as string[];
+}
+
+/**
  * Core 2002 for an owner token: the RS-channel introspection of an owner token carries one
  * `{ source_id, instance_id, rs_instance }` entry for each instance in the owner's connection scope, named by the
  * owner's own handle. The comparison list comes from an owner route other than introspection.
@@ -4245,10 +4282,16 @@ async function ownerScopeObservation(family: TokenLifecycleFamily): Promise<{
     const absent = unresolved(source, "An active, decoded introspection response for the owner token");
     return { bindings: absent, context: absent };
   }
-  const listed = [...scope.connectionIds];
-  if (listed.length === 0 || new Set(listed).size !== listed.length) {
-    const absent = unresolved(source, "The owner's own non-empty list of distinct connections in the token's scope");
-    return { bindings: absent, context: absent };
+  const listed = ownerListedConnections(scope.connectionList, scope.sourceId);
+  if (listed === undefined) {
+    const need: AssertionOutcome = {
+      outcome: "not-run",
+      reason: reason.control(
+        "tokens.ownerIntrospectionScope.connectionList",
+        "The product's own 200 answer to GET /pdpp/connections?source_id= for the owner token's source, whose body decodes to a non-empty list of distinct connection ids."
+      ),
+    };
+    return { bindings: need, context: need };
   }
   const entries = Array.isArray(body.pdpp_instance_bindings) ? body.pdpp_instance_bindings.map(object) : undefined;
   const shaped =

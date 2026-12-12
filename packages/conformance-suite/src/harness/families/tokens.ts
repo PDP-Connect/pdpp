@@ -7,6 +7,14 @@ import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family
 import type { CapturedOwnerDeleteNotice, DeploymentLifetimes, LifecycleFixture } from "../lifecycle-deployment.ts";
 import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 
+
+/** The product's answer to `GET /pdpp/connections?source_id=`, as sent: request URL, HTTP status, body text. */
+export interface OwnerConnectionListReceipt {
+  readonly url: string;
+  readonly status: number;
+  readonly body: string;
+}
+
 export type TokenRoute =
   | "GET AS metadata"
   | "POST PAR endpoint"
@@ -370,15 +378,17 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    */
   readonly introspectAsClient?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /**
-   * An owner token and, read through an owner route other than introspection, the ids of the connections that token's
-   * scope covers (Core 2002: one `pdpp_instance_bindings` entry per instance in the owner's connection scope). The
-   * suite introspects the token on the RS channel and compares its bindings with that list. Absent when the adapter
-   * has no owner token or no independent connection list; the owner records then read Not run naming it.
+   * An owner token and the product's own answer to the owner connection list for one source
+   * (`GET /pdpp/connections?source_id=`), read with that token: the request URL, HTTP status and body text exactly as
+   * the product sent them. The suite decodes the connection ids from that body itself and compares them with the
+   * `pdpp_instance_bindings` the token's RS-channel introspection carries (Core 2002). A bare id list is not accepted:
+   * without a 200 answer whose body decodes to a connection list, the owner records read Not run. Absent when the
+   * adapter has no owner token or no owner connection route.
    */
   readonly ownerIntrospectionScope?: () => Promise<{
     readonly token: string;
     readonly sourceId: string;
-    readonly connectionIds: readonly string[];
+    readonly connectionList: OwnerConnectionListReceipt;
   } | null>;
   /** Identify the issued grant from a deployment's extra token response fields for setup only. */
   readonly legacyGrantIdForSetup?: (body: Readonly<Record<string, unknown>>) => string | undefined;
