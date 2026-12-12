@@ -9,9 +9,17 @@ import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { defineCase, Observation } from "./resource-family-kit.ts";
 
+/**
+ * The stream's `append_only` semantics comes from the fixture source's declaration, which the adapter installs before
+ * the server starts; no product exchange carries it, so no capture can show the server accepted it.
+ */
+const SEMANTICS_LIMIT =
+  "Limit: the fixture stream's append_only semantics rests on the adapter's fixture declaration, installed before the server started; no captured product exchange shows the server accepted it.";
+
 function decide(ok: boolean, source: string, observation: string, reply: Evidence): AssertionOutcome {
   const captured = new Observation(source, true);
   captured.cite(`Captured HTTP ${reply.response.status} on the ${source.toLowerCase()} surface.`);
+  captured.cite(SEMANTICS_LIMIT);
   captured.expect(ok, observation, observation);
   return captured.outcome();
 }

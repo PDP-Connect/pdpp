@@ -20,6 +20,7 @@ const INSTANCE = "instance-a";
 const FIRST = { id: KEY, label: "original-value" };
 const DIFFERING = { id: KEY, label: "replacement-0001" };
 const MARK = "append_only_conflict";
+const SEMANTICS_LIMIT = /append_only semantics rests on the adapter's fixture declaration/u;
 
 type Exchange = Evidence;
 
@@ -123,6 +124,9 @@ test("append-only conflict judges producer and owner separately, with shape-only
     const result = await outcomes(fixture(fault));
     assert.deepEqual([result["4.2-2a"]?.outcome, result["4.2-2b"]?.outcome], expected, String(fault));
     assert.doesNotMatch(JSON.stringify(result), FIXTURE_VALUES);
+    // No product exchange carries the stream's semantics, so every decided row states that limit.
+    assert.match(JSON.stringify(result["4.2-2a"]), SEMANTICS_LIMIT);
+    assert.match(JSON.stringify(result["4.2-2b"]), SEMANTICS_LIMIT);
   }
   const missing = await outcomes({} as ResourcesFamily);
   assert.equal(legacyOutcomeName(missing["4.2-2a"]?.outcome), "not-verified");
