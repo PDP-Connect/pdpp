@@ -11,6 +11,7 @@
 // body, and swallows its own failures.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import type {
   AssertionEvidence,
   AssertionResult,
@@ -185,6 +186,7 @@ function wireOf(exchange: ProductExchange, variant?: string): RecordedWire {
     response: {
       headers: responseHeaders,
       body: response.text,
+      ...(typeof exchange.body === "string" && { bodySha256: createHash("sha256").update(exchange.body).digest("hex") }),
       ...(response.truncated && { bodyTruncated: true as const }),
     },
   };
