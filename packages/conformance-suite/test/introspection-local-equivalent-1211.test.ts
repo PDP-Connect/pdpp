@@ -7,6 +7,8 @@
 // product's HTTP answer alone: no RS-to-AS call is required, and a change the facet cannot make leaves its record not run.
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import { stop } from "../src/harness/case-stop.ts";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
@@ -288,6 +290,108 @@ test("D1a-6 rests on the revoked bearer refused at once beside a served unrevoke
   } finally {
     await uncached.close();
     await caching.close();
+  }
+});
+
+/** What the front in front of the stand-in changes in D1a-6's reads: the revoked bearer's refusal, or the control read. */
+type D1a6Fault = "none" | "wrong-code" | "no-challenge" | "late" | "control-refused";
+
+/**
+ * A front that relays record reads to the stand-in and changes one of D1a-6's three reads: the second record read (the
+ * revoked bearer) or the third (the unrevoked control). `late` moves the case's monotonic clock past 30 s at the second.
+ */
+async function faultyFront(target: string, fault: D1a6Fault, late: () => void) {
+  let reads = 0;
+  const server = createServer(async (incoming, outgoing) => {
+    const url = new URL(incoming.url ?? "/", target);
+    if (incoming.method === "GET" && url.pathname.endsWith("/records")) {
+      reads += 1;
+    }
+    const n = reads;
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(incoming.headers)) {
+      if (typeof value === "string" && name !== "host") {
+        headers.set(name, value);
+      }
+    }
+    if (n === 3 && fault === "control-refused") {
+      outgoing.writeHead(403, { "content-type": "application/json" }).end('{"error":{"type":"permission_error"}}');
+      return;
+    }
+    const relayed = await fetch(url, { method: incoming.method ?? "GET", headers });
+    const text = await relayed.text();
+    const challenge = n === 2 && fault === "no-challenge" ? ["www-authenticate"] : [];
+    const dropped = ["content-encoding", "content-length", "transfer-encoding", ...challenge];
+    const out = Object.fromEntries([...relayed.headers].filter(([name]) => !dropped.includes(name)));
+    if (n === 2 && fault === "late") {
+      late();
+    }
+    const body = n === 2 && fault === "wrong-code" ? text.replaceAll("authentication_error", "other_error") : text;
+    outgoing.writeHead(relayed.status, out).end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const base = new URL(target);
+  base.host = `127.0.0.1:${port}`;
+  return {
+    queryBase: base.href.endsWith("/") ? base.href.slice(0, -1) : base.href,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+test("D1a-6 keeps exactly the served read, the refused revoked bearer and the served control as its deciding exchanges", async () => {
+  const uncached = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 0 });
+  try {
+    const [row] = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
+      families: { resources: colocated(uncached) },
+      applicability: APPLICABILITY,
+    });
+    assert.ok(row?.outcome === "not-applicable");
+    assert.deepEqual(
+      row.exchanges?.map(({ response }) => response.status),
+      [200, 401, 200]
+    );
+  } finally {
+    await uncached.close();
+  }
+});
+
+test("D1a-6 stays open for a refusal that is not a full invalid-token answer, comes after 30 s, or sits beside a refused control", async (t) => {
+  const real = performance.now.bind(performance);
+  let offset = 0;
+  const late = () => {
+    offset = 31_000;
+  };
+  t.mock.method(performance, "now", () => real() + offset);
+  // "none" relays unchanged, so each other arm stays open because of its own change, not because of the front.
+  for (const fault of ["none", "wrong-code", "no-challenge", "late", "control-refused"] as const) {
+    offset = 0;
+    const uncached = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 0 });
+    const front = await faultyFront(uncached.queryBase, fault, late);
+    try {
+      const [row] = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
+        families: { resources: { ...colocated(uncached), queryBase: front.queryBase } as ResourcesFamily },
+        applicability: APPLICABILITY,
+      });
+      const open = row !== undefined && row.outcome !== "not-applicable" && row.outcome !== "pass";
+      assert.equal(open, fault !== "none", `${fault}: ${row?.outcome}`);
+    } finally {
+      await front.close();
+      await uncached.close();
+    }
+  }
+});
+
+test("D1a-6 stays open when the host trace shows a connection during its reads", async () => {
+  const uncached = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 0 });
+  try {
+    const [row] = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
+      families: { resources: colocated(uncached, true, trace([{ family: "inet", address: "10.0.0.2", port: 8443 }])) },
+      applicability: APPLICABILITY,
+    });
+    assert.equal(row?.outcome, "not-run");
+  } finally {
+    await uncached.close();
   }
 });
 

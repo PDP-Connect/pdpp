@@ -1224,11 +1224,14 @@ const AT_ONCE_MS = 30_000;
  * bearer is read and served, so a positive answer for it is computed; its grant is revoked; the same bearer is read within
  * AT_ONCE_MS and refused as an invalid token; a second, unrevoked bearer is then still served. The pair shows that read
  * was decided on the grant's current state rather than on an answer computed before revocation, so the condition is
- * absent. A served read shows an earlier answer was used: the restore leg is still needed.
+ * absent. A served read shows an earlier answer was used: the restore leg is still needed. The 30 seconds run on a
+ * monotonic clock from before the first read is sent, so they bound the age of any answer that read computed. Where the
+ * launcher traces the server's connect calls, a connection (DNS excepted) during these reads contradicts the local
+ * declaration: the server may have asked an authorization server and kept its answer, so the restore leg is still needed.
  */
 async function retainedPositiveAnswer(
   family: ResourcesFamily
-): Promise<{ readonly kept: boolean; readonly outcome: AssertionOutcome }> {
+): Promise<{ /** An earlier answer was used, or may have been kept. */ readonly kept: boolean; readonly outcome: AssertionOutcome }> {
   const seen = new Observation("Client read with one bearer, then the same bearer at once after the product revokes its grant");
   let kept = false;
   // Loaded here, not at the top of the file, so the module-load lines other cases execute stay as they were.
@@ -1237,9 +1240,12 @@ async function retainedPositiveAnswer(
     const facet = facetOf(family);
     const path = `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`;
     const token = await freshGrant(family);
+    const outbound = family.introspection?.outbound;
+    const mark = outbound ? await outbound.mark() : undefined;
+    // Taken before the read is sent: an answer that read computed is no older than this.
+    const sentAt = performance.now();
     // The reads are the exchanges the outcome rests on. The revocation between them is the facet's, so it is cited, not kept.
     const before = await decidingRun(() => seen.get(family, path, { token, query: { limit: "1" } }));
-    const servedAt = Date.now();
     established(
       decodedListReply(before),
       reason.fixture("read-unchanged-grant-rs-serves", `A read under an unchanged grant that the RS serves (it answered ${before.status})`)
@@ -1250,14 +1256,14 @@ async function retainedPositiveAnswer(
       "The grant was revoked by the target's local-equivalent answer(token, \"inactive\"), which must confirm the changed stored state before it returns (harness/families/resources.ts, localEquivalent); its own requests are the target's, not this case's."
     );
     const after = await decidingRun(() => seen.get(family, path, { token, query: { limit: "1" } }));
-    const elapsed = Date.now() - servedAt;
+    const elapsed = performance.now() - sentAt;
     if (decodedListReply(after)) {
       kept = true;
       seen.expect(true, "The same bearer was served after revocation, so an answer computed before it was used.", "", [after]);
       return;
     }
     if (elapsed > AT_ONCE_MS) {
-      seen.unresolved(`a refusal within ${AT_ONCE_MS / 1000} s of the served read (it came after ${Math.round(elapsed / 1000)} s)`);
+      seen.unresolved(`a refusal within ${AT_ONCE_MS / 1000} s of sending the served read (it came after ${Math.round(elapsed / 1000)} s)`);
       return;
     }
     if (!(after.status === 401 && challengesInvalidToken(after) && matchesResourceError(after, "authentication_error"))) {
@@ -1268,6 +1274,14 @@ async function retainedPositiveAnswer(
     const stillServed = await decidingRun(() => seen.get(family, path, { token: unrevoked, query: { limit: "1" } }));
     if (!decodedListReply(stillServed)) {
       seen.unresolved(`a served read under an unrevoked grant after the revocation (it answered ${stillServed.status})`);
+      return;
+    }
+    const connects = outbound && mark !== undefined ? (await outbound.since(mark)).filter(({ port }) => port !== DNS_PORT) : [];
+    if (connects.length > 0) {
+      kept = true;
+      seen.cite(
+        `The host trace shows the server opened ${connects.length} connection(s) during these reads (${connects.map(({ address, port }) => `${address}:${port}`).join(", ")}), which contradicts resolving bearers locally.`
+      );
       return;
     }
     seen.expect(
