@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ClauseRole } from "../requirements/catalog.ts";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { inapplicabilityProblem } from "../requirements/declared-outcomes.ts";
+import { clauseById } from "../requirements/matrix.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
 import { screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
@@ -219,6 +220,37 @@ function casesPass(
   return each && decided;
 }
 
+/**
+ * A case the clause names (matrix.ts triggerAbsentCaseIds) observed the record's own Core trigger absent, once, with
+ * proof, and no case of the record failed. As in the report (result.ts triggerMeasuredAbsent), that decides the record
+ * does not apply, whatever its other cases did.
+ */
+function triggerMeasuredAbsent(
+  id: string,
+  cases: readonly { caseId: string; requirement: PlannedRecord["record"] }[],
+  byCase: ReturnType<typeof indexedAssertions>
+): boolean {
+  const named = clauseById(id)?.triggerAbsentCaseIds ?? [];
+  const hitsOf = (caseId: string) => byCase.get(`${id}/${caseId}`) ?? [];
+  if (named.length === 0 || cases.some(({ caseId }) => hitsOf(caseId).some(({ row }) => row.outcome === "fail"))) {
+    return false;
+  }
+  return cases.some((planned) => {
+    const hits = hitsOf(planned.caseId);
+    const value = hits[0]?.row;
+    return (
+      named.some((caseId) => planned.caseId === caseId || planned.caseId === `${caseId}@${id}`) &&
+      hits.length === 1 &&
+      hits[0]?.bucket === "required" &&
+      value !== undefined &&
+      isDeepStrictEqual(value.requirement, planned.requirement) &&
+      value.outcome === "not-applicable" &&
+      value.absentPath === undefined &&
+      acceptable(value)
+    );
+  });
+}
+
 /** A service's or a declared-over part that was observed to pass; the other party's part stays outside the verdict. */
 function observedPart(entry: PlannedRecord, byCase: ReturnType<typeof indexedAssertions>): Standing {
   const observed = entry.kind === "declared" ? entry.underlying : entry;
@@ -357,7 +389,8 @@ function standing(
     return reviewed.has(id) ? "own" : "pending-statement";
   }
   if (entry.kind === "cases" && decidedByCases(row)) {
-    return casesPass(id, entry.cases, byCase) ? "own" : "missing";
+    const absent = row.state === "not-applicable" && triggerMeasuredAbsent(id, entry.cases, byCase);
+    return absent || casesPass(id, entry.cases, byCase) ? "own" : "missing";
   }
   return row.state === "selected" && row.verdict === "pass" ? observedPart(entry, byCase) : "missing";
 }
