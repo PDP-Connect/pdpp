@@ -297,6 +297,7 @@ export {
 } from "./harness/runner.ts";
 export type {
   DeclarationActivity,
+  DeclarationPointerProbe,
   DisclosureStatement,
   LockedOwnerChoice,
   LockedOwnerControl,

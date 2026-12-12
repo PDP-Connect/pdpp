@@ -9,7 +9,7 @@ import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
 import type { FamilyCase, FamilyRunContext } from "../harness/runner.ts";
 import { declaredApprovalAbsence, IDENTIFIER_ELECTION_CONDITION } from "../requirements/applicability.ts";
-import type { DeclarationFetchTrace } from "../harness/selection-fixture.ts";
+import type { DeclarationFetchTrace, DeclarationPointerProbe } from "../harness/selection-fixture.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
@@ -1167,10 +1167,40 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       // family does expose is still observed: a declaration cannot suppress a run the suite can witness.
       const declaredOut: Record<string, AssertionOutcome> = {};
       if (!family.declarations?.fetch) {
-        for (const id of RETRIEVAL_RECORD_IDS) {
-          const planned = declarationFor(requirementRecord(id), context?.declarations);
-          if (planned?.kind === "not-applicable") {
-            declaredOut[id] = { outcome: "not-applicable", condition: planned.condition, evidence: planned.evidence };
+        // The sourced declaration selects Not applicable only beside a measurement: requests that name a declaration by URL
+        // at an address this run listens on were refused or ignored, and the listener, which heard its own control, heard
+        // nothing from the product.
+        const probe = await family.declarations?.pointerProbe?.();
+        const measured = pointerRefusal(probe ?? undefined);
+        if (probe && measured.fetched) {
+          return {
+            byRecord: Object.fromEntries(
+              RETRIEVAL_RECORD_IDS.map((id) => [
+                id,
+                {
+                  outcome: "not-run" as const,
+                  reason: reason.control(
+                    "declarations.fetch",
+                    `The product fetched a declaration pointer (${measured.observation}); its retrieval needs the retrieval control`
+                  ),
+                },
+              ])
+            ),
+          };
+        }
+        if (probe && measured.refused) {
+          for (const id of RETRIEVAL_RECORD_IDS) {
+            const planned = declarationFor(requirementRecord(id), context?.declarations);
+            if (planned?.kind === "not-applicable") {
+              declaredOut[id] = {
+                outcome: "not-applicable",
+                condition: planned.condition,
+                evidence: [
+                  { source: "Run measurement: declaration named by URL", observation: measured.observation },
+                  ...planned.evidence,
+                ],
+              };
+            }
           }
         }
       }
@@ -1543,3 +1573,30 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     );
   }),
 ];
+
+/**
+ * Judge a declaration-pointer probe. The pointer was refused or ignored only if every request got a refusal (4xx) and the
+ * run's listener heard its own control; the product fetched it if the listener heard anything else.
+ */
+function pointerRefusal(probe: DeclarationPointerProbe | undefined): {
+  readonly fetched: boolean;
+  readonly observation: string;
+  readonly refused: boolean;
+} {
+  if (!probe) {
+    return { fetched: false, observation: "no probe", refused: false };
+  }
+  const sent = probe.requests
+    .map(({ carrier, method, path, status, answer }) => `${method} ${path} (${carrier}) answered ${status} ${answer}`)
+    .join("; ");
+  const observation = `Each request named ${probe.url}: ${sent}. The listener at that address heard ${probe.fetches} connection(s) from the product and ${probe.controlHits} from the run's own control.`;
+  return {
+    fetched: probe.fetches > 0,
+    observation,
+    refused:
+      probe.controlHits > 0 &&
+      probe.fetches === 0 &&
+      probe.requests.length > 0 &&
+      probe.requests.every(({ status }) => status >= 400 && status < 500),
+  };
+}
