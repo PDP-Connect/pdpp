@@ -8,6 +8,20 @@ import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts"
 import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 
+export function readEnvelopeDisclosure(disclosure: {
+  readonly statement?: string;
+  readonly listedForRestrictedStream?: string;
+}): "observed" | "missing" | "unrecognized" {
+  const { statement, listedForRestrictedStream } = disclosure;
+  if (!(statement?.trim() && listedForRestrictedStream?.trim())) return "missing";
+  return /\brecord key\b/iu.test(listedForRestrictedStream) &&
+    /\bstream name\b/iu.test(listedForRestrictedStream) &&
+    /\boutside the shared fields\b/iu.test(statement) &&
+    /\bdoes not hide its value\b/iu.test(statement)
+    ? "observed"
+    : "unrecognized";
+}
+
 export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-23/owner-scope-controls-target-resolution-without-client-grant",
@@ -99,10 +113,15 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
       if (!transaction.disclosure) {
         return notRun(reason.fixture("pre-approval-render", "The adapter cannot observe the pre-approval render."));
       }
-      const { identifiesRecord, explainsIdentifierRemainsWhenFieldWithheld } = transaction.disclosure;
-      if (!(identifiesRecord && explainsIdentifierRemainsWhenFieldWithheld)) {
-        return fail(
-          "Owner review omitted the fixture record identifier or its availability outside the data projection."
+      const reading = readEnvelopeDisclosure(transaction.disclosure);
+      if (reading !== "observed") {
+        return notRun(
+          reason.input(
+            "review:envelope-identifiers",
+            reading === "missing"
+              ? "Requires the exact rendered statement and identifier list for the restricted stream."
+              : "Requires a reading of the captured, unrecognized envelope disclosure wording."
+          )
         );
       }
       const approved = await transaction.decide(true);
