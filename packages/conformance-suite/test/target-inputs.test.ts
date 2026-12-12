@@ -21,8 +21,6 @@ import { SUITE_INPUT_GAPS, TARGET_INPUTS } from "../src/tests/target-inputs.ts";
 const NAMES_MEMBER = /openCollectionTimeline|separatedIntrospectionFixture|defines no member for this yet/u;
 const NO_MEMBER = /defines no member for this yet/u;
 const CORE_2658 = /Core 2658/u;
-const UPGRADE_SEAM =
-  /issueLegacyFamily and upgradeFamilies.+AS-21\/upgrade-requires-fresh-consent-for-unlinked-family/u;
 const REGISTERED_PROFILE = /registered processing profile/u;
 
 const cases = new Map(registeredFamilyCaseList().map((testCase) => [testCase.caseId, testCase]));
@@ -155,17 +153,6 @@ describe("target inputs", () => {
         assert.equal(testCase.unjudged?.[recordId], gap, `${caseId} must keep ${recordId} unjudged`);
         assert.equal(testCase.recordNeeds?.[recordId], undefined, `${caseId} blames the target for ${recordId}`);
       }
-    }
-  });
-
-  it("names the lifecycle upgrade seam and the case that reads it for the pre-upgrade records", () => {
-    const inputs = new Map(
-      Object.values(TARGET_INPUTS).flatMap((entries) =>
-        Object.entries(entries).map(([id, need]) => [id, need.text] as const)
-      )
-    );
-    for (const id of ["S10-token-security-20", "S10-token-security-21a", "S10-token-security-21b"]) {
-      assert.match(inputs.get(id) ?? "", UPGRADE_SEAM, id);
     }
   });
 

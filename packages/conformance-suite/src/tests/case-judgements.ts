@@ -315,14 +315,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "8.L2000b":
       "the record duty applies only to a token with no expiration; the clean stand-in issues none, and the no-expiration omission is judged in S10-token-security-9 under its stated condition",
   },
-  "AS-20/token-family-no-single-use-refresh-token": {
-    "S10-token-security-20":
-      "the upgrade rule concerns a bearer issued before an upgrade; the stand-in is a fresh instance with no pre-upgrade state, so no upgrade is observed",
-    "S10-token-security-21a":
-      "the upgrade rule concerns a live refresh family left from before an upgrade; the stand-in has no pre-upgrade family, so no upgrade is observed",
-    "S10-token-security-21b":
-      "the same upgrade state as S10-token-security-21a, reached only when the covered bearer is presented for renewal; no pre-upgrade family exists to present",
-  },
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
   "8.L1995a/token-family-introspection-response-members": {
     "AS-18a":
