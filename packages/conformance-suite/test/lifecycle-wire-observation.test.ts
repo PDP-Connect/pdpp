@@ -1602,10 +1602,16 @@ it("never passes a deployment on synthetic fixture records, absent records or a 
         },
       },
     };
-    const results: string[] = [];
+    const results: { caseId: string; kind: string | undefined; outcome: string; detail: string }[] = [];
     for (const scenario of LIFECYCLE_WIRE_OBSERVATION_CASES) {
       // biome-ignore lint/performance/noAwaitInLoops: Each case opens and closes its own fixture.
-      results.push((await runCase(scenario, makeContext(target, []))).outcome);
+      const result = await runCase(scenario, makeContext(target, []));
+      results.push({
+        caseId: result.caseId,
+        kind: result.observation?.kind,
+        outcome: legacyOutcomeName(result.outcome),
+        detail: result.detail ?? "",
+      });
     }
     return results;
   });
@@ -1614,7 +1620,13 @@ it("never passes a deployment on synthetic fixture records, absent records or a 
       assert.equal(outcome, "not-verified", `${caseId}: ${detail}`);
     }
   }
-  assert.ok(noReader.every((outcome) => legacyOutcomeName(outcome) === "not-verified"));
+  // Without a record reader, the refusal checks send their own requests (ac0d36d9e4). This stand-in
+  // answers HTTP 200 to every request, so those checks must fail it; the record-based checks stay not verified.
+  for (const { caseId, kind, outcome, detail } of noReader) {
+    assert.notEqual(outcome, "pass", `${caseId}: ${detail}`);
+    assert.equal(outcome, kind === "protocol-visible" ? "fail" : "not-verified", `${caseId}: ${detail}`);
+  }
+  assert.ok(noReader.some(({ kind }) => kind === "protocol-visible"));
 });
 
 it("fails each case when the operator's own records show the departure the case guards", async () => {
