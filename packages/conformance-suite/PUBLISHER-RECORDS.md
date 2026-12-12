@@ -28,8 +28,8 @@ observations and review procedures. In the reference assessments, some checks st
 
 | Target the assessment is of | Report checks that decide | Covered | Not covered on an assessment |
 |---|---|---|---|
-| a target without the client role | 13 of 13 | 64 of 72 |  |
-| a client target | 9 of 13 | 60 of 72 | C2-2, C2-3, C8-4, C8-5 |
+| a target without the client role | 11 of 13 | 62 of 72 | C7-2, HD-test-1 |
+| a client target | 7 of 13 | 58 of 72 | C7-2, HD-test-1, C2-2, C2-3, C8-4, C8-5 |
 
 How each record was judged where the first build and an independent reading disagreed: PUBLISHER-ENDINGS-JUDGED.tsv.
 
@@ -96,9 +96,9 @@ How each record was judged where the first build and an independent reading disa
 | IR-report-2 | conformance-report-publisher | must | check | `publisher/report-verdicts`: report-verdicts on report-full, report-shareable and report-assessment | cases | decides | A report without those observations MUST mark those assertions UNVERIFIED. |
 | HD-report-3 | conformance-report-publisher | must | check | `publisher/report-verdicts`: report-verdicts on report-full and report-assessment when the run supplies deployment observations | cases | decides | The report MUST identify the exercised storage failure domains. |
 | HD-test-2 | conformance-report-publisher | must | check | `publisher/report-verdicts`: report-verdicts on report-full, report-shareable and report-assessment | cases | decides | An unsupported optional capability MUST be reported as not applicable, with claim or metadata evidence, never passed. |
-| C7-2 | conformance-report-publisher | normative-statement | check | `publisher/report-verdicts`: report-verdicts on report-full, report-shareable and report-assessment | cases | decides | Not applicable until a processing permission's defining profile is published and supported; a test reports it as not applicable, never as passed. |
+| C7-2 | conformance-report-publisher | normative-statement | check | `publisher/report-verdicts`: report-verdicts on report-full, report-shareable and report-assessment | cases | undecided for every target | Not applicable until a processing permission's defining profile is published and supported; a test reports it as not applicable, never as passed. |
 | O9a-1 | conformance-report-publisher | normative-statement | check | `publisher/report-verdicts`: report-verdicts on report-full, report-shareable and report-assessment | cases | decides | Not applicable until a supported registered profile can supply valid processing authority; a test reports it as not applicable, never as passed. |
-| HD-test-1 | conformance-report-publisher | must | check | `publisher/report-verdicts`: report-verdicts on report-full, report-shareable and report-assessment | cases | decides | Tests MUST run mandatory subcases and subcases for each supported capability. |
+| HD-test-1 | conformance-report-publisher | must | check | `publisher/report-verdicts`: report-verdicts on report-full, report-shareable and report-assessment | cases | undecided for every target | Tests MUST run mandatory subcases and subcases for each supported capability. |
 | C2-2 | conformance-report-publisher | normative-statement | check | `publisher/report-verdicts`: report-verdicts on report-full and report-assessment when the run supplies deployment observations; Not applicable, on its Core condition, when the report claims no client role | cases | undecided for a client target | The adapter identifies the fixture's use surfaces and a practicable cessation point, and observes that no queued, in-flight, or new use continues past that point. |
 | C2-3 | conformance-report-publisher | normative-statement | check | `publisher/report-verdicts`: report-verdicts on report-full and report-assessment when the run supplies deployment observations; Not applicable, on its Core condition, when the report claims no client role | cases | undecided for a client target | Adapter observations record receipt, cancellation, and completion times on the declared test clock. |
 | C8-4 | conformance-report-publisher | normative-statement | check | `publisher/report-verdicts`: report-verdicts on report-full and report-assessment when the run supplies deployment observations; Not applicable, on its Core condition, when the report claims no client role | cases | undecided for a client target | The adapter enumerates tested backup stores, keys, and recovery paths. |

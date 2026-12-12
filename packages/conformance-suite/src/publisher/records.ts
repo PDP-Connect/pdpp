@@ -134,10 +134,12 @@ export const PUBLISHER_RECORDS: readonly PublisherRecord[] = [
 export type AssessmentScope = "every target" | "a client target" | "a target without the client role";
 
 /**
- * Rules the reference client assessment leaves open. They need case-specific deployment observations that this
- * reference does not exercise. A report outside the client role decides them on the Core condition.
+ * Rules the reference assessments leave open. The deployment checks need client observations; a report outside the
+ * client role decides those checks on the Core condition. The reference assessments carry no completed review.
  */
 export const UNDECIDED_ON_ASSESSMENT: Readonly<Record<string, AssessmentScope>> = {
+  "C7-2": "every target",
+  "HD-test-1": "every target",
   "C2-2": "a client target",
   "C2-3": "a client target",
   "C8-4": "a client target",

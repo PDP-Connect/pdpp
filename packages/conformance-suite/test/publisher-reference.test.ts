@@ -192,8 +192,8 @@ test("registered publisher cases pass on the reference artefacts and fail on a t
       continue;
     }
     const result = conforming.get(id);
-    // Synthetic profile observations stay incomplete by design, so their records are Not run, never pass.
-    const want = ["7.3-11", "7.8-2", "8.17-2"].includes(id) ? "not-run" : "pass";
+    // The reference supplies neither complete profile observations nor a finding on the O9a procedure.
+    const want = ["7.3-11", "7.8-2", "8.17-2", "O9a-1"].includes(id) ? "not-run" : "pass";
     assert.equal(result?.outcome, want, `${id}: ${JSON.stringify(result)}`);
     if (result?.outcome === "pass") {
       assert.match(result.evidence[0].source, NAMED_SOURCE, id);
@@ -255,7 +255,7 @@ function reportStatuses(bytes: Uint8Array): Readonly<Record<string, string>> {
 const realAssessment = await selfTestAssessment();
 const DECIDED = new Set(["pass", "fail", "not-applicable"]);
 
-test("the report checks read the self-test target's real assessment and decide every rule the form carries", () => {
+test("the report checks read the self-test assessment and leave missing evidence incomplete", () => {
   assert.deepEqual(reportStatuses(realAssessment), {
     "HD-report-1": "pass",
     "IR-report-1": "pass",
@@ -265,14 +265,14 @@ test("the report checks read the self-test target's real assessment and decide e
     // The self-test reports nothing Not applicable.
     "HD-test-2": "incomplete",
     // C7's records show pending review without an inventory. O9a is a client scenario.
-    "C7-2": "fail",
+    "C7-2": "incomplete",
     "O9a-1": "not-applicable",
     // The self-test claims no client role (Core 2678, 2683; the scenario role table).
     "C2-2": "not-applicable",
     "C2-3": "not-applicable",
     "C8-4": "not-applicable",
     "C8-5": "not-applicable",
-    "HD-test-1": "pass",
+    "HD-test-1": "incomplete",
   });
 });
 

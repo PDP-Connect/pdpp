@@ -228,7 +228,7 @@ function reportTargets(): { full: Target; shareable: Target } {
     ),
     "not-applicable-without-evidence": twin(
       base,
-      ["HD-test-2", "O9a-1"],
+      ["HD-test-2"],
       (d) => {
         for (const row of allCases(d).filter(({ caseId }) => caseId === O9)) {
           row.applicability = undefined;
@@ -244,12 +244,26 @@ function reportTargets(): { full: Target; shareable: Target } {
     ),
     "not-applicable-case-reported-as-passed": twin(
       base,
-      ["O9a-1", "HD-test-2", "IR-report-2"],
+      ["HD-test-2", "IR-report-2"],
       (d) => {
-        for (const assertion of assertionsOf(d, (id) => id.startsWith("O9")).filter(({ id }) => id === O9)) {
+        for (const assertion of assertionsOf(d, (id) => id === "O9").filter(({ id }) => id === O9)) {
           claimPass(assertion);
           assertion.evidenceByRole = assertion.evidenceByRole.map(({ role }) => ({ role, outcome: "tested" }));
         }
+      },
+      false
+    ),
+    "learned-parameter-procedure-waived-without-evidence": twin(
+      base,
+      ["O9a-1", "HD-test-2"],
+      (d) => {
+        const procedure = mustFind(
+          assertionsOf(d, (id) => id === "O9a").find(({ id }) => id === "O9a.supported-profile"),
+          "O9a processing authority procedure"
+        );
+        procedure.verdict = "not-applicable";
+        procedure.evidenceByRole = [{ role: "client", outcome: "not-applicable" }];
+        procedure.reasons = [];
       },
       false
     ),
@@ -404,7 +418,7 @@ function claimRecordPass(record: AssessmentDocument["records"][number]) {
  */
 function assessmentTarget(): Target {
   const base = JSON.parse(JSON.stringify(referenceAssessment())) as AssessmentDocument;
-  const asWritten = ["9.4-1", "9.5-1", "C7-2"];
+  const asWritten = ["9.4-1", "9.5-1"];
   return {
     "as-the-suite-writes-it": { breaks: asWritten, bytes: json(base), pinned: false },
     "unverified-record-reported-as-passed": twin(
@@ -416,7 +430,7 @@ function assessmentTarget(): Target {
     "unverified-disclosure-record-reported-as-passed": twin(
       base,
       [...asWritten, "IR-report-2"],
-      (d) => claimRecordPass(unpassedRecord(d, (id) => id.startsWith("O") && !id.startsWith("O9"))),
+      (d) => claimRecordPass(unpassedRecord(d, (id) => id.startsWith("O") && id !== "O9a")),
       false
     ),
     "not-applicable-without-evidence": twin(
@@ -424,8 +438,8 @@ function assessmentTarget(): Target {
       [...asWritten, "HD-test-2", "O9a-1"],
       (d) => {
         const entry = mustFind(
-          outcomesOf(d).find(({ caseId }) => scenarioOf(caseId).startsWith("O9")),
-          "O9 case outcome"
+          outcomesOf(d).find(({ caseId }) => scenarioOf(caseId) === "O9a"),
+          "O9a case outcome"
         );
         Object.assign(entry, { outcome: "not-applicable", condition: undefined, evidence: [], reason: undefined });
       },

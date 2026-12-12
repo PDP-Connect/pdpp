@@ -161,6 +161,29 @@ function processingBreak(row: Row): string | undefined {
   return passBreak(row) ?? notApplicableBreak(row);
 }
 
+function learnedParameterFinding(list: readonly Row[], roles: ReadonlySet<Role>): Finding {
+  const rule = "O9a-1";
+  const outside = outsideRoleScope(rule, "O9a", roles);
+  if (outside) {
+    return outside;
+  }
+  const scope = list.filter(({ scenario }) => scenario === "O9a");
+  const finding = group("scenario O9a", rule, scope, processingBreak);
+  if (finding.status !== "pass") {
+    return finding;
+  }
+  const decided = scope.some(
+    (row) =>
+      row.assertion.verdict === "not-applicable" ||
+      row.caseResult?.outcome === "pass" ||
+      row.caseResult?.outcome === "fail" ||
+      roleOutcomes(row).some((outcome) => outcome === "reviewed" || outcome === "failed")
+  );
+  return decided
+    ? finding
+    : { rule, status: "incomplete", reason: "missing-O9a-processing-authority-or-sourced-absence" };
+}
+
 const deploymentOf = ({ assertion }: Row) => object(object(assertion.observation).deployment);
 const observedPass = ({ assertion }: Row) =>
   assertion.kind === "adapter-observed" &&
@@ -280,13 +303,7 @@ export function inspectReportVerdicts(bytes: Uint8Array): DocumentInspection {
       all.filter(({ scenario }) => scenario === "C7"),
       processingBreak
     ),
-    outsideRoleScope("O9a-1", "O9a", roles) ??
-      group(
-        "scenario O9",
-        "O9a-1",
-        all.filter(({ scenario }) => scenario.startsWith("O9")),
-        processingBreak
-      ),
+    learnedParameterFinding(all, roles),
     observedPassFinding("C2-2", all, roles),
     observedPassFinding("C2-3", all, roles),
     observedPassFinding("C8-4", all, roles),

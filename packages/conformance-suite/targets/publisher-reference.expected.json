@@ -348,19 +348,19 @@
         }
       },
       "report-verdicts": {
-        "status": "fail",
+        "status": "incomplete",
         "findings": {
           "C2-2": "incomplete",
           "C2-3": "incomplete",
-          "C7-2": "fail",
+          "C7-2": "incomplete",
           "C8-4": "incomplete",
           "C8-5": "incomplete",
           "HD-report-2": "pass",
           "HD-report-3": "pass",
-          "HD-test-1": "pass",
+          "HD-test-1": "incomplete",
           "HD-test-2": "incomplete",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -380,12 +380,12 @@
         "findings": {
           "C2-2": "incomplete",
           "C2-3": "incomplete",
-          "C7-2": "fail",
+          "C7-2": "incomplete",
           "C8-4": "incomplete",
           "C8-5": "incomplete",
           "HD-report-2": "pass",
           "HD-report-3": "pass",
-          "HD-test-1": "pass",
+          "HD-test-1": "incomplete",
           "HD-test-2": "fail",
           "IR-report-2": "pass",
           "O9a-1": "fail"
@@ -408,15 +408,15 @@
         "findings": {
           "C2-2": "incomplete",
           "C2-3": "incomplete",
-          "C7-2": "fail",
+          "C7-2": "incomplete",
           "C8-4": "incomplete",
           "C8-5": "incomplete",
           "HD-report-2": "pass",
           "HD-report-3": "pass",
-          "HD-test-1": "pass",
+          "HD-test-1": "incomplete",
           "HD-test-2": "incomplete",
           "IR-report-2": "fail",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -436,15 +436,15 @@
         "findings": {
           "C2-2": "incomplete",
           "C2-3": "incomplete",
-          "C7-2": "fail",
+          "C7-2": "incomplete",
           "C8-4": "incomplete",
           "C8-5": "incomplete",
           "HD-report-2": "fail",
           "HD-report-3": "pass",
-          "HD-test-1": "pass",
+          "HD-test-1": "incomplete",
           "HD-test-2": "incomplete",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -465,7 +465,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -474,7 +474,7 @@
     "sha256": null,
     "results": {
       "report-verdicts": {
-        "status": "pass",
+        "status": "incomplete",
         "findings": {
           "C2-2": "pass",
           "C2-3": "pass",
@@ -486,7 +486,28 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
+        }
+      }
+    }
+  },
+  "report-full/learned-parameter-procedure-waived-without-evidence": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "fail",
+          "IR-report-2": "pass",
+          "O9a-1": "fail"
         }
       }
     }
@@ -507,7 +528,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "fail",
           "IR-report-2": "fail",
-          "O9a-1": "fail"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -528,7 +549,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "fail",
           "IR-report-2": "pass",
-          "O9a-1": "fail"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -549,7 +570,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -570,7 +591,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -591,7 +612,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -612,7 +633,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -633,7 +654,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -654,7 +675,7 @@
           "HD-test-1": "fail",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -675,7 +696,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -696,7 +717,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "fail",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -724,7 +745,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -752,7 +773,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -780,7 +801,35 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
+        }
+      }
+    }
+  },
+  "report-shareable/learned-parameter-procedure-waived-without-evidence": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "incomplete",
+          "C2-3": "incomplete",
+          "C7-2": "pass",
+          "C8-4": "incomplete",
+          "C8-5": "incomplete",
+          "HD-report-2": "pass",
+          "HD-report-3": "incomplete",
+          "HD-test-1": "pass",
+          "HD-test-2": "fail",
+          "IR-report-2": "pass",
+          "O9a-1": "fail"
         }
       }
     }
@@ -808,7 +857,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "fail",
           "IR-report-2": "fail",
-          "O9a-1": "fail"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -836,7 +885,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "fail",
           "IR-report-2": "pass",
-          "O9a-1": "fail"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -864,7 +913,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -892,7 +941,7 @@
           "HD-test-1": "fail",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -920,7 +969,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }
@@ -948,7 +997,7 @@
           "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "fail",
-          "O9a-1": "pass"
+          "O9a-1": "incomplete"
         }
       }
     }

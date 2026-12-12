@@ -8,8 +8,9 @@
 //
 // Older version 3 documents can omit observations and review procedure rows.
 
-import { section9ScenarioId } from "../report/section9-scenarios.ts";
+import { section9ProcedureById, section9ScenarioId } from "../report/section9-scenarios.ts";
 import type { Role } from "../requirements/catalog.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import type { Finding } from "./finding.ts";
 import { object, rows, text } from "./finding.ts";
 import {
@@ -19,6 +20,7 @@ import {
   inRoleScope,
   outsideRoleScope,
   proceduresInScope,
+  scenarioRoles,
 } from "./report-scope.ts";
 
 export const isAssessment = (document: Record<string, unknown>): boolean =>
@@ -28,6 +30,7 @@ export const isAssessment = (document: Record<string, unknown>): boolean =>
 interface Entry {
   /** The case id without its `@<record>` suffix. */
   readonly base: string;
+  readonly caseId: string;
   readonly condition: Record<string, unknown>;
   readonly evidence: readonly unknown[];
   readonly observation: Record<string, unknown>;
@@ -38,9 +41,11 @@ interface Entry {
 
 function entriesOf(document: Record<string, unknown>): readonly Entry[] {
   return [...rows(document.required), ...rows(document.should), ...rows(document.may)].map((row) => {
-    const base = String(row.caseId).split("@")[0] ?? "";
+    const caseId = String(row.caseId);
+    const base = caseId.split("@")[0] ?? "";
     return {
       base,
+      caseId,
       condition: object(row.condition),
       evidence: Array.isArray(row.evidence) ? row.evidence : [],
       observation: object(row.observation),
@@ -55,6 +60,7 @@ const deploymentOf = (entry: Entry) => object(entry.observation.deployment);
 const describesDeployment = (entry: Entry) => "deployment" in entry.observation;
 const observedPass = (entry: Entry) =>
   entry.outcome === "pass" && entry.observation.kind === "adapter-observed" && describesDeployment(entry);
+const SHA256 = /^[a-f0-9]{64}$/u;
 
 interface Reading {
   readonly entries: readonly Entry[];
@@ -166,51 +172,154 @@ function processingFinding(reading: Reading, rule: string, name: string, scope: 
   ]);
 }
 
-function cessationFinding(reading: Reading): Finding {
-  const rule = "C7-2";
-  const procedures = reading.procedures.filter(({ id }) => String(id).startsWith("C7."));
-  const cases = reading.section9.filter(({ scenario }) => scenario === "C7");
-  if (procedures.length === 0) {
-    return processingFinding(reading, rule, "scenario C7", cases);
-  }
-  const claim = reading.processingProfileClaim;
-  const sourcedInventory =
-    claim.status === "declared" && text(claim.sourceSha256) && Array.isArray(claim.profiles)
-      ? claim.profiles
-      : undefined;
-  const breaks = procedures.flatMap(({ id, verdict, sourcedAbsence }) => {
-    if (verdict === "not-applicable") {
-      return sourcedInventory?.length === 0 && object(sourcedAbsence).sourceSha256 === claim.sourceSha256
-        ? []
-        : [`${String(id)} reports Not applicable without a sourced empty profile inventory`];
-    }
-    if (sourcedInventory?.length && (verdict === "not-run" || verdict === "fail")) {
-      return [];
-    }
-    return [`${String(id)} does not show support for a profile or report Not applicable on evidence`];
-  });
-  const caseCheck = processingFinding(reading, rule, "scenario C7", cases);
-  if (caseCheck.status === "fail") {
-    breaks.push(caseCheck.reason);
-  }
-  return breaks.length
-    ? { rule, status: "fail", reason: breaks.join("; ") }
-    : { rule, status: "pass", reason: "the-processing-procedures-hold-to-the-profile-inventory-and-case-outcomes" };
+function declaredProfiles(claim: Record<string, unknown>): readonly unknown[] | undefined {
+  return claim.status === "declared" &&
+    text(claim.sourceSha256) &&
+    SHA256.test(claim.sourceSha256) &&
+    Array.isArray(claim.profiles)
+    ? claim.profiles
+    : undefined;
 }
 
-/** Core 2660: the report identifies the exercised storage failure domains of each observed pass. */
+/** A single unambiguous finding is required for each named role. */
+function roleOutcome(evidence: readonly Record<string, unknown>[], role: Role): unknown {
+  const findings = evidence.filter((entry) => entry.role === role);
+  return findings.length === 1 ? findings[0]?.outcome : undefined;
+}
+
+function exactProcedure({ procedures }: Reading, id: string): Record<string, unknown> | undefined {
+  const matches = procedures.filter((entry) => entry.id === id);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function cessationProcedureGap(
+  id: string,
+  procedure: Record<string, unknown> | undefined,
+  inventory: readonly unknown[] | undefined,
+  claimSource: unknown
+): { missing?: readonly string[]; broken?: string } {
+  if (!procedure) {
+    return { missing: [id] };
+  }
+  const { verdict, sourcedAbsence } = procedure;
+  if (verdict === "not-applicable") {
+    if (inventory?.length !== 0 || object(sourcedAbsence).sourceSha256 !== claimSource) {
+      return { broken: `${id} reports Not applicable without a sourced empty profile inventory` };
+    }
+  } else if (verdict === "pass" || (verdict === "fail" && inventory?.length === 0)) {
+    return { broken: `${id} reports ${verdict} without establishing the processing condition` };
+  }
+  const evidence = rows(procedure.evidenceByRole);
+  const missing = (section9ProcedureById(id)?.roles ?? [])
+    .filter((role) => verdict !== "not-applicable" || roleOutcome(evidence, role) !== "not-applicable")
+    .map((role) => `${id}/${role}`);
+  return { missing };
+}
+
+function cessationFinding(reading: Reading): Finding {
+  const rule = "C7-2";
+  const outside = outsideRoleScope(rule, "C7", reading.roles);
+  if (outside) {
+    return outside;
+  }
+  const cases = reading.section9.filter(({ scenario }) => scenario === "C7");
+  const caseCheck = processingFinding(reading, rule, "scenario C7", cases);
+  if (caseCheck.status === "fail") {
+    return caseCheck;
+  }
+  const claim = reading.processingProfileClaim;
+  const inventory = declaredProfiles(claim);
+  const missing: string[] = [];
+  const breaks: string[] = [];
+  if (!inventory) {
+    missing.push("sourced-processing-profile-inventory");
+  }
+  if (inventory?.length === 0) {
+    breaks.push(
+      ...cases
+        .filter(({ outcome }) => outcome === "pass")
+        .map(({ caseId }) => `${caseId} passed despite the empty processing profile inventory`)
+    );
+  }
+  const procedures = proceduresInScope(new Set(scenarioRoles("C7"))).filter((id) => id.startsWith("C7."));
+  for (const id of procedures) {
+    const gap = cessationProcedureGap(id, exactProcedure(reading, id), inventory, claim.sourceSha256);
+    missing.push(...(gap.missing ?? []));
+    if (gap.broken) {
+      breaks.push(gap.broken);
+    }
+  }
+  if (breaks.length > 0) {
+    return { rule, status: "fail", reason: breaks.join("; ") };
+  }
+  // Procedure reviews bind a role, but the assessment has no receipt binding them to each supported profile.
+  if (inventory?.length) {
+    missing.push("procedure-evidence-bound-to-each-supported-profile");
+  }
+  return missing.length
+    ? { rule, status: "incomplete", reason: `missing-C7-evidence: ${missing.join(", ")}` }
+    : { rule, status: "pass", reason: "every-C7-procedure-and-role-reports-sourced-profile-absence" };
+}
+
+function learnedParameterFinding(reading: Reading): Finding {
+  const rule = "O9a-1";
+  const outside = outsideRoleScope(rule, "O9a", reading.roles);
+  if (outside) {
+    return outside;
+  }
+  const cases = reading.section9.filter(({ scenario }) => scenario === "O9a");
+  const caseCheck = processingFinding(reading, rule, "scenario O9a", cases);
+  if (caseCheck.status === "fail") {
+    return caseCheck;
+  }
+  const claim = reading.processingProfileClaim;
+  const procedureId = "O9a.supported-profile";
+  const procedure = exactProcedure(reading, procedureId);
+  const inventory = declaredProfiles(claim);
+  if (procedure?.verdict === "not-applicable") {
+    const absent =
+      inventory?.length === 0 &&
+      object(procedure.sourcedAbsence).sourceSha256 === claim.sourceSha256 &&
+      roleOutcome(rows(procedure.evidenceByRole), "client") === "not-applicable";
+    return absent && !cases.some(({ outcome }) => outcome === "pass")
+      ? { rule, status: "pass", reason: "the-O9a-procedure-reports-sourced-profile-absence" }
+      : { rule, status: "fail", reason: `${procedureId} reports Not applicable without consistent sourced absence` };
+  }
+  if (inventory?.length === 0 && cases.some(({ outcome }) => outcome === "pass")) {
+    return { rule, status: "fail", reason: "O9a-passed-despite-the-empty-processing-profile-inventory" };
+  }
+  const { trigger } = requirementRecord("O9a-2");
+  if (
+    trigger.kind !== "unconditional" &&
+    cases.some(
+      ({ outcome, condition }) =>
+        outcome === "not-applicable" &&
+        condition.coreLine === trigger.coreLine &&
+        condition.condition === trigger.condition
+    )
+  ) {
+    return caseCheck;
+  }
+  return { rule, status: "incomplete", reason: `missing-O9a-processing-authority-or-sourced-absence: ${procedureId}` };
+}
+
+/** Core 2660: the report identifies the exercised storage failure domains. */
 function failureDomainFinding({ section9 }: Reading): Finding {
-  const seen = section9.filter(observedPass);
+  const seen = section9.filter(({ observation }) => observation.kind === "adapter-observed");
   if (seen.length === 0) {
-    return { rule: "HD-report-3", status: "incomplete", reason: "no-adapter-observed-pass-describes-its-deployment" };
+    return { rule: "HD-report-3", status: "incomplete", reason: "no-adapter-observed-case-in-scope" };
   }
   const empty = seen.filter((entry) => {
     const domains = deploymentOf(entry).failureDomains;
-    return !(Array.isArray(domains) && domains.length > 0);
+    return !(Array.isArray(domains) && domains.length > 0 && domains.every(text));
   });
   return empty.length
-    ? { rule: "HD-report-3", status: "fail", reason: `no-storage-failure-domain-named: ${empty.map((e) => e.base).join(", ")}` }
-    : { rule: "HD-report-3", status: "pass", reason: "every-observed-pass-names-its-failure-domains" };
+    ? {
+        rule: "HD-report-3",
+        status: "fail",
+        reason: `no-storage-failure-domain-named: ${empty.map((e) => e.caseId).join(", ")}`,
+      }
+    : { rule: "HD-report-3", status: "pass", reason: "every-adapter-observed-case-names-its-failure-domains" };
 }
 
 function deploymentFinding(reading: Reading, rule: keyof typeof DEPLOYMENT_CONTENT): Finding {
@@ -251,30 +360,45 @@ function unobservedPathFinding(reading: Reading): Finding {
 }
 
 /**
- * Core 2660: tests run mandatory subcases. Each review procedure the suite defines for the claimed roles, and each
- * Section 9 case a record lists, has an outcome row.
+ * Core 2660: tests run mandatory and supported subcases. A pending review cannot show that the procedure ran.
  */
 function subcaseFinding(reading: Reading): Finding {
   if (reading.roles.size === 0) {
     return { rule: "HD-test-1", status: "incomplete", reason: "report-claims-no-core-role" };
   }
-  const present = new Set(reading.entries.map(({ base }) => base));
+  const present = new Set(reading.entries.map(({ caseId }) => caseId));
   const listed = [...reading.records.values()].flatMap(({ state, caseIds }) =>
-    state === "selected" && Array.isArray(caseIds) ? caseIds.map((id) => String(id).split("@")[0] ?? "") : []
+    state === "selected" && Array.isArray(caseIds) ? caseIds.map(String) : []
   );
   const cases = listed.filter((id) => {
     const scenario = section9ScenarioId(id);
     return scenario !== undefined && inRoleScope(scenario, reading.roles) && !present.has(id);
   });
-  const procedureIds = new Set(
-    reading.procedures
-      .filter(({ verdict }) => verdict === "not-run" || verdict === "not-applicable" || verdict === "fail")
-      .map(({ id }) => id)
-  );
-  const missing = [...new Set([...proceduresInScope(reading.roles).filter((id) => !procedureIds.has(id)), ...cases])];
-  return missing.length
-    ? { rule: "HD-test-1", status: "fail", reason: `subcases-without-a-row: ${missing.join(", ")}` }
-    : { rule: "HD-test-1", status: "pass", reason: "every-listed-subcase-and-defined-procedure-has-a-row" };
+  const procedures = proceduresInScope(reading.roles);
+  const reportedProcedures = new Set(reading.procedures.map(({ id }) => id));
+  const missing = [...new Set([...procedures.filter((id) => !reportedProcedures.has(id)), ...cases])];
+  if (missing.length) {
+    return { rule: "HD-test-1", status: "fail", reason: `subcases-without-a-row: ${missing.join(", ")}` };
+  }
+  const pending = procedures.flatMap((id) => {
+    const evidence = rows(exactProcedure(reading, id)?.evidenceByRole);
+    return (section9ProcedureById(id)?.roles ?? [])
+      .filter((role) => reading.roles.has(role))
+      .filter((role) => !["reviewed", "failed", "not-applicable"].includes(String(roleOutcome(evidence, role))))
+      .map((role) => `${id}/${role}`);
+  });
+  pending.push(...reading.section9.filter(({ outcome }) => outcome === "not-run").map(({ caseId }) => caseId));
+  return pending.length
+    ? {
+        rule: "HD-test-1",
+        status: "incomplete",
+        reason: `missing-subcase-execution-or-absence-evidence: ${pending.join(", ")}`,
+      }
+    : {
+        rule: "HD-test-1",
+        status: "pass",
+        reason: "every-listed-subcase-has-an-outcome-and-every-procedure-has-role-evidence",
+      };
 }
 
 /** The report-verdict findings on an assessment version 3 document. */
@@ -283,18 +407,17 @@ export function assessmentFindings(document: Record<string, unknown>): readonly 
   const { section9 } = reading;
   const disclosure = (entry: Entry) => entry.scenario?.startsWith("O") === true;
   return [
-    claimFinding(reading, "HD-report-2", "scenarios P, C and D", section9.filter((e) => !disclosure(e))),
+    claimFinding(
+      reading,
+      "HD-report-2",
+      "scenarios P, C and D",
+      section9.filter((e) => !disclosure(e))
+    ),
     claimFinding(reading, "IR-report-2", "independent-recipient scenarios O", section9.filter(disclosure)),
     failureDomainFinding(reading),
     capabilityFinding(reading),
     cessationFinding(reading),
-    outsideRoleScope("O9a-1", "O9a", reading.roles) ??
-      processingFinding(
-        reading,
-        "O9a-1",
-        "scenario O9",
-        section9.filter((e) => e.scenario?.startsWith("O9") === true)
-      ),
+    learnedParameterFinding(reading),
     deploymentFinding(reading, "C2-2"),
     deploymentFinding(reading, "C2-3"),
     deploymentFinding(reading, "C8-4"),

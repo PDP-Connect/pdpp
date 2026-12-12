@@ -620,10 +620,10 @@ function legacyAbsence(
 /** A per-record verdict that states its own provenance keeps it; the others take the case's. */
 function recordProvenance(result: CaseVerdictForRecord, aggregate: CaseResult | undefined) {
   const provenance = result.observation ?? aggregate?.observation;
-  const { kind, deployment } = result.observation?.kind ? result.observation : (aggregate?.observation ?? {});
+  const { kind, deployment } = provenance ?? {};
   return {
     ...observationProvenance(provenance),
-    ...(kind && { observation: { kind, ...(deployment && { deployment }) } }),
+    ...((kind || deployment) && { observation: { ...(kind && { kind }), ...(deployment && { deployment }) } }),
   };
 }
 

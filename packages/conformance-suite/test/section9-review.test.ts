@@ -189,7 +189,7 @@ test("C7 permits separate N/A findings for a source-pinned empty processing inve
     const bytes = Buffer.from(JSON.stringify(assessment));
     return inspectReportVerdicts(bytes).findings.find(({ rule }) => rule === "C7-2")?.status;
   };
-  assert.equal(check(missingDisplay), "fail");
+  assert.equal(check(missingDisplay), "incomplete");
   assert.equal(check(complete), "pass");
 
   const conflicts = build([...wire, display], [], { ...inventory, profiles: ["example-profile"] });

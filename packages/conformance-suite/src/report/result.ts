@@ -189,7 +189,7 @@ export interface BlockingViolation {
 }
 
 /** The outcomes a case reaches when it decides: it passed, failed, or its duty does not apply. */
-export type DecidedAssertionOutcome = ObservationProvenance & { readonly observation?: CaseObservation } & (
+export type DecidedAssertionOutcome = ObservationProvenance & { readonly observation?: AssessmentObservation } & (
     | ({
         readonly outcome: "pass";
         readonly evidence: EvidenceOfCondition;
@@ -219,7 +219,7 @@ export type DecidedAssertionOutcome = ObservationProvenance & { readonly observa
   );
 
 /** The outcomes a case reaches when it stops without a verdict on the product. Each carries a typed reason. */
-export type StopAssertionOutcome = ObservationProvenance & { readonly observation?: CaseObservation } & (
+export type StopAssertionOutcome = ObservationProvenance & { readonly observation?: AssessmentObservation } & (
     | {
         readonly outcome: "inconclusive";
         readonly reason: Reason<RerunCode>;
@@ -1405,6 +1405,9 @@ export interface CaseObservation extends ObservationProvenance {
   readonly deployment?: DeploymentObservation;
   readonly kind: "protocol-visible" | "adapter-observed";
 }
+
+// An assertion may describe its deployment even when the source supplied no classification.
+type AssessmentObservation = Pick<Partial<CaseObservation>, "kind" | "deployment">;
 
 export type CaseScope =
   | { readonly requirementId: string; readonly clauseId?: never }

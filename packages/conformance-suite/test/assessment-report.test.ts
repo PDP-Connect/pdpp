@@ -4,7 +4,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { legacyAssertionResults } from "../src/report/plan.ts";
-import type { AssertionPlanItem, AssertionResult, CaseObservation, CaseResult } from "../src/report/result.ts";
+import type {
+  AssertionPlanItem,
+  AssertionResult,
+  CaseObservation,
+  CaseResult,
+  CaseVerdictForRecord,
+} from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import type { CoreCondition } from "../src/requirements/catalog.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -98,8 +104,11 @@ const judged = (outcome: "pass" | "fail", evidence: Evidence): AssertionResult =
 const assessOrdinary = (result: AssertionResult) =>
   buildAssessmentReport({ subject: { id: "as", version: "1", limits: [] }, plan: [ordinary], results: [result] });
 
-function assessLegacyObservation(observation?: CaseObservation) {
-  const item = { ...ordinary, legacy: { caseId: "AS-9/par-always" } };
+function assessLegacyObservation(observation?: CaseObservation, byRecord?: CaseResult["byRecord"]) {
+  const item = {
+    ...ordinary,
+    legacy: { caseId: "AS-9/par-always", ...(byRecord && { perRecord: true }) },
+  } satisfies AssertionPlanItem;
   const cases = [item];
   const legacy: CaseResult = {
     caseId: item.legacy.caseId,
@@ -107,6 +116,7 @@ function assessLegacyObservation(observation?: CaseObservation) {
     assertion: "The fixture returned an error.",
     outcome: "fail",
     ...(observation && { observation }),
+    ...(byRecord && { byRecord }),
   };
   return buildAssessmentReport({
     subject: { id: "as", version: "1", limits: [] },
@@ -139,6 +149,23 @@ test("assessment carries the deployment supplied for an assertion", () => {
     assessLegacyObservation({ kind: "adapter-observed", deployment }).required[0]?.observation?.deployment,
     deployment
   );
+});
+
+test("a record keeps its own observation without borrowing an aggregate kind or deployment", () => {
+  const deployment = {
+    adapterId: "record-adapter",
+    operationSurfaces: ["withdrawal"],
+    storageSurfaces: ["grant store"],
+    failureDomains: ["disk"],
+  };
+  const aggregate = { kind: "adapter-observed", deployment: { ...deployment, adapterId: "aggregate-adapter" } } as const;
+  const assertObservation = (observation: NonNullable<CaseVerdictForRecord["observation"]>) => {
+    const report = assessLegacyObservation(aggregate, { "AS-9": { outcome: "fail", observation } });
+    assert.deepEqual(report.required[0]?.observation, observation);
+  };
+  assertObservation({ deployment });
+  assertObservation({ kind: "adapter-observed" });
+  assertObservation({ kind: "adapter-observed", deployment });
 });
 
 test("a blank pass stays unverified and detail-backed failure stays visible", () => {

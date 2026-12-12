@@ -336,7 +336,10 @@
           },
           "observation": {
             "type": "object",
-            "required": ["kind"],
+            "anyOf": [
+              { "required": ["kind"], "properties": { "kind": true } },
+              { "required": ["deployment"], "properties": { "deployment": true } }
+            ],
             "properties": {
               "kind": { "$ref": "#/$defs/observationKind" },
               "deployment": { "$ref": "#/$defs/deploymentObservation" }

@@ -95,8 +95,7 @@ const OBSERVATION_KINDS = new Set(["protocol-visible", "adapter-observed"]);
 
 /**
  * An assessment (version 3, `assessment.json`). Each Section 9 case outcome in a claimed role's scenario must carry its
- * observation kind, and cases and review procedures must agree with their registered kinds. HD-test-1 checks for
- * missing procedure rows.
+ * observation kind. Cases and observed review procedures must agree with their registered kinds.
  */
 function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array) {
   if (object(document.spec).sha256 !== SPEC_SOURCE.sha256) {
@@ -114,8 +113,16 @@ function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array)
   for (const row of rows(document.section9Procedures)) {
     const caseId = String(row.id);
     const scenario = caseId.split(".")[0] ?? "";
-    if (inRoleScope(scenario, roles)) {
-      outcomes.push({ caseId, scenario, kind: row.kind, expected: section9ProcedureById(caseId)?.kind });
+    const procedure = section9ProcedureById(caseId);
+    const observed = rows(row.evidenceByRole).some(
+      ({ role, outcome }) =>
+        isCoreRole(role) &&
+        roles.has(role) &&
+        procedure?.roles.includes(role) &&
+        (outcome === "reviewed" || outcome === "failed")
+    );
+    if (observed) {
+      outcomes.push({ caseId, scenario, kind: row.kind, expected: procedure?.kind });
     }
   }
   const checks = REPORT_CLASSIFICATION_CHECK_IDS.map((clauseId) => {
