@@ -338,6 +338,13 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * `owner` reads the same stream with the owner's token for the reviewed source. Both are plain Resource Server
    * reads; the suite compares the records they return.
    */
+  /**
+   * The fixture source's current declaration revision, if it is not the boot revision (`SELECTION_FIXTURE.revision`).
+   * A deployment that cannot re-point the source to the boot revision restores the boot content under a fresh version
+   * between cases and names that version here, as `SelectionFixture.declarationRevision` does. Omit it when the boot
+   * revision is current.
+   */
+  readonly declarationRevision?: () => string | undefined;
   readonly instanceRecords?: {
     readonly client: (token: string, stream: string) => Promise<Response>;
     readonly owner: (stream: string) => Promise<Response>;
