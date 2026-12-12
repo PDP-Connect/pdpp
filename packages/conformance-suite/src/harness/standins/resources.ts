@@ -119,6 +119,8 @@ export async function startResourceStandIn(
     readonly ownerFilter?: OwnerFilterFault;
     readonly evidenceProfile?: EvidenceProfileFault;
     readonly separated?: SeparatedResourceFault;
+    /** Model a co-located persisted-state reader (see IntrospectionOptions.persistedReader). */
+    readonly persistedReader?: boolean;
     readonly omitSignedTokenExpiry?: boolean;
     /** Seconds the resource server caches a positive introspection answer (default 60). */
     readonly positiveCacheSeconds?: number;
@@ -266,6 +268,7 @@ export async function startResourceStandIn(
     positiveCacheSeconds: faults.positiveCacheSeconds,
     separated: () => separated !== undefined,
     separatedFault: faults.separated,
+    persistedReader: faults.persistedReader,
     ...(faults.provenance && { knownProvenanceKinds: faults.provenance.policy.knownKinds }),
     verifiedJwt: (token, now) => separated?.verify(token, now),
     stored: ownerScopeInstances,
