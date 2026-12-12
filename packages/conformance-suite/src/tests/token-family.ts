@@ -2638,19 +2638,19 @@ const bindingsKept = defineCase(
         : missing;
       return { byRecord: { "AS-44i": retention, "7.23-34": missing, "7.23-35": missing } };
     }
-    // Without a controlled clock the part this case can see is read after a further action of the same client. Core 1829
-    // sets no interval to wait out, and the retention period the AS keeps is the operator's to state: the record stays
-    // Not run for that statement, with the observed pass kept as it was measured. A failure stands as it was observed.
-    const retentionStatement = (outcome: AssertionOutcome): AssertionOutcome =>
+    // Without a controlled clock this case never observes the retention interval: it reads the bindings again only after
+    // a further action of the same client, which is not the duty (Core 1829 asks the AS to keep them while erasure is
+    // owed). That read is not a pass for the records, and an operator's statement of the retention period would not make
+    // it one, so the records are Not run for the missing control, with no measured pass attached. A failure observed
+    // on that read stands as it was observed.
+    const retentionNotObserved = (outcome: AssertionOutcome): AssertionOutcome =>
       outcome.outcome === "pass"
         ? {
             outcome: "not-run",
-            reason: reason.input(
-              INPUT.statementList,
-              "The retention period the AS keeps for an ended grant's bindings and erasure instruction. The case read them again only after a further action of the same client, not after a long interval."
+            reason: reason.control(
+              "tokens.controls.advanceTo",
+              "A controlled clock that carries an ended grant past the retention interval, so its bindings and erasure instruction can be read again after that interval."
             ),
-            evidence: outcome.evidence,
-            observedPass: true,
           }
         : outcome;
     const answer = after.answer ?? {};
@@ -2683,7 +2683,7 @@ const bindingsKept = defineCase(
           ),
           "lifecycle"
         ),
-        "7.23-34": (advance === undefined ? retentionStatement : (outcome: AssertionOutcome) => outcome)(
+        "7.23-34": (advance === undefined ? retentionNotObserved : (outcome: AssertionOutcome) => outcome)(
           capture.attach(
             observed(
               advance === undefined
@@ -2696,7 +2696,7 @@ const bindingsKept = defineCase(
             "late-lifecycle"
           )
         ),
-        "7.23-35": (advance === undefined ? retentionStatement : (outcome: AssertionOutcome) => outcome)(
+        "7.23-35": (advance === undefined ? retentionNotObserved : (outcome: AssertionOutcome) => outcome)(
           capture.attach(
             observed(
               advance === undefined

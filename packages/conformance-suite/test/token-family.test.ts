@@ -489,7 +489,7 @@ function withoutClock(family: TokenLifecycleFamily): TokenLifecycleFamily {
   return { ...family, controls };
 }
 
-test("without a controlled clock the long-interval records keep their observed pass and wait for the operator's statement", async () => {
+test("without a controlled clock the long-interval records are Not run for the missing clock and show no pass", async () => {
   const results = await runWithFetchRewrite(
     "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed",
     () => undefined,
@@ -502,9 +502,10 @@ test("without a controlled clock the long-interval records keep their observed p
     const result = byRecord.get(id);
     assert.ok(result, id);
     assert.equal(result.outcome, "not-run", JSON.stringify(result));
-    assert.ok(result.outcome === "not-run" && "observedPass" in result && result.observedPass === true, id);
-    assert.equal(result.outcome === "not-run" && result.reason.code, "input:statement-list", id);
-    assert.ok(result.outcome === "not-run" && result.evidence && result.evidence.length > 0, id);
+    // The retention interval is never observed, so no measured pass and no statement slot stands for it.
+    assert.equal("observedPass" in result, false, id);
+    assert.equal(result.outcome === "not-run" && result.reason.code, "control:tokens.controls.advanceTo", id);
+    assert.equal(result.outcome === "not-run" && "evidence" in result && result.evidence !== undefined, false, id);
   }
 });
 
