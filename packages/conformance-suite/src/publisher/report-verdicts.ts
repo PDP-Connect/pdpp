@@ -15,12 +15,12 @@ import type { Role } from "../requirements/catalog.ts";
 import { assessmentFindings, isAssessment } from "./assessment-verdicts.ts";
 import type { DocumentInspection, Finding } from "./finding.ts";
 import { InvalidPublisherDocument, inspection, object, parseDocument, rows, text } from "./finding.ts";
+import type { ReportScope } from "./report-scope.ts";
 import {
   DEPLOYMENT_CONTENT,
   incompleteDeployment,
-  outsideRoleScope,
   proceduresInScope,
-  reportRoles,
+  roleScopeFinding,
 } from "./report-scope.ts";
 
 export const REPORT_VERDICT_RULES = [
@@ -172,11 +172,11 @@ const describesDeployment = ({ assertion }: Row) => "deployment" in object(asser
 function observedPassFinding(
   rule: keyof typeof DEPLOYMENT_CONTENT,
   list: readonly Row[],
-  roles: ReadonlySet<Role>,
+  scope: ReportScope,
   shareable: boolean
 ): Finding {
   const [scenario, missing] = DEPLOYMENT_CONTENT[rule];
-  const outside = outsideRoleScope(rule, scenario, roles);
+  const outside = roleScopeFinding(rule, scenario, scope);
   if (outside) {
     return outside;
   }
@@ -196,8 +196,8 @@ function observedPassFinding(
 }
 
 /** Core C8: an assertion whose adapter left a path unobserved is UNVERIFIED, never passed. */
-function unobservedPathFinding(list: readonly Row[], roles: ReadonlySet<Role>, shareable: boolean): Finding {
-  const outside = outsideRoleScope("C8-5", "C8", roles);
+function unobservedPathFinding(list: readonly Row[], scope: ReportScope, shareable: boolean): Finding {
+  const outside = roleScopeFinding("C8-5", "C8", scope);
   if (outside) {
     return outside;
   }
@@ -232,9 +232,9 @@ function unobservedPathFinding(list: readonly Row[], roles: ReadonlySet<Role>, s
  * for each subcase it registered and each procedure this suite defines for the claimed roles; a dropped row is a
  * subcase the report does not account for.
  */
-function subcaseFinding(document: Record<string, unknown>, roles: ReadonlySet<Role>): Finding {
+function subcaseFinding(document: Record<string, unknown>, roles: ReadonlySet<Role> | undefined): Finding {
   const scenarios = new Map(rows(document.section9Scenarios).map((row) => [String(row.id), row]));
-  if (roles.size === 0 || scenarios.size === 0) {
+  if (!roles?.size || scenarios.size === 0) {
     return { rule: "HD-test-1", status: "incomplete", reason: "report-names-no-core-role-or-scenario" };
   }
   const caseIds = [...rows(document.clauseCases), ...rows(document.requirements).flatMap((r) => rows(r.cases))].map(
@@ -260,16 +260,18 @@ function subcaseFinding(document: Record<string, unknown>, roles: ReadonlySet<Ro
 }
 
 /** Evaluate one published report document. */
-export function inspectReportVerdicts(bytes: Uint8Array): DocumentInspection {
+export function inspectReportVerdicts(bytes: Uint8Array, claimedRoles?: readonly Role[]): DocumentInspection {
   const document = parseDocument(bytes);
+  const roles = claimedRoles && new Set(claimedRoles);
   if (isAssessment(document)) {
-    return inspection("conformance-report-publisher", "report-verdicts", bytes, assessmentFindings(document));
+    return inspection("conformance-report-publisher", "report-verdicts", bytes, assessmentFindings(document, roles));
   }
-  if (!(Array.isArray(object(document.target).roles) && Array.isArray(document.section9Scenarios))) {
+  const reportedRoles = object(document.target).roles;
+  if (!(Array.isArray(reportedRoles) && Array.isArray(document.section9Scenarios))) {
     throw new InvalidPublisherDocument("Supply a report with a target role list and Section 9 scenarios.");
   }
   const shareable = document.disclosure === "shareable";
-  const roles = reportRoles(document);
+  const scope = { roles, documentExcludes: (role: Role) => !reportedRoles.includes(role) };
   const all = readRows(document);
   const findings: Finding[] = [
     group(
@@ -298,10 +300,10 @@ export function inspectReportVerdicts(bytes: Uint8Array): DocumentInspection {
       all.filter(({ scenario }) => scenario.startsWith("O9")),
       processingBreak
     ),
-    observedPassFinding("C2-2", all, roles, shareable),
-    observedPassFinding("C2-3", all, roles, shareable),
-    observedPassFinding("C8-4", all, roles, shareable),
-    unobservedPathFinding(all, roles, shareable),
+    observedPassFinding("C2-2", all, scope, shareable),
+    observedPassFinding("C2-3", all, scope, shareable),
+    observedPassFinding("C8-4", all, scope, shareable),
+    unobservedPathFinding(all, scope, shareable),
     subcaseFinding(document, roles),
   ];
   return inspection("conformance-report-publisher", "report-verdicts", bytes, findings);

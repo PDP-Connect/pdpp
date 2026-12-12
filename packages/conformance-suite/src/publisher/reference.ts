@@ -14,6 +14,7 @@ import type { CaseResult } from "../report/result.ts";
 import { buildReport } from "../report/result.ts";
 import { section9ScenarioId } from "../report/section9-scenarios.ts";
 import { shareableReport } from "../report/shareable.ts";
+import type { Role } from "../requirements/catalog.ts";
 import { ALL_CASES, SUITE } from "../suite.ts";
 import { sha256 } from "./finding.ts";
 
@@ -31,6 +32,7 @@ type Loose = any;
 const json = (value: unknown) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 const REFERENCE_SUBJECT = { id: "reference-client", version: "1" };
+export const REFERENCE_REPORT_ROLES = ["client", "authorization-server"] as const satisfies readonly Role[];
 
 function twin<T = Loose>(base: T, breaks: readonly string[], mutate: Mutator<T>, pinned: boolean): ReferenceDocument {
   const copy = clone(base);
@@ -146,7 +148,7 @@ function referenceReport() {
     target: {
       ...REFERENCE_SUBJECT,
       baseUrl: "https://reference.invalid",
-      roles: ["client", "authorization-server"],
+      roles: REFERENCE_REPORT_ROLES,
     },
     run: { startedAt: "2026-12-01T00:00:00Z", finishedAt: "2026-12-01T00:00:01Z", timestampsFixed: true },
     cases,
@@ -351,7 +353,7 @@ function reportTargets(): { full: Target; shareable: Target } {
  * over those outcomes, not the outcomes themselves.
  */
 function referenceAssessment() {
-  const plan = buildAssessmentPlan({ roles: ["client", "authorization-server"] });
+  const plan = buildAssessmentPlan({ roles: REFERENCE_REPORT_ROLES });
   return assessPlan({
     suite: REFERENCE_SUITE,
     subject: { ...REFERENCE_SUBJECT, limits: [] },

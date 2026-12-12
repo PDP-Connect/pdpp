@@ -4,6 +4,7 @@
 // A registry entry pins the defining profile of one processing permission and the cessation bound the suite's
 // processing tests read from it (Core 6.8 and held-data case C7). This check reads one entry document offline.
 
+import { INPUT, reason } from "../report/verdict.ts";
 import type { DocumentInspection, Finding } from "./finding.ts";
 import { inspection, parseDocument, text } from "./finding.ts";
 
@@ -17,7 +18,15 @@ export function inspectRegistryEntry(bytes: Uint8Array): DocumentInspection {
   const bound = entry.cessationMs;
   const identified = [entry.permission, entry.id, entry.version, entry.profileDocumentSha256].every(text);
   let finding: Finding;
-  if (!identified || typeof bound !== "number" || !Number.isFinite(bound) || bound < 0) {
+  if (bound === undefined && entry.applicability === "not-applicable") {
+    const need = reason.input(
+      INPUT.publisherIndependentInventoryMissing,
+      "The supplied entry establishes neither feature absence nor a cessation bound."
+    );
+    finding = { rule: "C7-6", status: "incomplete", reason: need.text, need };
+  } else if (bound !== undefined && (typeof bound !== "number" || !Number.isFinite(bound) || bound < 0)) {
+    finding = { rule: "C7-6", status: "fail", reason: "malformed-cessation-bound" };
+  } else if (!identified || typeof bound !== "number") {
     finding = { rule: "C7-6", status: "incomplete", reason: "entry-names-no-defining-profile-or-cessation-bound" };
   } else if (bound > CESSATION_CAP_MS) {
     finding = { rule: "C7-6", status: "fail", reason: `cessation-bound-exceeds-one-hour: ${bound}` };

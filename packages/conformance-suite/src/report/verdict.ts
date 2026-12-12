@@ -251,6 +251,12 @@ export const INPUT = {
   /** The deployment's statement of which duties a hosted client service holds and which belong to the app it serves. */
   hostedClientDuties: "hosted-client-duties",
   roleManifest: "role-manifest",
+  publisherSubjectMissing: "publisher-subject-missing",
+  publisherSubjectMismatch: "publisher-subject-mismatch",
+  publisherIndependentInventoryMissing: "publisher-independent-inventory-missing",
+  publisherIndependentInventoryMismatch: "publisher-independent-inventory-mismatch",
+  publisherIndependentInventoryNoAbsence: "publisher-independent-inventory-no-absence",
+  publisherIndependentRoleEvidenceMissing: "publisher-independent-role-evidence-missing",
   /** A capability answer (Rule 3); step 4 turns it into a deselection. */
   capability: (item: string) => `capability:${item}`,
   /** A screen judgement (Rule 7). */

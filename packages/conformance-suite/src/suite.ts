@@ -352,6 +352,7 @@ type FamilyAssessmentTarget = Pick<
   | "declarations"
   | "families"
   | "limits"
+  | "publisherProcedureBindings"
   | "reviewIdentity"
   | "targetId"
   | "targetVersion"
@@ -432,7 +433,7 @@ export async function assessFamiliesObserved(
     }
     // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
     await adapter.beginFamilyCase?.(testCase.family);
-    family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter) });
+    family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter, roles) });
   }
   const results: AssertionResult[] = [
     ...family.flatMap((unit) => unit.results).filter((result) => "unplanned" in result || planned.has(result.caseId)),

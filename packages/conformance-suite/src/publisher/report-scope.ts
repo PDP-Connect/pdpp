@@ -1,14 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// What both published report forms share when a report-publisher check reads them: which Core roles the report
-// claims, which Section 9 scenarios those roles bring in, and what an adapter-observed deployment must record. The
-// shareable or full report (`report.json`) and the assessment (`assessment.json`, version 3) state these facts in
-// different places; the checks read each fact from where the form puts it and judge it here, once.
+// Section 9 report checks take scope from the same run roles that determine the assessment plan.
 
 import { SECTION_9_SCENARIOS } from "../report/section9-scenarios.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import type { Role } from "../requirements/catalog.ts";
-import { CORE_ROLES, isCoreRole } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { Finding } from "./finding.ts";
 import { object, text } from "./finding.ts";
@@ -21,32 +18,30 @@ export function scenarioRoles(id: string): readonly Role[] {
 export const inRoleScope = (scenario: string, roles: ReadonlySet<Role>): boolean =>
   scenarioRoles(scenario).some((role) => roles.has(role));
 
-/** The roles a `report.json` names in `target.roles`. */
-export function reportRoles(document: Record<string, unknown>): ReadonlySet<Role> {
-  const { roles } = object(document.target);
-  return new Set(Array.isArray(roles) ? roles.filter(isCoreRole) : []);
+export interface ReportScope {
+  readonly roles: ReadonlySet<Role> | undefined;
+  readonly documentExcludes: (role: Role) => boolean;
 }
 
-/**
- * The roles a version 3 assessment claims. It lists every catalogue record; a role the subject does not claim shows as
- * Not applicable `role:<role>` on its records, so the claimed roles are the Core roles it never marks that way.
- */
-export function assessmentRoles(records: readonly Record<string, unknown>[]): ReadonlySet<Role> {
-  const unclaimed = new Set(
-    records.flatMap(({ state, basis }) => {
-      const { code, role } = object(basis);
-      return state === "not-applicable" && code === `role:${String(role)}` ? [role] : [];
-    })
-  );
-  return new Set(CORE_ROLES.filter((role) => !unclaimed.has(role)));
-}
-
-/**
- * Core 2656 limits each scenario to the roles it names. Compare the report's role scope with the Section 9 scenario
- * table (C2 and C8 name only the client).
- */
-export function outsideRoleScope(rule: string, scenario: string, roles: ReadonlySet<Role>): Finding | undefined {
-  if (inRoleScope(scenario, roles)) {
+/** Core 2656 limits each scenario to the roles it names. A document can contradict the run's role set. */
+export function roleScopeFinding(
+  rule: string,
+  scenario: string,
+  { roles, documentExcludes }: ReportScope
+): Finding | undefined {
+  const required = scenarioRoles(scenario);
+  if (roles === undefined) {
+    const need = reason.input(
+      INPUT.publisherIndependentRoleEvidenceMissing,
+      "Supply the claimed roles of the configuration under test."
+    );
+    return { rule, status: "incomplete", reason: need.text, need };
+  }
+  const inScope = required.filter((role) => roles.has(role));
+  if (inScope.length > 0) {
+    if (inScope.every(documentExcludes)) {
+      return { rule, status: "fail", reason: `The report excludes the run's role for scenario ${scenario}.` };
+    }
     return undefined;
   }
   const { trigger } = requirementRecord(rule);
@@ -54,10 +49,12 @@ export function outsideRoleScope(rule: string, scenario: string, roles: Readonly
     throw new Error(`${rule} has no Core condition to report Not applicable against.`);
   }
   const claimed = [...roles].join(", ") || "no Core role";
+  const observation = `Scenario ${scenario} names ${required.join(", ")}. The run claims ${claimed}.`;
   return {
     rule,
     status: "not-applicable",
-    reason: `scenario ${scenario} names ${scenarioRoles(scenario).join(", ")}; the report claims ${claimed}`,
+    reason: observation,
+    evidence: [{ source: "Claimed roles of the tested configuration", observation }],
     condition: { coreLine: trigger.coreLine, condition: trigger.condition },
   };
 }

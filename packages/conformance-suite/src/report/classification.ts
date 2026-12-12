@@ -3,7 +3,8 @@
 
 import { createHash } from "node:crypto";
 import { InvalidPublisherDocument, parseDocument } from "../publisher/finding.ts";
-import { assessmentRoles, inRoleScope } from "../publisher/report-scope.ts";
+import { inRoleScope } from "../publisher/report-scope.ts";
+import type { Role } from "../requirements/catalog.ts";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { ALL_CASES } from "../suite.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
@@ -99,16 +100,16 @@ const OBSERVATION_KINDS = new Set(["protocol-visible", "adapter-observed"]);
  * observation kind, and a case this suite registers must carry the kind it registers. The form has no Section 9
  * scenario rows, so the scenario set itself is not compared; the subcase rule (HD-test-1) judges what is missing.
  */
-function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array) {
+function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array, claimedRoles?: readonly Role[]) {
   if (object(document.spec).sha256 !== SPEC_SOURCE.sha256) {
     throw new InvalidPublisherDocument("Supply an assessment of this Core revision.");
   }
-  const roles = assessmentRoles(rows(document.records));
+  const roles = claimedRoles && new Set(claimedRoles);
   const registered = new Map(ALL_CASES.map((entry) => [entry.caseId, entry.observation?.kind ?? "protocol-visible"]));
   const outcomes = [...rows(document.required), ...rows(document.should), ...rows(document.may)].flatMap((row) => {
     const caseId = String(row.caseId).split("@")[0] ?? "";
     const scenario = section9ScenarioId(caseId);
-    return scenario && inRoleScope(scenario, roles) ? [{ caseId, scenario, kind: object(row.observation).kind }] : [];
+    return scenario && (!roles || inRoleScope(scenario, roles)) ? [{ caseId, scenario, kind: object(row.observation).kind }] : [];
   });
   const checks = REPORT_CLASSIFICATION_CHECK_IDS.map((clauseId) => {
     const group = outcomes.filter(({ scenario }) => scenario.startsWith("O") === (clauseId === "9.5-1"));
@@ -142,13 +143,13 @@ function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array)
 }
 
 /** Inspect the public artifact. No assertion about the deployment is made here. */
-export function inspectReportClassification(bytes: Uint8Array) {
+export function inspectReportClassification(bytes: Uint8Array, claimedRoles?: readonly Role[]) {
   const document = parseDocument(bytes);
   if (document.kind === "migrated-legacy-assessment") {
     return inspectMigrated(document, bytes);
   }
   if (document.assessmentVersion === "3" && Array.isArray(document.records)) {
-    return inspectAssessment(document, bytes);
+    return inspectAssessment(document, bytes, claimedRoles);
   }
   const { roles } = object(document.target);
   const suite = object(document.suite);
@@ -172,7 +173,7 @@ export function inspectReportClassification(bytes: Uint8Array) {
   }
   const expected = buildSection9ScenarioEvidence(
     [],
-    new Set(roles),
+    new Set(claimedRoles ?? roles),
     undefined,
     ALL_CASES.map((entry) => ({
       caseId: entry.caseId,

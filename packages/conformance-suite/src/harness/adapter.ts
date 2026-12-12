@@ -19,6 +19,7 @@
 // parameters rather than assumptions.
 
 import type { ControlBindingV1 } from "../controls/v1.ts";
+import type { PublisherProcedureBindings } from "./families/publisher-documents.ts";
 import type { AbsenceProbeRow } from "./absence-probes.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
@@ -1734,6 +1735,8 @@ export interface TargetAdapter {
   readonly processingSupport?: ProcessingSupportEvidence;
   /** The release that serves production. Production attribution needs the tested pins to equal it. */
   readonly production?: ProductionRelease;
+  /** The kit's independent bindings for supplied publisher procedures on this assessed configuration. */
+  readonly publisherProcedureBindings?: PublisherProcedureBindings;
   projectionMeaningFixture?: () => Promise<ProjectionMeaningFixture | null>;
   /**
    * Sibling grants over one record that differ only in `source.kind`, with the RS's own record of

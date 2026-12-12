@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import type { EvidenceOfCondition } from "../report/result.ts";
+import type { NeedCode, Reason } from "../report/verdict.ts";
 import type { CoreCondition } from "../requirements/catalog.ts";
 
 /**
@@ -13,6 +15,8 @@ export type FindingStatus = "pass" | "fail" | "incomplete" | "not-applicable";
 export interface Finding {
   /** The record's own Core condition, on a Not applicable finding only. */
   readonly condition?: CoreCondition;
+  readonly evidence?: EvidenceOfCondition;
+  readonly need?: Reason<NeedCode>;
   readonly reason: string;
   readonly rule: string;
   readonly status: FindingStatus;

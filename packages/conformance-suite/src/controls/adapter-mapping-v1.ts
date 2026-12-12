@@ -70,6 +70,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   passiveOperatorEvidence: "drop: white-box",
   processingSupport: "deployment",
   production: "deployment",
+  publisherProcedureBindings: "deployment",
   projectionMeaningFixture: "suite fixture",
   provenancePolicyFixture: "suite fixture",
   providerNativeResourceId: "deployment",

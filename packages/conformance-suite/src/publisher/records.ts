@@ -49,7 +49,7 @@ const REPORT = "report-verdicts on report-full, report-shareable and report-asse
 const REPORT_FULL =
   "report-verdicts on report-full (the shareable report and the assessment omit the deployment, so they read incomplete)";
 const CLIENT_SCENARIO =
-  "report-verdicts on report-full. Core 2656 limits C2 and C8 to the client role. The check reads the report's role list or the assessment's role exclusions. A run needs independent inventory to establish role absence. A shareable report or assessment in client scope omits the case's deployment evidence.";
+  "report-verdicts on report-full. Core 2656 limits C2 and C8 to the client role. The tested configuration's claimed roles set the scenario scope. A shareable report or assessment in client scope omits the case's deployment evidence.";
 const TEST_PROCEDURE =
   "States how the test itself runs. A published report does not show it, and Core defines no interface on which a test tool's procedure is observed; a check would ask for one.";
 const NO_PROFILE_FORM =
@@ -146,9 +146,9 @@ export const UNDECIDED_ON_ASSESSMENT: Readonly<Record<string, AssessmentScope>> 
   "C7-2": "every target",
   // O9 names only the client, and this record's Core condition is the processing profile, not the role.
   "O9a-1": "a target without the client role",
-  // Core 2678 and 2683: the form omits deployment evidence, and its role exclusions cannot establish absence.
-  "C2-2": "every target",
-  "C2-3": "every target",
-  "C8-4": "every target",
-  "C8-5": "every target",
+  // Core 2678 and 2683: the form omits deployment evidence. The run's role set can place the scenario out of scope.
+  "C2-2": "a client target",
+  "C2-3": "a client target",
+  "C8-4": "a client target",
+  "C8-5": "a client target",
 };

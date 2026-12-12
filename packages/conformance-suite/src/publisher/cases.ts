@@ -5,14 +5,14 @@
 // counted like any other tested record. Document cases inspect the published content. Only inventory measured
 // independently for the run can establish that a deployment condition is absent.
 
-import type { PublisherDocumentsFamily } from "../harness/families/publisher-documents.ts";
+import type { PublisherDocumentsFamily, PublisherProcedureBindings } from "../harness/families/publisher-documents.ts";
 import type { FamilyCase, FamilyRunContext, PerRecordOutcomes } from "../harness/runner.ts";
 import { stop } from "../harness/stop.ts";
 import { inspectProfilePublisherEvidence, parseProfileFeatureInventory } from "../profile-publisher.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { digest as subjectDigest } from "../report/shareable.ts";
 import { INPUT, reason, type NeedCode, type Reason } from "../report/verdict.ts";
-import type { ExternalClauseActor } from "../requirements/catalog.ts";
+import type { ExternalClauseActor, Role } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { EVIDENCE_PROFILE_RULES, inspectEvidenceProfile } from "./evidence-profile.ts";
 import type { Finding } from "./finding.ts";
@@ -44,6 +44,9 @@ function outcomeOf(actor: ExternalClauseActor, source: string, finding: Finding 
     return { outcome: "fail", detail: finding.reason, evidence };
   }
   if (finding.status === "not-applicable") {
+    if (finding.condition && finding.evidence) {
+      return { outcome: "not-applicable", condition: finding.condition, evidence: finding.evidence };
+    }
     return {
       outcome: "not-run",
       reason: missingInventory,
@@ -52,7 +55,8 @@ function outcomeOf(actor: ExternalClauseActor, source: string, finding: Finding 
   }
   return {
     outcome: "not-run",
-    reason: reason.input(INPUT.artifact(actor), `An artefact that shows ${finding.rule}; ${source}: ${finding.reason}`),
+    reason: finding.need ??
+      reason.input(INPUT.artifact(actor), `An artefact that shows ${finding.rule}; ${source}: ${finding.reason}`),
     evidence,
   };
 }
@@ -67,7 +71,11 @@ export function publisherCase(
   caseId: string,
   records: Records,
   actor: ExternalClauseActor,
-  read: (family: PublisherDocumentsFamily, context?: FamilyRunContext) => Promise<Inspection | string>,
+  read: (
+    family: PublisherDocumentsFamily,
+    context?: FamilyRunContext,
+    roles?: readonly Role[]
+  ) => Promise<Inspection | string>,
   rule: (record: string) => string = (record) => record
 ): FamilyCase<"publisherDocuments"> {
   return {
@@ -75,8 +83,8 @@ export function publisherCase(
     family: "publisherDocuments",
     requirements: records.map(requirementRecord) as unknown as FamilyCase<"publisherDocuments">["requirements"],
     verdict: "per-record",
-    async run(family, context) {
-      const inspection = await read(family, context);
+    async run(family, context, roles) {
+      const inspection = await read(family, context, roles);
       if (typeof inspection === "string") {
         return absent(records, actor, inspection);
       }
@@ -115,7 +123,7 @@ export function publisherCase(
 const captured = (what: string, bytes: Uint8Array) => `Document evidence from ${what} (SHA-256 ${sha256(bytes)})`;
 
 const missingInventory = reason.input(
-  "publisher-independent-inventory-missing",
+  INPUT.publisherIndependentInventoryMissing,
   "Supply an independent deployment inventory measured for this run."
 );
 
@@ -134,7 +142,10 @@ function subjectNeed(document: Record<string, unknown>, context: FamilyRunContex
   );
   const { targetId, targetVersion } = context ?? {};
   if (!(text(id) && text(version) && text(targetId) && text(targetVersion))) {
-    return reason.input("publisher-subject-missing", "Supply the document and run's subject identity and revision.");
+    return reason.input(
+      INPUT.publisherSubjectMissing,
+      "Supply the subject identity and revision for both the publisher evidence and the run."
+    );
   }
   if (
     (id === targetId && version === targetVersion) ||
@@ -143,7 +154,7 @@ function subjectNeed(document: Record<string, unknown>, context: FamilyRunContex
     return;
   }
   return reason.input(
-    "publisher-subject-mismatch",
+    INPUT.publisherSubjectMismatch,
     "Supply a document for the subject identity and revision under test."
   );
 }
@@ -151,11 +162,12 @@ function subjectNeed(document: Record<string, unknown>, context: FamilyRunContex
 type Member = "assessment" | "report" | "registryEntry" | "runtimeOutput" | "shareableReport";
 
 /** Read the first supplied member, in order, as a JSON document. */
-type Inspect = (bytes: Uint8Array) => { findings: readonly Finding[] } | Promise<{ findings: readonly Finding[] }>;
+type Inspect = (bytes: Uint8Array, roles?: readonly Role[]) =>
+  { findings: readonly Finding[] } | Promise<{ findings: readonly Finding[] }>;
 
 const document =
   (what: string, members: readonly Member[], inspect: Inspect) =>
-  async (family: PublisherDocumentsFamily, context?: FamilyRunContext) => {
+  async (family: PublisherDocumentsFamily, context?: FamilyRunContext, roles?: readonly Role[]) => {
     const member = members.find((candidate) => family[candidate] !== undefined);
     const bytes = member && family[member];
     if (!bytes) {
@@ -164,7 +176,7 @@ const document =
     const source = captured(what, bytes);
     try {
       const document = parseDocument(bytes);
-      const { findings } = await inspect(bytes);
+      const { findings } = await inspect(bytes, roles);
       const need = subjectNeed(document, context, member);
       return need ? { source, subjectNeed: need } : { source, findings };
     } catch (error) {
@@ -206,7 +218,7 @@ async function profileApplicabilityOutcome(
     return unbound(
       inventorySource,
       reason.input(
-        "publisher-independent-inventory-mismatch",
+        INPUT.publisherIndependentInventoryMismatch,
         "The independent feature inventory must match this run's deployment and the profile binding and inventory pins."
       )
     );
@@ -215,7 +227,7 @@ async function profileApplicabilityOutcome(
     return unbound(
       inventorySource,
       reason.input(
-        "publisher-independent-inventory-no-absence",
+        INPUT.publisherIndependentInventoryNoAbsence,
         `The independent feature inventory does not establish the Core condition as absent for ${clauseId}.`
       )
     );
@@ -234,6 +246,48 @@ async function profileApplicabilityOutcome(
       },
     ],
   };
+}
+
+function procedureNeed(
+  profile: unknown,
+  binding: PublisherProcedureBindings[keyof PublisherProcedureBindings],
+  context: FamilyRunContext | undefined
+) {
+  const need = subjectNeed({ subject: binding?.subject }, context);
+  if (need) {
+    return need;
+  }
+  if (profile !== binding?.profile) {
+    return reason.input(
+      INPUT.publisherSubjectMismatch,
+      "Supply the executable selected by the kit for this subject and revision."
+    );
+  }
+  return undefined;
+}
+
+function procedureAbsenceClaims(files: PublisherDocumentsFamily["profileObservations"]): readonly Finding[] {
+  const need = reason.input(
+    INPUT.publisherIndependentInventoryMissing,
+    "A document claiming absence leaves this rule open. Supply the bound processing-profile procedure."
+  );
+  return PROCESSING_PROFILE_RULES.flatMap((rule) => {
+    const bytes = files && Object.hasOwn(files, rule) ? files[rule] : undefined;
+    if (!bytes) {
+      return [];
+    }
+    try {
+      const claim = parseDocument(bytes);
+      return claim.clauseId === rule && claim.applicability === "not-applicable"
+        ? [{ rule, status: "incomplete", reason: need.text, need }]
+        : [];
+    } catch (error) {
+      if (!(error instanceof InvalidPublisherDocument)) {
+        throw error;
+      }
+      return [];
+    }
+  });
 }
 
 async function profileObservationOutcome(
@@ -289,12 +343,12 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
     "publisher/report-classification",
     ["HD-report-1", "IR-report-1"],
     "conformance-report-publisher",
-    document("shareable conformance report or assessment", ["shareableReport", "assessment"], async (bytes) => {
+    document("shareable conformance report or assessment", ["shareableReport", "assessment"], async (bytes, roles) => {
       // Loaded only when a report is read, after every module has loaded: the classification check reads the suite's
       // case list, which reads this registry.
       // biome-ignore lint/suspicious/noImportCycles: a dynamic import that runs only after the registry has loaded.
       const { inspectReportClassification } = await import("../report/classification.ts");
-      const { checks } = inspectReportClassification(bytes);
+      const { checks } = inspectReportClassification(bytes, roles);
       if (checks.some(({ clauseId }) => clauseId === "migrated-legacy-assessment")) {
         throw new InvalidPublisherDocument("Supply a shareable report or assessment with Section 9 observations.");
       }
@@ -338,7 +392,7 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
         )
       );
       const suiteErrors = Object.entries(files)
-        .filter(([clause]) => !PROFILE_OBSERVATION_CLAUSES.some((known) => known === clause))
+        .filter(([clause]) => ![...PROFILE_OBSERVATION_CLAUSES, ...PROCESSING_PROFILE_RULES].some((known) => known === clause))
         .map(([clause, bytes]) => ({
           caseId: `${profileObservationCaseId}@${/^[a-zA-Z0-9._-]+$/u.test(clause) ? clause : sha256(clause)}`,
           outcome: "error" as const,
@@ -354,24 +408,46 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
     "publisher/evidence-profile-procedure",
     EVIDENCE_PROFILE_RULES as unknown as Records,
     "profile-publisher",
-    async (family) =>
-      family.evidenceProfile
-        ? {
-            source: `Procedure evidence from evidence profile "${family.evidenceProfile.name}" run through its attester and verifier "${family.evidenceProfile.verifier.name}"`,
-            findings: (await inspectEvidenceProfile(family.evidenceProfile)).findings,
-          }
-        : "The evidence profile's attester, independent verifier and type declarations (openEvidenceProfile's profile form)"
+    async ({ evidenceProfile }, context) => {
+      if (!evidenceProfile) {
+        return "The evidence profile's attester, independent verifier and type declarations (openEvidenceProfile's profile form)";
+      }
+      const need = procedureNeed(evidenceProfile, context?.publisherProcedureBindings?.evidenceProfile, context);
+      if (need) {
+        return { source: "Supplied evidence-profile procedure", subjectNeed: need };
+      }
+      return {
+        source: `Procedure evidence from evidence profile "${evidenceProfile.name}" run through its attester and verifier "${evidenceProfile.verifier.name}"`,
+        findings: (await inspectEvidenceProfile(evidenceProfile)).findings,
+      };
+    }
   ),
   publisherCase(
     "publisher/processing-profile-procedure",
     PROCESSING_PROFILE_RULES as unknown as Records,
     "profile-publisher",
-    async (family) =>
-      family.processingProfile
-        ? {
-            source: `Procedure evidence from processing profile registration and credential verifier "${family.processingProfile.verifier.name}"`,
-            findings: (await inspectProcessingProfile(family.processingProfile)).findings,
-          }
-        : "The processing profile's registration and its credential verifier with a disposable signer"
+    async ({ processingProfile, profileObservations }, context) => {
+      const wanted = "The processing profile's registration and its credential verifier with a disposable signer";
+      if (!processingProfile) {
+        const claims = procedureAbsenceClaims(profileObservations);
+        if (!claims.length) {
+          return wanted;
+        }
+        return {
+          source: "Supplied procedure applicability claim",
+          findings: PROCESSING_PROFILE_RULES.map((rule) => claims.find((claim) => claim.rule === rule) ?? {
+            rule, status: "incomplete", reason: wanted,
+          }),
+        };
+      }
+      const need = procedureNeed(processingProfile, context?.publisherProcedureBindings?.processingProfile, context);
+      if (need) {
+        return { source: "Supplied processing-profile procedure", subjectNeed: need };
+      }
+      return {
+        source: `Procedure evidence from processing profile registration and credential verifier "${processingProfile.verifier.name}"`,
+        findings: (await inspectProcessingProfile(processingProfile)).findings,
+      };
+    }
   ),
 ];

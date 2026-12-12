@@ -6,6 +6,17 @@ import type { ExecutableProcessingProfile } from "../../publisher/processing-pro
 import type { ExternalClauseActor } from "../../requirements/catalog.ts";
 import type { ConformanceFamily } from "../family.ts";
 
+/** The kit's independently selected executable and the assessed configuration it belongs to. */
+interface PublisherProcedureBinding<Profile> {
+  readonly subject: { readonly id: string; readonly version: string };
+  readonly profile: Profile;
+}
+
+export interface PublisherProcedureBindings {
+  readonly evidenceProfile?: PublisherProcedureBinding<ExecutableEvidenceProfile>;
+  readonly processingProfile?: PublisherProcedureBinding<ExecutableProcessingProfile>;
+}
+
 /**
  * What a publisher or collection runtime supplies for its own duties: documents as published (exact bytes, so the
  * report can name their digest) and, for a profile, its attester, signer and verifiers. Each member is optional; a
@@ -19,7 +30,7 @@ export interface PublisherDocumentsFamily extends ConformanceFamily<"publisherDo
   readonly evidenceProfile?: ExecutableEvidenceProfile;
   /** A processing permission's defining profile: its registration and its credential verifier. */
   readonly processingProfile?: ExecutableProcessingProfile;
-  /** Profile-publisher observation files (src/profile-publisher.ts), keyed by the clause each one names. */
+  /** Profile-publisher observation files or processing-profile applicability claims, keyed by clause. */
   readonly profileObservations?: Readonly<Record<string, Uint8Array>>;
   /** A registry entry for one processing permission. */
   readonly registryEntry?: Uint8Array;

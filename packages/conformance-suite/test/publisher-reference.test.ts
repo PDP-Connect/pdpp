@@ -13,13 +13,14 @@ import { PUBLISHER_DOCUMENT_CASES, publisherCase } from "../src/publisher/cases.
 import { classificationStatus, rollUp, sha256 } from "../src/publisher/finding.ts";
 import { evidenceProfileReferences, processingProfileReferences } from "../src/publisher/procedure-reference.ts";
 import { PUBLISHER_RECORDS, UNDECIDED_ON_ASSESSMENT } from "../src/publisher/records.ts";
-import { referenceTargets } from "../src/publisher/reference.ts";
+import { REFERENCE_REPORT_ROLES, referenceTargets } from "../src/publisher/reference.ts";
 import { inspectReportVerdicts } from "../src/publisher/report-verdicts.ts";
 import { observeAll, referenceBreaks } from "../src/publisher/run.ts";
 import { inspectReportClassification } from "../src/report/classification.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { rollUpClauseResult } from "../src/report/requirements.ts";
 import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/index.ts";
+import type { Role } from "../src/requirements/catalog.ts";
 import { ALL_CASES, assessFamilies, runAssessedSuite } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { registeredFamilyCases } from "../src/tests/family-registry.ts";
@@ -182,12 +183,17 @@ async function outcomes(
   family: PublisherDocumentsFamily,
   subject = REFERENCE_SUBJECT,
   capture?: { readonly binding: string; readonly deploymentSha256: string; readonly document: string },
-  runDeploymentSha256 = capture?.deploymentSha256
+  runDeploymentSha256 = capture?.deploymentSha256,
+  roles: readonly Role[] | undefined = family.report && REFERENCE_REPORT_ROLES
 ) {
   const target = {
     targetId: subject.id,
     targetVersion: subject.version,
     families: { publisherDocuments: family },
+    publisherProcedureBindings: {
+      ...(family.processingProfile && { processingProfile: { subject, profile: family.processingProfile } }),
+      ...(family.evidenceProfile && { evidenceProfile: { subject, profile: family.evidenceProfile } }),
+    },
     ...(runDeploymentSha256 && {
       reviewIdentity: { deploymentSha256: runDeploymentSha256, adapterFixtureSha256: sha256("reference kit") },
     }),
@@ -195,7 +201,7 @@ async function outcomes(
   };
   const results = await Promise.all(
     PUBLISHER_DOCUMENT_CASES.map(async (testCase) => {
-      const rows = await runFamilyAssertions(testCase, target);
+      const rows = await runFamilyAssertions(testCase, target, roles);
       return rows.map((result, index) => [testCase.requirements[index]?.id ?? result.caseId, result] as const);
     })
   );
@@ -516,9 +522,9 @@ async function selfTestAssessment(): Promise<Uint8Array> {
 }
 
 /** Every report-publisher rule's status on one document, by record id. */
-function reportStatuses(bytes: Uint8Array): Readonly<Record<string, string>> {
-  const verdicts = inspectReportVerdicts(bytes).findings.map(({ rule, status }) => [rule, status] as const);
-  const classified = inspectReportClassification(bytes).checks.map(
+function reportStatuses(bytes: Uint8Array, roles: readonly Role[]): Readonly<Record<string, string>> {
+  const verdicts = inspectReportVerdicts(bytes, roles).findings.map(({ rule, status }) => [rule, status] as const);
+  const classified = inspectReportClassification(bytes, roles).checks.map(
     ({ clauseId, status }) =>
       [clauseId === "9.4-1" ? "HD-report-1" : "IR-report-1", classificationStatus(status)] as const
   );
@@ -526,10 +532,10 @@ function reportStatuses(bytes: Uint8Array): Readonly<Record<string, string>> {
 }
 
 const realAssessment = await selfTestAssessment();
-const DECIDED = new Set(["pass", "fail"]);
+const DECIDED = new Set(["pass", "fail", "not-applicable"]);
 
 test("the report checks read the self-test target's real assessment and decide every rule the form carries", () => {
-  assert.deepEqual(reportStatuses(realAssessment), {
+  assert.deepEqual(reportStatuses(realAssessment, assessmentTarget.roles), {
     // The form carries no case observation kind (Core 2658, 2694), so classification fails.
     "HD-report-1": "fail",
     "IR-report-1": "fail",
@@ -556,10 +562,10 @@ test("UNDECIDED_ON_ASSESSMENT names exactly the report checks no assessment deci
   const references = Object.values(defined(referenceTargets()["report-assessment"])).map(({ bytes }) => bytes);
   assert.ok(references.length > 0);
   const scopes = {
-    "a target without the client role": [reportStatuses(realAssessment)],
-    "a client target": references.map(reportStatuses),
+    "a target without the client role": [reportStatuses(realAssessment, assessmentTarget.roles)],
+    "a client target": references.map((bytes) => reportStatuses(bytes, REFERENCE_REPORT_ROLES)),
   } as const;
-  const rules = Object.keys(reportStatuses(realAssessment));
+  const rules = Object.keys(reportStatuses(realAssessment, assessmentTarget.roles));
   for (const rule of rules) {
     const decidedIn = Object.entries(scopes)
       .filter(([, documents]) => documents.some((statuses) => DECIDED.has(statuses[rule] ?? "")))
@@ -582,20 +588,21 @@ test("UNDECIDED_ON_ASSESSMENT names exactly the report checks no assessment deci
 });
 
 test("a report's own role exclusions cannot establish a C2 or C8 run outcome of Not applicable", async () => {
-  const results = await outcomes(
-    { kind: "publisherDocuments", limits: [], assessment: realAssessment },
-    { id: assessmentTarget.targetId, version: assessmentTarget.targetVersion }
-  );
+  const family = { kind: "publisherDocuments", limits: [], assessment: realAssessment } as const;
+  const subject = { id: assessmentTarget.targetId, version: assessmentTarget.targetVersion };
+  const results = await outcomes(family, subject);
+  const conflicting = await outcomes(family, subject, undefined, undefined, ["client"]);
   for (const id of ["C2-2", "C2-3", "C8-4", "C8-5"]) {
     const result = results.get(id);
     assert.equal(result?.outcome, "not-run", id);
-    assert.equal(result.reason.code, "input:publisher-independent-inventory-missing", id);
+    assert.equal(result.reason.code, "input:publisher-independent-role-evidence-missing", id);
+    assert.equal(conflicting.get(id)?.outcome, "fail", id);
   }
 });
 
 test("C2 and C8 report checks distinguish unclaimed roles, missing evidence and unsupported passes", async () => {
   const cases = [
-    { roles: ["authorization-server"], verdict: "pass", want: "not-run", observation: undefined },
+    { roles: ["authorization-server"], verdict: "pass", want: "not-applicable", observation: undefined },
     { roles: ["client"], verdict: "not-run", want: "not-run", observation: undefined },
     { roles: ["client"], verdict: "not-run", want: "not-run", observation: { deployment: { adapterId: "fixture" } } },
     { roles: ["client"], verdict: "pass", want: "fail", observation: undefined },
@@ -614,13 +621,10 @@ test("C2 and C8 report checks distinguish unclaimed roles, missing evidence and 
       kind: "publisherDocuments",
       limits: [],
       report: Buffer.from(JSON.stringify(report)),
-    });
+    }, REFERENCE_SUBJECT, undefined, undefined, roles);
     for (const id of ["C2-2", "C2-3", "C8-4", "C8-5"]) {
       const result = results.get(id);
       assert.equal(result?.outcome, want, `${id} ${roles.join()} ${verdict}`);
-      if (roles[0] === "authorization-server") {
-        assert.equal(result.outcome === "not-run" && result.reason.code, "input:publisher-independent-inventory-missing");
-      }
     }
   }
 });

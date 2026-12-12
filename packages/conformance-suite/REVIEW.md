@@ -183,11 +183,13 @@ Run one publisher check per file from the repository root.
 node --import tsx packages/conformance-suite/src/profile-publisher-cli.ts --observations ./observations.json
 ```
 
-The command reads the file offline and prints a `document-inspection` with `runVerdict: false`. Exit `0` means the document checks passed. Exit `1` means a document check failed. Exit `2` means incomplete evidence or invalid input. Keep the inspection beside the exact observation file and the pinned artifacts. Look up the check ID in `externalActorEvidence.profilePublisherCheckId`. These findings belong to the profile publisher and are outside AS, RS and client scoring.
+The command reads the file offline and prints a `document-inspection` with `runVerdict: false`. Its deployment diagnostic reads Not run because the command has no pinned run subject. Exit `0` means the document checks passed. Exit `1` means a document check failed. Exit `2` means incomplete evidence or invalid input. Keep the inspection beside the exact observation file and the pinned artifacts. Look up the check ID in `externalActorEvidence.profilePublisherCheckId`. These findings belong to the profile publisher and are outside AS, RS and client scoring.
 
 Each observation file is a JSON object with these members.
 
 In a conformance run, supply `subject.id` and `subject.version` with the target identity and revision recorded by the runner. Runtime output and registry entries use the same members. Published reports and assessments use their existing target and subject fields. A missing or different subject leaves the case Not run. The report names the SHA-256 of the exact supplied document for each clause it evaluates.
+
+For the C2 and C8 report checks, the tested configuration's claimed roles set the scope. A conflicting exclusion in the published report fails the check. Register executable evidence and processing profiles with the kit's `publisherProcedureBindings` for the tested identity and revision. The kit's binding names the exact executable profile the suite may exercise.
 
 | Member          | Value                                                                                                                                                                                                                            |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

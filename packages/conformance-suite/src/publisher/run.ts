@@ -7,6 +7,7 @@
 import { assertionId, runFamilyAssertions } from "../harness/runner.ts";
 import { inspectProfilePublisherEvidence } from "../profile-publisher.ts";
 import { inspectReportClassification } from "../report/classification.ts";
+import type { Role } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { PUBLISHER_DOCUMENT_CASES } from "./cases.ts";
 import type { ExecutableEvidenceProfile, ProcedureInspection } from "./evidence-profile.ts";
@@ -16,7 +17,7 @@ import type { ReferenceProcedure } from "./procedure-reference.ts";
 import { evidenceProfileReferences, processingProfileReferences } from "./procedure-reference.ts";
 import type { ExecutableProcessingProfile } from "./processing-profile.ts";
 import { inspectProcessingProfile } from "./processing-profile.ts";
-import { profileDeploymentReference, referenceTargets } from "./reference.ts";
+import { profileDeploymentReference, REFERENCE_REPORT_ROLES, referenceTargets } from "./reference.ts";
 import { inspectRegistryEntry } from "./registry-entry.ts";
 import { inspectReportVerdicts } from "./report-verdicts.ts";
 import { inspectRuntimeRecords } from "./runtime-records.ts";
@@ -37,8 +38,8 @@ function reduce(findings: readonly { rule: string; status: string }[], status: s
   };
 }
 
-function classification(bytes: Uint8Array): CheckResult {
-  const { checks } = inspectReportClassification(bytes);
+function classification(bytes: Uint8Array, roles?: readonly Role[]): CheckResult {
+  const { checks } = inspectReportClassification(bytes, roles);
   const findings = checks.map(({ clauseId, status }) => ({ rule: clauseId, status: classificationStatus(status) }));
   return reduce(findings, rollUp(findings.map((finding) => ({ ...finding, reason: "" }))));
 }
@@ -51,16 +52,19 @@ function profile(bytes: Uint8Array): CheckResult {
   );
 }
 
-const inspectors: Readonly<Record<string, Readonly<Record<string, (bytes: Uint8Array) => CheckResult>>>> = {
+type DocumentCheck = (bytes: Uint8Array, roles?: readonly Role[]) => CheckResult;
+const reportVerdicts: DocumentCheck = (bytes, roles) => fromInspection(inspectReportVerdicts(bytes, roles));
+
+const inspectors: Readonly<Record<string, Readonly<Record<string, DocumentCheck>>>> = {
   "runtime-output": { "runtime-record-envelope": (b) => fromInspection(inspectRuntimeRecords(b)) },
-  "report-full": { "report-verdicts": (b) => fromInspection(inspectReportVerdicts(b)) },
+  "report-full": { "report-verdicts": reportVerdicts },
   "report-shareable": {
     "report-classification": classification,
-    "report-verdicts": (b) => fromInspection(inspectReportVerdicts(b)),
+    "report-verdicts": reportVerdicts,
   },
   "report-assessment": {
     "report-classification": classification,
-    "report-verdicts": (b) => fromInspection(inspectReportVerdicts(b)),
+    "report-verdicts": reportVerdicts,
   },
   "registry-entry": { "registry-entry-cessation": (b) => fromInspection(inspectRegistryEntry(b)) },
 };
@@ -69,12 +73,12 @@ function fromInspection(result: { findings: readonly { rule: string; status: str
   return reduce(result.findings, result.status);
 }
 
-export function evaluateDocument(target: string, bytes: Uint8Array): DocumentResult {
+export function evaluateDocument(target: string, bytes: Uint8Array, roles?: readonly Role[]): DocumentResult {
   const checks = target.startsWith("profile-") ? { "profile-publisher-observations": profile } : inspectors[target];
   if (!checks) {
     throw new Error(`No check is bound to reference target ${target}.`);
   }
-  return Object.fromEntries(Object.entries(checks).map(([name, check]) => [name, check(bytes)]));
+  return Object.fromEntries(Object.entries(checks).map(([name, check]) => [name, check(bytes, roles)]));
 }
 
 export interface ExpectedDocument {
@@ -175,7 +179,7 @@ export async function observeAll(): Promise<Record<string, ExpectedDocument>> {
     for (const [name, { bytes, pinned }] of Object.entries(documents)) {
       entries.push([
         `${target}/${name}`,
-        { sha256: pinned ? sha256(bytes) : null, results: evaluateDocument(target, bytes) },
+        { sha256: pinned ? sha256(bytes) : null, results: evaluateDocument(target, bytes, REFERENCE_REPORT_ROLES) },
       ]);
     }
   }

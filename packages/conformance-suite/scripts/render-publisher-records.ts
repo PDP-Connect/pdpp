@@ -123,7 +123,7 @@ How each record was judged where the first build and an independent reading disa
 
 For 6.8-9, 6.8-10 and 6.8-12a the suite reports procedure evidence from the supplied registration and credential
 verifier. It reads the cessation bound and tests the verifier with disposable credentials. The result applies to the
-procedure exercised.
+procedure exercised. The kit must independently bind the supplied procedure to the tested subject and revision.
 
 For 7.3-11, 7.8-2 and 8.17-2 the suite checks the supplied observation file against the run's subject and revision.
 A Pass on published content is document evidence and applies to that content. Not applicable requires a feature

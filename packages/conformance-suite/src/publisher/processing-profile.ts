@@ -32,7 +32,11 @@ const ISSUED_AT = 1_000_000;
 
 function cessationBound({ cessationMs }: ExecutableProcessingProfile["registration"]): Finding {
   if (typeof cessationMs !== "number" || !Number.isFinite(cessationMs) || cessationMs < 0) {
-    return { rule: "6.8-9", status: "incomplete", reason: "registration-pins-no-cessation-bound" };
+    return {
+      rule: "6.8-9",
+      status: cessationMs === undefined ? "incomplete" : "fail",
+      reason: "registration-has-no-valid-cessation-bound",
+    };
   }
   return cessationMs > CESSATION_CAP_MS
     ? { rule: "6.8-9", status: "fail", reason: `cessation-bound-exceeds-one-hour: ${cessationMs}` }

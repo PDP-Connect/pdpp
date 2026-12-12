@@ -63,7 +63,9 @@ import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
 /** Independent target evidence available to a family oracle, when supplied by the adapter. */
 export type FamilyRunContext = Pick<TargetAdapter, "applicability" | "controls" | "declarations" | "disposableTarget"> &
-  Partial<Pick<TargetAdapter, "captureProfileFeatureInventory" | "reviewIdentity" | "targetId" | "targetVersion">>;
+  Partial<
+    Pick<TargetAdapter, "captureProfileFeatureInventory" | "publisherProcedureBindings" | "reviewIdentity" | "targetId" | "targetVersion">
+  >;
 
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
@@ -93,7 +95,11 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
    */
   readonly statementResidue?: readonly string[];
   readonly requirements: CaseRecords;
-  run: (family: FamilyAdapters[Kind], context?: FamilyRunContext) => Promise<AssertionOutcome | PerRecordOutcomes>;
+  run: (
+    family: FamilyAdapters[Kind],
+    context?: FamilyRunContext,
+    claimedRoles?: TargetAdapter["roles"]
+  ) => Promise<AssertionOutcome | PerRecordOutcomes>;
   /** Bound the credit a successful oracle earns for an individual record. */
   readonly scopePass?: (
     record: RequirementRecord,
@@ -170,7 +176,8 @@ function isSourcedFailure(outcome: AssertionOutcome | undefined): boolean {
 function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
   family: FamilyAdapters[Kind],
-  context: FamilyRunContext
+  context: FamilyRunContext,
+  claimedRoles?: TargetAdapter["roles"]
 ) {
   const run = async () => {
     // One time limit covers opening, arranging and running the case; closing the disposable server runs after it.
@@ -191,7 +198,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
         if ("beforeCase" in used && typeof used.beforeCase === "function") {
           await used.beforeCase();
         }
-        return await testCase.run(used, opened ? opened.adapter : context);
+        return await testCase.run(used, opened ? opened.adapter : context, claimedRoles);
       });
     } finally {
       limit.end();
@@ -298,19 +305,21 @@ async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families"> & FamilyRunContext
+  adapter: Pick<TargetAdapter, "families"> & FamilyRunContext,
+  claimedRoles?: TargetAdapter["roles"]
 ): Promise<readonly AssertionResult[]> {
   installExchangeRecorder();
   const {
     calls,
     value: { value, exchanges },
-  } = await withControlCallLog(() => withExchangeLog(() => runFamilyAssertionsUnrecorded(testCase, adapter)));
+  } = await withControlCallLog(() => withExchangeLog(() => runFamilyAssertionsUnrecorded(testCase, adapter, claimedRoles)));
   return value.map((result) => ({ ...familyResultWithExchanges(result, exchanges), ...controlCallsOf(calls) }));
 }
 
 async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families"> & FamilyRunContext
+  adapter: Pick<TargetAdapter, "families"> & FamilyRunContext,
+  claimedRoles?: TargetAdapter["roles"]
 ): Promise<readonly AssertionResult[]> {
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
   if (!family) {
@@ -321,7 +330,7 @@ async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   }
   let outcome: AssertionOutcome | PerRecordOutcomes;
   try {
-    outcome = await runRecordedFamilyCase(testCase, family, adapter);
+    outcome = await runRecordedFamilyCase(testCase, family, adapter, claimedRoles);
   } catch (error) {
     if (error instanceof ObservedConformanceFailure) {
       const witnessed = observedFailure(error);

@@ -13,13 +13,13 @@ import { section9ScenarioId } from "../report/section9-scenarios.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { Finding } from "./finding.ts";
 import { object, rows, text } from "./finding.ts";
+import type { ReportScope } from "./report-scope.ts";
 import {
-  assessmentRoles,
   DEPLOYMENT_CONTENT,
   incompleteDeployment,
   inRoleScope,
-  outsideRoleScope,
   proceduresInScope,
+  roleScopeFinding,
 } from "./report-scope.ts";
 
 export const isAssessment = (document: Record<string, unknown>): boolean =>
@@ -60,20 +60,23 @@ const observedPass = (entry: Entry) =>
 interface Reading {
   readonly entries: readonly Entry[];
   readonly records: ReadonlyMap<string, Record<string, unknown>>;
-  readonly roles: ReadonlySet<Role>;
+  readonly scope: ReportScope;
   /** Section 9 case outcomes whose scenario names a claimed role. */
   readonly section9: readonly Entry[];
 }
 
-function read(document: Record<string, unknown>): Reading {
+function read(document: Record<string, unknown>, roles: ReadonlySet<Role> | undefined): Reading {
   const recordRows = rows(document.records);
-  const roles = assessmentRoles(recordRows);
+  const excluded = new Set(recordRows.flatMap(({ state, basis }) => {
+    const { code, role } = object(basis);
+    return state === "not-applicable" && code === `role:${String(role)}` ? [role] : [];
+  }));
   const entries = entriesOf(document);
   return {
     entries,
-    roles,
+    scope: { roles, documentExcludes: (role) => excluded.has(role) },
     records: new Map(recordRows.map((row) => [String(object(row.record).id), row])),
-    section9: entries.filter(({ scenario }) => scenario !== undefined && inRoleScope(scenario, roles)),
+    section9: entries.filter(({ scenario }) => scenario !== undefined && (!roles || inRoleScope(scenario, roles))),
   };
 }
 
@@ -180,7 +183,7 @@ function failureDomainFinding({ section9 }: Reading): Finding {
 
 function deploymentFinding(reading: Reading, rule: keyof typeof DEPLOYMENT_CONTENT): Finding {
   const [scenario, missing] = DEPLOYMENT_CONTENT[rule];
-  const outside = outsideRoleScope(rule, scenario, reading.roles);
+  const outside = roleScopeFinding(rule, scenario, reading.scope);
   if (outside) {
     return outside;
   }
@@ -198,7 +201,7 @@ function deploymentFinding(reading: Reading, rule: keyof typeof DEPLOYMENT_CONTE
 }
 
 function unobservedPathFinding(reading: Reading): Finding {
-  const outside = outsideRoleScope("C8-5", "C8", reading.roles);
+  const outside = roleScopeFinding("C8-5", "C8", reading.scope);
   if (outside) {
     return outside;
   }
@@ -221,7 +224,8 @@ function unobservedPathFinding(reading: Reading): Finding {
  * procedures cannot show them run.
  */
 function subcaseFinding(reading: Reading): Finding {
-  if (reading.roles.size === 0) {
+  const { roles } = reading.scope;
+  if (!roles?.size) {
     return { rule: "HD-test-1", status: "incomplete", reason: "report-claims-no-core-role" };
   }
   const present = new Set(reading.entries.map(({ base }) => base));
@@ -230,17 +234,17 @@ function subcaseFinding(reading: Reading): Finding {
   );
   const cases = listed.filter((id) => {
     const scenario = section9ScenarioId(id);
-    return scenario !== undefined && inRoleScope(scenario, reading.roles) && !present.has(id);
+    return scenario !== undefined && inRoleScope(scenario, roles) && !present.has(id);
   });
-  const missing = [...new Set([...proceduresInScope(reading.roles), ...cases])];
+  const missing = [...new Set([...proceduresInScope(roles), ...cases])];
   return missing.length
     ? { rule: "HD-test-1", status: "fail", reason: `subcases-without-a-row: ${missing.join(", ")}` }
     : { rule: "HD-test-1", status: "pass", reason: "every-listed-subcase-and-defined-procedure-has-a-row" };
 }
 
 /** The report-verdict findings on an assessment version 3 document. */
-export function assessmentFindings(document: Record<string, unknown>): readonly Finding[] {
-  const reading = read(document);
+export function assessmentFindings(document: Record<string, unknown>, roles?: ReadonlySet<Role>): readonly Finding[] {
+  const reading = read(document, roles);
   const { section9 } = reading;
   const disclosure = (entry: Entry) => entry.scenario?.startsWith("O") === true;
   return [

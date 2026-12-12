@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { inspectProfilePublisherEvidence } from "./profile-publisher.ts";
+import { INPUT, reason } from "./report/verdict.ts";
 
 const usage = `pnpm --filter @pdpp/conformance-suite conformance:profile-publisher --observations </path/to/file.json>
 
@@ -38,11 +39,19 @@ export function runProfilePublisherCli(argv: string[], output: Pick<typeof proce
     return 2;
   }
 
+  const deployment = {
+    outcome: "not-run",
+    reason: reason.input(INPUT.publisherSubjectMissing, "Offline inspection has no independently pinned run subject."),
+  };
+  const writeDiagnostic = (inspection: unknown) => {
+    output.stdout.write(`${JSON.stringify({ kind: "document-inspection", runVerdict: false, deployment, inspection }, null, 2)}\n`);
+  };
   try {
     const inspection = inspectProfilePublisherEvidence(readFileSync(values.observations));
-    output.stdout.write(`${JSON.stringify({ kind: "document-inspection", runVerdict: false, inspection }, null, 2)}\n`);
+    writeDiagnostic(inspection);
     return exitCodes[inspection.status];
   } catch {
+    writeDiagnostic({ status: "incomplete", reason: "invalid-or-unsupported-observation" });
     output.stderr.write("Supply readable JSON observations with complete profile and deployment pins.\n");
     return 2;
   }
