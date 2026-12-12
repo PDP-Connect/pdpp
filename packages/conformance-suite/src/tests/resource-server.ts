@@ -34,8 +34,9 @@ import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runne
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError, warning } from "../harness/runner.ts";
 import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
-import type { Evidence } from "../report/result.ts";
+import type { EvidenceOfCondition, Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
 import { ownerFilterRefused, ownerFilterRefusedApplicability } from "./owner-filter-offer.ts";
 import { deliversEvidenceItem, object, rows } from "./record-wire.ts";
@@ -187,6 +188,27 @@ function redirectHeaderFailure(evidence: Evidence, headers: Headers): CaseVerdic
     ]);
   }
   return undefined;
+}
+
+/**
+ * Core 2372-2374 bind a blob read the resource server answers with a redirect (HTTP 302). A sampled authorized blob read
+ * that answered 200 with no Location was delivered directly: that reply is the observation, with its sample stated. Core
+ * defines no place where a resource server advertises redirect delivery, so there is nothing more to read; that the
+ * deployment never redirects beyond this sample is its declaration, not this observation.
+ */
+export function directBlobDeliveryApplicability(recordId: string, sample: string) {
+  const { trigger } = requirementRecord(recordId);
+  if (trigger.kind === "unconditional") {
+    throw new Error(`${recordId} binds every blob read, so a direct reply cannot make it Not applicable.`);
+  }
+  const evidence: EvidenceOfCondition = [
+    {
+      source: sample,
+      observation:
+        "Answered HTTP 200 with the blob bytes and no Location header: this read was delivered directly, not by a redirect (HTTP 302). Core defines no place where a resource server advertises redirect delivery.",
+    },
+  ];
+  return { condition: { coreLine: trigger.coreLine, condition: trigger.condition }, evidence };
 }
 
 /** A non-redirect or an unavailable read cannot decide the redirect's cache requirement. */
@@ -1476,17 +1498,19 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         ]);
       }
 
-      const headerFailure = verifyDirectBlobHeaders(
-        response.evidence,
-        response.headers,
-        response.body,
-        fixture.mimeType
-      );
-      if (headerFailure) {
-        return headerFailure;
-      }
-
-      return verifyBlobBytes(response.evidence, response.body, fixture);
+      const verdict =
+        verifyDirectBlobHeaders(response.evidence, response.headers, response.body, fixture.mimeType) ??
+        verifyBlobBytes(response.evidence, response.body, fixture);
+      // The 302's Cache-Control duty (Core 2374) does not bind a read answered 200 with no Location.
+      const direct =
+        response.headers.get("location") === null
+          ? notApplicable(
+              "Core 2372: the authorized blob read answered HTTP 200 with no redirect, so the redirect's Cache-Control duty does not bind it.",
+              directBlobDeliveryApplicability("8.L2374a", "One authorized GET of the fixture blob (RS-1/get-blob-bytes)"),
+              [response.evidence]
+            )
+          : undefined;
+      return direct ? { ...verdict, byRecord: { ...verdict.byRecord, "8.L2374a": direct } } : verdict;
     }),
   },
 

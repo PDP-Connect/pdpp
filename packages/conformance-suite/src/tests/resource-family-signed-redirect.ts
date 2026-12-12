@@ -7,6 +7,8 @@ import { isNonDecision, requestBytes } from "../harness/http.ts";
 import { signedStorageExpiry } from "../harness/signed-resource-storage.ts";
 import { reason } from "../report/verdict.ts";
 import { defineCase, grantOf, Observation, settleResourceRequests } from "./resource-family-kit.ts";
+import { directBlobDeliveryApplicability } from "./resource-server.ts";
+import { directBlobDelivery } from "./signed-blob-expiry.ts";
 
 async function open(family: ResourcesFamily) {
   const facet = await needed(
@@ -108,6 +110,20 @@ async function storageRead(fixture: Fixture, location: string) {
 }
 
 const signature = defineCase("blob-location-verifies-with-storage-authority", ["8.L2373a"], async (family) => {
+  if (!family.openSeparatedResources) {
+    // No redirect fixture: the ordinary authorized read decides the record only when it was delivered directly.
+    const direct = await directBlobDelivery(family);
+    if (direct) {
+      return {
+        outcome: "not-applicable",
+        ...directBlobDeliveryApplicability(
+          "8.L2373a",
+          "One authorized GET of the fixture blob at its listed fetch_url (8.L2373a/blob-location-verifies-with-storage-authority)"
+        ),
+        exchanges: [direct.list.evidence, direct.response.evidence],
+      };
+    }
+  }
   const fixture = await open(family);
   const { token } = await fixture.issue();
   const seen = new Observation("Cryptographic verification of the blob redirect Location", true);
