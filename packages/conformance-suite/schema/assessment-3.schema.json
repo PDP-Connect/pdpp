@@ -101,6 +101,49 @@
         "type": "object"
       }
     },
+    "absenceProbes": {
+      "type": "object",
+      "description": "What the target's absence probes showed beside the records excused as not offered. A rule is confirmed only when every probe that speaks for its item passed; items with no probe are listed in owed.",
+      "required": ["findings", "owed"],
+      "properties": {
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["items", "pics", "coreLine", "productRef", "state", "detail", "rules"],
+            "properties": {
+              "items": { "type": "array", "items": { "type": "string" } },
+              "pics": { "type": "string" },
+              "coreLine": { "type": "integer" },
+              "productRef": { "type": "string" },
+              "state": { "enum": ["passed", "failed", "unobserved", "not-observable"] },
+              "detail": { "type": "string" },
+              "label": { "type": "string" },
+              "status": { "type": "integer" },
+              "bodySha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+              "request": {
+                "type": "object",
+                "required": ["credential", "method", "url"],
+                "properties": {
+                  "credential": { "enum": ["none", "owner", "client", "operator"] },
+                  "method": { "type": "string" },
+                  "url": { "type": "string" }
+                }
+              },
+              "rules": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "owed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["item", "rules"],
+            "properties": { "item": { "type": "string" }, "rules": { "type": "array", "items": { "type": "string" } } }
+          }
+        }
+      }
+    },
     "subjectPinDigest": {
       "type": "string",
       "pattern": "^[a-f0-9]{64}$"

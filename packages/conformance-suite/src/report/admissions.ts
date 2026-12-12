@@ -678,6 +678,16 @@ export function assessAdmissions(
   if (!screened.exactSet) {
     common.push(blocker("6a", "Attached statements are not exactly the independently screened statement set."));
   }
+  const offered = (report.absenceProbes?.findings ?? []).filter(({ state }) => state === "failed");
+  if (offered.length > 0) {
+    common.push(
+      blocker(
+        "6a",
+        "An absence probe shows the product offers a feature its declaration says is not offered.",
+        offered.flatMap(({ rules }) => rules)
+      )
+    );
+  }
   if (!verifyReportSummary(report, plan)) {
     common.push(blocker("6a", "Record outcomes, counts, or exit code do not match the trusted plan and assertions."));
   }
