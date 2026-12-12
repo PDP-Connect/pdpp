@@ -224,7 +224,7 @@ function recordInto(
     };
     const evidence = capturedExchangeEvidence(captured);
     if (evidence) {
-      const row: Evidence = { ...evidence, wire: wireOf(exchange, variant) };
+      const row: Evidence = keepingRequestUrl(evidence, { ...evidence, wire: wireOf(exchange, variant) });
       push(log, row);
       return { decides: () => void decidingRows.add(row) };
     }

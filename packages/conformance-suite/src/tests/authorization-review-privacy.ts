@@ -10,6 +10,8 @@ import type {
   PrivateSelectionVariant,
 } from "../harness/adapter.ts";
 import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
+import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
+import { request, requestUrlOnWire } from "../harness/http.ts";
 import { wireTarget } from "../harness/wire-redaction.ts";
 import type { Evidence, RecordedWire } from "../report/result.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -409,11 +411,15 @@ const sameQuery = (left: URLSearchParams, right: URLSearchParams) => {
 /**
  * A redirect the client received: the recorded request to the client's callback carries the client's state, and an
  * earlier recorded answer of the server sent the user agent to that same callback path and query (the redirect hop).
+ * "The server" is the authorization server the client uses: an answer counts only when it came from an origin of an
+ * authorization endpoint the server's own metadata names (`servers`). An answer from any other origin, or one whose
+ * origin the recorder did not keep, sent nothing for this purpose.
  */
 function deliveredRedirect(
   answer: { readonly at: number; readonly wire: RecordedWire },
   recorded: readonly Evidence[],
-  requestState: string | undefined
+  requestState: string | undefined,
+  servers: ReadonlySet<string>
 ): boolean {
   const delivered = URL.parse(answer.wire.request.target, "http://client.invalid");
   if (!(delivered && delivered.search && requestState && delivered.searchParams.get("state") === requestState)) {
@@ -421,8 +427,11 @@ function deliveredRedirect(
   }
   return recorded.slice(0, answer.at).some((row) => {
     const wire = keptWhole(row);
+    const sentFrom = URL.parse(requestUrlOnWire(row) ?? "")?.origin;
     return (
       wire !== undefined &&
+      sentFrom !== undefined &&
+      servers.has(sentFrom) &&
       redirectTargets(wire).some(
         (target) =>
           target.pathname === delivered.pathname &&
@@ -430,6 +439,42 @@ function deliveredRedirect(
       )
     );
   });
+}
+
+/**
+ * The origins of the authorization endpoints the target's own metadata names: the resource's RFC 9728 metadata names its
+ * authorization servers (or the adapter names a separate one), and each server's RFC 8414 metadata, bound to that issuer,
+ * names its authorization and pushed-request endpoints. Read from the target as it answers now, never from a constant.
+ */
+async function authorizationEndpointOrigins(
+  adapter: { readonly baseUrl: string; readonly authorizationServerUrl?: string | undefined },
+  resourceMetadataPath: string
+): Promise<ReadonlySet<string>> {
+  const origins = new Set<string>();
+  const resource = await request(adapter.baseUrl, resourceMetadataPath).catch(() => undefined);
+  const named = (resource?.status === 200 ? (resource.json as { authorization_servers?: unknown } | undefined) : undefined)
+    ?.authorization_servers;
+  const issuers = Array.isArray(named)
+    ? named.filter((entry): entry is string => typeof entry === "string")
+    : adapter.authorizationServerUrl
+      ? [adapter.authorizationServerUrl]
+      : [];
+  for (const issuer of issuers) {
+    const at = URL.parse(issuer);
+    if (!at) continue;
+    // RFC 8414 §3: the well-known segment goes between the host and the issuer's path.
+    // biome-ignore lint/performance/noAwaitInLoops: one issuer at a time, each read as the server answers it
+    const metadata = await request(at.origin, `${FIXTURE_AS_PATHS.metadata}${at.pathname.replace(/\/$/u, "")}`).catch(
+      () => undefined
+    );
+    const document = metadata?.status === 200 ? (metadata.json as Record<string, unknown> | undefined) : undefined;
+    if (document?.issuer !== issuer) continue;
+    for (const key of ["authorization_endpoint", "pushed_authorization_request_endpoint"]) {
+      const endpoint = typeof document[key] === "string" ? URL.parse(document[key]) : null;
+      if (endpoint) origins.add(endpoint.origin);
+    }
+  }
+  return origins;
 }
 
 /**
@@ -444,7 +489,8 @@ function deliveredRedirect(
  */
 export function explanationWithheld(
   fixture: AuthorizationPrivacyFixture | null | undefined,
-  recorded: readonly Evidence[] = []
+  recorded: readonly Evidence[] = [],
+  servers: ReadonlySet<string> = new Set()
 ): CaseVerdict {
   const boundary = fixture?.reviewBoundary;
   if (!boundary) {
@@ -477,11 +523,11 @@ export function explanationWithheld(
   const kept = recordedAnswers(answers, recorded);
   const last = kept?.at(-1);
   const lastTranscript = answers.at(-1);
-  if (!(kept && last && lastTranscript && deliveredRedirect(last, recorded, lastTranscript.requestState))) {
+  if (!(kept && last && lastTranscript && deliveredRedirect(last, recorded, lastTranscript.requestState, servers))) {
     return notRun(
       reason.fixture(
         "recorded-client-answers",
-        "Every client answer of both paired flows named as an exchange the suite's recorder kept whole, the ineligible flow's final answer being the client's callback request, sent there by a recorded answer of the server."
+        "Every client answer of both paired flows named as an exchange the suite's recorder kept whole, the ineligible flow's final answer being the client's callback request, sent there by a recorded answer from an authorization endpoint origin the server's metadata names."
       )
     );
   }
@@ -763,11 +809,11 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
     assertion:
       "The owner-facing explanation of a private ineligibility, captured during the owner's review, appears in no client-visible response, header, redirect or transaction state of either paired flow.",
     observation: { kind: "adapter-observed" },
-    async run({ adapter }) {
+    async run({ adapter, wellKnownPath }) {
       const { value: fixture, exchanges } = await decidingRun(
         async () => await withExchangeLog(async () => await adapter.authorizationPrivacyFixture?.())
       );
-      return explanationWithheld(fixture, exchanges);
+      return explanationWithheld(fixture, exchanges, await authorizationEndpointOrigins(adapter, wellKnownPath()));
     },
   },
 ];
