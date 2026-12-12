@@ -82,6 +82,34 @@ for (const shift of [false, true]) {
   );
 }
 
+// 8.0-1 is decided by the Section 8 aggregate in the shipped plan, never by a case of its own and never left without one:
+// it reads Uncovered with the aggregate's gap while no required Section 8 record fails, and Fail once one does (01:34Z
+// Vana view: contradicted by 8.3-15; 01:45Z: 8.3-15 not run, so back to the aggregate's gap).
+test("the shipped resource-server plan always decides 8.0-1 by the Section 8 aggregate", () => {
+  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
+  const entry = plan.entries.find(({ record }) => record.id === AGGREGATE);
+  assert.equal(entry?.kind, "aggregate");
+  assert.ok(!plan.cases.some(({ requirement }) => requirement.id === AGGREGATE), "no case asserts 8.0-1 itself");
+  const member = plan.entries.find(({ record }) => record.id === "8.3-15");
+  assert.equal(member?.kind, "cases");
+  const caseId = member.kind === "cases" ? member.cases[0]?.caseId : undefined;
+  assert.ok(caseId);
+  const evidence = [{ source: "Synthetic RS fixture", observation: "HTTP 401 where 403 grant_invalid is required" }] as const;
+  const aggregateOf = (results: Parameters<typeof buildAssessmentReport>[0]["results"]) =>
+    buildAssessmentReport({
+      subject: { id: "synthetic-rs", version: "1", limits: [] },
+      plan: plan.cases,
+      inventory: plan,
+      results,
+    }).records.find(({ record }) => record.id === AGGREGATE);
+  const resting = aggregateOf([]);
+  assert.equal(resting?.state, "uncovered");
+  assert.equal(legacyRecord(resting).outcome, "not-verified");
+  const contradicted = aggregateOf([{ caseId, outcome: "fail", evidence, detail: "8.3-15 failed" }]);
+  assert.equal(legacyRecord(contradicted).outcome, "fail");
+  assert.match(selectedRow(contradicted).reasons[0]?.text ?? "", /8\.3-15/u);
+});
+
 test("the cross-deployment aggregate can be contradicted but a sample cannot pass it", () => {
   const record = requirementRecord("8.L1957a");
   const caseId = "8.L1957a/synthetic-atomic-observation";
