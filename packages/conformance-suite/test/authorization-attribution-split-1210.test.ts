@@ -103,7 +103,9 @@ test("distinct presentation-treatment labels do not decide the register; an inde
       ? { ...review, semanticReview: { ...review.semanticReview, claimRegister: "enforcement" as const } }
       : review
   );
-  assert.deepEqual(failing(enforcement), ["6.R1051-2"]);
+  // A page that reads as presenting the claims as enforced terms also breaks AS-7b-mn (Core 2520: MUST NOT present them as
+  // protocol-enforced terms), so both records fail on the one reading.
+  assert.deepEqual(failing(enforcement), ["AS-7b-mn", "6.R1051-2"]);
   assert.match(enforcement["6.R1051-2"]?.detail ?? "", /protocol-enforced/u);
 });
 
