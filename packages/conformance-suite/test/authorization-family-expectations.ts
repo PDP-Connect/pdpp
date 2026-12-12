@@ -60,11 +60,6 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   // 59fd9f3ba1: whether the page keeps the data container distinct is a person's reading, not a difference between elements.
   { record: "6.R1069-1", reason: /Human reading of data container/u },
   { record: "6.R1069-2", reason: /Human reading of data container/u },
-  // Core 879 accepts the declared meaning in other words, so the review's wording is left for a human reading.
-  {
-    caseId: "5.R879-1/authorization-family-consent-time-meaning-rendered",
-    reason: /A human reading of whether the captured review/u,
-  },
   // The stand-in's one issued grant lists one eligible instance.
   { record: "7-1398-4", reason: /at least two independently verified eligible instances/u },
   // One subject on one issuer: the client arm is an observed pass, and the subject and issuer arm is a statement slot.
