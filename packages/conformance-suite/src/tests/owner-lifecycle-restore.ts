@@ -21,6 +21,7 @@ import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { entry, object } from "./lifecycle-case.ts";
 import { judgeProseReading, proseOutcome, type ProseReading } from "./prose-reading.ts";
+import { detectedRestoreWording, wholeDirectoryWording } from "./restore-wording-evidence.ts";
 import { tokenDecision } from "./lifecycle-issuance.ts";
 import type { Query } from "./owner-lifecycle-kit.ts";
 import { issue, ownerFixtureCase } from "./owner-lifecycle-kit.ts";
@@ -334,7 +335,11 @@ async function fourthVariant(
   const revival = staleAuthority(after);
   const observation = `Isolated control: ${labelled}; before the restore the ended grant answered ${staleAuthority(ended) ?? "no positive answer"}; after it ${revival ?? "no stale answer"}.`;
   const declared = fixture.detectedRestorePaths;
-  const reading = statementReading(fixture, statement.lines, "Core 1814 and 2689", [CLAUSES.paths, CLAUSES.limitation]);
+  const reading = statementReading(fixture, statement.lines, "Core 1814 and 2689", [
+    CLAUSES.paths,
+    CLAUSES.limitation,
+    wholeDirectoryWording,
+  ]);
   const attach = (outcome: AssertionOutcome): AssertionOutcome =>
     outcome.outcome === "pass"
       ? { ...outcome, evidence: [...outcome.evidence, { source: "Whole-directory restore (isolated control)", observation }] }
@@ -555,13 +560,13 @@ const statementMatchesExercise = open(
     if ("stopped" in statement) {
       return { "D4-2": statement.stopped, "7.23-2": closed, "7.23-30": statement.stopped, "7.23-31": statement.stopped, "7.23-32": statement.stopped };
     }
-    const read = (clauses: readonly (typeof CLAUSES)[keyof typeof CLAUSES][]) =>
+    const read = (clauses: Parameters<typeof statementReading>[3]) =>
       statementReading(fixture, statement.lines, "Core 1814, 1828 and 2689", clauses);
     const placement = read([CLAUSES.paths, CLAUSES.placement, CLAUSES.noClaim]);
     const limitation = read([CLAUSES.limitation]);
     const credentials = read([CLAUSES.credentials]);
     return {
-      "D4-2": worst(closed, placement, limitation, credentials),
+      "D4-2": worst(closed, placement, limitation, credentials, read(detectedRestoreWording(declared ?? []))),
       "7.23-2": closed,
       "7.23-30": placement,
       "7.23-31": limitation,
