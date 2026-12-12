@@ -470,3 +470,45 @@ test("RS-9a fails a product that answers unknown_field beside a filter, showing 
   });
   assert.equal(await rs9a(), "fail");
 });
+
+// RS-9a-lookup-order (Core 2587): the client filter refusal comes before the declaration lookup. The case withdraws the
+// stream's declaration through the family control; a granted read without a filter then fails on that lookup, and each
+// filtered request must keep its 400 invalid_request refusal.
+const LISTED = {
+  object: "list",
+  data: [{ object: "record", id: "r1", instance_id: "i-first", data: { id: "r1", title: "t" } }],
+  has_more: false,
+};
+const STREAM_GONE = { error: { code: "not_found", message: "Stream 'items' not found" } };
+
+async function lookupOrder(t: TestContext, declarationFirst: boolean): Promise<string | undefined> {
+  let withdrawn = false;
+  const calls: boolean[] = [];
+  filterPathFixture(t, (_path, query) => {
+    const filtered = Object.keys(query).some((name) => name.startsWith("filter["));
+    if (withdrawn && (!filtered || declarationFirst)) {
+      return reply(404, STREAM_GONE);
+    }
+    return filtered ? reply(400, INVALID_REQUEST) : reply(200, LISTED);
+  });
+  const family = {
+    ...FAMILY,
+    withdrawStream: (_stream: string, gone: boolean) => {
+      calls.push(gone);
+      withdrawn = gone;
+      return Promise.resolve(gone ? ["other"] : ["items", "other"]);
+    },
+  } as unknown as ResourcesFamily;
+  const found = await records("RS-9a/filter-rejected-before-declaration", family);
+  assert.deepEqual(calls, [true, false], "the declaration is withdrawn once and restored");
+  assert.equal(withdrawn, false);
+  return legacyOutcomeName(found["RS-9a-lookup-order"]?.outcome);
+}
+
+test("RS-9a-lookup-order passes a product whose filter refusal is unchanged with the stream declaration withdrawn", async (t) => {
+  assert.equal(await lookupOrder(t, false), "pass");
+});
+
+test("RS-9a-lookup-order fails a product that answers the withdrawn declaration before refusing the filter", async (t) => {
+  assert.equal(await lookupOrder(t, true), "fail");
+});

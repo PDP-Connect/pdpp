@@ -311,10 +311,7 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   },
   // Query surface: one client-token read per refused parameter. The probes decide the refusal; the order of the
   // refusal against declaration lookup is not visible on the wire, so each such clause stays Not verified.
-  "RS-9a/filter-rejected-before-declaration": {
-    "RS-9a-lookup-order":
-      "the probe shows a client filter on an undeclared field and on a declared field, exact and range, is refused with 400 invalid_request beside a served unfiltered list; a refusal made after a declaration check returns the same reply, so the order is not visible on the wire",
-  },
+
   "RS-13/owner-reads-records-without-a-grant": ALL,
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
   // AS-20/token-family-no-single-use-refresh-token is per-record (listed in PER_RECORD_CASES): its case decides each
@@ -379,6 +376,8 @@ const PER_RECORD_CASES: ReadonlySet<string> = new Set([
   "RS-15a/client-stream-metadata-is-a-grant-projection",
   "RS-14/owner-stream-metadata-is-whole",
   "RS-5b/client-request-predicates-rejected",
+  // The filter refusals (RS-9a) and their order against a withdrawn declaration (RS-9a-lookup-order) are separate observations.
+  "RS-9a/filter-rejected-before-declaration",
   // One blob exchange decides the instance selector (8.15-1, 8.15-2) as separate observations.
   "RS-23e/blob-fetch-requires-instance-id",
   // One challenge exchange decides the RFC 9728 pointer, scheme and rejected-token clauses as separate observations.

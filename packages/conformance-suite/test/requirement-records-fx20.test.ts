@@ -138,13 +138,6 @@ test("fx20 requirement records split duties at their evidence boundaries", () =>
   for (const id of ["RS-19-expired", "RS-19-revoked"]) {
     assert.equal(registeredRequirementIds.has(id), false, `${id} must remain unjudged until a case observes it`);
   }
-  // The views-and-query group cites these two so each reads Not verified with the clause it cannot see; no case may judge them.
-  for (const id of ["RS-9a-lookup-order"]) {
-    const citing = registeredFamilyCaseList().filter((item) => item.requirements.some((record) => record.id === id));
-    for (const item of citing) {
-      assert.ok(item.unjudged?.[id], `${id} must remain unjudged in ${item.caseId} until a case observes it`);
-    }
-  }
 });
 
 test("fx20 record text matches Core plain text after Markdown emphasis normalization", () => {

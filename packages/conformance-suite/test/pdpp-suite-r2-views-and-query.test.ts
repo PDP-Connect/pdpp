@@ -17,6 +17,8 @@ import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 /** Records judged by a case's one verdict, keyed by the record id and the case that judges it. */
 const JUDGED: Readonly<Record<string, string>> = {
   "8.L2230b": "RS-10/unknown-parameters-and-shapes-rejected",
+  // Core 2587: judged by the filter refusals against a withdrawn stream declaration.
+  "RS-9a-lookup-order": "RS-9a/filter-rejected-before-declaration",
   "8.L1967a": "RS-5b/client-request-predicates-rejected",
   // Core 2234: judged from an independently captured lookup trace; without one the case leaves it Not verified, naming it.
   "8.L2234a": "RS-5b/client-request-predicates-rejected",
@@ -32,9 +34,7 @@ const JUDGED: Readonly<Record<string, string>> = {
 };
 
 /** Records a case cites whose unobserved clause is named, so they stay Not verified with that reason. */
-const NAMED: Readonly<Record<string, string>> = {
-  "RS-9a-lookup-order": "RS-9a/filter-rejected-before-declaration",
-};
+const NAMED: Readonly<Record<string, string>> = {};
 
 const caseOf = (caseId: string) => {
   const testCase = RESOURCE_CASES.find((entry) => entry.caseId === caseId);

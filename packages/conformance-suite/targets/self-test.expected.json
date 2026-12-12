@@ -3639,7 +3639,7 @@
     "RS-7c": "pass|-",
     "RS-8": "pass|-",
     "RS-9a": "pass|-",
-    "RS-9a-lookup-order": "error|suite-error",
+    "RS-9a-lookup-order": "pass|-",
     "RS-9b": "uncovered|permission",
     "S10-connector-trust-1": "n/a|role:collection-runtime",
     "S10-credential-handling-1": "n/a|role:collection-runtime",

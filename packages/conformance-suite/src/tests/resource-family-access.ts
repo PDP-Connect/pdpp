@@ -780,89 +780,190 @@ const clientFieldErrors = {
   verdict: "per-record" as const,
 };
 
-const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS-9a-lookup-order"], async (family) => {
-  const { instances, streams: names } = family.fixture.cast;
-  const seen = new Observation("Client record list with filter parameters", true);
-  const { token } = await grantOf(family, [
-    { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
-  ]);
-  // Positive control: the same grant and path serve a populated list without a filter, so a 400 for the filtered request
-  // is the product's answer to the filter and not a refusal of every list request.
-  const control = new Observation("The same granted record list without a filter", true);
-  const ordinary = await control.get(family, `/streams/${names.primary}/records`, { token });
-  if (!decodedListReply(ordinary) || dataOf(ordinary).length === 0) {
-    return control.unobservable(
-      reason.fixture(
-        "populated-list-grant-path-supported",
-        "A populated list for the same grant and path before judging filter rejection"
+const noFilters = {
+  ...defineCase("filter-rejected-before-declaration", ["RS-9a", "RS-9a-lookup-order"], async (family) => {
+    const { instances, streams: names } = family.fixture.cast;
+    const seen = new Observation("Client record list with filter parameters", true);
+    const { token } = await grantOf(family, [
+      { name: names.primary, fields: ["id", "title"], instanceIds: [instances.first] },
+    ]);
+    // Positive control: the same grant and path serve a populated list without a filter, so a 400 for the filtered request
+    // is the product's answer to the filter and not a refusal of every list request.
+    const control = new Observation("The same granted record list without a filter", true);
+    const ordinary = await control.get(family, `/streams/${names.primary}/records`, { token });
+    if (!decodedListReply(ordinary) || dataOf(ordinary).length === 0) {
+      return control.unobservable(
+        reason.fixture(
+          "populated-list-grant-path-supported",
+          "A populated list for the same grant and path before judging filter rejection"
+        )
+      );
+    }
+    // An undeclared field, then a field the grant covers and the stream declares, in the exact and the range form: Core 2234
+    // rejects each whether or not the declaration would allow it, so a product that supports filters on declared fields
+    // fails on the declared probes.
+    for (const name of ["filter[no_such_field]", "filter[no_such_field][gte]", "filter[title]", "filter[id][gte]"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
+      const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { [name]: "x" } });
+      seen.expectResponse(
+        response,
+        response.status === 400 && errorOf(response).code === "invalid_request",
+        `${name} was rejected as invalid_request.`,
+        `${name} returned ${response.status}; Core requires 400 invalid_request without consulting the declaration.`,
+        "A protocol decision for the response resource-server reply"
+      );
+    }
+    // Core 2234 covers every client-token request carrying a filter, not only the plain list: the sync shape of the
+    // same endpoint and a single-record read are separate code paths a product may serve while refusing the plain
+    // list, so each is probed beside the populated control above.
+    const sync = await seen.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { changes_since: "beginning", "filter[title]": "x" },
+    });
+    seen.expectResponse(
+      sync,
+      sync.status === 400 && errorOf(sync).code === "invalid_request",
+      "filter[title] beside changes_since was rejected as invalid_request.",
+      `filter[title] beside changes_since returned ${sync.status}; Core requires 400 invalid_request for every client-token request carrying a filter.`,
+      "A protocol decision for the sync-shape resource-server reply"
+    );
+    const [first] = dataOf(ordinary);
+    const single = await seen.get(
+      family,
+      `/streams/${names.primary}/records/${encodeURIComponent(String(first?.id))}`,
+      {
+        token,
+        query: {
+          ...instanceQuery(family, typeof first?.instance_id === "string" ? first.instance_id : instances.first),
+          "filter[id][gte]": "x",
+        },
+      }
+    );
+    seen.expectResponse(
+      single,
+      single.status === 400 && errorOf(single).code === "invalid_request",
+      "filter[id][gte] on a single-record read was rejected as invalid_request.",
+      `filter[id][gte] on a single-record read returned ${single.status}; Core requires 400 invalid_request for every client-token request carrying a filter.`,
+      "A protocol decision for the single-record resource-server reply"
+    );
+    // Boundary evidence for the order: beside a filter, an undeclared `fields` name can only draw unknown_field if
+    // the declaration was consulted before the filter was refused. A grant-first field_not_granted answer consults
+    // no declaration, so it is not a violation; unknown_field, or serving the request, is.
+    const boundary = await seen.get(family, `/streams/${names.primary}/records`, {
+      token,
+      query: { fields: "no_such_field", "filter[title]": "x" },
+    });
+    const boundaryCode = errorOf(boundary).code;
+    seen.expectResponse(
+      boundary,
+      (boundary.status === 400 && boundaryCode === "invalid_request") ||
+        (boundary.status === 403 && boundaryCode === "field_not_granted"),
+      "A filter beside an undeclared fields name was refused without a declaration answer.",
+      `A filter beside an undeclared fields name returned ${boundary.status} ${String(boundaryCode ?? "")}; an unknown_field answer shows the declaration was consulted before the filter was refused.`,
+      "A protocol decision for the boundary resource-server reply"
+    );
+    const order = await filterBeforeDeclaration(family, token, ordinary);
+    return { byRecord: { "RS-9a": seen.outcome(), "RS-9a-lookup-order": order } };
+  }),
+  verdict: "per-record" as const,
+};
+
+/**
+ * Core 2587 (RS item 9a): a client-token `filter[...]` request is refused 400 `invalid_request` before current
+ * declaration metadata is consulted. The lookup is put in a state where it would change the answer: the primary
+ * stream's declaration is withdrawn through the deployment's ordinary declaration route, and a control read without a
+ * filter shows the granted read now fails on that lookup. The filtered refusals must then equal the ones given before
+ * the withdrawal; a product that consulted the declaration first answers with the lookup's failure instead.
+ */
+async function filterBeforeDeclaration(
+  family: ResourcesFamily,
+  token: string,
+  ordinary: PdppResponse
+): Promise<AssertionOutcome> {
+  const stream = family.fixture.cast.streams.primary;
+  const listPath = `/streams/${encodeURIComponent(stream)}/records`;
+  const order = new Observation("Client filter requests against a withdrawn stream declaration", true);
+  const [first] = dataOf(ordinary);
+  const instance = typeof first?.instance_id === "string" ? first.instance_id : undefined;
+  if (first === undefined || typeof first.id !== "string" || instance === undefined) {
+    order.lacks(reason.fixture("populated-list-grant-path-supported", "A populated client list row to read singly"));
+    return order.outcome();
+  }
+  const detailPath = `${listPath}/${encodeURIComponent(first.id)}`;
+  const probes: readonly {
+    readonly path: string;
+    readonly query: Readonly<Record<string, string>>;
+    readonly label: string;
+  }[] = [
+    { path: listPath, query: { "filter[title]": "x" }, label: "filter[title] on the list" },
+    { path: listPath, query: { "filter[id][gte]": "x" }, label: "filter[id][gte] on the list" },
+    {
+      path: listPath,
+      query: { changes_since: "beginning", "filter[title]": "x" },
+      label: "filter[title] beside changes_since",
+    },
+    {
+      path: detailPath,
+      query: { ...instanceQuery(family, instance), "filter[id][gte]": "x" },
+      label: "filter[id][gte] on a single-record read",
+    },
+  ];
+  const refused = (reply: PdppResponse) => reply.status === 400 && matchesResourceError(reply, "invalid_request");
+  const baseline: PdppResponse[] = [];
+  for (const probe of probes) {
+    // biome-ignore lint/performance/noAwaitInLoops: each baseline is compared, in order, with its reply after the withdrawal.
+    baseline.push(await order.get(family, probe.path, { token, query: probe.query }));
+  }
+  const withdraw = family.withdrawStream;
+  if (!withdraw) {
+    order.lacks(
+      reason.control(
+        "resources.withdrawStream",
+        "A control that withdraws and restores the primary stream's declaration through the deployment's ordinary declaration route, to show the filter refusal comes before the declaration lookup."
       )
     );
+    return order.outcome();
   }
-  // An undeclared field, then a field the grant covers and the stream declares, in the exact and the range form: Core 2234
-  // rejects each whether or not the declaration would allow it, so a product that supports filters on declared fields
-  // fails on the declared probes.
-  for (const name of ["filter[no_such_field]", "filter[no_such_field][gte]", "filter[title]", "filter[id][gte]"]) {
-    // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-    const response = await seen.get(family, `/streams/${names.primary}/records`, { token, query: { [name]: "x" } });
-    seen.expectResponse(
-      response,
-      response.status === 400 && errorOf(response).code === "invalid_request",
-      `${name} was rejected as invalid_request.`,
-      `${name} returned ${response.status}; Core requires 400 invalid_request without consulting the declaration.`,
-      "A protocol decision for the response resource-server reply"
-    );
-  }
-  // Core 2234 covers every client-token request carrying a filter, not only the plain list: the sync shape of the
-  // same endpoint and a single-record read are separate code paths a product may serve while refusing the plain
-  // list, so each is probed beside the populated control above.
-  const sync = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { changes_since: "beginning", "filter[title]": "x" },
-  });
-  seen.expectResponse(
-    sync,
-    sync.status === 400 && errorOf(sync).code === "invalid_request",
-    "filter[title] beside changes_since was rejected as invalid_request.",
-    `filter[title] beside changes_since returned ${sync.status}; Core requires 400 invalid_request for every client-token request carrying a filter.`,
-    "A protocol decision for the sync-shape resource-server reply"
-  );
-  const [first] = dataOf(ordinary);
-  const single = await seen.get(
-    family,
-    `/streams/${names.primary}/records/${encodeURIComponent(String(first?.id))}`,
-    {
-      token,
-      query: {
-        ...instanceQuery(family, typeof first?.instance_id === "string" ? first.instance_id : instances.first),
-        "filter[id][gte]": "x",
-      },
+  try {
+    const retained = await withdraw(stream, true);
+    if (retained === null || retained.includes(stream)) {
+      order.lacks(
+        reason.fixture(
+          "withdrawn-stream-declaration",
+          "The product reporting the primary stream withdrawn from its retained declaration"
+        )
+      );
+      return order.outcome();
     }
-  );
-  seen.expectResponse(
-    single,
-    single.status === 400 && errorOf(single).code === "invalid_request",
-    "filter[id][gte] on a single-record read was rejected as invalid_request.",
-    `filter[id][gte] on a single-record read returned ${single.status}; Core requires 400 invalid_request for every client-token request carrying a filter.`,
-    "A protocol decision for the single-record resource-server reply"
-  );
-  // Boundary evidence for the order: beside a filter, an undeclared `fields` name can only draw unknown_field if
-  // the declaration was consulted before the filter was refused. A grant-first field_not_granted answer consults
-  // no declaration, so it is not a violation; unknown_field, or serving the request, is.
-  const boundary = await seen.get(family, `/streams/${names.primary}/records`, {
-    token,
-    query: { fields: "no_such_field", "filter[title]": "x" },
-  });
-  const boundaryCode = errorOf(boundary).code;
-  seen.expectResponse(
-    boundary,
-    (boundary.status === 400 && boundaryCode === "invalid_request") ||
-      (boundary.status === 403 && boundaryCode === "field_not_granted"),
-    "A filter beside an undeclared fields name was refused without a declaration answer.",
-    `A filter beside an undeclared fields name returned ${boundary.status} ${String(boundaryCode ?? "")}; an unknown_field answer shows the declaration was consulted before the filter was refused.`,
-    "A protocol decision for the boundary resource-server reply"
-  );
-  return seen.outcome();
-});
+    const unreadableList = await order.get(family, listPath, { token });
+    const unreadableSingle = await order.get(family, detailPath, { token, query: instanceQuery(family, instance) });
+    const lookedUp = (reply: PdppResponse) => !isNonDecision(reply.status) && reply.status >= 400;
+    if (!(lookedUp(unreadableList) && lookedUp(unreadableSingle))) {
+      order.lacks(
+        reason.fixture(
+          "withdrawn-declaration-lookup-control",
+          "A granted list and single-record read that fail once the stream declaration is withdrawn"
+        )
+      );
+      return order.outcome();
+    }
+    for (const [index, probe] of probes.entries()) {
+      // biome-ignore lint/performance/noAwaitInLoops: each probe is compared, in order, with its own baseline.
+      const reply = await order.get(family, probe.path, { token, query: probe.query });
+      const before = baseline[index] as PdppResponse;
+      order.expectResponse(
+        reply,
+        refused(before) && refused(reply) && isDeepStrictEqual(ownerError(reply), ownerError(before)),
+        `${probe.label} was refused 400 invalid_request the same way with the stream declaration withdrawn, so no declaration lookup came first.`,
+        `${probe.label} answered ${reply.status} ${String(errorOf(reply).code ?? "")} with the stream declaration withdrawn (before: ${before.status} ${String(errorOf(before).code ?? "")}); Core 2587 requires the 400 invalid_request refusal before consulting current declaration metadata.`,
+        "A reply to the client filter request with the declaration withdrawn"
+      );
+    }
+  } finally {
+    await withdraw(stream, false).catch(() => undefined);
+  }
+  return order.outcome();
+}
 
 const ownerError = (reply: PdppResponse) => {
   const { request_id: _id, ...error } = errorOf(reply);
@@ -1541,7 +1642,14 @@ const versioning = defineCase(
     );
 
     const [selectedAlternate] = selectedAlternates;
-    const binding = await observeCrossContractTokens(family, path, token, exact, selectedAlternate, refusedAliases.length === alternateIdentifiers.length ? refusedAliases : []);
+    const binding = await observeCrossContractTokens(
+      family,
+      path,
+      token,
+      exact,
+      selectedAlternate,
+      refusedAliases.length === alternateIdentifiers.length ? refusedAliases : []
+    );
     const caseId = "RS-11a/version-selection-and-rejection";
     const absentOutcome = absentSeen.outcome();
     const exactOutcome = exactSeen.outcome();
@@ -1885,7 +1993,8 @@ const ownerMetadata = defineCase(
       }
       // The seed must put at least one capability container in the answer: a query capability, a view or a relationship.
       // An all-empty seed would pass an owner document that carries the three containers and nothing in them.
-      populated ||= Object.keys(expected.query).length > 0 || expected.views.length > 0 || expected.relationships.length > 0;
+      populated ||=
+        Object.keys(expected.query).length > 0 || expected.views.length > 0 || expected.relationships.length > 0;
       contents.expectResponse(
         response,
         readable &&
