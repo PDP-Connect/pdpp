@@ -20,6 +20,10 @@ const INSTANCE = "instance-a";
 const FIRST = { id: KEY, label: "original-value" };
 const DIFFERING = { id: KEY, label: "replacement-0001" };
 const MARK = "append_only_conflict";
+const FIRST_WRITE_CITE = /First write, accepted: POST/u;
+const DIFFERING_WRITE_CITE = /Same-key differing write: POST/u;
+const BEFORE_READ_CITE = /Owner read before the write: GET/u;
+const AFTER_READ_CITE = /Owner read after the write: GET/u;
 const SEMANTICS_LIMIT = /append_only semantics rests on the adapter's fixture declaration/u;
 
 type Exchange = Evidence;
@@ -198,6 +202,57 @@ test("only an answer that reports this record's conflict passes 4.2-2a", async (
   assert.equal((await verdicts(cut))[0], "not-verified", "a body the recorder cut");
 });
 
+test("a conflict word that is not this record's report decides nothing, and a report in any plain shape passes", async () => {
+  const answer = (body: object, status = 200, headers: Record<string, string> = {}) =>
+    fixture(undefined, (capture) => {
+      const reply = exchange("POST", INGEST, status, JSON.stringify(body), write(DIFFERING));
+      capture.producer = { ...reply, response: { ...reply.response, headers } };
+    });
+  const accepted = { results: [{ index: 0, outcome: "accepted" }] };
+  for (const [label, adapter] of [
+    ["documentation prose", answer({ ...accepted, docs: "see conflict handling" })],
+    ["an entry that names no record", answer({ results: [{ index: 0, outcome: "accepted" }, { flag: MARK }] })],
+    ["a link header", answer(accepted, 200, { link: "<https://fixture.invalid/conflict-resolution>; rel=help" })],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each answer gets an independent fixture.
+    assert.equal((await verdicts(adapter))[0], "not-verified", label);
+  }
+  assert.equal((await verdicts(answer({ results: [{ index: "1", flag: MARK }] })))[0], "fail", "a string index");
+  assert.equal((await verdicts(answer({ status: "conflict_free" })))[0], "fail", "conflict_free");
+  for (const [label, adapter] of [
+    ["a negation after the conflict word", answer({ status: "append_only_conflict_no_overwrite" })],
+    ["a header named for the conflict", answer(accepted, 200, { "x-append-only-conflict": KEY })],
+    ["a key-valued member", answer({ append_only_conflict: KEY })],
+    ["an object member", answer({ conflict: { key: KEY } })],
+    ["a list member", answer({ conflicts: [{ key: KEY }] })],
+    ["a count", answer({ conflict_count: 1 })],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each answer gets an independent fixture.
+    assert.equal((await verdicts(adapter))[0], "pass", label);
+  }
+  assert.equal((await verdicts(answer({ conflicts: [{ key: "k-other" }] })))[0], "fail", "another record's conflict");
+});
+
+test("a first write accepted with no body still ties the writes", async () => {
+  const noContent = fixture(undefined, (capture) => {
+    capture.first = exchange("POST", INGEST, 204, "", write(FIRST));
+  });
+  assert.deepEqual(await verdicts(noContent), ["pass", "pass"]);
+});
+
+test("each decided row cites the writes and the owner reads it rests on", async () => {
+  for (const fault of [undefined, "producer", "owner"] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each isolated fault gets an independent fixture.
+    const result = await outcomes(fixture(fault));
+    const producer = JSON.stringify(result["4.2-2a"]);
+    assert.match(producer, FIRST_WRITE_CITE, String(fault));
+    assert.match(producer, DIFFERING_WRITE_CITE, String(fault));
+    const owner = JSON.stringify(result["4.2-2b"]);
+    assert.match(owner, BEFORE_READ_CITE, String(fault));
+    assert.match(owner, AFTER_READ_CITE, String(fault));
+  }
+});
+
 test("owner reads that do not show this record before and after the write decide nothing", async () => {
   assert.equal((await verdicts(fixture("unbound")))[1], "not-verified");
   // A neighbouring key and a conflict word on another route are not this record's conflict.
@@ -222,6 +277,47 @@ test("owner reads that do not show this record before and after the write decide
     }));
   });
   assert.equal((await verdicts(otherHost))[1], "not-verified");
+});
+
+test("only this record's own presentation shows its conflict, and an unread route leaves it undecided", async () => {
+  const afterBody = (body: object, url = `${ORIGIN}/v1/streams/operator_append/records`) =>
+    fixture("owner", (capture) => {
+      capture.before = [exchange("GET", url, 200, JSON.stringify({ record: { key: KEY, data: FIRST } }))];
+      capture.after = [exchange("GET", url, 200, JSON.stringify(body))];
+    });
+  assert.equal(
+    (await verdicts(afterBody({ record: { key: KEY, data: FIRST }, notices: [MARK] })))[1],
+    "not-verified",
+    "a notice beside the record"
+  );
+  assert.equal(
+    (await verdicts(afterBody({ record: { key: KEY, data: FIRST }, other: { key: "k-other", data: DIFFERING } })))[1],
+    "fail",
+    "another record's data"
+  );
+  assert.equal(
+    (await verdicts(afterBody({ record: { key: KEY, record: { data: DIFFERING } } })))[1],
+    "not-verified",
+    "a nested changed record is not a shown conflict"
+  );
+  const refused = fixture("owner", (capture) => {
+    const conflicts = `${ORIGIN}/v1/owner/conflicts`;
+    capture.before = [...capture.before, exchange("GET", conflicts, 200, "{}")];
+    capture.after = [...capture.after, exchange("GET", conflicts, 403, "{}")];
+  });
+  assert.equal((await verdicts(refused))[1], "not-verified", "a refused owner read");
+  const recordUrl = `${ORIGIN}/v1/streams/operator_append/records/${KEY}`;
+  const keyless = fixture("owner", (capture) => {
+    capture.before = [exchange("GET", recordUrl, 200, JSON.stringify({ data: FIRST }))];
+    capture.after = [exchange("GET", recordUrl, 200, JSON.stringify({ data: FIRST, conflict: true }))];
+  });
+  assert.equal((await verdicts(keyless))[1], "pass", "the record route without a key member");
+  const named = fixture("owner", (capture) => {
+    const url = `${ORIGIN}/v1/streams/operator_append/records`;
+    capture.before = [exchange("GET", url, 200, JSON.stringify({ [KEY]: { data: FIRST } }))];
+    capture.after = [exchange("GET", url, 200, JSON.stringify({ [KEY]: { data: FIRST, conflict: true } }))];
+  });
+  assert.equal((await verdicts(named))[1], "pass", "a member named by the key");
 });
 
 test("the owner's view of this record decides 4.2-2b, however the product words it", async () => {
@@ -308,7 +404,7 @@ test("only the receiving resource server gets the two append-only conflict check
   }
 });
 
-test("a read-only resource server still owes append-only storage evidence, with conflict reporting out of scope", async () => {
+test("a resource server still owes append-only storage evidence, and an unmeasured write interface leaves the conflict rows Not run", async () => {
   const assess = (names: readonly string[]) =>
     assessFamiliesObserved(
       {
@@ -343,13 +439,13 @@ test("a read-only resource server still owes append-only storage evidence, with 
       assert.equal(storage?.state, "selected", id);
     }
   }
-  for (const id of ["4.2-2a", "4.2-2b"]) {
-    const absent = readOnly.records.find(({ record }) => record.id === id);
-    assert.equal(absent?.state, "not-applicable", id);
-    assert.equal(absent.basis.code, "capability:core-274");
-    const present = writable.records.find(({ record }) => record.id === id);
-    assert.equal(present?.state, "selected", id);
-    assert.equal(present.verdict, "not-run");
+  // An adapter's word that no write interface is offered is not a measured refusal, so neither row is Not applicable.
+  for (const report of [readOnly, writable]) {
+    for (const id of ["4.2-2a", "4.2-2b"]) {
+      const row = report.records.find(({ record }) => record.id === id);
+      assert.equal(row?.state, "selected", id);
+      assert.equal(row.verdict, "not-run", id);
+    }
   }
 });
 

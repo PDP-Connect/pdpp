@@ -26,7 +26,7 @@ const RECORDS_ROUTE = /\/streams\/[^/]+\/records$/u;
 const STREAM_ROUTE = /\/streams\/[^/]+$/u;
 const BLOB_ROUTE = /\/blobs\/[^/]+$/u;
 
-function routeShape(path: string): string {
+export function routeShape(path: string): string {
   if (METADATA_ROUTE.test(path)) {
     return "/.well-known/oauth-protected-resource";
   }

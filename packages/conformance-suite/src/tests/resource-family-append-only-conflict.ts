@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
+import { routeShape } from "../harness/families/resources.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { AssertionOutcome, Evidence } from "../report/result.ts";
 import { EVIDENCE_BODY_LIMIT, WIRE_BODY_LIMIT } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { requirementRecord } from "../requirements/records/index.ts";
 import { defineCase, Observation } from "./resource-family-kit.ts";
 
 /**
@@ -16,9 +16,17 @@ import { defineCase, Observation } from "./resource-family-kit.ts";
 const SEMANTICS_LIMIT =
   "Limit: the fixture stream's append_only semantics rests on the adapter's fixture declaration, installed before the server started; no captured product exchange shows the server accepted it.";
 
-function decide(ok: boolean, source: string, observation: string, reply: Evidence): AssertionOutcome {
+/** One line of citation: the role a captured exchange plays, its route shape and status, and what it showed. */
+function cite(role: string, exchange: Evidence, shown = ""): string {
+  const path = URL.parse(exchange.request.url)?.pathname ?? "";
+  return `${role}: ${exchange.request.method} ${routeShape(path)} → HTTP ${exchange.response.status}${shown && `; ${shown}`}.`;
+}
+
+function decide(ok: boolean, source: string, observation: string, citations: readonly string[]): AssertionOutcome {
   const captured = new Observation(source, true);
-  captured.cite(`Captured HTTP ${reply.response.status} on the ${source.toLowerCase()} surface.`);
+  for (const citation of citations) {
+    captured.cite(citation);
+  }
   captured.cite(SEMANTICS_LIMIT);
   captured.expect(ok, observation, observation);
   return captured.outcome();
@@ -71,78 +79,220 @@ function decoded(reply: Evidence): unknown {
 }
 
 const WORD_BREAK = /[^a-z0-9]+/u;
-const NEGATIONS = new Set(["no", "not", "non", "none", "without", "false", "never"]);
+const CAMEL_BREAK = /(?<lower>[a-z0-9])(?<upper>[A-Z])/gu;
+/** A code-like string, such as `append_only_conflict`: no spaces, so its words are a name, not prose. */
+const CODE_LIKE = /^[A-Za-z0-9_.:/-]{1,128}$/u;
+const NEGATIONS = new Set(["no", "not", "non", "none", "without", "never"]);
+const NEGATING_SUFFIXES = new Set(["free", "none"]);
+const FALSY_TEXT = new Set(["", "false", "0", "no", "none"]);
 
-/** Text that names a conflict and does not negate it, such as `append_only_conflict`; `no_conflict` does not. */
-function affirmsConflict(text: string): boolean {
-  const words = text.toLowerCase().split(WORD_BREAK);
-  return words.some((word) => word.startsWith("conflict")) && !words.some((word) => NEGATIONS.has(word));
+type Naming = "none" | "affirmed" | "negated";
+
+/**
+ * Whether a name or code names a conflict: `append_only_conflict` and `conflict_count` affirm one; a negation word right
+ * before the conflict word (`no_conflict`) or a suffix such as `conflict_free` negates it. A negation elsewhere in the
+ * name (`append_only_conflict_no_overwrite`) does not.
+ */
+function naming(text: string): Naming {
+  const words = text.replace(CAMEL_BREAK, "$<lower>_$<upper>").toLowerCase().split(WORD_BREAK);
+  const at = words.flatMap((word, index) => (word.startsWith("conflict") ? [index] : []));
+  if (at.length === 0) {
+    return "none";
+  }
+  const negated = (index: number) =>
+    NEGATIONS.has(words[index - 1] ?? "") ||
+    NEGATING_SUFFIXES.has(words[index + 1] ?? "") ||
+    (words[index] ?? "").endsWith("free");
+  return at.every(negated) ? "negated" : "affirmed";
+}
+
+/** The record a JSON object names by its own `key`, `record_key` or `id`, or by an `index` other than 0. */
+function namesOther(value: JsonObject, key: string): boolean {
+  const ids = [value.key, value.record_key, value.id].filter((id): id is string => typeof id === "string");
+  const { index } = value;
+  const otherIndex = (typeof index === "number" || typeof index === "string") && String(index) !== "0";
+  return ids.some((id) => id !== key) || (ids.length === 0 && otherIndex);
+}
+
+const namesThis = (value: JsonObject, key: string) =>
+  [value.key, value.record_key, value.id].includes(key) ||
+  ((typeof value.index === "number" || typeof value.index === "string") && String(value.index) === "0");
+
+/** What a JSON tree says about this record's conflict, by member path: affirmed, denied, or worded too loosely to tell. */
+interface Reading {
+  readonly affirm: string[];
+  readonly deny: string[];
+  readonly ambiguous: string[];
+}
+const emptyReading = (): Reading => ({ affirm: [], deny: [], ambiguous: [] });
+
+/** Whether a conflict-named member's value says a conflict exists; a list or object naming only other records does not. */
+function truthy(value: unknown, key: string): boolean {
+  if (typeof value === "string") {
+    return !FALSY_TEXT.has(value.trim().toLowerCase());
+  }
+  if (typeof value === "number") {
+    return value > 0;
+  }
+  if (Array.isArray(value)) {
+    return value.some((item) => !(isObject(item) && namesOther(item, key)));
+  }
+  if (isObject(value)) {
+    return Object.keys(value).length > 0 && !namesOther(value, key);
+  }
+  return value === true;
+}
+
+/** What a member or header named for a conflict says, by whether its value is set. */
+function namedKind(named: Exclude<Naming, "none">, set: boolean): keyof Reading {
+  if (named === "affirmed") {
+    return set ? "affirm" : "deny";
+  }
+  return set ? "deny" : "ambiguous";
+}
+
+/** What a string says: a code-like one counts by its words; prose that mentions a conflict is ambiguous. */
+function stringKind(text: string): keyof Reading | undefined {
+  const named = naming(text);
+  if (named === "none") {
+    return;
+  }
+  return CODE_LIKE.test(text) ? namedKind(named, true) : "ambiguous";
 }
 
 /**
- * Whether a JSON value reports a conflict: a string value that names one, or a member that names one set to `true`.
- * An entry naming another record (its `key`) or another position in the write (its `index`) is skipped.
+ * Read a JSON tree for this record's conflict. `bound` says whether the tree is about this record: an object naming
+ * another record is skipped, and in a list of several entries one that names no record is not bound to this one. A
+ * member named for a conflict counts by its value, and a string as `stringKind` says.
  */
-function reportsConflict(value: unknown, fixture: ConflictFixture): boolean {
+function readConflict(value: unknown, key: string, bound = true, path = "", into = emptyReading()): Reading {
+  const note = (kind: keyof Reading, at: string) => {
+    if (bound || kind === "ambiguous") {
+      into[kind].push(at || "(body)");
+    } else if (kind === "affirm") {
+      into.ambiguous.push(at);
+    }
+  };
   if (typeof value === "string") {
-    return affirmsConflict(value);
+    const kind = stringKind(value);
+    if (kind) {
+      note(kind, path);
+    }
+    return into;
   }
   if (Array.isArray(value)) {
-    return value.some((item) => reportsConflict(item, fixture));
+    value.forEach((item, index) => {
+      const entryBound = bound && (value.length === 1 || !isObject(item) || namesThis(item, key));
+      readConflict(item, key, entryBound, `${path}[${index}]`, into);
+    });
+    return into;
   }
-  if (!isObject(value)) {
-    return false;
+  if (!isObject(value) || namesOther(value, key)) {
+    return into;
   }
-  const { key, index } = value;
-  if ((typeof key === "string" && key !== fixture.key) || (typeof index === "number" && index !== 0)) {
-    return false;
+  for (const [name, member] of Object.entries(value)) {
+    const at = path ? `${path}.${name}` : name;
+    const named = naming(name);
+    if (named === "none") {
+      readConflict(member, key, bound, at, into);
+    } else {
+      note(namedKind(named, truthy(member, key)), at);
+    }
   }
-  return Object.entries(value).some(
-    ([name, member]) => (member === true && affirmsConflict(name)) || reportsConflict(member, fixture)
-  );
+  return into;
 }
 
-/** Whether any value in the tree equals `target` as JSON. */
-function holds(value: unknown, target: unknown): boolean {
+/** The response headers, read the same way: a header named for a conflict counts by its value. */
+function readHeaders(reply: Evidence, key: string): Reading {
+  const into = emptyReading();
+  const headers = { ...reply.response.headers, ...reply.wire?.response.headers };
+  for (const [name, value] of Object.entries(headers)) {
+    const named = naming(name);
+    if (named !== "none") {
+      into[namedKind(named, truthy(value, key))].push(`header ${name}`);
+    } else if (naming(value) !== "none") {
+      into.ambiguous.push(`header ${name}`);
+    }
+  }
+  return into;
+}
+
+/** Whether any value in the tree equals `target` as JSON, outside objects that name another record. */
+function holds(value: unknown, target: unknown, key: string): boolean {
   if (jsonEqual(value, target)) {
     return true;
   }
   if (Array.isArray(value)) {
-    return value.some((item) => holds(item, target));
+    return value.some((item) => holds(item, target, key));
   }
-  return isObject(value) && Object.values(value).some((member) => holds(member, target));
+  return (
+    isObject(value) && !namesOther(value, key) && Object.values(value).some((member) => holds(member, target, key))
+  );
 }
 
 /**
- * The views of the fixture record in a decoded body: for every object holding the key as a value, the object that
- * presents it, which is the body itself or the nearest array entry above it, with everything beneath.
+ * The outermost objects in a decoded owner read that present this record: the body of a read whose last path segment is
+ * the key, an object whose own `key`, `record_key` or `id` is the key, and the value of a member named by the key.
  */
-function recordViews(body: unknown, key: string): JsonObject[] {
+function recordViews(body: unknown, url: string, key: string): JsonObject[] {
   const views = new Set<JsonObject>();
-  const walk = (value: unknown, view: JsonObject | undefined) => {
+  const last = URL.parse(url)?.pathname.split("/").at(-1);
+  if (isObject(body) && last !== undefined && decodeURIComponent(last) === key) {
+    views.add(body);
+  }
+  // Only the outermost presentation counts: the record's own data often repeats its key as `id`.
+  const walk = (value: unknown) => {
     if (Array.isArray(value)) {
-      for (const item of value) {
-        walk(item, isObject(item) ? item : undefined);
+      value.forEach(walk);
+      return;
+    }
+    if (!isObject(value) || views.has(value)) {
+      return;
+    }
+    if ([value.key, value.record_key, value.id].includes(key)) {
+      views.add(value);
+      return;
+    }
+    // Another record's presentation, whatever its data repeats.
+    if (namesOther(value, key)) {
+      return;
+    }
+    for (const [name, member] of Object.entries(value)) {
+      if (name === key && isObject(member)) {
+        views.add(member);
+      } else {
+        walk(member);
       }
-      return;
-    }
-    if (!isObject(value)) {
-      return;
-    }
-    const presenting = view ?? value;
-    // An entry whose own `key` is another record's presents that record, whatever its data repeats.
-    if (typeof presenting.key === "string" && presenting.key !== key) {
-      return;
-    }
-    if (Object.values(value).includes(key)) {
-      views.add(presenting);
-    }
-    for (const member of Object.values(value)) {
-      walk(member, presenting);
     }
   };
-  walk(body, undefined);
+  walk(body);
   return [...views];
+}
+
+/** The record's own data in a view: its `data` or `value` member, or the view itself. */
+const ownData = (view: JsonObject): unknown[] => [view.data, view.value, view];
+
+/** Conflict words a read carries outside every view of this record, as names and code-like or prose strings. */
+function looseConflictWords(body: unknown, views: readonly JsonObject[]): Set<string> {
+  const words = new Set<string>();
+  const walk = (value: unknown) => {
+    if (typeof value === "string") {
+      if (naming(value) !== "none") {
+        words.add(value);
+      }
+    } else if (Array.isArray(value)) {
+      value.forEach(walk);
+    } else if (isObject(value) && !views.includes(value)) {
+      for (const [name, member] of Object.entries(value)) {
+        if (naming(name) !== "none") {
+          words.add(name);
+        }
+        walk(member);
+      }
+    }
+  };
+  walk(body);
+  return words;
 }
 
 /** The one record the body as sent names, else undefined. */
@@ -167,9 +317,12 @@ function identity(record: JsonObject): string {
   return canonical(rest);
 }
 
+const succeeded = (reply: Evidence) => reply.response.status >= 200 && reply.response.status < 300;
+
 /**
  * The two writes form Core 274's duplicate with differing data: the same producer route naming the fixture stream, one
- * `upsert` record each with the fixture's instance and key, the first accepted without a conflict, and data unequal.
+ * `upsert` record each with the fixture's instance and key, the first accepted (2xx, any body) without a conflict, and
+ * data unequal.
  */
 function tiedWrites(captured: Captured, fixture: ConflictFixture): boolean {
   const { first, producer } = captured.exchanges ?? {};
@@ -190,50 +343,68 @@ function tiedWrites(captured: Captured, fixture: ConflictFixture): boolean {
     identity(original) === identity(conflicting) &&
     jsonEqual(original.data, fixture.first) &&
     jsonEqual(conflicting.data, fixture.differing) &&
-    first.response.status >= 200 &&
-    first.response.status < 300 &&
-    firstBody !== UNDECODABLE &&
-    !reportsConflict(firstBody, fixture) &&
+    succeeded(first) &&
+    readHeaders(first, fixture.key).affirm.length === 0 &&
+    (firstBody === UNDECODABLE || readConflict(firstBody, fixture.key).affirm.length === 0) &&
     !isNonDecision(producer.response.status)
   );
 }
 
 /**
- * 4.2-2a from the producer's answer to the differing write: HTTP 409, a response header naming the conflict, or a
- * decoded body reporting it for this record. A body that cannot be decoded and names nothing elsewhere decides nothing.
+ * 4.2-2a from the producer's answer to the differing write. HTTP 409 reports it. Otherwise a header named for a conflict,
+ * or a member or code in this record's part of the body, affirms or denies it; prose that only mentions a conflict, or
+ * a report for an unidentified entry, decides nothing. A 2xx answer that says nothing about a conflict fails.
  */
-function producerReport(producer: Evidence, fixture: ConflictFixture): boolean | undefined {
+function producerReport(producer: Evidence, key: string): { readonly reported?: boolean; readonly shown: string } {
   if (producer.response.status === 409) {
-    return true;
+    return { reported: true, shown: "status 409 reports the conflict" };
   }
-  const headers = { ...producer.response.headers, ...producer.wire?.response.headers };
-  if (Object.values(headers).some((value) => affirmsConflict(value))) {
-    return true;
-  }
+  const headers = readHeaders(producer, key);
   const body = decoded(producer);
-  return body === UNDECODABLE ? undefined : reportsConflict(body, fixture);
-}
-
-interface Decoded {
-  readonly read: Evidence;
-  readonly views: readonly JsonObject[] | typeof UNDECODABLE | "refused";
-}
-
-function decodeRead(read: Evidence, fixture: ConflictFixture): Decoded {
-  if (read.response.status !== 200) {
-    return { read, views: isNonDecision(read.response.status) ? UNDECODABLE : "refused" };
+  const reading =
+    body === UNDECODABLE
+      ? headers
+      : (({ affirm, deny, ambiguous }: Reading) => ({
+          affirm: [...headers.affirm, ...affirm],
+          deny: [...headers.deny, ...deny],
+          ambiguous: [...headers.ambiguous, ...ambiguous],
+        }))(readConflict(body, key));
+  const listed = (paths: readonly string[]) => paths.join(", ");
+  if (reading.affirm.length > 0 && reading.deny.length === 0) {
+    return { reported: true, shown: `this record's conflict reported at ${listed(reading.affirm)}` };
   }
-  const body = decoded(read);
-  return { read, views: body === UNDECODABLE ? UNDECODABLE : recordViews(body, fixture.key) };
+  if (body === UNDECODABLE || reading.affirm.length > 0 || reading.ambiguous.length > 0) {
+    return { shown: "the answer could not be read as a report for this record" };
+  }
+  if (reading.deny.length > 0) {
+    return { reported: false, shown: `the conflict denied at ${listed(reading.deny)}` };
+  }
+  return succeeded(producer)
+    ? { reported: false, shown: "a success answer with no conflict report" }
+    : { shown: "a refusal that does not name a conflict" };
 }
 
-const viewsOf = (reads: readonly Decoded[]) => reads.flatMap(({ views }) => (Array.isArray(views) ? views : []));
+interface OwnerRead {
+  readonly read: Evidence;
+  /** The views of this record, or undefined when the read is not a decodable 200. */
+  readonly views?: readonly JsonObject[];
+  readonly loose: Set<string>;
+}
+
+function decodeRead(read: Evidence, key: string): OwnerRead {
+  const body = read.response.status === 200 ? decoded(read) : UNDECODABLE;
+  if (body === UNDECODABLE) {
+    return { read, loose: new Set() };
+  }
+  const views = recordViews(body, read.request.url, key);
+  return { read, views, loose: looseConflictWords(body, views) };
+}
 
 /**
  * 4.2-2b decoded from the owner's own reads of the producer's server: the same GETs just before and just after the
- * differing write. The record views before must show the stored record and no conflict. The conflict is visible when a
- * view of this record after the write reports it, or shows the differing data while the record still holds the first:
- * a view whose own `data` is the differing data is a changed record, not a shown conflict.
+ * differing write. A read shows the conflict when a view of this record reports it, or holds the first data and also the
+ * differing data; the same read before must have shown neither. Nothing shown fails only when every read decoded, a view
+ * after still holds the first data, and no read gained conflict wording that this suite cannot tie to the record.
  */
 function ownerVisibility(captured: Captured, fixture: ConflictFixture): AssertionOutcome {
   const { producer, ownerReadsBefore: before = [], ownerReadsAfter: after = [] } = captured.exchanges ?? {};
@@ -253,61 +424,83 @@ function ownerVisibility(captured: Captured, fixture: ConflictFixture): Assertio
   ) {
     return baseline;
   }
-  const beforeReads = before.map((read) => decodeRead(read, fixture));
-  const afterReads = after.map((read) => decodeRead(read, fixture));
-  const stored = (view: JsonObject) => jsonEqual(view.data, fixture.first);
-  const beforeViews = viewsOf(beforeReads);
-  if (
-    !beforeViews.some(stored) ||
-    beforeViews.some((view) => reportsConflict(view, fixture) || holds(view, fixture.differing))
-  ) {
+  const { key } = fixture;
+  const stored = (view: JsonObject) => ownData(view).some((data) => jsonEqual(data, fixture.first));
+  const replaced = (view: JsonObject) => ownData(view).some((data) => jsonEqual(data, fixture.differing));
+  const shows = (view: JsonObject) => {
+    const reading = readConflict(view, key);
+    if (reading.affirm.length > 0 && reading.deny.length === 0) {
+      return `this record's conflict reported at ${reading.affirm.join(", ")}`;
+    }
+    const { data: _data, value: _value, ...rest } = view;
+    return stored(view) && holds(rest, fixture.differing, key) ? "the record shown with the rejected data" : undefined;
+  };
+  const pairs = before.map((read, index) => ({
+    before: decodeRead(read, key),
+    after: decodeRead(after[index] as Evidence, key),
+  }));
+  const beforeViews = pairs.flatMap(({ before: read }) => read.views ?? []);
+  const afterViews = pairs.flatMap(({ after: read }) => read.views ?? []);
+  if (!beforeViews.some(stored) || beforeViews.some((view) => shows(view) !== undefined || replaced(view))) {
     return baseline;
   }
-  const afterViews = viewsOf(afterReads);
-  const stillStored = afterViews.some(stored);
-  const showing = afterReads.find(
-    ({ views }) =>
-      Array.isArray(views) &&
-      views.some(
-        (view) =>
-          reportsConflict(view, fixture) ||
-          (stillStored && holds(view, fixture.differing) && !jsonEqual(view.data, fixture.differing))
+  if (afterViews.some(replaced)) {
+    // A record whose own data became the differing data is a changed record (4.2-1), not a shown conflict.
+    return baseline;
+  }
+  const baselineCites = pairs.flatMap(({ before: read }) =>
+    read.views?.some(stored) ? [cite("Owner read before the write", read.read, "this record shown, no conflict")] : []
+  );
+  const producerCite = cite("Same-key differing write", producer);
+  for (const pair of pairs) {
+    const shown = pair.before.views && pair.after.views?.map(shows).find((text) => text !== undefined);
+    if (shown) {
+      return decide(
+        true,
+        "Append-only owner conflict surface",
+        "An owner read after the conflicting write shows this record's conflict; the same read before it did not.",
+        [
+          producerCite,
+          cite("Owner read before the write", pair.before.read),
+          cite("Owner read after the write", pair.after.read, shown),
+          ...baselineCites,
+        ]
+      );
+    }
+  }
+  const undecided = pairs.some(
+    ({ before: was, after: now }) =>
+      was.views === undefined ||
+      now.views === undefined ||
+      [...now.loose].some((word) => !was.loose.has(word)) ||
+      (now.views ?? []).some(
+        (view) => readConflict(view, key).ambiguous.length > 0 || holds(view, fixture.differing, key)
       )
   );
-  const [firstAfter] = after;
-  if (
-    showing === undefined &&
-    (!stillStored || [...beforeReads, ...afterReads].some(({ views }) => views === UNDECODABLE) || !firstAfter)
-  ) {
-    return notRun("owner-reads-decodable", "Every owner read decodable, and the stored record shown after the write.");
+  if (undecided || !afterViews.some(stored)) {
+    return notRun(
+      "owner-reads-decodable",
+      "Every owner read a decodable 200, the stored record shown after the write, and no conflict wording the suite cannot tie to this record."
+    );
   }
   return decide(
-    showing !== undefined,
+    false,
     "Append-only owner conflict surface",
-    `Owner reads after the conflicting write (${after.length}) show this record's conflict: ${showing !== undefined}; the same reads before it showed the record and no conflict.`,
-    showing?.read ?? (firstAfter as Evidence)
+    `None of the ${after.length} owner reads after the conflicting write shows this record's conflict; each shows the record or nothing new, as before it.`,
+    [
+      producerCite,
+      ...pairs.map(({ after: read }) => cite("Owner read after the write", read.read, "no conflict for this record")),
+      ...baselineCites,
+    ]
   );
 }
 
 export const APPEND_ONLY_CONFLICT_CASE = {
   ...defineCase("append-only-conflict-producer-and-owner", ["4.2-2a", "4.2-2b"], async (family) => {
     const captured = await family.observeAppendOnlyConflict?.();
+    // A product without a profile write interface is Not run here, not Not applicable: the suite has no measured
+    // refusal of one, and an adapter's word that none is offered is not a measurement.
     if (!captured) {
-      const inventory = family.profileWriteInterfaces;
-      if (inventory?.names.length === 0 && inventory.source.trim()) {
-        const { trigger } = requirementRecord("4.2-2a");
-        if (trigger.kind !== "core-condition") {
-          throw new Error("4.2-2a must have a Core condition for the receiving interface.");
-        }
-        const absent: AssertionOutcome = {
-          outcome: "not-applicable",
-          condition: { coreLine: trigger.coreLine, condition: trigger.condition },
-          evidence: [
-            { source: inventory.source, observation: "No profile-defined ingest or write interface is offered." },
-          ],
-        };
-        return { byRecord: { "4.2-2a": absent, "4.2-2b": absent } };
-      }
       return {
         byRecord: {
           "4.2-2a": notRun(
@@ -326,18 +519,21 @@ export const APPEND_ONLY_CONFLICT_CASE = {
     // 4.2-2a observes only the producer's report. Duplicate invariance (stored record, emitted_at, no version or change
     // event) is 4.2-1a and 4.2-1b, judged by their own cases; nothing here claims it.
     const tied = fixture !== undefined && producer !== undefined && tiedWrites(captured, fixture);
-    const reported = tied ? producerReport(producer, fixture) : undefined;
+    const report = tied ? producerReport(producer, fixture.key) : undefined;
     const producerOutcome =
-      tied && reported !== undefined
+      tied && report?.reported !== undefined
         ? decide(
-            reported,
+            report.reported,
             "Append-only producer write",
-            `The producer's answer to the same-key write with different data reports the conflict: ${reported}.`,
-            producer
+            `The producer's answer to the same-key write with different data reports the conflict: ${report.reported}.`,
+            [
+              cite("First write, accepted", captured.exchanges?.first as Evidence),
+              cite("Same-key differing write", producer, report.shown),
+            ]
           )
         : notRun(
             "captured-profile-write-response-differing",
-            "Captured first and same-key differing writes on one producer route, and a decodable answer to the second."
+            "Captured first and same-key differing writes on one producer route, and an answer to the second that reports or plainly omits this record's conflict."
           );
     const owner = tied
       ? ownerVisibility(captured, fixture)
