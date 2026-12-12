@@ -810,17 +810,22 @@ const activityAndKind = defineCase(
 const GRANT_INVALID = { status: 403, code: "grant_invalid" } as const;
 const NOT_ARRAY = "a stream grant whose required_fields is not an array of unique strings";
 const NOT_GRANTED = "a stream grant that requires a field it does not grant";
+const FLOOR_CHANGE = { duplicate: "floor-duplicate", "non-string": "floor-non-string", absent: "floor-absent" } as const;
 
 async function changedArrayFloor(
   family: ResourcesFamily,
-  kind: "duplicate" | "non-string",
+  kind: "duplicate" | "non-string" | "absent",
   otherStream: boolean
 ): Promise<Leg | { readonly missing: string }> {
   try {
-    const seen = new Observation("Read with a malformed required_fields array");
+    const seen = new Observation(
+      kind === "absent" ? "Read under a stored grant with one StreamGrant missing required_fields" : "Read with a malformed required_fields array"
+    );
     const { instances, streams } = family.fixture.cast;
     const affected = otherStream ? streams.related : streams.primary;
-    const names = otherStream ? [streams.primary, affected] : [affected];
+    // A grant missing the member on one StreamGrant only needs a second StreamGrant that keeps it: with one StreamGrant the
+    // change would leave the pre-lock shape the persisted-state reader refuses first (8.L2419a).
+    const names = otherStream ? [streams.primary, affected] : kind === "absent" ? [affected, streams.related] : [affected];
     const selection = names.map((name) => {
       const declared = needed(
         family.fixture.streams.find((stream) => stream.name === name),
@@ -842,14 +847,20 @@ async function changedArrayFloor(
       )
     );
     const { token } = await grantOf(family, selection);
-    await facet.answer(token, kind === "duplicate" ? "floor-duplicate" : "floor-non-string", affected);
+    const stored = await facet.answer(token, FLOOR_CHANGE[kind], affected);
     const read = await readIntrospected(family, seen, token, streams.primary);
     // A co-located facet changed the stored grant the RS resolves in its own process, and `answer` read it back: there is no
     // received AS grant to inspect, and the read's own answer decides (Core 2008: "through its local equivalent").
     if (facet.localEquivalent) {
       seen.cite(
-        `A primary read under a stored grant whose ${otherStream ? "unused" : "requested"} StreamGrant carries a ${kind} required_fields entry, confirmed by the product's operator control; no RS-to-AS call exists on a co-located server.`
+        kind === "absent"
+          ? `Isolated control: a grant issued through the product's routes, then, with the server stopped, required_fields removed from its ${otherStream ? "unused" : "requested"} StreamGrant only (the other StreamGrant keeps its own), confirmed by the product's operator control; no RS-to-AS call exists on a co-located server.`
+          : `A primary read under a stored grant whose ${otherStream ? "unused" : "requested"} StreamGrant carries a ${kind} required_fields entry, confirmed by the product's operator control; no RS-to-AS call exists on a co-located server.`
       );
+      if (stored) {
+        seen.cite(`Stored StreamGrants before the change: ${JSON.stringify(stored.before)}`);
+        seen.cite(`Stored StreamGrants after the change: ${JSON.stringify(stored.after)}`);
+      }
       return { ...read, seen };
     }
     const call = onlyCall(seen, read, "a primary read whose grant contains the malformed StreamGrant");
@@ -872,32 +883,23 @@ async function changedArrayFloor(
 }
 
 /**
- * On a co-located server the only stored grant with no `required_fields` the kit can make is a 0.1.0 grant with no floor on
- * any StreamGrant: the pre-lock shape. Its persisted-state reader rejects that grant before any RS check runs (Core 1477; AS
- * item 21, line 2537), with 401 `authorization_state.unsupported_legacy_shape` (Core error row 2419). So that read is evidence
- * for the reader's row, 8.L2419a, not for Core 2010-2012. A supported-shape grant without the member cannot be produced
- * through the product's routes there: the missing-list part of RS-30a and RS-30b waits for the implementer's statement, and
- * 8.3-15, which has no observable part, stays Not run on the maintainers' question of the precedence of Core 1477 over
- * 2010-2012 for that grant; the arms the stored
- * changes do reach stay as measured. The reader's own answer is judged in PRE_LOCK_READER_CASE.
+ * On a co-located server no product route stores a grant without `required_fields`: the AS always writes it (Core AS item
+ * 51), so a stored grant without it is a broken store, the premise of Core 2010-2012. 8.3-15 is measured by isolated
+ * control: a two-stream grant issued by the current build, then, with the server stopped, the member removed from the
+ * requested StreamGrant only. The other StreamGrant keeps its own, so the grant is not the pre-lock shape the persisted-state
+ * reader refuses first (Core 1477; 8.L2419a, PRE_LOCK_READER_CASE). RS-30a and RS-30b keep the measured malformed arms and
+ * wait for the implementer's statement on the missing-list part.
  */
 function localMissingFloor(
   reached: readonly (readonly [Leg | { readonly missing: string }, string])[],
   malformedRefused: AssertionOutcome,
-  outsideRefused: AssertionOutcome
+  outsideRefused: AssertionOutcome,
+  oneAbsent: Leg | { readonly missing: string }
 ) {
   const missingPart =
     "That a supported-shape grant with a StreamGrant missing required_fields is refused 403 grant_invalid: on a co-located server no product route stores one, and the only grant without the member the operator can store is the pre-lock shape the persisted-state reader refuses first (8.L2419a)";
   return {
-    // The signing screen refuses a statement for 8.3-15 (an exchange record with no observed part), so it stays Not run on
-    // the open maintainers' question (lead/maintainers-list-1211.md, "8.3-15 / RS-30a / RS-30b").
-    "8.3-15": {
-      outcome: "not-run" as const,
-      reason: reason.fixture(
-        "maintainers-list-reader-or-floor-precedence",
-        `${missingPart}. Core 1477 and 2010-2012 give two answers (401 unsupported_legacy_shape, 403 grant_invalid) for one stored grant without required_fields; the precedence is on the maintainers' list`
-      ),
-    },
+    "8.3-15": refused(oneAbsent, "a stored grant whose requested StreamGrant has no required_fields member", GRANT_INVALID),
     "RS-30a": statementResidue(joinOutcomes([malformedRefused, outsideRefused]), missingPart),
     "RS-30b": statementResidue(
       refusedExactly("Classification of malformed frozen required fields", reached, GRANT_INVALID),
@@ -1022,7 +1024,12 @@ const grantContext = defineCase(
         "8.3-12": malformedRefused,
         "8.3-13": outsideRefused,
         ...(resolvesLocally(family)
-          ? localMissingFloor([...arrayProblems, [notGranted, NOT_GRANTED]], malformedRefused, outsideRefused)
+          ? localMissingFloor(
+              [...arrayProblems, [notGranted, NOT_GRANTED]],
+              malformedRefused,
+              outsideRefused,
+              await changedArrayFloor(family, "absent", false)
+            )
           : {
               "8.3-15": absentRefused(),
               "RS-30a": joinOutcomes([malformedRefused, outsideRefused, absentRefused()]),
