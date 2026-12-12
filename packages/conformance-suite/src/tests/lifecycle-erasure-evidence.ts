@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
@@ -377,6 +377,31 @@ const singleDiskClaim = lifecycleCase(
   "An AS that keeps its history on a single disk does not claim the record survives loss of that disk.",
   "adapter-observed",
   async (fixture, _query, deployment) => {
+    // The condition (history on a single disk) is measured by the operator on the machine, not taken from the statement.
+    if (!fixture.historyStorageDevices) {
+      return lifecycleControlGap(
+        fixture,
+        ["historyStorageDevices"],
+        "No operator read of the devices the history files are on, so a single-disk topology is not established."
+      );
+    }
+    const devices = await fixture.historyStorageDevices();
+    if (!devices || devices.files.length === 0) {
+      return notRun(
+        reason.fixture("history-storage-devices", "The operator read no device for any file the history is kept in.")
+      );
+    }
+    const placed = devices.files.map(({ name, device, read }) => ({
+      source: `operator read: ${read}`,
+      observation: `The ${name} is on device ${device}.`,
+    }));
+    const disks = new Set(devices.files.map(({ device }) => device));
+    if (disks.size > 1) {
+      return notApplicable("Core line 1828: this AS keeps its history on more than one device (measured).", {
+        condition: { coreLine: 1828, condition: "An AS that keeps its history on a single disk" },
+        evidence: placed as [(typeof placed)[number], ...typeof placed],
+      });
+    }
     const { view, verdict } = await readDurabilityNotice(fixture);
     if (!view) {
       return verdict;

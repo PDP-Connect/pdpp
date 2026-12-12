@@ -865,6 +865,21 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds a claim that the record survives loss of the only disk fails the case",
+  },
+  {
+    caseId: "AS-44/D4-owner-explains-read-propagation-while-history-unavailable",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds the statement contradicts the bounded propagation or original-lifetime clause fails the case",
+  },
+  {
+    caseId: "AS-47/recovery-review-states-lifecycle-only-operations",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds the recovery review contradicts the no-read-authority clause fails the case",
+  },
+  {
     caseId: "AS-44/D4-owner-notice-states-pending-and-no-authority",
     proof:
       "prose-reading-lifecycle.test.ts: a reader who finds the served notice contradicts the no-tokens-or-processing-authority clause fails the case",

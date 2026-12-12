@@ -77,6 +77,12 @@ export interface DurabilityStatement {
  * The adapter read the owner surfaces and found no durability statement on any of them. The reads are ordinary
  * requests the adapter made, so the case's exchange recorder holds them. `ownerSurfacesRead` names each surface read.
  */
+/** Where the AS's history files live, as the operator read it from the machine. */
+export interface HistoryStorageDevices {
+  /** Each file the history is kept in, with the device it is on and what was read to learn that. */
+  readonly files: readonly { readonly name: string; readonly device: string; readonly read: string }[];
+}
+
 export interface OwnerSurfacesCarryNoStatement {
   readonly absent: true;
   readonly ownerSurfacesRead: readonly string[];
@@ -374,6 +380,12 @@ export interface LifecycleFixture {
    * that record failing as made. False when it shows no such failure, and then the request decided nothing.
    */
   observePendingActionWriteFailure?: () => Promise<boolean>;
+  /**
+   * The device each file the AS keeps its authorization history in is on, read by the operator from outside the product
+   * on the machine the deployment runs on (a file's own `st_dev`; for a file the product has not yet created, its
+   * directory's, which is where the product creates it). Never read from the product's own words.
+   */
+  historyStorageDevices?: () => Promise<HistoryStorageDevices | null>;
   /** Cause the next terminal-event currency/durability evidence write to fail before it can be acknowledged. */
   failNextTerminalEvidenceWrite?: () => Promise<void>;
   /** Freeze a disposable replica at its current history without changing the authoritative service. */

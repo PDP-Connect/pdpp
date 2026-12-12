@@ -1127,6 +1127,15 @@ export function createLifecycleDeployment(
             }),
           };
         },
+        async historyStorageDevices() {
+          return {
+            files: ["database", "anchor", "pending-action journal"].map((name) => ({
+              name,
+              device: "259:1",
+              read: `st_dev of the stand-in's ${name}`,
+            })),
+          };
+        },
         async failNextPendingActionWrite() {
           failPending = true;
           pendingWriteFailed = false;

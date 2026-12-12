@@ -9674,16 +9674,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The implementer must state its storage topology (one disk or not) and the durability claim it makes for the record.",
-      },
-    },
     caseIds: ["AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim"],
     gapNote:
-      "A captured one-disk topology does not claim disk-loss survival. The case exercises one structured owner-facing declaration.",
+      "The operator reads the device of each file the history is kept in. On one device a reader judges the served statement and it makes no claim of surviving loss of that disk; on more than one the clause does not apply.",
   },
   {
     clauseId: "7.23-34",
