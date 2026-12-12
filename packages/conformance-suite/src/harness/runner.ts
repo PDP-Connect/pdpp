@@ -26,7 +26,6 @@ import type {
   CaseScope,
   CaseVerdictForRecord,
   Evidence,
-  ThrownException,
   TypedCaseVerdict,
 } from "../report/result.ts";
 import { assertCaseScope } from "../report/result.ts";
@@ -485,26 +484,7 @@ function unjudged(caseId: string, error: unknown, recordId?: string): AssertionR
   if (stopped) {
     return { caseId, ...redactedStop(stopped) };
   }
-  const gap = suiteGap(caseId, `Completed observation for ${caseId}: the harness could not decode or complete this probe.`);
-  return gap.outcome === "error" ? { ...gap, thrown: thrownException(error) } : gap;
-}
-
-const THROWN_FRAMES = 5;
-const THROWN_MESSAGE_LIMIT = 500;
-
-/**
- * The exception's name, message and first stack frames, for the private pack only: without them a one-off harness
- * error cannot be diagnosed after the run. Credentials are redacted and the message is capped.
- */
-export function thrownException(error: unknown): ThrownException {
-  const name = error instanceof Error ? error.name : typeof error;
-  const message = redactCredentials(error instanceof Error ? error.message : String(error)).slice(0, THROWN_MESSAGE_LIMIT);
-  const frames = (error instanceof Error ? (error.stack ?? "") : "")
-    .split("\n")
-    .filter((line) => /^\s+at /u.test(line))
-    .slice(0, THROWN_FRAMES)
-    .map((line) => redactCredentials(line.trim()));
-  return { name, message, frames };
+  return suiteGap(caseId, `Completed observation for ${caseId}: the harness could not decode or complete this probe.`);
 }
 
 function attributedProductOutcome(
