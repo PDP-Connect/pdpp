@@ -986,7 +986,7 @@ export function countRecords(records: readonly RecordResult[]): AssessmentCounts
  * Section 3.2. One selected Fail is exit 1. Exit 0 needs an identified subject, at least one selected record, every
  * selected verdict a Pass or a Warning, and no stale implementation statement. Anything else is exit 2.
  */
-function assessmentExitCode(
+export function assessmentExitCode(
   subject: AssessmentSubject,
   records: readonly RecordResult[],
   statementMismatch: ImplementationStatementMismatch | undefined
