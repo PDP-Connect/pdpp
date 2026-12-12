@@ -49,7 +49,9 @@ export function caseTimeLimitMs(): number {
   return Number.isFinite(set) && set > 0 ? set : CASE_TIME_LIMIT_MS;
 }
 
-export function startCaseTimeLimit(caseId: string, limitMs: number = caseTimeLimitMs()): CaseTimeLimit {
+/** Start one case's clock. `declaredMs` is a case's own longer limit (FamilyCase.timeLimitMs); absent, the generic one. */
+export function startCaseTimeLimit(caseId: string, declaredMs?: number): CaseTimeLimit {
+  const limitMs = declaredMs ?? caseTimeLimitMs();
   const controller = new AbortController();
   const seconds = Math.round(limitMs / 100) / 10;
   const timer = setTimeout(

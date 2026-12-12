@@ -72,6 +72,11 @@ export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
  */
 export interface FamilyCase<Kind extends keyof FamilyAdapters> {
   readonly caseId: string;
+  /**
+   * A time limit for a case whose honest wait is longer than the runner's generic one (case-time-limit.ts), with the
+   * reason in the case. Absent: the generic limit.
+   */
+  readonly timeLimitMs?: number;
   readonly family: Kind;
   /**
    * Records in `unjudged` that stay Not run until the TARGET exposes an input the suite cannot supply itself (a
@@ -166,7 +171,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
 ) {
   const run = async () => {
     // One time limit covers opening, arranging and running the case; closing the disposable server runs after it.
-    const limit = startCaseTimeLimit(testCase.caseId);
+    const limit = startCaseTimeLimit(testCase.caseId, testCase.timeLimitMs);
     let opened: Awaited<ReturnType<NonNullable<FamilyRunContext["disposableTarget"]>["open"]>> | undefined;
     try {
       return await limit.within(async () => {
