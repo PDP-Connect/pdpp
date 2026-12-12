@@ -171,7 +171,7 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
 ) {
   const run = async () => {
     // One time limit covers opening, arranging and running the case; closing the disposable server runs after it.
-    const limit = startCaseTimeLimit(testCase.caseId, testCase.timeLimitMs);
+    const limit = startCaseTimeLimit(testCase.caseId, testCase.timeLimitMs, "family");
     let opened: Awaited<ReturnType<NonNullable<FamilyRunContext["disposableTarget"]>["open"]>> | undefined;
     try {
       return await limit.within(async () => {

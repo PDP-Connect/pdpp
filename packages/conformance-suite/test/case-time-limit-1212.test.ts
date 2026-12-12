@@ -9,8 +9,11 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { CASE_TIME_LIMIT_MS, casesTimedOut, startCaseTimeLimit } from "../src/harness/case-time-limit.ts";
@@ -202,4 +205,33 @@ describe("per-case time limit", () => {
     await new Promise((resolve) => setTimeout(resolve, 80));
     assert.equal(await limit.within(() => Promise.resolve("still")), "still");
   });
+
+  it("with PDPP_CASE_TIMES_FILE set, each ended case appends its kind, id and run time", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "case-times-"));
+    const file = join(dir, "case-times.tsv");
+    const savedFile = process.env.PDPP_CASE_TIMES_FILE;
+    process.env.PDPP_CASE_TIMES_FILE = file;
+    try {
+      const legacy = startCaseTimeLimit("RS-1/timed");
+      await limitWait(legacy, 30);
+      legacy.end();
+      startCaseTimeLimit("RS-1/timed", undefined, "family").end();
+      const lines = readFileSync(file, "utf8").trim().split("\n");
+      assert.equal(lines.length, 2);
+      const [first, second] = lines.map((line) => line.split("\t"));
+      assert.equal(first?.[0], "legacy:RS-1/timed");
+      assert.ok(Number(first?.[1]) >= 25, `legacy case took ${first?.[1]} ms`);
+      assert.equal(second?.[0], "family:RS-1/timed");
+    } finally {
+      if (savedFile === undefined) {
+        delete process.env.PDPP_CASE_TIMES_FILE;
+      } else {
+        process.env.PDPP_CASE_TIMES_FILE = savedFile;
+      }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
+
+const limitWait = (limit: ReturnType<typeof startCaseTimeLimit>, ms: number) =>
+  limit.within(() => new Promise((resolve) => setTimeout(resolve, ms)));
