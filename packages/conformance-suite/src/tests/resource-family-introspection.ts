@@ -732,6 +732,34 @@ function localUnstoredBinding(family: ResourcesFamily): Promise<AssertionOutcome
       )
     );
     seen.cite("The owner ended the granted connection through the product's own owner route and the product accepted it.");
+    // The premise of the arm: the token still carries a binding, and that binding names the instance the owner just
+    // ended. Without it, a refusal could come from a grant that lost its binding, which is Core 2014's other arm.
+    const introspect = needed(
+      family.introspectHere?.bind(family),
+      reason.control("resources.introspectHere", "The co-located authorization server's own introspection of a token")
+    );
+    const answer = await introspect(grant.token);
+    const body = answer.json && typeof answer.json === "object" ? (answer.json as Record<string, unknown>) : {};
+    const bindings = Array.isArray(body.pdpp_instance_bindings) ? body.pdpp_instance_bindings : [];
+    const named = bindings.some(
+      (binding) =>
+        binding !== null &&
+        typeof binding === "object" &&
+        (binding as Record<string, unknown>).rs_instance === instances.second
+    );
+    established(
+      answer.status === 200 && body.active === true && named,
+      reason.fixture(
+        "binding-names-ended-instance",
+        `An active client token whose binding names the instance the owner ended (introspection answered ${answer.status}, active ${String(body.active)}, ${bindings.length} binding(s))`
+      )
+    );
+    seen.expect(
+      true,
+      `After the owner ended the connection, the product's own introspection still answered active with a binding whose rs_instance names it (${bindings.length} binding(s)).`,
+      "",
+      [answer]
+    );
     const after = await seen.get(family, path, { token: grant.token, query });
     if (!decidedRead(after)) {
       seen.unresolved("a decided protected reply after the owner ended the granted connection");
