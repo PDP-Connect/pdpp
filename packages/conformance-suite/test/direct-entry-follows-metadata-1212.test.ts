@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { stopOutcomeOf } from "../src/harness/case-stop.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
-import { entryArms, oauth, selection } from "../src/tests/authorization-family-support.ts";
+import { entryArms, exchangeEvidence, oauth, reviewFrom, selection } from "../src/tests/authorization-family-support.ts";
 
 interface Sent {
   readonly method: string;
@@ -121,4 +121,54 @@ test("an explicitly chosen direct stage sends a true direct request, so the entr
 test("comparison arms name only the entries the metadata offers", async () => {
   assert.deepEqual(entryArms(await oauth(target(false).family)), ["direct", "pushed"]);
   assert.deepEqual(entryArms(await oauth(target(true).family)), ["pushed"]);
+});
+
+function playedTarget(wrongPush: boolean): AuthorizationFamily {
+  const { family } = target(true);
+  const captures = new WeakMap<Response, { leg: string; parameters: Record<string, unknown> }>();
+  return {
+    ...family,
+    playedEntry: {
+      missing: "client-reachable authorization entry",
+      exchangeOf: (response) => captures.get(response)?.leg,
+      sentParameters: (response) => captures.get(response)?.parameters,
+    },
+    async request(request) {
+      const url = new URL(request.url);
+      const push = request.method === "POST" && url.pathname.endsWith("/par");
+      const follow = request.method === "GET" && url.searchParams.has("request_uri");
+      const pairs = push ? new URLSearchParams(await request.clone().text()) : url.searchParams;
+      const parameters: Record<string, unknown> = {};
+      for (const [key, value] of pairs) {
+        parameters[key] = key === "authorization_details" || key === "client_display" ? JSON.parse(value) : value;
+      }
+      if (push && wrongPush) {
+        parameters.client_id = "different-fixture-client";
+      }
+      const response = await family.request(request);
+      if (push || follow) {
+        captures.set(response, { leg: push ? "played push" : "played follow", parameters });
+      }
+      return response;
+    },
+  };
+}
+
+test("a translated PAR entry records both honest legs on the returned review response", async () => {
+  const family = playedTarget(false);
+  const client = await oauth(family);
+  const opened = await client.direct([selection()]);
+  const review = await reviewFrom(family, opened);
+  const legs = await exchangeEvidence(opened);
+  assert.deepEqual(legs.map(({ source }) => source), ["played push", "played follow"]);
+  assert.ok(legs.every(({ playedEntry }) => playedEntry === "client-reachable authorization entry"));
+  await review.finish("decline", review.revision);
+});
+
+test("a changed parameter on the played push is still an adapter error", async () => {
+  const client = await oauth(playedTarget(true));
+  await assert.rejects(client.direct([selection()]), (error: unknown) => {
+    const outcome = stopOutcomeOf(error);
+    return outcome?.outcome === "error" && JSON.stringify(outcome.reason).includes("client_id");
+  });
 });

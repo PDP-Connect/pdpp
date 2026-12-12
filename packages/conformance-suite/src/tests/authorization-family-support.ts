@@ -217,6 +217,8 @@ interface BuiltRequest {
   readonly request: AnswerAttributionReceipt["request"];
 }
 const builtRequests = new WeakMap<Response, BuiltRequest>();
+// A returned follow response can carry the played push that established its request URI.
+const playedPushOfFollow = new WeakMap<Response, Response>();
 const VALID_REQUEST: BuiltRequest["request"] = { kind: "valid" };
 
 /** The request as an adapter that translates it would receive it: the JSON members of the form body, decoded (§6.4). */
@@ -254,8 +256,12 @@ function translationOf(family: Pick<AuthorizationFamily, "playedEntry">, respons
 export function exchangeEvidence(
   ...responses: readonly (Response | undefined)[]
 ): Promise<CapturedAuthorizationExchange[]> {
+  const chain = responses.flatMap((response) => {
+    const push = response && playedPushOfFollow.get(response);
+    return push ? [push, response] : [response];
+  });
   return Promise.all(
-    responses.map(
+    [...new Set(chain)].map(
       (response) =>
         (response && exchanges.get(response)) ?? {
           source: "Authorization exchange",
@@ -400,8 +406,8 @@ export async function oauth(
     name: "pushed_authorization_request_endpoint" | "token_endpoint",
     body: URLSearchParams,
     built: BuiltRequest["request"] | null = null
-  ) =>
-    recorded(
+  ) => {
+    const response = recorded(
       observeExchange(
         await family.request(
           new Request(endpoint(name), {
@@ -412,11 +418,21 @@ export async function oauth(
         ),
         name === "token_endpoint" ? "token" : "pushed authorization request",
         "POST",
-        client
+        client,
+        name === "pushed_authorization_request_endpoint" ? family.playedEntry : undefined
       ),
       body,
       built
     );
+    if (name === "pushed_authorization_request_endpoint" && response.status === 201) {
+      const pushed = builtRequests.get(response);
+      const mismatch = pushed && playedMismatch(translationOf(family, response, pushed), response.status);
+      if (mismatch) {
+        throw new CaseStop(mismatch);
+      }
+    }
+    return response;
+  };
   const authorize = async (query: URLSearchParams, built: BuiltRequest["request"] | null = null) => {
     const location = endpoint("authorization_endpoint");
     location.search = query.toString();
@@ -438,8 +454,17 @@ export async function oauth(
     changes: Readonly<Record<string, string>> = {},
     built: BuiltRequest["request"] | null = request
   ) => post("pushed_authorization_request_endpoint", fields(details, changes), await named(details, built));
-  const follow = (requestUri: string, built: BuiltRequest["request"] | null = request) =>
-    authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }), built);
+  const follow = async (
+    requestUri: string,
+    built: BuiltRequest["request"] | null = request,
+    pushResponse?: Response
+  ) => {
+    const response = await authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }), built);
+    if (pushResponse && family.playedEntry?.exchangeOf(pushResponse) !== undefined) {
+      playedPushOfFollow.set(response, pushResponse);
+    }
+    return response;
+  };
   const directAllowed = metadata.require_pushed_authorization_requests !== true;
   /**
    * Sends the request to the authorization endpoint directly, whatever the metadata says. Only a case whose subject is the
@@ -480,7 +505,7 @@ export async function oauth(
             ).request_uri
           )
         : undefined;
-    return uri === undefined ? pushed : follow(uri, marked);
+    return uri === undefined ? pushed : follow(uri, marked, pushed);
   };
   /**
    * Starts an ordinary selection on the chosen entry point. Core makes PAR a SHOULD
@@ -507,7 +532,7 @@ export async function oauth(
       return {
         response,
         open: () =>
-          follow(requiredObservation(uri, reason.fixture("correlated-par-observation", "PAR request URI")), built),
+          follow(requiredObservation(uri, reason.fixture("correlated-par-observation", "PAR request URI")), built, response),
         url: undefined,
         registeredRedirectUri,
       };
