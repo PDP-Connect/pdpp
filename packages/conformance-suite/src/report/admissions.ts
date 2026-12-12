@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { ClauseRole } from "../requirements/catalog.ts";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { inapplicabilityProblem } from "../requirements/declared-outcomes.ts";
+import { clauseById } from "../requirements/matrix.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
 import { screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
@@ -112,18 +113,15 @@ const bucketFor = (level: PlannedRecord["record"]["level"]): AssertionBucket => 
 };
 const isRequired = (entry: PlannedRecord) => bucketFor(entry.record.level) === "required";
 
+const isProof = (row: AssertionEvidence | undefined): boolean =>
+  typeof row?.source === "string" &&
+  row.source.trim() !== "" &&
+  typeof row.observation === "string" &&
+  row.observation.trim() !== "";
+
 function hasProof(value: AssessedAssertion): boolean {
   return (
-    "evidence" in value &&
-    Array.isArray(value.evidence) &&
-    value.evidence.length > 0 &&
-    value.evidence.every(
-      (row) =>
-        typeof row.source === "string" &&
-        row.source.trim() &&
-        typeof row.observation === "string" &&
-        row.observation.trim()
-    )
+    "evidence" in value && Array.isArray(value.evidence) && value.evidence.length > 0 && value.evidence.every(isProof)
   );
 }
 
@@ -181,20 +179,73 @@ interface ExcludedRecord {
   readonly reason: string;
 }
 
+/** A case that measured an absent path, with the discovery and the refusal that showed it. */
+const isMeasuredAbsentPath = (value: AssessedAssertion): boolean =>
+  value.outcome === "not-applicable" &&
+  value.absentPath !== undefined &&
+  isProof(value.absentPath.discovery) &&
+  isProof(value.absentPath.refusal);
+
+/**
+ * Every planned case was observed once, in the required bucket, for the planned requirement, and either decided the
+ * record or measured an absent path. As in the report (result.ts recordFromReading), a measured absent path decides
+ * nothing: at least one case must decide the record.
+ */
 function casesPass(
   id: string,
   cases: readonly { caseId: string; requirement: PlannedRecord["record"] }[],
   byCase: ReturnType<typeof indexedAssertions>
 ): boolean {
-  return cases.every((planned) => {
+  let decided = false;
+  const each = cases.every((planned) => {
     const hits = byCase.get(`${id}/${planned.caseId}`);
     const hit = hits?.[0];
     const value = hit?.row;
+    if (
+      !(
+        hits?.length === 1 &&
+        hit?.bucket === "required" &&
+        value !== undefined &&
+        isDeepStrictEqual(value.requirement, planned.requirement)
+      )
+    ) {
+      return false;
+    }
+    if (isMeasuredAbsentPath(value)) {
+      return true;
+    }
+    decided = true;
+    return acceptable(value);
+  });
+  return each && decided;
+}
+
+/**
+ * A case the clause names (matrix.ts triggerAbsentCaseIds) observed the record's own Core trigger absent, once, with
+ * proof, and no case of the record failed. As in the report (result.ts triggerMeasuredAbsent), that decides the record
+ * does not apply, whatever its other cases did.
+ */
+function triggerMeasuredAbsent(
+  id: string,
+  cases: readonly { caseId: string; requirement: PlannedRecord["record"] }[],
+  byCase: ReturnType<typeof indexedAssertions>
+): boolean {
+  const named = clauseById(id)?.triggerAbsentCaseIds ?? [];
+  const hitsOf = (caseId: string) => byCase.get(`${id}/${caseId}`) ?? [];
+  if (named.length === 0 || cases.some(({ caseId }) => hitsOf(caseId).some(({ row }) => row.outcome === "fail"))) {
+    return false;
+  }
+  return cases.some((planned) => {
+    const hits = hitsOf(planned.caseId);
+    const value = hits[0]?.row;
     return (
-      hits?.length === 1 &&
-      hit?.bucket === "required" &&
+      named.some((caseId) => planned.caseId === caseId || planned.caseId === `${caseId}@${id}`) &&
+      hits.length === 1 &&
+      hits[0]?.bucket === "required" &&
       value !== undefined &&
       isDeepStrictEqual(value.requirement, planned.requirement) &&
+      value.outcome === "not-applicable" &&
+      value.absentPath === undefined &&
       acceptable(value)
     );
   });
@@ -316,6 +367,31 @@ function aggregateStanding(
   return "own";
 }
 
+/**
+ * Where a record its own cases decided stands: a Pass, or a Not applicable they observed (decidedByCases). A
+ * declaration never decides an observed verdict (declared-outcomes.ts), so a declared record whose own cases observed
+ * it Not applicable is judged on that observation, as an undeclared record is. Undefined when no case decided it.
+ */
+function decidedByCasesStanding(
+  entry: PlannedRecord,
+  row: RecordResult,
+  byCase: ReturnType<typeof indexedAssertions>
+): Standing | undefined {
+  const { id } = entry.record;
+  if (!decidedByCases(row)) {
+    return;
+  }
+  if (entry.kind === "cases") {
+    const absent = row.state === "not-applicable" && triggerMeasuredAbsent(id, entry.cases, byCase);
+    return absent || casesPass(id, entry.cases, byCase) ? "own" : "missing";
+  }
+  const cases =
+    entry.kind === "declared" && entry.underlying.kind === "cases" && row.state === "not-applicable"
+      ? entry.underlying.cases
+      : undefined;
+  return cases && (triggerMeasuredAbsent(id, cases, byCase) || casesPass(id, cases, byCase) ? "own" : "missing");
+}
+
 /** Where one required record stands for admission. */
 function standing(
   entry: PlannedRecord,
@@ -337,8 +413,9 @@ function standing(
   if (entry.kind === "statement-slot" && isStatementSlotRow(row)) {
     return reviewed.has(id) ? "own" : "pending-statement";
   }
-  if (entry.kind === "cases" && decidedByCases(row)) {
-    return casesPass(id, entry.cases, byCase) ? "own" : "missing";
+  const decided = decidedByCasesStanding(entry, row, byCase);
+  if (decided) {
+    return decided;
   }
   return row.state === "selected" && row.verdict === "pass" ? observedPart(entry, byCase) : "missing";
 }

@@ -249,6 +249,8 @@ export type Defect =
    * how long the access lasts or which instance it reaches.
    */
   | "thin-approval-artifact"
+  /** States no resources in the final approval artifact for a request that named resources (clause 7.2-7). */
+  | "drop-requested-resources"
   /**
    * Accepts a `provider_native` declaration whose `source.id` differs from the
    * protected-resource identifier already accepted for that resource (clause

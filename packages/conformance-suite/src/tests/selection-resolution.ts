@@ -2341,7 +2341,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const second = declaration?.streams.find(({ name }) => name === edition);
       if (
         declaration?.source !== FIXTURE.source ||
-        declaration.revision !== FIXTURE.revision ||
+        declaration.revision !== (fixture.declarationRevision ?? FIXTURE.revision) ||
         declaration.streams.filter(({ name }) => name === FIXTURE.stream || name === edition).length !== 2 ||
         !main ||
         !second ||

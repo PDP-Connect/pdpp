@@ -105,7 +105,7 @@ async function fetchAsMetadata(asBaseUrl: string): Promise<PdppResponse | undefi
 }
 
 /** Read the actual discovery document shared by the reserved and registration checks. */
-async function observeProcessingAdvertisement(asUrl: string) {
+export async function observeProcessingAdvertisement(asUrl: string) {
   const document = await fetchAsMetadata(asUrl);
   if (!document) {
     return null;

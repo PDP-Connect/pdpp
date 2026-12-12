@@ -1079,7 +1079,7 @@ const singleUseWindow = defineCase(
       },
     };
   },
-  ["8.L2000a", "7.L1483-1", "7.8-4"],
+  ["8.L2000a", "7.8-4"],
   "per-record"
 );
 const NO_STORE_REPLY = /\bno-store\b/iu;
@@ -2284,6 +2284,9 @@ const finiteExpiration = defineCase(
       observedExpiry.outcome === "pass" && successorStatedLifetime?.outcome === "fail"
         ? unresolved("Renewed continuous token expiry", "A successor with a lifetime consistent with its stated expiry")
         : observedExpiry;
+    // AS-35 and 7-1484-4 are the expiry half of that sentence: the observed initial expiry decides them when
+    // renewal supplies no successor (HTTP 410, 429 or 503 decides nothing), and a successor with no expiry
+    // fails them through `expiry` above. Renewal itself is judged only by the sentence records below.
     const renewed = capture.attach(renewal, "case", ["POST token endpoint (refresh)"]);
     // Core 1484 and 2551 give the finite expiration and the refresh-family renewal in one sentence: a token with no
     // expiration fails both halves, and an unobserved renewal leaves the sentence Not verified, never Passed.
@@ -2337,11 +2340,12 @@ function capturedTokenDigestStorage(storage: CapturedLifecycleDuties["storage"])
 }
 
 /**
- * The aggregate Core 2555 duty rests on what the product answered in this run: the retired-token query, its state, the
- * write refusal and the held-data readback. The remaining clauses (digest-only storage, disablement, per-client retry
- * admission, advertisement, every query state, current write authentication, indistinguishable invalid_grant answers,
- * first-receipt reporting) have no observation here, so a target's own report of them (capturedLifecycleDuties) never
- * decides: the aggregate is Not verified when every observed arm passes, and Fail when one contradicts.
+ * The Core 2555 summary, as far as this case observes it: the retired-token query, its state, the write refusal and the
+ * held-data readback. The remaining clauses (digest-only storage, disablement, per-client retry admission,
+ * advertisement, indistinguishable invalid_grant answers, first-receipt reporting) are their own records, each decided by
+ * its own case; the report passes AS-39 only when each of them passes (SUMMARY_RECORD_COMPONENTS). A target's own report
+ * of them (capturedLifecycleDuties) never decides. The arms are Fail when one contradicts and Not verified when one is
+ * undecided.
  */
 export function retiredPublicLifecycleOutcomes(
   query: AssertionOutcome,
@@ -2360,10 +2364,7 @@ export function retiredPublicLifecycleOutcomes(
     byRecord: {
       "AS-39":
         aggregateContradiction ??
-        unresolved(
-          "Retired-token query, disposition write and authenticated held-data query",
-          "Product answers, in this run, for digest-only storage, disablement, per-client retry admission, every query state, current write authentication, indistinguishable invalid_grant answers and first-receipt reporting"
-        ),
+        lifecycleArms(queryState === query ? [query, writeRecord] : [query, queryState, writeRecord]),
       "7.21-6": query,
       "7-1714-0": writeRecord,
       "7-1714-3": writeRecord,

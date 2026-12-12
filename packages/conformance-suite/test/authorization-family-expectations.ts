@@ -65,6 +65,8 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   // One subject on one issuer: the client arm is an observed pass, and the subject and issuer arm is a statement slot.
   { record: "7.4-2b", reason: /only the subject or the issuer/u },
   { record: "7-1398-5", reason: /only the subject, the instance or the issuer/u },
+  // The stand-in offers owner identifier election, so AS-29d needs that choice and its retained binding (7.4-4 observes it).
+  { record: "AS-29d", reason: /An owner choice to disclose a global subject identifier/u },
   // The stand-in ends an approval after an eligibility change with a client callback, not an answer to the owner's own call.
   { record: "6.12-33", reason: /The owner's own answer to an approval after eligibility changed/u },
 ];

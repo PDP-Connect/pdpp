@@ -248,6 +248,10 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
     defect: "accept-unsupported-training-permission",
   },
   {
+    caseId: "AS-15/final-approval-artifact-carries-requested-resources",
+    defect: "drop-requested-resources",
+  },
+  {
     caseId: "AS-14/reserved-ai-training-permission-not-advertised",
     defect: "advertise-unsupported-training-permission",
   },

@@ -11,6 +11,7 @@
 // here; it keeps running until it ends on its own.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { appendFileSync } from "node:fs";
 import { stop } from "./stop.ts";
 
 /**
@@ -20,6 +21,15 @@ import { stop } from "./stop.ts";
 export const CASE_TIME_LIMIT_MS = 400_000;
 
 const caseSignals = new AsyncLocalStorage<AbortSignal>();
+let timedOutCount = 0;
+
+/**
+ * How many cases of this process ran over their limit. Their abandoned work (a real wait, a timer) can keep the
+ * process alive after the run is complete, so the CLI ends the process itself when this is not zero (cli.ts).
+ */
+export function casesTimedOut(): number {
+  return timedOutCount;
+}
 
 /** The abort signal of the case running in this async context, if any. */
 export function caseAbortSignal(): AbortSignal | undefined {
@@ -49,20 +59,43 @@ export function caseTimeLimitMs(): number {
   return Number.isFinite(set) && set > 0 ? set : CASE_TIME_LIMIT_MS;
 }
 
-/** Start one case's clock. `declaredMs` is a case's own longer limit (FamilyCase.timeLimitMs); absent, the generic one. */
-export function startCaseTimeLimit(caseId: string, declaredMs?: number): CaseTimeLimit {
+/**
+ * With `PDPP_CASE_TIMES_FILE` set, each case appends one line "<kind>:<caseId>\t<ms>" to that file when its clock
+ * stops: how long it ran, for an operator who splits a run into shards of equal duration. Unset, nothing is written.
+ */
+function recordCaseTime(kind: "legacy" | "family", caseId: string, ms: number): void {
+  const file = process.env.PDPP_CASE_TIMES_FILE;
+  if (!file) {
+    return;
+  }
+  try {
+    appendFileSync(file, `${kind}:${caseId}\t${ms}\n`);
+  } catch {
+    // The timing is advice for the operator; a run never fails for it.
+  }
+}
+
+/**
+ * Start one case's clock. `declaredMs` is a case's own longer limit (FamilyCase.timeLimitMs); absent, the generic one.
+ * `kind` names the case's registry (a legacy and a family case can share an id) for the time record.
+ */
+export function startCaseTimeLimit(
+  caseId: string,
+  declaredMs?: number,
+  kind: "legacy" | "family" = "legacy"
+): CaseTimeLimit {
+  const startedAt = Date.now();
   const limitMs = declaredMs ?? caseTimeLimitMs();
   const controller = new AbortController();
   const seconds = Math.round(limitMs / 100) / 10;
-  const timer = setTimeout(
-    () =>
-      controller.abort(
-        stop.suiteError(
-          `Case ${caseId} timed out after ${seconds} s; the runner stopped it and went on to the next case.`
-        )
-      ),
-    limitMs
-  );
+  const timer = setTimeout(() => {
+    timedOutCount += 1;
+    controller.abort(
+      stop.suiteError(
+        `Case ${caseId} timed out after ${seconds} s; the runner stopped it and went on to the next case.`
+      )
+    );
+  }, limitMs);
   const { signal } = controller;
   return {
     within<T>(run: () => Promise<T>): Promise<T> {
@@ -76,6 +109,20 @@ export function startCaseTimeLimit(caseId: string, declaredMs?: number): CaseTim
     },
     end() {
       clearTimeout(timer);
+      recordCaseTime(kind, caseId, Date.now() - startedAt);
     },
   };
+}
+
+/**
+ * End the process once the run is complete if any case timed out: its abandoned work (a real wait, a timer) would
+ * otherwise keep the process open after the reports are written. Keeps `process.exitCode`.
+ */
+export function endAfterAbandonedCases(): void {
+  if (timedOutCount > 0) {
+    process.stderr.write(
+      `${timedOutCount} case(s) timed out; the run ends without waiting for their abandoned work.\n`
+    );
+    process.exit();
+  }
 }

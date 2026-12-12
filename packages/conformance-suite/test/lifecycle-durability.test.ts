@@ -360,6 +360,7 @@ async function withBuild<T>(
   }
 }
 const reports = (build: unknown) => ({ status: "healthy", version: "0.0.1", ...(build ? { build } : {}) });
+const EQUAL_BUILD_NOTE = /equal to the run's declared build/u;
 const SAME = reports({ ...DECLARED, source: "git" });
 
 it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-17 by exchange", async () => {
@@ -393,6 +394,10 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
   const equal = await withBuild(createTarget(), SAME, outcomes);
   for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
     assert.equal(legacyOutcomeName(equal[id]?.outcome), "pass", `${id}: ${JSON.stringify(equal[id])}`);
+  }
+  // The two bound records state the build comparison, not the case's note that its replies may describe a fixture.
+  for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
+    assert.match(JSON.stringify(equal[id]), EQUAL_BUILD_NOTE, `${id}: ${JSON.stringify(equal[id])}`);
   }
   // Different: another commit, or the same commit with changed tracked files. Not run, naming both builds.
   notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, commit: "f".repeat(40), source: "git" }), outcomes), /ffffffff.*declares 0123456789/u);
