@@ -171,6 +171,16 @@ function pushedReceipt(transcript: AuthorizationPrivacyTranscript) {
   };
 }
 
+const PAR_RECEIPT_MEMBERS = new Set(["request_uri", "expires_in"]);
+
+/** Receipt body members outside RFC 9126 section 2.2, from either accepted receipt, sorted. */
+function receiptExtraMembers(...transcripts: readonly AuthorizationPrivacyTranscript[]): string[] {
+  const names = transcripts.flatMap(({ body }) =>
+    body && typeof body === "object" && !Array.isArray(body) ? Object.keys(body) : []
+  );
+  return [...new Set(names)].filter((name) => !PAR_RECEIPT_MEMBERS.has(name)).sort();
+}
+
 /**
  * The opaque shape of a pushed request URI: everything up to its last separator, the length of what follows and whether that
  * tail stays in the unreserved URI characters. Core 1236 lets the values differ, so two URIs of one shape carry no owner state
@@ -677,12 +687,24 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       if ([pushed.eligible, pushed.ineligible].some(usedAdapterCorrelation)) {
         return suiteError(PRIVACY_CORRELATION_INPUT);
       }
-      return isDeepStrictEqual(requestUriShape(eligible.issuedUri), requestUriShape(ineligible.issuedUri))
+      if (!isDeepStrictEqual(requestUriShape(eligible.issuedUri), requestUriShape(ineligible.issuedUri))) {
+        return notRun(
+          reason.input(
+            "review:par-correlation",
+            "Independent evidence the PAR request URI values, which differ in form, are unpredictable and owner-independent."
+          )
+        );
+      }
+      // Core 1232: acceptance must not assert that an owner can approve the request. RFC 9126 section 2.2 gives an
+      // accepted receipt two members, so a receipt with only those asserts nothing about the owner. Any other member is
+      // left for a reading of what it claims, never passed.
+      const extra = receiptExtraMembers(pushed.eligible, pushed.ineligible);
+      return extra.length === 0
         ? pass()
         : notRun(
             reason.input(
-              "review:par-correlation",
-              "Independent evidence the PAR request URI values, which differ in form, are unpredictable and owner-independent."
+              "review:par-receipt-members",
+              `A reading of the PAR receipt members ${extra.join(", ")}: they are outside RFC 9126's request_uri and expires_in, so the suite cannot tell whether they assert that an owner can approve the request.`
             )
           );
     },
