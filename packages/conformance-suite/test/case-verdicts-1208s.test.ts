@@ -325,6 +325,36 @@ test("the reviewed time records are Not verified when the review shows no time e
   }
 });
 
+test("the localized display records are not decided from a review with no captured page", async () => {
+  const results = await authorization(
+    "AS-34a/authorization-family-localized-display-binding",
+    withoutReviewInputs(() => ({ renderedHtml: undefined }))
+  );
+  for (const id of ["7.2-12", "AS-34c", "AS-34d"]) {
+    assert.notEqual(outcome(results[id]), "pass", `${id}: ${missing(results[id])}`);
+  }
+});
+
+test("the earlier-consent case is not decided from earlier steps that carry no captured page", async () => {
+  const caseId = "7.2-13/authorization-family-earlier-consent-text-retained";
+  const run = async (wrap?: (family: Family) => Family) =>
+    Object.values(await authorization(caseId, wrap)).map((result) => outcome(result));
+  assert.deepEqual(await run(), ["pass"]);
+  const without = withoutReviewInputs((review) => ({
+    earlierSteps: review.earlierSteps?.map(({ page: _page, ...step }) => step),
+  }));
+  assert.deepEqual(await run(without), ["not-verified"]);
+});
+
+test("the required-field floor records are not decided from a review with no captured page", async () => {
+  const noPage = withoutReviewInputs(() => ({ renderedHtml: undefined }));
+  const floor = await authorization("AS-51a/authorization-family-required-fields-in-review-and-results", noPage);
+  assert.equal(outcome(floor["AS-51a"]), "pass", missing(floor["AS-51a"]));
+  assert.equal(outcome(floor["AS-51b"]), "not-verified", missing(floor["AS-51b"]));
+  const empty = await authorization("AS-51c/authorization-family-empty-required-floor-is-explicit", noPage);
+  assert.equal(outcome(empty["AS-51c"]), "not-verified", missing(empty["AS-51c"]));
+});
+
 test("AS-28b is Not verified when the review has wording but no captured page", async () => {
   const results = await authorization(REVIEWED_TIME, withoutReviewInputs(() => ({ renderedHtml: undefined })));
   assert.notEqual(outcome(results["AS-28b"]), "pass", "wording alone must not show that no label was drawn");

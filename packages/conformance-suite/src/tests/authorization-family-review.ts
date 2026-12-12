@@ -2222,8 +2222,42 @@ export const AUTHORIZATION_REVIEW_CASES = [
         .filter(({ matches }) => !matches)
         .map(({ label }) => JSON.stringify(label ?? null))
         .join(", ");
-    // Which version the AS chose is read from what the owner was shown and from the approval artifact it bound.
+    // The shown side is the captured page itself: an accepted vector whose page was not captured, or whose page text does
+    // not carry the label, has no independent witness of what the owner was shown (an adapter's own read of the review
+    // model is the same copy the artifact and retained record come from).
+    const pageText = (html: string | undefined) =>
+      html?.trim()
+        ? renderedConsentText(html)
+            .replaceAll("&#39;", "'")
+            .replaceAll("&quot;", '"')
+            .replaceAll("&lt;", "<")
+            .replaceAll("&gt;", ">")
+            .replaceAll("&amp;", "&")
+        : undefined;
+    const accepting = results.filter(({ accepted }) => accepted);
+    const uncaptured = accepting.filter(({ renderedHtml }) => pageText(renderedHtml) === undefined);
+    const pageLacks = accepting.filter(({ renderedHtml, expected }) => {
+      const text = pageText(renderedHtml);
+      return text !== undefined && !text.includes(expected.text);
+    });
     const chosen = (): AssertionOutcome => {
+      if (pageLacks.length > 0) {
+        return observed(
+          "Localized consent and immutable approval record",
+          false,
+          "",
+          `The captured consent page did not show the chosen label for ui_locales ${pageLacks.map(({ locale, expected }) => `"${locale}" (expected "${expected.text}")`).join(", ")}.`
+        );
+      }
+      if (accepting.length > 0 && uncaptured.length > 0) {
+        return {
+          outcome: "not-run" as const,
+          reason: reason.fixture(
+            "rendered-owner-review",
+            "The captured rendered consent page of each approved vector, to read the shown display label from the page itself."
+          ),
+        };
+      }
       const seen = [...showing("shown"), ...showing("artifact")];
       return seen.some(({ label, matches }) => !matches && label !== undefined)
         ? observed(

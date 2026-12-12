@@ -4681,7 +4681,12 @@ export const AUTHORIZATION_GRANT_CASES = [
         floorKept(rs),
     });
     const wrongEvidence = evidence.some(([, surface]) => surface !== null && !carriesFloor(surface));
-    const absentEvidence = evidence.flatMap(([name, surface]) => (surface === null ? [name] : []));
+    // The owner's side is the captured page: a floor read off the adapter's review model, with no captured page, is the
+    // same copy the artifact and retained record come from.
+    const absentEvidence = [
+      ...evidence.flatMap(([name, surface]) => (surface === null ? [name] : [])),
+      ...(issued.review.renderedHtml?.trim() ? [] : ["captured final owner review page"]),
+    ];
     return {
       byRecord: {
         "AS-51a": observed(
@@ -4724,8 +4729,10 @@ export const AUTHORIZATION_GRANT_CASES = [
       const grantRow = (grant: Detail) =>
         Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined;
       const issuedRow = grantRow(issued.grant);
+      // The shown row stands only with a captured page of the final review behind it.
+      const pageCaptured = !!issued.review.renderedHtml?.trim();
       const surfaces = [
-        rowOf(issued.review.shown),
+        pageCaptured ? rowOf(issued.review.shown) : undefined,
         rowOf(issued.review.artifact),
         rowOf(await issued.review.retained()),
         issuedRow,
@@ -4926,6 +4933,18 @@ export const AUTHORIZATION_GRANT_CASES = [
       reason.fixture(
         "earlier-review-and-retained-consent",
         "An earlier step whose declaration wording affected the owner's choice"
+      )
+    );
+    // The earlier wording is read from the earlier step's own captured page; a step with no capture, or whose page does not
+    // carry the wording, has only the adapter's word for what the owner was shown.
+    requiredObservation(
+      selected.every(({ label, page }) => {
+        const text = (label as { text?: unknown } | null)?.text;
+        return typeof page === "string" && page.trim() !== "" && typeof text === "string" && page.includes(text);
+      }),
+      reason.fixture(
+        "earlier-review-and-retained-consent",
+        "The captured page of each earlier step whose wording affected the choice, showing that wording"
       )
     );
     // One exchange decides both: Core 1411's earlier-step rule (7.2-13) and AS item 34's record of earlier display text (AS-34d).
