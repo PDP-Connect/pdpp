@@ -1,0 +1,93 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import type { FamilyCase } from "../src/harness/runner.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { writeEvidencePack } from "../src/report/evidence-pack.ts";
+import { renderMarkdown } from "../src/report/markdown.ts";
+import { publicAssessmentReport } from "../src/report/publish.ts";
+import { buildRequirementsReport, readSpecText } from "../src/report/requirements.ts";
+import { privateFamilyResults } from "../src/report/rerun-pack.ts";
+import type { AssertionResult } from "../src/report/result.ts";
+import { buildAssessmentReport, buildReport, withAssessedRecords } from "../src/report/result.ts";
+import { shareableReport } from "../src/report/shareable.ts";
+import { CORE_RECORDS, requirementRecords } from "../src/requirements/records/index.ts";
+
+const MARKER = "thrown-probe-marker";
+const run = { startedAt: "2026-01-01T00:00:00.000Z", finishedAt: "2026-01-01T00:00:00.000Z", timestampsFixed: true };
+
+/** The private results file and every public file of a pack written for one result, as a real run writes them. */
+function throughPack(result: AssertionResult, caseId: string) {
+  const requirement = CORE_RECORDS.find(({ id }) => id === "AS-1");
+  assert.ok(requirement);
+  const subject = { id: "fixture", version: "0.0.0", limits: [] };
+  const assessment = buildAssessmentReport({ subject, plan: [{ caseId: result.caseId, requirement }], results: [result] });
+  const family = [{ caseId, results: [result] }];
+  const diagnostics = buildReport({
+    suite: { name: "fixture", version: "0.0.0", revision: "fixture-revision", dirty: false },
+    target: { id: subject.id, version: subject.version, roles: ["authorization-server"], baseUrl: "https://fixture.invalid" },
+    cases: [],
+    run,
+  });
+  const report = shareableReport(withAssessedRecords(diagnostics, assessment));
+  const dir = mkdtempSync(join(tmpdir(), "pdpp-thrown-exception-"));
+  try {
+    const pack = join(dir, "pack");
+    writeEvidencePack(
+      pack,
+      {
+        configurationSha256: "0".repeat(64),
+        mode: "full-suite",
+        run,
+        spec: { sha256: report.spec.sha256, version: report.specVersion },
+        suite: report.suite,
+        target: report.target,
+      },
+      {
+        report,
+        markdown: renderMarkdown(report),
+        assessment: publicAssessmentReport(assessment),
+        requirements: buildRequirementsReport(report, readSpecText(), undefined, assessment.records),
+      },
+      { results: { family: privateFamilyResults(family) }, assessment, exchanges: {} }
+    );
+    const publicFiles = readdirSync(join(pack, "public")).map((name) => readFileSync(join(pack, "public", name), "utf8"));
+    return { privateResults: readFileSync(join(pack, "private", "results.json"), "utf8"), publicFiles };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("a case that throws keeps the exception in the private results only; the verdict and its text are unchanged", async () => {
+  const caseId = "AS-1/fixture-thrown";
+  const throwing: FamilyCase<"authorization"> = {
+    caseId,
+    family: "authorization",
+    requirements: requirementRecords(["AS-1"]),
+    run: () => {
+      throw new TypeError(`Cannot read properties of undefined (${MARKER})`);
+    },
+  };
+  const [result] = await runFamilyAssertions(throwing, {
+    families: { authorization: { kind: "authorization", limits: [] } as never },
+  });
+  assert.equal(result?.outcome, "error");
+  assert.ok(result.outcome === "error");
+  assert.equal(result.reason.code, "suite-error");
+  assert.equal(
+    result.reason.text,
+    `Completed observation for ${caseId}: the harness could not decode or complete this probe.`
+  );
+  assert.equal(result.thrown?.name, "TypeError");
+  assert.equal(result.thrown?.message, `Cannot read properties of undefined (${MARKER})`);
+  assert.ok((result.thrown?.frames.length ?? 0) > 0 && result.thrown?.frames.every((frame) => frame.startsWith("at ")));
+
+  const { privateResults, publicFiles } = throughPack(result, caseId);
+  assert.ok(privateResults.includes(MARKER));
+  assert.ok(publicFiles.every((text) => !(text.includes(MARKER) || text.includes('"thrown"'))));
+});

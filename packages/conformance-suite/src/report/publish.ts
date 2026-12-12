@@ -8,7 +8,7 @@
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import type { AttestationContext, AttestedStatement, Refusal, RefusedStatement } from "./attestation.ts";
 import { ed25519Verifier, screenAttestations, subjectSha256 } from "./attestation.ts";
-import { withoutFailureExchanges } from "./failure-exchange.ts";
+import { outwardAssertion } from "./failure-exchange.ts";
 import type { RecordResult, RoleBasis } from "./record-result.ts";
 import type { AssertionEvidence, AssessedAssertion, AssessmentReport } from "./result.ts";
 import { readSubjectPins, type SubjectPins } from "./subject.ts";
@@ -243,7 +243,7 @@ function projectPublicAssessment(report: AssessmentReport): AssessmentReport {
   ): readonly [AssertionEvidence, ...AssertionEvidence[]] => [project(first), ...rest.map(project)];
   const projectEvidence = form.evidence;
   const projectAssertion = (input: AssessedAssertion): AssessedAssertion => {
-    const assertion = withoutFailureExchanges(input);
+    const assertion = outwardAssertion(input);
     switch (assertion.outcome) {
       case "pass":
       case "fail":
