@@ -82,6 +82,15 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     caseIds: ["RS-28/served-evidence-stays-inside-record-envelope"],
     sample: "Client-token list and detail reads of one populated stream; no read delivered an evidence item.",
   },
+  // Core 315 read with 321 and 2247: the visibility cases show an unexpired horizon still decides a resumed delta; the
+  // overwrite case shows a page after the horizon's state changed is either anchored to it or expired with 410.
+  "4.4-6": {
+    caseIds: [
+      "RS-20/append_only-delta-compares-horizons-in-key-order",
+      "RS-20/mutable_state-delta-compares-horizons-in-key-order",
+      "RS-20/overwrite-after-first-page-keeps-horizon-or-expires",
+    ],
+  },
   "4.2-1a": {
     caseIds: [
       "4.2-1/append-only-retry-preserves-record-and-history",

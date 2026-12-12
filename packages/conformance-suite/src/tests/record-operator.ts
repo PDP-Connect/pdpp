@@ -713,6 +713,237 @@ export async function checkUnavailableHistory(context: CaseContext) {
   );
 }
 
+/** One sync session kind: its next-page read (limit 1, cursor bound to the first page) and its whole-delta read. */
+interface OverwriteSession {
+  /** The instance handle this session's token sees; a client token sees its own handle, not the owner's. */
+  readonly instanceId: string;
+  readonly label: "owner" | "client";
+  readonly page: (cursor?: string) => Promise<PdppResponse>;
+  readonly sync: (changesSince: string) => Promise<PdppResponse>;
+}
+
+function overwriteSession(
+  context: CaseContext,
+  stream: string,
+  label: OverwriteSession["label"],
+  instanceId: string,
+  token: string,
+  query: Readonly<Record<string, string>>
+): OverwriteSession {
+  const endpoint = context.path(`/streams/${encodeURIComponent(stream)}/records`);
+  const read = (extra: Readonly<Record<string, string>>) =>
+    requestCore(context.adapter.baseUrl, endpoint, { token, query: { ...query, ...extra } });
+  return {
+    instanceId,
+    label,
+    page: (cursor) => read({ changes_since: "beginning", limit: "1", ...(cursor !== undefined && { cursor }) }),
+    sync: (changesSince) => read({ changes_since: changesSince, limit: "100" }),
+  };
+}
+
+const OVERWRITE_KEYS = ["horizon-a", "horizon-b"] as const;
+const labelOf = (row: Record<string, unknown> | undefined) => object(row?.data)?.label;
+
+/**
+ * One session over two records: page 1 serves one, the other is overwritten through the producer path, then page 2 is
+ * read with page 1's cursor. 410 cursor_expired, or the unserved record as it was at the horizon, conforms; the record
+ * as overwritten, or another refusal, does not. An old body passes only once a new session shows the overwrite, so a
+ * lagging list view is not read as a held horizon.
+ */
+async function overwriteArm(
+  fixture: RecordOperatorFixture,
+  ownerDetail: (id: string) => Promise<PdppResponse>,
+  session: OverwriteSession
+): Promise<CaseVerdict> {
+  const [first, second] = OVERWRITE_KEYS.map((key) => sample(fixture.stream, key));
+  if (!(first && second)) {
+    return inconclusive("Two seed records.");
+  }
+  const firstWrite = await arrange("insert horizon-a", () => fixture.write(first));
+  const secondWrite = await arrange("insert horizon-b", () => fixture.write(second));
+  if (firstWrite !== "accepted" || secondWrite !== "accepted") {
+    return notRun(
+      reason.productAnswered("recordOperatorFixture.write", "The fixture did not accept its initial valid records.")
+    );
+  }
+  const opening = await session.sync("beginning");
+  const before = terminal(opening);
+  const pageOne = await session.page();
+  const evidence = [opening.evidence, pageOne.evidence];
+  const envelope = object(pageOne.json);
+  const served = rows(pageOne.json) ?? [];
+  const cursor = envelope?.next_cursor;
+  const heldKey = OVERWRITE_KEYS.find((key) => !served.some((row) => row.id === key));
+  const held = heldKey === first.key ? first : second;
+  if (
+    before?.records.length !== 2 ||
+    pageOne.status !== 200 ||
+    envelope?.has_more !== true ||
+    typeof cursor !== "string" ||
+    cursor.length === 0 ||
+    served.length !== 1 ||
+    heldKey === undefined
+  ) {
+    return inconclusive(
+      `A ${session.label} session holding both records, then a first page of one of them with has_more and a next_cursor.`,
+      evidence
+    );
+  }
+  const changed: FixtureRecordWrite = {
+    ...held,
+    emitted_at: RETRY_EMISSION,
+    data: { ...held.data, label: "overwritten", metadata: { name: "overwritten", count: 2 } },
+  };
+  if ((await arrange(`overwrite ${heldKey}`, () => fixture.write(changed))) !== "accepted") {
+    return notRun(
+      reason.productAnswered(
+        "recordOperatorFixture.write",
+        "The fixture did not accept the overwrite of a stored record."
+      )
+    );
+  }
+  const current = await ownerDetail(heldKey);
+  evidence.push(current.evidence);
+  if (!matchesStored(current, fixture, changed)) {
+    return inconclusive(`A detail read showing the overwrite of ${heldKey} was stored.`, evidence);
+  }
+  const conforming = async (choice: string): Promise<CaseVerdict> => {
+    const resumed = await session.sync(before.checkpoint);
+    evidence.push(resumed.evidence);
+    const resume = isCursorExpired(resumed) ? "410 cursor_expired" : `HTTP ${resumed.status}`;
+    return {
+      ...pass(evidence),
+      observation: {
+        kind: "adapter-observed",
+        provenanceNote: `${session.label} session, page 2 after the overwrite: ${choice}; resume from the checkpoint taken before the overwrite: ${resume}.`,
+      },
+    };
+  };
+  const pageTwo = await session.page(cursor);
+  evidence.push(pageTwo.evidence);
+  if (isCursorExpired(pageTwo)) {
+    return conforming("410 cursor_expired");
+  }
+  if (isNonDecision(pageTwo.status)) {
+    return inconclusive(
+      `HTTP ${pageTwo.status} did not decide the ${session.label} page after the overwrite.`,
+      evidence
+    );
+  }
+  if (pageTwo.status !== 200) {
+    return fail(
+      `The ${session.label} page after an overwrite of a record that existed at the horizon got HTTP ${pageTwo.status}, not the page at that horizon or 410 cursor_expired.`,
+      evidence
+    );
+  }
+  const isHeld = (row: Record<string, unknown>) =>
+    row.object === "record" &&
+    row.id === heldKey &&
+    row.instance_id === session.instanceId &&
+    row.stream === fixture.stream;
+  const entry = rows(pageTwo.json)?.find(isHeld);
+  if (labelOf(entry) === "overwritten") {
+    return fail(
+      `The ${session.label} page 2 served the record as overwritten after the first page's horizon.`,
+      evidence
+    );
+  }
+  if (labelOf(entry) !== "original") {
+    return fail(
+      `The ${session.label} page 2 did not serve ${heldKey} as it was at the first page's horizon, and did not return 410 cursor_expired.`,
+      evidence
+    );
+  }
+  const fresh = await session.sync("beginning");
+  evidence.push(fresh.evidence);
+  const now = terminal(fresh)?.records.find(isHeld);
+  return labelOf(now) === "overwritten"
+    ? conforming("the record as it was at the first page's horizon")
+    : inconclusive(
+        `A new ${session.label} session showing the overwrite, so the old body on page 2 is the first page's horizon.`,
+        evidence
+      );
+}
+
+/** A fail decides; otherwise an undecided arm keeps the record undecided; two passes pass with both notes. */
+function bothSessions(owner: CaseVerdict, client: CaseVerdict): CaseVerdict {
+  for (const verdict of [owner, client]) {
+    if (verdict.outcome === "fail") {
+      return verdict;
+    }
+  }
+  if (owner.outcome !== "pass") {
+    return owner;
+  }
+  if (client.outcome !== "pass") {
+    return client;
+  }
+  const notes = [owner, client].map((verdict) => verdict.observation?.provenanceNote).filter(Boolean);
+  return {
+    ...pass([...(owner.evidence ?? []), ...(client.evidence ?? [])]),
+    observation: { kind: "adapter-observed", provenanceNote: notes.join(" ") },
+  };
+}
+
+/**
+ * Core 315 and 321, read with Core 2247: a page cursor is bound to its first page's horizon, and Core 321 sets no
+ * minimum retention, so ending the session with 410 conforms. Owner and client sessions are separate arms because a
+ * server may hold their horizons by different means.
+ */
+export async function checkOverwriteAfterFirstPage(context: CaseContext): Promise<CaseVerdict> {
+  const verdict = await overwriteAfterFirstPage(context);
+  const { byRecord: _own, ...single } = verdict;
+  return { ...verdict, byRecord: { "4.4-6": single as CaseVerdict } };
+}
+
+async function overwriteAfterFirstPage(context: CaseContext): Promise<CaseVerdict> {
+  const seed = reason.control(
+    "seed",
+    "Requires an independently observed empty mutable-state instance using the normal producer path."
+  );
+  const ownerArranged = await openEmptyOperator(context, "mutable_state");
+  if (!ownerArranged) {
+    return notRun(seed);
+  }
+  const ownerFixture = ownerArranged.fixture;
+  const owner = await overwriteArm(
+    ownerFixture,
+    ownerArranged.read.detail,
+    overwriteSession(context, ownerFixture.stream, "owner", ownerFixture.instanceId, ownerFixture.ownerToken, {
+      ...ownerFixture.ownerQuery,
+      order: "desc",
+    })
+  );
+  const clientArranged = await openEmptyOperator(context, "mutable_state");
+  const issue = clientArranged?.fixture.issueTimeBoundGrant;
+  if (!(clientArranged && issue)) {
+    return bothSessions(
+      owner,
+      notRun(reason.control("seed", "Requires a fresh mutable producer fixture with an ordinary client grant."))
+    );
+  }
+  const { fixture } = clientArranged;
+  const grant = await arrange("issue the fixture's client grant", () =>
+    issue({
+      accessMode: "continuous",
+      streams: [{ name: fixture.stream, fields: ["id", "label", "event_at"] }],
+      timeConstraint: { field: "event_at", from: "2026-01-01T00:00:00Z" },
+    })
+  );
+  if (!grant?.accessToken || grant.accessToken === fixture.ownerToken) {
+    return bothSessions(
+      owner,
+      notRun(reason.fixture("client-grant", "The fixture did not issue a client token distinct from the owner token."))
+    );
+  }
+  const client = await overwriteArm(
+    fixture,
+    clientArranged.read.detail,
+    overwriteSession(context, fixture.stream, "client", grant.clientInstanceId, grant.accessToken, {})
+  );
+  return bothSessions(owner, client);
+}
+
 export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-7/consent-time-update-outside-window-emits-tombstone",
@@ -815,6 +1046,14 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
     assertion: `A ${semantics} delta keeps a late insert and a previously visible tombstone in key order, and omits a transient key.`,
     run: (context: CaseContext) => checkVisibility(context, semantics),
   })),
+  {
+    caseId: "RS-20/overwrite-after-first-page-keeps-horizon-or-expires",
+    requirementId: "RS-20",
+    observation: { kind: "adapter-observed" },
+    assertion:
+      "For owner and client sessions, a record overwritten through the producer path after page 1 is served on page 2 as it was at the first page's horizon, or the session ends with 410 cursor_expired.",
+    run: checkOverwriteAfterFirstPage,
+  },
   {
     caseId: "4.4-7/unavailable-history-refuses-the-original-checkpoint",
     clauseId: "4.4-7",
