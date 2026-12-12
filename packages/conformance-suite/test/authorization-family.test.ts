@@ -49,10 +49,8 @@ const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
 
 // Pin the supported fixture's evidence gaps independently of case-judgements.ts.
 const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
-  "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
   // Core 2545: the representative exchange observes AS-29a; AS-29b's reversal clause is not probed.
   "AS-29a/authorization-family-pairwise-identifiers": ["AS-29b", "AS-29c", "AS-29d"],
-  "AS-34a/authorization-family-localized-display-binding": ["AS-34d"],
   "AS-48a/authorization-family-retrieval-policy-audit": ["AS-48b", "AS-48c"],
 };
 const expectedUnjudged = (testCase: FamilyCase<"authorization">) => EXPECTED_UNJUDGED[testCase.caseId] ?? [];

@@ -1611,6 +1611,11 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
 
 /** A failed prerequisite does not judge either child, and one child's result cannot decide the other. */
 export function withWithdrawalRecordOutcomes(verdict: CaseVerdict): CaseVerdict {
+  // Both records are package scenarios (Core 2656 to 2668): a deployment with no packages (declared and unadvertised)
+  // makes the case Not applicable, and each record takes that verdict rather than a Not run for an unseen child.
+  if (verdict.outcome === "not-applicable") {
+    return verdict;
+  }
   return withUnobservedRecordOutcomes(
     verdict,
     ["P2-1", "P2-2"],

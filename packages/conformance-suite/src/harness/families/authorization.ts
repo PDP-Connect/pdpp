@@ -65,6 +65,8 @@ export interface AuthorizationReview {
    */
   readonly semanticReview?: {
     readonly claimRegister?: "enforcement" | "separate" | null;
+    /** Whether the page keeps the data container apart from the other consent categories (Core 1069). */
+    readonly dataContainer?: "distinct" | "merged" | null;
     readonly independentRecipient?: {
       readonly preventionPromised: boolean;
       readonly restrictionShown: boolean;

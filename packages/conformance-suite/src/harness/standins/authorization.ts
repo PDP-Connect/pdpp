@@ -1538,6 +1538,11 @@ export function createAuthorizationStandIn(
               earlierDeclarationLabels: fault === "7.2-13" ? [] : earlierSteps.map(({ label }) => label),
               // Core 6.R1053-2: retained consent evidence keeps the bound client claims (the fault keeps none).
               ...(fault === "6.R1053-2" && artifact.clientClaims?.length ? { clientClaims: [] } : {}),
+              // The record keeps who the claims are attributed to, and the identity and version of the terms it resolved from.
+              ...(artifact.clientClaims?.length && artifact.claimPresentation?.attributedTo
+                ? { claimAttribution: artifact.claimPresentation.attributedTo }
+                : {}),
+              recipientTerms: { id: "urn:conformance:recipient-terms:selection-request", version: currentDeclaration.version },
               // Core 7-1379-5: a retained client_display is the metadata presented during consent; the fault retains none.
               ...(fault === "7-1379-5" ? { clientDisplay: {} } : {}),
               // Core 7-1379-7: a displayed policy_uri is retained as its exact URI; the fault retains another target.
