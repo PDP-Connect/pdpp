@@ -90,8 +90,16 @@ for (const status of [401, 403]) {
   });
 }
 
+// The fixture's own resource-server introspection names the token's instance bindings since 0986a35bdd, so a channel
+// that shows none is built here, as the premise of this test.
+const withoutBindings = async (answer: Promise<unknown>) => {
+  const { pdpp_instance_bindings: _bindings, ...rest } = (await answer) as Record<string, unknown>;
+  return rest;
+};
+
 test("AS-18b is Not verified when the client's call is refused and the RS channel shows no bindings to withhold", async () => {
-  const result = await as18b(() => ({
+  const result = await as18b((family) => ({
+    introspect: (token) => withoutBindings(family.introspect(token)),
     introspectAsClient: () => Promise.resolve({ status: 401, body: { error: "invalid_client" } }),
   }));
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));

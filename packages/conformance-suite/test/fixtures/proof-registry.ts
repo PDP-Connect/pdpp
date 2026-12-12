@@ -542,7 +542,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   },
   {
     caseId: "RS-1/list-has-more-carries-next-cursor-across-instances",
-    defect: "has-more-without-next-cursor",
+    defect: "cursor-skips-row-across-instances",
   },
   {
     caseId: "RS-7/changes-since-accepted-on-multi-instance-grant",
@@ -866,24 +866,29 @@ export const CLIENT_AUTHORIZATION_RESULT_PROOFS = [
  */
 export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof: string }[] = [
   {
+    caseId: "AS-44/D4-owner-notice-states-pending-and-no-authority",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds the served notice contradicts the no-tokens-or-processing-authority clause fails the case",
+  },
+  {
     caseId: "AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim",
     proof:
-      "prose-reading-lifecycle.test.ts: a reader who finds a claim that the record survives loss of the only disk fails the case",
+      "prose-reading-lifecycle.test.ts: a reader who finds a claim that the record survives loss of the disk fails the case, and a reading of other words does not decide it",
   },
   {
     caseId: "AS-44/D4-owner-explains-read-propagation-while-history-unavailable",
     proof:
-      "prose-reading-lifecycle.test.ts: a reader who finds the statement contradicts the bounded propagation or original-lifetime clause fails the case",
+      "prose-reading-lifecycle.test.ts: a reader who finds the cached-result read contradicted fails the case; with no served statement it is not run",
   },
   {
     caseId: "AS-47/recovery-review-states-lifecycle-only-operations",
     proof:
-      "prose-reading-lifecycle.test.ts: a reader who finds the recovery review contradicts the no-read-authority clause fails the case",
+      "prose-reading-lifecycle.test.ts: a reader who finds the no-read-authority clause contradicted fails the case; an unaffirmed or stale reading is not run",
   },
   {
-    caseId: "AS-44/D4-owner-notice-states-pending-and-no-authority",
+    caseId: "AS-47/recovery-review-shows-each-grants-facts",
     proof:
-      "prose-reading-lifecycle.test.ts: a reader who finds the served notice contradicts the no-tokens-or-processing-authority clause fails the case",
+      "recovery-review-grant-facts.test.ts: a review that omits a requested grant, or shows another purpose for it, fails the case",
   },
   {
     caseId: "AS-15/rendered-client-claims-bound-with-attribution",
@@ -1362,6 +1367,13 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     caseId: "AS-8/signed-token-status-inactive-after-revocation-before-expiry",
     proof:
       "lifecycle-cache-refusal-1204.test.ts: AS-8 fails a stand-in whose introspection of the revoked token answers active, and decides nothing from a blank answer or an inactive control",
+  },
+  {
+    // Core 1819 only permits a cached positive result ("MAY"), so no served read is a violation: the case reads Not
+    // applicable on a server that keeps none, and decides nothing on one that serves a read of a revoked grant.
+    caseId: "RS-3/D1a-no-positive-cache-authorizes-after-revocation",
+    proof:
+      "lifecycle-no-positive-cache-1212.test.ts: a server that refuses every read after revocation reads Not applicable (measured); one that serves a read of the revoked grant, or answers 503, is never Not applicable and never a pass",
   },
   ...LIFECYCLE_PROCESSING_AUTHORITY_CASES.map(({ caseId }) => ({
     caseId,

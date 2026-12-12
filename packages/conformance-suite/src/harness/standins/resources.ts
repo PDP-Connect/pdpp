@@ -207,6 +207,7 @@ export async function startResourceStandIn(
     failureKind ? failureProbe.observer : undefined,
     faults.separated
   );
+  let declarationBeforeWithdrawal: typeof declaration;
   const syncHistory = fixtureSyncHistory(faults.readFault === "checkpoint-equality-follows-store-revision");
   const peer = await startClientFixture(undefined, undefined, undefined, undefined, {
     ...(faults.alternateResourceContract && { alternateResourceContract: faults.alternateResourceContract }),
@@ -1158,6 +1159,20 @@ export async function startResourceStandIn(
         return Promise.resolve();
       },
     }),
+    withdrawStream: (stream, withdrawn) => {
+      if (!declaration) {
+        throw new Error("The disposable source has no declaration.");
+      }
+      // The declaration as it stood before the first withdrawal, so a restore puts the stream back where it was.
+      const whole = declarationBeforeWithdrawal ?? declaration;
+      declarationBeforeWithdrawal = withdrawn ? whole : undefined;
+      declaration = withdrawn
+        ? { ...declaration, streams: declaration.streams.filter(({ name }) => name !== stream) }
+        : whole;
+      peer.replaceSource(declaration);
+      clientReads.replaceSource(declaration);
+      return Promise.resolve(declaration.streams.map(({ name }) => name));
+    },
     publishTimeRevision: (revision) => {
       if (!declaration) {
         throw new Error("The disposable source has no declaration.");

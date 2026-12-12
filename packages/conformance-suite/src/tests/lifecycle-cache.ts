@@ -670,7 +670,7 @@ const noPositiveCacheUsed = lifecycleCase(
       {
         condition: {
           coreLine: 1819,
-          condition: "A resource server authorizes a read using an introspection result cached under Section 8",
+          condition: "A resource server MAY authorize a read using an introspection result cached under Section 8",
         },
         evidence: [
           {

@@ -3377,17 +3377,11 @@ const requestErrors = defineCase(
         "7-1739-1": capture.attach(
           !authLegApplies
             ? {
-                outcome: "not-applicable",
-                condition: {
-                  coreLine: 1739,
-                  condition: "failed client authentication (the AS registers confidential clients)",
-                },
-                evidence: [
-                  {
-                    source: "Lifecycle request with client credentials for an unknown client",
-                    observation: `The public-client fixture has no secret to get wrong; the AS answered HTTP ${wrongSecret.status} to an unknown client id, not as failed client authentication.`,
-                  },
-                ],
+                outcome: "not-run",
+                reason: reason.fixture(
+                  "client-authentication-failure",
+                  `A failed client authentication answered as invalid_client; this public-client fixture has no secret to get wrong, and the AS answered HTTP ${wrongSecret.status} to an unknown client id`
+                ),
               }
             : judgement(
             "Malformed request and failed client authentication",

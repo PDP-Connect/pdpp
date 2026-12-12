@@ -94,30 +94,35 @@ test("8.L2001a does not accept a bare object in place of the client-visible gran
   assert.equal(result["8.L2001a"]?.outcome, "fail");
 });
 
-test("8.L2001a accepts a schema-valid Core grant with an empty record allowlist", async () => {
-  const result = await verdicts(
-    "8.L1995a",
-    introspection((raw) => ({
-      ...raw,
-      authorization_details: (Array.isArray(raw.authorization_details) ? raw.authorization_details : []).map(
-        (entry) => {
-          const detail = object(entry);
-          const grant = object(detail.grant);
-          return {
-            ...detail,
-            grant: {
-              ...grant,
-              streams: (Array.isArray(grant.streams) ? grant.streams : []).map((row) => ({
-                ...object(row),
-                resources: [],
-              })),
-            },
-          };
-        }
-      ),
-    }))
-  );
+function withEmptyRecordAllowlists(body: Record<string, unknown>): Record<string, unknown> {
+  return {
+    ...body,
+    authorization_details: (Array.isArray(body.authorization_details) ? body.authorization_details : []).map((entry) => {
+      const detail = object(entry);
+      const grant = object(detail.grant);
+      return {
+        ...detail,
+        grant: {
+          ...grant,
+          streams: (Array.isArray(grant.streams) ? grant.streams : []).map((row) => ({ ...object(row), resources: [] })),
+        },
+      };
+    }),
+  };
+}
+
+// The case compares the introspected grant with the grant the AS issued (issuedIntrospectionGrantMatches), so the
+// empty allowlist has to be what the AS issued as well as what it later reports; changing only the introspection
+// answer is a different grant and rightly fails.
+test("8.L2001a accepts a schema-valid Core grant with an empty record allowlist", async (t) => {
+  rewriteInitialToken(t, withEmptyRecordAllowlists);
+  const result = await verdicts("8.L1995a", introspection(withEmptyRecordAllowlists));
   assert.equal(result["8.L2001a"]?.outcome, "pass");
+});
+
+test("8.L2001a fails an introspected grant whose record allowlist differs from the one issued", async () => {
+  const result = await verdicts("8.L1995a", introspection(withEmptyRecordAllowlists));
+  assert.equal(result["8.L2001a"]?.outcome, "fail");
 });
 
 test("expires_in uses access-token issuance, not the older grant's timestamp", async (t) => {
@@ -135,7 +140,9 @@ test("a finite initial expiry survives a missing refresh proof, but renewal is n
   rewriteInitialToken(t, ({ refresh_token: _outsideScope, ...body }) => body);
   const result = await verdicts("AS-35");
   assert.equal(result["AS-35"]?.outcome, "pass");
-  assert.equal(result["7-1484-4"]?.outcome, "pass");
+  // 7-1484-4 also states the refresh-family renewal, and 978fe1917e made continuousRenewalWitness leave it Not verified
+  // until a renewed token is observed, so a finite initial expiry alone no longer passes it.
+  assert.equal(legacyOutcomeName(result["7-1484-4"]?.outcome), "not-verified");
   assert.equal(legacyOutcomeName(result["AS-35b"]?.outcome), "not-verified");
   assert.equal(legacyOutcomeName(result["7-1484-4b"]?.outcome), "not-verified");
 });

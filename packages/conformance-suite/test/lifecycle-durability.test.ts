@@ -38,6 +38,15 @@ const CASE_THREW = /Case threw/u;
 
 // Decided from the product's own introspection answers; the wrapper-fault proof is "AS-8 decides from the introspection answers" below.
 const WRAPPER_PROVEN = ["AS-8/signed-token-status-inactive-after-revocation-before-expiry"] as const;
+// Decided by reading the served page: the proof is that a reader who finds the contradicting words fails the case, in
+// the named test file, not a seeded defect of this fixture. This fixture serves no page, so these read Not run here.
+const READING_PROVEN = [
+  "AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim",
+  "AS-44/D4-owner-explains-read-propagation-while-history-unavailable",
+  "AS-44/D4-owner-notice-states-pending-and-no-authority",
+  "AS-47/recovery-review-states-lifecycle-only-operations",
+  "AS-47/recovery-review-shows-each-grants-facts",
+] as const;
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
 const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
 
@@ -96,6 +105,11 @@ for (const scenario of [
     if ((WRAPPER_PROVEN as readonly string[]).includes(scenario.caseId)) {
       const normal = await runCase(scenario, makeContext(createTarget(), []));
       assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
+      return;
+    }
+    if ((READING_PROVEN as readonly string[]).includes(scenario.caseId)) {
+      const normal = await runCase(scenario, makeContext(createTarget(), []));
+      assert.notEqual(legacyOutcomeName(normal.outcome), "fail", legacyDetail(normal));
       return;
     }
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));

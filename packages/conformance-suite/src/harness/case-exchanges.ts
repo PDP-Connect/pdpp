@@ -19,7 +19,7 @@ import type {
   RecordedWire,
 } from "../report/result.ts";
 import { WIRE_BODY_LIMIT } from "../report/result.ts";
-import { capturedExchangeEvidence } from "./http.ts";
+import { capturedExchangeEvidence, keepingRequestUrl } from "./http.ts";
 import type { CapturedExchange } from "./http-evidence-shape.ts";
 import { KEPT_CREDENTIAL_NAMES, wireBodyText, wireHeaderValue, wireTarget } from "./wire-redaction.ts";
 
@@ -466,11 +466,14 @@ export function withRecordedExchanges(
       return row;
     }
     const [match] = unused.splice(at, 1);
-    return row.wire || !match?.wire ? row : { ...row, wire: match.wire };
+    return row.wire || !match?.wire ? row : keepingRequestUrl(row, { ...row, wire: match.wire });
   });
   return capKeepingDeciding([
     ...own,
-    ...unused.map((exchange): Evidence => (decidingRows.has(exchange) ? exchange : { appended: true, ...exchange })),
+    ...unused.map(
+      (exchange): Evidence =>
+        decidingRows.has(exchange) ? exchange : keepingRequestUrl(exchange, { appended: true, ...exchange })
+    ),
   ]);
 }
 

@@ -128,7 +128,9 @@ test("lifecycle answer headers are parsed, not matched as substrings", async () 
 test("a wrong token kind in the second exchange fails binding even without companion evidence", async () => {
   const fixture = await startClientFixture(undefined, confidential, undefined, undefined, { clock: () => CLOCK });
   try {
-    assert.equal(legacyOutcomeName((await run(BINDING, fixture.tokenLifecycle))["AS-9"]), "not-verified");
+    // Core 1333 requires a refusal of two data-access details without a companion credential, and nothing requires one
+    // that has a companion to accept, so the refusal decides AS-9 on its own (the case's comment cites 23b4c66995).
+    assert.equal((await run(BINDING, fixture.tokenLifecycle))["AS-9"], "pass");
     let received = 0;
     const altered: TokenLifecycleFamily = {
       ...fixture.tokenLifecycle,

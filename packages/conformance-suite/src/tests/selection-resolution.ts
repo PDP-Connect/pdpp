@@ -669,6 +669,8 @@ function lockedRefusalArm(locked: readonly LockedOwnerControl[], evidence: reado
           coreLine: 1250,
           condition: "Narrowing a retained stream below its minimum is something the AS MAY let the owner do",
         },
+        recordEvidenceGap:
+          "A deciding observation of a refusal after a minimum field is removed; the owner page locks every minimum field, so none can be removed here.",
         evidence: locked.map((row) => ({
           source: row.page === null ? "the owner page (no page was saved)" : `saved owner page ${row.page}`,
           observation: `${row.stream}.${row.field}: ${row.outcome} (checkbox disabled and checked, labelled Required)`,

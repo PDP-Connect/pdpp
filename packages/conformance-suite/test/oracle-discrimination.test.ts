@@ -210,7 +210,7 @@ describe("negative oracles discriminate conforming from violating targets", () =
       assert.equal(
         legacyOutcomeName(violating.outcome),
         "fail",
-        `${caseId} did not fail against a target with defect "${defect}". The oracle cannot distinguish a conforming target from a violating one, so its passes carry no evidence.`
+        `${caseId} did not fail against a target with defect "${defect}". The oracle cannot distinguish a conforming target from a violating one, so its passes carry no evidence. Detail: ${legacyDetail(violating)}`
       );
       assert.ok(
         (legacyDetail(violating).length ?? 0) > 0,
@@ -1357,9 +1357,11 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
       }
     });
 
-    it("is unsupported, not passed, for a direct 200", async () => {
+    // Core 2372 binds the Location and no-store duties to a 302 only, so a direct 200 shows the duty absent (Not
+    // applicable with that condition), not a pass and not an unverified duty.
+    it("is not applicable, not passed, for a direct 200", async () => {
       const result = await runBlobCase("correct", false, CASE_ID);
-      assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+      assert.equal(legacyOutcomeName(result.outcome), "not-applicable", legacyDetail(result));
     });
   });
 
