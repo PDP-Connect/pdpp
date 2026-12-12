@@ -18,9 +18,11 @@ import type { ConformanceCase } from "../src/harness/runner.ts";
 import { makeContext, pass, runCases, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "../src/tests/owner-lifecycle-authority.ts";
 
 const LIMIT_MS = 300;
 const TIMED_OUT = /timed out after 0\.3 s/u;
+const TIMED_OUT_DECLARED = /timed out after 3 s/u;
 
 const adapter = {
   targetId: "time-limit",
@@ -139,6 +141,25 @@ describe("per-case time limit", () => {
       next.every((result) => !TIMED_OUT.test(JSON.stringify(result))),
       JSON.stringify(next)
     );
+  });
+
+  it("a case that declares a longer honest wait runs under its own limit, not the generic one", async () => {
+    const [first] = AUTHORIZATION_CASES;
+    assert.ok(first);
+    const families = { families: { authorization: createAuthorizationStandIn() } };
+    const slow = { ...first, timeLimitMs: LIMIT_MS * 10, run: () => new Promise<never>(() => undefined) };
+    const started = Date.now();
+    const results = await runFamilyAssertions(slow, families);
+    assert.ok(Date.now() - started >= LIMIT_MS * 10 - 50, "the declared limit, not the generic one, applied");
+    for (const result of results) {
+      assert.ok("reason" in result && result.reason);
+      assert.match(result.reason.text, TIMED_OUT_DECLARED);
+    }
+    // The one-hour quota case waits as long as the token it asks for lives (2 h 10 min), so it never stops at 400 s.
+    const quota = OWNER_LIFECYCLE_AUTHORITY_CASES.find(({ caseId }) =>
+      caseId.endsWith("/lifecycle-query-quota-admits-one-per-client-and-grant")
+    );
+    assert.equal(quota?.timeLimitMs, (2 * 60 * 60 + 600) * 1000);
   });
 
   it("a case inside the limit is unaffected, and the clock stops once ended", async () => {

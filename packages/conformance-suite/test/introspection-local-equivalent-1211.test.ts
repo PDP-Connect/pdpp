@@ -147,16 +147,15 @@ test("a stored grant with no required_fields at all is the reader's pre-lock sha
   // Without the co-located declaration the reader case is not run.
   assert.equal((await outcomes(READER, undefined, false))[""], "not-run");
   const clean = await outcomeRows(CONTEXT);
-  // RS-30a and RS-30b keep the measured arms as an observed pass; only the missing-list part waits for a statement.
+  // RS-30a and RS-30b are measured in full: the missing-list arm is the same isolated-control read as 8.3-15.
   for (const id of ["RS-30a", "RS-30b"]) {
-    assert.equal(clean[id]?.outcome, "not-run", id);
-    assert.equal(clean[id]?.observedPass, true, id);
+    assert.equal(clean[id]?.outcome, "pass", id);
   }
-  for (const id of ["RS-30a", "RS-30b"]) {
-    assert.match(String(clean[id]?.reason?.code), /^input:/, id);
-  }
-  // A seeded floor fault on a measured arm still fails RS-30b: the statement covers only the missing-list part.
+  // A seeded floor fault on a malformed arm, or on the missing-list arm, fails RS-30b.
   assert.equal((await outcomes(CONTEXT, "8.3-14"))["RS-30b"], "fail");
+  const served = await outcomes(CONTEXT, "8.3-15");
+  assert.equal(served["RS-30a"], "fail");
+  assert.equal(served["RS-30b"], "fail");
 });
 
 test("a current grant with one StreamGrant missing required_fields is refused 403 grant_invalid (8.3-15, isolated control)", async () => {
