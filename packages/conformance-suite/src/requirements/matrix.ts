@@ -5291,12 +5291,12 @@ const SECTION_6: readonly ClauseEntry[] = [
       "authorization-server": {
         scope: "statement",
         reason:
-          "Whether the minimum decision reads completeness or collection status is internal; the AS must state the inputs its decision reads.",
+          "Record presence is measured: AS-53/empty-stream-permission-minimum reads zero records through the owner's own read before the approval and the exact minimum still issues. Whether the decision reads collection status or data completeness is internal where the deployment exposes no readable status; the AS must state that its decision reads neither.",
       },
     },
     caseIds: ["AS-53/empty-stream-permission-minimum", "AS-53/minimum-ignores-collection-completeness"],
     gapNote:
-      "The tested empty stream still issues the allowed minimum. Review the decision trace for independence from collection status and completeness, and compare those fixture states separately.",
+      "Record presence is observed on an owner-read empty stream. Collection status and data completeness need a readable per-stream status before and after a completion; AS-53/minimum-ignores-collection-completeness is Not run without one.",
   },
   {
     clauseId: "6.15-19",
