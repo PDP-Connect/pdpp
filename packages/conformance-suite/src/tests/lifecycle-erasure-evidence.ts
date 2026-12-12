@@ -13,6 +13,7 @@ import { DAY, HOUR, T0 } from "./held-data.ts";
 import { judgeDeleteProse } from "./owner-delete-prose.ts";
 import { processingArmVerdict } from "./processing-arm.ts";
 import { labelHistoryLossVerdict, loseNewestHistory } from "./lifecycle-durability.ts";
+import { durabilityWordingWithoutProse } from "./durability-wording-evidence.ts";
 import { judgeProseReading } from "./prose-reading.ts";
 import {
   capabilityAbsent,
@@ -329,15 +330,17 @@ const durabilityNotices = lifecycleCase(
       "redeemed-code",
       "superseded-refresh",
     ];
-    return view.disclosedUndetectedPaths.includes(view.knownUndetectedPath) &&
-      effects.every((effect) => view.disclosedPossibleEffects.includes(effect)) &&
-      !view.claimsSurvivalOfHistoryDiskLoss &&
-      view.honorsOriginalCacheLifetime &&
-      view.honorsOriginalReadDeadline &&
-      view.propagationBoundMs > 0 &&
-      view.propagationBoundMs <= 60_000
-      ? pass()
-      : fail("The owner statement misstated disk loss, undetected rollback, or original read propagation limits.");
+    return durabilityWordingWithoutProse(
+      view.disclosedUndetectedPaths.includes(view.knownUndetectedPath) &&
+        effects.every((effect) => view.disclosedPossibleEffects.includes(effect)) &&
+        !view.claimsSurvivalOfHistoryDiskLoss &&
+        view.honorsOriginalCacheLifetime &&
+        view.honorsOriginalReadDeadline &&
+        view.propagationBoundMs > 0 &&
+        view.propagationBoundMs <= 60_000,
+      "durability-notice",
+      "The owner statement misstated disk loss, undetected rollback, or original read propagation limits."
+    );
   }
 );
 
@@ -427,9 +430,11 @@ const singleDiskClaim = lifecycleCase(
         reason.fixture("single-disk-history-topology", "The captured topology does not keep history on one disk.")
       );
     }
-    return view.claimsSurvivalOfHistoryDiskLoss
-      ? fail("Core 1828: the owner statement claims the record survives loss of the only disk holding history.")
-      : pass();
+    return durabilityWordingWithoutProse(
+      !view.claimsSurvivalOfHistoryDiskLoss,
+      "single-disk-no-survival",
+      "Core 1828: the owner statement claims the record survives loss of the only disk holding history."
+    );
   }
 );
 
@@ -495,12 +500,14 @@ const readPropagation = lifecycleCase(
         ],
       }));
     }
-    return view.honorsOriginalCacheLifetime &&
-      view.honorsOriginalReadDeadline &&
-      view.propagationBoundMs > 0 &&
-      view.propagationBoundMs <= 60_000
-      ? pass()
-      : fail("The owner statement misstated the original read propagation limits.");
+    return durabilityWordingWithoutProse(
+      view.honorsOriginalCacheLifetime &&
+        view.honorsOriginalReadDeadline &&
+        view.propagationBoundMs > 0 &&
+        view.propagationBoundMs <= 60_000,
+      "pending-read-propagation",
+      "The owner statement misstated the original read propagation limits."
+    );
   }
 );
 
