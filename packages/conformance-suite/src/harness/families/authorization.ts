@@ -68,6 +68,11 @@ export interface AuthorizationReview {
     readonly claimRegister?: "enforcement" | "separate" | null;
     /** Whether the page keeps the data container apart from the other consent categories (Core 1069). */
     readonly dataContainer?: "distinct" | "merged" | null;
+    /**
+     * Whether the page keeps the client's structured policy declarations apart from the protocol-enforced terms, rather
+     * than presenting what the client declares as terms the server enforces (Core 1069).
+     */
+    readonly policyRegister?: "enforcement" | "separate" | null;
     readonly independentRecipient?: {
       readonly preventionPromised: boolean;
       readonly restrictionShown: boolean;
