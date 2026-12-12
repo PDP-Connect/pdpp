@@ -138,9 +138,20 @@ function identifies(parent: RecordIdentity, url: URL, streamsUrl: URL): boolean 
   );
 }
 
+/**
+ * The records an expanded relation carries. A has-many relation is a list envelope `{ object: "list", data, has_more }`,
+ * a has-one relation is one record or null; a bare array is read as the same list of records.
+ */
+function relationValues(value: unknown): unknown[] {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  const envelope = value as { object?: unknown; data?: unknown } | null | undefined;
+  return envelope?.object === "list" && Array.isArray(envelope.data) ? envelope.data : [value];
+}
+
 function related(parent: RecordIdentity, relation: string): { records: RecordIdentity[]; invalidInstance: boolean } {
-  const value = parent.expanded?.[relation];
-  const records = (Array.isArray(value) ? value : [value])
+  const records = relationValues(parent.expanded?.[relation])
     .map(record)
     .filter((row): row is RecordIdentity => row !== undefined);
   return { records, invalidInstance: records.some((row) => row.instance !== parent.instance) };
@@ -167,7 +178,8 @@ function ownerListChild(
   }
   const matchingParent = page.data.map(record).find((row) => row && sameRecord(row, parent));
   const relationValue = matchingParent?.expanded?.[relation];
-  const child = record(Array.isArray(relationValue) && relationValue.length === 1 ? relationValue[0] : relationValue);
+  const values = relationValues(relationValue);
+  const child = record(values.length === 1 ? values[0] : relationValue);
   return child?.instance === parent.instance ? child : undefined;
 }
 
