@@ -4,6 +4,7 @@
 import { stop } from "../harness/case-stop.ts";
 import { describeResourceExchange } from "../harness/families/resources.ts";
 import { requestCore } from "../harness/http.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { defineCase, grantOf, Observation, object } from "./resource-family-kit.ts";
 
 /** The most identical protected reads one grant makes before the case reports the refusal as not exercised. */
@@ -12,7 +13,8 @@ const BURST_BOUND = 150;
 /**
  * Core's error table names the answer to "too many requests". A product that never limits reads never gives it,
  * so the case sends a bounded burst of identical reads on one disposable grant and judges the first 429 it gets.
- * No 429 inside the bound shows nothing about the answer, so the case is Not run, never a pass.
+ * A burst the product admits whole imposes no limit within the bound: the record's condition is then shown false and
+ * the case reads Not applicable, with the bound stated. It is never a pass.
  */
 function rateCase(record: "8.L2431a" | "8.L2431b", slug: string) {
   return defineCase(slug, [record], async (family) => {
@@ -36,10 +38,24 @@ function rateCase(record: "8.L2431a" | "8.L2431b", slug: string) {
       refusal = await requestCore(family.queryBase, location, { token });
     }
     if (refusal.status === 200) {
-      throw stop.fixture(
-        "limiter-not-reached-in-burst",
-        `The target admitted ${BURST_BOUND} identical protected reads of one grant and never answered HTTP 429, so the rate-limit refusal was not exercised.`
-      );
+      // Core 2431 answers "Too many requests"; Core never requires an RS to limit reads (Core 1023 only lets it). A burst
+      // far above anything this product documents that is admitted whole shows the RS imposed no limit on the grant,
+      // so the answer has no occasion to arise. The bound is stated: a limiter set above it is not ruled out.
+      const { trigger } = requirementRecord(record);
+      if (trigger.kind !== "core-condition") {
+        throw new Error(`${record} no longer conditions on too many requests.`);
+      }
+      return {
+        outcome: "not-applicable",
+        condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+        evidence: [
+          {
+            source: `${BURST_BOUND} identical GET ${location} reads with one client grant`,
+            observation: `Every one of the ${BURST_BOUND} reads was admitted with HTTP 200 and none was answered HTTP 429: the RS limited nothing within that bound, so there was no "too many requests" answer to give (measured). A limit set above ${BURST_BOUND} reads is not ruled out.`,
+          },
+        ],
+        exchanges: [control.evidence, refusal.evidence],
+      };
     }
     if (refusal.status !== 429) {
       throw stop.rerun(
