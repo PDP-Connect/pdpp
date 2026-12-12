@@ -345,11 +345,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
     "8.L2195f":
       "no control runs two collections in a known order, so a later collection never moving a client's value backwards is not observed",
   },
-  // 9cd6390b10 returned AS-34d to this case as Not run (TARGET_INPUTS names the input); the case itself must still name it.
-  "AS-34a/authorization-family-localized-display-binding": {
-    "AS-34d":
-      "needs adapter evidence of display text an earlier consent step showed (its text and language), to compare with the final re-display and the retained consent evidence; a client-side grant cannot show what an earlier step displayed",
-  },
 };
 
 /**
