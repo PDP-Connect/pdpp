@@ -754,7 +754,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1431,
+      condition: "an OpenID Connect ID Token that the AS issues to the client",
+    },
     text: "Sets ID Token `sub` to the authenticated person's identifier, which is a grantor's identifier when a representative authenticates.",
   },
   {

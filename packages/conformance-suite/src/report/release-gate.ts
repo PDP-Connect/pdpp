@@ -21,7 +21,6 @@ export type SuiteOwnedReason = "suite-gap" | "suite-fixture" | "pending-decision
 export const PENDING_SUITE_DECISIONS: Readonly<Record<string, string>> = {
   "6.5-4":
     "Core 1083 is a SHOULD with no stated condition on its own line; decide the condition or leave it unconditional.",
-  "AS-29c": "Split: the pairwise `sub` clause is unconditional, the grantor clause needs representative approval.",
   "RS-11b": "Split: cursor binding to a contract is conditional, enforcement independent of the contract is not.",
   "RS-23d":
     "Split: instance_id in tombstones, cursors and single reads is observable with one instance; the (instance, key) tie-break is not.",
