@@ -283,6 +283,41 @@ function judge(label: string, from: Observation, responses: readonly PdppRespons
 }
 
 /**
+ * Core 2193 permits, and does not require, `last_failure_at` in an owner freshness entry (8.10-10, a MAY whose own
+ * condition is the owner response carrying it). Two decoded HTTP 200 owner reads (stream metadata and a sync page)
+ * where no freshness entry carries the member show that this deployment does not use the permission (measured).
+ */
+function ownerFailureTimeUnused(
+  metadata: PdppResponse,
+  page: PdppResponse,
+  freshnessArrays: number
+): AssertionOutcome | undefined {
+  const decoded =
+    metadata.status === 200 &&
+    page.status === 200 &&
+    Object.keys(object(metadata.json)).length > 0 &&
+    Array.isArray(object(page.json).data);
+  const { trigger } = requirementRecord("8.10-10");
+  if (!decoded || trigger.kind === "unconditional") {
+    return undefined;
+  }
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      {
+        source: "Owner stream metadata and owner sync page",
+        observation:
+          freshnessArrays === 0
+            ? "Both owner reads returned 200 and neither carries a `freshness` member, so no owner entry carries `last_failure_at`."
+            : "Both owner reads returned 200 and no owner freshness entry carries `last_failure_at`.",
+      },
+    ],
+    exchanges: [metadata.evidence, page.evidence],
+  };
+}
+
+/**
  * The owner's view: freshness names the owner instance handles (8.L2183a). When last_failure_at is
  * used, the conditional table shape under Core 2185 is separate from permission to include it (8.10-10).
  */
@@ -335,6 +370,10 @@ async function ownerFreshness(family: ResourcesFamily): Promise<{
       .map((entry) => ({ surface, value: entry.last_failure_at }))
   );
   if (stated.length === 0) {
+    const unused = ownerFailureTimeUnused(metadata, page, listed.length);
+    if (unused) {
+      return { sameIds: same.outcome(), failure: unused };
+    }
     failure.unresolved("An owner freshness entry that carries last_failure_at");
   }
   for (const { surface, value } of stated) {
@@ -412,7 +451,9 @@ const instancesCase: FamilyCase<"resources"> = {
             [listing, metadata, page]
           );
         }
-        return { byRecord: { ...absent.byRecord, "8.L2193a": failureTime.outcome() } };
+        // 8.10-10 is the owner's permission, decided by the owner's own reads, not by client absence.
+        const owner = await ownerFreshness(family);
+        return { byRecord: { ...absent.byRecord, "8.L2193a": failureTime.outcome(), "8.10-10": owner.failure } };
       }
       const responses = carried.map(({ response }) => response);
       const listed = arraysOf(carried);

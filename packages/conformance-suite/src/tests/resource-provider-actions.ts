@@ -256,7 +256,9 @@ async function refusedActionsDoNotUseDataGrant(family: ResourcesFamily) {
   const path = `${collection}/${encodeURIComponent(records.deletable)}`;
   const query = instanceQuery(family, servedHandle(approved, instances.first));
   const read = () => seen.get(family, path, { token, query });
-  const list = () => seen.get(family, collection, { token, query: { ...query, limit: "100" } });
+  // Core 2228: the client-token list surface is limit, cursor, order, fields and changes_since; `instance_id` selects
+  // a record's instance only on a single-record request (Core 2336). The grant lists one handle, so the list needs none.
+  const list = () => seen.get(family, collection, { token, query: { limit: "100" } });
   const before = await read();
   const listBefore = await list();
   const json = { "content-type": "application/json" };
