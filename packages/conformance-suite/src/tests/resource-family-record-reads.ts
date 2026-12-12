@@ -20,7 +20,7 @@ const missingFixture: Readonly<Record<string, string>> = {
   "RS-7c": "a frozen client grant and comparable owner fields and view over editable records",
   "RS-18e": "a storage redirect with independent verification and delayed authenticated introspection",
   "RS-20b": "retained sync horizons, a retention clock and controlled history loss",
-  "RS-21c": "comparable cursor reads, a controlled clock and writes outside the sampled scope",
+  "RS-21c": "comparable cursor reads, a restricted owner scope and writes outside the sampled scope",
   "RS-23b": "local and foreign-source references with independently visible targets",
   "RS-23f": "a blob, a record spanning owner and client scopes, and a disposable owner delete",
   "RS-30d": "a sparse sync over a frozen field floor with edit and deletion controls",

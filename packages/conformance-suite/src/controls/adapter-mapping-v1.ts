@@ -11,6 +11,7 @@ export type AdapterDispositionV1 = ControlNameV1 | "suite fixture" | "drop: whit
 /** Migration inventory only. Nothing in the old call path reads this table. */
 export const ADAPTER_CONTROL_MAPPING_V1 = {
   absenceProbes: "suite fixture",
+  answeringBuild: "deployment",
   answersInProcess: "drop: white-box",
   applicability: "deployment",
   "authorization.approve": "owner-review",

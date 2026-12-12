@@ -3,6 +3,7 @@
 //
 // The suite: the set of cases, and the run that turns a target into a report.
 
+import { measureAnsweringBuild } from "./harness/answering-build.ts";
 import type { GuidedCapabilityAnswers, GuidedItem } from "./cli/guided-start-catalog.ts";
 import { guidedDeselection } from "./cli/guided-start-catalog.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
@@ -688,11 +689,19 @@ async function assembleRun({
     ...(report.target.subject && { subjectPinDigest: subjectSha256(report.target.subject) }),
   };
   const assessedReport = withAssessedRecords(report, assessment);
+  // Once per run, while the server still runs: the build it reports against the run's declared build.
+  const answering = adapter.answeringBuild
+    ? (await measureAnsweringBuild(adapter.answeringBuild.healthUrl, adapter.answeringBuild.declared)).comparison
+    : undefined;
   const family = observed?.family ?? [];
   const selected = rerun?.caseIds ?? options.group;
   const ranFamily = family.filter(({ caseId }) => !selected || selected.family.has(caseId));
   return {
-    report: capabilityConsistency ? { ...assessedReport, capabilityConsistency } : assessedReport,
+    report: {
+      ...assessedReport,
+      ...(capabilityConsistency && { capabilityConsistency }),
+      ...(answering && { answeringBuild: answering }),
+    },
     ...(assessment && { assessment }),
     observations: {
       legacy,

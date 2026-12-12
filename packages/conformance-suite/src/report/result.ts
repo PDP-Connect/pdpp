@@ -18,6 +18,7 @@
 //     observed. Conferring status is the technical committee's act under
 //     GOVERNANCE.md Section 5, and no output of this suite substitutes for it.
 
+import type { BuildComparison } from "../harness/answering-build.ts";
 import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import { redactCredentials } from "../harness/adapter.ts";
 import type { ControlCall } from "../harness/control-calls.ts";
@@ -1467,6 +1468,11 @@ export interface ClauseCoverage {
 }
 
 export interface ConformanceReport {
+  /**
+   * Once per run: the build the server under test reported in its health reply, against the build the run declares it
+   * measured. Holds for every record of the report. Absent when the target names neither.
+   */
+  readonly answeringBuild?: BuildComparison;
   /** An optional worksheet consistency diagnostic, outside every Core coverage count. */
   readonly capabilityConsistency?: ReturnType<typeof capabilityConsistencyReport>;
   /** Cases for clauses with no Section 9 item. */
