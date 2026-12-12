@@ -188,18 +188,17 @@ function observeExchange(
       observation: [...facts, ...decoded].join("; "),
       ...(exchange !== undefined && played ? { playedEntry: played.missing } : {}),
       unavailableEntry,
-      decisive:
-        isRedirectStatus(response.status)
-          ? (route === "authorization" && facts.includes("non-callback redirect")) ||
-            (facts.includes("registered callback") &&
-              (facts.includes("callback code present") || facts.includes("callback error present")))
-          : response.status >= 200 &&
-            response.status < 500 &&
-            response.status !== 408 &&
-            response.status !== 429 &&
-            (decoded.includes("error present") ||
-              (route === "pushed authorization request" && decoded.includes("request_uri present")) ||
-              (route === "token" && decoded.includes("access_token present"))),
+      decisive: isRedirectStatus(response.status)
+        ? (route === "authorization" && facts.includes("non-callback redirect")) ||
+          (facts.includes("registered callback") &&
+            (facts.includes("callback code present") || facts.includes("callback error present")))
+        : response.status >= 200 &&
+          response.status < 500 &&
+          response.status !== 408 &&
+          response.status !== 429 &&
+          (decoded.includes("error present") ||
+            (route === "pushed authorization request" && decoded.includes("request_uri present")) ||
+            (route === "token" && decoded.includes("access_token present"))),
     }))
   );
   return response;
@@ -570,9 +569,9 @@ export async function oauth(
 }
 
 /** Express a direct authorization response in the shape of a pushed-request response. */
-function pushedShape(response: Response, client: AuthorizationFamily["client"]): Response {
+export function pushedShape(response: Response, client: AuthorizationFamily["client"]): Response {
   const location = response.headers.get("location");
-  if (response.status !== 302 || !location) {
+  if (!(isRedirectStatus(response.status) && location)) {
     return response;
   }
   const url = new URL(location, client.redirectUri);
@@ -630,7 +629,9 @@ async function refusedBeforeReview(
     const errorCode = isReportableErrorCode(body?.error) ? (body?.error as string) : undefined;
     return { status: response.status, ...(errorCode && { errorCode }), hasLocation: false };
   }
-  const callbackUrl = isRedirectStatus(response.status) ? registeredCallback(location, client.redirectUri, response) : undefined;
+  const callbackUrl = isRedirectStatus(response.status)
+    ? registeredCallback(location, client.redirectUri, response)
+    : undefined;
   const error = callbackUrl?.searchParams.get("error");
   if (callbackUrl && error !== null && !callbackUrl.searchParams.has("code")) {
     // A direct request is refused with a redirect to the client carrying the error: the same answer, in the shape of 400.
@@ -817,7 +818,7 @@ export interface RefusalDecisions {
   readonly controlsAccepted: readonly boolean[];
   /**
    * A valid control a direct entry answered with something that is no authorization response (RFC 6749 §3.1, §4.1.2): an
-   * HTTP 204, or a 302 with no Location. Only the record whose duty is to accept the controls fails on it.
+   * HTTP 204, or a redirect status with no Location. Only the record whose duty is to accept the controls fails on it.
    */
   readonly controlsMalformed?: readonly (string | undefined)[];
   /** A directly observed, bound public refusal of a valid control, not a failure to obtain an answer. */
@@ -838,7 +839,10 @@ export interface RefusalDecisions {
 /** The answer a direct entry gave that is not an authorization response: no redirect to follow and no page for the owner. */
 function malformedEntry(sent: Sent, evidence: Early): string | undefined {
   const first = sent.entry.viaPar ? undefined : evidence.responses[0];
-  if (first?.status === 204 || (first !== undefined && isRedirectStatus(first.status) && !first.headers.has("location"))) {
+  if (
+    first?.status === 204 ||
+    (first !== undefined && isRedirectStatus(first.status) && !first.headers.has("location"))
+  ) {
     return `the ${sent.entry.name} answered HTTP ${first.status}${first.status === 204 ? "" : " with no Location"}, which is neither a redirect to follow nor the page the owner sees (RFC 6749 §3.1, §4.1.2)`;
   }
   return undefined;
@@ -1114,7 +1118,8 @@ function observedPublicAnswer(family: AuthorizationFamily, sent: Sent, evidence:
   const initialPush = sent.entry.viaPar && evidence.responses.length === 1 && response === sent.response;
   const location = response.headers.get("location");
   const destination = sent.registeredRedirectUri ?? family.client.redirectUri;
-  const matched = isRedirectStatus(response.status) && location ? registeredCallback(location, destination, response) : undefined;
+  const matched =
+    isRedirectStatus(response.status) && location ? registeredCallback(location, destination, response) : undefined;
   if (matched) {
     return Promise.resolve(observedCallbackAnswer(matched.searchParams, sent.state, initialPush));
   }
@@ -1607,10 +1612,7 @@ export function entryPointsOf(client: Oauth): readonly EntryPoint[] {
     ...(client.directRequests ? [{ name: "authorization request", viaPar: false }] : []),
   ];
   if (entries.length === 0) {
-    throw stop.input(
-      INPUT.httpTarget,
-      NO_ENTRY_POINT
-    );
+    throw stop.input(INPUT.httpTarget, NO_ENTRY_POINT);
   }
   return entries;
 }
@@ -1751,7 +1753,8 @@ async function followToOwner(
       // The owner's review showed no review and the client's browser, taking the page's way back, landed on the registered
       // callback carrying access_denied: the owner's review refused the request, as when its route answers an error.
       const callbackLocation = terminal.headers.get("location");
-      const callbackUrl = callbackLocation === null ? undefined : URL.parse(callbackLocation, family.client.redirectUri);
+      const callbackUrl =
+        callbackLocation === null ? undefined : URL.parse(callbackLocation, family.client.redirectUri);
       if (
         result === "other" &&
         isRedirectStatus(terminal.status) &&
@@ -1785,7 +1788,12 @@ async function followToOwner(
     }
     // The owner's review answered the request with a client error and showed no review: the product's own answer to
     // the owner, with nothing released to the client. It is recorded as a decision, not a missing step.
-    if (error instanceof ProductAnswer && error.member === "authorization.review" && error.status >= 400 && error.status < 500) {
+    if (
+      error instanceof ProductAnswer &&
+      error.member === "authorization.review" &&
+      error.status >= 400 &&
+      error.status < 500
+    ) {
       return { hop: "review-refused", responses, said: `HTTP ${error.status} at the owner's review` };
     }
     const missing = stopOutcomeOf(error);
