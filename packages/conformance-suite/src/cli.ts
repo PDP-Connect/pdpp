@@ -119,7 +119,7 @@ Options:
   --target <t>       One of:
                        "self-test"  the suite's bundled in-process stand-ins (former name "reference")
                        "self-test-client"  the suite's own reference client, for the client role
-                       "self-test-client-faulty[:<family>]"  the same client with seeded faults, which the client cases must catch
+                       "self-test-client-faulty[:<family-or-defect>]"  the same client with seeded faults
                        a .json path  an HTTP target config (see README)
                        a module path whose default export returns a TargetAdapter
   --json <path>      Write the machine-readable report to this path.

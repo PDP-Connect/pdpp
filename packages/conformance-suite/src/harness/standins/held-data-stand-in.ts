@@ -129,10 +129,7 @@ export function createHeldDataStandIn(forced: readonly string[] = []): HeldDataS
           active
         ),
         openDiscoveredReader: openDiscoveredReaderWith(active),
-        openIssuerBoundClient: openIssuerAppWith(
-          active,
-          options.caseId === "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant"
-        ),
+        openIssuerBoundClient: openIssuerAppWith(active),
         authorizationResultSources: STAND_IN_RESULT_SOURCES,
         openRecordReader:
           options.reader === "authorization-result" ? openResultReaderWith(active) : openRecordReaderWith(active),

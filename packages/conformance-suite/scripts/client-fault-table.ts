@@ -3,29 +3,41 @@
 
 // Which client passes of the conforming self-test an actual fault turns into a failure.
 //
-//   node --import tsx scripts/client-fault-table.ts <runs-dir> > targets/self-test-client.faults.tsv
+// Run from the package directory. The supplied directory holds the generated assessments.
+//   node --import tsx scripts/client-fault-table.ts <runs-dir> [jobs] > targets/self-test-client.faults.tsv
 //
-// `<runs-dir>` holds one directory per run, each with the assessment.json the suite wrote: `conforming`
-// (`--target self-test-client`) and one directory per fault family (`--target self-test-client-faulty:<family>`).
-// For every client record that passes on the conforming run, the table says whether any family makes that
-// record FAIL, and which. A pass that no family turns into a failure reads "cannot fail": the suite has not
-// shown that check can catch a defect, so it goes to review. `unrun-on` lists families under which the record
-// stops being a pass without failing (a control no longer completes); that is not a catch.
-import { readdirSync, readFileSync } from "node:fs";
+// For every clean pass, list the individual defects that make it fail. A verdict that stops being
+// a pass without failing (for example a control that no longer completes) goes in unrun_on.
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AssessmentReport } from "../src/report/result.ts";
+import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
+import { SelfTestClientAdapter } from "../src/targets/self-test-client.ts";
+import { CLIENT_SINGLE_DEFECTS } from "../src/targets/self-test-client-faults.ts";
 
-const runsDir = process.argv[2] ?? "";
-if (!runsDir) {
-  throw new Error("usage: client-fault-table.ts <runs-dir>");
+const [runsDir, jobsText = "1"] = process.argv.slice(2);
+const jobs = Number(jobsText);
+if (!runsDir || !Number.isSafeInteger(jobs) || jobs < 1) {
+  throw new Error("usage: client-fault-table.ts <runs-dir> [jobs]");
+}
+
+async function run(dir: string, defect?: string) {
+  const createClientTarget = () => new SelfTestClientAdapter(defect === undefined ? [] : [defect], defect);
+  const { assessment } = await runAssessedSuite(createClientTarget(), ALL_CASES, { createClientTarget }, true);
+  if (!assessment) {
+    throw new Error(`The client self-test did not produce an assessment for ${dir}.`);
+  }
+  const work = join(runsDir, dir);
+  mkdirSync(work, { recursive: true });
+  writeFileSync(join(work, "assessment.json"), `${JSON.stringify(assessment, null, 2)}\n`, { mode: 0o600 });
+  return records(assessment);
 }
 
 interface Row {
   readonly cases: readonly string[];
   readonly verdict: string;
 }
-function records(dir: string): Map<string, Row> {
-  const assessment: AssessmentReport = JSON.parse(readFileSync(join(runsDir, dir, "assessment.json"), "utf8"));
+function records(assessment: AssessmentReport): Map<string, Row> {
   const rows = new Map<string, Row>();
   for (const row of assessment.records) {
     if (row.state === "selected") {
@@ -38,21 +50,32 @@ function records(dir: string): Map<string, Row> {
   return rows;
 }
 
-const conforming = records("conforming");
-const families = readdirSync(runsDir, { withFileTypes: true })
-  .filter((entry) => entry.isDirectory() && entry.name !== "conforming" && entry.name !== "all-faults")
-  .map((entry) => entry.name)
-  .toSorted();
-const faulty = new Map(families.map((family) => [family, records(family)]));
+const conforming = await run("conforming");
+const defects = CLIENT_SINGLE_DEFECTS;
+const faulty = new Map<string, ReturnType<typeof records>>();
+async function recordFault(defect: string) {
+  try {
+    faulty.set(defect, await run(defect, defect));
+  } catch (error) {
+    console.error(`Unable to assess ${defect}:`, error);
+  }
+}
+for (let start = 0; start < defects.length; start += jobs) {
+  // biome-ignore lint/performance/noAwaitInLoops: bound the number of simultaneous client targets.
+  await Promise.all(defects.slice(start, start + jobs).map(recordFault));
+}
+if (faulty.size !== defects.length) {
+  throw new Error(`${defects.length - faulty.size} single-defect runs did not produce an assessment.`);
+}
 
 const lines = ["record\tcases\tfails_on_a_fault\tfails_on\tunrun_on"];
 for (const [id, row] of [...conforming].toSorted(([a], [b]) => a.localeCompare(b, "en"))) {
   if (row.verdict !== "pass") {
     continue;
   }
-  const failing = families.filter((family) => faulty.get(family)?.get(id)?.verdict === "fail");
-  const unrun = families.filter((family) => {
-    const verdict = faulty.get(family)?.get(id)?.verdict;
+  const failing = defects.filter((defect) => faulty.get(defect)?.get(id)?.verdict === "fail");
+  const unrun = defects.filter((defect) => {
+    const verdict = faulty.get(defect)?.get(id)?.verdict;
     return verdict !== undefined && verdict !== "pass" && verdict !== "fail";
   });
   lines.push(

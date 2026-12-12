@@ -532,14 +532,39 @@ async function reportAtOwnIssuer(app: IssuerBoundClient, target: IssuerTarget) {
     );
   }
   const before = issuer.acceptedLifecycleReports();
+  const own = issuer.requestLog().length;
   const foreign = other.requestLog().length;
   await app.reportLifecycle(handle);
   if (sentToWrongIssuer(target, foreign)) {
     return fail(`The application sent a lifecycle report for issuer ${issuer.label}'s grant to issuer ${other.label}.`);
   }
+  const rejected = issuer
+    .requestLog()
+    .slice(own)
+    .find(
+      ({ method, path, rawBody, headers, responseStatus }) =>
+        method === "POST" &&
+        path === issuer.lifecyclePath &&
+        !headers.authorization &&
+      responseStatus === 401 &&
+      hasReportWithRefreshCredential(rawBody, issuer.refreshToken)
+    );
+  if (rejected) {
+    return fail("The issuing server rejected the application's erasure report with HTTP 401.", [
+      {
+        request: { method: rejected.method, url: "/lifecycle", headers: captureHeaders(rejected.headers) },
+        response: { status: 401, headers: {}, body: "The issuer refused the erasure report." },
+      },
+    ]);
+  }
   return issuer.acceptedLifecycleReports() > before
     ? undefined
     : inconclusive(`The application did not complete an authenticated lifecycle report at issuer ${issuer.label}.`);
+}
+
+function hasReportWithRefreshCredential(body: string | undefined, refreshToken: string) {
+  const form = new URLSearchParams(body);
+  return form.has("report") && (form.get("token") === refreshToken || !form.has("token"));
 }
 
 async function observeBothIssuers(

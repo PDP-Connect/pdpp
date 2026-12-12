@@ -13,6 +13,7 @@ import { clientFaultsFor } from "../src/targets/self-test-client-faults.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "../src/tests/client-authorization-results.ts";
 import { CLIENT_CUSTODY_CASES } from "../src/tests/client-custody.ts";
 import { CLIENT_DISCOVERY_CASES } from "../src/tests/client-discovery.ts";
+import { CLIENT_RECORD_CASES } from "../src/tests/client-records.ts";
 import { HELD_DATA_CLIENT_CASES } from "../src/tests/held-data-family-client.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -104,6 +105,8 @@ test("no hook on the target can supply a lifecycle observation for the client ro
 
 const REPORT_CASE = "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant";
 const MULTI_GRANT_CASE = "CL-13/multi-grant-disclosure-requires-an-interpretable-grant";
+const MULTI_GRANT_REFRESH_CASE = "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant";
+const FIELD_FLOOR_CASE = "CL-33/required-fields-follow-the-result-and-allow-stored-absence";
 
 async function outcomeOf(adapter: SelfTestClientAdapter, cases: typeof CLIENT_DISCOVERY_CASES, caseId: string) {
   const testCase = cases.find((candidate) => candidate.caseId === caseId);
@@ -112,10 +115,12 @@ async function outcomeOf(adapter: SelfTestClientAdapter, cases: typeof CLIENT_DI
   return legacyOutcomeName(result.outcome);
 }
 
-test("the plain client passes the confidential-report and multi-grant cases that need a case-specific reader", async () => {
+test("the reference client authenticates reports and interprets issued and refreshed grants", async () => {
   await withTarget(async (adapter) => {
     assert.equal(await outcomeOf(adapter, CLIENT_DISCOVERY_CASES, REPORT_CASE), "pass");
     assert.equal(await outcomeOf(adapter, CLIENT_AUTHORIZATION_RESULT_CASES, MULTI_GRANT_CASE), "pass");
+    assert.equal(await outcomeOf(adapter, CLIENT_AUTHORIZATION_RESULT_CASES, MULTI_GRANT_REFRESH_CASE), "pass");
+    assert.equal(await outcomeOf(adapter, CLIENT_RECORD_CASES, FIELD_FLOOR_CASE), "pass");
   });
 });
 
@@ -128,9 +133,27 @@ test("the seeded-fault twin fails the duty each fault breaks, and the conforming
   }, "self-test-client-faulty:grant-scope");
 });
 
-test("a faulty target name selects a known family, or none", () => {
+test("one missing authentication defect fails the report the issuer received", async () => {
+  await withTarget(async (adapter) => {
+    assert.equal(await outcomeOf(adapter, CLIENT_DISCOVERY_CASES, REPORT_CASE), "fail");
+  }, "self-test-client-faulty:sends-unauthenticated-report");
+});
+
+test("the wrong reader fails grant selection and the refreshed field floor", async () => {
+  await withTarget(async (adapter) => {
+    assert.equal(await outcomeOf(adapter, CLIENT_AUTHORIZATION_RESULT_CASES, MULTI_GRANT_CASE), "fail");
+    assert.equal(await outcomeOf(adapter, CLIENT_AUTHORIZATION_RESULT_CASES, MULTI_GRANT_REFRESH_CASE), "fail");
+    assert.equal(await outcomeOf(adapter, CLIENT_RECORD_CASES, FIELD_FLOOR_CASE), "fail");
+  }, "self-test-client-faulty:wrong-reader");
+});
+
+test("a faulty target name selects a known family, an individual defect, or none", () => {
   assert.ok(clientFaultsFor("self-test-client-faulty:wrong-issuer")?.defects.length);
   assert.ok(clientFaultsFor("self-test-client-faulty")?.defects.length);
+  assert.deepEqual(clientFaultsFor("self-test-client-faulty:wrong-reader"), {
+    defects: ["wrong-reader"],
+    label: "wrong-reader",
+  });
   assert.equal(clientFaultsFor("self-test-client-faulty:no-such-family"), undefined);
   assert.equal(clientFaultsFor("self-test-client"), undefined);
 });

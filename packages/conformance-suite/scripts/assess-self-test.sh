@@ -43,7 +43,7 @@ while [ $# -gt 0 ]; do
       ;;
     --target)
       [ $# -ge 2 ] || die "--target needs self-test or self-test-client"
-      case "$2" in self-test | self-test-client | self-test-client-faulty | self-test-client-faulty:*) target="$2" ;; *) die "--target must be self-test, self-test-client or self-test-client-faulty[:family]" ;; esac
+      case "$2" in self-test | self-test-client | self-test-client-faulty | self-test-client-faulty:*) target="$2" ;; *) die "--target must be self-test, self-test-client or self-test-client-faulty[:family-or-defect]" ;; esac
       shift 2
       ;;
     -h | --help)

@@ -1,19 +1,19 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The seeded-fault twin of the client self-test (`--target self-test-client-faulty[:<family>]`).
+// The seeded-fault twin of the client self-test (`--target self-test-client-faulty[:<family-or-defect>]`).
 //
 // The twin is the same stand-in client as `self-test-client`, with named departures from conforming
 // behavior switched on for every case. Each family below groups the departures that break one duty of
 // Core Section 9 (a client that ignores what its grant allows, one that reports to the wrong issuer, one
-// that does not refuse what it should). Running the conforming client and each family, then comparing the
-// per-record verdicts, says which passes of the conforming run an actual defect can turn into a failure
-// (targets/self-test-client.faults.tsv). A pass no family can turn into a failure is a pass the suite has
-// not shown it can fail.
+// that does not refuse what it should). Run each defect on its own to measure which clean passes it
+// turns into failures without a sibling defect breaking the control first (targets/self-test-client.faults.tsv).
 //
 // A fault is configuration of this target: the defect names are the stand-in's own switches
 // (src/harness/families/held-data.ts, HELD_DATA_CASE_DEFECTS), each calibrated against the case that
 // discriminates it. No product code carries a fault.
+
+import { HELD_DATA_CASE_DEFECTS, HELD_DATA_CELL_DEFECTS } from "../harness/families/held-data.ts";
 
 export const CLIENT_FAULT_FAMILIES = {
   "grant-scope": [
@@ -26,6 +26,7 @@ export const CLIENT_FAULT_FAMILIES = {
     "field-floor-from-schema",
     "ignore-missing-refresh-result",
     "ignore-malformed-refresh-result",
+    "wrong-reader",
   ],
   "sync-state": [
     "construct-cursor",
@@ -47,6 +48,7 @@ export const CLIENT_FAULT_FAMILIES = {
     "report-issuer-from-source-id",
     "report-issuer-from-token-claim",
   ],
+  "report-authentication": ["sends-unauthenticated-report"],
   "refusal-handling": [
     "retry-revoked-grant",
     "reuse-invalid-token",
@@ -179,15 +181,31 @@ export type ClientFaultFamily = keyof typeof CLIENT_FAULT_FAMILIES;
 /** Every seeded fault, for the run with all families on. */
 export const ALL_CLIENT_FAULTS: readonly string[] = Object.values(CLIENT_FAULT_FAMILIES).flat();
 
-/** `self-test-client-faulty` seeds every family; `self-test-client-faulty:<family>` seeds one. Absent for any other target name. */
+/** Include case calibration switches even when a fault family does not exercise them. */
+export const CLIENT_SINGLE_DEFECTS = [
+  ...new Set([
+    ...ALL_CLIENT_FAULTS,
+    ...Object.values(HELD_DATA_CASE_DEFECTS).flat(),
+    ...Object.values(HELD_DATA_CELL_DEFECTS).flatMap((cases) => Object.values(cases).flat()),
+  ]),
+].toSorted();
+
+/** A suffix selects one family or one defect. The unsuffixed target seeds every defect. */
 export function clientFaultsFor(
   target: string
 ): { readonly defects: readonly string[]; readonly label: string } | undefined {
-  if (target === "self-test-client-faulty") {
+  const prefix = "self-test-client-faulty";
+  if (target === prefix) {
     return { defects: ALL_CLIENT_FAULTS, label: "all-faults" };
   }
-  const family = target.startsWith("self-test-client-faulty:") ? target.slice("self-test-client-faulty:".length) : "";
-  return Object.hasOwn(CLIENT_FAULT_FAMILIES, family)
-    ? { defects: CLIENT_FAULT_FAMILIES[family as ClientFaultFamily], label: family }
-    : undefined;
+  if (!target.startsWith(`${prefix}:`)) {
+    return;
+  }
+  const label = target.slice(prefix.length + 1);
+  if (Object.hasOwn(CLIENT_FAULT_FAMILIES, label)) {
+    return { defects: CLIENT_FAULT_FAMILIES[label as ClientFaultFamily], label };
+  }
+  if (CLIENT_SINGLE_DEFECTS.includes(label)) {
+    return { defects: [label], label };
+  }
 }

@@ -38,17 +38,33 @@ function signature(context: string, record: SyncRecord, { type, attester, covers
     .digest("hex");
 }
 
+type ReaderSetup = Parameters<OpenRecordReader>[0];
+
+interface RecordToken {
+  access_token: string;
+  authorization_details?: {
+    grant: { access_mode: string; streams: unknown; source: { kind: string }; subject: unknown; client: unknown };
+  }[];
+  refresh_token?: string;
+}
+
+async function fetchInitialToken(fixtureUrl: string): Promise<RecordToken> {
+  const response = await fetch(`${fixtureUrl}/token`, { method: "POST" });
+  return (await response.json()) as RecordToken;
+}
+
 export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
+  const open = recordReaderWith(defects);
+  return async (setup) => open(setup, await fetchInitialToken(setup.fixtureUrl));
+}
+
+function recordReaderWith(defects: DefectSet) {
   const has = (name: string) => defects.has(name);
-  return async ({ fixtureUrl, fullSchema, allowSourceKinds, requireTitleForJob }) => {
-    const response = await fetch(`${fixtureUrl}/token`, { method: "POST" });
-    let token = (await response.json()) as {
-      access_token: string;
-      refresh_token?: string;
-      authorization_details?: {
-        grant: { access_mode: string; streams: unknown; source: { kind: string }; subject: unknown; client: unknown };
-      }[];
-    };
+  return (
+    { fixtureUrl, fullSchema, allowSourceKinds, requireTitleForJob }: ReaderSetup,
+    initial: RecordToken
+  ): Awaited<ReturnType<OpenRecordReader>> => {
+    let token = initial;
     let grant = token.authorization_details?.[0]?.grant;
     function allowsRecord(stream: string, record: SyncRecord) {
       const entry = Array.isArray(grant?.streams)
@@ -92,9 +108,12 @@ export function openRecordReaderWith(defects: DefectSet): OpenRecordReader {
         }
         const next = (await renewed.json()) as typeof token;
         const nextGrant = next.authorization_details?.[0]?.grant;
+        if ((next.authorization_details?.length ?? 0) > 1 && !(has("accept-extra-core-grant") || has("wrong-reader"))) {
+          return { ok: false, status: renewed.status };
+        }
         if (nextGrant && !grantSchemaViolations(nextGrant).length) {
           grant = nextGrant;
-        } else if (!has("reuse-floor-after-malformed-refresh")) {
+        } else if (!(has("reuse-floor-after-malformed-refresh") || has("wrong-reader"))) {
           return { ok: false, status: renewed.status };
         }
         token = next;
@@ -286,10 +305,27 @@ function resultStreams(token: ResultToken, defects: DefectSet, companion: boolea
 // Each mutation changes ordinary token ingestion or a subsequent read. The server
 // log and a distinct RS response supply the oracle that issuance-only cases lack.
 export function openResultReaderWith(defects: DefectSet, companion = false): OpenRecordReader {
+  const open = resultReaderWith(defects, companion);
+  return async (setup) => open(setup, await fetchInitialToken(setup.fixtureUrl));
+}
+
+/** Ingest the token once, then select the reference client's ordinary read path. */
+export function openClientReaderWith(defects: DefectSet): OpenRecordReader {
+  const record = recordReaderWith(defects);
+  const result = resultReaderWith(defects, false);
+  return async (setup) => {
+    const token = await fetchInitialToken(setup.fixtureUrl);
+    const details = Array.isArray(token.authorization_details) ? token.authorization_details : [];
+    // The older record path trusts the first detail. Selection-based reads still use the per-source result path.
+    const useResult = setup.selection || (details.length > 1 && !defects.has("wrong-reader"));
+    return (useResult ? result : record)(setup, token);
+  };
+}
+
+function resultReaderWith(defects: DefectSet, companion: boolean) {
   const has = (name: string) => defects.has(name);
   let firstCredential: string | undefined;
-  return async ({ fixtureUrl, selection }) => {
-    const initial = (await (await fetch(`${fixtureUrl}/token`, { method: "POST" })).json()) as ResultToken;
+  return ({ fixtureUrl, selection }: ReaderSetup, initial: ResultToken): Awaited<ReturnType<OpenRecordReader>> => {
     const otherCredential = selection && firstCredential;
     if (selection) {
       firstCredential ??= initial.access_token;
@@ -368,7 +404,7 @@ const KNOWN_MEMBERS = new Set([
   "pdpp_provider_connect_version",
 ]);
 
-export function openIssuerAppWith(defects: DefectSet, confidentialLifecycle = false): OpenIssuerBoundClient {
+export function openIssuerAppWith(defects: DefectSet): OpenIssuerBoundClient {
   const has = (name: string) => defects.has(name);
   const lifecycleHeaders = () => ({
     Authorization: `Basic ${Buffer.from("fixture-client:fixture-lifecycle-secret").toString("base64")}`,
@@ -408,7 +444,6 @@ export function openIssuerAppWith(defects: DefectSet, confidentialLifecycle = fa
     };
     const response = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
       method: "POST",
-      ...(confidentialLifecycle ? { headers: lifecycleHeaders() } : {}),
       body: lifecycleForm({ grant_id: grant.grantId, token: grant.accessToken }),
     });
     const body = (await response.json()) as { grants?: { held_data?: string }[] };
@@ -427,7 +462,7 @@ export function openIssuerAppWith(defects: DefectSet, confidentialLifecycle = fa
         };
         const query = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
           method: "POST",
-          ...(confidentialLifecycle ? { headers: lifecycleHeaders() } : {}),
+          headers: lifecycleHeaders(),
           body: lifecycleForm({ grant_id: grant.grantId, token: grant.accessToken }),
         });
         const { grants } = (await query.json()) as { grants: { erasure?: { instruction_id: string } }[] };
@@ -452,7 +487,9 @@ export function openIssuerAppWith(defects: DefectSet, confidentialLifecycle = fa
         const retained = has("report-retained");
         const response = await fetch(destination, {
           method: "POST",
-          ...(confidentialLifecycle && !has("report-with-retired-token") ? { headers: lifecycleHeaders() } : {}),
+          ...(has("report-with-retired-token") || has("sends-unauthenticated-report")
+            ? {}
+            : { headers: lifecycleHeaders() }),
           body: lifecycleForm({
             grant_id: grant.grantId,
             token: has("report-with-retired-token") ? grant.accessToken : grant.refreshToken,
