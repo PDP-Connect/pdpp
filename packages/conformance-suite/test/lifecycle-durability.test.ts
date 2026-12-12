@@ -50,6 +50,10 @@ const READING_PROVEN = [
   "AS-47/recovery-review-states-lifecycle-only-operations",
   "AS-47/recovery-review-shows-each-grants-facts",
 ] as const;
+// A clean owner view gives these not-verified: a normalized affirmative value is not the text served to the owner
+// (durability-wording-evidence.ts), and no test yet proves a reading of real page text for them. The seeded defect
+// still fails.
+const NOT_VERIFIED_CLEAN = ["AS-44/D4-owner-discloses-durability-and-cache-limits"] as const;
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
 const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
 
@@ -120,8 +124,12 @@ for (const scenario of [
     const normal = await runCase(scenario, makeContext(createTarget(), []));
     // After a restore this fixture cannot establish currency and fails closed with 503 temporarily_unavailable and
     // Retry-After: the refusal Core requires (Core 1739, 1820, 1823, 1825), so D1a passes like the others.
-    assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
-    assert.ok(normal.observation?.deployment?.failureDomains.length);
+    if ((NOT_VERIFIED_CLEAN as readonly string[]).includes(scenario.caseId)) {
+      assert.equal(legacyOutcomeName(normal.outcome), "not-verified", legacyDetail(normal));
+    } else {
+      assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
+      assert.ok(normal.observation?.deployment?.failureDomains.length);
+    }
     const defective = await runCase(scenario, makeContext(createTarget(proof[1]), []));
     const expiryAnswerOmitted =
       scenario.caseId.endsWith("/first-single-use-token-has-bounded-expiry") && proof[1] === "omit-single-use-expiry";
