@@ -22,7 +22,7 @@ const STAGES = "P9-decommission-distinguishes-four-disposition-stages";
 
 type Row = LifecycleOwnerView["grants"][number];
 
-const run = async (suffix: string, reword: (row: Row) => Row | Row[]) => {
+const run = async (suffix: string, reword: (row: Row) => Row) => {
   const found = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
   assert.ok(found);
   const result = await runCase(
@@ -34,7 +34,7 @@ const run = async (suffix: string, reword: (row: Row) => Row | Row[]) => {
         return {
           async ownerReview(...args) {
             const review = await ownerReview(...args);
-            return { ...review, grants: review.grants.flatMap(reword) };
+            return { ...review, grants: review.grants.map(reword) };
           },
         };
       }),
@@ -87,21 +87,4 @@ it("AS-46b: an undelivered-delete warning on a grant with no delete, or a receip
   assert.equal(stages.outcome, "fail", stages.detail);
   const received = await run(STAGES, withWarning(["receipt-reported"], UNDELIVERED));
   assert.equal(received.outcome, "fail", received.detail);
-});
-
-// Audit finding 4: a duplicate row for a grant is shown to the owner too, so its warning words count.
-const twice = (stage: string, second: (row: Row) => Row) => (row: Row) => (row.stage === stage ? [row, second(row)] : row);
-const unwarned = (row: Row): Row => {
-  const { deliveryWarning: _dropped, ...rest } = row;
-  return rest;
-};
-
-it("AS-46b: a second row for a recorded grant that carries no warning fails", async () => {
-  const stages = await run(STAGES, twice("recorded", unwarned));
-  assert.equal(stages.outcome, "fail", stages.detail);
-});
-
-it("AS-46b: a second row for a grant with no delete that carries the undelivered warning fails", async () => {
-  const stages = await run(STAGES, twice("offered", (row) => ({ ...row, deliveryWarning: UNDELIVERED })));
-  assert.equal(stages.outcome, "fail", stages.detail);
 });

@@ -413,11 +413,6 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
   assert.equal(legacyOutcomeName(ordered?.outcome), "not-verified", JSON.stringify(ordered));
   assert.match(JSON.stringify(ordered), /before, or atomically with, the refresh-family revocation/u, JSON.stringify(ordered));
   assert.equal((ordered as { cause?: string }).cause, "target", JSON.stringify(ordered));
-  // The statement describes the observation as it was made: interrupted after durable retention and before the request
-  // completed, read between the interruption and the retry; not "after the AS answered" or a "post-commit" read.
-  assert.match(JSON.stringify(ordered), /interrupted after durable retention and before the normal revocation request completed/u);
-  assert.match(JSON.stringify(ordered), /between the interruption and the retry/u);
-  assert.doesNotMatch(JSON.stringify(ordered), /after the AS answered|post-commit/u);
   // Different: another commit, or the same commit with changed tracked files. Not run, naming both builds.
   notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, commit: "f".repeat(40), source: "git" }), outcomes), /ffffffff.*declares 0123456789/u);
   notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, dirty: true, source: "embedded" }), outcomes), /\(dirty\)/u);

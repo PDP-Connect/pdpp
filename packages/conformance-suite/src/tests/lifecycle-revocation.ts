@@ -350,16 +350,15 @@ function recordedBeforeEnded(beforeRetry: ReturnType<typeof entry>, completed: C
 
 /**
  * S10-revocation-17 says the AS records the disposition "before, or atomically with" ending the family. The order of two
- * writes inside one request is not shown by any route: the interruption is armed after durable retention and before the
- * normal revocation request completes, and the case reads the state between the interruption and the retry. The seam
- * may land after both writes or between them; a read cannot tell which, so only an interruption between the two writes
- * would show the order. The check above is therefore a durability observation, not a proof of order: it can fail (a
- * family ended without its disposition between the interruption and the retry) but a clean read does not pass the
- * record. The observed pass stays as measured and the order is the implementer's statement: how the two effects are
- * committed (one transaction, or the disposition first), naming the code that does it.
+ * writes inside one request is not shown by any route: the interruption lands after the AS has answered, so both effects
+ * are committed when the state is read, and only an interruption between the two writes would show the order. The check
+ * above is therefore a durability observation, not a proof of order: it can fail (a family ended without its
+ * disposition between the interruption and the retry) but a clean read does not pass the record. The observed pass
+ * stays as measured and the order is the implementer's statement: how the two effects are committed (one transaction, or
+ * the disposition first), naming the code that does it.
  */
 const ORDER_STATEMENT =
-  "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that, with the request interrupted after durable retention and before the normal revocation request completed, the state read between the interruption and the retry never showed the family ended without its disposition recorded; that read does not show the order of the two writes, because the interruption may have landed after both or between them.";
+  "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that after the interruption and restart the family was never found ended without its disposition recorded; the interruption lands after the AS answered, so the state read is the final, post-commit one and shows no order between the two writes.";
 
 function orderIsTheImplementersStatement(verdict: CaseVerdict): CaseVerdict | CaseVerdictForRecord {
   return verdict.outcome === "pass"
