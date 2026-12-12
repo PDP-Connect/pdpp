@@ -1299,6 +1299,25 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
     assert.equal(legacyOutcomeName(outcomeForRecord(missingLocation, "8.L2374a")?.outcome), "pass");
   });
 
+  it("rests the redirect no-store record on an observed direct 200, under its own Core condition", async () => {
+    // Core 2372-2374 bind a 302. A direct 200 with no Location is the observation that leaves 8.L2374a Not applicable,
+    // whether or not the direct reply itself passes; a 302 still decides it.
+    for (const mode of ["correct", "missing-cache-control"] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: each mode starts its own blob server.
+      const result = await runBlobCase(mode);
+      assert.equal(legacyOutcomeName(outcomeForRecord(result, "8.L2374a")?.outcome), "not-applicable", mode);
+      const own = (
+        result as unknown as {
+          byRecord?: Record<string, { applicability?: { condition: unknown; evidence: readonly { observation: string }[] } }>;
+        }
+      ).byRecord?.["8.L2374a"];
+      assert.deepEqual(own?.applicability?.condition, { coreLine: 2372, condition: "Redirect response (HTTP 302)" });
+      assert.match(own?.applicability?.evidence[0]?.observation ?? "", /HTTP 200 .*no Location header/u);
+    }
+    const redirected = await runBlobCase("redirect-valid");
+    assert.equal(legacyOutcomeName(outcomeForRecord(redirected, "8.L2374a")?.outcome), "pass");
+  });
+
   describe("RS-1/blob-ref-mime-type-valid reads the blob_ref a served record carries", () => {
     const CASE_ID = "RS-1/blob-ref-mime-type-valid";
 

@@ -18,7 +18,7 @@ import { ObservedConformanceFailure } from "../harness/observed-conformance-fail
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
-import { SECURITY_ENDING_CONDITION, securityEndingDecision } from "../requirements/applicability.ts";
+import { SECURITY_ENDING_DECLARED_NOT_OBSERVED, securityEndingDecision } from "../requirements/applicability.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
@@ -817,22 +817,8 @@ const securityRevocation = lifecycleCase(
       return fail("The observed security-ending capability contradicts the deployment's declaration.");
     }
     if (declared.kind === "absent") {
-      // 2777's condition is declared absent; 1572's (any ending the owner did not ask for) was not observed absent, so
-      // 7.15-4 stays Not run with this reason rather than taking 2777's Not applicable.
-      return {
-        ...notApplicable(
-          "The deployment declares no AS-initiated security ending, so no ending exists for P7 to present or offer a disposition for.",
-          { condition: SECURITY_ENDING_CONDITION, evidence: declared.evidence }
-        ),
-        byRecord: {
-          "7.15-4": notRun(
-            reason.input(
-              INPUT.capability("security-ending"),
-              "An AS ending of a grant the owner did not ask to end, to observe its reason and disposition: the deployment declares no security ending (Core 2777), and the run observed no other such ending."
-            )
-          ),
-        },
-      };
+      // A declared absence is not an observation: AS-46a (2777) and 7.15-4 (1572) both stay Not run with this reason.
+      return notRun(reason.input(INPUT.capability("security-ending"), SECURITY_ENDING_DECLARED_NOT_OBSERVED));
     }
     if (!(fixture.securityRevoke && fixture.ownerReview)) {
       return lifecycleControlGap(

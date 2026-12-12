@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // AS-46 P7 judges AS-46a (Core 2777) and the matrix links it to 7.15-4 (Core 1572) as well. When the deployment's
-// digest-matched declaration says it never ends a grant for a security reason, AS-46a is Not applicable under 2777, but
-// 1572's condition (the AS ends a grant the owner did not ask to end) was not observed absent: 7.15-4 is Not run, and its
-// assertion carries that reason. It is never a suite error that only says a Not applicable lacked its evidence.
+// digest-matched declaration says it never ends a grant for a security reason, neither condition was observed absent: both
+// records are Not run, and 7.15-4's assertion carries that reason. It is never a suite error that only says a Not applicable
+// lacked its evidence.
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -35,7 +35,7 @@ const declaredAbsent = () => {
   };
 };
 
-test("7.15-4 is Not run with its reason when only the 2777 security ending is declared absent", async () => {
+test("7.15-4 is Not run with its reason when the 2777 security ending is declared absent", async () => {
   assert.ok(scenario);
   const target = lifecycleTarget(() => ({}));
   const result = (await runCase(
@@ -54,7 +54,7 @@ test("7.15-4 is Not run with its reason when only the 2777 security ending is de
   assert.ok("reason" in own && own.reason, JSON.stringify(own));
   assert.match(own.reason.text, /security/u, JSON.stringify(own));
   const parent = assertions.find(({ caseId }) => caseId.endsWith("@AS-46a"));
-  assert.equal(parent?.outcome, "not-applicable", JSON.stringify(parent));
+  assert.equal(parent?.outcome, "not-run", JSON.stringify(parent));
   const report = assessPlan({ subject, plan, results: assertions, suite });
   const row = report.records.find(({ record }) => record.id === "7.15-4");
   assert.ok(row?.state === "selected" && row.verdict === "not-run", JSON.stringify(row));

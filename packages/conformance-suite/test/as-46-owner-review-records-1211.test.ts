@@ -31,7 +31,7 @@ test("a run of those cases gives every record its own verdict, never the missing
   const cases = LIFECYCLE_DURABILITY_CASES.filter(({ caseId }) => ids.has(caseId));
   assert.equal(cases.length, ids.size);
   const context = makeContext(lifecycleTarget(), []);
-  const results = [];
+  const results: Awaited<ReturnType<typeof runCase>>[] = [];
   for (const testCase of cases) {
     results.push(await runCase(testCase, context));
   }

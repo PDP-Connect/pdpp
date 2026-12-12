@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import type { SignedBlobDeadline, SignedBlobExpiryFixture, TargetAdapter } from "../harness/adapter.ts";
+import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { isNonDecision, requestBytes, requestCoreBytes, resolveResponseLink } from "../harness/http.ts";
 import { judgeSignedLinkExpiry } from "../harness/resource-review-receipts.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -60,8 +61,7 @@ async function readSignature(url: URL, expectedDigest: string) {
  * directly, so there is no redirect whose signed URL could expire (Core 2597). Any other answer, or a target with no
  * resources family, decides nothing here and leaves the case to its fixture.
  */
-async function directBlobDelivery(adapter: TargetAdapter) {
-  const family = adapter.families?.resources;
+export async function directBlobDelivery(family: ResourcesFamily | undefined) {
   if (!family?.fixture) {
     return undefined;
   }
@@ -361,7 +361,7 @@ async function deadlineVerdict(
     if (answered) {
       return answered;
     }
-    const direct = await directBlobDelivery(adapter);
+    const direct = await directBlobDelivery(adapter.families?.resources);
     if (direct) {
       const verdict = notApplicable(
         "Core 2597: the authorized blob read answered HTTP 200 with the bytes and no redirect, so there is no signed URL to expire.",
