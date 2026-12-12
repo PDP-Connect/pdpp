@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // D1-4 is the D1 stale-replica variant (Core 2685): a stale replica holds an advance election and is queried after the
-// originally scheduled time. It applies only where a replica exists (Core 1820), so the stale-replica case decides it. A
-// deployment that declares no replica, with metadata that names none, reads Not applicable for D1-4, never a pass.
+// originally scheduled time. It applies only where a replica exists (Core 1820), so the stale-replica case decides it. The
+// shared absent-path helper still reads a declared-absent replica as Not applicable, and the plan maps that verdict to D1-4
+// as tested here; the stale-replica case itself turns it into a statement slot, since no product answer shows that a
+// replica does not exist (test/lifecycle-real-time-1210.test.ts). Never a pass.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

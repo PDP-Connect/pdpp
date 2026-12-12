@@ -87,6 +87,13 @@ it("no packages: P2-1 and P2-2 are Not applicable only with the AS's captured re
   assert.match(text, /"coreLine":2660/u);
   assert.match(text, /P2-1/u);
   assert.match(text, /P2-2/u);
+  // The product's metadata reply is recorded on the verdict and on each record, so the Not applicable cites an exchange.
+  const cites = (evidence: unknown) =>
+    Array.isArray(evidence) && evidence.some((row) => /oauth-authorization-server/u.test(JSON.stringify(row?.request ?? row?.wire?.request ?? "")));
+  const records = result as unknown as { evidence?: unknown; byRecord?: Record<string, { evidence?: unknown }> };
+  assert.ok(cites(records.evidence), JSON.stringify(records.evidence));
+  assert.ok(cites(records.byRecord?.["P2-1"]?.evidence), JSON.stringify(records.byRecord?.["P2-1"]));
+  assert.ok(cites(records.byRecord?.["P2-2"]?.evidence), JSON.stringify(records.byRecord?.["P2-2"]));
 });
 
 it("no packages: a declaration and metadata alone, with no captured package reply, leave P2-1 and P2-2 Not run", async () => {

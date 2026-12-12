@@ -5,7 +5,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { replicaAbsent } from "./lifecycle-absent-path.ts";
@@ -160,6 +160,16 @@ const staleReplica = lifecycleCase(
   // D1-4 is the D1 stale-replica variant (Core 2685): this case observes it, so its verdict is also D1-4's.
   forRecord("D1-4", async (fixture, query, deployment) => {
     const absent = await replicaAbsent(fixture, deployment);
+    // No product answer shows that a replica does not exist: the metadata shows only that none is advertised, so a
+    // declared absence is a statement slot for the implementer, never Not applicable (the metadata read stays recorded).
+    if (absent?.outcome === "not-applicable") {
+      return notRun(
+        reason.input(
+          INPUT.statementList,
+          "That this deployment keeps no replica of its authorization history. No product answer can show that a replica does not exist: the AS metadata names no replica or failover endpoint, which shows only that none is advertised. The implementer states it, citing the product code."
+        )
+      );
+    }
     if (absent) {
       return absent;
     }

@@ -1493,7 +1493,8 @@ async function packagesAbsent(
   perRecord: Readonly<Record<string, CaseVerdict>>,
   options: { readonly packageReply?: boolean } = {}
 ): Promise<CaseVerdict | undefined> {
-  const absent = await packagesAbsentPath(fixture, deployment, options);
+  // The metadata read and the package request's answer are the product's own replies: kept, so the verdict cites them.
+  const { value: absent, exchanges } = await withExchangeLog(() => packagesAbsentPath(fixture, deployment, options));
   if (!absent) {
     return undefined;
   }
@@ -1513,7 +1514,7 @@ async function packagesAbsent(
     recordEvidenceGap:
       "A deciding observation of the same duty without a package: the records this scenario shares are decided by their other cases or stay Not run where none exists.",
     declaredAbsentPath: absent.path,
-  });
+  }, exchanges);
   return Object.keys(perRecord).length > 0 ? { ...verdict, byRecord: perRecord } : verdict;
 }
 
@@ -1703,7 +1704,7 @@ export function withWithdrawalRecordOutcomes(verdict: CaseVerdict): CaseVerdict 
       const absent = notApplicable("Core line 2660: the AS answered a package request with a refusal, so it supports no grant packages and no package subcase applies.", {
         condition: { coreLine: 2660, condition: "subcases for each supported capability" },
         evidence,
-      });
+      }, verdict.evidence);
       return { ...verdict, byRecord: { ...verdict.byRecord, "P2-1": absent, "P2-2": absent } };
     }
   }
