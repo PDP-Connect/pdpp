@@ -302,6 +302,24 @@ export function distinguishesKeyOrderFromDateOrder(
   return differs;
 }
 
+export function withObservedOrderContrast(
+  outcome: AssertionOutcome,
+  date: AssertionOutcome | undefined,
+  fixtureContrast: boolean
+): AssertionOutcome {
+  if (outcome.outcome !== "pass") return outcome;
+  if (fixtureContrast && date?.outcome === "pass") return joinOutcomes([outcome, date]);
+  return {
+    outcome: "not-run",
+    reason: reason.fixture(
+      "independent-fallback-key-order-contrast",
+      "The same covered instances must have a deciding date read whose independent rank differs from key order."
+    ),
+    evidence: outcome.evidence,
+    ...(outcome.exchanges && { exchanges: outcome.exchanges }),
+  };
+}
+
 export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
   ...defineCase(
     "list-order-follows-the-frozen-sort-field",
@@ -319,19 +337,6 @@ export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
         { name: streams.primary, fields: ["id", "title", "created_at"], instanceIds },
       ]);
       const judged: Record<string, AssertionOutcome>[] = [];
-      // Core 2245's fallback order is judged against an independent date order only where that order differs from the
-      // key order inside what one read spans: a list sorted by date cannot then pass as a list sorted by key.
-      let contrasts = false;
-      const withContrast = (outcome: AssertionOutcome): AssertionOutcome =>
-        outcome.outcome === "pass" && !contrasts
-          ? {
-              outcome: "not-run",
-              reason: reason.fixture(
-                "independent-fallback-key-order-contrast",
-                "At least two records per independently authorized instance, with an independent date order that differs from key order."
-              ),
-            }
-          : outcome;
       for (const [index, keyed_] of byKeyFor.issued.entries()) {
         const byKey = keyed_.grant;
         const covered = keyed_.selections[0]?.instanceIds ?? instanceIds;
@@ -372,14 +377,18 @@ export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
           dateLegs && byDate
             ? dateSamples(family, byDate, dated, await request(dated, byDate), dateFor?.selections[0]?.instanceIds)
             : undefined;
-        contrasts ||= distinguishesKeyOrderFromDateOrder(
-          expected ?? [],
-          witness(family.fixture.cast, orders.time, byKey, covered) ?? [],
-          covered.length
-        );
+        const dateCovered = dateFor?.selections[0]?.instanceIds ?? instanceIds;
+        const contrast =
+          isDeepStrictEqual([...covered].sort(), [...dateCovered].sort()) &&
+          distinguishesKeyOrderFromDateOrder(
+            expected ?? [],
+            witness(family.fixture.cast, orders.time, byKey, covered) ?? [],
+            covered.length
+          );
+        const observedFallback = withObservedOrderContrast(fallback, date?.dates, contrast);
         judged.push({
-          "RS-33a": fallback,
-          "8.L2245d": allDirections,
+          "RS-33a": observedFallback,
+          "8.L2245d": withObservedOrderContrast(allDirections, date?.dates, contrast),
           "8.L2220a": direction,
           ...(date && {
             "8.L2245b": date.dates,
@@ -387,12 +396,12 @@ export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
             "8.L2245h": date.unsortable,
             "RS-33b": date.dates,
           }),
-          "7-1401-5": fallback,
+          "7-1401-5": observedFallback,
         });
       }
       const [only] = judged;
       if (judged.length === 1 && only) {
-        return { byRecord: { ...only, "8.L2245d": withContrast(only["8.L2245d"] as AssertionOutcome) } };
+        return { byRecord: only };
       }
       return {
         byRecord: Object.fromEntries(
@@ -400,7 +409,7 @@ export const CLIENT_ORDER_CASE: FamilyCase<"resources"> = {
             const joined = joinOutcomes(
               judged.flatMap((record) => (record[key] ? [record[key] as AssertionOutcome] : []))
             );
-            return [key, key === "8.L2245d" ? withContrast(joined) : joined];
+            return [key, joined];
           })
         ),
       };
