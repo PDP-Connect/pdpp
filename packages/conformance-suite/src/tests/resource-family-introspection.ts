@@ -876,8 +876,9 @@ async function changedArrayFloor(
  * any StreamGrant: the pre-lock shape. Its persisted-state reader rejects that grant before any RS check runs (Core 1477; AS
  * item 21, line 2537), with 401 `authorization_state.unsupported_legacy_shape` (Core error row 2419). So that read is evidence
  * for the reader's row, 8.L2419a, not for Core 2010-2012. A supported-shape grant without the member cannot be produced
- * through the product's routes there: 8.3-15 and the missing-list part of RS-30a and RS-30b wait for the implementer's
- * statement (the precedence of Core 1477 over 2010-2012 for that grant is on the maintainers' list); the arms the stored
+ * through the product's routes there: the missing-list part of RS-30a and RS-30b waits for the implementer's statement, and
+ * 8.3-15, which has no observable part, stays Not run on the maintainers' question of the precedence of Core 1477 over
+ * 2010-2012 for that grant; the arms the stored
  * changes do reach stay as measured. The reader's own answer is judged in PRE_LOCK_READER_CASE.
  */
 function localMissingFloor(
@@ -888,7 +889,15 @@ function localMissingFloor(
   const missingPart =
     "That a supported-shape grant with a StreamGrant missing required_fields is refused 403 grant_invalid: on a co-located server no product route stores one, and the only grant without the member the operator can store is the pre-lock shape the persisted-state reader refuses first (8.L2419a)";
   return {
-    "8.3-15": { outcome: "not-run" as const, reason: reason.input(INPUT.statementList, missingPart) },
+    // The signing screen refuses a statement for 8.3-15 (an exchange record with no observed part), so it stays Not run on
+    // the open maintainers' question (lead/maintainers-list-1211.md, "8.3-15 / RS-30a / RS-30b").
+    "8.3-15": {
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "maintainers-list-reader-or-floor-precedence",
+        `${missingPart}. Core 1477 and 2010-2012 give two answers (401 unsupported_legacy_shape, 403 grant_invalid) for one stored grant without required_fields; the precedence is on the maintainers' list`
+      ),
+    },
     "RS-30a": statementResidue(joinOutcomes([malformedRefused, outsideRefused]), missingPart),
     "RS-30b": statementResidue(
       refusedExactly("Classification of malformed frozen required fields", reached, GRANT_INVALID),

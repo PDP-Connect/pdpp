@@ -143,7 +143,8 @@ test("a stored grant with no required_fields at all is the reader's pre-lock sha
   // Without the co-located declaration the reader case is not run.
   assert.equal((await outcomes(READER, undefined, false))[""], "not-run");
   const clean = await outcomeRows(CONTEXT);
-  // 8.3-15 has no observable part on a co-located server: it waits for a statement, with no observed pass to keep.
+  // 8.3-15 has no observable part on a co-located server and no statement can close it: it stays Not run on the
+  // maintainers' question, with no observed pass to keep.
   assert.equal(clean["8.3-15"]?.outcome, "not-run");
   assert.equal(clean["8.3-15"]?.observedPass, undefined);
   // RS-30a and RS-30b keep the measured arms as an observed pass; only the missing-list part waits for a statement.
@@ -151,9 +152,10 @@ test("a stored grant with no required_fields at all is the reader's pre-lock sha
     assert.equal(clean[id]?.outcome, "not-run", id);
     assert.equal(clean[id]?.observedPass, true, id);
   }
-  for (const id of ["8.3-15", "RS-30a", "RS-30b"]) {
+  for (const id of ["RS-30a", "RS-30b"]) {
     assert.match(String(clean[id]?.reason?.code), /^input:/, id);
   }
+  assert.equal(clean["8.3-15"]?.reason?.code, "fixture:maintainers-list-reader-or-floor-precedence");
   // A seeded floor fault on a measured arm still fails RS-30b: the statement covers only the missing-list part.
   assert.equal((await outcomes(CONTEXT, "8.3-14"))["RS-30b"], "fail");
 });
