@@ -170,7 +170,10 @@ function conditionedOnFreshness(trigger: Trigger): trigger is Exclude<Trigger, {
  */
 export function whenFreshnessAbsent(
   records: readonly string[],
-  absent: Omit<Extract<AssertionOutcome, { outcome: "not-applicable" }>, "condition">
+  absent: Omit<Extract<AssertionOutcome, { outcome: "not-applicable" }>, "condition"> & {
+    /** Ignored: each record supplies its own planned condition. */
+    readonly condition?: { readonly coreLine: number; readonly condition: string };
+  }
 ) {
   return {
     byRecord: Object.fromEntries(
