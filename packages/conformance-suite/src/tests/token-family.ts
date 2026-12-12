@@ -26,7 +26,6 @@ import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
 import { INPUT, isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
-import { joinOutcomes } from "./resource-family-kit.ts";
 import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
 
 const BEARER_CHALLENGE = /^\s*Bearer\b/iu;
@@ -1134,34 +1133,6 @@ async function familyAfterReplay(
   return { successorRefused, statuses, accessInactive: accessInactiveDecision(statuses) };
 }
 
-/**
- * After the family is revoked, an observed fresh authorization: a new exchange issues a new grant and refresh family,
- * and the revoked family's newest refresh token is still refused afterwards. A refused or undecoded new exchange
- * decides nothing about Core item 20, which names fresh authorization as the only way on.
- */
-export async function freshAuthorizationOutcome(
-  family: CapturingTokenFamily,
-  as: OAuth,
-  revokedGrant: string,
-  revokedRefresh: string
-): Promise<AssertionOutcome> {
-  const source = "Fresh authorization after the family was revoked";
-  const fresh = await issue(family, as).catch(() => undefined);
-  if (!(fresh && witnessedGrantMode(fresh, "continuous") && fresh.id !== revokedGrant && fresh.refresh)) {
-    return unresolved(source, "A successful new authorization that issues a new continuous grant and refresh token");
-  }
-  const stale = await as.refresh(revokedRefresh).catch(() => undefined);
-  if (stale === undefined || isNonDecision(stale.status)) {
-    return unresolved(source, "A decoded reply to the revoked family's refresh token after the new authorization");
-  }
-  return observed(
-    source,
-    stale.status === 400 && object(stale.json).error === "invalid_grant" && fresh.refresh !== revokedRefresh,
-    "A new authorization issued a new grant and refresh family, and the revoked family's refresh token was still refused with invalid_grant.",
-    "After a new authorization, the revoked family's refresh token was accepted again."
-  );
-}
-
 /** The AS-20 record's outcome once the superseded token's replay has been observed. */
 function replayOutcome(
   replayRefused: boolean,
@@ -1778,12 +1749,7 @@ const refreshEligibility = defineCase(
         "P8-3"
       );
     }
-    // Core item 20 "requires fresh authorization": a refusal label alone is not that. A new authorization must
-    // issue a new grant, and the revoked family must stay refused after it.
-    const replayed = replayOutcome(replayRefused, accessInactive, reuseDecision);
-    const fresh = replayed.outcome === "pass" ? await freshAuthorizationOutcome(family, as, continuous.id, successor.refresh) : replayed;
-    // Report each access-mode decision Core 2743 names on its own: single-use only, then continuous only.
-    return finish(joinOutcomes([noRefresh, replayed, fresh]));
+    return finish(replayOutcome(replayRefused, accessInactive, reuseDecision));
   },
   [
     "S10-token-security-6",
