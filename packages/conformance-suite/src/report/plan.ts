@@ -661,7 +661,7 @@ function notTestedReasons(
 ): ReadonlyMap<string, string> {
   const byId = new Map(records.map((record) => [record.id, record]));
   const reasons = new Map<string, string>();
-  for (const { id, reason: untestedReason, negated } of notTested) {
+  for (const { id, reason: untestedReason, negated, maintainers } of notTested) {
     const record = byId.get(id);
     if (!record) {
       // A caller may plan over a subset of the Core records; an entry outside that subset is unchecked here.
@@ -670,7 +670,11 @@ function notTestedReasons(
       }
       throw new Error(`Not-tested entry ${id} names no Core record.`);
     }
-    if (record.level !== "normative-statement" || statesRequirement(record.text, negated === true)) {
+    if (maintainers === true) {
+      if (!untestedReason.includes("maintainers-list")) {
+        throw new Error(`Maintainers' record ${id} must point at the maintainers' list in its reason.`);
+      }
+    } else if (record.level !== "normative-statement" || statesRequirement(record.text, negated === true)) {
       throw new Error(`Not-tested record ${id} states a requirement; it must have a test or stay a suite gap.`);
     }
     if (byRecord.has(id)) {
