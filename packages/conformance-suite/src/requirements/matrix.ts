@@ -9120,9 +9120,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "resource-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "Replay exchange: replay a captured read after its cache window and observe whether the original lifetime is extended.",
+          "The cases replay a captured read after its cache window on a disposable instance (clock set back, cache restored) and observe whether the original lifetime is extended; other discontinuities are more instances of the same duty.",
       },
     },
     triggerAbsentCaseIds: ["RS-3/D1a-no-positive-cache-authorizes-after-revocation"],

@@ -1,0 +1,73 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { unavailableMember } from "../harness/family.ts";
+import type { CaseVerdict, FamilyCase } from "../harness/runner.ts";
+import { reason } from "../report/verdict.ts";
+import { requirementRecords } from "../requirements/records/index.ts";
+import { labelHistoryLossVerdict } from "./lifecycle-durability.ts";
+import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "./owner-lifecycle-authority.ts";
+import { needOwnerEvidence } from "./owner-lifecycle-kit.ts";
+
+// The same lifecycle query quota case (7.21-21b) on a throwaway server whose clock is moved forward inside its own
+// process, so the next retry interval is reached without the real one-hour wait. The real-wait case stays as it is.
+// All logic sits in function bodies: nothing here runs when the file is imported.
+
+const REAL_WAIT_CASE = "7.21-21b/lifecycle-query-quota-admits-one-per-client-and-grant";
+
+function movableClockQuotaCase(): FamilyCase<"tokens"> {
+  return {
+    caseId: "7.21-21b/lifecycle-query-quota-holds-under-movable-clock",
+    family: "tokens",
+    requirements: requirementRecords(["7.21-21b"]),
+    verdict: "per-record",
+    run: (family) => runMovableClockQuota(family),
+  };
+}
+
+type TokensFamily = Parameters<FamilyCase<"tokens">["run"]>[0];
+type CaseResult = Awaited<ReturnType<FamilyCase<"tokens">["run"]>>;
+
+async function runMovableClockQuota(family: TokensFamily): Promise<CaseResult> {
+  const open = needOwnerEvidence(
+    family.openOwnerLifecycleMovableClock,
+    reason.control(
+      "tokens.openOwnerLifecycleMovableClock",
+      unavailableMember(
+        family,
+        "openOwnerLifecycleMovableClock",
+        "The target offers no throwaway server whose clock is moved inside its own process."
+      )
+    )
+  );
+  const realWait = OWNER_LIFECYCLE_AUTHORITY_CASES.find((c) => c.caseId === REAL_WAIT_CASE);
+  if (!realWait) {
+    throw new Error(`The real-wait case ${REAL_WAIT_CASE} is missing.`);
+  }
+  let control = "preload";
+  const verdict = await realWait.run({
+    ...family,
+    openOwnerLifecycle: async (options) => {
+      const fixture = await open(options);
+      ({ control } = fixture.movableClock);
+      return fixture;
+    },
+  });
+  // The label is the one the isolated-control cases carry (lifecycle-durability.ts); its fields are shared by both shapes.
+  return labelHistoryLossVerdict(
+    movedClockWording(verdict) as unknown as CaseVerdict,
+    `movable clock (${control})`
+  ) as unknown as CaseResult;
+}
+
+/** The real-wait case says no clock moved; here the server's clock was moved forward inside its process. */
+function movedClockWording(verdict: CaseResult): CaseResult {
+  return JSON.parse(
+    JSON.stringify(verdict).replaceAll(
+      "after a real wait with no clock moved",
+      "after the server's clock was moved forward inside its own process, with no restart"
+    )
+  ) as CaseResult;
+}
+
+export const OWNER_QUOTA_MOVABLE_CLOCK_CASES: readonly FamilyCase<"tokens">[] = [movableClockQuotaCase()];
