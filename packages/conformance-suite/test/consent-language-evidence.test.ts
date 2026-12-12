@@ -210,7 +210,10 @@ const fixture = (defect?: string): SelectionFixture => ({
       defect === "recipient-only-in-explanation" ? "independent-recipient-restriction" : "erasure-scope";
     const hasExplanation = defect?.endsWith("-explanation") && defect !== "unknown-explanation";
     const movedFacet =
-      hasExplanation && defect !== "unreadable-redundant-explanation" && defect !== "unknown-wording-explanation";
+      hasExplanation &&
+      defect !== "unreadable-redundant-explanation" &&
+      defect !== "unknown-wording-explanation" &&
+      defect !== "non-prevention-wording-explanation";
     return {
       outcome: { status: 200 },
       async choose() {
@@ -230,6 +233,11 @@ const fixture = (defect?: string): SelectionFixture => ({
                           return [{ language: "en", text: PREVENTION }];
                         }
                         if (defect === "unknown-wording-explanation") {
+                          // Untested wording that speaks of safeguarding the data: since 5e41b240b4 only a sentence in
+                          // the prevention vocabulary can be a prevention claim, so this one needs a human reading.
+                          return [{ language: "en", text: "The client will safeguard the data accordingly." }];
+                        }
+                        if (defect === "non-prevention-wording-explanation") {
                           return [{ language: "en", text: "The client will handle the data accordingly." }];
                         }
                         return defect === "empty-explanation"
@@ -346,6 +354,7 @@ const TRIALS: readonly (readonly [string, string | undefined, string, RegExp?])[
   [ID.prevention, "quoted-prevention", "not-verified"],
   [ID.prevention, "tested-negated-prevention", "pass"],
   [ID.prevention, "unknown-wording-explanation", "not-verified"],
+  [ID.prevention, "non-prevention-wording-explanation", "pass"],
   [ID.prevention, "unreadable-redundant-explanation", "not-verified"],
   [ID.prevention, "unknown-link-with-all-inline", "not-verified"],
   [ID.held, undefined, "pass"],
