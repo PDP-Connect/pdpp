@@ -455,6 +455,19 @@ test("6.R1081-1: the explicitly empty preference must select the configured defa
     defaultDisplayLabelVerdict([row(""), { ...row("eo"), renderedHtml: "<main>Fixture library</main>" }]).outcome,
     "fail"
   );
+  // A page that tags no language on the label is read on member and text; the artifact still carries the language.
+  const untagged = (locale: string) => ({ ...row(locale), shown: { ...expected, language: null } });
+  assert.equal(defaultDisplayLabelVerdict([untagged(""), untagged("eo")]).outcome, "pass");
+  assert.equal(
+    defaultDisplayLabelVerdict([untagged(""), { ...untagged("eo"), shown: { ...expected, language: null, text: "Fixture library" } }])
+      .outcome,
+    "fail"
+  );
+  // A page that tags another language is not the default version.
+  assert.equal(
+    defaultDisplayLabelVerdict([row(""), { ...row("eo"), shown: { ...expected, language: "en" } }]).outcome,
+    "fail"
+  );
 });
 
 test("7-1379-7/AS-7d: two absences do not pass; both targets and the absent control decide", () => {

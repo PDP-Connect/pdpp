@@ -1916,7 +1916,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "retained-versioned-recipient-terms",
     "Retained consent identifies the applicable recipient terms and version for the approved selection.",
     async (fixture) => {
-      const authority = fixture.recipientAuthority;
+      const authority = await fixture.recipientAuthority?.();
       if (!(authority?.id && authority.version)) {
         return notRun(reason.control("clients", "Requires independently read versioned recipient terms."));
       }

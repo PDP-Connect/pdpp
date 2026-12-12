@@ -7951,9 +7951,16 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "The owner-surface review (procedure owner-disposition-explanation: every supported owner surface and language) is not done; only the structured ordinary delete surface is measured.",
+      },
+    },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
     gapNote:
-      "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The case also measures the processing-grant arm: with no processing permission advertised (Core 1144) and a request for an unregistered one refused with invalid_authorization_details, that arm is not applicable (Core 2660); any other answer leaves the case Not run.",
+      "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The case also measures the processing-grant arm: with no processing permission advertised (Core 1144) and a request for an unregistered one refused with invalid_authorization_details, that arm is not applicable (Core 2660); any other answer leaves the case Not run. Other owner surfaces remain unverified until the owner-disposition-explanation review.",
   },
   {
     clauseId: "7.18-28",

@@ -65,8 +65,7 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
     caseId: "5.R879-1/authorization-family-consent-time-meaning-rendered",
     reason: /A human reading of whether the captured review/u,
   },
-  // The stand-in's one issued grant has no processing permission beside an extension and one eligible instance.
-  { record: "7-1391-7", reason: /no approved processing permission alongside an independently supported extension/u },
+  // The stand-in's one issued grant lists one eligible instance.
   { record: "7-1398-4", reason: /at least two independently verified eligible instances/u },
   // One subject on one issuer: the client arm is an observed pass, and the subject and issuer arm is a statement slot.
   { record: "7.4-2b", reason: /only the subject or the issuer/u },

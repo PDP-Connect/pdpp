@@ -1768,6 +1768,31 @@ function notApplicableOn(
   };
 }
 
+const PROCESSING_PERMISSION_BASE = "https://pdpp.dev/processing/";
+
+/**
+ * Whether an extension value, at any depth, carries a processing permission: a `processing_permissions` member, a
+ * Core processing permission URI, or a permission the grant itself lists.
+ */
+function carriesProcessingPermission(value: unknown, listed: unknown): boolean {
+  const permissions = new Set(Array.isArray(listed) ? listed.filter((item) => typeof item === "string") : []);
+  const visit = (member: unknown): boolean => {
+    if (typeof member === "string") {
+      return permissions.has(member) || member.startsWith(PROCESSING_PERMISSION_BASE);
+    }
+    if (Array.isArray(member)) {
+      return member.some(visit);
+    }
+    if (typeof member !== "object" || member === null) {
+      return false;
+    }
+    return Object.entries(member).some(
+      ([key, item]) => key === "processing_permissions" || permissions.has(key) || key.startsWith(PROCESSING_PERMISSION_BASE) || visit(item)
+    );
+  };
+  return visit(value);
+}
+
 /** The processing permissions an issued grant lists: absent (none approved), or a non-empty list of unique absolute URIs. */
 function isApprovedPermissionSet(value: unknown): boolean {
   return (
@@ -1900,13 +1925,14 @@ function sectionSevenRows(
       "The grant omits grantors, as the subject approved it.",
       "The grant names grantors although the subject approved it."
     ),
-    "7-1391-7": {
-      outcome: "not-run",
-      reason: reason.fixture(
-        "approved-processing-and-extension-witness",
-        "The ordinary grant has no approved processing permission alongside an independently supported extension."
-      ),
-    },
+    // Core 1391: the duty is a "never", so every issued grant is a sample of it. This grant is judged on what it carries.
+    "7-1391-7": shapeRow(
+      !carriesProcessingPermission(grant.extensions, grant.processing_permissions),
+      grant.extensions === undefined
+        ? "The issued grant has no extensions member, so it carries no processing permission in extensions."
+        : "The issued extensions carry no processing_permissions member and no processing permission URI.",
+      "The issued extensions carry a processing permission."
+    ),
     "7-1397-5": shapeRow(
       everyStream(streams, hasConcreteName),
       "Every issued stream has a concrete name.",
