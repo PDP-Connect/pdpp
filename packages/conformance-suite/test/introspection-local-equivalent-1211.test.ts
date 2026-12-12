@@ -245,13 +245,6 @@ test("a measured co-located target leaves the separated-only handle records not 
       applicability: APPLICABILITY,
     });
     assert.notEqual(unmeasured.find(({ caseId }) => caseId.endsWith("@8.3-17a"))?.outcome, "not-applicable");
-    // D1a-6 has its own case since it is an authorization-server record (Core 2686: the restore is the AS's).
-    const unmeasuredRestore = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
-      families: { resources: colocated(resources, true, null) },
-      applicability: APPLICABILITY,
-    });
-    assert.equal(unmeasuredRestore.length, 1);
-    assert.notEqual(unmeasuredRestore[0]?.outcome, "not-applicable");
     const rows = await runFamilyAssertions(SEPARATED_HANDLE_CASE, {
       families: { resources: colocated(resources) },
       applicability: APPLICABILITY,
@@ -260,17 +253,35 @@ test("a measured co-located target leaves the separated-only handle records not 
     assert.equal(byId("8.3-17a"), "not-applicable");
     assert.equal(byId("RS-24a"), "not-applicable");
     assert.equal(byId("RS-24b"), "not-applicable");
-    const restore = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
-      families: { resources: colocated(resources) },
-      applicability: APPLICABILITY,
-    });
-    assert.deepEqual(
-      restore.map(({ outcome }) => outcome),
-      ["not-applicable"]
-    );
     assert.equal(byId("8.L2014c"), undefined);
   } finally {
     await resources.close();
+  }
+});
+
+// D1a-6 has its own case since it is an authorization-server record (Core 2686: the restore is the AS's).
+test("D1a-6 rests on the same bearer refused at once after revocation, and stays open where an earlier answer serves it", async () => {
+  const uncached = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 0 });
+  const caching = await startResourceStandIn();
+  try {
+    for (const outbound of [null, trace()]) {
+      const [row] = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
+        families: { resources: colocated(uncached, true, outbound) },
+        applicability: APPLICABILITY,
+      });
+      assert.equal(row?.outcome, "not-applicable");
+      assert.equal(row?.outcome === "not-applicable" ? row.exchanges?.length : undefined, 2);
+      const sources = row?.outcome === "not-applicable" ? row.evidence.map(({ source }) => source) : [];
+      assert.equal(sources.some((source) => source.startsWith("host trace")), outbound !== null);
+    }
+    const [kept] = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
+      families: { resources: colocated(caching) },
+      applicability: APPLICABILITY,
+    });
+    assert.equal(kept?.outcome, "not-run");
+  } finally {
+    await uncached.close();
+    await caching.close();
   }
 });
 

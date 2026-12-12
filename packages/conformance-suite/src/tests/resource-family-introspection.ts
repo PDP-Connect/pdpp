@@ -1206,27 +1206,80 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
   verdict: "per-record",
 };
 
+const RESTORE_LEG = reason.fixture(
+  "cached-introspection-limits",
+  "A read that shows the server keeps no positive answer computed before revocation, or a restore that is observed not to restart a cached result's limits"
+);
+
+/**
+ * Core 2686 (D1a-6) binds only while "the RS retains a positive introspection result computed before revocation". One bearer
+ * is read and served, so a positive answer for it is computed; the product revokes its grant through its own route; the same
+ * bearer is read at once. A 401 shows no positive answer computed before revocation was kept, so the condition is absent and
+ * the record rests on that refusal. A served read shows one was kept: the restore leg is still needed.
+ */
+async function retainedPositiveAnswer(
+  family: ResourcesFamily
+): Promise<{ readonly kept: boolean; readonly outcome: AssertionOutcome; readonly wire: readonly PdppResponse["evidence"][] }> {
+  const seen = new Observation("Client read with one bearer, then the same bearer at once after the product revokes its grant");
+  const wire: PdppResponse["evidence"][] = [];
+  let kept = false;
+  const outcome = await observeLeg(seen, async () => {
+    const facet = facetOf(family);
+    const path = `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`;
+    const token = await freshGrant(family);
+    const before = await seen.get(family, path, { token, query: { limit: "1" } });
+    established(
+      decodedListReply(before),
+      reason.fixture("read-unchanged-grant-rs-serves", `A read under an unchanged grant that the RS serves (it answered ${before.status})`)
+    );
+    wire.push(before.evidence);
+    seen.expect(true, "The bearer was served before revocation, so a positive answer for it was computed.", "", [before]);
+    await facet.answer(token, "inactive");
+    const after = await seen.get(family, path, { token, query: { limit: "1" } });
+    if (decodedListReply(after)) {
+      wire.push(after.evidence);
+      kept = true;
+      seen.expect(true, "The same bearer was served at once after revocation, so an answer computed before it was used.", "", [after]);
+      return;
+    }
+    if (after.status !== 401) {
+      seen.unresolved("a served read or a 401 for the same bearer after the product revoked its grant");
+      return;
+    }
+    wire.push(after.evidence);
+    seen.expect(
+      true,
+      "The same bearer was refused with 401 at once after revocation, so no positive answer computed before revocation was kept.",
+      "",
+      [after]
+    );
+  });
+  return { kept, outcome, wire };
+}
+
 /**
  * Core 2686 (D1a): "The restore MUST NOT restart either limit" of a cached introspection result. The restore is the AS's, so
  * D1a-6 is an authorization-server record and has its own case: a case cites records of one role (family-dispatch-scope).
- * It reads the same outbound-connection measurement as the separated-handle case: a server that makes no introspection
- * call holds no cached result, so the limit has nothing to govern.
+ * Where the server keeps no positive answer past revocation (retainedPositiveAnswer), the limit has nothing to govern. The
+ * host trace of the separated-handle case, when the launcher records one, is added as support; it is not the basis.
  */
 export const CACHED_INTROSPECTION_RESTORE_CASE: FamilyCase<"resources"> = defineCase(
   "restore-keeps-cached-introspection-limits",
   ["D1a-6"],
   async (family) => {
-    const measured =
-      !family.openSeparatedResources && family.resourceTopology !== "separated" ? await measuredCoLocation(family) : undefined;
-    return measured
-      ? observedConditionAbsent("D1a-6", measured)
-      : {
-          outcome: "not-run",
-          reason: reason.fixture(
-            "cached-introspection-limits",
-            "A measurement that the server makes no introspection call, or a restore that is observed not to restart a cached result's limits"
-          ),
-        };
+    if (family.openSeparatedResources || family.resourceTopology === "separated") {
+      return { outcome: "not-run", reason: RESTORE_LEG };
+    }
+    const read = await retainedPositiveAnswer(family);
+    if (read.outcome.outcome !== "pass") {
+      return read.outcome;
+    }
+    if (read.kept) {
+      return { outcome: "not-run", reason: RESTORE_LEG };
+    }
+    const [observed, ...exchanges] = read.outcome.evidence;
+    const trace = (await measuredCoLocation(family)) ?? [];
+    return { ...observedConditionAbsent("D1a-6", [observed, ...exchanges, ...trace]), exchanges: read.wire };
   }
 );
 
