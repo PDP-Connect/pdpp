@@ -325,6 +325,11 @@ test("the reviewed time records are Not verified when the review shows no time e
   }
 });
 
+test("AS-28b is Not verified when the review has wording but no captured page", async () => {
+  const results = await authorization(REVIEWED_TIME, withoutReviewInputs(() => ({ renderedHtml: undefined })));
+  assert.notEqual(outcome(results["AS-28b"]), "pass", "wording alone must not show that no label was drawn");
+});
+
 test("AS-28a decides only its sampled phrasings: other wording needs a reader, the opposite meaning fails", async () => {
   const meaning = "The statement's posted day.";
   const reworded = `${meaning} Records from 2026-01-01 up to but not including 2026-02-01. Records can hold content from outside the selected window, and you can see records leave.`;
