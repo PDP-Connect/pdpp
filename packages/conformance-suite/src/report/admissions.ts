@@ -15,7 +15,7 @@ import { assessPlan, buildAssessmentPlan } from "./plan.ts";
 import { publicAssessmentReport, publicEvidenceForm, withoutSourceCitations, wrongRun } from "./publish.ts";
 import type { NotApplicableRecord, RecordResult } from "./record-result.ts";
 import type { AssertionEvidence, AssessedAssertion, AssessmentReport } from "./result.ts";
-import { isAggregateMember } from "./result.ts";
+import { isAggregateMember, observedSomething } from "./result.ts";
 import { kindOf } from "./verdict.ts";
 
 export type AdmissionRole = "source-declaration" | "client" | "authorization-server" | "resource-server";
@@ -303,9 +303,7 @@ function observedUnderDeclaration(
   const planned = entry.kind === "declared" ? entry.underlying : entry;
   const cases = planned.kind === "cases" || planned.kind === "scoped" ? planned.cases : [];
   for (const { caseId } of cases) {
-    const hit = (byCase.get(`${entry.record.id}/${caseId}`) ?? []).find(
-      ({ row }) => row.outcome !== "not-run" && row.outcome !== "not-applicable"
-    );
+    const hit = (byCase.get(`${entry.record.id}/${caseId}`) ?? []).find(({ row }) => observedSomething(row));
     if (hit) {
       return { caseId, outcome: hit.row.outcome };
     }
