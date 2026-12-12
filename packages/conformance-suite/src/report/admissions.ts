@@ -112,18 +112,15 @@ const bucketFor = (level: PlannedRecord["record"]["level"]): AssertionBucket => 
 };
 const isRequired = (entry: PlannedRecord) => bucketFor(entry.record.level) === "required";
 
+const isProof = (row: AssertionEvidence | undefined): boolean =>
+  typeof row?.source === "string" &&
+  row.source.trim() !== "" &&
+  typeof row.observation === "string" &&
+  row.observation.trim() !== "";
+
 function hasProof(value: AssessedAssertion): boolean {
   return (
-    "evidence" in value &&
-    Array.isArray(value.evidence) &&
-    value.evidence.length > 0 &&
-    value.evidence.every(
-      (row) =>
-        typeof row.source === "string" &&
-        row.source.trim() &&
-        typeof row.observation === "string" &&
-        row.observation.trim()
-    )
+    "evidence" in value && Array.isArray(value.evidence) && value.evidence.length > 0 && value.evidence.every(isProof)
   );
 }
 
@@ -181,23 +178,45 @@ interface ExcludedRecord {
   readonly reason: string;
 }
 
+/** A case that measured an absent path, with the discovery and the refusal that showed it. */
+const isMeasuredAbsentPath = (value: AssessedAssertion): boolean =>
+  value.outcome === "not-applicable" &&
+  value.absentPath !== undefined &&
+  isProof(value.absentPath.discovery) &&
+  isProof(value.absentPath.refusal);
+
+/**
+ * Every planned case was observed once, in the required bucket, for the planned requirement, and either decided the
+ * record or measured an absent path. As in the report (result.ts recordFromReading), a measured absent path decides
+ * nothing: at least one case must decide the record.
+ */
 function casesPass(
   id: string,
   cases: readonly { caseId: string; requirement: PlannedRecord["record"] }[],
   byCase: ReturnType<typeof indexedAssertions>
 ): boolean {
-  return cases.every((planned) => {
+  let decided = false;
+  const each = cases.every((planned) => {
     const hits = byCase.get(`${id}/${planned.caseId}`);
     const hit = hits?.[0];
     const value = hit?.row;
-    return (
-      hits?.length === 1 &&
-      hit?.bucket === "required" &&
-      value !== undefined &&
-      isDeepStrictEqual(value.requirement, planned.requirement) &&
-      acceptable(value)
-    );
+    if (
+      !(
+        hits?.length === 1 &&
+        hit?.bucket === "required" &&
+        value !== undefined &&
+        isDeepStrictEqual(value.requirement, planned.requirement)
+      )
+    ) {
+      return false;
+    }
+    if (isMeasuredAbsentPath(value)) {
+      return true;
+    }
+    decided = true;
+    return acceptable(value);
   });
+  return each && decided;
 }
 
 /** A service's or a declared-over part that was observed to pass; the other party's part stays outside the verdict. */
