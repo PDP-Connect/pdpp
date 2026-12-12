@@ -280,6 +280,15 @@ export interface ControlCallTrail {
 /** A case's outcome joined to its plan item: what the report lists under required, should and may. */
 export type AssessedAssertion = AssertionPlanItem & AssertionOutcome;
 
+/**
+ * Whether a case result is an observation. Not run counts when the case observed and passed the part it can see
+ * (`observedPass`) or witnessed a blocking violation before it stopped: both are what the run saw, not a gap.
+ */
+export const observedSomething = (row: AssessedAssertion): boolean =>
+  row.outcome === "not-run"
+    ? ("observedPass" in row && row.observedPass === true) || ("violation" in row && row.violation !== undefined)
+    : row.outcome !== "not-applicable";
+
 export type SignedStatement = {
   readonly requirementIds: readonly string[];
   readonly signer: string;
@@ -1220,10 +1229,11 @@ function publishedAssertions(
   return (list: readonly AssessedAssertion[]) =>
     list.flatMap((assertion) => {
       const row = byCase.get(assertion.caseId);
-      // Under a settling declaration, only a case that did not run, or that the run reported nothing for, is left out.
-      // An error or an inconclusive stop the run reported stays, so admissions can refuse to let the declaration settle
-      // the record over it.
-      if (row && settled(row) && (assertion.outcome === "not-run" || unreported.has(assertion.caseId))) {
+      // Under a settling declaration, only a case that did not run and observed nothing, or that the run reported nothing
+      // for, is left out. An error, an inconclusive stop, an observed Not applicable, an observed partial pass or a
+      // witnessed violation stays, so admissions judges the record on what the run saw.
+      const unobservedNotRun = assertion.outcome === "not-run" && !observedSomething(assertion);
+      if (row && settled(row) && (unobservedNotRun || unreported.has(assertion.caseId))) {
         return [];
       }
       const assessedPart = row?.state === "selected" ? row.scope?.assessedPart : undefined;

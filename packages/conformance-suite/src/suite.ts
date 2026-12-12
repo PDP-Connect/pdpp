@@ -403,6 +403,12 @@ export async function assessFamiliesObserved(
   const family: FamilyCaseResults[] = [];
   for (const testCase of registeredFamilyCaseList()) {
     if (!runsUnderPlan(testCase, planned)) {
+      // A case the plan no longer runs (every record held by a worksheet No) still carries what an earlier run
+      // observed for it, so the hold below cannot replace that observation.
+      const kept = options.rerun?.previous && earlier.get(testCase.caseId);
+      if (kept) {
+        family.push({ caseId: testCase.caseId, results: kept });
+      }
       continue;
     }
     if (options.rerun && !options.rerun.caseIds.has(testCase.caseId)) {
@@ -523,15 +529,26 @@ export interface SuiteObservations {
   readonly timestampsFixed: boolean;
 }
 
-/** The earlier results with each re-run case's new result in its place; a case never seen before is refused. */
-function carryForward(previous: readonly CaseResult[], ran: readonly CaseResult[]): readonly CaseResult[] {
+/**
+ * The earlier results with each re-run case's new result in its place; a case never seen before is refused. A worksheet
+ * hold (`held`) is not a new observation: it replaces an earlier result only when that result observed nothing either
+ * (Not run or Not applicable), so a hold never hides an earlier error, fail or pass.
+ */
+function carryForward(
+  previous: readonly CaseResult[],
+  ran: readonly CaseResult[],
+  held: ReadonlySet<string> = new Set()
+): readonly CaseResult[] {
   const replacements = new Map(ran.map((result) => [result.caseId, result]));
   const known = new Set(previous.map(({ caseId }) => caseId));
   const unknown = ran.find(({ caseId }) => !known.has(caseId));
   if (unknown) {
     throw new Error(`The earlier run has no result for ${unknown.caseId}.`);
   }
-  return previous.map((result) => replacements.get(result.caseId) ?? result);
+  return previous.map((result) => {
+    const observed = result.outcome !== "not-run" && result.outcome !== "not-applicable";
+    return held.has(result.caseId) && observed ? result : (replacements.get(result.caseId) ?? result);
+  });
 }
 
 /**
@@ -634,7 +651,12 @@ async function runWithWorksheets(
     const item = held?.get(entry.caseId);
     return item ? [legacyWorksheetResult(entry, item)] : [];
   });
-  return { capabilityConsistency, capabilityResourceRead: captured?.resourceRead, results: [...ran, ...holds] };
+  return {
+    capabilityConsistency,
+    capabilityResourceRead: captured?.resourceRead,
+    held: new Set(holds.map(({ caseId }) => caseId)),
+    results: [...ran, ...holds],
+  };
 }
 
 interface RunParts {
@@ -645,6 +667,8 @@ interface RunParts {
   readonly options: SuiteOptions;
   /** The cases this invocation ran. */
   readonly results: readonly CaseResult[];
+  /** Cases a worksheet No held back in this invocation: their results are holds, not observations. */
+  readonly held?: ReadonlySet<string>;
   readonly roles: ConformanceReport["target"]["roles"];
   readonly startedAt: string;
   readonly target: ConformanceReport["target"];
@@ -657,6 +681,7 @@ async function assembleRun({
   capabilityConsistency,
   capabilityResourceRead,
   fixedTime,
+  held,
   options,
   results,
   roles,
@@ -665,7 +690,7 @@ async function assembleRun({
   withAssessment,
 }: RunParts) {
   const { rerun } = options;
-  const legacy = rerun ? carryForward(rerun.previous.legacy, results) : results;
+  const legacy = rerun ? carryForward(rerun.previous.legacy, results, held) : results;
   const finishedAt = fixedTime ?? new Date().toISOString();
   const report = buildReport({
     suite: { ...SUITE, ...readSuiteRevision() },
@@ -770,7 +795,7 @@ export async function runAssessedSuite(
     const planned = roles.includes("client")
       ? isolateAccessorCases(scopedCases, adapter, target, options.createClientTarget)
       : scopedCases;
-    const { capabilityConsistency, capabilityResourceRead, results } = await runWithWorksheets(
+    const { capabilityConsistency, capabilityResourceRead, held, results } = await runWithWorksheets(
       adapter,
       planned,
       roles,
@@ -782,6 +807,7 @@ export async function runAssessedSuite(
       capabilityConsistency,
       capabilityResourceRead,
       fixedTime,
+      held,
       options,
       results,
       roles,
