@@ -18,9 +18,9 @@ const CASES = [
   "D1a-no-second-code-redemption-or-single-use-window",
 ] as const;
 
-/** The restore path each case takes; the restored-token case still takes a whole-store backup. */
+/** The restore path each case takes. */
 const PATH_OF: Record<(typeof CASES)[number], RestorePath> = {
-  "D1a-restored-token-cannot-authenticate-lifecycle-write": "backup",
+  "D1a-restored-token-cannot-authenticate-lifecycle-write": "database-only",
   "D1a-refresh-cannot-revive-revoked-grant": "database-only",
   "D1a-no-second-code-redemption-or-single-use-window": "database-only",
 };

@@ -1066,7 +1066,9 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "The resource server implements the item's type, including the verification and disclosure rules of its profile.",
     trigger: {
-      kind: "unconditional",
+      kind: "core-condition",
+      coreLine: 459,
+      condition: "deliver an evidence item",
     },
   },
   {
@@ -1101,7 +1103,9 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "The resource server has checked that the proof is valid over the served values of the covered fields, in the canonical form that the profile defines.",
     trigger: {
-      kind: "unconditional",
+      kind: "core-condition",
+      coreLine: 459,
+      condition: "deliver an evidence item",
     },
   },
   {
@@ -1113,7 +1117,9 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "It has also checked that the proof authenticates the item's `type`, the `attester` identity and role, and each `covers` pointer together with the served value it names.",
     trigger: {
-      kind: "unconditional",
+      kind: "core-condition",
+      coreLine: 459,
+      condition: "deliver an evidence item",
     },
   },
   {
@@ -1125,7 +1131,9 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "The item's record binding verifies for this caller, directly or through a composed chain.",
     trigger: {
-      kind: "unconditional",
+      kind: "core-condition",
+      coreLine: 459,
+      condition: "deliver an evidence item",
     },
   },
   {
@@ -1137,7 +1145,9 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     text: "The resource server has checked that the item satisfies the no-widening rule for this response.",
     trigger: {
-      kind: "unconditional",
+      kind: "core-condition",
+      coreLine: 459,
+      condition: "deliver an evidence item",
     },
   },
   {

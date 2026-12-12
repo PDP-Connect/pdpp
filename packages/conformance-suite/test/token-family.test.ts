@@ -153,9 +153,9 @@ test("each token and lifecycle case passes clean and contributes to a complete s
     assert.equal(result.outcome, expected, JSON.stringify(result));
   }
   assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 3);
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 86);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 90);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 25);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 17);
   for (const result of clean) {
     // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
     if (result.outcome === "pass") {
@@ -483,6 +483,56 @@ test("lifecycle retention evidence is scoped to each record's observed replies",
   }
 });
 
+/** The family with its controlled clock removed, as a deployment without a movable clock presents it. */
+function withoutClock(family: TokenLifecycleFamily): TokenLifecycleFamily {
+  const { advanceTo: _advanceTo, ...controls } = family.controls ?? {};
+  return { ...family, controls };
+}
+
+test("without a controlled clock the long-interval records keep their observed pass and wait for the operator's statement", async () => {
+  const results = await runWithFetchRewrite(
+    "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed",
+    () => undefined,
+    withoutClock,
+    true
+  );
+  const byRecord = new Map(results.map((result) => [result.caseId.split("@")[1], result]));
+  assert.equal(byRecord.get("AS-44i")?.outcome, "pass");
+  for (const id of ["7.23-34", "7.23-35"]) {
+    const result = byRecord.get(id);
+    assert.ok(result, id);
+    assert.equal(result.outcome, "not-run", JSON.stringify(result));
+    assert.ok(result.outcome === "not-run" && "observedPass" in result && result.observedPass === true, id);
+    assert.equal(result.outcome === "not-run" && result.reason.code, "input:statement-list", id);
+    assert.ok(result.outcome === "not-run" && result.evidence && result.evidence.length > 0, id);
+  }
+});
+
+test("without a controlled clock a lost erasure instruction still fails 7.23-35", async () => {
+  let queries = 0;
+  const results = await runWithFetchRewrite(
+    "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed",
+    async (url, _request, response) => {
+      if (url.pathname !== "/grant-lifecycle") {
+        return;
+      }
+      queries += 1;
+      if (queries !== 2) {
+        return;
+      }
+      const body = object(await response.json());
+      const grants = Array.isArray(body.grants) ? [...body.grants] : [];
+      const { erasure: _lost, ...rest } = object(grants[0]);
+      return new Response(JSON.stringify({ ...body, grants: [rest] }), { status: response.status, headers: response.headers });
+    },
+    withoutClock,
+    true
+  );
+  const own = results.find((result) => result.caseId.endsWith("@7.23-35"));
+  assert.ok(own);
+  assert.notEqual(own.outcome, "not-run", JSON.stringify(own));
+});
+
 test("an undecodable lifecycle HTTP response does not decide a lifecycle refusal", async () => {
   let queries = 0;
   const result = await runWithFetchRewrite(
@@ -665,11 +715,11 @@ test("a 2xx replay with an access token fails AS-10 whatever grant id its body n
       );
     }
   );
-  assert.equal(redemptions, 2);
+  assert.ok(redemptions >= 2, String(redemptions));
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
-test("a plain invalid_grant replay leaves AS-10 unresolved on atomic consumption, not failed", async () => {
+test("a plain invalid_grant replay refusal passes AS-10 beside the simultaneous redemptions of a fresh single-use code", async () => {
   let redemptions = 0;
   const result = await runWithFetchRewrite("AS-10/token-family-first-single-use-window", async (url, request) => {
     if (url.pathname !== "/token") {
@@ -688,7 +738,7 @@ test("a plain invalid_grant replay leaves AS-10 unresolved on atomic consumption
       headers: { "Content-Type": "application/json" },
     });
   });
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
 });
 
 test("a single-use violation remains a failure when the continuous exchange returns 503", async () => {
@@ -1367,7 +1417,7 @@ test("single-use expiry in expires_in is enough when introspection has no exp", 
     };
   });
   assert.equal(advances, 1);
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
 });
 
 // Core 1484: a continuous token with no expiration is a SHOULD failure. Both decoded expiry sources absent is that case.
@@ -1808,10 +1858,7 @@ test("AS-10 does not fail a plain invalid_grant replay refusal that carries no g
   const result = await runSingleUseWithRedemptions(
     () => new Response(JSON.stringify({ error: "invalid_grant" }), { status: 400, headers: JSON_HEADERS })
   );
-  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
-  const missing = result.outcome === "not-verified" ? result.missingInput : "";
-  assert.match(missing, /atomic first-token consumption/iu, missing);
-  assert.doesNotMatch(missing, /grant-bound|independently bound/iu, missing);
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
 });
 
 test("AS-10 leaves the issuance part unresolved when the fresh contrast code is refused too", async () => {

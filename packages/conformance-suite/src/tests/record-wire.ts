@@ -94,11 +94,17 @@ export function evidenceFault(record: JsonObject): string | undefined {
     : undefined;
 }
 
+/** An empty array means the same as no member (Core 416); anything else on a served record is a delivered item. */
+export const deliversEvidenceItem = (row: Readonly<Record<string, unknown>>): boolean =>
+  Object.hasOwn(row, "evidence") && !(Array.isArray(row.evidence) && row.evidence.length === 0);
+
 /** Observe item-local rules without awarding profile validation from the served JSON shape. */
 function evidenceMemberResult(
   overall: CaseVerdict,
   records: readonly JsonObject[],
-  exchanges: readonly Evidence[]
+  exchanges: readonly Evidence[],
+  /** True only when the list read and the single-record read of the sampled record both decided. */
+  readsDecided = false
 ): CaseVerdict {
   const groups = records.flatMap((row) => {
     if (!Array.isArray(row.evidence)) {
@@ -163,9 +169,16 @@ function evidenceMemberResult(
             "This case observes no covered values, proof inputs or disclosure under a narrower projection, and no adapter member supplies them, so it cannot judge this record.",
             exchanges
           ),
-      "4.7-28": suiteError(
-        "This case has no independent observation of profile support, verification, caller binding or disclosure, so it cannot judge this record."
-      ),
+      // Core 459: a resource server MUST NOT deliver an item unless the delivery conditions hold; Core 466: one that
+      // implements no evidence type delivers none and still conforms. When no sampled list or detail read delivered an
+      // item, the prohibition held on every response observed. A read that delivers an item needs the profile's own
+      // verification, caller binding and disclosure witness, which this case does not have.
+      "4.7-28":
+        readsDecided && !records.some(deliversEvidenceItem)
+          ? pass(exchanges)
+          : suiteError(
+              "This case has no independent observation of profile support, verification, caller binding or disclosure, so it cannot judge this record."
+            ),
       "4.7-29": suiteError(
         "This case has no profile-controlled item whose proof the resource server cannot check, so it cannot judge this record."
       ),
@@ -434,7 +447,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
               "The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile."
             )
           );
-      return evidenceMemberResult(verdict, sampled, observations);
+      return evidenceMemberResult(verdict, sampled, observations, true);
     },
   },
   {

@@ -4,8 +4,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DeclarationOutcome } from "../src/harness/adapter.ts";
+import { requirementRecord } from "../src/requirements/records/index.ts";
 import {
   SEMANTIC_OR_KIND_TRIGGER,
+  UNRECOGNIZED_SOURCE_KIND_TRIGGER,
   unknownValueRefusals,
   unknownValuesOutcome,
   unknownValuesVerdict,
@@ -43,4 +45,13 @@ test("an accepted unrecognized value fails, and no answer decides nothing", asyn
   const silent = await unknownValueRefusals(server([refused]));
   assert.equal(silent.kind, "undecided");
   assert.equal(unknownValuesOutcome(silent, SEMANTIC_OR_KIND_TRIGGER).outcome, "inconclusive");
+});
+
+test("6.7-3 is not applicable under the exact condition its Core sentence states", async () => {
+  const { trigger } = requirementRecord("6.7-3");
+  assert.deepEqual(trigger, { kind: "core-condition", ...UNRECOGNIZED_SOURCE_KIND_TRIGGER });
+  const found = await unknownValueRefusals(server([refused, refused]));
+  const outcome = unknownValuesOutcome(found, UNRECOGNIZED_SOURCE_KIND_TRIGGER);
+  assert.equal(outcome.outcome, "not-applicable");
+  assert.deepEqual(outcome.outcome === "not-applicable" ? outcome.condition : undefined, UNRECOGNIZED_SOURCE_KIND_TRIGGER);
 });

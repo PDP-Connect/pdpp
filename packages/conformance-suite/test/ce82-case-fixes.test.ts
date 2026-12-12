@@ -94,9 +94,10 @@ test("a server that ignores the resources filter fails 8.L1962a and leaves 8.L19
   assert.equal(result("8.L1959b").outcome, "pass");
 });
 
-// Item 5: evidence delivery without a profile gives no credit for the item duties; the conditional duties are Not
-// applicable only on an independently read, empty evidence-type inventory (Core 466).
-test("without an evidence profile the item duties and the conditions stay Not verified, even with an empty inventory the adapter supplies", async () => {
+// Item 5: without a profile the delivery duties (Core 459, 2607) are Not applicable only because the client and owner
+// reads served no evidence item (Core 466); the conditions of 4.7-8a, 4.7-8b, 4.7-29a and RS-28b stay Not verified,
+// even with an empty inventory the adapter supplies.
+test("without an evidence profile the delivery duties are Not applicable from observed reads, and the other conditions stay Not verified", async () => {
   const testCase = PROFILE_EVIDENCE_CASE;
   const peer = await startResourceStandIn();
   try {
@@ -112,18 +113,10 @@ test("without an evidence profile the item duties and the conditions stay Not ve
       };
     };
     const without = await run(rest as ResourcesFamily);
-    for (const id of [
-      "4.7-28.1",
-      "4.7-28.2a",
-      "4.7-28.2b",
-      "4.7-28.3",
-      "4.7-28.4",
-      "RS-28a",
-      "4.7-8a",
-      "4.7-8b",
-      "4.7-29a",
-      "RS-28b",
-    ]) {
+    for (const id of ["4.7-28.1", "4.7-28.2a", "4.7-28.2b", "4.7-28.3", "4.7-28.4", "RS-28a", "RS-28c", "RS-28e"]) {
+      assert.equal(legacyOutcomeName(without(id).outcome), "not-applicable", id);
+    }
+    for (const id of ["4.7-8a", "4.7-8b", "4.7-29a", "RS-28b"]) {
       assert.equal(legacyOutcomeName(without(id).outcome), "not-verified", id);
     }
     const inventory = { types: [], source: "Independent evidence-type inventory", sha256: "b".repeat(64) } as const;
@@ -136,7 +129,7 @@ test("without an evidence profile the item duties and the conditions stay Not ve
       assert.doesNotMatch(JSON.stringify(empty(id)), OLD_CLAIM, id);
     }
     for (const id of ["4.7-28.1", "RS-28a"]) {
-      assert.equal(legacyOutcomeName(empty(id).outcome), "not-verified", id);
+      assert.equal(legacyOutcomeName(empty(id).outcome), "not-applicable", id);
     }
   } finally {
     await peer.close();

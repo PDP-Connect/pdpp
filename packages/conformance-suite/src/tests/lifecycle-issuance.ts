@@ -24,35 +24,17 @@ import {
   recorded,
   readRestoreHistory,
   restoreFromBackup,
+  tokenDecision,
+  type TokenDecision,
 } from "./lifecycle-case.ts";
+import { measuredAbsentPath } from "./lifecycle-absent-path.ts";
 
 /** The owner's ordinary revocation, acknowledged by the product. No clock is moved: the restore that follows is judged on its answers. */
 async function revokeForRestore(fixture: LifecycleFixture, grant: Pick<LifecycleGrantFixture, "grantId">): Promise<boolean> {
   return (await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged;
 }
 
-/**
- * What a token-endpoint reply decided about a credential. A credential in the body is issuance whatever
- * the status. Refusals require an attributable decoded OAuth error, and transient responses
- * (including temporarily unavailable) establish no refusal of the attempted issuance.
- */
-export type TokenDecision = "issued" | "refused" | "undecided";
-
-export function tokenDecision(status: number, body: unknown): TokenDecision {
-  const reply = object(body);
-  if (
-    (typeof reply.access_token === "string" && reply.access_token !== "") ||
-    (typeof reply.refresh_token === "string" && reply.refresh_token !== "")
-  ) {
-    return "issued";
-  }
-  const decision = decodeWireDecision(
-    { status, body },
-    { accepted: () => undefined, refused: () => (typeof reply.error === "string" ? reply.error : undefined) },
-    "decoded OAuth token refusal"
-  );
-  return decision.decision === "refused" ? "refused" : "undecided";
-}
+export { type TokenDecision, tokenDecision };
 
 /**
  * The fail-closed answer Core 1825 requires while a grant's history cannot be established: the product issues no
@@ -101,6 +83,14 @@ function restoredIssuance(path: IssuancePath) {
     `D1a. A correctly staged ${path} cannot issue or re-deliver credentials from a pre-revocation snapshot.`,
     "protocol-visible",
     async (fixture, _query, deployment, _metadata, adapter) => {
+      // A path declared absent is measured, not taken on the declaration: discovery does not offer it and the AS
+      // refuses a request on it. With no measured refusal the declared Not applicable stands as before.
+      if (path !== "authorization-code") {
+        const absent = capabilityAbsent(deployment, path);
+        if (absent) {
+          return measuredAbsentPath(fixture, path, absent);
+        }
+      }
       // An authorization code is minted when the owner approves, and the grant exists from that approval. A deployment
       // that stages its own approvals (`stageAuthorizationCode`) hands back each unredeemed exchange with the grant it
       // belongs to; the owner then ends that grant. A deployment that stages an exchange for a grant already issued
@@ -159,18 +149,7 @@ function restoredIssuance(path: IssuancePath) {
     },
     { restores: "database-only" }
   );
-  if (path === "authorization-code") {
-    return probe;
-  }
-  return {
-    ...probe,
-    run(context) {
-      const { lifecycleDeployment } = context.adapter;
-      const absent = lifecycleDeployment?.adapterId && capabilityAbsent(lifecycleDeployment, path);
-      // Configuration evidence decides the optional subcase before opening the fixture or discovery.
-      return absent ? Promise.resolve(absent) : probe.run(context);
-    },
-  } satisfies typeof probe;
+  return probe;
 }
 
 const restoredRefresh = lifecycleCase(
@@ -241,7 +220,7 @@ const restoredWrite = lifecycleCase(
   "D1a-restored-token-cannot-authenticate-lifecycle-write",
   "D1a. A lifecycle write is rejected when only a stale snapshot would make its covering credential current.",
   "protocol-visible",
-  async (fixture, query) => {
+  async (fixture, query, deployment, _metadata, adapter) => {
     if (!(fixture.captureMain && fixture.restoreMain && fixture.introspect)) {
       return lifecycleControlGap(
         fixture,
@@ -257,7 +236,10 @@ const restoredWrite = lifecycleCase(
     if (!(await revokeForRestore(fixture, grant))) {
       return notRun(reason.fixture("acknowledged-revocation", "The revocation was not acknowledged."));
     }
-    await fixture.restoreMain(snapshot);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, grant.grantId, "database-only");
+    if (stopped) {
+      return stopped;
+    }
     const attempt = await query(grant, { pdpp_disposition: "delete" });
     const answer = entry(attempt, grant);
     if (answer.error === undefined && typeof object(answer.erasure).instruction_id === "string") {
@@ -295,7 +277,7 @@ const restoredWrite = lifecycleCase(
           attempt.evidence,
         ]);
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 const restoredPackageFanout = lifecycleCase(
@@ -327,7 +309,7 @@ const restoredPackageFanout = lifecycleCase(
     if (!(await revokeForRestore(fixture, child))) {
       return notRun(reason.fixture("acknowledged-child-revocation", "The child revocation was not acknowledged."));
     }
-    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, child.grantId);
+    const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, child.grantId, "database-only");
     if (stopped) {
       return stopped;
     }
@@ -349,7 +331,7 @@ const restoredPackageFanout = lifecycleCase(
       ? pass(exchanges)
       : inconclusive("The fan-out read after the restore was neither served nor refused with a client error.");
   },
-  { restores: "backup" }
+  { restores: "database-only" }
 );
 
 const restoredSingleUse = lifecycleCase(

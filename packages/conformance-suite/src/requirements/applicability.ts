@@ -83,6 +83,37 @@ export const SECURITY_ENDING_CONDITION: CoreCondition = {
   condition: "The AS MAY also end a grant for a security reason",
 };
 
+/** Core 1572 for the ending-paths duty that follows a security ending: it binds when the AS ends a grant the owner did not ask to end. */
+export const SECURITY_ENDING_OWNER_DISPLAY_CONDITION: CoreCondition = {
+  coreLine: 1572,
+  condition: "The AS ends a grant that the owner did not ask to end",
+};
+
+/** What a captured security-ending declaration decides, shared by every case whose duty follows an AS-initiated ending. */
+export type SecurityEndingDecision =
+  | { readonly kind: "runs" }
+  | { readonly kind: "missing" }
+  | {
+      readonly kind: "absent" | "contradicted";
+      readonly evidence: readonly [{ readonly source: string; readonly observation: string }];
+    };
+
+export function securityEndingDecision(declared: unknown): SecurityEndingDecision {
+  if (declared === undefined) return { kind: "runs" };
+  const captured = securityEndingEvidence(declared);
+  if (captured?.supported === true && captured.observedSupported) return { kind: "runs" };
+  if (!captured) return { kind: "missing" };
+  return {
+    kind: captured.supported !== captured.observedSupported ? "contradicted" : "absent",
+    evidence: [
+      {
+        source: `${captured.kind}: ${captured.source}`,
+        observation: `Security-ending support observed as ${captured.observedSupported} (evidence SHA-256 ${captured.sha256}).`,
+      },
+    ],
+  };
+}
+
 export interface ApplicabilityDeclarations {
   readonly securityEnding?: SecurityEndingDeclaration;
   readonly topology?: TopologyDeclaration;

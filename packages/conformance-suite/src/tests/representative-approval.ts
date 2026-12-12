@@ -22,6 +22,7 @@ import type {
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { declaredApprovalAbsence, REPRESENTATIVE_APPROVAL_CONDITION } from "../requirements/applicability.ts";
+import { REPRESENTATIVE_APPROVAL_CASE_RECORDS } from "../requirements/representative-case-records.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { object, selectionCase } from "./selection-resolution.ts";
@@ -301,6 +302,7 @@ const REPRESENTATIVE_CASES: readonly ConformanceCase[] = [
 export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = REPRESENTATIVE_CASES.map((testCase) => ({
   ...testCase,
   async run(context) {
+    const linked = REPRESENTATIVE_APPROVAL_CASE_RECORDS[testCase.caseId];
     const declared = declaredApprovalAbsence(context.adapter.applicability, "representative-approval");
     if (!declared) {
       if (context.adapter.applicability?.approvalCapabilities?.["representative-approval"]?.supported === false) {
@@ -309,7 +311,12 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = REPRESE
           "A sourced, digest-identified observation of representative approval support."
         ));
       }
-      return testCase.run(context);
+      const measured = await testCase.run(context);
+      // There is only one exact record link for this legacy case. Do not
+      // copy its verdict to nearby duties that its observations did not bind.
+      return linked && "outcome" in measured
+        ? { ...measured, byRecord: { [linked]: measured } }
+        : measured;
     }
     const fixture = await context.adapter.selectionFixture?.();
     const trace = await fixture?.representativeApproval?.();
@@ -328,9 +335,10 @@ export const REPRESENTATIVE_APPROVAL_CASES: readonly ConformanceCase[] = REPRESE
         condition: REPRESENTATIVE_APPROVAL_CONDITION,
         evidence,
       }),
-      byRecord: Object.fromEntries(["AS-23a", "AS-23b", "AS-23c"].flatMap((id) => {
+      byRecord: Object.fromEntries([...new Set(["AS-23a", "AS-23b", "AS-23c", ...(linked ? [linked] : [])])].flatMap((id) => {
         const { trigger } = requirementRecord(id);
-        if (trigger.kind !== "optional-capability" || trigger.capability !== "representative-approval") return [];
+        if (trigger.kind === "unconditional" ||
+            (trigger.kind === "optional-capability" && trigger.capability !== "representative-approval")) return [];
         return [[id, notApplicable("Representative approval is not supported.", {
           condition: { coreLine: trigger.coreLine, condition: trigger.condition },
           evidence,

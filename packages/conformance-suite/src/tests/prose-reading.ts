@@ -4,6 +4,8 @@
 import { createHash } from "node:crypto";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, notRun, pass } from "../harness/runner.ts";
+import type { AssertionOutcome } from "../report/result.ts";
+import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 
 /**
@@ -107,4 +109,15 @@ export function judgeProseReading(options: {
     );
   }
   return pass();
+}
+
+/** A verdict on prose in the vocabulary a per-record outcome uses. */
+export function proseOutcome(verdict: CaseVerdict, source: string): AssertionOutcome {
+  if (verdict.outcome === "pass") {
+    return { outcome: "pass", evidence: [{ source, observation: "The reader affirmed each clause in the product's published statement." }] };
+  }
+  if (verdict.outcome === "fail") {
+    return { outcome: "fail", detail: verdict.detail, evidence: [{ source, observation: verdict.detail }] };
+  }
+  return verdict.outcome === "not-run" ? { outcome: "not-run", reason: verdict.reason as Reason<NeedCode> } : { outcome: "inconclusive", reason: reason.rerun("The reading did not decide.") };
 }

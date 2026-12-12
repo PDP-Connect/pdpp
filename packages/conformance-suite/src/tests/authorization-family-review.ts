@@ -5,6 +5,7 @@ import { matchedAuthorizationTerminal } from "./matched-authorization-terminal.t
 import { performance } from "node:perf_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
+import { isStop } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
 import type {
   AuthorizationFamily,
@@ -1190,6 +1191,10 @@ export function noTechnicalPreventionVerdict(
 const DELETION_BINDS =
   /^(?:if|when) the (?:app|client) offers deletion, deleting (?:inside|in) (?:it|the (?:app|client)) binds the (?:app|client) at once\.?$/iu;
 const DELETION_INSTRUCTION = /^(?:that|this|it) is an instruction, not instant physical deletion\.?$/iu;
+// Core 1299's own single sentence: "if the client offers deletion, choosing it inside the client binds the client at once
+// as an instruction, but is not instant physical deletion".
+const DELETION_AS_CORE_SENTENCE =
+  /^(?:if|when) the (?:app|client) offers deletion, choosing it inside (?:it|the (?:app|client)) binds the (?:app|client) at once as an instruction, but (?:it )?is not instant physical deletion\.?$/iu;
 const DELETION_CONTRADICTION =
   /\b(?:does not|do not|did not|will not|never) bind\b|\bbinds? only\b|\bonly binds?\b|\bnot bind at once\b|\bis instant physical deletion\b|\bdeletes? (?:the data )?(?:instantly|immediately)\b/iu;
 
@@ -1214,10 +1219,13 @@ export function deletionInstructionWording(rows: ReviewRows): ReviewWording {
   if (absent) {
     return "missing";
   }
-  const binds = sentences.some((sentence) => DELETION_BINDS.test(sentence));
-  const instruction = sentences.some((sentence) => DELETION_INSTRUCTION.test(sentence));
+  const binds = sentences.some((sentence) => DELETION_BINDS.test(sentence) || DELETION_AS_CORE_SENTENCE.test(sentence));
+  const instruction = sentences.some(
+    (sentence) => DELETION_INSTRUCTION.test(sentence) || DELETION_AS_CORE_SENTENCE.test(sentence)
+  );
   const complete = sentences.every(
-    (sentence) => DELETION_BINDS.test(sentence) || DELETION_INSTRUCTION.test(sentence)
+    (sentence) =>
+      DELETION_BINDS.test(sentence) || DELETION_INSTRUCTION.test(sentence) || DELETION_AS_CORE_SENTENCE.test(sentence)
   );
   return !unresolved && binds && instruction && complete ? "affirmative" : "review";
 }
@@ -1266,6 +1274,78 @@ export function trustStatusVerdict({
     "A positive trust signal renders as a status of its own, and the unverified client's review is labelled without that status.",
     "A positive trust signal did not render distinctly, or an unverified client was shown the trusted status."
   );
+}
+
+// Words that would state something about the client's conduct, its data practices, or a review by the AS operator
+// (Core 1033). A status that only names a domain the AS saw the client control uses none of them.
+const CONDUCT_OR_REVIEW_CLAIM =
+  /\b(?:safe|secure|trust(?:ed|worthy)?|review(?:ed)?|vetted|audited|certified|endorsed|approved|verified\s+app|privacy|data\s+practices?|complian\w*|guarantee\w*|legitimate|reputable)\b/iu;
+
+/**
+ * Core 1033: an AS that treats verified domain control as a positive trust signal names the verified domain (6.R1033-1-m),
+ * and does not present that signal as an assertion about the client's conduct, its data practices or a review by the AS
+ * operator (6.R1033-2). Both judge the status the owner's page shows for a client whose identity the AS verified by domain
+ * control. The AS may show no such status (the first is a MAY), and then neither duty applies and the target says so: an
+ * input the suite cannot supply. `approvedIndicator` is the page's status for a registry-approved client, when observed:
+ * domain control is not approval, so the two must not be the same words.
+ */
+export function domainControlVerdicts({
+  host,
+  html,
+  indicator,
+  approvedIndicator,
+}: {
+  readonly host: string;
+  readonly html: string | undefined;
+  readonly indicator: string | null | undefined;
+  readonly approvedIndicator?: string | null | undefined;
+}): { readonly "6.R1033-1-m": AssertionOutcome; readonly "6.R1033-2": AssertionOutcome } {
+  const noSignal = {
+    "6.R1033-1-m": {
+      outcome: "not-run" as const,
+      reason: reason.input(
+        INPUT.review("domain-control-trust-signal"),
+        "An owner review that treats verified domain control as a trust signal, or the AS's statement that it presents none."
+      ),
+    },
+    "6.R1033-2": {
+      outcome: "not-run" as const,
+      reason: reason.input(
+        INPUT.review("domain-control-status"),
+        "An owner review that presents a domain-control status, or the AS's statement that it presents none."
+      ),
+    },
+  };
+  if (!html?.trim() || indicator === undefined) {
+    const need = notRunFixture(
+      "scoped-rendered-trust-evidence",
+      "A real scoped rendered capture of the final review for a client whose identity the AS verified by domain control, with the page's trust indicator read (null for an observed absence)."
+    );
+    return { "6.R1033-1-m": need, "6.R1033-2": need };
+  }
+  const status = indicator?.trim() ?? "";
+  if (status === "") {
+    return noSignal;
+  }
+  const source = "Final owner review for a client whose identity the AS verified by domain control";
+  const shown = renderedConsentText(html).includes(status);
+  const named = status.toLowerCase().includes(host.toLowerCase());
+  const approval = approvedIndicator?.trim();
+  const apartFromApproval = approval === undefined || approval === "" || approval.toLowerCase() !== status.toLowerCase();
+  return {
+    "6.R1033-1-m": observed(
+      source,
+      shown && named && apartFromApproval,
+      `The page shows its domain-control status as its own status and names the verified domain (${host}).`,
+      "The page's domain-control status did not render, did not name the verified domain, or was the registry approval status."
+    ),
+    "6.R1033-2": observed(
+      source,
+      shown && !CONDUCT_OR_REVIEW_CLAIM.test(status.replaceAll(host, "")) && apartFromApproval,
+      "The domain-control status makes no claim about the client's conduct, its data practices or an AS review, and is not the approval status.",
+      "The domain-control status reads as a claim about the client's conduct, its data practices, an AS review, or approval."
+    ),
+  };
 }
 
 /**
@@ -2622,7 +2702,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
   },
 
   // The trust status and the logo are separate observations of two owner reviews, so each record gets its own outcome.
-  // The two domain-control atoms stay unjudged: this stand-in never shows domain control, only registry membership.
+  // The two domain-control records judge a third review: a client whose identity the AS verified by domain control (a
+  // hosted client the target publishes). A target with no such client leaves them Not run naming the input.
   {
     ...defineAuthorizationCase(
       ["6.R1032-1", "6.R1034-1", "6.R1033-1-m", "6.R1033-2"],
@@ -2651,16 +2732,46 @@ export const AUTHORIZATION_REVIEW_CASES = [
           unverifiedIndicator: unverified.shown?.positiveTrustIndicator,
         });
         const logoStatus = unapprovedLogoVerdict(unverified.renderedHtml, logo, unverified.assetTrace);
-        return { byRecord: { "6.R1032-1": trustStatus, "6.R1034-1": logoStatus } };
+        // The hosted client's document is the only way this suite has to a client the AS verified by domain control. A
+        // refusal of that client stops only these two records: AS-50a judges the admission itself, and the trust and logo
+        // records above do not depend on it.
+        const hosted = family.hostedClients?.valid;
+        const domainControl = hosted
+          ? await (async () => {
+              const asHosted: AuthorizationFamily = Object.create(family, { client: { value: hosted, enumerable: true } });
+              try {
+                const review = await reviewFrom(asHosted, await (await oauth(asHosted)).direct([selection()]));
+                return domainControlVerdicts({
+                  host: new URL(hosted.id).hostname,
+                  html: review.renderedHtml,
+                  indicator: review.shown?.positiveTrustIndicator,
+                  approvedIndicator: trusted.shown?.positiveTrustIndicator,
+                });
+              } catch (error) {
+                if (isStop(error)) {
+                  return undefined;
+                }
+                throw error;
+              }
+            })()
+          : undefined;
+        const hostedNeed = reason.control(
+          "hostedClients",
+          "A hosted client the AS admits and verifies by domain control (a client ID metadata document), whose owner review it shows"
+        );
+        return {
+          byRecord: {
+            "6.R1032-1": trustStatus,
+            "6.R1034-1": logoStatus,
+            ...(domainControl ?? {
+              "6.R1033-1-m": { outcome: "not-run" as const, reason: hostedNeed },
+              "6.R1033-2": { outcome: "not-run" as const, reason: hostedNeed },
+            }),
+          },
+        };
       }
     ),
     verdict: "per-record" as const,
-    unjudged: {
-      "6.R1033-1-m":
-        "a MAY: this stand-in never treats verified domain control as a trust signal, so no domain is named or left unnamed and the case cannot exercise the MAY",
-      "6.R1033-2":
-        "its MUST NOT governs a domain-control status the AS presents, and this stand-in presents none (its only positive signal is registry membership), so no presentation of that status exists to judge",
-    },
   },
 
   // Each recommendation uses the owner-facing capture and does not infer display from submitted or issued metadata.

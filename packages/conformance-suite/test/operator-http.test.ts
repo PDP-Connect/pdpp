@@ -457,6 +457,70 @@ it("collection freshness failure-time evidence must be captured using a client g
   assert.equal(legacyOutcomeName((await run(client)).outcome), "fail");
 });
 
+function oneContractFixture(): OperatorHttpFixture {
+  const { cursor, incompatibleList: _two, ...rest } = fixture();
+  assert.ok(cursor);
+  const unservedRead = (query?: Record<string, string>): OperatorRead => ({
+    request: LIST_REQUEST,
+    clientRecordScope: LIST_SCOPE,
+    requestedVersion: "0.2",
+    ...(query ? { query } : {}),
+    response: {
+      status: 400,
+      headers: [],
+      trailers: [],
+      body: { error: { type: "invalid_request_error", code: "unsupported_version", param: "PDPP-Version" } },
+    },
+  });
+  return {
+    ...rest,
+    oneContract: {
+      first: cursor.first,
+      original: cursor.original,
+      unserved: unservedRead(cursor.original.query),
+      list: observed(LIST, "0.1"),
+      unservedList: unservedRead(),
+      rows: ROWS,
+    },
+  };
+}
+
+it("a deployment with one contract is measured on the cursor and the list under 0.1 and an unserved identifier", async () => {
+  const clean = oneContractFixture();
+  const run = (slug: string, data: OperatorHttpFixture) => {
+    const testCase = caseFor(slug);
+    return runCase(testCase, makeContext(adapterWith(data), []));
+  };
+  for (const slug of ["continuation-is-bound-to-the-selected-contract", "incompatible-list-format-keeps-its-own-http-version"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one case at a time.
+    assert.equal(legacyOutcomeName((await run(slug, clean)).outcome), "pass", slug);
+  }
+  assert.equal(
+    legacyOutcomeName(outcomeForRecord(await run("continuation-is-bound-to-the-selected-contract", clean), "8.L2247b")?.outcome),
+    "pass"
+  );
+  const { oneContract } = clean;
+  assert.ok(oneContract);
+  // An unserved identifier that is served (200 with data) is a failure on both cases.
+  const servedRead = (like: OperatorRead): OperatorRead => ({ ...like, response: observed(LIST, "0.2").response });
+  const served = { ...oneContract, unserved: servedRead(oneContract.unserved), unservedList: servedRead(oneContract.unservedList) };
+  for (const slug of ["continuation-is-bound-to-the-selected-contract", "incompatible-list-format-keeps-its-own-http-version"]) {
+    // biome-ignore lint/performance/noAwaitInLoops: one case at a time.
+    const result = await run(slug, { ...clean, oneContract: served });
+    assert.equal(legacyOutcomeName(result.outcome), "fail", slug);
+  }
+  // A refusal that selects a contract (carries PDPP-Version) is a failure.
+  const echoed = {
+    ...oneContract,
+    unserved: { ...oneContract.unserved, response: { ...oneContract.unserved.response, headers: [["PDPP-Version", "0.2"]] as const } },
+  };
+  const result = await run("continuation-is-bound-to-the-selected-contract", { ...clean, oneContract: echoed as never });
+  assert.equal(legacyOutcomeName(result.outcome), "fail");
+  // A cursor that does not continue under 0.1 is a failure of the binding.
+  const stalled = { ...oneContract, original: { ...oneContract.original, response: { ...oneContract.original.response, status: 400 } } };
+  assert.notEqual(legacyOutcomeName((await run("continuation-is-bound-to-the-selected-contract", { ...clean, oneContract: stalled })).outcome), "pass");
+});
+
 it("contract and freshness records follow only their own captured legs", async () => {
   const clean = fixture();
   const continuation = caseFor("continuation-is-bound-to-the-selected-contract");
@@ -1525,14 +1589,16 @@ for (const [name, arrange] of NO_ARRANGEMENT) {
   });
 }
 
-const HTTP_DEFECTS = {
-  "resource-discovery-matches-independent-identifier-and-issuer": "resource",
-  "advertised-issuer-metadata-identifies-core-detail-types": "issuer",
-  "authorized-browser-preflight-and-read-permit-version": "exposure",
-} as const;
+const HTTP_DEFECTS = [
+  ["resource-discovery-matches-independent-identifier-and-issuer", "resource"],
+  ["advertised-issuer-metadata-identifies-core-detail-types", "issuer"],
+  ["authorized-browser-preflight-and-read-permit-version", "exposure"],
+  // Core 2494: permitting PDPP-Version must not broaden which origins the deployment authorizes.
+  ["authorized-browser-preflight-and-read-permit-version", "broadened"],
+] as const;
 
-for (const [slug, injected] of Object.entries(HTTP_DEFECTS)) {
-  it(`${slug} checks ordinary loopback exchanges`, async (t) => {
+for (const [slug, injected] of HTTP_DEFECTS) {
+  it(`${slug} checks ordinary loopback exchanges (${injected})`, async (t) => {
     const injectedFaults = new Set<string>();
     const browserOrigin = "http://127.0.0.1:1";
     let origin = "";
@@ -1567,6 +1633,13 @@ for (const [slug, injected] of Object.entries(HTTP_DEFECTS)) {
         if (!injectedFaults.has("exposure")) {
           response.setHeader("Access-Control-Expose-Headers", "PDPP-Version");
         }
+      }
+      if (
+        injectedFaults.has("broadened") &&
+        incoming.headers.origin &&
+        String(incoming.headers["access-control-request-headers"] ?? "").toLowerCase().includes("pdpp-version")
+      ) {
+        response.setHeader("Access-Control-Allow-Origin", incoming.headers.origin);
       }
       if (incoming.method === "OPTIONS") {
         response.writeHead(204).end();
@@ -1725,7 +1798,7 @@ it("the proof fixtures account for every operator HTTP case", () => {
     new Set(OPERATOR_HTTP_CASES.map((item) => item.caseId.split("/")[1])),
     new Set([
       ...Object.keys(FAULTS),
-      ...Object.keys(HTTP_DEFECTS),
+      ...HTTP_DEFECTS.map(([slug]) => slug),
       TIME_WINDOW_CASE,
       OWNER_SORT_CASE,
       FRESHNESS_PAGE_MEMBERSHIP_CASE,

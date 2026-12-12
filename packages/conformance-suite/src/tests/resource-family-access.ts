@@ -20,6 +20,7 @@ import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import {
   dataOf,
   decodedListReply,
@@ -857,6 +858,160 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS
   return seen.outcome();
 });
 
+const ownerError = (reply: PdppResponse) => {
+  const { request_id: _id, ...error } = errorOf(reply);
+  const { request_id: _bodyId, error: _error, ...body } = object(reply.json);
+  return { status: reply.status, error, body };
+};
+
+/**
+ * Core 2259 and 2334: a client-token `expand[]` request is refused 400 `invalid_request` before the declaration is
+ * looked up, on the list and on the single-record read. Each lookup is put in a state where it would change the
+ * answer (the stream's declaration withdrawn through the deployment's ordinary declaration route), and a control read
+ * shows it does. The refusal must then equal the one given before the withdrawal. The owner half of Core 2334 is an
+ * owner single-record read that expands a relation the owner's own stream metadata declares.
+ */
+export async function expansionBeforeDeclaration(
+  family: ResourcesFamily,
+  token: string,
+  ordinary: PdppResponse
+): Promise<{ readonly list: AssertionOutcome; readonly single: AssertionOutcome }> {
+  const stream = family.fixture.cast.streams.primary;
+  const listPath = `/streams/${encodeURIComponent(stream)}/records`;
+  const first = dataOf(ordinary)[0];
+  const list = new Observation("Client list expansion request against a withdrawn stream declaration", true);
+  const single = new Observation("Client single-record expansion request against a withdrawn stream declaration", true);
+  const instance = typeof first?.instance_id === "string" ? first.instance_id : undefined;
+  if (first === undefined || typeof first.id !== "string" || instance === undefined) {
+    const need = reason.fixture("populated-list-grant-path-supported", "A populated client list row to read singly");
+    list.lacks(need);
+    single.lacks(need);
+    return { list: list.outcome(), single: single.outcome() };
+  }
+  const detailPath = `${listPath}/${encodeURIComponent(first.id)}`;
+  const detailQuery = { ...instanceQuery(family, instance), "expand[]": "folder" };
+  const listQuery = { "expand[]": "folder" };
+  const refused = (reply: PdppResponse) => reply.status === 400 && matchesResourceError(reply, "invalid_request");
+  const baselineList = await list.get(family, listPath, { token, query: listQuery });
+  const baselineSingle = await single.get(family, detailPath, { token, query: detailQuery });
+  list.expectResponse(
+    baselineList,
+    refused(baselineList),
+    "A client list expansion request was refused 400 invalid_request.",
+    "A client list expansion request was not refused 400 invalid_request.",
+    "A reply to the client list expansion request"
+  );
+  single.expectResponse(
+    baselineSingle,
+    refused(baselineSingle),
+    "A client single-record expansion request was refused 400 invalid_request.",
+    "A client single-record expansion request was not refused 400 invalid_request.",
+    "A reply to the client single-record expansion request"
+  );
+  const withdraw = family.withdrawStream;
+  if (!withdraw) {
+    const need = reason.control(
+      "resources.withdrawStream",
+      "A control that withdraws and restores the primary stream's declaration through the deployment's ordinary declaration route, to show the refusal comes before the declaration lookup."
+    );
+    list.lacks(need);
+    single.lacks(need);
+  } else {
+    try {
+      const retained = await withdraw(stream, true);
+      if (retained === null || retained.includes(stream)) {
+        const need = reason.fixture(
+          "withdrawn-stream-declaration",
+          "The product reporting the primary stream withdrawn from its retained declaration"
+        );
+        list.lacks(need);
+        single.lacks(need);
+      } else {
+        const unreadableList = await list.get(family, listPath, { token });
+        const unreadableSingle = await single.get(family, detailPath, {
+          token,
+          query: instanceQuery(family, instance),
+        });
+        const lookedUp = (reply: PdppResponse) => !isNonDecision(reply.status) && reply.status >= 400;
+        if (lookedUp(unreadableList) && lookedUp(unreadableSingle)) {
+          const withdrawnList = await list.get(family, listPath, { token, query: listQuery });
+          const withdrawnSingle = await single.get(family, detailPath, { token, query: detailQuery });
+          list.expectResponse(
+            withdrawnList,
+            refused(withdrawnList) && isDeepStrictEqual(ownerError(withdrawnList), ownerError(baselineList)),
+            "The expansion refusal was the same with the stream declaration withdrawn, so no declaration lookup came first.",
+            "The expansion refusal changed when the stream declaration was withdrawn, so the declaration was looked up first.",
+            "A reply to the client list expansion request with the declaration withdrawn"
+          );
+          single.expectResponse(
+            withdrawnSingle,
+            refused(withdrawnSingle) && isDeepStrictEqual(ownerError(withdrawnSingle), ownerError(baselineSingle)),
+            "The single-record expansion refusal was the same with the stream declaration withdrawn, so no declaration lookup came first.",
+            "The single-record expansion refusal changed when the stream declaration was withdrawn, so the declaration was looked up first.",
+            "A reply to the client single-record expansion request with the declaration withdrawn"
+          );
+        } else {
+          const need = reason.fixture(
+            "withdrawn-declaration-lookup-control",
+            "A granted list and single-record read that fail once the stream declaration is withdrawn"
+          );
+          list.lacks(need);
+          single.lacks(need);
+        }
+      }
+    } finally {
+      await withdraw(stream, false).catch(() => undefined);
+    }
+  }
+  return { list: list.outcome(), single: single.outcome() };
+}
+
+/** The owner's half of Core 2334: a single-record owner read expands a relation the owner's own metadata declares. */
+async function ownerSingleExpansion(family: ResourcesFamily): Promise<AssertionOutcome> {
+  const seen = new Observation("Owner single-record read with expand[]", true);
+  const stream = family.fixture.cast.streams.primary;
+  const owner = family.ownerToken;
+  if (!owner) {
+    seen.lacks(reason.control("resources.ownerToken", "An owner token to read the stream's declared expansions."));
+    return seen.outcome();
+  }
+  const metadata = await seen.get(family, `/streams/${encodeURIComponent(stream)}`, { token: owner });
+  const declared = rows(object(object(metadata.json).query).expand)
+    .map((entry) => object(entry).name)
+    .find((name): name is string => typeof name === "string");
+  if (metadata.status !== 200 || declared === undefined) {
+    seen.lacks(
+      reason.fixture(
+        "owner-declared-expansion",
+        "A stream whose current owner metadata declares an expandable relation, to read one record with expand[]."
+      )
+    );
+    return seen.outcome();
+  }
+  const listing = await seen.get(family, `/streams/${encodeURIComponent(stream)}/records`, {
+    token: owner,
+    query: { limit: "1" },
+  });
+  const [row] = dataOf(listing);
+  if (listing.status !== 200 || typeof row?.id !== "string" || typeof row.instance_id !== "string") {
+    seen.lacks(reason.fixture("owner-record-to-expand", "An owner list row to read singly with expand[]"));
+    return seen.outcome();
+  }
+  const detail = await seen.get(
+    family,
+    `/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(row.id)}`,
+    { token: owner, query: { instance_id: row.instance_id, "expand[]": declared } }
+  );
+  seen.expectResponse(
+    detail,
+    detail.status === 200 && Object.hasOwn(object(object(detail.json).expanded), declared),
+    "An owner single-record read expanded the declared relation.",
+    "An owner single-record read did not expand the declared relation.",
+    "A reply to the owner single-record expansion request"
+  );
+  return seen.outcome();
+}
+
 const unknownParameters = defineCase(
   "unknown-parameters-and-shapes-rejected",
   ["RS-10", "8.L2230b", "8.L2259a", "8.L2334c", "8.L2222a", "8.L2224a", "8.L2225a"],
@@ -932,6 +1087,8 @@ const unknownParameters = defineCase(
       );
     }
     const viewOutcome = viewProbe.outcome();
+    const ordered = await expansionBeforeDeclaration(family, token, ordinary);
+    const ownerHalf = await ownerSingleExpansion(family);
     const caseId = "RS-10/unknown-parameters-and-shapes-rejected";
     const whole = joinOutcomes([
       parameters.sampledOutcome(caseId, "A client list with an unknown query parameter"),
@@ -946,6 +1103,8 @@ const unknownParameters = defineCase(
         "RS-10": whole,
         "8.L2230b": whole,
         "8.L2224a": expandProbe.outcome(),
+        "8.L2259a": joinOutcomes([expandProbe.outcome(), ordered.list]),
+        "8.L2334c": joinOutcomes([ordered.single, ownerHalf]),
         "8.L2225a": expandLimitProbe.outcome(),
         "8.L2222a":
           viewOutcome.outcome === "fail" || viewsKnown
@@ -993,21 +1152,78 @@ function refusalWithoutRecord(reply: PdppResponse, fixtureTitles: readonly strin
   );
 }
 
+/** A reply that refused a requested contract identifier. */
+interface VersionRefusal {
+  readonly identifier: string;
+  readonly reply: PdppResponse;
+}
+
+/** An identifier shaped like a contract that no Core 0.1 deployment is required to serve. */
+const UNOFFERED_CONTRACT = "0.2";
+
+/**
+ * Core 2492: "An RS MUST reject use under another contract with HTTP 400 and error code `invalid_cursor`." The duty
+ * concerns a cursor used under a second contract, so it arises only where a second HTTP contract is served. The absence
+ * is observed: each alias the case sent, and a read naming another contract identifier, was refused 400
+ * `unsupported_version` with no PDPP-Version field and no data, so no identifier selected a contract other than 0.1.
+ * Returns undefined when any of them was served or refused otherwise (the caller then keeps its Not run).
+ */
+async function whenOnlyOneContract(
+  family: ResourcesFamily,
+  path: string,
+  token: string,
+  refusedAliases: readonly VersionRefusal[]
+): Promise<AssertionOutcome | undefined> {
+  const seen = new Observation("A read naming a contract identifier no Core 0.1 deployment must serve", true);
+  const named = await seen.get(family, path, {
+    token,
+    observeVersion: true,
+    headers: { "PDPP-Version": UNOFFERED_CONTRACT },
+    query: { limit: "1" },
+  });
+  const refused = (reply: PdppResponse) =>
+    reply.status === 400 && matchesResourceError(reply, "unsupported_version") && !reply.headers.has("pdpp-version");
+  const sent: readonly [VersionRefusal, ...VersionRefusal[]] = [
+    { identifier: UNOFFERED_CONTRACT, reply: named },
+    ...refusedAliases,
+  ];
+  if (refusedAliases.length === 0 || !sent.every(({ reply }) => refused(reply))) {
+    return undefined;
+  }
+  const refusal = ({ identifier, reply }: VersionRefusal) => ({
+    source: `${reply.evidence.request.method} ${reply.evidence.request.url} (granted client token) naming PDPP-Version ${identifier}`,
+    observation: `Refused HTTP ${reply.status} unsupported_version with no PDPP-Version field: ${identifier} selected no second HTTP contract, so no continuation could be used under another contract (measured).`,
+  });
+  const { trigger } = requirementRecord("8.17-18");
+  if (trigger.kind !== "optional-capability") {
+    throw new Error("8.17-18 no longer conditions on another HTTP contract.");
+  }
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [refusal(sent[0]), ...sent.slice(1).map(refusal)],
+    exchanges: sent.map(({ reply }) => reply.evidence),
+  };
+}
+
 async function observeCrossContractTokens(
   family: ResourcesFamily,
   path: string,
   token: string,
   firstPage: PdppResponse,
-  alternate: string | undefined
+  alternate: string | undefined,
+  refusedAliases: readonly VersionRefusal[]
 ): Promise<AssertionOutcome> {
   if (alternate === undefined) {
-    return {
-      outcome: "not-run",
-      reason: reason.fixture(
-        "observation-8-17-18-second",
-        "Observation of 8.17-18: a second supported HTTP contract on the same resource"
-      ),
-    };
+    return (
+      (await whenOnlyOneContract(family, path, token, refusedAliases)) ?? {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "observation-8-17-18-second",
+          "Observation of 8.17-18: a second supported HTTP contract on the same resource"
+        ),
+      }
+    );
   }
   const seen = new Observation("Core 0.1 continuation values replayed under another supported contract", true);
   const session = await seen.get(family, path, {
@@ -1125,6 +1341,7 @@ const versioning = defineCase(
     const aliasDisclosure = new Observation("Refused PDPP-Version reply carries no record data", true);
     const alternateIdentifiers = ["0.1.0", "v0.1", "2026-04-06"];
     const selectedAlternates: string[] = [];
+    const refusedAliases: VersionRefusal[] = [];
     for (const alias of alternateIdentifiers) {
       // biome-ignore lint/performance/noAwaitInLoops: each alias is one exchange, made in the probe order.
       const response = await aliasCode.get(family, path, {
@@ -1170,6 +1387,7 @@ const versioning = defineCase(
         `${alias} returned ${response.status} with code ${String(error.code)}, not unsupported_version.`,
         "A protocol decision for the refused resource-server reply"
       );
+      refusedAliases.push({ identifier: alias, reply: response });
       aliasParam.adopt(aliasCode, response);
       aliasParam.expectResponse(
         response,
@@ -1282,7 +1500,7 @@ const versioning = defineCase(
     );
 
     const [selectedAlternate] = selectedAlternates;
-    const binding = await observeCrossContractTokens(family, path, token, exact, selectedAlternate);
+    const binding = await observeCrossContractTokens(family, path, token, exact, selectedAlternate, refusedAliases.length === alternateIdentifiers.length ? refusedAliases : []);
     const caseId = "RS-11a/version-selection-and-rejection";
     const absentOutcome = absentSeen.outcome();
     const exactOutcome = exactSeen.outcome();
@@ -1452,7 +1670,7 @@ function observeMetadataMembers(
 
 const clientMetadata = defineCase(
   "client-stream-metadata-is-a-grant-projection",
-  ["RS-15a", "8.L2110a", "8.L2110b", "8.L2110c", "8.L2110d", "8.L2110f", "RS-15b", "RS-15c"],
+  ["RS-15a", "8.L2110a", "8.L2110b", "8.L2110c", "8.L2110d", "8.L2110f", "RS-15b"],
   async (family) => {
     const { instances, streams: names } = family.fixture.cast;
     const read = new Observation("Stream metadata read with a client token", true);
@@ -1538,6 +1756,8 @@ const clientMetadata = defineCase(
         "8.L2110c": cursorOmission,
         "8.L2110d": capabilityOmission,
         "8.L2110f": nature,
+        // The capability half of Core 2594; the declaration-change half is judged by the declaration-revision case.
+        "RS-15b": capabilityOmission,
       },
     };
   }

@@ -56,7 +56,12 @@ const mutants = [
 ] as const;
 
 test("each declaration revision leg passes with independent old and new grants", async () => {
-  assert.deepEqual(await decisions(), [...mutants.map(([, id]) => [id, "pass"]), ["8.L2110g", "pass"]]);
+  assert.deepEqual(await decisions(), [
+    ...mutants.map(([, id]) => [id, "pass"]),
+    ["8.L2110g", "pass"],
+    ["RS-15b", "pass"],
+    ["RS-15c", "pass"],
+  ]);
 });
 
 for (const [fault, failed] of mutants) {
@@ -64,6 +69,20 @@ for (const [fault, failed] of mutants) {
     assert.deepEqual(await decisions(fault), [
       ...mutants.map(([, id]) => [id, id === failed ? "fail" : "pass"]),
       ["8.L2110g", "pass"],
+      ["RS-15b", "pass"],
+      ["RS-15c", "pass"],
     ]);
   });
 }
+
+test("metadata that follows the live declaration fails the metadata records and no other", async () => {
+  assert.deepEqual(await decisions("metadata-uses-live-declaration"), [
+    ["7-1381-5", "fail"],
+    ["8.L1969a", "pass"],
+    ["8.L1969c", "pass"],
+    ["5.10-9-rs", "pass"],
+    ["8.L2110g", "fail"],
+    ["RS-15b", "fail"],
+    ["RS-15c", "fail"],
+  ]);
+});

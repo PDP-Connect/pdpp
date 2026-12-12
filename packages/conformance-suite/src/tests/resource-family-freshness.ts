@@ -151,9 +151,22 @@ const SNAPSHOT_RECORDS: readonly [string, ...string[]] = ["8.L2197a", "8.L2197b"
 /** The not-run verdict a duty keeps when freshness absence does not excuse it. */
 const NEEDS_FRESHNESS = reason.fixture("client-response-carries-freshness", "A client response that carries freshness");
 
+/** A record whose own Core condition is the resource server attaching `freshness` (Core 2175, 2040, 2595). */
+const ATTACHES_FRESHNESS = /\battaches `freshness`/u;
+type Trigger = ReturnType<typeof requirementRecord>["trigger"];
+function conditionedOnFreshness(trigger: Trigger): trigger is Exclude<Trigger, { readonly kind: "unconditional" }> {
+  if (trigger.kind === "optional-capability" && trigger.capability === "freshness-metadata") {
+    return true;
+  }
+  return (
+    (trigger.kind === "core-condition" || trigger.kind === "optional-capability") &&
+    ATTACHES_FRESHNESS.test(trigger.condition)
+  );
+}
+
 /**
  * Each record is excused by its own planned Core condition, so a record whose trigger is the attaching of freshness
- * (Core 2175, 2040) takes the not-applicable verdict. A record that holds without freshness stays not run.
+ * (Core 2175, 2040, 2595) takes the not-applicable verdict. A record that holds without freshness stays not run.
  */
 export function whenFreshnessAbsent(
   records: readonly string[],
@@ -163,7 +176,7 @@ export function whenFreshnessAbsent(
     byRecord: Object.fromEntries(
       records.map((id) => {
         const { trigger } = requirementRecord(id);
-        return trigger.kind === "optional-capability" && trigger.capability === "freshness-metadata"
+        return conditionedOnFreshness(trigger)
           ? [id, { ...absent, condition: { coreLine: trigger.coreLine, condition: trigger.condition } }]
           : [id, { outcome: "not-run" as const, reason: NEEDS_FRESHNESS }];
       })

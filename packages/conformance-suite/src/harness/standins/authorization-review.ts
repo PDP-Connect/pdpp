@@ -310,6 +310,21 @@ function claimTerms(
   };
 }
 
+/**
+ * The status for a client whose identity the AS verified by domain control (Core 6.R1033-1-m): it names the domain and
+ * says nothing more. One fault asserts an unqualified verification; another presents it as a review of the client
+ * (Core 6.R1033-2).
+ */
+function domainStatus(domain: string | undefined, fault: AuthorizationFault | undefined): string | null {
+  if (domain === undefined) {
+    return null;
+  }
+  if (fault === "6.R1033-1-m") {
+    return "Verified app";
+  }
+  return fault === "6.R1033-2" ? `Verified domain: ${domain}. Reviewed and safe to use` : `Verified domain: ${domain}`;
+}
+
 export function renderReview(
   params: URLSearchParams,
   clientId: string,
@@ -323,7 +338,10 @@ export function renderReview(
   detail: Detail,
   options: { readonly language?: string; readonly expiresAt?: string; readonly reviewBoundFormat?: FixtureBoundFormat },
   fault?: AuthorizationFault,
-  identity: { readonly names: IdentityNames; readonly trusted: boolean } = { names: {}, trusted: false },
+  identity: { readonly names: IdentityNames; readonly trusted: boolean; readonly verifiedDomain?: string } = {
+    names: {},
+    trusted: false,
+  },
   declarationText?: string
 ) {
   const display = inlineDisplay(params);
@@ -334,7 +352,7 @@ export function renderReview(
   const validatedName = validatedNameFor(names, fault);
   const resolvedName = validatedName ?? inlineName;
   const requester = requesterFor(resolvedName, clientId, fault);
-  const trustLabel = trusted ? "Trust registry member" : null;
+  const trustLabel = trusted ? "Trust registry member" : domainStatus(identity.verifiedDomain, fault);
   const links = displayLinks(display);
   if (fault === "6.1-7") {
     delete links.tos_uri;

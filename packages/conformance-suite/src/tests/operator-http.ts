@@ -119,6 +119,22 @@ function recordEnvelope(read: OperatorRead) {
   return body?.object === "list" && typeof body.has_more === "boolean" && Array.isArray(body.data) ? body : undefined;
 }
 
+/**
+ * A read made under an identifier the deployment does not serve: Core 2478-2486 require 400 `unsupported_version`, no
+ * representation, and no selected contract (so no `PDPP-Version` response field).
+ */
+function refusedUnserved(read: OperatorRead): boolean {
+  return (
+    read.requestedVersion !== undefined &&
+    read.requestedVersion !== CORE_HTTP_VERSION &&
+    read.response.status === 400 &&
+    object(object(read.response.body)?.error)?.code === "unsupported_version" &&
+    headerLines(read.response, PDPP_VERSION_HEADER).length === 0 &&
+    !recordEnvelope(read) &&
+    !Array.isArray(object(read.response.body)?.data)
+  );
+}
+
 const OWNER_SORT_CASE = "8.12-29/owner-list-uses-current-cursor-field";
 const OWNER_SORT_LIMIT = String(Object.keys(OWNER_LIST_SORT_WITNESSES).length);
 
@@ -724,6 +740,50 @@ function requestPath(read: OperatorRead): string | undefined {
 }
 
 /** Both reads address the same record path under the same grant and stream, so only the contract can differ. */
+/** Core 2247 and 2490 with one contract: the cursor works on it; the same continuation under another identifier is refused. */
+function oneContractContinuation(oneContract: NonNullable<OperatorHttpFixture["oneContract"]>) {
+  const { first, original, unserved } = oneContract;
+  const marker = recordEnvelope(first)?.next_cursor;
+  if (
+    !(
+      confirmed(first) &&
+      typeof marker === "string" &&
+      marker &&
+      first.requestedVersion === CORE_HTTP_VERSION &&
+      original.requestedVersion === CORE_HTTP_VERSION &&
+      original.query?.cursor === marker &&
+      unserved.query?.cursor === marker &&
+      isDeepStrictEqual(original.query, unserved.query) &&
+      sameReadTarget(original, unserved) &&
+      sameReadTarget(first, original)
+    )
+  ) {
+    return notRun(
+      reason.fixture(
+        "versioned-continuation-captures",
+        "The captured requests did not establish the same working continuation and an unserved identifier."
+      )
+    );
+  }
+  const worked = confirmed(original) && Boolean(rows(original.response.body)?.length);
+  const refused = refusedUnserved(unserved);
+  const evidence = [...readEvidence(original), ...readEvidence(unserved)];
+  const verdict =
+    worked && refused
+      ? pass(evidence)
+      : fail(
+          worked
+            ? "The continuation was not refused as unsupported_version, without data or a selected contract, under an identifier the deployment does not serve."
+            : "The cursor did not continue under the contract that issued it.",
+          evidence
+        );
+  const record =
+    verdict.outcome === "pass" && !evidence.length
+      ? notRun(reason.fixture("versioned-continuation-captures", "Captured continuation requests at both identifiers."))
+      : verdict;
+  return { ...verdict, byRecord: { "8.L2247b": record } };
+}
+
 function sameReadTarget(a: OperatorRead, b: OperatorRead): boolean {
   const path = requestPath(a);
   return (
@@ -1260,9 +1320,36 @@ export const OPERATOR_HTTP_CASES = [
         const permitted = tokens([headers.get(field) ?? ""]);
         return permitted.includes(name) || (allowWildcard && !browser.credentialed && permitted.includes("*"));
       };
+      // Core 2494 asks that permitting PDPP-Version not broaden which origins or credentials the deployment authorizes.
+      // For the approved origin and for one origin nobody approved, the same preflight without PDPP-Version in the
+      // requested headers is the control: its origin and credential answers must equal those of the version preflight,
+      // and an unapproved origin must stay refused unless the deployment's own policy allows any origin.
+      const stranger = "https://unapproved-origin.example";
+      const preflightFor = (originHeader: string, requested: string) =>
+        request(target.origin, endpoint.pathname, {
+          method: "OPTIONS",
+          redirect: "manual",
+          headers: {
+            Origin: originHeader,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": requested,
+          },
+        });
+      const originAnswer = (headers: Headers) =>
+        [headers.get("Access-Control-Allow-Origin"), headers.get("Access-Control-Allow-Credentials")].join("|");
+      const approvedWithout = await preflightFor(browser.origin, "authorization");
+      const strangerWith = await preflightFor(stranger, "authorization, pdpp-version");
+      const strangerWithout = await preflightFor(stranger, "authorization");
+      const strangerAnswer = strangerWith.headers.get("Access-Control-Allow-Origin");
+      const notBroadened =
+        originAnswer(approvedWithout.headers) === originAnswer(preflight.headers) &&
+        originAnswer(strangerWithout.headers) === originAnswer(strangerWith.headers) &&
+        (browser.policyAllowsAnyOrigin || (strangerAnswer !== stranger && strangerAnswer !== "*")) &&
+        !(browser.credentialed === false && strangerWith.headers.get("Access-Control-Allow-Credentials") === "true");
       const supported =
         preflight.status >= 200 &&
         preflight.status < 300 &&
+        notBroadened &&
         allowsOrigin(preflight.headers) &&
         allowsHeader(preflight.headers, "Access-Control-Allow-Headers", "pdpp-version", true) &&
         allowsHeader(preflight.headers, "Access-Control-Allow-Headers", "authorization", false);
@@ -1272,9 +1359,9 @@ export const OPERATOR_HTTP_CASES = [
         allowsOrigin(read.headers) &&
         read.headers.get(PDPP_VERSION_HEADER) === CORE_HTTP_VERSION &&
         allowsHeader(read.headers, "Access-Control-Expose-Headers", "pdpp-version", true)
-        ? pass([preflight.evidence, read.evidence])
+        ? pass([preflight.evidence, read.evidence, approvedWithout.evidence, strangerWith.evidence, strangerWithout.evidence])
         : fail(
-            "The approved browser origin did not receive the required version request and response header permissions."
+            "The approved browser origin did not receive the required version request and response header permissions without the version permission changing which origins or credentials were authorized."
           );
     }
   ),
@@ -1341,7 +1428,33 @@ export const OPERATOR_HTTP_CASES = [
     "RS-11",
     "incompatible-list-format-keeps-its-own-http-version",
     "A separately defined incompatible list format is served under its own identifier while the same 0.1 read returns the seeded Core list.",
-    ({ incompatibleList }) => {
+    ({ incompatibleList, oneContract }) => {
+      if (!incompatibleList && oneContract) {
+        // One contract: no incompatible contract is served at all. Under 0.1 the list is the seeded Core list, and the
+        // identifier of any other contract gets no representation (Core 2498: an incompatible contract MUST NOT be served as 0.1).
+        const { list, rows: seeded, unservedList } = oneContract;
+        if (!seeded.length || list.requestedVersion !== CORE_HTTP_VERSION) {
+          return notRun(
+            reason.fixture(
+              "incompatible-list-captures",
+              "The controls did not identify the seeded Core list and the explicit 0.1 read."
+            )
+          );
+        }
+        const evidence = [...readEvidence(list), ...readEvidence(unservedList)];
+        if (!(confirmed(list) && isDeepStrictEqual(rows(list.response.body), seeded))) {
+          return fail(
+            `The seeded Core list was not served under 0.1 (status ${list.response.status}, ${rows(list.response.body)?.length ?? "no"} rows).`,
+            evidence
+          );
+        }
+        return refusedUnserved(unservedList)
+          ? pass(evidence)
+          : fail(
+              `An identifier the deployment does not serve was not refused without a representation (status ${unservedList.response.status}).`,
+              evidence
+            );
+      }
       if (!incompatibleList) {
         return notRun(
           reason.fixture(
@@ -1385,7 +1498,10 @@ export const OPERATOR_HTTP_CASES = [
     "RS-11",
     "continuation-is-bound-to-the-selected-contract",
     "A normal cursor works under its selected Core contract and is classified as invalid_cursor at a separately confirmed supported contract.",
-    ({ cursor }) => {
+    ({ cursor, oneContract }) => {
+      if (!cursor && oneContract) {
+        return oneContractContinuation(oneContract);
+      }
       if (!cursor) {
         return notRun(
           reason.fixture(

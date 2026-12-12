@@ -1961,7 +1961,17 @@ export interface TargetAdapter {
    * equivalent Core Section 8 allows. Returns null when the deployment has no
    * such seam, which reports the case Not verified naming this hook.
    */
-  tokenWithIntrospectedKind?: (kind: string, request: GrantRequest) => Promise<{ readonly accessToken: string } | null>;
+  tokenWithIntrospectedKind?: (
+    kind: string,
+    request: GrantRequest
+  ) => Promise<{
+    readonly accessToken: string;
+    /**
+     * Set when the adapter made the token by a fault from outside the product (a stored-state change on a
+     * throwaway server): what it did, for the result record, which labels the result "isolated control".
+     */
+    readonly isolatedControl?: string;
+  } | null>;
   /**
    * The target's statement of why it supplies no given optional hook, keyed by hook name: the product
    * feature or deployment control it lacks (for example a controllable clock). See unavailableHook.

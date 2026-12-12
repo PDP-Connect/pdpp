@@ -96,6 +96,18 @@ export interface AuthorizationReview {
   readonly shown: AuthorizationReviewTerms | null;
 }
 
+/** What one approval resolved against and retained: the same snapshot when the versions and the review digests agree. */
+export interface DeclarationSnapshotEvidence {
+  readonly grant: {
+    readonly digest: string;
+    readonly reviewDigest: string;
+    readonly sourceId: string;
+    readonly version: string;
+  };
+  /** The review the owner approved; `version` is null when the target did not observe it on that review. */
+  readonly resolution: { readonly reviewDigest: string; readonly version: string | null };
+}
+
 /** The persisted-state reader refused the state by not serving, and the target's own operator log said why. */
 export interface PersistedStateRefusal {
   readonly refusedToServe: true;
@@ -262,6 +274,13 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * 1222). Omit it when the target has no such entry; the answer then stays unsettled and acceptance is as declared.
    */
   readonly publicDeclaration?: (stream: string) => Promise<Response>;
+  /**
+   * The declaration snapshot behind one approved authorization, read through the target's ordinary routes. `grantId` is the
+   * grant the approval issued and `reviewDigest` the digest of the review the owner approved. The target answers with what
+   * the review resolved the selection against and what the grant's retained consent evidence recorded; the suite compares
+   * them (Core 2515, item 2). Null when the target could not read the retained evidence. Omit it when the target has no such read.
+   */
+  readonly declarationSnapshots?: (grantId: string, reviewDigest: string) => Promise<DeclarationSnapshotEvidence | null>;
   readonly declarations?: {
     readonly admit: (document: unknown, protectedResource?: string) => Promise<"accepted" | "rejected" | "violation">;
     /**
@@ -463,7 +482,7 @@ export const AUTHORIZATION_FAULTS = [
   "AS-30d",
   "AS-30e",
   "AS-31a",
-  "AS-46a",
+  "AS-46c",
   "7.15-10",
   "7.12-1",
   "7.12-2",
@@ -533,6 +552,8 @@ export const AUTHORIZATION_FAULTS = [
   "7-1379-5",
   "7-1379-7",
   "6.R1032-1",
+  "6.R1033-1-m",
+  "6.R1033-2",
   "6.1-7",
   "6.1-12",
   "6.L1032-1",

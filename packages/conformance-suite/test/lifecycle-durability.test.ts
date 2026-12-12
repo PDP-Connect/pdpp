@@ -10,7 +10,11 @@ import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployme
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
-import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
+import {
+  HISTORY_LOSS_VARIANT,
+  labelHistoryLossVerdict,
+  LIFECYCLE_DURABILITY_CASES,
+} from "../src/tests/lifecycle-durability.ts";
 import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
@@ -109,6 +113,44 @@ for (const scenario of [
     assert.doesNotMatch(legacyDetail(defective), CASE_THREW);
   });
 }
+
+const D4_VARIANT_WORDS = "restored a backup taken before the grant ended; newest part of the history lost";
+
+it("the D4 history-loss record names its variant in plain words and is labelled an isolated control", async () => {
+  const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/D4-history-loss-pends-owner-action-and-fails-closed")
+  );
+  assert.ok(scenario);
+  assert.equal(HISTORY_LOSS_VARIANT.backup, D4_VARIANT_WORDS);
+  const normal = await runCase(scenario, makeContext(createTarget(), []));
+  assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
+  assert.match(normal.observation?.provenanceNote ?? "", /^Isolated control: restored a backup taken before the grant ended; newest part of the history lost\./u);
+  const defective = await runCase(scenario, makeContext(createTarget("forget-pending-delete"), []));
+  assert.equal(legacyOutcomeName(defective.outcome), "fail");
+  assert.match(legacyDetail(defective), new RegExp(`^Isolated control: ${D4_VARIANT_WORDS}\\.`, "u"));
+});
+
+it("labelling a history-loss verdict reaches each per-record verdict and leaves an undecided one alone", () => {
+  const labelled = labelHistoryLossVerdict(
+    {
+      outcome: "pass",
+      byRecord: {
+        "7-1739-3": { outcome: "pass" },
+        "7.23-5": { outcome: "fail", detail: "revived" },
+        "7.23-11": { outcome: "not-run", reason: { code: "fixture:x", text: "x" } },
+      },
+    } as never,
+    HISTORY_LOSS_VARIANT.backup
+  ) as unknown as {
+    observation: { provenanceNote: string };
+    byRecord: Record<string, { observation?: { provenanceNote: string }; detail?: string; outcome: string }>;
+  };
+  assert.match(labelled.observation.provenanceNote, /^Isolated control: restored a backup/u);
+  assert.match(labelled.byRecord["7-1739-3"]?.observation?.provenanceNote ?? "", /^Isolated control: restored a backup/u);
+  assert.match(labelled.byRecord["7.23-5"]?.detail ?? "", /^Isolated control: restored a backup.* revived$/u);
+  assert.equal(labelled.byRecord["7.23-11"]?.outcome, "not-run");
+  assert.equal("detail" in (labelled.byRecord["7.23-11"] ?? {}), false);
+});
 
 it("P1 does not treat a temporarily unavailable disposition read as a failed disposition", async () => {
   const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>

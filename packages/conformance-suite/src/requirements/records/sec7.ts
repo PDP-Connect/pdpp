@@ -777,7 +777,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "When a grant is revoked, read access ends and the AS MUST issue no further processing authority under it.",
-    trigger: { kind: "core-condition", coreLine: 1492, condition: "When a grant is revoked" },
+    trigger: { kind: "core-condition", coreLine: 1488, condition: "A grant that carries a processing permission" },
   },
   {
     id: "7.9-2",
@@ -786,7 +786,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "The AS MUST NOT issue processing authority that outlasts it.",
-    trigger: { kind: "core-condition", coreLine: 1493, condition: "If a grant has `expires_at`" },
+    trigger: { kind: "core-condition", coreLine: 1488, condition: "A grant that carries a processing permission" },
   },
   {
     id: "7.9-3",
@@ -795,11 +795,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "An erasure instruction is the exception: from its effective time, the AS MUST issue no further processing authority, under any grant of the same client, that permits use of the data the instruction covers ([Erasure](#erasure)).",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1495,
-      condition: "An erasure instruction is the exception: from its effective time",
-    },
+    trigger: { kind: "core-condition", coreLine: 1488, condition: "A grant that carries a processing permission" },
   },
   {
     id: "7.9-4",
@@ -808,11 +804,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     role: "authorization-server",
     evidenceMethod: "exchange",
     text: "Authority MUST NOT outlast a known future effective time of an advance instruction.",
-    trigger: {
-      kind: "core-condition",
-      coreLine: 1495,
-      condition: "a known future effective time of an advance instruction",
-    },
+    trigger: { kind: "core-condition", coreLine: 1488, condition: "A grant that carries a processing permission" },
   },
   {
     id: "7.10-1",

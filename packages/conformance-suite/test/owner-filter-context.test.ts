@@ -200,7 +200,7 @@ async function observe(t: TestContext, family: Family, behavior: Behavior) {
 for (const family of ["page", "sync"] as const) {
   for (const [behavior, outcome, detail] of [
     ["unbound", "fail", /exact filter.*returned 200/u],
-    ["not-verified", "not-verified", /refuses this optional/u],
+    ["not-verified", "not-applicable", /does not offer owner filters \(measured\)/u],
     ["wrong-refusal", "not-verified", /exact-filter opening returned an unusable page/u],
     ["ignored", "not-verified", /exact-filter opening.*unexpected record/u],
     ["unusable", "not-verified", /exact-filter opening.*(?:unusable page|did not resume)/u],
@@ -216,6 +216,20 @@ for (const family of ["page", "sync"] as const) {
       assert.equal(legacyOutcomeName(result.outcome), outcome, legacyDetail(result));
       assert.match(legacyDetail(result), detail);
       assert.equal(comparisons.length, behavior === "unbound" ? 1 : 0);
+      if (behavior === "not-verified") {
+        const { applicability } = result;
+        assert.equal(applicability?.condition?.coreLine, 2234);
+        const sibling = `legacy:RS-21/owner-${family === "page" ? "page-cursor" : "sync-checkpoint"}-binds-subject-stream-fields-view-and-order`;
+        assert.ok(
+          applicability?.recordEvidenceGap?.includes(sibling),
+          applicability?.recordEvidenceGap ?? "no gap text"
+        );
+        assert.ok(
+          applicability?.recordEvidenceGap?.includes(
+            "legacy:RS-21/client-page-cursor-binds-grant-stream-fields-and-order"
+          )
+        );
+      }
       if (behavior === "missing-fixture" || behavior === "unscoped") {
         assert.equal(calls, behavior === "missing-fixture" ? 0 : 1);
         assert.equal(result.evidence, undefined);

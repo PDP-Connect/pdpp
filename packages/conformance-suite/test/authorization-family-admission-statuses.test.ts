@@ -419,12 +419,12 @@ test("AS-21 observes the fixture's structured persisted-state rejection with and
   );
 });
 
-test("historical narrowing injection witnesses AS-46c, not unexercised security revocation", async () => {
+test("historical narrowing injection witnesses AS-46c", async () => {
   const family = createAuthorizationStandIn();
-  family.fault("AS-46a");
-  const results = await runLegacyFamilyAssertions(found("AS-46a"), { families: { authorization: family } });
-  assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@AS-46a"))?.outcome), "not-verified");
-  assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.endsWith("@AS-46c"))?.outcome), "fail");
+  family.fault("AS-46c");
+  const results = await runLegacyFamilyAssertions(found("AS-46c"), { families: { authorization: family } });
+  assert.equal(results.length, 1);
+  assert.equal(legacyOutcomeName(results[0]?.outcome), "fail");
 });
 
 test("AS-14 pass records the decoded selection refusal as its evidence, and an accepted reserved permission still fails", async () => {

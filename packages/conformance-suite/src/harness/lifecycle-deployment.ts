@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ProseReadings } from "../tests/prose-reading.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { ControlBindingV1, RestorePath } from "../controls/v1.ts";
 import type { DeploymentObservation } from "../report/result.ts";
 
@@ -40,6 +41,9 @@ export interface LifecycleOwnerView {
     readonly choices: readonly string[];
     readonly selected?: string;
     readonly reason?: string;
+    /** What the review says the owner's action does to this grant: `end` for a grant it will end, `record` for an ended
+     * grant whose held-data disposition it will record. Omit when the review does not say. */
+    readonly effect?: "end" | "record";
     /** Owner-visible disposition status (Core §7, Ending paths and AS records and owner statements).
      * Sent, receipt-reported, completed and retained identify recorded progress for this grant.
      * Report only the stage actually visible after reopen. A pending or offered choice is still unresolved. */
@@ -110,6 +114,13 @@ export interface LifecycleErasureEvidence {
     readonly grantId: string;
     readonly statements: readonly string[];
   } | null>;
+  /**
+   * Independent review of the exact words the owner's delete surface showed for one grant, which the case's own
+   * check could not match to Core 1652's statements. Return true when the words state what Core 1652 requires for
+   * `delete` and contradict none of it, false for an observed omission or contradiction, and null when no review of
+   * exactly these words exists. The target's claim of conformance does not stand in for the review.
+   */
+  reviewOwnerDeleteNotice?: (grantId: string, renderedText: string) => Promise<boolean | null>;
   ownerNotice?: (grantId: string) => Promise<{
     readonly grantId: string;
     readonly coveredFields: readonly string[];
@@ -353,6 +364,16 @@ export interface LifecycleFixture {
    * write can take effect. Observe the boundary separately.
    */
   failNextChildWrite?: (grantId: string, mode?: "interrupt") => Promise<void>;
+  /**
+   * Make the product's record of the next owner action taken while its history is unavailable fail to write, for that one
+   * request only. The fault is made from outside the product (the file the record is kept in), never by product code.
+   */
+  failNextPendingActionWrite?: () => Promise<void>;
+  /**
+   * True when, for the request after `failNextPendingActionWrite`, the operator's own tracer shows the product's write of
+   * that record failing as made. False when it shows no such failure, and then the request decided nothing.
+   */
+  observePendingActionWriteFailure?: () => Promise<boolean>;
   /** Cause the next terminal-event currency/durability evidence write to fail before it can be acknowledged. */
   failNextTerminalEvidenceWrite?: () => Promise<void>;
   /** Freeze a disposable replica at its current history without changing the authoritative service. */
@@ -468,6 +489,15 @@ export interface LifecycleFixture {
   /** Re-establish ordered history through the declared recovery mechanism. */
   restoreAuthoritativeHistory?: () => Promise<void>;
   restoreMain?: (snapshot: string) => Promise<void>;
+  /**
+   * The operator's whole-directory copy and restore of the throwaway deployment: database, anchor and every other
+   * persisted file together (see {@link WholeStoreBackup}). A path the deployment does not declare detected.
+   */
+  readonly wholeStore?: WholeStoreBackup;
+  /** The restore paths the deployment declares its mechanism detects (Core 1814); the same list as the deployment's. */
+  readonly detectedRestorePaths?: readonly RestorePath[];
+  /** A reader's verdicts on the product's published prose, the same readings the deployment carries. */
+  readonly proseReadings?: ProseReadings;
   /**
    * The owner's read of the history route (GET /owner/lifecycle/history) as it answers now, with its request. A restore
    * case reads it beside a fail-closed 503 so the refusal is tied to the restore and not to an ordinary outage.

@@ -1173,7 +1173,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "resource-server",
     text: "A resource server MUST NOT interpret an unrecognized grant `source.kind` as a known provenance class.",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 1112, condition: "an unrecognized grant `source.kind`" },
   },
   {
     coreLine: 1112,
@@ -2327,7 +2327,11 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     text: "An identity hint MUST NOT satisfy it.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      condition: "When a noninteractive request cannot proceed without owner authentication or review",
+      coreLine: 1234,
+      kind: "core-condition",
+    },
   },
   {
     coreLine: 1236,

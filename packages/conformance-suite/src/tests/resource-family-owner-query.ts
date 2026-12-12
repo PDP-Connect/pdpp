@@ -3,12 +3,14 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed, stop } from "../harness/case-stop.ts";
-import { CaseStop } from "../harness/stop.ts";
 import type { OwnerQueryFixture, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { compareCodePoints, compareRecordSortValues } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
+import { CaseStop } from "../harness/stop.ts";
 import { reason } from "../report/verdict.ts";
+import { measureOwnerExpansionOffer, whenOwnerExpansionNotOffered } from "./owner-expansion-offer.ts";
+import { measureOwnerFilterOffer, whenOwnerFiltersNotOffered } from "./owner-filter-offer.ts";
 import {
   dataOf,
   decodedListReply,
@@ -224,9 +226,16 @@ class OwnerProbe extends Observation {
   }
 }
 
+/**
+ * `ownerFilters` marks a case whose duties condition on the target offering owner filters (Core 2234). A refusal of
+ * one valid exact owner filter, measured once for the whole group, excuses every record of the case. `ownerExpansion`
+ * does the same for the Core 2239 expansion capability: metadata that declares no `query.expand` and a refused
+ * `expand[]` request.
+ */
 function ownerCase(
   slug: string,
-  checks: readonly [readonly [string, Inspect], ...(readonly [string, Inspect])[]]
+  checks: readonly [readonly [string, Inspect], ...(readonly [string, Inspect])[]],
+  options: { readonly ownerFilters?: true; readonly ownerExpansion?: true } = {}
 ): FamilyCase<"resources"> {
   const ids: [string, ...string[]] = [checks[0][0], ...checks.slice(1).map(([id]) => id)];
   return {
@@ -235,6 +244,18 @@ function ownerCase(
         family.ownerToken,
         reason.control("resources.ownerToken", "An owner bearer for the disposable query fixture")
       );
+      if (options.ownerFilters) {
+        const offer = await measureOwnerFilterOffer(family, owner);
+        if (offer.kind === "not-offered") {
+          return { byRecord: whenOwnerFiltersNotOffered(ids, offer) };
+        }
+      }
+      if (options.ownerExpansion) {
+        const offer = await measureOwnerExpansionOffer(family, owner);
+        if (offer.kind === "not-offered") {
+          return { byRecord: whenOwnerExpansionNotOffered(ids, offer) };
+        }
+      }
       const checksByRecord = await Promise.all(
         checks.map(async ([id, inspect]) => {
           const probe = new OwnerProbe(family, owner, `Owner query (${id})`);
@@ -464,9 +485,7 @@ const declaredRange: Inspect = async (probe) => {
   const unlistedOperator = await probe.list(probe.primary, { "filter[created_at][lte]": lower });
   probe.expectResponse(
     declared,
-    ownerList(declared) &&
-      object(declared.json).has_more === false &&
-      matchesOwnerRange(dataOf(declared), identities),
+    ownerList(declared) && object(declared.json).has_more === false && matchesOwnerRange(dataOf(declared), identities),
     "The declared range returned exactly the expected records at and above its bound.",
     "The declared range did not return exactly the expected records at and above its bound.",
     "a response to the declared owner range"
@@ -634,7 +653,10 @@ function relationship(check: ExpansionCheck): Inspect {
       if (check === "instance") {
         established(
           sameInstance.length > 0,
-          reason.fixture("same-instance-expansion-positive-control", "At least one known related record in the parent's instance")
+          reason.fixture(
+            "same-instance-expansion-positive-control",
+            "At least one known related record in the parent's instance"
+          )
         );
         const parentRow = rowWith(expanded, parent);
         const visible = await probe.list(relatedStream);
@@ -987,27 +1009,35 @@ export const OWNER_QUERY_CASES = [
     ["8.L2222b", mutex],
     ["8.L2223d", mutex],
   ]),
-  ownerCase("owner-filter-shapes", [
-    ["8.L2235a", invalidFilters(false)],
-    ["8.L2257a", invalidFilters(true)],
-  ]),
+  ownerCase(
+    "owner-filter-shapes",
+    [
+      ["8.L2235a", invalidFilters(false)],
+      ["8.L2257a", invalidFilters(true)],
+    ],
+    { ownerFilters: true }
+  ),
   ownerCase("owner-current-read-context", [
     ["8.L2236a", ownerScope],
     ["8.L2236b", noClientProjection],
   ]),
   ownerCase("owner-schema-required-floor", [["8.L2223e", ownerSchemaFloor]]),
-  ownerCase("owner-declared-range", [["8.L2241a", declaredRange]]),
-  ownerCase("owner-typed-range", [
-    ["8.L2241b", typedRange],
-    ["RS-22d", typedRange],
-  ]),
-  ownerCase("owner-relationship-capabilities", [["8.L2243a", relationship("structural")]]),
+  ownerCase("owner-declared-range", [["8.L2241a", declaredRange]], { ownerFilters: true }),
+  ownerCase(
+    "owner-typed-range",
+    [
+      ["8.L2241b", typedRange],
+      ["RS-22d", typedRange],
+    ],
+    { ownerFilters: true }
+  ),
+  ownerCase("owner-relationship-capabilities", [["8.L2243a", relationship("structural")]], { ownerExpansion: true }),
   ownerCase("owner-expand-error-response", [["8.L2415a", invalidExpandError]]),
-  ownerCase("owner-expansion-cardinality", [["8.L2243b", relationship("limit")]]),
-  ownerCase("owner-same-instance-join", [["8.L2243c", relationship("instance")]]),
+  ownerCase("owner-expansion-cardinality", [["8.L2243b", relationship("limit")]], { ownerExpansion: true }),
+  ownerCase("owner-same-instance-join", [["8.L2243c", relationship("instance")]], { ownerExpansion: true }),
   ownerCase("owner-current-cursor-sort", [["8.L2245a", currentSort]]),
   syncProjectionCase,
   ownerCase("owner-sync-view-binding", [["8.L2253b", syncViewBinding]]),
-  ownerCase("owner-expansion-declaration", [["8.L2259b", relationship("undeclared")]]),
-  ownerCase("owner-current-expansion-scope", [["8.L2259c", relationship("scope")]]),
+  ownerCase("owner-expansion-declaration", [["8.L2259b", relationship("undeclared")]], { ownerExpansion: true }),
+  ownerCase("owner-current-expansion-scope", [["8.L2259c", relationship("scope")]], { ownerExpansion: true }),
 ] as const;

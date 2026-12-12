@@ -1,0 +1,131 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// A co-located product changes the state its resource server resolves in its own process (a stored token kind, a stored
+// grant document) instead of asking a cooperating authorization server to change an answer. Its facet declares
+// `localEquivalent` and stops, with a typed reason, for any change it cannot make. The cases then judge each read from the
+// product's HTTP answer alone: no RS-to-AS call is required, and a change the facet cannot make leaves its record not run.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { stop } from "../src/harness/case-stop.ts";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { IntrospectionAnswerChange, ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
+import { makeContext, runCase, runFamilyAssertions } from "../src/harness/runner.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
+import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
+
+const MANIFEST = {
+  kind: "role-manifest",
+  source: "synthetic AS/RS role inventory",
+  observedState: "co-located",
+  sha256: "7".repeat(64),
+} as const;
+const APPLICABILITY = { topology: { state: "co-located", evidence: [MANIFEST] } } as const;
+
+const KIND = "8.1-4/rs-enforces-activity-and-kind-from-the-answer";
+const CONTEXT = "8.L2006b/rs-enforces-the-grant-context-from-the-answer";
+/** The changes a Vana throwaway server can make in its stored state. */
+const STORED: ReadonlySet<IntrospectionAnswerChange> = new Set(["kind-unknown", "kind-case", "floor-not-granted", "grant-major"]);
+
+/** The stand-in's facet, declared co-located: it records no calls and makes only the stored changes. */
+function colocated(resources: ResourcesFamily, declared = true): ResourcesFamily {
+  const facet = resources.introspection;
+  assert.ok(facet);
+  return {
+    ...resources,
+    openSeparatedResources: undefined,
+    introspection: {
+      ...facet,
+      ...(declared ? { localEquivalent: true as const } : {}),
+      calls: () => [],
+      answer: (token: string, change: IntrospectionAnswerChange, selector?: string) => {
+        if (!STORED.has(change)) {
+          throw stop.control(`resources.introspection.answer.${change}`, "A cooperating authorization server control");
+        }
+        return facet.answer(token, change, selector);
+      },
+    },
+  } as unknown as ResourcesFamily;
+}
+
+async function outcomes(caseId: string, fault?: ResourceFault, declared = true) {
+  const probe = RESOURCE_CASES.find((item) => item.caseId === caseId);
+  assert.ok(probe, caseId);
+  const resources = await startResourceStandIn();
+  try {
+    resources.fault(fault);
+    const rows = await runFamilyAssertions(probe, {
+      families: { resources: colocated(resources, declared) },
+      applicability: APPLICABILITY,
+    });
+    return Object.fromEntries(rows.map((row) => [row.caseId.slice(caseId.length + 1), row.outcome]));
+  } finally {
+    await resources.close();
+  }
+}
+
+test("a stored required_fields entry the grant does not list is refused from the product's answer alone", async () => {
+  const clean = await outcomes(CONTEXT);
+  assert.equal(clean["8.3-13"], "pass");
+  // The arms a stored change cannot make stay not run, and the two separated-only records stay not applicable.
+  for (const id of ["8.3-12", "8.3-14", "8.3-15", "8.L2426a", "RS-30a", "RS-30b", "8.L2002d", "8.3-7", "8.L2014b"]) {
+    assert.equal(clean[id], "not-run", id);
+  }
+  assert.equal(clean["8.L2006b"], "not-applicable");
+  assert.equal(clean["8.3-17b"], "not-applicable");
+  assert.equal((await outcomes(CONTEXT, "8.3-13"))["8.3-13"], "fail");
+});
+
+test("a stored unrecognized or case-differing token kind is refused from the product's answer alone", async () => {
+  const clean = await outcomes(KIND);
+  assert.equal(clean["8.3-19"], "pass");
+  assert.equal(clean["8.L2016e"], "pass");
+  for (const id of ["8.1-4", "8.L1959a", "8.L1961a"]) {
+    assert.equal(clean[id], "not-run", id);
+  }
+  assert.equal((await outcomes(KIND, "8.3-19"))["8.3-19"], "fail");
+  assert.equal((await outcomes(KIND, "8.L2016e"))["8.L2016e"], "fail");
+});
+
+test("without the co-located declaration the same facet still needs a captured RS-to-AS call", async () => {
+  const clean = await outcomes(CONTEXT, undefined, false);
+  assert.equal(clean["8.3-13"], "not-run");
+  const kinds = await outcomes(KIND, undefined, false);
+  assert.equal(kinds["8.3-19"], "not-run");
+});
+
+function coLocatedTarget(resources: ResourcesFamily): TargetAdapter {
+  const adapter = new SelfTestAdapter();
+  return Object.create(adapter, {
+    capabilities: { value: { ...adapter.capabilities, separatedDeployment: false } },
+    applicability: { value: APPLICABILITY },
+    families: { value: { resources } },
+  }) as TargetAdapter;
+}
+
+async function grantMajor(ignoresMajor = false, declared = true) {
+  const probe = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("/separated-grant-major-is-independent-of-request-contract")
+  );
+  assert.ok(probe);
+  const resources = await startResourceStandIn(undefined, undefined, ignoresMajor ? { separated: "ignore-grant-version" } : {});
+  try {
+    const result = await runCase(probe, makeContext(coLocatedTarget(colocated(resources, declared)), []));
+    return legacyOutcomeName(result.outcome);
+  } finally {
+    await resources.close();
+  }
+}
+
+test("a stored grant of an unsupported major is refused 400 unsupported_version with the supported contract named", async () => {
+  assert.equal(await grantMajor(), "pass");
+  assert.equal(await grantMajor(true), "fail");
+});
+
+test("an unsupported-major read needs the facet's co-located declaration", async () => {
+  assert.equal(await grantMajor(false, false), "not-verified");
+});
