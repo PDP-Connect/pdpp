@@ -15,7 +15,7 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, relative, resolve, sep } from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -40,7 +40,10 @@ const git = (cwd, args, input) =>
 
 const parseTs = (text, file) => {
   try {
-    return parse(text, { sourceType: "unambiguous", plugins: ["typescript", ...(/\.[jt]sx$/u.test(file) ? ["jsx"] : [])], sourceFilename: file });
+    return parse(text, { sourceType: "unambiguous", plugins: [
+      ["typescript", { dts: /\.d\.[cm]?ts$/u.test(file) }],
+      ...(/\.[jt]sx$/u.test(file) ? ["jsx"] : []),
+    ], sourceFilename: file });
   } catch (error) {
     return stopWith(`Cannot parse ${file}: ${error.message}`);
   }
@@ -736,7 +739,12 @@ export function applyBlock({ kitRepo, block, suiteRoot, suiteCommit, acceptDrift
     const paths = git(kitRepo, ["ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--",
       kitPrefix, `:(exclude)${kitPrefix}/node_modules`
     ]).split("\0").filter(Boolean);
-    return new Map(paths.map((path) => [path, sha256(readFileSync(join(kitRepo, path)))]));
+    return new Map(paths.map((path) => {
+      const local = join(kitRepo, path);
+      const mode = lstatSync(local).mode;
+      const bytes = lstatSync(local).isSymbolicLink() ? readlinkSync(local) : readFileSync(local);
+      return [path, `${mode}:${sha256(bytes)}`];
+    }));
   }
   const ignoredBefore = ignoredKitFiles();
   for (const [file, content] of pending) {
@@ -779,6 +787,11 @@ export function applyBlock({ kitRepo, block, suiteRoot, suiteCommit, acceptDrift
     .filter((path) => ignoredBefore.get(path) !== ignoredAfter.get(path));
   if (changedIgnored.length) stopWith(`Checks changed ignored files: ${changedIgnored.join(", ")}.`);
 
+  if (git(kitRepo, ["rev-parse", "HEAD"]).trim() !== base) stopWith("The kit HEAD changed while checks ran.");
+  if (suiteCommit && (git(suiteRoot, ["rev-parse", "HEAD"]).trim() !== suiteCommit ||
+    git(suiteRoot, ["status", "--porcelain", "--untracked-files=all"]).trim())) {
+    stopWith("The suite checkout changed while checks ran.");
+  }
   const tracked = git(kitRepo, ["diff", "HEAD", "--name-only", "-z", "--", kitPrefix]);
   const untracked = git(kitRepo, ["ls-files", "--others", "--exclude-standard", "-z", "--", kitPrefix]);
   const changed = [...new Set((tracked + untracked).split("\0").filter(Boolean))];

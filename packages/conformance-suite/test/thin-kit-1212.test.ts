@@ -323,6 +323,7 @@ test("extensionless, JS-spelled and alias imports are resolved across the whole 
     writeFileSync(join(kit.kitDir, "tsconfig.json"), '{"compilerOptions":{"paths":{"@kit/*":["./src/*"]}}}');
     writeFileSync(join(kit.kitDir, "bootstrap.mjs"), 'import { moveMe } from "./src/reads.js"; void moveMe;');
     writeFileSync(join(kit.kitDir, "src", "alias.tsx"), 'import { moveMe } from "@kit/reads"; export const View = () => <p>{moveMe(fetch)}</p>;');
+    writeFileSync(join(kit.kitDir, "external.d.mts"), 'export const name: string;');
     writeFileSync(join(kit.kitDir, "runtime.cts"), 'const loaded = import("./src/reads"); void loaded;');
     git(kit.repo, "add", "kit");
     git(kit.repo, "commit", "-qm", "add importers");
