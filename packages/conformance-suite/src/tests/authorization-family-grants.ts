@@ -4670,6 +4670,10 @@ export const AUTHORIZATION_GRANT_CASES = [
       ["review artifact", issued.review.artifact],
       ["retained consent evidence", await issued.review.retained()],
     ] as const;
+    // A surface whose stream row states no required_fields at all is unread, not wrong: absence stays absence.
+    // A review that lists no stream row at all omitted the access section: that is wrong, not unread.
+    const states = (surface: (typeof evidence)[number][1]) =>
+      surface?.streams[0] === undefined || Array.isArray(surface.streams[0].required_fields);
     const carriesFloor = (surface: (typeof evidence)[number][1]) =>
       isDeepStrictEqual(surface?.streams[0]?.required_fields, [FIXTURE.floor]);
     const floorKept = (grant: Detail) => hasFrozenRequiredFloor(stream(grant), [FIXTURE.floor]);
@@ -4680,8 +4684,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       [`the RS-visible grant's required_fields is exactly the floor (${shownValue(stream(rs).required_fields)})`]:
         floorKept(rs),
     });
-    const wrongEvidence = evidence.some(([, surface]) => surface !== null && !carriesFloor(surface));
-    const absentEvidence = evidence.flatMap(([name, surface]) => (surface === null ? [name] : []));
+    const wrongEvidence = evidence.some(([, surface]) => surface !== null && states(surface) && !carriesFloor(surface));
+    const absentEvidence = evidence.flatMap(([name, surface]) => (surface === null || !states(surface) ? [name] : []));
     return {
       byRecord: {
         "AS-51a": observed(
@@ -4724,13 +4728,17 @@ export const AUTHORIZATION_GRANT_CASES = [
       const grantRow = (grant: Detail) =>
         Array.isArray(grant.streams) ? grant.streams.find((row) => record(row).name === name) : undefined;
       const issuedRow = grantRow(issued.grant);
-      const surfaces = [
+      // A review-side row that states no required_fields is unread (the adapter may not carry it); a grant-side row that
+      // omits it is the product's own answer and does not show the floor as an explicit empty array.
+      const reviewRows = [
         rowOf(issued.review.shown),
         rowOf(issued.review.artifact),
         rowOf(await issued.review.retained()),
-        issuedRow,
-        grantRow(rs),
-      ];
+      ].map((row) => (row !== undefined && Object.hasOwn(record(row), "required_fields") ? row : undefined));
+      const grantRows = [issuedRow, grantRow(rs)];
+      const surfaces = [...reviewRows, ...grantRows];
+      const surfaceNames = ["final owner review", "review artifact", "retained consent evidence", "client-visible grant", "introspected grant"];
+      const unstated = surfaceNames.filter((_, index) => surfaces[index] === undefined);
       // A row that states a wrong floor fails the record whatever else is missing; only a clean set is gated.
       const present = surfaces.filter((row) => row !== undefined);
       const matches = present.every(explicitlyEmpty);
@@ -4763,7 +4771,7 @@ export const AUTHORIZATION_GRANT_CASES = [
                   outcome: "not-run" as const,
                   reason: reason.fixture(
                     "approved-request-surfaces",
-                    "Review, grant and introspection rows for the empty-floor stream"
+                    `Review, grant and introspection rows for the empty-floor stream: no row stating required_fields on the ${unstated.join(", ")}`
                   ),
                 }
               : all,
@@ -4905,7 +4913,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     };
   }),
 
-  defineAuthorizationCase(["7.2-13"], "earlier-consent-text-retained", async (family) => {
+  perRecordCase(["7.2-13", "AS-34d"], "earlier-consent-text-retained", async (family) => {
     const issued = await issue(family, selection(), {
       streams: { [FIXTURE.stream]: { fields: [FIXTURE.floor, FIXTURE.minimum] } },
     });
@@ -4928,6 +4936,18 @@ export const AUTHORIZATION_GRANT_CASES = [
         "An earlier step whose declaration wording affected the owner's choice"
       )
     );
+    // The earlier wording is read from the earlier step's own captured page; a step with no capture, or whose page does not
+    // carry the wording, has only the adapter's word for what the owner was shown.
+    requiredObservation(
+      selected.every(({ label, page }) => {
+        const text = (label as { text?: unknown } | null)?.text;
+        return typeof page === "string" && page.trim() !== "" && typeof text === "string" && page.includes(text);
+      }),
+      reason.fixture(
+        "earlier-review-and-retained-consent",
+        "The captured page of each earlier step whose wording affected the choice, showing that wording"
+      )
+    );
     // One exchange decides both: Core 1411's earlier-step rule (7.2-13) and AS item 34's record of earlier display text (AS-34d).
     const verdict = observed(
       "Earlier choice step, final review and retained approval",
@@ -4943,7 +4963,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       "Earlier declaration wording that affected the owner's choice remains bound to the approval.",
       "An earlier choice used declaration wording absent from both binding and consent evidence."
     );
-    return verdict;
+    return { byRecord: { "7.2-13": verdict, "AS-34d": verdict } };
   }),
 ];
 

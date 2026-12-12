@@ -424,7 +424,7 @@ export type OwnerSelectionResult =
       readonly review: {
         /** Declaration display values rendered on consent steps before final review, such as a stream picker.
          * `affectedChoice` is true when the value was on screen while the owner made a selection. */
-        readonly earlierSteps?: readonly { readonly affectedChoice: boolean; readonly label: DeclarationLabel }[];
+        readonly earlierSteps?: readonly { readonly affectedChoice: boolean; readonly label: DeclarationLabel; readonly page?: string }[];
         /** Activate the explanation offered from this review before approval, on the disposable local fixture only.
          * Return its displayed statements, or null if unreadable. Use null for the hook itself when the review
          * offers no explanation, and omit the hook when its availability is unobservable. */

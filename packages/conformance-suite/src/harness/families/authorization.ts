@@ -73,7 +73,8 @@ export interface AuthorizationReview {
       readonly restrictionShown: boolean;
     } | null;
   };
-  readonly earlierSteps?: readonly { readonly label: DeclarationLabel; readonly affectedChoice: boolean }[];
+  /** `page` is the earlier step's own captured page; an earlier choice with no capture of its page is unobserved. */
+  readonly earlierSteps?: readonly { readonly label: DeclarationLabel; readonly affectedChoice: boolean; readonly page?: string }[];
   /** Only for the authenticated reviewer. */
   readonly eligibilityExplanation?: string;
   readonly finish: (decision: "approve" | "decline", revision: string) => Promise<Response>;

@@ -427,6 +427,12 @@ export interface LifecycleFixture {
   /** Issue through the disposable old writer, using its linked or legacy unlinked storage contract. */
   issueLegacyFamily?: (linkage: "linked" | "unlinked") => Promise<LifecycleGrantFixture | null>;
   issuePackage?: () => Promise<LifecyclePackageFixture | null>;
+  /**
+   * The AS's own reply to a request for a package (one authorization naming several grant details), as received:
+   * the URL asked, the status and the decoded body. The reply of an AS with no packages is a refusal; one that
+   * issues packages answers with a grant, so the reply is the product's own measure of whether packages exist.
+   */
+  packageRequestReply?: () => Promise<{ readonly url: string; readonly status: number; readonly body: unknown } | null>;
   /** Remove the actual terminal-event history through a declared detected failure path. */
   loseHistory?: () => Promise<void>;
   /** RFC 8414 metadata of the isolated, consenting fixture's authorization server. */

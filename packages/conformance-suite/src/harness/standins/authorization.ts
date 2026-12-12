@@ -1398,6 +1398,8 @@ export function createAuthorizationStandIn(
               {
                 label: { member: "streams.fixture_items.display.label", language: "en", text: "Library items" },
                 affectedChoice: true,
+                // The earlier step's own page, as the stand-in's owner first saw it: the stream choice with its declared label.
+                page: '<main><h1>Choose what to share</h1><label><input type="checkbox" checked> Library items</label></main>',
               },
             ]
           : [];
