@@ -26,6 +26,7 @@ import {
   observed,
   ownerCase,
   ownerRow,
+  ownerViewDeclares,
   pauseReal,
   recover,
   refusedRead,
@@ -203,15 +204,25 @@ const reports = ownerCase(
             validViews
           )
         : missingTimes();
-    const deliveredStage = observed(
-      !!id &&
-        stage(delivered.stage) === "sent" &&
-        delivered.receipt === undefined &&
-        delivered.deletionDate === undefined,
-      "After the revoked credential delivers the instruction, the owner sees sent, no receipt report, and no deletion date",
-      [sent, ownerSent],
-      decodedOwner(ownerSent)
-    );
+    // "No receipt and no deletion date" is observed only where the owner answer can show both: a declared shape that
+    // omits either fact reads it as absent whatever the product showed.
+    const deliveredStage: AssertionOutcome = ownerViewDeclares(fixture, ownerSent, ["receipt", "deletionDate"])
+      ? observed(
+          !!id &&
+            stage(delivered.stage) === "sent" &&
+            delivered.receipt === undefined &&
+            delivered.deletionDate === undefined,
+          "After the revoked credential delivers the instruction, the owner sees sent, no receipt report, and no deletion date",
+          [sent, ownerSent],
+          decodedOwner(ownerSent)
+        )
+      : {
+          outcome: "not-run",
+          reason: reason.control(
+            "tokens.openOwnerLifecycle.ownerHistory.captures.ownerLifecycleView",
+            "An owner view declaration that maps the receipt report and the deletion date, so their absence is observed"
+          ),
+        };
     // Core 2679 C4: the client first receives the instruction, the AS redelivers it, and the AS shows no receipt-based
     // deletion date before a `received` report. The redelivery here is the client's next lifecycle query, a real moment
     // after the first return; no day is waited out and no clock is moved. A date taken from the redelivery would show.
