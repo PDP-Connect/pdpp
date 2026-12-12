@@ -1976,10 +1976,14 @@ export function decisionMembers(
   // The artifact's label counts only when it is its client_id or a display name it binds. The page's label is what it rendered.
   const boundLabel =
     boundTo || requesterLabel === clientId || requesterLabel === clientDisplay?.name ? requesterLabel : undefined;
+  // A declaration name the page shows with no language tag, against an artifact whose review states no label, is a flat name
+  // the AS does not tag or bind: Core binds the exact streams, fields, purpose, retention, client and expiry (Core 897), and the
+  // display text it binds is the text of a language-mapped declaration. A tagged label the artifact lacks still differs.
+  const flatUnboundName = boundTo !== undefined && boundTo.declarationLabel === undefined && declarationLabel?.language === null;
   return {
     clientDisplay: clientDisplay === undefined ? undefined : Object.keys(rendered).length === 0 && boundTo?.clientDisplay === undefined ? undefined : rendered,
     clientId,
-    declarationLabel,
+    declarationLabel: flatUnboundName ? undefined : declarationLabel,
     earlierDeclarationLabels,
     expiresAt,
     purposeCode,

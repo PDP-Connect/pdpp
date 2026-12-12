@@ -96,3 +96,14 @@ test("the artifact's label counts only from its client_id or a display name it b
   assert.equal(decisionMembers(bound).requesterLabel, "Acme");
   assert.deepEqual(decisionMembers(bound, bound), decisionMembers(bound));
 });
+
+test("an untagged declaration name the artifact does not state is not a difference; a tagged or changed one is", () => {
+  const artifact = terms({});
+  const flat = terms({ declarationLabel: { member: "display.name", language: null, text: "Fixture" } });
+  assert.deepEqual(decisionMembers(flat, artifact), decisionMembers(artifact));
+  const tagged = terms({ declarationLabel: { member: "display.name", language: "es", text: "Fixture" } });
+  assert.notDeepEqual(decisionMembers(tagged, artifact), decisionMembers(artifact));
+  const bound = terms({ declarationLabel: { member: "display.name", language: null, text: "Fixture" } });
+  const renamed = terms({ declarationLabel: { member: "display.name", language: null, text: "Other" } });
+  assert.notDeepEqual(decisionMembers(renamed, bound), decisionMembers(bound));
+});
