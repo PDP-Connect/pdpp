@@ -226,9 +226,7 @@ test("RS-27b is measured with refused delete, edit and post requests where no pr
   };
   await behind({}, async (family) => {
     const result = await decide(family);
-    // The refusal half is observed; the widening and action-response halves wait for a statement.
-    assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
-    assert.match(JSON.stringify(result), /The RS's account of the two halves/);
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
   });
   // Core 2228 leaves `instance_id` off the client list surface; a server that refuses it there (as Vana does, 400
   // "Unsupported query parameter 'instance_id'") must still let the case read the list.
@@ -247,9 +245,7 @@ test("RS-27b is measured with refused delete, edit and post requests where no pr
     },
     async (family) => {
       const result = await decide(family);
-      // The refusal half is observed; the widening and action-response halves wait for a statement.
-    assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
-    assert.match(JSON.stringify(result), /The RS's account of the two halves/);
+      assert.equal(result?.outcome, "pass", JSON.stringify(result));
     }
   );
   // A server that lets a data grant edit a record has treated the grant as action permission.

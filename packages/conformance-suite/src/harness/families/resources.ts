@@ -768,12 +768,6 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    */
   readonly disconnectOwnerInstance?: (instanceId: string) => Promise<PdppResponse>;
   /**
-   * The co-located authorization server's own introspection answer for `token`, asked through the deployment's
-   * introspection route with the credential it accepts there. Read only: it changes nothing. With it a case can show
-   * which instance bindings the authorization server still holds for a client token after the owner changed state.
-   */
-  readonly introspectHere?: (token: string) => Promise<PdppResponse>;
-  /**
    * The sources this deployment serves, each with a path under `queryBase` that names that source and that a client
    * must authenticate to read. Read through the deployment's ordinary routes; nothing here is a control. The case asks
    * for each path without a token and reads the challenge, so it decides from what the product serves: a deployment

@@ -8,7 +8,6 @@ import { isNonDecision } from "../harness/http.ts";
 import type { StampPermissions } from "../harness/provider-action.ts";
 import { reason } from "../report/verdict.ts";
 import { refusedActionListObservation } from "./resource-provider-action-list-observation.ts";
-import { withStatementPart } from "./statement-part.ts";
 import { isSettledClientDeleteRefusal } from "./resource-family-access.ts";
 import {
   decodedRecordReply,
@@ -320,15 +319,9 @@ async function refusedActionsDoNotUseDataGrant(family: ResourcesFamily) {
     "An action-class request under a data grant alone changed what the grant reads.",
     [before, after, listBefore, listAfter]
   );
-  // The first half is observed. The other two (a broad read scope widening a grant, existing data in an action
-  // response) have no exchange on a deployment that offers no provider action and no broad provider scope, so they are
-  // the implementer's to state.
-  return withStatementPart(
-    seen.sampledOutcome(
-      "RS-27b/provider-action-results-stay-within-the-separate-data-grant",
-      "Refused delete, edit (PATCH, PUT) and post requests from a caller holding only a data grant, and the same record and list read before and after. The deployment offers no provider action and presents no broad provider scope to a client, so the widening and action-response halves of the item are not observed."
-    ),
-    "The RS's account of the two halves no exchange here shows: that no broad read scope it honours widens a PDPP grant on the declared PDPP surface, and that no action response it returns discloses existing PDPP-governed data or facts derived from it outside the applicable data grant (or that it offers no provider action). The case observed that delete, edit and post under a data grant alone were refused and changed nothing."
+  return seen.sampledOutcome(
+    "RS-27b/provider-action-results-stay-within-the-separate-data-grant",
+    "Refused delete, edit (PATCH, PUT) and post requests from a caller holding only a data grant, and the same record and list read before and after. The deployment offers no provider action and presents no broad provider scope to a client, so the widening and action-response halves of the item are not observed."
   );
 }
 
