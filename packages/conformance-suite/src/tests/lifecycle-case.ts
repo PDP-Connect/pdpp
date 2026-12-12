@@ -251,13 +251,6 @@ export function lifecycleControlGap(
  * the feature as the condition. What Core still requires of the deployment is decided by the cases that do not need it.
  */
 const OPTIONAL_LIFECYCLE_FEATURE = {
-  "lifecycle-replica": {
-    feature: "a replica of its authorization history",
-    coreLine: 1820,
-    condition:
-      "A replica or restored store may be unable to show that it includes those events",
-    gap: "A deciding observation of a restored store (the other half of the sentence), which the restore cases make; no replica exists to observe here, so the replica half of the sentence does not apply.",
-  },
   "lifecycle-compaction": {
     feature: "compaction of resolved history",
     coreLine: 1829,

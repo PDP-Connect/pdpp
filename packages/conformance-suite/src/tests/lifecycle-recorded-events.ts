@@ -18,7 +18,6 @@ import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, T0 } from "./held-data.ts";
 import type { WireObject } from "./lifecycle-case.ts";
-import { replicaAbsent } from "./lifecycle-absent-path.ts";
 import {
   capabilityAbsent,
   entry,
@@ -90,11 +89,9 @@ const inFlightTakeover = lifecycleCase(
   "D1-in-flight-introspection-rechecks-history-at-takeover",
   "An AS introspection request decided on a promoted replica includes revocations acknowledged while the decision was pending.",
   "adapter-observed",
-  async (fixture, _query, deployment) => {
-    const absent = await replicaAbsent(fixture, deployment);
-    if (absent) {
-      return absent;
-    }
+  // No declaration that a replica is absent decides this case: without the replica and decision-barrier controls it is
+  // Not run naming the first missing one.
+  async (fixture) => {
     if (!(fixture.freezeLifecycleReplica && fixture.holdIntrospectionDecision && fixture.introspect)) {
       return lifecycleControlGap(
         fixture,

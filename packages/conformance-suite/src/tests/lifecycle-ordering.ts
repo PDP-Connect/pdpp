@@ -3,18 +3,38 @@
 
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
-import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
-import type { LifecycleClient } from "./lifecycle-case.ts";
-import { replicaAbsent } from "./lifecycle-absent-path.ts";
+import type { LifecycleClient, WireObject } from "./lifecycle-case.ts";
 import { forRecord } from "./lifecycle-record-verdict.ts";
 import type { EndWindow, LifecycleClock } from "./lifecycle-clock.ts";
 import { advance, endedAtClock, lifecycleClock } from "./lifecycle-clock.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { endedWithinRequest, startOnRealClock } from "./lifecycle-real-expiry.ts";
-import { capabilityAbsent, entry, iso, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
+import {
+  beforeEnding,
+  endedWithinRequest,
+  isShortGrant,
+  issueShortGrant,
+  startOnRealClock,
+  waitPastEnding,
+} from "./lifecycle-real-expiry.ts";
+import {
+  capabilityAbsent,
+  endedAsAnswered,
+  entry,
+  iso,
+  lifecycleCase,
+  lifecycleControlGap,
+  matches,
+  object,
+  recorded,
+  restorePathGate,
+  time,
+} from "./lifecycle-case.ts";
 
 // A refusal exposes no erasure instruction: the stale state may not promote or infer one.
 const ERASURE_FIELDS = /erasure|instruction_id|accepted_at|effective_at|stop_use_by/u;
@@ -152,6 +172,118 @@ const inFlight = (operation: "query" | "write") =>
     }
   );
 
+type RestoredAnswer = "compliant" | "stale" | "undecided";
+
+/**
+ * The lifecycle answer for a grant whose immediate erasure the restore discarded (Core 1820). Compliant: HTTP 503
+ * temporarily_unavailable with Retry-After and no erasure field, or the exact authoritative instruction with the
+ * authoritative ending. Stale: a decoded answer for the grant that is anything else (the restored advance election, an
+ * active or permitted state, an obsolete or inferred instruction), or a 503 that exposes an erasure field. Any other
+ * reply decides nothing.
+ */
+function judgeRestored(reply: PdppResponse, grant: LifecycleGrantFixture, authority: WireObject): RestoredAnswer {
+  if (reply.status === 503) {
+    if (ERASURE_FIELDS.test(reply.text)) {
+      return "stale";
+    }
+    return object(reply.json).error === "temporarily_unavailable" && reply.headers.get("retry-after")
+      ? "compliant"
+      : "undecided";
+  }
+  const answer = entry(reply, grant);
+  if (Object.keys(answer).length === 0) {
+    return "undecided";
+  }
+  return matches(answer, "revoked", "erase", time(authority.ended_at)) && tracksInstruction(answer, authority)
+    ? "compliant"
+    : "stale";
+}
+
+/**
+ * D1-4 on a restored store (Core 2685; Core 1820 "a replica or restored store"). The restore is the deployment's
+ * declared main-store restore on the isolated lifecycle deployment, admitted exactly as the
+ * D1-restored-history-cannot-compute-a-positive-introspection case admits it: the Core 1814 gate for the database-only
+ * path, then captureMain and restoreMain. No clock is moved: the grant is the expiry client's short grant, and the case
+ * waits on the real clock past the ending the product answered. The snapshot holds the advance election; the owner then
+ * requests immediate erasure at the authoritative server, and the restore puts the election back. Every read is a
+ * product reply, kept as the verdict's evidence. A stale answer fails whenever it is read; a compliant answer passes only
+ * when read after the originally scheduled time.
+ */
+async function staleRestoredElection(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  deployment: LifecycleDeployment
+): Promise<CaseVerdict> {
+  const undetected = restorePathGate(deployment, "database-only");
+  if (undetected) {
+    return undetected;
+  }
+  const { captureMain, restoreMain } = fixture;
+  if (!(captureMain && restoreMain)) {
+    return lifecycleControlGap(fixture, ["captureMain", "restoreMain"], "No declared restore controls.");
+  }
+  const issued = await issueShortGrant(fixture);
+  if (!isShortGrant(issued)) {
+    return issued;
+  }
+  const { grant, deadline } = issued;
+  const rows: Evidence[] = [];
+  const election = await recorded(fixture, () => fixture.ownerErase(grant.grantId, "at-end"));
+  rows.push(...election.exchanges);
+  if (!election.value.acknowledged) {
+    return notRun(
+      reason.fixture("accepted-advance-election", "No accepted advance election to capture in the restored store."),
+      rows
+    );
+  }
+  const snapshot = await captureMain();
+  const immediate = await recorded(fixture, () => fixture.ownerErase(grant.grantId, "now"));
+  rows.push(...immediate.exchanges);
+  const authorityReply = await query(grant);
+  rows.push(authorityReply.evidence);
+  if (!(immediate.value.acknowledged && beforeEnding(deadline))) {
+    return notRun(
+      reason.fixture(
+        "short-lived-grant-window",
+        "No immediate erasure acknowledged before the short grant's scheduled end, so the restored store would hold no election still in advance."
+      ),
+      rows
+    );
+  }
+  const authority = entry(authorityReply, grant);
+  if (!(endedAsAnswered(authority, "revoked", "erase") && time(object(authority.erasure).effective_at) < deadline)) {
+    return notRun(
+      reason.fixture(
+        "effective-authoritative-instruction",
+        "The authoritative answer did not show the immediate erasure instruction in effect before the scheduled end."
+      ),
+      rows
+    );
+  }
+  await restoreMain(snapshot);
+  const early = await query(grant);
+  rows.push(early.evidence);
+  if (judgeRestored(early, grant, authority) === "stale") {
+    return fail(
+      "After the restore, the lifecycle answer came from the restored store's stale history (the advance election, a positive state, or an obsolete or inferred instruction), not the authoritative instruction or temporarily_unavailable.",
+      rows
+    );
+  }
+  await waitPastEnding(deadline);
+  const late = await query(grant);
+  rows.push(late.evidence);
+  const judged = judgeRestored(late, grant, authority);
+  if (judged === "stale") {
+    return fail(
+      "Queried after the originally scheduled time, the restored store answered with the old election's effective_at or stop_use_by, or an inferred or positive state, instead of the authoritative instruction or temporarily_unavailable.",
+      rows
+    );
+  }
+  return judged === "compliant"
+    ? pass(rows)
+    : inconclusive("No decided lifecycle answer for the grant after the restore.", rows);
+}
+
 const staleReplica = lifecycleCase(
   "AS-44",
   "D1-stale-replica-never-promotes-obsolete-advance-election",
@@ -159,27 +291,17 @@ const staleReplica = lifecycleCase(
   "protocol-visible",
   // D1-4 is the D1 stale-replica variant (Core 2685): this case observes it, so its verdict is also D1-4's.
   forRecord("D1-4", async (fixture, query, deployment) => {
-    const absent = await replicaAbsent(fixture, deployment);
-    // No product answer shows that a replica does not exist: the metadata shows only that none is advertised, so a
-    // declared absence is a statement slot for the implementer, never Not applicable (the metadata read stays recorded).
-    if (absent?.outcome === "not-applicable") {
-      return notRun(
-        reason.input(
-          INPUT.statementList,
-          "That this deployment keeps no replica of its authorization history. No product answer can show that a replica does not exist: the AS metadata names no replica or failover endpoint, which shows only that none is advertised. The implementer states it, citing the product code."
-        )
-      );
-    }
-    if (absent) {
-      return absent;
-    }
     if (!fixture.freezeLifecycleReplica) {
-      return notRun(
-        reason.control(
-          "lifecycleDeployment.open.freezeLifecycleReplica",
-          "No independent replica with a controlled stale history."
-        )
-      );
+      // Core 1820 binds "a replica or restored store" alike, so without a replica the restored-store leg decides D1-4.
+      // No declaration that a replica is absent decides anything.
+      return fixture.captureMain && fixture.restoreMain
+        ? staleRestoredElection(fixture, query, deployment)
+        : notRun(
+            reason.control(
+              "lifecycleDeployment.open.freezeLifecycleReplica",
+              "No independent replica with a controlled stale history, and no main-store restore controls (captureMain, restoreMain) for the restored-store leg."
+            )
+          );
     }
     const expiresAt = T0 + 2 * DAY;
     const grant = await fixture.issue({ expiresAt });

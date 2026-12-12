@@ -251,21 +251,3 @@ test("7.23-14: a declared-absent replica with no path stays an Error", () => {
   );
   assert.equal(result?.outcome, "error");
 });
-
-import { replicaAbsent } from "../src/tests/lifecycle-absent-path.ts";
-
-const replicaDeployment = {
-  capabilities: { "lifecycle-replica": { supported: false, source: "packages/server/src/pdpp/replica-authorization.ts:175-190 keeps no history copy (Core 1820)." } },
-} as never;
-
-test("replicaAbsent: metadata that names no replica gives a declared absent path; one that names it is Not run", async () => {
-  const plain = await asServer(["authorization_code"], () => UNSUPPORTED);
-  try {
-    const verdict = await replicaAbsent(plain as never, replicaDeployment);
-    assert.ok(verdict?.outcome === "not-applicable");
-    assert.ok(verdict.outcome === "not-applicable" && verdict.applicability.declaredAbsentPath?.refusal.observation.startsWith("Declared, not observable"));
-  } finally {
-    plain.close();
-  }
-  assert.equal(await replicaAbsent({} as never, {} as never), undefined);
-});

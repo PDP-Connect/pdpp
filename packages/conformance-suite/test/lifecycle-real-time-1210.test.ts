@@ -116,7 +116,6 @@ it("a package scenario is Not applicable only when the declaration and the AS me
 });
 
 for (const [feature, line, suffixes] of [
-  ["lifecycle-replica", 1820, ["D1-in-flight-introspection-rechecks-history-at-takeover", "P4-family-delete-survives-takeover-and-reopen"]],
   ["lifecycle-compaction", 1829, ["compaction-preserves-unresolved-erasure-and-recovery-bindings", "resolved-compaction-preserves-rollback-enforcement"]],
 ] as const) {
   it(`${feature} declared absent with its product code ends the cases that need it Not applicable (Core ${line})`, async () => {
@@ -130,14 +129,20 @@ for (const [feature, line, suffixes] of [
   });
 }
 
-// D1-4 (the stale-replica case) rests only on its own trigger, a replica. No product answer shows that none exists (the
-// metadata shows only that none is advertised), so a declared absence is a statement slot, never Not applicable.
-it("lifecycle-replica declared absent leaves the stale-replica case Not run on a statement slot (D1-4)", async () => {
+// No record these cases decide is conditioned only on a replica (Core 1816-1823, 2685: "a replica or restored store",
+// "a restore or failover", the introspection cache, currency). A declaration that no replica exists therefore decides
+// nothing: each case still measures what the deployment's controls let it measure.
+it("lifecycle-replica declared absent decides none of the replica cases", async () => {
   const capabilities = { "lifecycle-replica": { supported: false, source: "packages/server/src/pdpp/replica-authorization.ts:180-185" } };
-  const result = await runWithWireEdit(find("D1-stale-replica-never-promotes-obsolete-advance-election"), declared(lifecycleTarget(), capabilities), unchanged);
-  assert.equal(result.outcome, "not-run", result.detail ?? "");
-  assert.match(JSON.stringify(result), /statement-list/u);
-  assert.match(JSON.stringify(result), /no replica of its authorization history/u);
+  for (const suffix of [
+    "D1-stale-replica-never-promotes-obsolete-advance-election",
+    "D1-in-flight-introspection-rechecks-history-at-takeover",
+    "P4-family-delete-survives-takeover-and-reopen",
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each run opens and closes its own stand-in.
+    const result = await runWithWireEdit(find(suffix), declared(lifecycleTarget(), capabilities), unchanged);
+    assert.equal(result.outcome, "pass", `${suffix}: ${result.detail ?? ""}`);
+  }
 });
 
 // Since b73a0ec66e the terminal-record case does not need compaction: Core 1829 makes compaction optional and the kept

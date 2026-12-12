@@ -12,7 +12,6 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
-import { replicaAbsent } from "./lifecycle-absent-path.ts";
 import {
   endedAsAnswered,
   entry,
@@ -25,7 +24,7 @@ import {
   recorded,
   time,
 } from "./lifecycle-case.ts";
-import { advance, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts";
+import { advance, endedAtClock, endedByAssessment, lifecycleClock } from "./lifecycle-clock.ts";
 
 async function observeReceipt(
   fixture: LifecycleFixture,
@@ -406,47 +405,64 @@ function objectInstruction(entryResult: Readonly<Record<string, unknown>>): bool
   return typeof entryResult.erasure === "object" && entryResult.erasure !== null;
 }
 
+/**
+ * The family-delete verdict once no stage failed: the first stage that was not observed, else a pass over every stage's
+ * replies. Without a takeover stage (no replica) the measured stages' replies are kept on a Not run naming the control.
+ */
+function familyStagesVerdict(initial: CaseVerdict, takeover: CaseVerdict | undefined, reopen: CaseVerdict): CaseVerdict {
+  const stages = takeover ? [initial, takeover, reopen] : [initial, reopen];
+  const measured = stages.flatMap((stage) => (stage.outcome === "pass" ? (stage.evidence ?? []) : []));
+  const unobserved = stages.find((stage) => stage.outcome !== "pass");
+  if (unobserved) {
+    return unobserved;
+  }
+  return takeover
+    ? pass(measured)
+    : notRun(
+        reason.control(
+          "lifecycleDeployment.open.freezeLifecycleReplica",
+          "No replica to take over, so the takeover leg was not observed. The acknowledged revocation and the durable reopen were measured and kept the revocation, its instruction and the owner's receipt."
+        ),
+        measured
+      );
+}
+
 const durableFamilyRevocation = lifecycleCase(
   "AS-44",
   "P4-family-delete-survives-takeover-and-reopen",
   "The AS keeps an acknowledged family revocation, its original erasure instruction and the owner's receipt through replica takeover and durable restart.",
   "adapter-observed",
-  async (fixture, query, deployment) => {
-    const absent = await replicaAbsent(fixture, deployment);
-    if (absent) {
-      return absent;
-    }
+  // The acknowledged-revocation and durable-reopen legs are measured on any deployment with these controls; the takeover
+  // leg needs a replica. No declaration that a replica is absent decides anything: without one the case is Not run
+  // naming freezeLifecycleReplica, carrying the measured legs' replies, unless a measured leg failed.
+  async (fixture, query) => {
     if (
       !(
         fixture.revokeToken &&
         fixture.introspect &&
         fixture.ownerReview &&
         fixture.restartFromDurableHistory &&
-        fixture.freezeLifecycleReplica &&
         fixture.servingInstance
       )
     ) {
       return lifecycleControlGap(
         fixture,
-        [
-          "revokeToken",
-          "introspect",
-          "ownerReview",
-          "restartFromDurableHistory",
-          "freezeLifecycleReplica",
-          "servingInstance",
-        ],
-        "No disposable replica, durable reopen, AS introspection and owner receipt controls."
+        ["revokeToken", "introspect", "ownerReview", "restartFromDurableHistory", "servingInstance"],
+        "No durable reopen, AS introspection and owner receipt controls."
       );
     }
-    const terms = { refresh: true, expiresAt: T0 + DAY, tokenExpiresAt: T0 + DAY };
+    // On the product's real clock nothing is moved: the grants take the product's own lifetimes and every ending is the
+    // product's, judged against the window of the request that ended the family.
+    const clock = await lifecycleClock(fixture);
+    const terms = clock.real ? { refresh: true } : { refresh: true, expiresAt: T0 + DAY, tokenExpiresAt: T0 + DAY };
     const grant = await fixture.issue(terms);
     const sibling = await fixture.issue(terms);
     if (
       !(
         grant?.refreshToken &&
         sibling?.refreshToken &&
-        Math.min(grant.expiresAt, grant.tokenExpiresAt, sibling.expiresAt, sibling.tokenExpiresAt) > T0 + 4 * HOUR &&
+        Math.min(grant.expiresAt, grant.tokenExpiresAt, sibling.expiresAt, sibling.tokenExpiresAt) >
+          clock.T0 + 4 * clock.HOUR &&
         grant.grantId !== sibling.grantId &&
         grant.refreshToken !== sibling.refreshToken &&
         grant.accessToken !== sibling.accessToken &&
@@ -458,12 +474,14 @@ const durableFamilyRevocation = lifecycleCase(
         reason.fixture("independent-active-refresh-families", "No two independently active families before revocation.")
       );
     }
-    const reportedAt = T0 + HOUR;
-    const endedAt = T0 + 2 * HOUR;
-    await fixture.advanceTo(endedAt);
-    if (
-      (await fixture.revokeToken(grant.refreshToken, "refresh_token", { disposition: "delete", reportedAt })) !== 200
-    ) {
+    // The owner's chosen time is a moment before the request is sent: the case's own start on the real clock.
+    const reportedAt = clock.real ? clock.T0 : T0 + HOUR;
+    const endedAt = clock.T0 + 2 * clock.HOUR;
+    await advance(fixture, clock, endedAt);
+    const sentAt = Date.now();
+    const revoked = await fixture.revokeToken(grant.refreshToken, "refresh_token", { disposition: "delete", reportedAt });
+    const window = { sentAt, receivedAt: Date.now() };
+    if (revoked !== 200) {
       return notRun(
         reason.fixture("acknowledged-family-deletion", "No acknowledged family deletion to follow across takeover.")
       );
@@ -475,7 +493,7 @@ const durableFamilyRevocation = lifecycleCase(
       const stateResponse = await query(grant);
       const after = entry(stateResponse, grant);
       const hasState = decodedLifecycle(after);
-      if (hasState && !matches(after, "revoked", "erase", endedAt)) {
+      if (hasState && !endedAtClock(clock, after, "revoked", "erase", endedAt, window)) {
         return fail(`${stage} contained a conflicting lifecycle state or clock.`);
       }
       if (hasState) {
@@ -522,20 +540,27 @@ const durableFamilyRevocation = lifecycleCase(
     if (initial.outcome === "fail") {
       return initial;
     }
-    const replica = await fixture.freezeLifecycleReplica();
-    if (!(await observedTakeover(fixture, replica))) {
-      return notRun(
-        reason.fixture("observed-intact-replica-takeover", "No observed change of serving AS to the intact replica.")
-      );
-    }
-    await fixture.advanceTo(endedAt + HOUR);
-    const takeover = await observeStage("Replica takeover");
-    if (takeover.outcome === "fail") {
-      return takeover;
+    let takeover: CaseVerdict | undefined;
+    let servedBefore: string | undefined;
+    if (fixture.freezeLifecycleReplica) {
+      const replica = await fixture.freezeLifecycleReplica();
+      if (!(await observedTakeover(fixture, replica))) {
+        return notRun(
+          reason.fixture("observed-intact-replica-takeover", "No observed change of serving AS to the intact replica.")
+        );
+      }
+      servedBefore = replica.instanceId;
+      await advance(fixture, clock, endedAt + clock.HOUR);
+      takeover = await observeStage("Replica takeover");
+      if (takeover.outcome === "fail") {
+        return takeover;
+      }
+    } else {
+      servedBefore = (await fixture.servingInstance()) ?? undefined;
     }
     await fixture.restartFromDurableHistory();
     const reopened = await fixture.servingInstance();
-    if (!(reopened?.trim() && reopened !== replica.instanceId)) {
+    if (!(reopened?.trim() && servedBefore?.trim() && reopened !== servedBefore)) {
       return notRun(
         reason.fixture(
           "new-serving-process-after-durable-reopen",
@@ -543,14 +568,12 @@ const durableFamilyRevocation = lifecycleCase(
         )
       );
     }
-    await fixture.advanceTo(endedAt + 2 * HOUR);
+    await advance(fixture, clock, endedAt + 2 * clock.HOUR);
     const reopen = await observeStage("Durable reopen");
-    return reopen.outcome === "fail"
-      ? reopen
-      : ([initial, takeover, reopen].find((stage) => stage.outcome !== "pass") ??
-          pass(
-            [initial, takeover, reopen].flatMap((stage) => (stage.outcome === "pass" ? (stage.evidence ?? []) : []))
-          ));
+    if (reopen.outcome === "fail") {
+      return reopen;
+    }
+    return familyStagesVerdict(initial, takeover, reopen);
   }
 );
 
