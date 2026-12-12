@@ -2068,6 +2068,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
         code: "retained-consent-record",
         need: "A read of the retained consent record or the issued grant that the approval produced",
       });
+    const claimRegister = claimRegisterVerdict(
+      review.renderedHtml,
+      shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
+      review.semanticReview?.claimRegister
+    );
+    const attributedClaims = judge([inlineName, clientAttribution, shownClaims], "The claims were attributed to the client.");
     return {
       byRecord: {
         // Requester label per source state.
@@ -2084,14 +2090,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
         ),
         "6.R1029-1": judge([...sourceLabels, inlineName], "Requester identity came from the best available source."),
         // Attribution of the claims, and their separate register.
-        "AS-7b": judge([inlineName, clientAttribution, shownClaims], "The claims were attributed to the client."),
-        "AS-7b-mn": judge([inlineName, clientAttribution, shownClaims], "The claims were attributed to the client."),
+        "AS-7b": attributedClaims,
+        "AS-7b-mn": judgeAttributedClaimsRegister(attributedClaims, claimRegister),
         "6.R1051-1": judge([clientAttribution, shownClaims], "The claims were rendered and attributed to the client."),
-        "6.R1051-2": claimRegisterVerdict(
-          review.renderedHtml,
-          shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
-          review.semanticReview?.claimRegister
-        ),
+        "6.R1051-2": claimRegister,
         "6.R1069-1": dataContainerReading,
         "6.R1069-2": dataContainerReading,
         // The approval artifact and the retained record.
@@ -3073,3 +3075,10 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
   }),
 ];
+
+export function judgeAttributedClaimsRegister(
+  attribution: AssertionOutcome,
+  register: AssertionOutcome
+): AssertionOutcome {
+  return joinOutcomes([attribution, register]);
+}
