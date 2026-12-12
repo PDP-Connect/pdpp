@@ -987,12 +987,12 @@ test("two review packets for one clause and role cannot hide a failed review", (
   }
 });
 
-test("a case that measured the trigger absent decides the record Not applicable despite a distinct partial; a pass stays suite-error", () => {
+test("a case that measured the trigger absent decides the record Not applicable despite a sampled partial", () => {
   const clause = clauseWith((candidate) => candidate.clauseId === "7.23-8");
   const roles = asRoles(clause);
   const [trigger] = clause.triggerAbsentCaseIds ?? [];
   assert.ok(trigger && clause.caseIds.includes(trigger), "the trigger case is one of the clause's cases");
-  assert.equal(clause.partial?.["resource-server"]?.scope, "distinct");
+  assert.equal(clause.partial?.["resource-server"]?.scope, "sample");
   const others = (outcome: CaseResult["outcome"]) =>
     new Map(clause.caseIds.map((caseId) => [caseId, { outcome: caseId === trigger ? "not-applicable" : outcome }] as const));
   // Measured absent decides, whatever the other cases did (here: not run, as on a product with no wire to hold).
