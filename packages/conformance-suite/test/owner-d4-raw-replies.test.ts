@@ -107,3 +107,15 @@ test("D4-7: when the same request with no fault armed is not acknowledged either
   assert.equal(verdict.outcome, "inconclusive");
   assert.equal(judgeEvidenceRefusal({ acknowledged: true }, { acknowledged: false, reply: served(503, { result: { complete: false } }, "5") }).outcome, "inconclusive");
 });
+
+test("D4-7: an acknowledged faulted erasure fails even when the control arm carries no raw reply", () => {
+  assert.equal(judgeEvidenceRefusal({ acknowledged: true }, { acknowledged: true }).outcome, "fail");
+});
+
+test("D4-7: the product's own 200 complete reply under the fault fails whatever the adapter flag says", () => {
+  const verdict = judgeEvidenceRefusal(acknowledged, {
+    acknowledged: false,
+    reply: served(200, { result: { complete: true } }),
+  });
+  assert.equal(verdict.outcome, "fail");
+});

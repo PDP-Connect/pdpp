@@ -181,18 +181,23 @@ async function judgeProseNotices(
   // The delete surface is read for each grant; each read is an exchange the verdict rests on.
   const first = await decidingRun(() => prose(finite.grantId));
   const second = await decidingRun(() => prose(indefinite.grantId));
+  // An observed wrong surface fails before a missing paired capture is reported: the observed failure wins.
+  const verdicts = [
+    first && judgeDeleteProse(first.statements, { retentionCeiling: true }),
+    second && judgeDeleteProse(second.statements, { retentionCeiling: false }),
+  ];
+  for (const verdict of verdicts) {
+    if (verdict && verdict.kind !== "ok") {
+      return fail(verdict.detail);
+    }
+  }
   if (!(first && second)) {
     return notRun(reason.fixture("paired-owner-delete-captures", "The adapter could not read both delete surfaces."));
   }
-  const verdicts = [
-    judgeDeleteProse(first.statements, { retentionCeiling: true }),
-    judgeDeleteProse(second.statements, { retentionCeiling: false }),
-  ];
   // Core 1652 and Erasure "AS records and owner statements" require each statement: a missing one fails the case.
-  const failing = verdicts.find((verdict) => verdict.kind !== "ok");
   // Core 1652 states the processing-grant outage consequence only for a grant with a processing permission, which an AS
   // that supports none cannot issue (Core 1144, 2660).
-  return failing ? fail(failing.detail) : ((await processingArmVerdict(fixture)) ?? pass());
+  return (await processingArmVerdict(fixture)) ?? pass();
 }
 
 const erasureNotices = lifecycleCase(
