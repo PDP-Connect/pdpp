@@ -121,7 +121,10 @@ function ownerAcrossSources(first: IntrospectionExchange, second: IntrospectionE
   ) {
     return fail("The second source's owner context was not a grantless owner context for the same subject.", exchanges);
   }
-  const listed = [first, second].flatMap(({ body }) => rows(object(body)?.pdpp_instance_bindings) ?? []);
+  const listed: Json[] = [first, second].flatMap(({ body }) => {
+    const bindings = object(body)?.pdpp_instance_bindings;
+    return Array.isArray(bindings) ? bindings.map(object).filter((entry): entry is Json => entry !== undefined) : [];
+  });
   const sources = new Set(listed.map(({ source_id }) => source_id));
   if (sources.size < 2) {
     return notRun(

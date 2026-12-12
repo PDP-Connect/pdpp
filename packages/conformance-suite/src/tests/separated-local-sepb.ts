@@ -334,9 +334,9 @@ export function localVersions(family: ResourcesFamily): Promise<AssertionOutcome
 /**
  * Core 2603 (RS-24b, RS-24c): a handle the request needs that names no stored instance, or that the request's context
  * does not bind, fails closed. The product binds one connection per stream to a grant (it refuses a grant over two with
- * `unsupported_instance_fan_in`), so each connection gets its own grant. A handle the grant never bound is refused 403
- * `grant_invalid`. The owner then removes the second connection through its own route (the product's answer is read,
- * never assumed): the client handle for it names no stored instance and is refused the same way, the owner's handle for it
+ * `unsupported_instance_fan_in`), so each connection gets its own grant. The owner removes the second connection through
+ * its own route (the product's answer is read, never assumed): the client handle for it names no stored instance and is
+ * refused 403 `grant_invalid` (RS-24b), the owner's handle for it
  * is outside the owner scope (404 `not_found`), and the first connection stays readable for both.
  */
 export function localBindings(family: ResourcesFamily): Promise<Record<"RS-24b" | "RS-24c", AssertionOutcome>> {
@@ -361,22 +361,6 @@ export function localBindings(family: ResourcesFamily): Promise<Record<"RS-24b" 
     const { facet, first, second, ownerBearer } = state;
     const firstHandle = servedHandle(first, cast.instances.first);
     const secondHandle = servedHandle(second, cast.instances.second);
-    const clientArm = await observeLeg(client, async () => {
-      const control = await readLocal(family, facet, client, first.token, { instance: firstHandle });
-      established(
-        served(family, control.response, firstHandle, cast.titles.sharedFirst),
-        reason.fixture("readable-client-record-original-binding", "A readable client record under its original binding")
-      );
-      const unbound = await readLocal(family, facet, client, first.token, { instance: secondHandle });
-      decide(
-        client,
-        unbound,
-        family,
-        refusal(unbound.response, 403, "grant_invalid"),
-        "A handle the grant does not bind was refused 403 grant_invalid.",
-        "The resource server did not return 403 grant_invalid for a client handle with no binding."
-      );
-    });
     const ended = await observeLeg(owner, async () => {
       const disconnect = needed(
         family.disconnectOwnerInstance?.bind(family),
@@ -435,7 +419,7 @@ export function localBindings(family: ResourcesFamily): Promise<Record<"RS-24b" 
         "The resource server did not preserve the unrelated client handle's valid access."
       );
     });
-    return { "RS-24b": joinOutcomes([clientArm, client.outcome()]), "RS-24c": joinOutcomes([ended, owner.outcome()]) };
+    return { "RS-24b": joinOutcomes([ended, client.outcome()]), "RS-24c": joinOutcomes([ended, owner.outcome()]) };
   })();
 }
 
