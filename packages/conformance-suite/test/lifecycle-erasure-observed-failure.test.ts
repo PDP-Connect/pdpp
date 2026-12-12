@@ -57,21 +57,33 @@ const NOTICES = "owner-delete-displays-scope-delivery-and-outage-terms";
 const COMPACTION = "resolved-compaction-preserves-rollback-enforcement";
 const TERMINAL = "terminal-record-omits-deleted-source-value";
 
-it("a wrong delete notice fails even when the other notice cannot be captured", async () => {
+it("a structured delete notice the adapter built, with no captured delete words, is not run rather than passed", async () => {
   const result = await outcome(
     NOTICES,
     target((fixture) => {
       const evidence = fixture.erasureEvidence;
       assert.ok(evidence?.ownerNotice);
-      const { ownerNotice } = evidence;
-      let calls = 0;
+      const { ownerDeleteProse: _words, ...rest } = evidence;
+      return { erasureEvidence: rest };
+    })
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  assert.match(legacyDetail(result), /structured notice the adapter built/u);
+});
+
+it("a structured notice that looks right does not rescue delete words that omit the scope", async () => {
+  const result = await outcome(
+    NOTICES,
+    target((fixture) => {
+      const evidence = fixture.erasureEvidence;
+      assert.ok(evidence?.ownerNotice && evidence.ownerDeleteProse);
+      const { ownerDeleteProse } = evidence;
       return {
         erasureEvidence: {
           ...evidence,
-          async ownerNotice(grantId) {
-            calls += 1;
-            const notice = await ownerNotice(grantId);
-            return calls === 1 && notice ? { ...notice, attemptIntervalMs: 1 } : null;
+          async ownerDeleteProse(grantId) {
+            const served = await ownerDeleteProse(grantId);
+            return served && { ...served, statements: served.statements.filter((line) => !line.includes("covers all data")) };
           },
         },
       };
@@ -80,30 +92,9 @@ it("a wrong delete notice fails even when the other notice cannot be captured", 
   assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
 });
 
-it("a delete notice that matches on one surface and is missing on the other stays not verified", async () => {
-  const result = await outcome(
-    NOTICES,
-    target((fixture) => {
-      const evidence = fixture.erasureEvidence;
-      assert.ok(evidence?.ownerNotice);
-      const { ownerNotice } = evidence;
-      let calls = 0;
-      return {
-        erasureEvidence: {
-          ...evidence,
-          async ownerNotice(grantId) {
-            calls += 1;
-            return calls === 1 ? ownerNotice(grantId) : null;
-          },
-        },
-      };
-    })
-  );
-  assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
-});
-
 const PROSE = [
   "The app must stop using covered data as soon as practicable after it receives this request.",
+  "The request covers all data the app received under this grant, and copies held for it.",
   "The app learns of this request only when it gets an answer from your server. While the app runs, it tries daily, but a try is not a received request, and there is no maximum delivery delay.",
   "If your server never answers again, the app may keep using the data until its retention limit.",
   "Data acquired independently under another grant, and legally required copies, may remain.",
@@ -130,6 +121,18 @@ const unlimited = (lines: readonly string[]) =>
 it("a delete surface that states every required term passes", async () => {
   const result = await outcome(NOTICES, proseTarget((finite) => (finite ? PROSE : unlimited(PROSE))));
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+it("a delete surface that says daily about something other than the running app's attempts fails", async () => {
+  const lines = (finite: boolean) =>
+    (finite ? PROSE : unlimited(PROSE)).map((line) =>
+      line.startsWith("The app learns")
+        ? "The app learns of this request only when it gets an answer from your server. Billing is reconciled daily, and a try is not a received request, and there is no maximum delivery delay."
+        : line
+    );
+  const result = await outcome(NOTICES, proseTarget((finite) => lines(finite)));
+  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+  assert.match(legacyDetail(result), /daily attempts/u);
 });
 
 it("a delete surface that leaves out a required statement fails, as the Core MUST is not met", async () => {

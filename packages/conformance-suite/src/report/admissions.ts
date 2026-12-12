@@ -9,10 +9,10 @@ import { inapplicabilityProblem } from "../requirements/declared-outcomes.ts";
 import { clauseById } from "../requirements/matrix.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
-import { screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
-import { publicAssessmentReport, publicEvidenceForm, withoutSourceCitations } from "./publish.ts";
+import { isStatementResidueOnly, screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
 import { assessPlan, buildAssessmentPlan } from "./plan.ts";
+import { publicAssessmentReport, publicEvidenceForm, withoutSourceCitations, wrongRun } from "./publish.ts";
 import type { NotApplicableRecord, RecordResult } from "./record-result.ts";
 import type { AssertionEvidence, AssessedAssertion, AssessmentReport } from "./result.ts";
 import { isAggregateMember } from "./result.ts";
@@ -153,16 +153,18 @@ function indexedAssertions(report: AssessmentReport) {
 }
 
 interface RequiredAssessment {
-  /** Required records that fail, are absent, or are not decided by an acceptable observation. */
-  readonly missing: string[];
-  /** Duties another party holds, from a declaration in the maintainer-bound plan. Outside the subject's verdict. */
-  readonly otherParty: string[];
   /**
    * Records the plan lists as stating no duty (requirements/not-tested.ts, the one list), including those the spec
    * maintainers' list holds out. They neither block nor count toward the pass. Each is printed with its exact Core
    * text and its reason, so the exclusion is never hidden.
    */
   readonly excluded: ExcludedRecord[];
+  /** Required records that fail, are absent, or are not decided by an acceptable observation. */
+  readonly missing: string[];
+  /** Missing records a declaration would have settled, each with the case whose observation it cannot stand over. */
+  readonly observedUnderDeclaration: (ObservedCase & { readonly id: string })[];
+  /** Duties another party holds, from a declaration in the maintainer-bound plan. Outside the subject's verdict. */
+  readonly otherParty: string[];
   /** Required records the subject itself passed. A role whose every duty is another party's has none. */
   readonly own: number;
   /** Signed-statement slots with no screened statement yet. The level waits on the signer, not on the suite. */
@@ -283,10 +285,38 @@ function reportedBasisIsDeclared(
   });
 }
 
+/** A case of a record that ran and observed something: a pass, a failure, an error or an inconclusive stop. */
+interface ObservedCase {
+  readonly caseId: string;
+  readonly outcome: AssessedAssertion["outcome"];
+}
+
+/**
+ * The first case of a declared or scoped record that observed anything but Not run or Not applicable. A declaration
+ * fills only what no case observed (declared-outcomes.ts), so such a case leaves the record to its cases: a declaration
+ * never settles it, and admission counts it missing with this case as the reason.
+ */
+function observedUnderDeclaration(
+  entry: PlannedRecord,
+  byCase: ReturnType<typeof indexedAssertions>
+): ObservedCase | undefined {
+  const planned = entry.kind === "declared" ? entry.underlying : entry;
+  const cases = planned.kind === "cases" || planned.kind === "scoped" ? planned.cases : [];
+  for (const { caseId } of cases) {
+    const hit = (byCase.get(`${entry.record.id}/${caseId}`) ?? []).find(
+      ({ row }) => row.outcome !== "not-run" && row.outcome !== "not-applicable"
+    );
+    if (hit) {
+      return { caseId, outcome: hit.row.outcome };
+    }
+  }
+  return undefined;
+}
+
 /**
  * A record whose target declaration shows its Core condition false. It completes the record as the report's exit code
  * already does, when the declaration cites that record's own Core condition with sourced evidence, the report carries
- * exactly that declaration, and no case of the record observed a pass or a failure the declaration would contradict.
+ * exactly that declaration, and no case of the record observed anything the declaration would stand over.
  */
 function declaredInapplicable(
   entry: PlannedRecord,
@@ -299,17 +329,11 @@ function declaredInapplicable(
   }
   const { declaration, record } = entry;
   const reported = row.state === "not-applicable" && "shownBy" in row.basis ? row.basis : undefined;
-  const cases = entry.underlying.kind === "cases" ? entry.underlying.cases : [];
-  const contradicted = cases.some(({ caseId }) =>
-    (byCase.get(`${record.id}/${caseId}`) ?? []).some(
-      ({ row: value }) => value.outcome === "pass" || value.outcome === "fail"
-    )
-  );
   return (
     reported?.shownBy === "declaration" &&
     inapplicabilityProblem(record, { recordId: record.id, ...declaration }) === undefined &&
     reportedBasisIsDeclared({ condition: reported.condition, evidence: reported.evidence }, declaration, report) &&
-    !contradicted
+    observedUnderDeclaration(entry, byCase) === undefined
   );
 }
 
@@ -332,7 +356,9 @@ function notApplicableStanding(
   report: AssessmentReport
 ): Standing | undefined {
   if (row.basis.code === "role:data-holder") {
-    return entry.kind === "declared" || entry.kind === "scoped" ? "other-party" : "missing";
+    return (entry.kind === "declared" || entry.kind === "scoped") && !observedUnderDeclaration(entry, byCase)
+      ? "other-party"
+      : "missing";
   }
   if ("shownBy" in row.basis && row.basis.shownBy === "declaration") {
     return declaredInapplicable(entry, row, byCase, report) ? "own" : "missing";
@@ -392,6 +418,42 @@ function decidedByCasesStanding(
   return cases && (triggerMeasuredAbsent(id, cases, byCase) || casesPass(id, cases, byCase) ? "own" : "missing");
 }
 
+/**
+ * A record its cases observed and passed in the part they can see, and left undecided only for the statement-scoped rest
+ * (attestation.ts isStatementResidueOnly, the screen's own rule), closes when a screened, accepted statement covers it:
+ * the same slot the screen closes. Every planned case was observed once in the required bucket for the planned
+ * requirement; a decided case must be an acceptable pass or a measured absent path. A failed case, an undecided case for
+ * any other reason, or no covering statement leaves the record missing.
+ */
+function statementResidueCloses(
+  entry: PlannedRecord,
+  row: RecordResult,
+  byCase: ReturnType<typeof indexedAssertions>,
+  reviewed: ReadonlySet<string>
+): boolean {
+  const { id } = entry.record;
+  if (entry.kind !== "cases" || !reviewed.has(id) || row.state !== "selected" || row.verdict !== "not-run") {
+    return false;
+  }
+  const items: AssessedAssertion[] = [];
+  const each = entry.cases.every((planned) => {
+    const hits = byCase.get(`${id}/${planned.caseId}`);
+    const hit = hits?.[0];
+    if (
+      !(hits?.length === 1 && hit?.bucket === "required" && isDeepStrictEqual(hit.row.requirement, planned.requirement))
+    ) {
+      return false;
+    }
+    items.push(hit.row);
+    const value = hit.row;
+    if (value.outcome === "not-run") {
+      return true;
+    }
+    return isMeasuredAbsentPath(value) || (value.outcome === "pass" && acceptable(value));
+  });
+  return each && isStatementResidueOnly(items);
+}
+
 /** Where one required record stands for admission. */
 function standing(
   entry: PlannedRecord,
@@ -417,6 +479,9 @@ function standing(
   if (decided) {
     return decided;
   }
+  if (statementResidueCloses(entry, row, byCase, reviewed)) {
+    return "own";
+  }
   return row.state === "selected" && row.verdict === "pass" ? observedPart(entry, byCase) : "missing";
 }
 
@@ -441,6 +506,7 @@ function assessRequired(
     missing: [],
   };
   const excluded: ExcludedRecord[] = [];
+  const overDeclaration: (ObservedCase & { readonly id: string })[] = [];
   const standings = new Map<string, Standing>();
   const required = entries.filter(isRequired);
   // The Section 8 aggregate stands on its members' own standings, so it is placed after them.
@@ -465,6 +531,10 @@ function assessRequired(
     }
     standings.set(id, where);
     grouped[where].push(id);
+    const observed = where === "missing" && entry.kind === "declared" && observedUnderDeclaration(entry, byCase);
+    if (observed) {
+      overDeclaration.push({ id, ...observed });
+    }
     if (where === "excluded" && entry.kind === "not-tested") {
       excluded.push({ id, quote: entry.record.text, reason: entry.reason });
     }
@@ -472,6 +542,7 @@ function assessRequired(
   return {
     excluded,
     missing: grouped.missing,
+    observedUnderDeclaration: overDeclaration,
     otherParty: grouped["other-party"],
     pendingStatements: grouped["pending-statement"],
     own: grouped.own.length,
@@ -532,7 +603,10 @@ function screenedSlots(report: AssessmentReport, intake: IntakeFacts, options: A
   if (
     !(context && statements) ||
     intake.reportSubjectSha256 !== subjectSha256(context.subject) ||
-    context.subject.party.id !== report.subject.id
+    context.subject.party.id !== report.subject.id ||
+    // As the in-run screen refuses them (publish.ts screenAssessment): a run that recorded no subject digest, or another
+    // subject's, takes no statement, whatever the intake says.
+    wrongRun(report, context.subject) !== undefined
   ) {
     return {
       covered: new Set<string>(),
@@ -825,6 +899,15 @@ export function assessAdmissions(
             "6a",
             `Required executable or eligible residual evidence for ${role} is absent or does not pass.`,
             required.missing
+          )
+        );
+      }
+      for (const { id, caseId, outcome } of required.observedUnderDeclaration) {
+        registered.push(
+          blocker(
+            "6a",
+            `${id} is missing: a declaration settles only what no case observed, and case ${caseId} observed ${outcome}.`,
+            [id]
           )
         );
       }

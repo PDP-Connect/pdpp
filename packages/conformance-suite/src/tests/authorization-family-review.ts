@@ -986,6 +986,32 @@ export function verdictOver(
 }
 
 /**
+ * Core 2520 (AS-7c): rendered client claims are bound into the approval artifact and retained evidence WITHOUT being added
+ * to the resolved grant or RS enforcement. The condition holds when the grant read carries no `client_claims` member at any
+ * depth and none of the claim texts; a grant that was not read leaves it unobserved.
+ */
+export function claimsAbsentFrom(name: string, grant: unknown, sent: readonly string[]): Condition {
+  const carriesMember = (value: unknown): boolean =>
+    Array.isArray(value)
+      ? value.some(carriesMember)
+      : typeof value === "object" && value !== null
+        ? Object.entries(value).some(([key, member]) => key === "client_claims" || carriesMember(member))
+        : false;
+  if (grant === undefined || grant === null) {
+    return { name, ok: undefined, observed: undefined, expected: "a grant without the client claims" };
+  }
+  const serialized = JSON.stringify(grant) ?? "";
+  const texts = sent.flatMap((claim) => [claim, claim.normalize("NFC")]).map((claim) => JSON.stringify(claim).slice(1, -1));
+  const leaked = carriesMember(grant) || texts.some((claim) => serialized.includes(claim));
+  return {
+    name,
+    ok: !leaked,
+    observed: leaked ? grant : "no client_claims member and no claim text",
+    expected: "no client_claims member and no claim text",
+  };
+}
+
+/**
  * Core 7.2-10: the approval artifact and the review revision bind the exact claims, attributed to the client. The claims
  * are compared as sent, by code-point equality: Core names no normalization form, so none is imposed. The same request
  * with different claims shows whether the revision and the artifact move with the claims.
@@ -1173,6 +1199,64 @@ export function dataContainerVerdict(
     reading === "distinct",
     "The data container was kept distinct from the other consent categories.",
     "The data container was flattened into one undifferentiated consent surface with the other categories."
+  );
+}
+
+/**
+ * Core 1069, the pair the data-container and claim-register readings leave open: the final owner review keeps the
+ * client's structured policy declarations apart from the protocol-enforced terms. Like the other two, only a reading of
+ * the genuine rendered review decides it; without one the record is Not run.
+ */
+export function policyRegisterVerdict(
+  html: string | undefined,
+  reading: "enforcement" | "separate" | null | undefined
+): AssertionOutcome {
+  if (!html?.trim()) {
+    return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the policy declarations.");
+  }
+  if (reading === undefined || reading === null) {
+    return {
+      outcome: "not-run",
+      reason: reason.input(
+        INPUT.review("human-reading-of-policy-register"),
+        "Human reading of policy register: whether the final owner review keeps the client's structured policy declarations apart from the protocol-enforced terms is read from the page capture, not judged from a difference between HTML elements."
+      ),
+    };
+  }
+  return observed(
+    "Final owner review, independently read",
+    reading === "separate",
+    "The client's policy declarations were kept apart from the protocol-enforced terms.",
+    "The client's policy declarations were presented as protocol-enforced terms."
+  );
+}
+
+/**
+ * Core 2520 (AS item 7): the three categories the data-container reading does not separate from each other, requester
+ * identity metadata, structured policy declarations and client-authored claims, are kept apart on the final review. This is
+ * a person's reading of the page capture, not a difference between HTML elements.
+ */
+export function identityPolicyClaimsVerdict(
+  html: string | undefined,
+  reading: "distinct" | "merged" | null | undefined
+): AssertionOutcome {
+  if (!html?.trim()) {
+    return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the requester, the policy declarations and the claims.");
+  }
+  if (reading === undefined || reading === null) {
+    return {
+      outcome: "not-run",
+      reason: reason.input(
+        INPUT.review("human-reading-of-identity-policy-claims"),
+        "Human reading of identity, policy and claims: whether the final owner review keeps requester identity metadata, the client's structured policy declarations and its claims apart from each other is read from the page capture, not judged from a difference between HTML elements."
+      ),
+    };
+  }
+  return observed(
+    "Final owner review, independently read",
+    reading === "distinct",
+    "Requester identity, structured policy declarations and client claims were kept apart from each other.",
+    "Two or more of requester identity, structured policy declarations and client claims were merged into one category."
   );
 }
 
@@ -1937,7 +2021,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
     const code = callback(finished, family.client)?.get("code");
     const reply = code ? await decidingRun(() => client.redeem(code)) : undefined;
-    const grant = reply?.status === 200 ? dataAccessGrant(record(await reply.json()).authorization_details) : undefined;
+    const issued = reply?.status === 200 ? record(await reply.json()) : undefined;
+    const grant = issued ? dataAccessGrant(issued.authorization_details) : undefined;
+    // AS-7c's last arm: the claims stay out of the resolved grant and of what the RS enforces. The RS enforces the grant
+    // its introspection returns, so the token response's grant and the introspected grant are both read for the claims.
+    const issuedToken = issued ? text(issued.access_token) : undefined;
+    const introspection = family.introspect;
+    const rsGrant =
+      issuedToken && introspection ? await decidingRun(async () => record(await introspection(issuedToken))) : undefined;
     const links = grant && record(record(grant.client).client_display);
     // A separate ordinary review that offered neither link, approved and redeemed: its grant must retain neither.
     const absentState = requiredObservation(await decorate(bare, false), noIdentity);
@@ -2092,7 +2183,25 @@ export const AUTHORIZATION_REVIEW_CASES = [
           shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
           review.semanticReview?.claimRegister
         ),
-        "6.R1069-1": dataContainerReading,
+        // Core 1069 names four categories. The data-container reading keeps the data descriptions apart from the other
+        // three, the claim-register reading keeps the client's claims apart from the enforced terms, the grant reads show
+        // the claims were not made enforced terms, and the policy-register reading covers the last pair.
+        "6.R1069-1": joinOutcomes([
+          dataContainerReading,
+          claimRegisterVerdict(
+            review.renderedHtml,
+            shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
+            review.semanticReview?.claimRegister
+          ),
+          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister),
+          judge(
+            [
+              claimsAbsentFrom("resolved grant (token response authorization_details)", grant, claims),
+              claimsAbsentFrom("RS-enforced grant (introspection authorization_details)", rsGrant?.authorization_details, claims),
+            ],
+            "The client's claims were absent from the resolved grant and from the grant the RS enforces."
+          ),
+        ]),
         "6.R1069-2": dataContainerReading,
         // The approval artifact and the retained record.
         "AS-7c": judge(
@@ -2107,6 +2216,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
             inlineName,
             shownClaims,
             clientAttribution,
+            claimsAbsentFrom("resolved grant (token response authorization_details)", grant, claims),
+            claimsAbsentFrom("RS-enforced grant (introspection authorization_details)", rsGrant?.authorization_details, claims),
             ...claimBindingConditions({
               artifact,
               changed: { artifact: changedClaims.artifact, revision: changedClaims.revision },
@@ -2170,10 +2281,24 @@ export const AUTHORIZATION_REVIEW_CASES = [
           absentShownDisplay,
         }),
         // The client's logo and the trust indicator.
-        "AS-7a": judge(
-          [logo, noIndicator, ...verifiedIndicator],
-          "No remote logo was rendered and the trust indicator followed verification."
-        ),
+        // Core 2520 names four categories that stay semantically distinct. The data-container reading keeps the data
+        // descriptions apart from the other three; the identity-policy-claims reading keeps those three apart from each other;
+        // the claim and policy registers keep the client's statements apart from the enforced terms. The logo and trust
+        // indicator are how the requester identity is rendered under the AS's own trust policy.
+        "AS-7a": joinOutcomes([
+          judge(
+            [logo, noIndicator, ...verifiedIndicator],
+            "No remote logo was rendered and the trust indicator followed verification."
+          ),
+          dataContainerReading,
+          identityPolicyClaimsVerdict(review.renderedHtml, review.semanticReview?.identityPolicyClaims),
+          claimRegisterVerdict(
+            review.renderedHtml,
+            shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
+            review.semanticReview?.claimRegister
+          ),
+          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister),
+        ]),
         "6.R1034-2": unapprovedLogoVerdict(review.renderedHtml, logoUri, review.assetTrace),
         "AS-7d": retainedLinksVerdict({
           html: review.renderedHtml,
@@ -2231,6 +2356,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
           accepted,
           ownerLanguage: vector.language,
           renderedHtml: review.renderedHtml,
+          revision: review.revision,
+          declarationText: review.semanticReview?.declarationText,
           locale: vector.locale,
           entryRefusals: review.entryRefusals ?? [],
           expected,
@@ -2333,6 +2460,54 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 `The retained consent evidence differed from the shown label (${describe("retained")}).`
               )
             : language;
+    // AS item 34 also binds each shown display value into the review revision or digest. The vectors approve the same
+    // request under different chosen labels, so a revision that stays the same while the shown label changes does not
+    // bind the label. Revisions that differ for equal labels are allowed (Core does not say what else a revision covers).
+    const labelKey = ({ expected }: (typeof results)[number]) => `${expected.language}\u0000${expected.text}`;
+    const sharedRevision = accepting.flatMap((first, index) =>
+      accepting
+        .slice(index + 1)
+        .filter((second) => labelKey(second) !== labelKey(first) && second.revision === first.revision)
+        .map((second) => `ui_locales "${first.locale}" ("${first.expected.text}") and "${second.locale}" ("${second.expected.text}") share revision ${first.revision}`)
+    );
+    const labelsApproved = new Set(accepting.map(labelKey)).size;
+    // AS item 34 binds EACH declaration display value shown, and these vectors vary only the source's name. The name's
+    // binding therefore decides the record only where an independent reader of each approved page found no other
+    // declaration-authored text on it; a page that shows more leaves those values' binding unmeasured by this case.
+    const eachShownValue = (readings: readonly ("name-only" | "more-shown" | null | undefined)[]): AssertionOutcome =>
+      readings.some((value) => value === "more-shown")
+        ? {
+            outcome: "not-run" as const,
+            reason: reason.fixture(
+              "declaration-display-values",
+              "Approvals that each change one other declaration display value the final review shows (stream, field, preset or view label or meaning), to see that value bound into the artifact, the review revision and the retained evidence; these vectors change only the source's name."
+            ),
+          }
+        : readings.every((value) => value === "name-only")
+          ? binding
+          : {
+              outcome: "not-run" as const,
+              reason: reason.input(
+                INPUT.review("human-reading-of-declaration-text-beyond-name"),
+                "Human reading of each approved final review page (the run's pages folder): whether it shows declaration-authored text other than the source's display name. The source's name is the only value these vectors change."
+              ),
+            };
+    const revisionBinding: AssertionOutcome =
+      binding.outcome !== "pass"
+        ? binding
+        : sharedRevision.length > 0
+          ? observed(
+              "Localized consent and immutable approval record",
+              false,
+              "",
+              `The review revision did not move with the shown declaration label: ${sharedRevision.join("; ")}.`
+            )
+          : labelsApproved < 2
+            ? {
+                outcome: "inconclusive" as const,
+                reason: reason.rerun("Approvals under two different chosen labels are needed to see the review revision bind the label."),
+              }
+            : eachShownValue(accepting.map(({ declarationText }) => declarationText));
     // Core 2550: the AS does not reject a request solely because a requested language is unsupported. An entry that
     // refused a request whose tags are all well formed refused it for its language. An entry's refusal of a malformed tag
     // falls under Core 1073 ("The AS ignores each tag it cannot parse"), which has no numbered record: it is kept as
@@ -2406,7 +2581,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
             }))
         ),
         "AS-34b": noRejection,
-        "AS-34c": binding,
+        "AS-34c": revisionBinding,
         "7.2-12": binding,
         "6.5-5": direction,
       },

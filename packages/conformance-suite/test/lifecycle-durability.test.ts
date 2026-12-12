@@ -134,7 +134,18 @@ for (const scenario of [
   });
 }
 
-const D4_VARIANT_WORDS = "restored a backup taken before the grant ended; newest part of the history lost";
+// The loop above proves each case against its first listed defect; a case with more than one also fails each later one.
+for (const scenario of TOKEN_LIFECYCLE_CASES) {
+  for (const [, defect] of LIFECYCLE_PROOFS.filter(([suffix]) => scenario.caseId.endsWith(`/${suffix}`)).slice(1)) {
+    it(`${scenario.caseId} fails the ${defect} behavior`, async () => {
+      const result = await runCase(scenario, makeContext(createTarget(defect), []));
+      assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+      assert.doesNotMatch(legacyDetail(result), CASE_THREW);
+    });
+  }
+}
+
+const D4_VARIANT_WORDS ="restored a backup taken before the grant ended; newest part of the history lost";
 
 it("the D4 history-loss record names its variant in plain words and is labelled an isolated control", async () => {
   const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
@@ -392,13 +403,16 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
   notRunOn(clean, /declares no build/u);
   // Equal: the answering server reports the declared commit, clean, measured by itself. Both records pass.
   const equal = await withBuild(createTarget(), SAME, outcomes);
-  for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
+  for (const id of ["P4-7", "S10-revocation-16"]) {
     assert.equal(legacyOutcomeName(equal[id]?.outcome), "pass", `${id}: ${JSON.stringify(equal[id])}`);
   }
-  // The two bound records state the build comparison, not the case's note that its replies may describe a fixture.
-  for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
-    assert.match(JSON.stringify(equal[id]), EQUAL_BUILD_NOTE, `${id}: ${JSON.stringify(equal[id])}`);
-  }
+  assert.match(JSON.stringify(equal["S10-revocation-16"]), EQUAL_BUILD_NOTE, JSON.stringify(equal["S10-revocation-16"]));
+  // S10-revocation-17 asks for an order of two writes inside one request, which no route shows: the clean read stays a
+  // measured part and the order is the implementer's statement, so the record does not pass.
+  const ordered = equal["S10-revocation-17"];
+  assert.equal(legacyOutcomeName(ordered?.outcome), "not-verified", JSON.stringify(ordered));
+  assert.match(JSON.stringify(ordered), /before, or atomically with, the refresh-family revocation/u, JSON.stringify(ordered));
+  assert.equal((ordered as { cause?: string }).cause, "target", JSON.stringify(ordered));
   // Different: another commit, or the same commit with changed tracked files. Not run, naming both builds.
   notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, commit: "f".repeat(40), source: "git" }), outcomes), /ffffffff.*declares 0123456789/u);
   notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, dirty: true, source: "embedded" }), outcomes), /\(dirty\)/u);

@@ -73,8 +73,16 @@ async function judged(change?: (review: AuthorizationReview) => AuthorizationRev
 
 const failing = (found: Record<string, { outcome: string }>) => SPLIT.filter((id) => found[id]?.outcome === "fail");
 
+// The stand-in records no data-container reading (59fd9f3ba1); AS-7a needs one beside the others (Core 2520).
+const readContainer =
+  (change?: (review: AuthorizationReview) => AuthorizationReview) =>
+  (review: AuthorizationReview): AuthorizationReview => {
+    const seen = change ? change(review) : review;
+    return { ...seen, semanticReview: { ...seen.semanticReview, dataContainer: "distinct" as const } };
+  };
+
 test("every split record passes on a product that shows and keeps everything", async () => {
-  const found = await judged();
+  const found = await judged(readContainer());
   assert.deepEqual(
     SPLIT.filter((id) => found[id]?.outcome !== "pass"),
     []
@@ -103,21 +111,24 @@ test("distinct presentation-treatment labels do not decide the register; an inde
       ? { ...review, semanticReview: { ...review.semanticReview, claimRegister: "enforcement" as const } }
       : review
   );
-  assert.deepEqual(failing(enforcement), ["6.R1051-2"]);
+  // AS-7a (Core 2520) keeps the client's claims apart from the enforced terms too.
+  assert.deepEqual(failing(enforcement), ["6.R1051-2", "AS-7a"]);
   assert.match(enforcement["6.R1051-2"]?.detail ?? "", /protocol-enforced/u);
 });
 
 test("a wrong claim attribution fails the attribution records and not the register or the label records", async () => {
-  const found = await judged((review) => {
-    const presentation = review.shown?.claimPresentation;
-    if (!(review.shown && presentation)) {
-      return review;
-    }
-    return {
-      ...review,
-      shown: { ...review.shown, claimPresentation: { ...presentation, attributedTo: "someone-else" } },
-    };
-  });
+  const found = await judged(
+    readContainer((review) => {
+      const presentation = review.shown?.claimPresentation;
+      if (!(review.shown && presentation)) {
+        return review;
+      }
+      return {
+        ...review,
+        shown: { ...review.shown, claimPresentation: { ...presentation, attributedTo: "someone-else" } },
+      };
+    })
+  );
   const failed = failing(found);
   for (const id of ["AS-7b", "AS-7b-mn", "6.R1051-1"]) {
     assert.ok(failed.includes(id), id);
@@ -557,4 +568,28 @@ test("6.5-2: ui_locales support is the observed effect on the shown label, and d
     uiLocalesSupportedVerdict([{ accepted: false, locale: "eo es-MX en-US", language: "es", shown: undefined, matched: false }], "FR", undefined).outcome,
     "not-run"
   );
+});
+
+test("AS-7a fails a review that merges requester identity, policy declarations or claims into one category", async () => {
+  const merged = await judged(
+    readContainer((review) => ({ ...review, semanticReview: { ...review.semanticReview, identityPolicyClaims: "merged" as const } }))
+  );
+  assert.deepEqual(failing(merged), ["AS-7a"]);
+  assert.match(merged["AS-7a"]?.detail ?? "", /merged into one category/u);
+});
+
+test("AS-7a fails a review that flattens the data descriptions into the other categories", async () => {
+  const flat = await judged((review) => ({ ...review, semanticReview: { ...review.semanticReview, dataContainer: "merged" as const } }));
+  assert.equal(flat["AS-7a"]?.outcome, "fail");
+});
+
+test("AS-7a is not verified, never passed, without a reading of identity, policy and claims", async () => {
+  const unread = await judged(
+    readContainer((review) => {
+      const { identityPolicyClaims: _, ...rest } = review.semanticReview ?? {};
+      return { ...review, semanticReview: rest };
+    })
+  );
+  assert.equal(unread["AS-7a"]?.outcome, "not-verified");
+  assert.match(JSON.stringify(unread["AS-7a"]), /Human reading of identity, policy and claims/u);
 });

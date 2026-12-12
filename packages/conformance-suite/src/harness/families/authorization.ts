@@ -68,6 +68,21 @@ export interface AuthorizationReview {
     readonly claimRegister?: "enforcement" | "separate" | null;
     /** Whether the page keeps the data container apart from the other consent categories (Core 1069). */
     readonly dataContainer?: "distinct" | "merged" | null;
+    /**
+     * Whether the page keeps the client's structured policy declarations apart from the protocol-enforced terms, rather
+     * than presenting what the client declares as terms the server enforces (Core 1069).
+     */
+    readonly policyRegister?: "enforcement" | "separate" | null;
+    /**
+     * Whether the final review shows declaration-authored text other than the source's display name: stream, field,
+     * preset or view labels and meanings (Core 2550, AS item 34). `name-only` means the name is the only such value.
+     */
+    readonly declarationText?: "name-only" | "more-shown" | null;
+    /**
+     * Whether the page keeps requester identity metadata, the client's structured policy declarations and its claims apart
+     * from each other, rather than merging any two into one category (Core 2520, AS item 7).
+     */
+    readonly identityPolicyClaims?: "distinct" | "merged" | null;
     readonly independentRecipient?: {
       readonly preventionPromised: boolean;
       readonly restrictionShown: boolean;

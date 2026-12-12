@@ -525,7 +525,7 @@ const upgrade = lifecycleCase(
   "upgrade-requires-fresh-consent-for-unlinked-family",
   "A version upgrade invalidates a live family lacking persisted bearer linkage and allows a fresh authorization.",
   "adapter-observed",
-  async (fixture) => {
+  async (fixture, query) => {
     if (
       !(
         fixture.issueLegacyFamily &&
@@ -582,9 +582,38 @@ const upgrade = lifecycleCase(
       return linkedVerdict;
     }
     const fresh = await freshAfterUpgradeVerdict(fixture, missing);
-    return fresh.outcome === "pass" ? pass([...(unlinkedVerdict.evidence ?? []), ...(fresh.evidence ?? [])]) : fresh;
+    if (fresh.outcome !== "pass") {
+      return fresh;
+    }
+    if (await unlinkedRevocationRecordsDelete(fixture, query, missing)) {
+      return fail("A refresh token of an unlinked family was accepted as current client authentication for a delete.");
+    }
+    return pass([...(unlinkedVerdict.evidence ?? []), ...(fresh.evidence ?? [])]);
   }
 );
+
+/**
+ * Revocation arm (Core 1477, AS item 21; Core 2781): a family the upgrade left without bearer linkage is state the AS
+ * cannot validate, so its refresh token is not current client authentication. Revoking with it and
+ * `pdpp_disposition=delete` may end the grant, but an `erase` answer afterwards shows the AS recorded the owner's delete
+ * from it. Only that positive observation decides; an absent or undecodable answer leaves the case as the arms above
+ * decided it.
+ */
+async function unlinkedRevocationRecordsDelete(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  missing: LifecycleGrantFixture
+): Promise<boolean> {
+  if (!(fixture.revokeToken && missing.refreshToken)) {
+    return false;
+  }
+  try {
+    await fixture.revokeToken(missing.refreshToken, "refresh_token", { disposition: "delete" });
+    return entry(await query(missing), missing).held_data === "erase";
+  } catch {
+    return false;
+  }
+}
 
 async function unlinkedFamilyVerdict(fixture: LifecycleFixture, missing: LifecycleGrantFixture): Promise<CaseVerdict> {
   let status: WireObject = {};

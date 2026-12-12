@@ -8960,9 +8960,10 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-47/recovery-does-not-create-or-reopen-data-grant",
       "AS-47/recovery-issues-no-processing-authority",
+      "AS-47/D3-recovery-only-queries-and-writes-covered-grants",
     ],
     gapNote:
-      "Recovery is compared against the grant inventory, read decisions and a closed single-use window. After a valid recovery the case asks the AS for processing authority through the ordinary authorization route, with the owner's ordinary selection and a permission no registry defines, and passes only on the AS's own refusal with no credential issued; an identical request without the permission is the control. The request cannot name the recovered grant, so it is made in the recovered state, not against that grant.",
+      "Recovery is compared against the grant inventory, read decisions and a closed single-use window. After a valid recovery the case asks the AS for processing authority through the ordinary authorization route, with the owner's ordinary selection and a permission no registry defines, and passes only on the AS's own refusal with no credential issued; an identical request without the permission is the control. The request cannot name the recovered grant, so it is made in the recovered state, not against that grant. The credential the issuance returns is itself judged: the AS's introspection reports it inactive, so it carries no processing authority (AS-47/D3-recovery-only-queries-and-writes-covered-grants); the RS's refusal of it is judged under 7.22-9.",
   },
   {
     clauseId: "7.23-1",

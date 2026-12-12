@@ -238,6 +238,11 @@ test("AS-7d compares the links presented in review against the same issued grant
       display.policy_uri = "https://fixture.invalid/different-policy";
       return Response.json(payload);
     },
+    // The stand-in records no data-container reading; AS-7a needs one beside its other readings (Core 2520).
+    async review(...args) {
+      const seen = (await standIn.review?.(...args)) ?? null;
+      return seen && { ...seen, semanticReview: { ...seen.semanticReview, dataContainer: "distinct" as const } };
+    },
   };
   const result = await runLegacyFamilyAssertions(probe, { families: { authorization } });
   assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-7d"))?.outcome, "fail");

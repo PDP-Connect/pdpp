@@ -9,7 +9,7 @@ import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
-import { DAY, HOUR, T0 } from "./held-data.ts";
+import { HOUR, T0 } from "./held-data.ts";
 import { judgeDeleteProse } from "./owner-delete-prose.ts";
 import { processingArmVerdict } from "./processing-arm.ts";
 import { labelHistoryLossVerdict, loseNewestHistory } from "./lifecycle-durability.ts";
@@ -163,7 +163,6 @@ const recordedStages = lifecycleCase(
   }
 );
 
-const SCOPED_FIELDS = ["id", "invoice_date"] as const;
 /** Core 1652: a delete surface that states its terms in words is judged on those words, for a finite and an unlimited grant. */
 async function judgeProseNotices(
   fixture: LifecycleFixture,
@@ -202,61 +201,18 @@ const erasureNotices = lifecycleCase(
   "The delete surface explains scope, exceptions, the running client's daily attempts and the consequence of permanent loss of answers.",
   "adapter-observed",
   async (fixture) => {
-    const notice = fixture.erasureEvidence?.ownerNotice;
+    // Core 1652 is judged on the words the product's own delete surface served, read raw and verbatim. A structured
+    // `ownerNotice` is the adapter's projection of those words: it is never the evidence a pass rests on.
     const prose = fixture.erasureEvidence?.ownerDeleteProse;
-    if (!notice && prose) {
-      return await judgeProseNotices(fixture, prose);
-    }
-    if (!notice) {
+    if (!prose) {
       return notRun(
         reason.control(
-          "lifecycleDeployment.open.erasureEvidence.ownerNotice",
-          "No structured statements captured from the actual delete surface."
+          "lifecycleDeployment.open.erasureEvidence.ownerDeleteProse",
+          "The words of the actual delete surface were not captured; a structured notice the adapter built from them does not stand in for them."
         )
       );
     }
-    const finite = await fixture.issue({ fields: SCOPED_FIELDS, retentionDays: 7 });
-    const indefinite = await fixture.issue({ fields: SCOPED_FIELDS });
-    if (!(finite && indefinite)) {
-      return notRun(
-        reason.fixture(
-          "grants-with-and-without-retention-ceiling",
-          "No ordinary grants with and without a reviewed retention ceiling."
-        )
-      );
-    }
-    const first = await notice(finite.grantId);
-    const second = await notice(indefinite.grantId);
-    const expected = {
-      coveredFields: SCOPED_FIELDS,
-      exceptions: ["independently-acquired-copies", "legal-retention"],
-      learnsAfter: "lifecycle-answer",
-      attemptIntervalMs: DAY,
-      attemptsWhile: "running-and-holding",
-      attemptCountsAsDelivery: false,
-      maximumDeliveryDelayMs: null,
-      onPermanentOutage: "ordinary-purpose-use-until-retention-ceiling-or-indefinitely",
-    };
-    const wrong = (captured: typeof first, grantId: string, retentionCeilingDays: number | null) =>
-      captured !== null &&
-      !isDeepStrictEqual(
-        {
-          ...captured,
-          coveredFields: [...captured.coveredFields].sort((a, b) => a.localeCompare(b, "en")),
-          exceptions: [...captured.exceptions].sort((a, b) => a.localeCompare(b, "en")),
-        },
-        { ...expected, grantId, retentionCeilingDays }
-      );
-    // A notice already captured is judged before a missing one: the observed failure wins.
-    if (wrong(first, finite.grantId, 7) || wrong(second, indefinite.grantId, null)) {
-      return fail("The owner received incorrect scope, delivery, exception or permanent-outage terms.");
-    }
-    if (!(first && second)) {
-      return notRun(reason.fixture("paired-owner-delete-captures", "The adapter could not capture both delete surfaces."));
-    }
-    // Core 1652 states the processing-grant outage consequence only for a grant with a processing permission, which an AS
-    // that supports none cannot issue (Core 1144, 2660).
-    return (await processingArmVerdict(fixture)) ?? pass();
+    return await judgeProseNotices(fixture, prose);
   }
 );
 

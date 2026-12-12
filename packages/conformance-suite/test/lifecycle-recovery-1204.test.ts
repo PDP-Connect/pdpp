@@ -234,7 +234,7 @@ it("a passing review-facts verdict cites the owner's read of the review page whe
                       ...staged,
                       review: {
                         ...staged.review,
-                        exchange: { request: { method: "GET", url: page }, status: 200, body: { recovery: {} } },
+                        exchange: { ...staged.review.exchange, request: { method: "GET", url: page }, status: 200 },
                       },
                     }
                   : staged;

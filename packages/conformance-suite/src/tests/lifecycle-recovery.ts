@@ -218,6 +218,50 @@ function reviewedFacts(grant: LifecycleGrantFixture) {
   };
 }
 
+/** Every object in the raw page that has the grant id as one of its own string values. */
+function objectsNaming(node: unknown, grantId: string): Record<string, unknown>[] {
+  if (Array.isArray(node)) {
+    return node.flatMap((item) => objectsNaming(item, grantId));
+  }
+  if (typeof node !== "object" || node === null) {
+    return [];
+  }
+  const own = node as Record<string, unknown>;
+  const named = Object.values(own).includes(grantId) ? [own] : [];
+  return [...named, ...Object.values(own).flatMap((value) => objectsNaming(value, grantId))];
+}
+
+/** Every string value under a node, at any depth. The page's field names are the product's; only its words are read. */
+function stringsUnder(node: unknown): string[] {
+  if (typeof node === "string") {
+    return [node];
+  }
+  if (typeof node !== "object" || node === null) {
+    return [];
+  }
+  return Object.values(node).flatMap(stringsUnder);
+}
+
+/**
+ * The facts of a grant that the raw review page does not show beside that grant's id: client, source, purpose and
+ * issue date, each read as a string the product itself returned. Empty when every fact is shown.
+ */
+export function factsMissingFromPage(page: unknown, facts: ReturnType<typeof reviewedFacts>): string[] {
+  const wanted = [
+    ["client", facts.clientId],
+    ["source", facts.sourceId],
+    ["purpose", facts.purpose],
+    ["issue date", facts.issuedAt],
+  ] as const;
+  const shown = objectsNaming(page, facts.grantId).map((row) => new Set(stringsUnder(row)));
+  if (shown.length === 0) {
+    return ["grant"];
+  }
+  return wanted
+    .filter(([, value]) => !shown.some((strings) => typeof value === "string" && strings.has(value)))
+    .map(([name]) => name);
+}
+
 /** Stage the owner's recovery review for the fixture's live and ended grants, without approving it. */
 async function stageReview(fixture: LifecycleFixture) {
   const probe = fixture.recoveryProbe;
@@ -255,11 +299,31 @@ const reviewShowsGrantFacts = lifecycleCase(
         reason.fixture("recovery-review-capture", "The staged request produced no owner review to read the grants from.")
       );
     }
+    // The product's own page decides: its raw body, read as the owner's review, must show each grant's facts. The
+    // adapter's repackaged rows only corroborate (a disagreement fails the case; agreement alone never passes it).
+    const { exchange } = staged.review;
+    if (!exchange) {
+      return notRun(
+        reason.fixture(
+          "recovery-review-raw-page",
+          "The owner's raw read of the review page, so the grants' facts are read from what the product returned."
+        )
+      );
+    }
+    const unshown = expected.flatMap((row) =>
+      factsMissingFromPage(exchange.body, row).map((name) => `${name} of grant ${row.grantId}`)
+    );
     const shown = staged.review.grants;
-    return shown.length === expected.length &&
-      expected.every((row) => shown.some((actual) => isDeepStrictEqual(row, actual)))
-      ? pass(capturedExchanges(staged, staged.review.exchange))
-      : fail("Owner review did not present the client, source, purpose and issue date for every requested grant.");
+    const rowsAgree =
+      shown.length === expected.length && expected.every((row) => shown.some((actual) => isDeepStrictEqual(row, actual)));
+    return unshown.length === 0 && rowsAgree
+      ? pass(capturedExchanges(staged, exchange))
+      : fail(
+          unshown.length > 0
+            ? `The owner review page did not present: ${unshown.join(", ")}.`
+            : "Owner review did not present the client, source, purpose and issue date for every requested grant.",
+          capturedExchanges(exchange)
+        );
   }
 );
 

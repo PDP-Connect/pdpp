@@ -82,6 +82,15 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     caseIds: ["RS-28/served-evidence-stays-inside-record-envelope"],
     sample: "Client-token list and detail reads of one populated stream; no read delivered an evidence item.",
   },
+  // Core 315 read with 321 and 2247: the visibility cases show an unexpired horizon still decides a resumed delta; the
+  // overwrite case shows a page after the horizon's state changed is either anchored to it or expired with 410.
+  "4.4-6": {
+    caseIds: [
+      "RS-20/append_only-delta-compares-horizons-in-key-order",
+      "RS-20/mutable_state-delta-compares-horizons-in-key-order",
+      "RS-20/overwrite-after-first-page-keeps-horizon-or-expires",
+    ],
+  },
   "4.2-1a": {
     caseIds: [
       "4.2-1/append-only-retry-preserves-record-and-history",
@@ -310,10 +319,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
   // AS-20/token-family-no-single-use-refresh-token is per-record (listed in PER_RECORD_CASES): its case decides each
   // record separately and lists here only the records no exchange in the stand-in can show.
-  "AS-35/token-family-continuous-token-finite-expiration": {
-    "8.L2000b":
-      "the record duty applies only to a token with no expiration; the clean stand-in issues none, and the no-expiration omission is judged in S10-token-security-9 under its stated condition",
-  },
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
   "8.L1995a/token-family-introspection-response-members": {
     "AS-18a":

@@ -60,6 +60,10 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   // 59fd9f3ba1: whether the page keeps the data container distinct is a person's reading, not a difference between elements.
   { record: "6.R1069-1", reason: /Human reading of data container/u },
   { record: "6.R1069-2", reason: /Human reading of data container/u },
+  // Core 2520 names the same four categories, so AS-7a also needs the data-container reading.
+  { record: "AS-7a", reason: /Human reading of data container/u },
+  // Core 2547: which terms the retained recipient-terms id names is shown by no route; that arm is a statement slot.
+  { record: "AS-31a", reason: /which terms the retained recipient-terms id and version name/u },
   // The stand-in's one issued grant lists one eligible instance.
   { record: "7-1398-4", reason: /at least two independently verified eligible instances/u },
   // One subject on one issuer: the client arm is an observed pass, and the subject and issuer arm is a statement slot.
@@ -171,8 +175,16 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The AS-53a fault fails the optional stream that names an ineligible instance; the public-capabilities case reads the same
   // ineligible-stream measurement (measureIneligibleStreams) and sees the same wrong decision.
   "AS-53a": ["AS-2a/authorization-family-public-capabilities"],
-  // The AS-3a fault puts the reviewed claims into the grant, which the 7.2-16 case searches for.
-  "AS-3a": ["7.2-16/authorization-family-claims-and-bound-display-text-stay-outside-the-grant"],
+  // The AS-3a fault puts the reviewed claims into the grant, which the 7.2-16 case searches for, and which AS-7c
+  // (Core 2520: claims stay out of the resolved grant and RS enforcement) also searches the token response and
+  // introspection for.
+  "AS-3a": [
+    "7.2-16/authorization-family-claims-and-bound-display-text-stay-outside-the-grant",
+    "AS-7a/authorization-family-attributed-claims-and-requester-display",
+  ],
+  // The AS-24a fault reuses the active grant's id for a later approval of the same terms, so the old grant's retained
+  // consent evidence is replaced by the later snapshot, which AS-16a's consent-evidence arm reads (Core 2532).
+  "AS-24a": ["AS-16a/authorization-family-retained-declaration-through-issuance"],
   // The 7.4-1 fault also gives both clients one grantor identifier, which the representative-grantor case reads.
   "7.4-1": ["7-1390-10/authorization-family-representative-grantor-ids-are-pairwise"],
   // The 7-1390-10 fault makes grantors[].id the same for both clients; the pairwise case reads the representative grants for

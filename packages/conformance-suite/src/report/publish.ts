@@ -91,7 +91,11 @@ function readableStatement(value: unknown): AttestedStatement | undefined {
   return { ...s, signature: s.signature ?? "" } as AttestedStatement;
 }
 
-function wrongRun(report: AssessmentReport, claimed: SubjectPins): string | undefined {
+/**
+ * Why statements screened against `claimed` cannot apply to this run: it recorded no subject digest, a malformed one, or
+ * another subject's. Both the in-run screen (screenAssessment) and admissions (admissions.ts screenedSlots) refuse on it.
+ */
+export function wrongRun(report: AssessmentReport, claimed: SubjectPins): string | undefined {
   if (!report.subjectPinDigest) return "The run did not record subject pins.";
   if (!SHA256_DIGEST.test(report.subjectPinDigest)) return "The run's recorded subject digest is malformed.";
   return report.subjectPinDigest === subjectSha256(claimed)
@@ -259,15 +263,17 @@ function projectPublicAssessment(report: AssessmentReport): AssessmentReport {
       case "inconclusive":
         return assertion.evidence ? { ...assertion, evidence: assertion.evidence.map(projectEvidence) } : assertion;
       case "not-run":
-        return "violation" in assertion
-          ? {
-              ...assertion,
-              violation: {
-                ...assertion.violation,
-                evidence: mapEvidence(assertion.violation.evidence, projectEvidence),
-              },
-            }
-          : assertion;
+        if ("violation" in assertion) {
+          return {
+            ...assertion,
+            violation: {
+              ...assertion.violation,
+              evidence: mapEvidence(assertion.violation.evidence, projectEvidence),
+            },
+          };
+        }
+        // A statement residue carries the observed pass as evidence: its private sources are withheld as a pass's are.
+        return assertion.evidence ? { ...assertion, evidence: assertion.evidence.map(projectEvidence) } : assertion;
       default:
         return assertion;
     }

@@ -36,8 +36,16 @@ async function outcome(prefix: string, family: AuthorizationFamily, recordId: st
 
 const AS31A = "AS-31a/authorization-family-request-commitments";
 
-test("AS-31a: a conforming review, grant and retained consent record pass", async () => {
-  assert.equal(await outcome(AS31A, reviewing((review) => review), "AS-31a"), "pass");
+test("AS-31a: a conforming review, grant and retained consent record leave only the terms-identity statement open", async () => {
+  // Core 2547: which terms the retained id names (the request's own or the recipient's standing terms) is shown by no
+  // route, so a clean run keeps its observed pass and asks for the implementer's statement of that part.
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith(AS31A));
+  assert.ok(testCase);
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization: reviewing((review) => review) } });
+  const own = results.length === 1 ? results[0] : results.find(({ caseId }) => caseId.endsWith("@AS-31a"));
+  assert.ok(own);
+  assert.equal(own.outcome, "not-verified");
+  assert.match(JSON.stringify(own), /which terms the retained recipient-terms id and version name/u);
 });
 
 test("AS-31a: a retained record that cannot be read leaves the clause Not verified, never failed", async () => {

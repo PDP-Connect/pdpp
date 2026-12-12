@@ -346,15 +346,23 @@ async function fourthVariant(
       : outcome.outcome === "fail"
         ? { ...outcome, detail: `Isolated control: ${labelled}. ${outcome.detail}` }
         : outcome;
+  // D4-10 claims the history read said current: that is the product's own answer (current=true), not merely the absence of
+  // current=false. The path counts as undeclared only where the product's own durability statement names it undetected
+  // (the D4-9 reading, which requires the whole-directory wording), not on the deployment's list alone.
   const undeclared: AssertionOutcome = !declared
     ? notRun("detected-restore-paths", "The restore paths the deployment declares its mechanism detects")
     : declared.includes("backup")
       ? notRun("whole-directory-restore-declared-detected", "The deployment declares the whole-directory restore detected, and the product's history read did not show it.")
-      : pass(
-          `The deployment does not declare the whole-directory restore detected (declared: ${declared.join(", ")}); after it the product's history read said the history is current.`,
-          observation
-        );
-  return { "D4-9": attach(reading), "D4-10": undeclared };
+      : !history.current
+        ? notRun(
+            "whole-directory-restore-history-current",
+            `After the whole data directory was restored the product's history read did not answer current=true (HTTP ${history.status}).`
+          )
+        : pass(
+            `The deployment does not declare the whole-directory restore detected (declared: ${declared.join(", ")}); after it the product's history read answered current=true.`,
+            observation
+          );
+  return { "D4-9": attach(reading), "D4-10": worst(undeclared, reading) };
 }
 
 const restoredHistory = open(
@@ -378,9 +386,11 @@ const restoredHistory = open(
     const erasedClosed = closedFor(restored.afterErased, true);
     const current = historyNotCurrent(restored);
     return {
-      "AS-44a": worst(keptClosed, erasedClosed, current),
-      // Core 2560 carves out the restore or rollback paths the AS discloses as undetected. The path restored here is one it declares detected.
-      "AS-44d": worst(keptClosed, erasedClosed, current),
+      // AS-44a also states that terminal events are recorded before they are acknowledged: the D4-7 observation decides that leg.
+      "AS-44a": worst(keptClosed, erasedClosed, current, evidence),
+      // Core 2560 carves out the restore or rollback paths the AS discloses as undetected. The path restored here is one it
+      // declares detected; the disclosure that bounds the exception is the product's own statement, read for D4-9.
+      "AS-44d": worst(keptClosed, erasedClosed, current, fourth["D4-9"] ?? notRun("durability-statement", "The product's disclosure of its undetected restore paths")),
       "AS-44e": worst(keptClosed, current),
       "D4-1": current,
       "D4-3": worst(keptClosed, erasedClosed),
@@ -394,6 +404,43 @@ const restoredHistory = open(
   }
 );
 
+type ErasureAnswer = Awaited<ReturnType<OwnerLifecycleFixture["ownerErase"]>>;
+
+/**
+ * D4-7, read on the product's own raw reply: with the write of the currency evidence refused, the AS did not tell the
+ * owner the erasure was recorded. Only the product's not-complete answer to an erasure it accepted (202, or 503 with
+ * Retry-After, and `result.complete` false) is that refusal; any other non-200 answer (an unknown grant, a refused
+ * token, no answer) shows the fault did not land where it was meant to, so it decides nothing.
+ */
+export function judgeEvidenceRefusal(unfaulted: ErasureAnswer, faulted: ErasureAnswer): AssertionOutcome {
+  const served = unfaulted.reply;
+  if (!(unfaulted.acknowledged && served?.status === 200 && object(object(served.body).result).complete === true)) {
+    return undecided(
+      "An erasure with no fault armed was not answered 200 with result.complete true, so a refusal under the fault shows nothing about the evidence write."
+    );
+  }
+  if (faulted.acknowledged) {
+    return fail("The owner received acknowledgement although the write of the currency evidence failed.");
+  }
+  const reply = faulted.reply;
+  if (!reply) {
+    return {
+      outcome: "not-run",
+      reason: control("ownerErase.reply", "The product's raw reply to the faulted erasure request"),
+    };
+  }
+  const result = object(object(reply.body).result);
+  const refusal =
+    result.complete === false && (reply.status === 202 || (reply.status === 503 && Boolean(reply.retryAfter)));
+  return refusal
+    ? pass(
+        `With no fault the owner's erasure was answered 200 complete. With the write of the currency evidence refused by the filesystem, the product answered HTTP ${reply.status}${reply.retryAfter ? ` (Retry-After ${reply.retryAfter})` : ""} with result.complete false, and did not acknowledge the erasure.`
+      )
+    : undecided(
+        `With the write of the currency evidence refused, the erasure was not acknowledged but the reply was HTTP ${reply.status} with result.complete ${String(result.complete)}${reply.retryAfter ? "" : " and no Retry-After"}, not the product's not-complete answer to an accepted erasure.`
+      );
+}
+
 /** D4-7: the evidence the AS advances before it acknowledges a terminal event cannot be written, and the owner is not told it was recorded. */
 async function evidenceFailure(fixture: OwnerLifecycleFixture): Promise<AssertionOutcome> {
   if (!fixture.failNextTerminalEvidenceWrite) {
@@ -402,13 +449,14 @@ async function evidenceFailure(fixture: OwnerLifecycleFixture): Promise<Assertio
       reason: control("failNextTerminalEvidenceWrite", "A bounded fault at the write of terminal-event currency evidence"),
     };
   }
+  // The control is the kit's: the throwaway server is made to refuse one write from outside it. The same request with no
+  // fault armed shows the product acknowledging an erasure, so a refusal under the fault is not "always refuses".
+  const plain = await issue(fixture, {});
+  const unfaulted = await decidingRun(() => fixture.ownerErase(plain.grantId, "now"));
   const failed = await issue(fixture, {});
   await fixture.failNextTerminalEvidenceWrite();
-  const attempt = await fixture.ownerErase(failed.grantId, "now");
-  if (attempt.acknowledged) {
-    return fail("The owner received acknowledgement although the write of the currency evidence failed.");
-  }
-  return pass(`With the write of the currency evidence refused by the filesystem, the owner's erasure was not acknowledged).`);
+  const attempt = await decidingRun(() => fixture.ownerErase(failed.grantId, "now"));
+  return judgeEvidenceRefusal(unfaulted, attempt);
 }
 
 const restoreAcrossPaths = open(

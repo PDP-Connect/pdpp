@@ -123,6 +123,19 @@ export function issuedArtifact(fixture: OwnerHistoryFixture, grant: OwnerLifecyc
 }
 
 /**
+ * Whether an owner answer can show each named fact: the built-in shape carries every fact under its own name, and a
+ * declared shape only those it declares. An undeclared fact always reads as absent, so its absence is no observation.
+ */
+export function ownerViewDeclares(fixture: OwnerHistoryFixture, reply: PdppResponse, names: readonly string[]): boolean {
+  const declaration = declarationFor(fixture.ownerHistory.captures?.ownerLifecycleView, requestUrlOnWire(reply.evidence));
+  if (!declaration) {
+    return true;
+  }
+  const facts = { ...declaration.top, ...declaration.grants?.facts };
+  return names.every((name) => name in facts);
+}
+
+/**
  * Apply the deployment's declared decoder to an owner answer. The built-in shape needs no declaration.
  * Any other 200 answer without a matching declaration is undeclared, which `observed` reports as Not run.
  */

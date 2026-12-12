@@ -486,6 +486,13 @@ export interface LifecycleFixture {
     readonly acknowledged: boolean;
     /** Original instruction identity and acceptance observed in the owner's operation, if exposed. */
     readonly instruction?: { readonly id: string; readonly acceptedAt: number };
+    /**
+     * The product's own reply to the erasure request, raw: HTTP status, the Retry-After header as served (null when
+     * absent) and the parsed body. `acknowledged` is the adapter's reading of it; a verdict that needs to know why a
+     * request was not acknowledged reads this, so a refusal by the evidence write cannot be confused with any other
+     * non-200 answer.
+     */
+    readonly reply?: { readonly status: number; readonly retryAfter: string | null; readonly body: unknown };
   }>;
   /** Exercise the ordinary owner flow to revoke the old grant and approve the narrower one. */
   ownerNarrow?: (

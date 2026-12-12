@@ -2106,13 +2106,14 @@ function noExpiryOmitsExpiresIn(
 /** S10-token-security-9: a token response with no expires_in is a token with no expiration, so its introspection omits exp. */
 function noExpiresInOmitsExp(
   response: Readonly<Record<string, unknown>>,
-  introspection: ReturnType<typeof tokenObservation>
+  introspection: ReturnType<typeof tokenObservation>,
+  condition: { readonly coreLine: number; readonly condition: string } = EXPIRY_CONDITION
 ): AssertionOutcome {
   const source = "Introspection exp for a token response with no expires_in";
   if ("expires_in" in response) {
     return {
       outcome: "not-applicable",
-      condition: EXPIRY_CONDITION,
+      condition,
       evidence: [
         {
           source: "POST token endpoint (authorization code)",
@@ -2269,6 +2270,13 @@ const finiteExpiration = defineCase(
       ),
       "S10-token-security-8": capture.attach(noExpiryOmitsExpiresIn(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
       "S10-token-security-9": capture.attach(noExpiresInOmitsExp(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
+      // Core 2000 states the same omission for the introspection exp member. A token response that carries expires_in
+      // shows a token with an expiration, so the duty does not apply, measured on that response.
+      "8.L2000b": capture.attach(
+        noExpiresInOmitsExp(first.body, status, { coreLine: 2000, condition: "when the token has no expiration" }),
+        "case",
+        INITIAL_EXPIRY_ROUTES
+      ),
     };
     const { renewal, successorExpiry, successorStatedLifetime } = await continuousRenewal(family, as, first);
     // Evidence that the initial token expires cannot settle the lifetime of a token issued on renewal.
@@ -2284,14 +2292,12 @@ const finiteExpiration = defineCase(
       observedExpiry.outcome === "pass" && successorStatedLifetime?.outcome === "fail"
         ? unresolved("Renewed continuous token expiry", "A successor with a lifetime consistent with its stated expiry")
         : observedExpiry;
-    // AS-35 and 7-1484-4 are the expiry half of that sentence: the observed initial expiry decides them when
-    // renewal supplies no successor (HTTP 410, 429 or 503 decides nothing), and a successor with no expiry
-    // fails them through `expiry` above. Renewal itself is judged only by the sentence records below.
+    // A successor with no expiry fails the sentence through `expiry` above; renewal that supplies no successor (HTTP
+    // 410, 429 or 503) decides nothing.
     const renewed = capture.attach(renewal, "case", ["POST token endpoint (refresh)"]);
     // Core 1484 and 2551 give the finite expiration and the refresh-family renewal in one sentence: a token with no
     // expiration fails both halves, and an unobserved renewal leaves the sentence Not verified, never Passed.
-    // AS-35 and 7-1484-4 are the expiry half, so the observed initial (and any successor) expiry decides them even
-    // when renewal was refused; AS-35b and 7-1484-4b are the whole sentence and need the renewal too.
+    // AS-35, AS-35b, 7-1484-4 and 7-1484-4b each state the whole sentence, so each needs the renewal too.
     const sentence =
       [expiry, renewed].find(({ outcome }) => outcome === "fail") ??
       [expiry, renewed].find(({ outcome }) => outcome !== "pass") ??
@@ -2300,8 +2306,10 @@ const finiteExpiration = defineCase(
     const statedLifetime = combinedStatedLifetime(firstStatedLifetime, successorStatedLifetime);
     return {
       byRecord: {
-        "AS-35": expiry,
-        "7-1484-4": expiry,
+        // AS-35 and 7-1484-4 state the whole Core 2551 and 1484 sentence, and this case observes a continuous grant: the
+        // finite expiry alone does not decide them, the observed refresh-family renewal must too.
+        "AS-35": sentence,
+        "7-1484-4": sentence,
         "AS-35b": sentence,
         "7-1484-4b": sentence,
         ...expiryFields,
