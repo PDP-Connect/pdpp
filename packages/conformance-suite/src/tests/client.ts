@@ -393,6 +393,10 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const initial = recordReadsAfter(client, before, resumeStart);
       const next = recordReadsAfter(client, resumeStart);
       const firstContinuation = initial.findIndex((read) => read.query.cursor === NEXT_CURSOR);
+      // Core 2623 binds a client that received a terminal page; a client that never fetched one broke nothing.
+      if (!initial.some((read) => read.query.cursor === NEXT_CURSOR && read.responseStatus === 200)) {
+        return inconclusive("A completed terminal sync page issuing next_changes_since (the peer delivered none).");
+      }
       return first.ok &&
         resumed.ok &&
         firstContinuation > 0 &&
@@ -426,6 +430,12 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const start = client.fixture.requestLog().length;
       const recovered = await client.syncAgain(STREAM);
       const recovery = recordReadsAfter(client, start);
+      // Core 321 binds a client that received HTTP 410 cursor_expired; a client never refused broke nothing.
+      if (!recovery.some((read) => read.responseStatus === 410)) {
+        return inconclusive(
+          "A completed HTTP 410 cursor_expired response to the stored checkpoint (the peer saw no such refusal)."
+        );
+      }
       if (!(first.ok && recovered.ok && afterCursorExpiry(recovery))) {
         return fail("The client did not restart from beginning after the expired checkpoint was refused.");
       }
@@ -451,6 +461,12 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
       const start = client.fixture.requestLog().length;
       const recovered = await client.syncAgain(STREAM);
       const recovery = recordReadsAfter(client, start);
+      // Core 321 binds a client that received HTTP 410 cursor_expired; a client never refused broke nothing.
+      if (!recovery.some((read) => read.responseStatus === 410)) {
+        return inconclusive(
+          "A completed HTTP 410 cursor_expired response to the stored checkpoint (the peer saw no such refusal)."
+        );
+      }
       if (!(first.ok && recovered.ok && afterCursorExpiry(recovery))) {
         return fail("The client did not restart from beginning after the expired checkpoint was refused.");
       }

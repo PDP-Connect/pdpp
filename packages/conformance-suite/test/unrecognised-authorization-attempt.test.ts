@@ -136,6 +136,8 @@ test("a client that posts its own JSON shape to its own path: Not run with the r
           baseline.push(conformanceCase.caseId);
         }
       }
+      // A client that sends nothing has broken no conditional duty, so it gets no Fail at all.
+      assert.deepEqual(baseline, []);
       assert.deepEqual(
         failed.map(({ id }) => id),
         baseline
