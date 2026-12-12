@@ -30,6 +30,7 @@ import {
 import { STORAGE_DECISION_CASES } from "./resource-family-storage-decisions.ts";
 import { withTargetInputs } from "./target-inputs.ts";
 import { NOTEST_N2_05_CASES } from "./resource-canonical-clamp-warning.ts";
+import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 
 /**
  * Every registered family's cases. A family joins the assessment plan by adding
@@ -65,6 +66,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...SOURCE_ARTIFACT_CASES,
   ],
   tokens: [
+    ...TOKEN_LIFECYCLE_CASES,
   ],
 };
 

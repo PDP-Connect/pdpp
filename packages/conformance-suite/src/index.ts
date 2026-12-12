@@ -472,4 +472,5 @@ export { HELD_DATA_CASES } from "./tests/held-data.ts";
 export { HELD_DATA_UNOBSERVED_ITEMS } from "./tests/held-data-family-records.ts";
 export { HOSTED_CLIENT_PROTOCOL_CASES } from "./tests/hosted-client-protocol.ts";
 export { LIFECYCLE_WIRE_OBSERVATION_CASES } from "./tests/lifecycle-wire-observation.ts";
+export { TOKEN_LIFECYCLE_CASES, TOKEN_LIFECYCLE_EVIDENCE_GAPS } from "./tests/token-family.ts";
 export type { DisposableTarget } from "./harness/adapter.ts";
