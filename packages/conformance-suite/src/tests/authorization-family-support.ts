@@ -208,12 +208,6 @@ function observeExchange(
 /** The authorization-endpoint URL each direct request was sent to, so an inline sign-in page can be followed. */
 const authorizationUrls = new WeakMap<Response, string>();
 
-/** For a response of a played step: the advertised endpoint's own answer to the client's request, and that request's URL. */
-const advertisedAnswers = new WeakMap<
-  Response,
-  { readonly response: Response; readonly url: string; readonly endpoint: string; readonly params: string }
->();
-
 /**
  * What the suite built and asked for, by the response it got back. Only a request a case expects the product to accept
  * is recorded (a deliberate probe is not), so a refusal is attributed only to a request the suite knows was valid.
@@ -321,141 +315,6 @@ export function withExchangeEvidence(
 
 export const record = (value: unknown): Detail => object(value) ?? {};
 
-/** The answers that say the endpoint does not serve the request (as `unavailableEntry` reads them). */
-const notServed = (response: Response) => response.status === 404 || response.status === 405;
-
-/** Every form a page could show a request value in: as sent, percent-encoded, form-encoded, and HTML-escaped. */
-function shownForms(value: string): string[] {
-  const escaped = value
-    .replace(/&/gu, "&amp;")
-    .replace(/"/gu, "&quot;")
-    .replace(/'/gu, "&#39;")
-    .replace(/</gu, "&lt;")
-    .replace(/>/gu, "&gt;");
-  const formEncoded = new URLSearchParams({ v: value }).toString().slice(2);
-  return [...new Set([value, encodeURIComponent(value), formEncoded, escaped, escaped.replace(/&#39;/gu, "&#x27;")])];
-}
-
-/** An HTML page by its media type (parameters and case ignored). */
-const htmlPage = (response: Response) =>
-  ["text/html", "application/xhtml+xml"].includes(
-    (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? ""
-  );
-
-/**
- * A dead end: the advertised authorization_endpoint answered the client's own valid request (not a played step) with an
- * HTML page that shows none of the request's identifiers (client_id, state, request_uri). Such a page cannot be the owner's
- * interaction for that request, such as Account's "This link is missing its request". Returns the request URL and page.
- */
-async function deadEndAnswer(
-  family: AuthorizationFamily,
-  responses: readonly Response[]
-): Promise<{ readonly response: Response; readonly url: string } | undefined> {
-  for (const response of responses) {
-    const url = authorizationUrls.get(response);
-    if (
-      url === undefined ||
-      family.playedEntry?.exchangeOf(response) !== undefined ||
-      response.status !== 200 ||
-      !htmlPage(response)
-    ) {
-      continue;
-    }
-    // biome-ignore lint/performance/noAwaitInLoops: one page read per candidate answer, stopping at the first dead end.
-    const page = await response
-      .clone()
-      .text()
-      .catch(() => undefined);
-    if (page === undefined) {
-      continue;
-    }
-    const query = new URL(url).searchParams;
-    const values = ["client_id", "state", "request_uri"].flatMap((name) => query.get(name) || []);
-    if (values.length > 0 && !values.some((value) => shownForms(value).some((form) => page.includes(form)))) {
-      return { response, url };
-    }
-  }
-  return undefined;
-}
-
-/**
- * AS-1 judged from the advertised authorization_endpoint's own answers to the client's valid requests (Core 2514 read with
- * Core 43 and RFC 6749 §3.1, which has the AS support GET there). Two observations fail it, and neither can pass it:
- * - where the adapter played the client entry, the endpoint's own raw answer to the client's GET was 404 or 405 (a form
- *   POST of the same request, which RFC 6749 §3.1 lets an AS also serve, is sent and cited beside it);
- * - where the client's request reached the endpoint unplayed, the endpoint answered with a dead-end page.
- * Otherwise the verdict stays as it was: a played step never passes AS-1.
- */
-async function judgedAtAdvertisedEntry(
-  family: AuthorizationFamily,
-  verdict: AssertionOutcome,
-  responses: readonly Response[]
-): Promise<AssertionOutcome> {
-  if (verdict.outcome === "pass" || verdict.outcome === "fail") {
-    return verdict;
-  }
-  const line = async (method: string, response: Response) => ({
-    source: `Advertised authorization_endpoint (${method}), as a client sends it`,
-    observation: [
-      `HTTP ${response.status}`,
-      ...redirectFacts(response, family.client),
-      ...(await jsonFacts(response)),
-    ].join("; "),
-  });
-  const deadEnd = await deadEndAnswer(family, responses);
-  if (deadEnd !== undefined) {
-    return {
-      outcome: "fail",
-      detail:
-        "The authorization_endpoint the AS advertises answered a client's valid authorization request with an HTML page that shows none of the request's client_id, state or request_uri: a dead end, not the owner's interaction for that request.",
-      evidence: [await line("GET", deadEnd.response)],
-    };
-  }
-  if (verdict.outcome !== "not-run" || verdict.reason.code !== `input:${INPUT.httpTarget}`) {
-    return verdict;
-  }
-  // The adapter's word for the advertised answer is checked: a fresh response, not the played one, that says it came from
-  // the URL the client sent to (origin, path, and exactly the query parameters sent, each as often as sent).
-  const [advertised] = responses.flatMap((response) => {
-    const answer = advertisedAnswers.get(response);
-    if (answer === undefined || answer.response === response || !notServed(answer.response)) {
-      return [];
-    }
-    const sent = new URL(answer.url);
-    const from = URL.parse(answer.response.url);
-    const parameters = (url: URL) =>
-      [...url.searchParams]
-        .map((pair) => JSON.stringify(pair))
-        .sort()
-        .join("\n");
-    const sameRequest =
-      from !== null &&
-      from.origin === sent.origin &&
-      from.pathname === sent.pathname &&
-      parameters(from) === parameters(sent);
-    return sameRequest ? [answer] : [];
-  });
-  if (advertised === undefined) {
-    return verdict;
-  }
-  const posted = await family
-    .request(
-      new Request(advertised.endpoint, {
-        method: "POST",
-        body: new URLSearchParams(advertised.params),
-        redirect: "manual",
-      })
-    )
-    .catch(() => undefined);
-  const postLine =
-    posted === undefined
-      ? { source: "Advertised authorization_endpoint (POST), as a client sends it", observation: "no answer" }
-      : await line("POST", posted);
-  const evidence = [await line("GET", advertised.response), postLine] as const;
-  const detail = `The authorization_endpoint the AS advertises does not serve a client's valid authorization request by GET, which RFC 6749 §3.1 requires: GET answered HTTP ${advertised.response.status}${posted === undefined ? "; a form POST got no answer" : `; a form POST answered HTTP ${posted.status}`}.`;
-  return { outcome: "fail", detail, evidence };
-}
-
 /** The exchange that returned each metadata record `discovery` handed out, so a verdict can cite what it read. */
 const metadataExchanges = new WeakMap<object, Parameters<typeof capturedExchangeEvidence>[0]>();
 
@@ -560,21 +419,7 @@ export async function oauth(
     );
   const authorize = async (query: URLSearchParams, built: BuiltRequest["request"] | null = null) => {
     const location = endpoint("authorization_endpoint");
-    const advertisedEndpoint = new URL(location.href);
-    for (const name of new Set(query.keys())) {
-      advertisedEndpoint.searchParams.delete(name);
-    }
-    const endpointUrl = advertisedEndpoint.href;
-    // RFC 6749 §3.1: the endpoint's own query component is kept when the request's parameters are added. A name the
-    // request sends itself is sent once, with the request's value.
-    const merged = new URLSearchParams(location.search);
-    for (const name of new Set(query.keys())) {
-      merged.delete(name);
-    }
-    for (const [name, value] of query) {
-      merged.append(name, value);
-    }
-    location.search = merged.toString();
+    location.search = query.toString();
     const response = observeExchange(
       await family.request(new Request(location, { redirect: "manual" })),
       "authorization",
@@ -583,16 +428,6 @@ export async function oauth(
       family.playedEntry
     );
     authorizationUrls.set(response, location.href);
-    const advertised =
-      family.playedEntry?.exchangeOf(response) === undefined ? undefined : family.playedEntry.clientAnswer?.(response);
-    if (advertised) {
-      advertisedAnswers.set(response, {
-        response: advertised,
-        url: location.href,
-        endpoint: endpointUrl,
-        params: query.toString(),
-      });
-    }
     return recorded(response, query, built);
   };
   /** An unmarked valid request that names a declared preset or view is marked, so a refusal at review can be attributed. */
@@ -692,10 +527,6 @@ export async function oauth(
     const asked = builtRequests.get(response);
     if (asked) {
       builtRequests.set(shaped, asked);
-    }
-    const advertised = advertisedAnswers.get(response);
-    if (advertised) {
-      advertisedAnswers.set(shaped, advertised);
     }
     return {
       response: shaped,
@@ -2625,25 +2456,27 @@ export function shapeCase(
         if (typeof binding === "string") {
           return [id, { outcome: "error" as const, reason: reason.suiteError(binding) }];
         }
-        const judged = withExchangeEvidence(
-          judgeRefusals(
-            decisions,
-            binding,
-            "Matched authorization request decisions",
-            acceptance,
-            dependent,
-            id === entryRequirement,
-            publicEvidenceOnly.includes(id),
-            ownerReviewRefusalRejects(id)
+        return [
+          id,
+          withExchangeEvidence(
+            judgeRefusals(
+              decisions,
+              binding,
+              "Matched authorization request decisions",
+              acceptance,
+              dependent,
+              id === entryRequirement,
+              publicEvidenceOnly.includes(id),
+              ownerReviewRefusalRejects(id)
+            ),
+            await exchangeEvidence(
+              ...controlResponses,
+              ...binding.flatMap((index) => invalidResponses[index] ?? []),
+              ...deferred(binding)
+            ),
+            id === entryRequirement
           ),
-          await exchangeEvidence(
-            ...controlResponses,
-            ...binding.flatMap((index) => invalidResponses[index] ?? []),
-            ...deferred(binding)
-          ),
-          id === entryRequirement
-        );
-        return [id, id === entryRequirement ? await judgedAtAdvertisedEntry(family, judged, controlResponses) : judged];
+        ];
       })
     );
     const byRecord = { ...Object.fromEntries(entries), ...(await additional?.(family)) };

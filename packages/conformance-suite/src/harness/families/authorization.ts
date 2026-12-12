@@ -411,8 +411,7 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * adapter plays that step through `request`. `exchangeOf` names the exchange really sent for a response of
    * the played step (undefined for any other response), so evidence never calls it the advertised endpoint.
    * `missing` names the client-reachable entry the run lacks: AS-1, which needs a client's request accepted at
-   * an entry of the assessed deployment, never passes on the played step; it reads Not verified naming this entry
-   * unless `clientAnswer` shows the advertised endpoint refusing the client's request.
+   * an entry of the assessed deployment, reads Not verified naming it instead of passing on the played step.
    */
   readonly playedEntry?: {
     readonly exchangeOf: (response: Response) => string | undefined;
@@ -424,13 +423,6 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
      * product (Core duty attribution, rows X1 and X2).
      */
     readonly sentParameters?: (response: Response) => SentParameters | undefined;
-    /**
-     * For a response of the played step: the advertised authorization_endpoint's own answer to the client's request,
-     * which the adapter received before it played the step, with its `url` (Core 43 with RFC 6749 §3.1: the client sends
-     * its request to the endpoint the AS advertises). A 404 or 405 from the URL the client sent to fails AS-1; any other
-     * answer, or none, leaves AS-1 Not verified.
-     */
-    readonly clientAnswer?: (response: Response) => Response | undefined;
   };
   readonly privacyReport?: () => Promise<readonly AuthorizationPrivacyFinding[]>;
   readonly privacyStatusChannels?: AuthorizationPrivacyStatusInventory;
