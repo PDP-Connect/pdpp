@@ -707,7 +707,7 @@ const reportsAfterRevocation = lifecycleCase(
           return fail("A revoked token was able to submit an erasure report.");
         }
       }
-      // The owner's own view read while history is lost: its raw replies are the evidence this arm rests on.
+      // The owner's own view of the revoked grant's erasure, read after the refused reports (history is intact): its raw replies are the evidence this arm rests on.
       const shown = (await decidingRun(() => ownerReview("erasure", [grant.grantId]))).grants.find(
         (row) => row.grantId === grant.grantId
       );
@@ -923,9 +923,7 @@ const TRANSPORT_VOLATILE_HEADERS = new Set([
   "cf-ray",
   "content-length",
   "date",
-  "etag",
   "request-id",
-  "server-timing",
   "traceparent",
   "tracestate",
   "x-amzn-trace-id",
@@ -935,13 +933,28 @@ const TRANSPORT_VOLATILE_HEADERS = new Set([
 ]);
 
 /**
+ * A header's value as D2-3 compares it. Two headers vary per request yet carry product-set content, so they are
+ * compared with only the volatile part masked, never exempted: timing digits in server-timing (metric names stay),
+ * the opaque tag of an etag (its weak or strong form stays).
+ */
+function volatileHeaderValue(name: string, value: string): string {
+  if (name === "server-timing") {
+    return value.replace(/\d+(?:\.\d+)?/gu, "<n>");
+  }
+  if (name === "etag") {
+    return value.startsWith("W/") ? "W/<tag>" : "<tag>";
+  }
+  return value;
+}
+
+/**
  * What a denied-grant reply shows beyond its entry: status, every header but the transport-volatile ones, and the raw
  * body text with the requested grant_id masked. D2-3 compares these across categories as the product returned them.
  */
 function deniedReplyShape(response: PdppResponse, grantId: string): { status: number; headers: string[]; body: string } {
   const headers = [...response.headers.entries()]
     .filter(([name]) => !TRANSPORT_VOLATILE_HEADERS.has(name.toLowerCase()))
-    .map(([name, value]) => `${name.toLowerCase()}: ${value}`)
+    .map(([name, value]) => `${name.toLowerCase()}: ${volatileHeaderValue(name.toLowerCase(), value)}`)
     .sort();
   return { status: response.status, headers, body: response.text.split(grantId).join("<grant_id>") };
 }
@@ -1458,7 +1471,10 @@ const historyLoss = lifecycleCase(
         !(exchanged === "refused" || closed?.decided) ||
         !(introspection.active === false || introspection.error === "temporarily_unavailable");
       const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
-      const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
+      // The owner's own view read while history is lost: its raw replies are the evidence the pending arm rests on.
+      const shown = (await decidingRun(() => ownerReview("erasure", [grant.grantId]))).grants.find(
+        (row) => row.grantId === grant.grantId
+      );
       // Core 1826: the AS accepts the request while its history is unavailable and shows it recorded and pending.
       // A 2xx answer is the acceptance; a pending answer (202) is that duty's own evidence, not a completed ending.
       const accepted = pending.acknowledged || (pending.status >= 200 && pending.status < 300);
@@ -2298,14 +2314,16 @@ const decommissionStages = lifecycleCase(
     // words, for the grant with no delete and the delete whose receipt was reported.
     for (const [index, id] of ids.entries()) {
       const stage = stages[index];
-      const text = owner.grants.find((item) => item.grantId === id)?.deliveryWarning;
-      if (stage === "recorded" || stage === "sent") {
-        const unwarned = mustWarnOfUndeliveredDelete(text, `the ${stage} delete`);
-        if (unwarned) {
-          return unwarned;
+      // Every row shown for the grant is read: a duplicate row cannot carry the warning the first row lacks, or the reverse.
+      for (const { deliveryWarning: text } of owner.grants.filter((item) => item.grantId === id)) {
+        if (stage === "recorded" || stage === "sent") {
+          const unwarned = mustWarnOfUndeliveredDelete(text, `the ${stage} delete`);
+          if (unwarned) {
+            return unwarned;
+          }
+        } else if (warnsOfUndeliveredDelete(text)) {
+          return fail(`Decommission warned of an undelivered delete on the ${stage} grant.`);
         }
-      } else if (warnsOfUndeliveredDelete(text)) {
-        return fail(`Decommission warned of an undelivered delete on the ${stage} grant.`);
       }
     }
     return pass();

@@ -1536,6 +1536,7 @@ export function createLifecycleDeployment(
             const review = {
               // The page as the stand-in's owner reads it: its own field names, as a product would serve them.
               exchange: {
+                request: { method: "GET", url: "https://fixture.invalid/owner/recovery-review" },
                 status: 200,
                 body: {
                   recovery: {

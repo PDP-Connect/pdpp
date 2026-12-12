@@ -218,7 +218,10 @@ function reviewedFacts(grant: LifecycleGrantFixture) {
   };
 }
 
-/** Every object in the raw page that has the grant id as one of its own string values. */
+/**
+ * The innermost objects in the raw page that have the grant id as one of their own string values. An enclosing object
+ * that also names the id is not a row: it would pool strings from its siblings, which are not shown beside the grant.
+ */
 function objectsNaming(node: unknown, grantId: string): Record<string, unknown>[] {
   if (Array.isArray(node)) {
     return node.flatMap((item) => objectsNaming(item, grantId));
@@ -227,8 +230,8 @@ function objectsNaming(node: unknown, grantId: string): Record<string, unknown>[
     return [];
   }
   const own = node as Record<string, unknown>;
-  const named = Object.values(own).includes(grantId) ? [own] : [];
-  return [...named, ...Object.values(own).flatMap((value) => objectsNaming(value, grantId))];
+  const inner = Object.values(own).flatMap((value) => objectsNaming(value, grantId));
+  return inner.length === 0 && Object.values(own).includes(grantId) ? [own] : inner;
 }
 
 /** Every string value under a node, at any depth. The page's field names are the product's; only its words are read. */
@@ -253,13 +256,14 @@ export function factsMissingFromPage(page: unknown, facts: ReturnType<typeof rev
     ["purpose", facts.purpose],
     ["issue date", facts.issuedAt],
   ] as const;
-  const shown = objectsNaming(page, facts.grantId).map((row) => new Set(stringsUnder(row)));
-  if (shown.length === 0) {
+  const rows = objectsNaming(page, facts.grantId).map((row) => new Set(stringsUnder(row)));
+  if (rows.length === 0) {
     return ["grant"];
   }
-  return wanted
-    .filter(([, value]) => !shown.some((strings) => typeof value === "string" && strings.has(value)))
-    .map(([name]) => name);
+  // Every fact must sit in one and the same row; facts spread over different rows or objects are not shown together.
+  const missingFrom = (strings: Set<string>) =>
+    wanted.filter(([, value]) => !(typeof value === "string" && strings.has(value))).map(([name]) => name);
+  return rows.map(missingFrom).reduce((best, next) => (next.length < best.length ? next : best));
 }
 
 /** Stage the owner's recovery review for the fixture's live and ended grants, without approving it. */
@@ -308,6 +312,20 @@ const reviewShowsGrantFacts = lifecycleCase(
           "recovery-review-raw-page",
           "The owner's raw read of the review page, so the grants' facts are read from what the product returned."
         )
+      );
+    }
+    if (!exchange.request) {
+      return notRun(
+        reason.fixture(
+          "recovery-review-raw-page",
+          "The request that read the owner's review page; a page with no recorded request is not a product read."
+        )
+      );
+    }
+    if (exchange.status < 200 || exchange.status >= 300) {
+      return fail(
+        `The owner review page read answered ${exchange.status}, so it showed no grant facts.`,
+        capturedExchanges(exchange)
       );
     }
     const unshown = expected.flatMap((row) =>
