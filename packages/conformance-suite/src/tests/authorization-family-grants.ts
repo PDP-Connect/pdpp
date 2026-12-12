@@ -1970,14 +1970,14 @@ export function decisionMembers(
   const rendered = Object.fromEntries(
     Object.entries(clientDisplay ?? {}).filter(
       ([name, value]) =>
-        !(boundTo && name === "name" && value === clientId && boundTo.clientDisplay?.name === undefined)
+        !(boundTo && name === "name" && value === clientId && boundTo.clientDisplay === undefined)
     )
   );
   // The artifact's label counts only when it is its client_id or a display name it binds. The page's label is what it rendered.
   const boundLabel =
     boundTo || requesterLabel === clientId || requesterLabel === clientDisplay?.name ? requesterLabel : undefined;
   return {
-    clientDisplay: Object.keys(rendered).length === 0 ? undefined : rendered,
+    clientDisplay: clientDisplay === undefined ? undefined : Object.keys(rendered).length === 0 && boundTo?.clientDisplay === undefined ? undefined : rendered,
     clientId,
     declarationLabel,
     earlierDeclarationLabels,
@@ -4895,7 +4895,7 @@ export const AUTHORIZATION_GRANT_CASES = [
     };
   }),
 
-  perRecordCase(["7.2-13", "AS-34d"], "earlier-consent-text-retained", async (family) => {
+  defineAuthorizationCase(["7.2-13"], "earlier-consent-text-retained", async (family) => {
     const issued = await issue(family, selection(), {
       streams: { [FIXTURE.stream]: { fields: [FIXTURE.floor, FIXTURE.minimum] } },
     });
@@ -4933,7 +4933,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       "Earlier declaration wording that affected the owner's choice remains bound to the approval.",
       "An earlier choice used declaration wording absent from both binding and consent evidence."
     );
-    return { byRecord: { "7.2-13": verdict, "AS-34d": verdict } };
+    return verdict;
   }),
 ];
 

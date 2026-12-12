@@ -1244,6 +1244,22 @@ async function startFixture(
       return;
     }
 
+    if (request.method === "GET" && url.pathname === "/pdpp/connections") {
+      const owner = request.headers.authorization === `Bearer ${STAND_IN_OWNER.token}`;
+      const source = url.searchParams.get("source_id");
+      if (!owner) {
+        writeJson(response, 401, { error: "unauthorized" });
+        return;
+      }
+      writeJson(response, 200, {
+        connections:
+          source === STAND_IN_OWNER.sourceId
+            ? STAND_IN_OWNER.connectionIds.map((connection_id) => ({ connection_id, source_id: STAND_IN_OWNER.sourceId }))
+            : [],
+      });
+      return;
+    }
+
     if (request.method === "GET" && url.pathname === RESOURCE_METADATA_PATH) {
       if (discovery?.metadataVersion) {
         response.setHeader("PDPP-Version", discovery.metadataVersion);
@@ -1477,13 +1493,9 @@ async function startFixture(
       Promise.resolve(
         structuredClone(token === STAND_IN_OWNER.token ? ownerIntrospection() : authorize.grants.introspect(token))
       ),
-    // The owner's own connection list is read apart from introspection; the stand-in holds the same list for both.
+    // The suite asks the stand-in's owner connection route itself; the stand-in holds the same list for both.
     ownerIntrospectionScope: () =>
-      Promise.resolve({
-        token: STAND_IN_OWNER.token,
-        sourceId: STAND_IN_OWNER.sourceId,
-        connectionIds: [...STAND_IN_OWNER.connectionIds],
-      }),
+      Promise.resolve({ token: STAND_IN_OWNER.token, sourceId: STAND_IN_OWNER.sourceId, baseUrl: url }),
     observeTokenIssuedAt: (token) => Promise.resolve(observedTokenIssuance.get(tokenKey(token))),
     // The stand-in's introspection takes no caller credential, so a client asking gets the same answer.
     introspectAsClient: (token) =>

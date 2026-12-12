@@ -86,6 +86,9 @@ const WAITS_IN_REAL_TIME = [
   // Reads for 55 s of real time; its own test is test/lifecycle-no-positive-cache-1212.test.ts.
   "/D1a-no-positive-cache-authorizes-after-revocation",
 ];
+// This case decides only whether its record applies: Not applicable on a refused package request, Not run where packages
+// are granted. It never passes, so test/d1a-2-package-request-1212.test.ts proves each of its outcomes instead.
+const NEVER_PASSES = ["/D1a-package-request-refused-so-no-fan-out"];
 for (const scenario of [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
@@ -98,7 +101,7 @@ for (const scenario of [
   ...LIFECYCLE_ORDERING_CASES,
   ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
   ...LIFECYCLE_RECORDED_EVENT_CASES,
-].filter(({ caseId }) => !WAITS_IN_REAL_TIME.some((suffix) => caseId.endsWith(suffix)))) {
+].filter(({ caseId }) => ![...WAITS_IN_REAL_TIME, ...NEVER_PASSES].some((suffix) => caseId.endsWith(suffix)))) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
     if ((WRAPPER_PROVEN as readonly string[]).includes(scenario.caseId)) {
       const normal = await runCase(scenario, makeContext(createTarget(), []));
@@ -319,6 +322,26 @@ it("held-data lifecycle records cite their own observed answer and isolate each 
   );
 });
 
+/**
+ * The target naming a build digest for the product it runs, as a deployment that measures the deployed product does. The
+ * answers still come from the stand-in; the digest is what lets a pass on S10-revocation-16 and -17 describe a product.
+ */
+const PRODUCT_DIGEST = `sha256:${"ab".repeat(32)}`;
+const withDigest = (target: TargetAdapter): TargetAdapter => {
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  return {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      observationFor: (caseId: string) => ({
+        ...(deployment.observationFor?.(caseId) ?? deployment),
+        configurationDigest: PRODUCT_DIGEST,
+      }),
+    },
+  };
+};
+
 it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-17 by exchange", async () => {
   const caseId = "AS-44/P4-revocation-completes-after-durable-request-crash";
   const scenario = LIFECYCLE_REVOCATION_CASES.find((item) => item.caseId === caseId);
@@ -334,18 +357,31 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
       ])
     );
   };
+  // The stand-in names no build digest, so its replies describe a fixture: P4-7 passes on it, and S10-revocation-16 and
+  // -17, which pass only on product provenance for their deciding replies, are not run.
   const clean = await outcomes(createTarget());
+  assert.equal(legacyOutcomeName(clean["P4-7"]?.outcome), "pass", JSON.stringify(clean["P4-7"]));
+  for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
+    const result = clean[id];
+    assert.ok(result?.outcome === "not-verified", `${id}: ${JSON.stringify(result)}`);
+    assert.match(JSON.stringify(result), /digest/u, `${id}: ${JSON.stringify(result)}`);
+  }
+  // The same fixture naming a product digest: the clean answers pass, and each wrong answer fails only its own record.
+  const wired = await outcomes(withDigest(createTarget()));
   for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
-    assert.equal(legacyOutcomeName(clean[id]?.outcome), "pass", `${id}: ${JSON.stringify(clean[id])}`);
+    assert.equal(legacyOutcomeName(wired[id]?.outcome), "pass", `${id}: ${JSON.stringify(wired[id])}`);
   }
   // A retry that carries another disposition and report replaces what was retained: only S10-revocation-16 fails.
-  const replaced = await outcomes(createTarget("retry-replaces-retained-request"));
+  const replaced = await outcomes(withDigest(createTarget("retry-replaces-retained-request")));
   assert.equal(legacyOutcomeName(replaced["S10-revocation-16"]?.outcome), "fail", JSON.stringify(replaced["S10-revocation-16"]));
   assert.equal(legacyOutcomeName(replaced["S10-revocation-17"]?.outcome), "pass", JSON.stringify(replaced["S10-revocation-17"]));
   // A family ended before its disposition is recorded: only S10-revocation-17 fails.
-  const early = await outcomes(createTarget("revoke-family-before-recording-disposition"));
+  const early = await outcomes(withDigest(createTarget("revoke-family-before-recording-disposition")));
   assert.equal(legacyOutcomeName(early["S10-revocation-17"]?.outcome), "fail", JSON.stringify(early["S10-revocation-17"]));
   assert.equal(legacyOutcomeName(early["S10-revocation-16"]?.outcome), "pass", JSON.stringify(early["S10-revocation-16"]));
+  // Without a digest a wrong answer still fails: the provenance gate only withholds a pass.
+  const earlyInProcess = await outcomes(createTarget("revoke-family-before-recording-disposition"));
+  assert.equal(legacyOutcomeName(earlyInProcess["S10-revocation-17"]?.outcome), "fail");
   const discarded = await outcomes(createTarget("discard-retained-request-on-restart"));
   assert.equal(legacyOutcomeName(discarded["P4-7"]?.outcome), "fail", JSON.stringify(discarded["P4-7"]));
   // Without the crash seams the case names them for every record, as the target's to supply.

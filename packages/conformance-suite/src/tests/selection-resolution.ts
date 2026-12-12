@@ -690,11 +690,44 @@ export function combineArms(observed: CaseVerdict, refusal: CaseVerdict): CaseVe
 }
 
 /**
+ * The refused arm's issuance history: undefined means it was not read (Not run), any entry is a grant this transaction
+ * wrote although the checks refused it (fail), and an empty read beside a control that saw its own grant is the pass.
+ */
+export function issuanceBeforeRefusal(decision: SelectionDecision, evidence: readonly Evidence[]): CaseVerdict {
+  const journal = decision.issuance;
+  if (journal === undefined) {
+    return notRun(
+      reason.fixture(
+        "transaction-issuance-journal",
+        "The refused transaction's issuance history, read through an owner route after the refusal."
+      ),
+      evidence
+    );
+  }
+  if (journal.length > 0) {
+    return fail(
+      `The transaction refused for a failed required-stream or minimum check still issued ${journal.length} grant${journal.length > 1 ? "s" : ""} (Core 1226, 1301: the checks complete before issuance).`,
+      evidence
+    );
+  }
+  // Read before the session opened and after the refusal: no grant was added for the client, while the same read showed
+  // the control's grant.
+  return pass(evidence);
+}
+
+/**
  * `routed`: the owner's choice is one the page does not offer (it cannot decline a required stream, and it bounds a
  * required stream's window at the minimum). The refusal arm makes it on the server's owner route, the one Account's own
  * consent transport sends owner choices to, so the server's own answer decides the case. The control arm stays on the page.
  */
-function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection, timeSubject = false, routed = false) {
+function requiredRefusal(
+  slug: string,
+  assertion: string,
+  choice: OwnerSelection,
+  timeSubject = false,
+  routed = false,
+  observeIssuance = false
+) {
   const exercise = async (fixture: SelectionFixture): Promise<CaseVerdict> => {
     // Only the time-minimum case is about a date narrowing; the others set up with fields alone. The fields-only
     // control is the inclusion arm: its approval and token exchange are the exchanges its verdict rests on.
@@ -747,11 +780,31 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
         ? narrowingSubjectNotRun(decisive(control.decision.outcome))
         : fail("The matched authorization meeting the minimum did not issue the expected grant.", decisive(control.decision.outcome));
     }
+    // Core 1226 and 1301 put the checks before issuance. The final refusal alone shows only the end state, so the history
+    // case also reads the transaction's issuance history through the owner's grant listing: the control's read must show
+    // the grant the control's approval issued (the read sees issuance), and the refused arm's read must show none.
+    if (observeIssuance && !control.decision.issuance?.some(({ phase }) => phase === "approved")) {
+      return notRun(
+        reason.fixture(
+          "transaction-issuance-journal",
+          "The inclusion control's issuance history, read through an owner route, showing the grant its approval issued."
+        ),
+        decisive(control.decision.outcome)
+      );
+    }
     const arm = timeSubject
       ? await select(fixture, both, choice, undefined, false, routed)
       : await selectOrLocked(fixture, both, choice, undefined, false, true, routed);
     if ("locked" in arm) {
-      return lockedRefusalArm(arm.locked, decisive(control.decision.outcome));
+      return observeIssuance
+        ? notRun(
+            reason.fixture(
+              "transaction-issuance-journal",
+              "A refused owner choice whose transaction issuance history can be read; the page locked the choice instead."
+            ),
+            decisive(control.decision.outcome)
+          )
+        : lockedRefusalArm(arm.locked, decisive(control.decision.outcome));
     }
     const result = await finish(arm);
     if ("verdict" in result) {
@@ -760,9 +813,13 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
     if (!(timeSubject || refusedWithoutGrant(result.decision)) && narrowingNotCarried(result.decision.outcome)) {
       return narrowingSubjectNotRun(decisive(result.decision.outcome));
     }
-    return refusedWithoutGrant(result.decision)
-      ? pass(decisive(result.decision.outcome))
-      : fail("The required-stream choice did not end in access_denied without a grant or token.");
+    if (!refusedWithoutGrant(result.decision)) {
+      return fail("The required-stream choice did not end in access_denied without a grant or token.");
+    }
+    if (observeIssuance) {
+      return issuanceBeforeRefusal(result.decision, decisive(control.decision.outcome, result.decision.outcome));
+    }
+    return pass(decisive(result.decision.outcome));
   };
   return selectionCase("AS-53", slug, assertion, timeSubject ? exercise : narrowingSubject(exercise));
 }
@@ -2001,6 +2058,30 @@ export const SELECTION_RESOLUTION_CASES = [
     "unmet-required-time-minimum-denies",
     "An owner selection excluding part of a required stream's minimum time window ends in access_denied.",
     { streams: [{ ...exactMinimum, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } }] },
+    true,
+    true
+  ),
+  requiredRefusal(
+    "declining-required-stream-issues-nothing",
+    "An owner who keeps only the optional stream is refused, and the owner's grant listing shows no grant issued in that transaction.",
+    { streams: [optional] },
+    false,
+    true,
+    true
+  ),
+  requiredRefusal(
+    "unmet-required-field-minimum-issues-nothing",
+    "An owner selection dropping a required stream's minimum field is refused, and the owner's grant listing shows no grant issued in that transaction.",
+    { streams: [{ ...fieldMinimum, fields: [FIXTURE.removable] }] },
+    false,
+    true,
+    true
+  ),
+  requiredRefusal(
+    "unmet-required-time-minimum-issues-nothing",
+    "An owner selection excluding part of a required stream's minimum time window is refused, and the owner's grant listing shows no grant issued in that transaction.",
+    { streams: [{ ...exactMinimum, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } }] },
+    true,
     true,
     true
   ),

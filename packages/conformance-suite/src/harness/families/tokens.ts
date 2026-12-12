@@ -7,6 +7,8 @@ import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family
 import type { CapturedOwnerDeleteNotice, DeploymentLifetimes, LifecycleFixture } from "../lifecycle-deployment.ts";
 import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 
+
+
 export type TokenRoute =
   | "GET AS metadata"
   | "POST PAR endpoint"
@@ -22,6 +24,7 @@ export type TokenRoute =
   | "Owner approval callback"
   | "Owner erasure confirmation"
   | "Owner action ending grants"
+  | "Owner connection list"
   | "Credential store inspection";
 
 interface Capture {
@@ -77,6 +80,22 @@ export class TokenFamilyCapture {
       observation:
         `Redirect endpoint matched=${matchesRedirect}; ` +
         `state matched=${hasExpectedState}; code=${present(hasCode)}.`,
+    });
+  }
+
+  /** The suite's own request for the owner connection list: route, HTTP status and whether the body decoded. */
+  ownerConnectionList(
+    request: string,
+    status: number | undefined,
+    decoded: boolean,
+    listed: readonly unknown[] | undefined
+  ): void {
+    this.exchanges.push({
+      route: "Owner connection list",
+      decoded,
+      observation:
+        `${request}, sent with the owner's token, answered ${status === undefined ? "nothing" : `status ${status}`}; ` +
+        `connection list ${decoded ? "read" : "not readable"}; connection_ids ${listed === undefined ? "none" : JSON.stringify(listed)}.`,
     });
   }
 
@@ -370,15 +389,16 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    */
   readonly introspectAsClient?: (token: string) => Promise<{ readonly status: number; readonly body: unknown }>;
   /**
-   * An owner token and, read through an owner route other than introspection, the ids of the connections that token's
-   * scope covers (Core 2002: one `pdpp_instance_bindings` entry per instance in the owner's connection scope). The
-   * suite introspects the token on the RS channel and compares its bindings with that list. Absent when the adapter
-   * has no owner token or no independent connection list; the owner records then read Not run naming it.
+   * An owner token, its source, and the base URL of the deployment's owner routes. The suite itself asks the product
+   * for the owner connection list (`GET {baseUrl}/pdpp/connections?source_id=`) with that token, records the exchange,
+   * and compares the ids it decodes with the `pdpp_instance_bindings` the token's RS-channel introspection carries
+   * (Core 2002). Without a 200 answer whose body decodes to a connection list, the owner records read Not run. Absent
+   * when the adapter has no owner token.
    */
   readonly ownerIntrospectionScope?: () => Promise<{
     readonly token: string;
     readonly sourceId: string;
-    readonly connectionIds: readonly string[];
+    readonly baseUrl: string;
   } | null>;
   /** Identify the issued grant from a deployment's extra token response fields for setup only. */
   readonly legacyGrantIdForSetup?: (body: Readonly<Record<string, unknown>>) => string | undefined;

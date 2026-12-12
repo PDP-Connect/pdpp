@@ -58,6 +58,7 @@ import {
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
+import { forRecord } from "./lifecycle-record-verdict.ts";
 import { missingLifetime } from "./real-lifetime.ts";
 
 const served = (status: number): boolean => status >= 200 && status < 300;
@@ -253,7 +254,7 @@ const withdrawThenErase = lifecycleCase(
   "P1-keep-then-owner-erasure",
   "P1. A revoked grant with keep has a positive assessment until a later erasure instruction, preserving its first ending.",
   "protocol-visible",
-  async (fixture, query) => {
+  forRecord("AS-46d", async (fixture, query) => {
     await startOnRealClock(fixture);
     const grant = await fixture.issue({});
     if (!grant) {
@@ -291,7 +292,7 @@ const withdrawThenErase = lifecycleCase(
       recordedWithinRequest(time(object(after.erasure).effective_at), eraseSentAt, eraseReceivedAt)
       ? pass()
       : fail("Later erasure lost the original grant ending or used the wrong effective time.");
-  }
+  })
 );
 
 const expiry = (advanceElection: boolean) =>
@@ -800,7 +801,7 @@ const securityRevocation = lifecycleCase(
   "P7-security-revocation-offers-later-disposition",
   "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
   "adapter-observed",
-  async (fixture, query, _deployment, _metadata, adapter) => {
+  forRecord("AS-46a", async (fixture, query, _deployment, _metadata, adapter) => {
     // Core 2777: the AS MAY end a grant for a security reason. A digest-matched declaration that this deployment never does
     // leaves nothing for P7 to describe; a declaration the run contradicts, or one that cannot be read, decides nothing.
     const declared = securityEndingDecision(adapter.applicability?.securityEnding);
@@ -851,7 +852,7 @@ const securityRevocation = lifecycleCase(
       matches(entry(await query(grant), grant), "revoked", "erase", T0)
       ? pass()
       : fail("The owner's subsequent delete did not create an instruction.");
-  }
+  })
 );
 
 const refreshReplay = lifecycleCase(
@@ -907,7 +908,7 @@ const decommission = lifecycleCase(
   "P9-decommission-shows-undelivered-erasure",
   "P9. Owner decommission review lists held grants and warns about an erasure the client has not received.",
   "adapter-observed",
-  async (fixture) => {
+  forRecord("AS-46b", async (fixture) => {
     if (!fixture.ownerReview) {
       return notRun(reason.control("lifecycleDeployment.open.ownerReview", "No decommission presentation probe."));
     }
@@ -938,7 +939,7 @@ const decommission = lifecycleCase(
       );
     }
     return pass();
-  }
+  })
 );
 
 const unknownRelease = lifecycleCase(
@@ -988,6 +989,85 @@ const unknownRelease = lifecycleCase(
       : inconclusive("The unsupported permission got an outage or throttle answer, not the route's refusal.");
   }
 );
+
+/** Core 2660 and 1987: grant packages (the extended access profile) are optional, so a fan-out duty applies only where an AS issues them. */
+const PACKAGES_CONDITION = { coreLine: 2660, condition: "subcases for each supported capability" } as const;
+
+/**
+ * D1a-2 applies only to an AS that issues packages. Whether it does is measured, not declared: two ordinary details the
+ * AS grants one at a time are sent together as one package request through the same route. A refusal of that request as
+ * invalid_authorization_details shows no package of them is issued, so no package fan-out sub-call exists to restore.
+ * The two details differ only in their field selection, so the refusal is not a refusal of a duplicate entry.
+ */
+const packageRequestRefused = lifecycleCase(
+  "AS-44",
+  "D1a-package-request-refused-so-no-fan-out",
+  "D1a. A package request of two details the AS grants singly is refused, so no package fan-out sub-call exists to restore.",
+  "protocol-visible",
+  forRecord("D1a-2", async (fixture) => {
+    if (!(fixture.authorizeDetails && fixture.ordinaryDetail)) {
+      return lifecycleControlGap(
+        fixture,
+        ["authorizeDetails", "ordinaryDetail"],
+        "No normal authorization request and consent fixture."
+      );
+    }
+    const { authorizeDetails, ordinaryDetail } = fixture;
+    const narrower = narrowerDetail(ordinaryDetail);
+    if (!narrower) {
+      return notRun(
+        reason.fixture(
+          "ordinary-detail-with-two-fields",
+          "An ordinary detail whose first stream selects at least two fields, so a second, narrower detail differs from it."
+        )
+      );
+    }
+    const wide = await decidingRun(() => authorizeDetails([ordinaryDetail]));
+    const narrow = await decidingRun(() => authorizeDetails([narrower]));
+    if (!(grantDecision(wide) && grantDecision(narrow))) {
+      return inconclusive("Each detail sent alone did not return a decoded grant decision, so a refusal of both together cannot be attributed to the package.");
+    }
+    const together = await decidingRun(() => authorizeDetails([ordinaryDetail, narrower]));
+    const body = object(together.body);
+    if (grantDecision(together)) {
+      return notRun(
+        reason.control(
+          "lifecycleDeployment.open.issuePackage",
+          "The AS granted the two details as one package, so packages are offered: a package fan-out restore control decides this duty."
+        )
+      );
+    }
+    if (!(refusedByStatus(together.status) && body.error === "invalid_authorization_details")) {
+      return inconclusive(
+        `The package request got neither a grant decision nor a refusal as invalid_authorization_details (HTTP ${together.status}).`
+      );
+    }
+    return notApplicable(
+      "Core line 2660: the AS refused a package of two details it grants singly, so it issues no package and no package fan-out sub-call exists.",
+      {
+        condition: PACKAGES_CONDITION,
+        evidence: [
+          {
+            source: "Ordinary authorization request",
+            observation: `Each detail sent alone got a grant decision (HTTP ${wide.status}, ${narrow.status}); the same two sent as one package request were refused as invalid_authorization_details (HTTP ${together.status}).`,
+          },
+        ],
+      },
+      capturedExchanges(wide, narrow, together)
+    );
+  })
+);
+
+/** The ordinary detail with its first stream narrowed to its first field, or undefined when there is nothing to narrow. */
+function narrowerDetail(detail: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> | undefined {
+  const streams = Array.isArray(detail.streams) ? detail.streams : [];
+  const [first, ...rest] = streams;
+  const fields = object(first).fields;
+  if (!(Array.isArray(fields) && fields.length >= 2)) {
+    return undefined;
+  }
+  return { ...detail, streams: [{ ...object(first), fields: [fields[0]] }, ...rest] };
+}
 
 const staleElection = lifecycleCase(
   "AS-44",
@@ -1611,11 +1691,6 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
 
 /** A failed prerequisite does not judge either child, and one child's result cannot decide the other. */
 export function withWithdrawalRecordOutcomes(verdict: CaseVerdict): CaseVerdict {
-  // Both records are package scenarios (Core 2656 to 2668): a deployment with no packages (declared and unadvertised)
-  // makes the case Not applicable, and each record takes that verdict rather than a Not run for an unseen child.
-  if (verdict.outcome === "not-applicable") {
-    return verdict;
-  }
   return withUnobservedRecordOutcomes(
     verdict,
     ["P2-1", "P2-2"],
@@ -2027,7 +2102,7 @@ const decommissionStages = lifecycleCase(
   "P9-decommission-distinguishes-four-disposition-stages",
   "P9. Decommission distinguishes offered, recorded, sent and receipt-reported stages and warns for each unreceived instruction.",
   "adapter-observed",
-  async (fixture, query) => {
+  forRecord("AS-46b", async (fixture, query) => {
     if (!(fixture.ownerReview && fixture.recover)) {
       return suiteError("No decommission review and lifecycle recovery controls.");
     }
@@ -2094,7 +2169,7 @@ const decommissionStages = lifecycleCase(
       return fail("Decommission did not distinguish all four stages and every unreceived delete.");
     }
     return pass();
-  }
+  })
 );
 
 /** Section 9 records get independent lifecycle verdicts instead of inheriting an aggregate result. */
@@ -2189,6 +2264,7 @@ export const LIFECYCLE_DURABILITY_CASES = [
   decommission,
   decommissionStages,
   unknownRelease,
+  packageRequestRefused,
   staleElection,
   conveyDelete(true),
   conveyDelete(false),

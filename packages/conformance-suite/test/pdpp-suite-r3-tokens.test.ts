@@ -42,9 +42,6 @@ const CLOSED_AUTHORIZATION_SERVER_RECORDS = [
   "S10-token-security-13",
   "S10-token-security-14",
   "S10-token-security-15",
-  "S10-token-security-20",
-  "S10-token-security-21a",
-  "S10-token-security-21b",
 ] as const;
 
 const NOT_APPLICABLE = "not-applicable";

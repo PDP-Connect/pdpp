@@ -153,6 +153,8 @@ export const NOT_APPLICABLE_UNDER: Readonly<Record<string, readonly string[]>> =
 // refusal of such a selection also sees the wrong decision. Other shared observations are listed below.
 export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "AS-30a": ["AS-30d/authorization-family-unmet-minimum-is-access-denied"],
+  // Core 7-1379-5: a retained client_display cut to nothing differs from the reviewed one, so the exact-review case sees it too.
+  "7-1379-5": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
   // The AS-1 fault accepts a lone unknown detail type (eb345be519 made the probe one entry). The detail-metadata case sends
   // the same unknown-type request, so it also sees the wrong decision.
   "AS-1": ["AS-33/authorization-family-detail-metadata"],

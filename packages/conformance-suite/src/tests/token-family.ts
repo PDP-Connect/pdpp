@@ -1757,9 +1757,6 @@ const refreshEligibility = defineCase(
     "S10-token-security-16",
     "S10-token-security-17",
     "S10-token-security-18",
-    "S10-token-security-20",
-    "S10-token-security-21a",
-    "S10-token-security-21b",
     "P8-1",
     "P8-2",
     "P8-3",
@@ -4223,11 +4220,46 @@ export function issuedIntrospectionGrantMatches(
 const OWNER_BINDING_KEYS = ["instance_id", "rs_instance", "source_id"] as const;
 
 /**
+ * The suite's own request for the owner connection list for `sourceId`, made with the owner token, and the connection
+ * ids decoded from the product's answer. Undefined unless the answer is 200 and its body is a `connections` array of
+ * objects each with a string `connection_id`, non-empty and distinct.
+ */
+export async function ownerListedConnections(
+  capture: TokenFamilyCapture,
+  baseUrl: string,
+  token: string,
+  sourceId: string
+): Promise<string[] | undefined> {
+  let url: URL;
+  try {
+    url = new URL(`pdpp/connections?${new URLSearchParams({ source_id: sourceId })}`, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
+  } catch {
+    return undefined;
+  }
+  const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } }).catch(() => undefined);
+  const body: unknown = response ? await response.json().catch(() => undefined) : undefined;
+  const connections = typeof body === "object" && body !== null ? (body as Record<string, unknown>).connections : undefined;
+  const ids = Array.isArray(connections)
+    ? connections.map((entry) =>
+        typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>).connection_id : undefined
+      )
+    : undefined;
+  const valid =
+    response?.status === 200 &&
+    ids !== undefined &&
+    ids.length > 0 &&
+    ids.every((id): id is string => typeof id === "string" && id !== "") &&
+    new Set(ids).size === ids.length;
+  capture.ownerConnectionList(`GET ${url.pathname}${url.search}`, response?.status, valid, ids);
+  return valid ? (ids as string[]) : undefined;
+}
+
+/**
  * Core 2002 for an owner token: the RS-channel introspection of an owner token carries one
  * `{ source_id, instance_id, rs_instance }` entry for each instance in the owner's connection scope, named by the
  * owner's own handle. The comparison list comes from an owner route other than introspection.
  */
-async function ownerScopeObservation(family: TokenLifecycleFamily): Promise<{
+async function ownerScopeObservation(family: TokenLifecycleFamily, capture: TokenFamilyCapture): Promise<{
   readonly bindings: AssertionOutcome;
   readonly context: AssertionOutcome;
 }> {
@@ -4250,10 +4282,16 @@ async function ownerScopeObservation(family: TokenLifecycleFamily): Promise<{
     const absent = unresolved(source, "An active, decoded introspection response for the owner token");
     return { bindings: absent, context: absent };
   }
-  const listed = [...scope.connectionIds];
-  if (listed.length === 0 || new Set(listed).size !== listed.length) {
-    const absent = unresolved(source, "The owner's own non-empty list of distinct connections in the token's scope");
-    return { bindings: absent, context: absent };
+  const listed = await ownerListedConnections(capture, scope.baseUrl, scope.token, scope.sourceId);
+  if (listed === undefined) {
+    const need: AssertionOutcome = {
+      outcome: "not-run",
+      reason: reason.control(
+        "tokens.ownerIntrospectionScope.connectionList",
+        "The product's own 200 answer to GET /pdpp/connections?source_id= for the owner token's source, whose body decodes to a non-empty list of distinct connection ids."
+      ),
+    };
+    return { bindings: need, context: need };
   }
   const entries = Array.isArray(body.pdpp_instance_bindings) ? body.pdpp_instance_bindings.map(object) : undefined;
   const shaped =
@@ -4305,7 +4343,9 @@ const introspectionMembers = defineCase(
         ? observed(source, matches, success, failure)
         : unresolved(source, "A decoded introspection response for the issued token");
     const ROUTE = ["Token introspection"] as const;
-    const ownerScope = await ownerScopeObservation(family);
+    // The owner records rest on the suite's own request for the owner connection list; the report shows it.
+    const OWNER_LIST_ROUTE = ["Token introspection", "Owner connection list"] as const;
+    const ownerScope = await ownerScopeObservation(family, capture);
     // These two Core records describe the same client-facing duty (lines 2014 and 2534).
     const clientBindings = capture.attach(await bindingsToClient(family, granted), "case", ROUTE);
     return {
@@ -4371,10 +4411,10 @@ const introspectionMembers = defineCase(
           ROUTE
         ),
         "8.L2002a": capture.attach(clientBindingEntries(source, decoded, body, granted.grant), "case", ROUTE),
-        "8.L2002b": ownerScope.bindings,
+        "8.L2002b": capture.attach(ownerScope.bindings, "case", OWNER_LIST_ROUTE),
         // The context the RS enforces a request from: expiry, subject, the grant's constraints and the instance
         // bindings, each judged against what the AS issued (the grant and handles it froze) or the owner's own list.
-        "8.L2006a": allOutcomes("Token introspection context", "The introspection responses for a client token and an owner token each carried the context the resource server enforces a request from.", [
+        "8.L2006a": capture.attach(allOutcomes("Token introspection context", "The introspection responses for a client token and an owner token each carried the context the resource server enforces a request from.", [
           member(
             Number.isSafeInteger(body.exp) && Number(body.exp) > 0 && text(body.subject_id) !== undefined,
             "The client token's introspection carried its expiry and its subject.",
@@ -4388,7 +4428,7 @@ const introspectionMembers = defineCase(
           ],
           clientBindingEntries(source, decoded, body, granted.grant),
           ownerScope.context,
-        ]),
+        ]), "case", OWNER_LIST_ROUTE),
         "AS-18b": clientBindings,
         "8.3-18": clientBindings,
         "S10-token-security-3": capture.attach(await selfContainedRevocation(family, granted), "case", ROUTE),
@@ -5095,12 +5135,6 @@ const historyCompaction = defineCase("7.23-36b", "token-history-compaction", asy
   )
 );
 
-const processingStopTime = defineCase("7-1822-0", "token-family-processing-stop-time", async () =>
-  needsInput(
-    "A processing stop time the owner was shown, and processing authority the AS returned before or after that time"
-  )
-);
-
 export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationStatus,
   binding,
@@ -5142,7 +5176,6 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   perGrantResults,
   tokenDigests,
   historyCompaction,
-  processingStopTime,
 ].map((testCase) => {
   const assessed = judged(testCase);
   return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"

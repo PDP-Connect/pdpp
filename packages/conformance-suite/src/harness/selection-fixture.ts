@@ -385,7 +385,10 @@ export interface SelectionInstanceBinding {
 export interface SelectionDecision {
   /** The target's independent owner-to-client instance mapping, if already observed. */
   readonly instanceBindings?: readonly SelectionInstanceBinding[];
-  /** All grant issuance events for this transaction, including superseded/transient grants. */
+  /**
+   * All grant issuance events for this transaction, including superseded/transient grants. Omit it when the history
+   * was not read; an empty list is a read that found no grant issued, which a refused transaction reports.
+   */
   readonly issuance?: readonly { readonly phase: "choices-unresolved" | "approved"; readonly grant: unknown }[];
   /** Actual OAuth client result or refusal, observed after the owner interaction. */
   readonly outcome: SelectionOutcome;
@@ -509,6 +512,10 @@ export interface SelectionFixture {
   /** Count the records the owner holds in one stream of the fixture source through an independent owner read. Null when
    * the read is refused or unavailable. */
   readonly countRecords?: (stream: string) => Promise<number | null>;
+  /** Record, through the deployment's own owner route, that one stream of the fixture source now holds its complete
+   * collection (a completion receipt for the live set as it stands). Return the live count the deployment's own
+   * receipt holds; null when the deployment has no such state for the stream or refuses it. */
+  readonly recordStreamComplete?: (stream: string) => Promise<{ readonly liveCount: number } | null>;
   /** Whose state the acceptance of this fixture's source declaration is. Omit when the target does not say. */
   readonly declarationAcceptance?: DeclarationAcceptance;
   /** Snapshot the deployment's declaration trust record and its outbound declaration retrieval audit.
