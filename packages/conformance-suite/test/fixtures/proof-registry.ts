@@ -870,6 +870,26 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
       "prose-reading-lifecycle.test.ts: a reader who finds the served notice contradicts the no-tokens-or-processing-authority clause fails the case",
   },
   {
+    caseId: "AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds a claim that the record survives loss of the disk fails the case, and a reading of other words does not decide it",
+  },
+  {
+    caseId: "AS-44/D4-owner-explains-read-propagation-while-history-unavailable",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds the cached-result read contradicted fails the case; with no served statement it is not run",
+  },
+  {
+    caseId: "AS-47/recovery-review-states-lifecycle-only-operations",
+    proof:
+      "prose-reading-lifecycle.test.ts: a reader who finds the no-read-authority clause contradicted fails the case; an unaffirmed or stale reading is not run",
+  },
+  {
+    caseId: "AS-47/recovery-review-shows-each-grants-facts",
+    proof:
+      "recovery-review-grant-facts.test.ts: a review that omits a requested grant, or shows another purpose for it, fails the case",
+  },
+  {
     caseId: "AS-15/rendered-client-claims-bound-with-attribution",
     proof:
       "f35-consent-review-model.test.ts: edited commitments or claims attributed to another name in the rendered review",
