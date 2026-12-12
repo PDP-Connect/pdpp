@@ -153,7 +153,7 @@ test("AS-50a: the honest stand-in passes AS-50a, AS-50b and 6.R1023-1", async ()
   assert.deepEqual(withOutcome(found, "pass").sort(byCode), ["6.R1023-1", "AS-50a", "AS-50b"]);
 });
 
-test("AS-50a: rejecting the valid hosted identity fails AS-50a and 6.R1023-1, not AS-50b", async () => {
+test("AS-50a: rejecting the valid hosted identity fails AS-50a, 6.R1023-1 and AS-50b, which needs the acceptance", async () => {
   const base = standIn();
   const validId = base.hostedClients?.valid.id;
   assert.ok(validId);
@@ -166,8 +166,8 @@ test("AS-50a: rejecting the valid hosted identity fails AS-50a and 6.R1023-1, no
         : base.request(request),
   };
   const found = await judged(HOSTED, family);
-  assert.deepEqual(withOutcome(found, "fail").sort(byCode), ["6.R1023-1", "AS-50a"]);
-  assert.deepEqual(withOutcome(found, "pass"), ["AS-50b"]);
+  assert.deepEqual(withOutcome(found, "fail").sort(byCode), ["6.R1023-1", "AS-50a", "AS-50b"]);
+  assert.deepEqual(withOutcome(found, "pass"), []);
 });
 
 test("AS-50a: a terminal identity refusal stays distinct with HTTP 400 or 401", async () => {

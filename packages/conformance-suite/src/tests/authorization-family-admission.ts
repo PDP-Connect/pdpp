@@ -43,7 +43,7 @@ import {
 } from "./authorization-family-support.ts";
 import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./authorization-profile-absence.ts";
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
-import { worst } from "./resource-family-kit.ts";
+import { joinOutcomes, worst } from "./resource-family-kit.ts";
 import { openedElementNames, renderedConsentText } from "./consent-artifact.ts";
 import { DATE_RANGE, INSTANT_RANGE, ORDINARY_INSTANT_RANGE } from "./selection-request-shape.ts";
 
@@ -544,6 +544,17 @@ const processingAuthority: FamilyCase<"authorization"> = {
   ),
   verdict: "per-record",
 };
+
+/** Core item 50: AS-50b needs both the valid identity's acceptance and the refusal kept apart from policy denial. */
+export function hostedIdentityPolicyVerdict(admitted: AssertionOutcome, separated: AssertionOutcome): AssertionOutcome {
+  if (separated.outcome === "fail") {
+    return separated;
+  }
+  if (admitted.outcome !== "pass") {
+    return admitted;
+  }
+  return separated.outcome === "pass" ? joinOutcomes([admitted, separated]) : separated;
+}
 
 export const AUTHORIZATION_ADMISSION_CASES = [
   defineAuthorizationCase(["5.6-13"], "nullable-consent-time-exclusion", async (family) => {
@@ -1404,8 +1415,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       const invalidReason = await denialReason(invalid, identities.invalid);
       const policyReason = await denialReason(policy, identities.policyDenied);
       const policyDenial = (code: string | undefined) => code === "access_denied" || code === "unauthorized_client";
-      // Acceptance of the valid identity decides AS-50a and 6.R1023-1 alone (judged by its final answer). AS-50b asks only
-      // whether identity-form refusal stays apart from policy denial.
+      // The positive identity-acceptance witness and the refusal classification independently decide AS-50b.
       let distinguished: AssertionOutcome = {
         outcome: "inconclusive" as const,
         reason: reason.rerun("Terminal decisions that distinguish hosted identity refusal from local policy denial."),
@@ -1430,7 +1440,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         byRecord: {
           "AS-50a": admitted.outcome,
           "6.R1023-1": admitted.outcome,
-          "AS-50b": distinguished,
+          "AS-50b": hostedIdentityPolicyVerdict(admitted.outcome, distinguished),
         },
       };
     }),
