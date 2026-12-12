@@ -26,6 +26,11 @@ function grantsFrom(body: unknown): readonly Record<string, unknown>[] | undefin
   return entries.map((entry) => normalizeGrant(object(entry.grant)));
 }
 
+export function oauthResultCoversEachExpectedGrant(body: unknown, expectedCount: number): boolean {
+  const details = object(body).authorization_details;
+  return Array.isArray(details) && details.length === expectedCount;
+}
+
 function sameGrants(
   expected: readonly Record<string, unknown>[],
   actual: readonly Record<string, unknown>[] | undefined
@@ -72,6 +77,9 @@ const refresh: ConformanceCase = {
         )
       );
     }
+    if (!oauthResultCoversEachExpectedGrant(original.tokenResponseBody, expected.length)) {
+      return fail("The initial OAuth token result carried an extra authorization detail.");
+    }
     const refreshed = await original.refresh(original.refreshToken);
     if (!refreshed) {
       return inconclusive("No successful, observed refresh token result.");
@@ -88,7 +96,7 @@ const refresh: ConformanceCase = {
       return notRun(reason.fixture("raw-refresh-result", "No successful, observed refresh token result."));
     }
     const delivered = grantsFrom(refreshed.tokenResponseBody);
-    if (!sameGrants(expected, delivered)) {
+    if (!oauthResultCoversEachExpectedGrant(refreshed.tokenResponseBody, expected.length) || !sameGrants(expected, delivered)) {
       return fail("The refreshed access token omitted or changed its original immutable grant.");
     }
     // The grant must arrive with the token it describes, or the result delivered nothing a client can use.
