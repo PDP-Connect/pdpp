@@ -3131,16 +3131,10 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#processing-permissions",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "Whether an advertised permission implements its complete defining contract is internal; the AS must state which permission contracts it fully implements.",
-      },
-    },
-    caseIds: ["AS-14/unregistered-permission-not-advertised"],
-    gapNote:
-      "Discovery compares the received metadata with the independently registered identifiers. Issuance and implementation of the complete defining contract require separate evidence.",
+    caseIds: [
+      "AS-14/unregistered-permission-not-advertised",
+      "AS-14a/authorization-family-closed-processing-permissions",
+    ],
   },
   {
     clauseId: "6.8-4",
