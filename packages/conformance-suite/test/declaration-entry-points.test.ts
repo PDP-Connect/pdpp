@@ -51,8 +51,10 @@ for (const entry of ENTRIES) {
       });
       assert.deepEqual(outcomes(typed, DEPENDENT), same(DEPENDENT, "fail"), reason(typed["AS-27b"]));
       assert.equal(typed["6.11-16"]?.outcome, "pass", reason(typed["6.11-16"]));
-      // AS-2a takes public-validation evidence only (Core 2515): a private-eligibility fault decides it neither way.
-      assert.equal(capabilities["AS-2a"]?.outcome, "not-verified", reason(capabilities["AS-2a"]));
+      // AS-2a takes public-validation evidence only (Core 2515). Since 5a47141abf it reads the request that is invalid in
+      // its own grammar (an empty field list), which the stand-in refuses on both entry points; the private-eligibility
+      // fault touches only the declaration-dependent probes, so AS-2a passes on that refusal.
+      assert.equal(capabilities["AS-2a"]?.outcome, "pass", reason(capabilities["AS-2a"]));
       assert.equal(unsupported["5.3-7"]?.outcome, "fail", reason(unsupported["5.3-7"]));
     });
   }

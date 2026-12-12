@@ -579,7 +579,10 @@ describe("wildcard field checks attribute each defect to the observed surface", 
           assert.ok(conformanceCase, id);
           const result = await runCase(conformanceCase, context);
           if (id !== streamCase) {
-            assert.equal(legacyOutcomeName(result.outcome), outcomes?.[id] ?? "pass", `${id}: ${legacyDetail(result)}`);
+            // 28a106cfd9: uniqueness decides only on a grant with two or more stream rows. A one-stream grant cannot
+            // break it, so it is Not verified unless the scenario says otherwise; the duplicate scenarios still fail it.
+            const clean = id === uniquenessCase ? "not-verified" : "pass";
+            assert.equal(legacyOutcomeName(result.outcome), outcomes?.[id] ?? clean, `${id}: ${legacyDetail(result)}`);
           }
           return result;
         })
