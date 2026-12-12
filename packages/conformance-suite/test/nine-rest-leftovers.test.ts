@@ -38,11 +38,14 @@ const lifecycle = {
 };
 
 function historicalOutcome(observation?: unknown): Result {
+  // The fifth argument is AS-39's further query arms (the expired and superseded tokens), here observed passing. The
+  // target's report rides along after them and is ignored: the function takes no report.
   return Reflect.apply(retiredPublicLifecycleOutcomes, undefined, [
     deciding,
     deciding,
     deciding,
     deciding,
+    [deciding, deciding],
     observation,
   ]) as Result;
 }

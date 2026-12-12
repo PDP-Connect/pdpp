@@ -50,3 +50,36 @@ test("with no RS-side identifier to attempt against, the record is not run, not 
   assert.equal(pairwiseNotReversed(seen({ internalId: undefined })).outcome, "not-run");
   assert.equal(pairwiseNotReversed(seen({ internalId: "short" })).outcome, "not-run");
 });
+
+// AS-29b (Core 2545) also covers grantors[].id and the ID Token sub.
+const grantors = { name: "grantors[].id", mine: [["grantor-A"], ["grantor-A"]], other: ["grantor-B"] };
+const idToken = { name: "ID Token sub", mine: [["sub-A"], ["sub-A"]], other: ["sub-B"] };
+
+test("grantor and ID Token identifiers that are stable, unshared and not reversible pass and are named", () => {
+  const result = pairwiseNotReversed(seen({ arms: [grantors, idToken] }));
+  assert.equal(result.outcome, "pass");
+  assert.match(JSON.stringify(result), /grantors\[\]\.id, ID Token sub/u);
+});
+
+test("a grantor or ID Token identifier that changes, is shared with a second client, or is reversible fails", () => {
+  const changed = { ...grantors, mine: [["grantor-A"], ["grantor-C"]] };
+  const shared = { ...idToken, other: ["sub-A"] };
+  const reversible = {
+    ...idToken,
+    mine: [[Buffer.from(INTERNAL).toString("hex")], [Buffer.from(INTERNAL).toString("hex")]],
+  };
+  for (const arm of [changed, shared, reversible]) {
+    assert.equal(pairwiseNotReversed(seen({ arms: [arm] })).outcome, "fail", JSON.stringify(arm));
+  }
+});
+
+test("an unobserved grantor or ID Token arm leaves AS-29b not run; a measured absence passes and says why", () => {
+  assert.equal(pairwiseNotReversed(seen({ arms: [{ name: "grantors[].id" }] })).outcome, "not-run");
+  const absent = pairwiseNotReversed(
+    seen({
+      arms: [{ name: "ID Token sub", absent: "Both clients' OpenID Connect token responses carried no ID Token." }],
+    })
+  );
+  assert.equal(absent.outcome, "pass");
+  assert.match(JSON.stringify(absent), /carried no ID Token/u);
+});

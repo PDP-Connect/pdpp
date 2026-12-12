@@ -14,11 +14,12 @@ import type { LegacyAssertionResult } from "./legacy-view.ts";
 export const CONFIDENTIAL = new Set(["AS-25", "AS-44i", "7-1739-0", "D3-2", "7-1720-0", "7-1746-3"]);
 
 // A case is cited by a fault when it names the fault or a record the fault is named to fail.
-// A table entry names a record id or, for a record shared by two cases, one case id.
+// A table entry names a record id, one case id for a record shared by two cases, or one case's record (`case@record`)
+// when a record is judged by several cases and the fault reaches only one of them.
 export const namedFor = (fault: string) => FAULT_FAILS[fault as TokenLifecycleFault];
 export const cites = (testCase: FamilyCase<"tokens">, fault: string) =>
   testCase.requirements.some(({ id }) => id === fault || (namedFor(fault)?.includes(id) ?? false)) ||
-  (namedFor(fault)?.includes(testCase.caseId) ?? false);
+  (namedFor(fault)?.some((entry) => entry === testCase.caseId || entry.startsWith(`${testCase.caseId}@`)) ?? false);
 
 export function expectedCleanOutcome(caseId: string): string {
   if (NOT_APPLICABLE_IN_CLEAN_RUN.includes(caseId)) {
@@ -56,8 +57,11 @@ export const UNVERIFIED_PREFIXES = [...NOT_VERIFIED_CLEAN] as const;
  * just after revocation, so it passes on the stand-in; it is no longer listed here.
  */
 export const UNVERIFIED_RECORDS: readonly string[] = [
-  // AS-39's own case judges only the query and write it observes and passes on a clean run; the report gates the record
-  // on digest storage, disablement and the retry interval (SUMMARY_RECORD_COMPONENTS, summary-components-1212.test.ts).
+  // AS-39 (Core 1713) names the expired token among those a query must accept. That leg waits for a grant to end on the
+  // product's own clock, which needs a client the target registers with a short grant lifetime (expiryClient). The
+  // stand-in registers none, so AS-39 stays open here; the kit supplies one. The report also gates the record on digest
+  // storage, disablement and the retry interval (SUMMARY_RECORD_COMPONENTS, summary-components-1212.test.ts).
+  "AS-39/token-family-retired-public-query-only@AS-39",
 ];
 /**
  * AS-10 and 7.8-4 pass on a clean run: the single-use code is redeemed by several requests at once, then again inside
@@ -91,14 +95,26 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "AS-39": ["AS-39", "7.21-6", "S10-revocation-19"],
   // An access token that survives its revocation also fails the revocation cases that revoke and then introspect.
   // P4-5 and P5-4 now introspect the revoked family/single-use tokens too, so a surviving token fails them.
-  "AS-8": ["AS-8", "S10-revocation-20", "S10-revocation-4", "S10-revocation-5", "P4-5", "P5-4"],
-  "AS-25": ["AS-25", "P4-2", "P4-6", "P4-8", "P4-9"],
+  // AS-44c's owner-ending case introspects the ended grant's access token.
+  "AS-8": [
+    "AS-8",
+    "S10-revocation-20",
+    "S10-revocation-4",
+    "S10-revocation-5",
+    "P4-5",
+    "P5-4",
+    "S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@AS-25",
+    "AS-44c/token-family-owner-ending-yields-no-token",
+  ],
+  // AS-25's refresh and access revocation arms are judged by their sibling cases; this fault breaks only the disposition.
+  "AS-25": ["AS-25/token-family-retired-refresh-disposition-after-interruption@AS-25", "P4-2", "P4-6", "P4-8", "P4-9"],
   "P4-5": ["P4-5", "S10-revocation-19"],
   "S10-revocation-19": ["P4-5", "S10-revocation-19"],
   "P5-2": ["P4-5", "P5-1", "P5-2", "S10-revocation-19"],
-  "P5-4": ["P5-4", "S10-revocation-6"],
+  "P5-4": ["P5-4", "S10-revocation-6", "S10-revocation-5/token-family-access-revocation-scope@AS-25"],
   "P8-2": ["P8-2"],
-  "P8-3": ["P8-3"],
+  // A refused superseded refresh token also breaks AS-39's superseded-token query arm (Core 1713).
+  "P8-3": ["P8-3", "AS-39/token-family-retired-public-query-only@AS-39"],
   "S10-revocation-4": [
     "AS-8",
     "AS-20",
@@ -110,11 +126,21 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
     "S10-revocation-4",
     // The family tokens P4-5 presents after the superseded revocation survive this fault too.
     "P4-5",
+    "S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@AS-25",
   ],
   // RS-19 now reads its control token after revoking it; a token that survives revocation is served.
   "S10-revocation-5": ["P5-3", "S10-revocation-5", "RS-19"],
-  "S10-revocation-6": ["P5-3", "S10-revocation-6"],
-  "S10-revocation-9": ["AS-8", "AS-40", "P4-5", "P5-1", "S10-revocation-19", "S10-revocation-4", "S10-revocation-9"],
+  "S10-revocation-6": ["P5-3", "S10-revocation-6", "S10-revocation-5/token-family-access-revocation-scope@AS-25"],
+  "S10-revocation-9": [
+    "AS-8",
+    "AS-40",
+    "P4-5",
+    "P5-1",
+    "S10-revocation-19",
+    "S10-revocation-4",
+    "S10-revocation-9",
+    "S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@AS-25",
+  ],
   // An advertised revocation endpoint that does not answer fails every revocation exchange.
   "S10-revocation-10": [
     "P4-5",
@@ -127,6 +153,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
     "P5-4",
     "S10-revocation-5",
     "S10-revocation-6",
+    "S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@AS-25",
+    "S10-revocation-5/token-family-access-revocation-scope@AS-25",
   ],
   // A disposition that moves an ended grant's ending also breaks the first-ending rule 7-1720-0 judges, but only on a
   // clock that reads later after the ending. The frozen stand-in clock here never does (the case moves no clock), so
@@ -137,6 +165,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   // A code that is never consumed also yields a token to every one of several simultaneous redemptions.
   // A single-use grant whose code is never consumed is issued again inside its window too (AS-10, 7.8-4).
   "S10-token-security-12": [
+    // AS-44c's owner-ending case presents the ended grant's authorization code again.
+    "AS-44c/token-family-owner-ending-yields-no-token",
     "7.8-4",
     "AS-10",
     "AS-19a",
@@ -148,7 +178,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   // A check-then-act race fails only the simultaneous probe: a repeat sent after the first redemption is still refused.
   "AS-19a": ["AS-19a", "S10-token-security-11"],
   "S10-token-security-10": ["S10-token-security-10"],
-  "7-1714-3": ["7-1714-3", "D5-2", "7-1808-11"],
+  // AS-44c's owner-ending case also writes with the ended grant's token (Core 2560 lifecycle write authentication).
+  "7-1714-3": ["7-1714-3", "D5-2", "7-1808-11", "AS-44c/token-family-owner-ending-yields-no-token"],
   "7-1731-0": ["7-1731-0", "7-1731-3"],
   "D3-3": ["D3-3"],
   "7-1720-0": ["7-1720-0"],
@@ -198,6 +229,8 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
     "S10-revocation-5",
     "P4-5",
     "P5-4",
+    "S10-revocation-4/token-family-refresh-revocation-ends-family-tokens@AS-25",
+    "AS-44c/token-family-owner-ending-yields-no-token",
   ],
   "S10-token-security-7": ["S10-token-security-7"],
   // The introspection response without an expiry is also not the complete context the RS enforces from (Core 2006).
@@ -244,6 +277,8 @@ const OVERLAPS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   // and the disabled token. Each of these faults breaks one of those answers, so it is also a violation of 7-1739-0.
   "7-1739-1": ["7-1739-0"],
   "D3-1": ["7-1739-0"],
+  // AS-35b counts a stated expires_in as a finite expiration only when the token's introspected exp agrees with it.
+  "S10-token-security-7": ["AS-35b"],
 };
 
 /** The case ids a seeded fault must fail: its own records, the records it is named for, and its asserted overlaps. */
@@ -252,7 +287,7 @@ export function expectedFailingCaseIds(fault: string, cases: readonly FamilyCase
   const overlaps = OVERLAPS[fault as TokenLifecycleFault] ?? [];
   const ownRecord = (testCase: FamilyCase<"tokens">, id: string) =>
     named
-      ? named.includes(id) || named.includes(testCase.caseId)
+      ? named.includes(id) || named.includes(testCase.caseId) || named.includes(`${testCase.caseId}@${id}`)
       : !((fault === "AS-44i" && id === "7.23-34") || fault === "AS-10" || fault === "AS-35");
   return cases
     .filter((testCase) => cites(testCase, fault) || testCase.requirements.some(({ id }) => overlaps.includes(id)))

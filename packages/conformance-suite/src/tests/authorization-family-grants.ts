@@ -27,7 +27,7 @@ import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
-import { pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
+import { type IdentifierArm, pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
 import {
@@ -1049,6 +1049,57 @@ const handlesOf = (grant: Detail): string[] => {
 
 const grantorIds = (grant: Detail): string[] =>
   Array.isArray(grant.grantors) ? grant.grantors.map((entry) => text(record(entry).id) ?? "") : [];
+
+/**
+ * AS-29b's `grantors[].id` arm (Core 2545), read from the token responses: the representative grants when the target
+ * offers representative approval (two for the first client, one for the second), else the ordinary grants. Grants that
+ * carry no `grantors` at all, from a target with no representative approval, measure the identifier absent.
+ */
+function grantorArm(
+  ordinary: readonly [Detail, Detail, Detail],
+  representatives: readonly RepresentativeGrant[]
+): IdentifierArm {
+  const name = "grantors[].id";
+  const [mine, again, theirs] = representatives;
+  if (representatives.length > 0) {
+    return mine?.issued && again?.issued && theirs?.issued
+      ? { name, mine: [grantorIds(mine.grant), grantorIds(again.grant)], other: grantorIds(theirs.grant) }
+      : { name };
+  }
+  if (ordinary.every((grant) => !("grantors" in grant))) {
+    return {
+      name,
+      absent:
+        "The target offers no representative approval and none of the three grants' token responses carried grantors[].",
+    };
+  }
+  return { name, mine: [grantorIds(ordinary[0]), grantorIds(ordinary[1])], other: grantorIds(ordinary[2]) };
+}
+
+/**
+ * AS-29b's ID Token `sub` arm (Core 2545): two OpenID Connect token responses to the first client and one to the second,
+ * or the representatives' authenticated subjects. Both clients' OpenID Connect token responses carrying no ID Token
+ * measure the identifier absent.
+ */
+async function idTokenArm(
+  family: AuthorizationFamily,
+  openId: readonly OpenIdTokenResponse[] | undefined,
+  representatives: readonly RepresentativeGrant[]
+): Promise<IdentifierArm> {
+  const name = "ID Token sub";
+  if (openId) {
+    const [mine, theirs] = openId;
+    if (mine?.issued === false && theirs?.issued === false) {
+      return { name, absent: "Both clients' OpenID Connect token responses (scope openid) carried no ID Token." };
+    }
+    const again = mine?.sub ? await openIdTokenResponse(family, family.client) : undefined;
+    return mine?.sub && again?.sub && theirs?.sub
+      ? { name, mine: [[mine.sub], [again.sub]], other: [theirs.sub] }
+      : { name };
+  }
+  const [mine, again, theirs] = representatives.map(({ authenticated }) => authenticated?.subject);
+  return mine && again && theirs ? { name, mine: [[mine], [again]], other: [theirs] } : { name };
+}
 
 /**
  * A grant that every authorized representative approved, for `identity`. Each session approves the same final review
@@ -4126,6 +4177,10 @@ export const AUTHORIZATION_GRANT_CASES = [
           otherHandles: handlesOf(separate.grant),
           internalId: text(resourceResult.subject_id),
           known: [family.client.id, family.client.redirectUri, text(first.grant.grant_id) ?? ""].filter(Boolean),
+          arms: [
+            grantorArm([first.grant, again.grant, separate.grant], representatives),
+            await idTokenArm(family, openId, representatives),
+          ],
         }),
         "7-1378-6": observed(
           "Two client-facing grant series",

@@ -407,6 +407,14 @@ async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily[
       post("token_endpoint", { grant_type: "refresh_token", client_id: client.id, refresh_token: token }),
     revoke: (token: string, fields: Record<string, string> = {}) =>
       post("revocation_endpoint", { client_id: client.id, token, token_type_hint: "refresh_token", ...fields }),
+    /** The same revocation with no client authentication headers: only the client_id and token are sent. */
+    revokeUnauthenticated: (token: string, fields: Record<string, string> = {}) =>
+      post(
+        "revocation_endpoint",
+        { client_id: client.id, token, token_type_hint: "refresh_token", ...fields },
+        false,
+        {}
+      ),
     lifecycle: (id: string, token?: string, fields: Record<string, string> = {}) =>
       post("pdpp_grant_lifecycle_endpoint", { grant_id: id, ...(token && { token }), ...fields }),
     /** A lifecycle form exactly as given, with optional request headers in place of the client's own. */
@@ -1208,14 +1216,16 @@ const REDEMPTION_OPERATION = "POST token endpoint (authorization code)";
 /**
  * Atomic consumption (AS-19a, S10-token-security-11) shows only when several redemptions of one code arrive together.
  * The probe sends SIMULTANEOUS_REDEMPTIONS at once, REDEMPTION_ROUNDS times, each round on a fresh code. A round with
- * two successes is a failure; a pass means at most one succeeded in every round tested, and lists each round.
+ * two successes is a failure. A pass needs exactly one success in every round, every other attempt refused with
+ * invalid_grant and no token, and a later redemption of the same code refused the same way, so the first success is
+ * shown to have consumed the code.
  */
 const concurrentRedemption = defineCase(
   "AS-19a",
   "token-family-concurrent-code-redemption",
   async (family) => {
     const as = await oauth(family);
-    const rounds: { statuses: number[]; successes: number }[] = [];
+    const rounds: { statuses: number[]; successes: number; losersRefused: boolean; consumed: boolean }[] = [];
     const examples: TestedExample[] = [];
     const evidence: { source: string; observation: string }[] = [];
     // biome-ignore-start lint/performance/noAwaitInLoops: Each round needs its own fresh owner-approved code.
@@ -1233,11 +1243,37 @@ const concurrentRedemption = defineCase(
           `A decoded reply to every one of ${SIMULTANEOUS_REDEMPTIONS} simultaneous redemptions in round ${round}`
         );
       }
+      // A later, separate redemption shows whether the round's success consumed the code.
+      const after = await as.redeem(redemption).catch(() => undefined);
+      if (!after || isNonDecision(after.status)) {
+        return unresolved(
+          "Redemption after the simultaneous round",
+          `A decoded reply to a redemption of round ${round}'s code after the round`
+        );
+      }
       const statuses = replies.map((reply) => reply?.status ?? 0);
       const issued = replies.map(
         (reply) => reply?.status === 200 && text(object(reply.json).access_token) !== undefined
       );
-      rounds.push({ statuses, successes: issued.filter(Boolean).length });
+      const refusedUnissued = (reply: (typeof replies)[number]) => {
+        const body = object(reply?.json);
+        return (
+          reply?.status === 400 &&
+          body.error === "invalid_grant" &&
+          !("access_token" in body) &&
+          !("refresh_token" in body)
+        );
+      };
+      rounds.push({
+        statuses,
+        successes: issued.filter(Boolean).length,
+        losersRefused: replies.every((reply, index) => issued[index] || refusedUnissued(reply)),
+        consumed: refusedUnissued(after),
+      });
+      evidence.push({
+        source: `Round ${round}, redemption after the round`,
+        observation: `HTTP ${after.status}; ${refusedUnissued(after) ? "invalid_grant, no token" : "not an invalid_grant refusal without a token"}.`,
+      });
       const exchanges = statuses.map((status, index) => {
         evidence.push({
           source: `Round ${round}, redemption ${index + 1} of ${SIMULTANEOUS_REDEMPTIONS}`,
@@ -1269,10 +1305,22 @@ const concurrentRedemption = defineCase(
         evidence: [{ source: REDEMPTION_OPERATION, observation: detail }, firstEvidence, ...restEvidence],
       };
     }
-    if (!rounds.some(({ successes }) => successes === 1)) {
+    const unconsumed = rounds.findIndex(
+      ({ successes, losersRefused, consumed }) => successes === 1 && !(losersRefused && consumed)
+    );
+    if (unconsumed >= 0) {
+      const detail = `In round ${unconsumed + 1}, after one redemption issued tokens, another redemption of the same code was not refused with invalid_grant and no token.`;
+      return {
+        outcome: "fail",
+        detail,
+        evidence: [{ source: REDEMPTION_OPERATION, observation: detail }, firstEvidence, ...restEvidence],
+      };
+    }
+    const unsucceeded = rounds.findIndex(({ successes }) => successes === 0);
+    if (unsucceeded >= 0) {
       return unresolved(
         "Simultaneous redemption of one authorization code",
-        "One successful redemption in at least one round, so that consumption on the first success is observed"
+        `One successful redemption in every round; round ${unsucceeded + 1} issued no token to any of ${SIMULTANEOUS_REDEMPTIONS} redemptions of a fresh approved code`
       );
     }
     return {
@@ -1891,6 +1939,26 @@ const confidentialDisposition = defineCase(
       reason.fixture("ended-grant-no-recorded-disposition", "Ended grant with no recorded disposition")
     );
 
+    // Core 2541: a conveyed disposition is recorded only with current client authentication. The same delete, sent
+    // without the confidential client's authentication, must leave the ended grant without an instruction.
+    const unauthenticated = await as
+      .revokeUnauthenticated(refresh, { pdpp_disposition: "delete" })
+      .catch(() => undefined);
+    const unauthenticatedAfter = lifecycleObservation(await as.lifecycle(first.id), first.id);
+    const unauthenticatedIgnored: AssertionOutcome =
+      unauthenticated === undefined || isNonDecision(unauthenticated.status)
+        ? unresolved(
+            "Revocation with a disposition and no client authentication",
+            "A decoded reply to the unauthenticated revocation"
+          )
+        : lifecycleCheck(
+            "Revocation with a disposition and no client authentication, then a lifecycle query",
+            unauthenticatedAfter,
+            (answer) => endedWithoutDisposition(answer) && !hasInstruction(answer),
+            "A delete conveyed without current client authentication recorded no disposition.",
+            "A delete conveyed without current client authentication was recorded as an erasure instruction."
+          );
+
     await advance(endedAt + 60_000);
     await crash();
     const interruption = await as.revoke(refresh, { pdpp_disposition: "delete" }).catch(() => undefined);
@@ -1957,7 +2025,17 @@ const confidentialDisposition = defineCase(
 
     return {
       byRecord: {
-        "AS-25": family.capture.attach(erasedAfterRestart, "case", ["POST lifecycle endpoint"]),
+        // AS-25's sibling arms (refresh and access revocation scope, revocation_endpoint advertisement) are judged by
+        // the cases that observe them; this case judges the authenticated and unauthenticated disposition arms.
+        "AS-25": family.capture.attach(
+          allOutcomes(
+            "Confidential revocation dispositions with and without current client authentication",
+            "Only the delete conveyed with current client authentication was recorded.",
+            [erasedAfterRestart, unauthenticatedIgnored]
+          ),
+          "case",
+          ["POST revocation endpoint", "POST lifecycle endpoint"]
+        ),
         "P4-2": family.capture.attach(erasedAfterRestart, "case", ["POST lifecycle endpoint"]),
         "P4-6": family.capture.attach(erasedAfterRestart, "case", ["POST lifecycle endpoint"]),
         "P4-9": family.capture.attach(erasedAfterRestart, "case", ["POST lifecycle endpoint"]),
@@ -2296,13 +2374,24 @@ const finiteExpiration = defineCase(
       renewed;
     const firstStatedLifetime = expiryFields["S10-token-security-7"];
     const statedLifetime = combinedStatedLifetime(firstStatedLifetime, successorStatedLifetime);
+    // AS-35b: a stated expires_in is a finite expiration only if the token's own introspected exp agrees with it, on the
+    // initial and the renewed token, so a lifetime that is only stated never passes.
+    // A token with no expires_in rests on its introspected exp, which `sentence` already judges.
+    const stated = [
+      ...("expires_in" in first.body ? [firstStatedLifetime] : []),
+      ...(successorStatedLifetime ? [successorStatedLifetime] : []),
+    ];
+    const corroborated =
+      [sentence, ...stated].find(({ outcome }) => outcome === "fail") ??
+      [sentence, ...stated].find(({ outcome }) => outcome !== "pass") ??
+      sentence;
     return {
       byRecord: {
         // AS-35 and 7-1484-4 state the whole Core 2551 and 1484 sentence, and this case observes a continuous grant: the
         // finite expiry alone does not decide them, the observed refresh-family renewal must too.
         "AS-35": sentence,
         "7-1484-4": sentence,
-        "AS-35b": sentence,
+        "AS-35b": corroborated,
         "7-1484-4b": sentence,
         ...expiryFields,
         "S10-token-security-7": statedLifetime,
@@ -2351,7 +2440,9 @@ export function retiredPublicLifecycleOutcomes(
   query: AssertionOutcome,
   write: AssertionOutcome,
   held: AssertionOutcome,
-  queryState: AssertionOutcome = query
+  queryState: AssertionOutcome = query,
+  // Further Core 1713 query arms (the expired and the superseded token) that judge AS-39 alone.
+  queryArms: readonly AssertionOutcome[] = []
 ) {
   const writeContradiction = [write, held].find(({ outcome }) => outcome === "fail");
   const writeRecord: AssertionOutcome =
@@ -2359,12 +2450,17 @@ export function retiredPublicLifecycleOutcomes(
     (write.outcome === "pass" && held.outcome === "pass"
       ? { outcome: "pass", evidence: [...write.evidence, ...held.evidence] }
       : unresolved("Retired-token write", "Decoded current-authentication refusal and unchanged held-data readback"));
-  const aggregateContradiction = [query, queryState, writeRecord].find(({ outcome }) => outcome === "fail");
+  const aggregateContradiction = [query, queryState, writeRecord, ...queryArms].find(
+    ({ outcome }) => outcome === "fail"
+  );
   return {
     byRecord: {
       "AS-39":
         aggregateContradiction ??
-        lifecycleArms(queryState === query ? [query, writeRecord] : [query, queryState, writeRecord]),
+        lifecycleArms([
+          ...(queryState === query ? [query, writeRecord] : [query, queryState, writeRecord]),
+          ...queryArms,
+        ]),
       "7.21-6": query,
       "7-1714-0": writeRecord,
       "7-1714-3": writeRecord,
@@ -2398,6 +2494,30 @@ const historicalQuery = defineCase(
     );
     const short = await issueShortLived(family);
     const as = await oauth(family);
+    // Core 1713: a superseded refresh token the AS issued to this public client still authenticates a query for its grant.
+    const rotated = await issue(family, as);
+    const rotatedRefresh = needed(
+      rotated.refresh,
+      reason.fixture("current-refresh-credential", "Current refresh credential")
+    );
+    established(
+      (await as.refresh(rotatedRefresh)).status === 200,
+      reason.fixture("refresh-rotation", "Refresh that supersedes the presented refresh token")
+    );
+    const supersededReply = await as.lifecycle(rotated.id, rotatedRefresh).catch(() => undefined);
+    const superseded = supersededReply ? lifecycleObservation(supersededReply, rotated.id) : undefined;
+    const supersededRecord = capturedHistoricalDecision(
+      family.capture,
+      superseded?.decodedRefusal ||
+        (superseded?.bound && superseded.answer?.error === "invalid_grant" && [200, 400].includes(superseded.status))
+        ? "fail"
+        : superseded?.bound && superseded.status === 200 && superseded.answer?.read_state === "active"
+          ? "pass"
+          : "undecided",
+      "Superseded-token own-grant query",
+      "The public client's superseded refresh token was accepted for its own grant.",
+      "The grant-bound query refused the public client's superseded refresh token."
+    );
     const first = await issue(family, as);
     await end(first.id, "keep");
     const queryResponse = await as.lifecycle(first.id, first.token).catch(() => undefined);
@@ -2449,11 +2569,19 @@ const historicalQuery = defineCase(
     // The expired-token legs wait for the short grant's real ending, so they come last.
     const finish = async (write: AssertionOutcome, held: AssertionOutcome) => {
       const expired = await queryExpired(family, short);
+      // AS-39 names the expired token too: a run that could not query with one leaves AS-39 open, never passed.
+      const expiredArm =
+        expired.acceptance ??
+        unresolved(
+          "Expired-token own-grant query",
+          "A public client registered with a short real grant lifetime (expiryClient), queried with its expired token"
+        );
       return retiredPublicLifecycleOutcomes(
         expired.acceptance ? bothHold(queryRecord, expired.acceptance) : queryRecord,
         write,
         held,
-        expired.state ? bothHold(queryState, expired.state) : queryState
+        expired.state ? bothHold(queryState, expired.state) : queryState,
+        [expiredArm, supersededRecord]
       );
     };
     if (writeDecision === "fail") {
@@ -2664,6 +2792,71 @@ const ownerErasureDisclaimer = defineCase("7.18-29", "token-family-owner-erasure
   );
 });
 
+const DEVICE_CODE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
+
+/**
+ * The AS-44c paths (Core 2560, 1818) beyond the refresh exchange and the lifecycle answer, probed after the grant ended:
+ * the grant's own authorization code presented again (the code exchange and re-delivery of a token already minted), a
+ * device-code exchange, package fan-out, and a lifecycle write authenticated only by the ended grant's token. A token or
+ * an accepted write on any path contradicts the ending. A path the AS does not offer is shown absent by its metadata and,
+ * for the device-code grant, by a refused exchange; a path it offers but this case cannot drive leaves the record open.
+ */
+async function endedGrantPathDecisions(
+  family: TokenLifecycleFamily,
+  as: OAuth,
+  clientId: string,
+  granted: { readonly id: string },
+  endedToken: string
+): Promise<{ readonly decision: Decision; readonly failed: readonly string[]; readonly open: readonly string[] }> {
+  const paths: [string, Decision][] = [];
+  const redelivery = await as.redeemAgain().catch(() => undefined);
+  paths.push([
+    "authorization code presented again",
+    redelivery ? issuedCredentialOutcome(object(redelivery.json), redelivery.status) : "undecided",
+  ]);
+  const metadata = await request(family.metadataUrl, family.metadataUrl).catch(() => undefined);
+  const document = metadata?.status === 200 ? object(metadata.json) : undefined;
+  const grantTypes = Array.isArray(document?.grant_types_supported) ? document.grant_types_supported : undefined;
+  let device: Decision = "undecided";
+  if (grantTypes && !grantTypes.includes(DEVICE_CODE_GRANT)) {
+    const reply = await as
+      .redeem({
+        grant_type: DEVICE_CODE_GRANT,
+        client_id: clientId,
+        device_code: randomBytes(16).toString("base64url"),
+      })
+      .catch(() => undefined);
+    const body = object(reply?.json);
+    if (text(body.access_token) || text(body.refresh_token)) {
+      device = "fail";
+    } else if (reply?.status === 400 && typeof body.error === "string") {
+      device = "pass";
+    }
+  }
+  paths.push(["device-code exchange", device]);
+  let fanOut: Decision = "undecided";
+  if (document) {
+    fanOut = document.pdpp_package_disconnect_endpoint === undefined ? "pass" : "undecided";
+  }
+  paths.push(["package fan-out", fanOut]);
+  const writeReply = await as
+    .lifecycleForm({ grant_id: granted.id, token: endedToken, pdpp_disposition: "delete" }, {})
+    .catch(() => undefined);
+  const write = writeReply ? lifecycleObservation(writeReply, granted.id) : undefined;
+  let writeDecision: Decision = "undecided";
+  if (write?.status === 200 && write.bound && write.answer?.error === undefined) {
+    writeDecision = "fail";
+  } else if (write && (write.decodedRefusal || (write.bound && typeof write.answer?.error === "string"))) {
+    writeDecision = "pass";
+  }
+  paths.push(["lifecycle write authenticated by the ended grant's token", writeDecision]);
+  return {
+    decision: combines(paths.map(([, decision]) => decision)),
+    failed: paths.filter(([, decision]) => decision === "fail").map(([name]) => name),
+    open: paths.filter(([, decision]) => decision === "undecided").map(([name]) => name),
+  };
+}
+
 const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-token", async (family) => {
   const end = needed(
     family.controls?.endGrant,
@@ -2683,18 +2876,27 @@ const endedByOwner = defineCase("AS-44c", "token-family-owner-ending-yields-no-t
   const lifecycleOutcome = lifecycle
     ? lifecycleFieldOutcome(lifecycle, "read_state", "revoked", "active")
     : "undecided";
-  const outcome = combines([refreshOutcome, lifecycleOutcome]);
+  const token = tokenObservation(await family.introspect(granted.token).catch(() => undefined));
+  const tokenOutcome: Decision = token.active === true ? "fail" : token.active === false ? "pass" : "undecided";
+  const others = await endedGrantPathDecisions(family, as, family.client.id, granted, refresh);
+  const outcome = combines([refreshOutcome, lifecycleOutcome, tokenOutcome, others.decision]);
+  const source = "Issuance, introspection and assessment paths after the owner ended the grant";
   if (outcome === "undecided") {
     return unresolved(
-      "Refresh exchange and lifecycle assessment after the owner ended the grant",
-      `A credential-free invalid_grant refusal and decoded ended-grant lifecycle answer; refresh returned HTTP ${refreshed?.status ?? "no response"}.`
+      source,
+      `A credential-free invalid_grant refusal, an inactive token, a decoded ended-grant lifecycle answer and a decided answer on every other path; refresh returned HTTP ${refreshed?.status ?? "no response"}${others.open.length > 0 ? `; open: ${others.open.join(", ")}` : ""}.`
     );
   }
   return observed(
-    "Refresh exchange and lifecycle assessment after the owner ended the grant",
+    source,
     outcome === "pass",
-    "The refresh exchange issued no token for the ended grant, and its assessment reported it revoked.",
-    "The AS issued a token on the refresh path, or assessed the ended grant as active."
+    "No path issued a token for the ended grant or accepted a write authenticated by its token: refresh, the authorization code presented again, device-code, package fan-out and the lifecycle write all refused, introspection reported the token inactive, and the assessment reported the grant revoked.",
+    `The AS contradicted the owner's ending: ${[
+      ...(refreshOutcome === "fail" ? ["a token on the refresh path"] : []),
+      ...(lifecycleOutcome === "fail" ? ["an active lifecycle assessment"] : []),
+      ...(tokenOutcome === "fail" ? ["an active introspection result"] : []),
+      ...others.failed,
+    ].join(", ")}.`
   );
 });
 
@@ -2730,18 +2932,25 @@ const endedByExpiry = defineCase("AS-44c", "token-family-expiry-yields-no-token"
   const lifecycleOutcome = lifecycle
     ? lifecycleFieldOutcome(lifecycle, "read_state", "expired", "active")
     : "undecided";
-  const outcome = combines([tokenOutcome, refreshOutcome, lifecycleOutcome]);
+  const others = await endedGrantPathDecisions(family, as, (expiryClient ?? family.client).id, granted, refresh);
+  const outcome = combines([tokenOutcome, refreshOutcome, lifecycleOutcome, others.decision]);
+  const source = "Issuance, introspection and assessment paths after the grant's expiry";
   if (outcome === "undecided") {
     return unresolved(
-      "Introspection, refresh exchange and lifecycle assessment after the grant's expiry",
-      `Decoded inactive, invalid_grant and expired lifecycle decisions; refresh returned HTTP ${refreshed?.status ?? "no response"}.`
+      source,
+      `Decoded inactive, invalid_grant and expired lifecycle decisions and a decided answer on every other path; refresh returned HTTP ${refreshed?.status ?? "no response"}${others.open.length > 0 ? `; open: ${others.open.join(", ")}` : ""}.`
     );
   }
   return observed(
-    "Introspection, refresh exchange and lifecycle assessment after the grant's expiry",
+    source,
     outcome === "pass",
-    "After the owner-set expiry the token was inactive, refresh issued nothing, and the assessment reported the grant expired.",
-    "An expired grant still produced an active token, a refreshed token, or a positive assessment."
+    "After the expiry the token was inactive, the assessment reported the grant expired, and no path issued a token or accepted a write: refresh, the authorization code presented again, device-code, package fan-out and the lifecycle write all refused.",
+    `An expired grant still produced ${[
+      ...(tokenOutcome === "fail" ? ["an active token"] : []),
+      ...(refreshOutcome === "fail" ? ["a refreshed token"] : []),
+      ...(lifecycleOutcome === "fail" ? ["a positive assessment"] : []),
+      ...others.failed,
+    ].join(", ")}.`
   );
 });
 
@@ -3674,9 +3883,7 @@ const recoveryTokenScope = defineCase(
     const read = await family.read(recovered);
     const readBody = await capture.readBody(read);
     const readDecision = recoveryReadDecision(read, readBody);
-    const positive = rows(object(recoveryReply.json).authorization_details).some(
-      (detail) => object(detail).type === DATA_ACCESS_DETAIL_TYPE
-    );
+    const positive = recoveryResponseIsPositive(object(recoveryReply.json));
     const scopeDecision = decide(
       queryDecision,
       foreignWriteDecision,
@@ -3703,8 +3910,8 @@ const recoveryTokenScope = defineCase(
           judgement(
             "Recovery token response's authorization details",
             positive ? "fail" : "pass",
-            "The recovery token response carried no data-access detail, so it is not a positive assessment.",
-            "The recovery token response carried a data-access detail, which is a positive assessment.",
+            "The recovery token response returned no grant in its authorization details and no permitted held_data, so it is not a positive assessment.",
+            "The recovery token response returned a grant in its authorization details or a permitted held_data, which is a positive assessment.",
             "The recovery token response's authorization details"
           ),
           "case",
@@ -3716,6 +3923,22 @@ const recoveryTokenScope = defineCase(
   ["D3-3"],
   "per-record"
 );
+
+/**
+ * Core 1586-1589 name exactly two positive assessments: a token response that returns a grant in its authorization
+ * result, and a lifecycle answer whose held_data is permitted. A recovery token response (Core 1808) may carry neither:
+ * no data-access element, no element that returns a grant, whether the details are an array or a single object, and no
+ * permitted held_data in any lifecycle-shaped part of the body.
+ */
+export function recoveryResponseIsPositive(body: Readonly<Record<string, unknown>>): boolean {
+  const raw = body.authorization_details;
+  const details = Array.isArray(raw) ? raw.map(object) : raw === undefined ? [] : [object(raw)];
+  const returnsGrant = details.some(
+    (detail) => detail.type === DATA_ACCESS_DETAIL_TYPE || (detail.grant !== undefined && detail.grant !== null)
+  );
+  const permitted = (entry: Readonly<Record<string, unknown>>) => entry.held_data === "permitted";
+  return returnsGrant || permitted(body) || rows(body.grants).map(object).some(permitted);
+}
 
 /** Core 1720's `Content-Type: application/json`: the media type itself, whatever parameters follow it. */
 function mediaTypeIs(header: string | null, type: string): boolean {
@@ -4561,6 +4784,15 @@ const refreshRevocation = defineCase(
           "case",
           [...revocationRoutes]
         ),
+        // AS-25 (Core 2541) carries the same refresh-revocation duty.
+        "AS-25": capture.attach(
+          allOutcomes("Refresh-family revocation and tokens", "The family's grant and access tokens ended.", [
+            ended,
+            inactive,
+          ]),
+          "case",
+          [...revocationRoutes]
+        ),
         "S10-revocation-9": capture.attach(
           allOutcomes("Disconnect offered as RFC 7009 revocation", "The offered disconnect ended the grant.", [
             acknowledged,
@@ -4574,7 +4806,7 @@ const refreshRevocation = defineCase(
       },
     };
   },
-  ["S10-revocation-9", "P5-1", "P5-2"],
+  ["S10-revocation-9", "P5-1", "P5-2", "AS-25"],
   "per-record"
 );
 
@@ -4682,6 +4914,16 @@ const accessRevocation = defineCase(
           "case",
           [...accessRoutes]
         ),
+        // AS-25 (Core 2541): revoking an access token ends its grants only when no refresh-token family covers them.
+        "AS-25": capture.attach(
+          allOutcomes(
+            "Grants after access-token revocation, with and without a covering family",
+            "The covered grant stayed live and the uncovered grant ended.",
+            [coveredGrantLive, singleGrantEnded]
+          ),
+          "case",
+          [...accessRoutes]
+        ),
         "P5-3": capture.attach(
           allOutcomes(
             "Covered access token, its grant and its sibling family tokens after revocation",
@@ -4720,7 +4962,7 @@ const accessRevocation = defineCase(
       },
     };
   },
-  ["S10-revocation-6", "P5-3", "P5-4"],
+  ["S10-revocation-6", "P5-3", "P5-4", "AS-25"],
   "per-record"
 );
 
@@ -5118,11 +5360,43 @@ const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", a
   const allRecorded = states.every((state) => state === "recorded");
   // A partial result names each grant as recorded or pending and is never complete while one is pending (Core 1827).
   const holds = everyIdentified && result.complete === allRecorded && (answer.status !== 200 || allRecorded);
+  if (!holds) {
+    return observed(
+      "Owner action ending several grants",
+      false,
+      "",
+      "The owner action's result left a requested grant unidentified, or reported the action complete while a grant was not recorded."
+    );
+  }
+  // The action's own report never decides alone: each grant it reports recorded must read back as ended through the
+  // client's lifecycle query, the AS's own assessment of that grant.
+  const issued = [first, second];
+  const readbacks = await Promise.all(
+    issued.map(async (grant, index) => {
+      if (states[index] !== "recorded") {
+        return "pass" as const;
+      }
+      // A confidential client queries with its own authentication; a public client presents the grant's retired refresh
+      // token, which keeps query authority (Core 1713).
+      const credential = family.client.authentication === "public" ? (grant.refresh ?? grant.token) : undefined;
+      const reply = await as.lifecycle(grant.id, credential).catch(() => undefined);
+      return reply
+        ? lifecycleFieldOutcome(lifecycleObservation(reply, grant.id), "read_state", "revoked", "active")
+        : "undecided";
+    })
+  );
+  const readback = combines(readbacks);
+  if (readback === "undecided") {
+    return unresolved(
+      "Lifecycle readback of each grant the owner action reported recorded",
+      "A decoded lifecycle answer with read_state revoked for every grant reported recorded"
+    );
+  }
   return observed(
-    "Owner action ending several grants",
-    holds,
-    "The owner action's result identified each requested grant as recorded or pending and reported complete only when every grant was recorded.",
-    "The owner action's result left a requested grant unidentified, or reported the action complete while a grant was not recorded."
+    "Owner action ending several grants, read back through the lifecycle query",
+    readback === "pass",
+    "The owner action's result identified each requested grant as recorded or pending, reported complete only when every grant was recorded, and each grant reported recorded read back as revoked.",
+    "A grant the owner action reported recorded still read back as active through the lifecycle query."
   );
 });
 
