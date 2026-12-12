@@ -414,6 +414,7 @@ export function renderReview(
     },
     semanticReview: {
       claimRegister: fault === "6.R1069-2" ? ("enforcement" as const) : ("separate" as const),
+      policyRegister: "separate" as const,
       independentRecipient: { preventionPromised: false, restrictionShown: fault !== "AS-56a" },
     },
   };

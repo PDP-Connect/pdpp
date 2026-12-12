@@ -986,6 +986,32 @@ export function verdictOver(
 }
 
 /**
+ * Core 2520 (AS-7c): rendered client claims are bound into the approval artifact and retained evidence WITHOUT being added
+ * to the resolved grant or RS enforcement. The condition holds when the grant read carries no `client_claims` member at any
+ * depth and none of the claim texts; a grant that was not read leaves it unobserved.
+ */
+export function claimsAbsentFrom(name: string, grant: unknown, sent: readonly string[]): Condition {
+  const carriesMember = (value: unknown): boolean =>
+    Array.isArray(value)
+      ? value.some(carriesMember)
+      : typeof value === "object" && value !== null
+        ? Object.entries(value).some(([key, member]) => key === "client_claims" || carriesMember(member))
+        : false;
+  if (grant === undefined || grant === null) {
+    return { name, ok: undefined, observed: undefined, expected: "a grant without the client claims" };
+  }
+  const serialized = JSON.stringify(grant) ?? "";
+  const texts = sent.flatMap((claim) => [claim, claim.normalize("NFC")]).map((claim) => JSON.stringify(claim).slice(1, -1));
+  const leaked = carriesMember(grant) || texts.some((claim) => serialized.includes(claim));
+  return {
+    name,
+    ok: !leaked,
+    observed: leaked ? grant : "no client_claims member and no claim text",
+    expected: "no client_claims member and no claim text",
+  };
+}
+
+/**
  * Core 7.2-10: the approval artifact and the review revision bind the exact claims, attributed to the client. The claims
  * are compared as sent, by code-point equality: Core names no normalization form, so none is imposed. The same request
  * with different claims shows whether the revision and the artifact move with the claims.
@@ -1173,6 +1199,35 @@ export function dataContainerVerdict(
     reading === "distinct",
     "The data container was kept distinct from the other consent categories.",
     "The data container was flattened into one undifferentiated consent surface with the other categories."
+  );
+}
+
+/**
+ * Core 1069, the pair the data-container and claim-register readings leave open: the final owner review keeps the
+ * client's structured policy declarations apart from the protocol-enforced terms. Like the other two, only a reading of
+ * the genuine rendered review decides it; without one the record is Not run.
+ */
+export function policyRegisterVerdict(
+  html: string | undefined,
+  reading: "enforcement" | "separate" | null | undefined
+): AssertionOutcome {
+  if (!html?.trim()) {
+    return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the policy declarations.");
+  }
+  if (reading === undefined || reading === null) {
+    return {
+      outcome: "not-run",
+      reason: reason.input(
+        INPUT.review("human-reading-of-policy-register"),
+        "Human reading of policy register: whether the final owner review keeps the client's structured policy declarations apart from the protocol-enforced terms is read from the page capture, not judged from a difference between HTML elements."
+      ),
+    };
+  }
+  return observed(
+    "Final owner review, independently read",
+    reading === "separate",
+    "The client's policy declarations were kept apart from the protocol-enforced terms.",
+    "The client's policy declarations were presented as protocol-enforced terms."
   );
 }
 
@@ -1937,7 +1992,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
     const code = callback(finished, family.client)?.get("code");
     const reply = code ? await decidingRun(() => client.redeem(code)) : undefined;
-    const grant = reply?.status === 200 ? dataAccessGrant(record(await reply.json()).authorization_details) : undefined;
+    const issued = reply?.status === 200 ? record(await reply.json()) : undefined;
+    const grant = issued ? dataAccessGrant(issued.authorization_details) : undefined;
+    // AS-7c's last arm: the claims stay out of the resolved grant and of what the RS enforces. The RS enforces the grant
+    // its introspection returns, so the token response's grant and the introspected grant are both read for the claims.
+    const issuedToken = issued ? text(issued.access_token) : undefined;
+    const introspection = family.introspect;
+    const rsGrant =
+      issuedToken && introspection ? await decidingRun(async () => record(await introspection(issuedToken))) : undefined;
     const links = grant && record(record(grant.client).client_display);
     // A separate ordinary review that offered neither link, approved and redeemed: its grant must retain neither.
     const absentState = requiredObservation(await decorate(bare, false), noIdentity);
@@ -2092,7 +2154,25 @@ export const AUTHORIZATION_REVIEW_CASES = [
           shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
           review.semanticReview?.claimRegister
         ),
-        "6.R1069-1": dataContainerReading,
+        // Core 1069 names four categories. The data-container reading keeps the data descriptions apart from the other
+        // three, the claim-register reading keeps the client's claims apart from the enforced terms, the grant reads show
+        // the claims were not made enforced terms, and the policy-register reading covers the last pair.
+        "6.R1069-1": joinOutcomes([
+          dataContainerReading,
+          claimRegisterVerdict(
+            review.renderedHtml,
+            shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
+            review.semanticReview?.claimRegister
+          ),
+          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister),
+          judge(
+            [
+              claimsAbsentFrom("resolved grant (token response authorization_details)", grant, claims),
+              claimsAbsentFrom("RS-enforced grant (introspection authorization_details)", rsGrant?.authorization_details, claims),
+            ],
+            "The client's claims were absent from the resolved grant and from the grant the RS enforces."
+          ),
+        ]),
         "6.R1069-2": dataContainerReading,
         // The approval artifact and the retained record.
         "AS-7c": judge(
@@ -2107,6 +2187,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
             inlineName,
             shownClaims,
             clientAttribution,
+            claimsAbsentFrom("resolved grant (token response authorization_details)", grant, claims),
+            claimsAbsentFrom("RS-enforced grant (introspection authorization_details)", rsGrant?.authorization_details, claims),
             ...claimBindingConditions({
               artifact,
               changed: { artifact: changedClaims.artifact, revision: changedClaims.revision },

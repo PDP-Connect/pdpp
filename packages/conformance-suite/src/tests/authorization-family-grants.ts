@@ -28,6 +28,7 @@ import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/re
 import { INPUT, reason } from "../report/verdict.ts";
 import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
 import { pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
+import { joinOutcomes } from "./resource-family-kit.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
 import {
@@ -4704,7 +4705,13 @@ export const AUTHORIZATION_GRANT_CASES = [
         shown === null ? missing(FINAL_REVIEW) : observed("Final owner review", matches, success, failure);
       return {
         byRecord: {
-          "AS-31a": termsPreserved,
+          // The case observes that the retained evidence names terms and a version and binds the requested purpose and
+          // retention. Whether that id names the current request's own terms or the recipient's standing terms, and not
+          // other terms, no route shows: the target publishes no terms identity before consent. That part is stated.
+          "AS-31a": withStatementPart(
+            termsPreserved,
+            "The AS's account of which terms the retained recipient-terms id and version name (the current request's own terms, or the recipient-authorized standing terms) for the approved request. The case observed that the retained consent evidence names an id and version and binds the requested purpose and retention; no route publishes the applicable terms' identity before consent to compare it with."
+          ),
           "AS-31c": envelope,
           // The resolved purpose is shown at final review, and the same purpose is in the grant.
           // Core 1411 and 7.2-8: the approval artifact the owner's review returns binds the same purpose. An artifact the
@@ -5273,6 +5280,61 @@ function instanceCounts(streams: readonly { readonly name?: unknown; readonly in
   return (streams ?? []).map((row) => [row.name, Array.isArray(row.instance_ids) ? row.instance_ids.length : 0]);
 }
 
+/**
+ * Core 2532, the consent-evidence step: the retained consent evidence of a grant approved before a later declaration
+ * records the request-time snapshot and the reviewed digest, and a grant approved after it records another snapshot.
+ */
+async function retainedSnapshotOutcome(
+  family: AuthorizationFamily,
+  seen: {
+    readonly oldGrantId: string | undefined;
+    readonly oldReview: string;
+    readonly requestRevision: string | undefined;
+    readonly laterGrantId: string | undefined;
+    readonly laterReview: string;
+  }
+): Promise<AssertionOutcome> {
+  const read = family.declarationSnapshots;
+  if (!read) {
+    return {
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "declaration-snapshots",
+        "A read of the declaration snapshot each grant's retained consent evidence recorded, through the target's ordinary routes (Core 2532)"
+      ),
+    };
+  }
+  requiredObservation(
+    seen.oldGrantId !== undefined && seen.laterGrantId !== undefined,
+    reason.fixture("issued-grant-observation", "The grant_id of the old and of the later grant")
+  );
+  const old = await decidingRun(async () => (await read(seen.oldGrantId ?? "", seen.oldReview)) ?? null);
+  const later = await decidingRun(async () => (await read(seen.laterGrantId ?? "", seen.laterReview)) ?? null);
+  if (old === null || later === null) {
+    return {
+      outcome: "not-run" as const,
+      reason: reason.fixture(
+        "declaration-snapshots",
+        "The retained consent evidence of both approved grants, readable through the target's owner routes"
+      ),
+    };
+  }
+  const unmet = failedChecks({
+    [`the old grant's consent evidence records the request-time revision (it records ${shownValue(old.grant.version)}, expected ${shownValue(seen.requestRevision)})`]:
+      old.grant.version === seen.requestRevision,
+    [`the old grant's consent evidence records the review the owner approved (it records ${shownValue(old.grant.reviewDigest)}, expected ${shownValue(seen.oldReview)})`]:
+      old.grant.reviewDigest === seen.oldReview,
+    "the old grant's consent evidence records a snapshot digest other than the later grant's":
+      old.grant.digest.length > 0 && old.grant.digest !== later.grant.digest,
+  });
+  return observed(
+    "Retained consent evidence of the grant approved before and of the grant approved after the later declaration",
+    unmet.length === 0,
+    "The old grant's consent evidence retains the request-time snapshot the owner reviewed.",
+    withUnmet("The old grant's consent evidence did not retain the request-time snapshot.", unmet)
+  );
+}
+
 async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
   const client = await oauth(family);
   const detail = selection({ ...continuous, streams: [{ ...plain, fields: ["*"] }] });
@@ -5353,9 +5415,18 @@ async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
     "A later declaration did not substitute for the request snapshot or widen the old grant.",
     withUnmet("A later declaration changed the pending review, issued grant, or refreshed result.", unmet)
   );
+  // Core 2532 ends in consent evidence: the snapshot the old grant's retained consent evidence records is the
+  // request-time one the owner reviewed, not the later declaration the next grant was issued under.
+  const consentEvidence = await retainedSnapshotOutcome(family, {
+    oldGrantId: text(oldGrant.grant_id),
+    oldReview: oldReview.revision,
+    requestRevision,
+    laterGrantId: text(newGrant.grant_id),
+    laterReview: issued.review.revision,
+  });
   return {
     byRecord: {
-      "AS-16a": verdict,
+      "AS-16a": joinOutcomes([verdict, consentEvidence]),
       "AS-16b": verdict,
       // The grant names the snapshot it was consented and issued under: the request-time revision for the
       // grant made before the later declaration, and the later revision for the grant made after it.
