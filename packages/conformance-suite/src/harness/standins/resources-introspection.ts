@@ -387,6 +387,12 @@ export interface IntrospectionOptions {
   readonly positiveCacheSeconds?: number | undefined;
   readonly separated: () => boolean;
   readonly separatedFault: SeparatedResourceFault | undefined;
+  /**
+   * Model a co-located server's persisted-state reader (Core 1477): a 0.1.0 grant with no `required_fields` on any
+   * StreamGrant is the pre-lock shape, refused 401 `authorization_state.unsupported_legacy_shape` before the RS floor
+   * check. Without it the grant reaches that check (the seeded fault for 8.L2419a).
+   */
+  readonly persistedReader?: boolean | undefined;
   /** Every instance the store holds, which is also every owner handle. */
   readonly stored: readonly string[];
   readonly verifiedJwt: (token: string, now: number) => Json | undefined;
@@ -690,6 +696,18 @@ export async function startIntrospection(options: IntrospectionOptions): Promise
       return refusal(400, "invalid_request_error", "invalid_request", "Invalid sparse fieldset.", {}, "fields");
     }
     const streams = rows(grant.streams).map(object);
+    if (
+      options.persistedReader &&
+      streams.length > 0 &&
+      streams.every((entry) => entry.required_fields === undefined)
+    ) {
+      return refusal(
+        401,
+        "authentication_error",
+        "authorization_state.unsupported_legacy_shape",
+        "Persisted authorization state does not match a supported shape."
+      );
+    }
     const requested = STREAM_PATH.exec(exchange.path)?.groups?.stream;
     const stream =
       requested === undefined ? undefined : streams.find(({ name }) => name === decodeURIComponent(requested));
