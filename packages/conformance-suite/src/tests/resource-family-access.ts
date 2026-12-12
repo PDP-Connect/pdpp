@@ -973,7 +973,7 @@ export async function expansionBeforeDeclaration(
 }
 
 /** The owner's half of Core 2334: a single-record owner read expands a relation the owner's own metadata declares. */
-async function ownerSingleExpansion(family: ResourcesFamily): Promise<AssertionOutcome> {
+export async function ownerSingleExpansion(family: ResourcesFamily): Promise<AssertionOutcome> {
   const seen = new Observation("Owner single-record read with expand[]", true);
   const stream = family.fixture.cast.streams.primary;
   const owner = family.ownerToken;
