@@ -11718,16 +11718,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#list-records",
     applicability: "a record list or sync compares instance IDs or canonical keys",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "statement",
-        reason:
-          "Code-point ordering of instance identifiers must be stated from the product's comparison: the product mints those identifiers, so no pair can be arranged that separates code-point from UTF-16 order. Key order is observed.",
-      },
-    },
-    caseIds: ["RS-33/list-orders-exact-instants"],
-    gapNote:
-      "An ascending client list breaks an instant tie using two canonical keys whose code-point order differs from UTF-16 code-unit order. The fixture does not require such a pair of instance IDs. Owner reads, sync and descending order remain unobserved.",
+    caseIds: [],
   },
   {
     clauseId: "8.12-33",
