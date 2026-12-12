@@ -165,6 +165,9 @@ export const WIRE_BODY_LIMIT = 8192;
 export interface AssertionEvidence {
   /** True on an observation the harness added after the verdict was decided; absent on the verdict's own. */
   readonly appended?: true;
+  /** Scope supplied by the observation's recorder. Target is the assessment subject ID. */
+  readonly binding?: Readonly<{ observationId: string; role: Role; target: string }> &
+    ({ readonly recordId: string; readonly caseId?: never } | { readonly caseId: string; readonly recordId?: never });
   readonly observation: string;
   readonly source: string;
 }
@@ -1081,9 +1084,20 @@ function samePlannedCondition(value: unknown, scheduled: CoreCondition): boolean
 const redactedEvidence = (evidence: readonly AssertionEvidence[] | undefined): readonly AssertionEvidence[] =>
   (evidence ?? [])
     .filter(({ source, observation }) => nonblankText(source) && nonblankText(observation))
-    .map(({ source, observation }) => ({
+    .map(({ source, observation, binding, appended }) => ({
       source: redactCredentials(source),
       observation: redactCredentials(observation),
+      ...(appended && { appended }),
+      ...(binding && {
+        binding: {
+          ...(binding.recordId === undefined
+            ? { caseId: redactCredentials(binding.caseId) }
+            : { recordId: redactCredentials(binding.recordId) }),
+          role: binding.role,
+          target: redactCredentials(binding.target),
+          observationId: redactCredentials(binding.observationId),
+        },
+      }),
     }));
 
 /** A stopped case, with every credential it could carry redacted from its reason and the evidence it quotes. */
@@ -1134,7 +1148,12 @@ function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): 
       reason: reason.suiteError(problem),
     };
   }
-  const result = privateFailureAssertion(reported);
+  const observation = reported.observation;
+  const result = privateFailureAssertion(
+    observation?.evidence
+      ? { ...reported, observation: { ...observation, evidence: redactedEvidence(observation.evidence) } }
+      : reported
+  );
   if (isUndecidedOutcome(result)) {
     return redactedStop(result);
   }
@@ -1310,7 +1329,12 @@ export function buildAssessmentReport({
   const records = catalogueOrder([...decided, ...unclaimed]);
   const reportAssertions = publishedAssertions(entries, decided);
   const roles = new Set(entries.map(({ record }) => record.role).filter(isCoreRole));
-  const processingProfileClaim = processingSupport && profileClaimReceipt(processingSupport);
+  const processingProfileClaim = processingSupport && {
+    ...profileClaimReceipt(processingSupport),
+    ...(processingSupport.procedureScopes && {
+      procedureScopes: processingSupport.procedureScopes.map(({ caseId, role, target }) => ({ caseId, role, target })),
+    }),
+  };
   const section9Procedures = buildSection9ProcedureEvidence(roles, processingSupport, reviewEvidence).map(
     ({ id, kind, verdict, reasons, evidenceByRole, applicableWhen, sourcedAbsence }) => ({
       id,
@@ -1407,7 +1431,10 @@ export interface CaseObservation extends ObservationProvenance {
 }
 
 // An assertion may describe its deployment even when the source supplied no classification.
-type AssessmentObservation = Pick<Partial<CaseObservation>, "kind" | "deployment">;
+type AssessmentObservation = Pick<Partial<CaseObservation>, "kind" | "deployment"> & {
+  /** Independently recorded observations, separate from the case's citations supporting its verdict. */
+  readonly evidence?: readonly AssertionEvidence[];
+};
 
 export type CaseScope =
   | { readonly requirementId: string; readonly clauseId?: never }

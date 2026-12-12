@@ -359,7 +359,7 @@
           "HD-report-3": "pass",
           "HD-test-1": "incomplete",
           "HD-test-2": "incomplete",
-          "IR-report-2": "pass",
+          "IR-report-2": "incomplete",
           "O9a-1": "incomplete"
         }
       }
@@ -499,7 +499,7 @@
           "HD-report-3": "pass",
           "HD-test-1": "incomplete",
           "HD-test-2": "pass",
-          "IR-report-2": "pass",
+          "IR-report-2": "incomplete",
           "O9a-1": "fail"
         }
       }
@@ -555,7 +555,7 @@
           "HD-report-3": "pass",
           "HD-test-1": "incomplete",
           "HD-test-2": "fail",
-          "IR-report-2": "pass",
+          "IR-report-2": "incomplete",
           "O9a-1": "fail"
         }
       }
@@ -779,7 +779,7 @@
           "HD-report-3": "pass",
           "HD-test-1": "incomplete",
           "HD-test-2": "incomplete",
-          "IR-report-2": "pass",
+          "IR-report-2": "incomplete",
           "O9a-1": "incomplete"
         }
       }

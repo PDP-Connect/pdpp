@@ -517,6 +517,10 @@ node --import tsx scripts/check-expectations.ts /absolute/path/outside/checkout/
 
 The publisher and collection-runtime roles have no server to run against, so the suite ships synthetic reference documents for them: a runtime's emitted records, a conformance report, a registry entry and a profile publisher's observation files. Each has a conforming document and twins that each break one rule. [PUBLISHER-RECORDS.md](PUBLISHER-RECORDS.md) lists the 72 records of these roles and how each ends (a check, a statement the publisher signs, a permission, or a maintainers' row). The checks read a document offline and never say that a product conforms; a pass against a reference document shows only that the check works.
 
+IR-report-1 checks the observation taxonomy of the supplied disclosure rows. Subcase coverage is checked separately by HD-test-1. IR-report-2 leaves pending or unobserved disclosure assertions incomplete and fails a pass that contradicts the observations.
+
+To support a case or capability marked Not applicable, cite a distinct observation with a binding that names the record or deciding case, role, assessment subject ID and observation ID. A Not applicable case can carry separately recorded evidence in `observation.evidence`. Its verdict citations and its absent-path summaries cannot supply that evidence by themselves. For processing procedures, the adapter's profile inventory can supply `procedureScopes` naming the covered procedure, role and subject. The assessment records those scopes alongside the source digest the procedure cites.
+
 ```sh
 cd packages/conformance-suite
 pnpm conformance:publisher-references          # every document against targets/publisher-reference.expected.json

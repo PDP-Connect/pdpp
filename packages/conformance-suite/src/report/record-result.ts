@@ -17,7 +17,7 @@ import type { ImplementationStatement } from "../requirements/declared-outcomes.
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import type { StatementAnswer, StatementAnswerStatus } from "../requirements/statements.ts";
 import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
-import type { profileClaimReceipt } from "./profile-scope.ts";
+import type { ProcessingSupportEvidence, profileClaimReceipt } from "./profile-scope.ts";
 import type {
   AccountModel,
   AssessedAssertion,
@@ -121,7 +121,8 @@ export interface AssessmentReport {
   readonly exitCode: 0 | 1 | 2;
   readonly implementationStatement?: ImplementationStatement;
   readonly may: readonly AssessedAssertion[];
-  readonly processingProfileClaim?: ReturnType<typeof profileClaimReceipt>;
+  readonly processingProfileClaim?: ReturnType<typeof profileClaimReceipt> &
+    Pick<ProcessingSupportEvidence, "procedureScopes">;
   /** One entry per record of the catalogue. A role the subject does not claim is Not applicable `role:<role>`. */
   readonly records: readonly RecordResult[];
   readonly refused?: readonly RefusedStatement[];

@@ -118,7 +118,21 @@
       }
     },
     "processingProfileClaim": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "procedureScopes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["caseId", "role", "target"],
+            "properties": {
+              "caseId": { "type": "string", "minLength": 1 },
+              "role": { "type": "string", "minLength": 1 },
+              "target": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
     },
     "signedStatements": {
       "type": "array",
@@ -267,6 +281,18 @@
         "type": "object",
         "required": ["observation", "source"],
         "properties": {
+          "binding": {
+            "type": "object",
+            "required": ["observationId", "role", "target"],
+            "oneOf": [{ "required": ["recordId"] }, { "required": ["caseId"] }],
+            "properties": {
+              "recordId": { "type": "string", "minLength": 1 },
+              "caseId": { "type": "string", "minLength": 1 },
+              "observationId": { "type": "string", "minLength": 1 },
+              "role": { "type": "string", "minLength": 1 },
+              "target": { "type": "string", "minLength": 1 }
+            }
+          },
           "observation": {
             "type": "string"
           },
@@ -342,7 +368,8 @@
             ],
             "properties": {
               "kind": { "$ref": "#/$defs/observationKind" },
-              "deployment": { "$ref": "#/$defs/deploymentObservation" }
+              "deployment": { "$ref": "#/$defs/deploymentObservation" },
+              "evidence": { "$ref": "#/$defs/evidence" }
             }
           },
           "reason": {

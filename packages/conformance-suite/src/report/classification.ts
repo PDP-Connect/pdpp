@@ -96,6 +96,7 @@ const OBSERVATION_KINDS = new Set(["protocol-visible", "adapter-observed"]);
 /**
  * An assessment (version 3, `assessment.json`). Each Section 9 case outcome in a claimed role's scenario must carry its
  * observation kind. Cases and observed review procedures must agree with their registered kinds.
+ * IR-report-1 checks the taxonomy of rows present. HD-test-1 checks listed subcase execution.
  */
 function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array) {
   if (object(document.spec).sha256 !== SPEC_SOURCE.sha256) {

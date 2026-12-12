@@ -226,6 +226,7 @@ function claimRecordPass(record: AssessmentDocument["records"][number]) {
 /** The reference checks inspect the same document shape a run publishes. */
 function conformingAssessment() {
   const roles = new Set(["client", "authorization-server", "resource-server"] as const);
+  const target = "reference-deployment";
   const sourceSha256 = sha256("empty processing inventory");
   const section9Procedures = buildSection9ProcedureEvidence(roles, { profiles: [], source: "fixture inventory" }).map(
     ({ id, kind, applicableWhen, evidenceByRole, sourcedAbsence }) => ({
@@ -260,15 +261,22 @@ function conformingAssessment() {
     caseId: "RS-2/O6-fresh-owner-grant-uses-own-recipient",
     requirement: { id: "O6-1" },
     observation: { kind: "protocol-visible", deployment: clone(DEPLOYMENT) },
+    evidence: [{ source: "fixture response", observation: "The fresh grant names its owner's recipient." }],
     outcome: "pass",
   };
-  const evidence = [{ source: "fixture inventory", observation: "The registered profile inventory is empty." }];
+  const evidence = [
+    {
+      source: "fixture inventory",
+      observation: "The registered profile inventory is empty.",
+      binding: { recordId: "O9a-2", role: "client", target, observationId: "empty-profile-inventory" },
+    },
+  ];
   const absence = {
     caseId: "CL-31/O9a-learned-parameters",
     requirement: { id: "O9a-2" },
     condition: requirementRecord("O9a-2").trigger,
     evidence,
-    observation: { kind: "protocol-visible", deployment: clone(DEPLOYMENT) },
+    observation: { kind: "protocol-visible", deployment: clone(DEPLOYMENT), evidence },
     outcome: "not-applicable",
   };
   const record = (id: string, caseId: string, verdict: string) => ({
@@ -281,16 +289,24 @@ function conformingAssessment() {
   return {
     assessmentVersion: "3",
     spec: SPEC_SOURCE,
+    subject: { id: target, limits: [], version: "1" },
     records: [
       record("C2-4", cessation.caseId, "pass"),
       record("C8-3", backup.caseId, "pass"),
       record("O9a-2", absence.caseId, "not-applicable"),
     ],
-    required: [{ ...cessation, evidence }, backup, absence, disclosure],
+    required: [cessation, backup, absence, disclosure],
     should: [],
     may: [],
     section9Procedures,
-    processingProfileClaim: { status: "declared", sourceSha256, profiles: [] },
+    processingProfileClaim: {
+      status: "declared",
+      sourceSha256,
+      profiles: [],
+      procedureScopes: section9Procedures.flatMap(({ id, sourcedAbsence, evidenceByRole }) =>
+        sourcedAbsence ? evidenceByRole.map(({ role }) => ({ caseId: id, role, target })) : []
+      ),
+    },
   };
 }
 

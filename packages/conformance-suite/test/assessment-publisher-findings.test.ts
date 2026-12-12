@@ -7,19 +7,23 @@ import { classificationStatus } from "../src/publisher/finding.ts";
 import { proceduresInScope } from "../src/publisher/report-scope.ts";
 import { inspectReportVerdicts } from "../src/publisher/report-verdicts.ts";
 import { inspectReportClassification } from "../src/report/classification.ts";
+import { buildAssessmentReport } from "../src/report/result.ts";
 import { section9ProcedureById } from "../src/report/section9-scenarios.ts";
-import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
+import { type Role, SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 
 const as = "authorization-server";
 const client = "client";
+const target = "fixture-product";
 const noRole = (role: string, id: string) => ({
   record: { id },
   state: "not-applicable",
   basis: { code: `role:${role}`, role },
 });
 const assessment = (fields: Record<string, unknown>) =>
-  Buffer.from(JSON.stringify({ assessmentVersion: "3", spec: SPEC_SOURCE, records: [], ...fields }));
+  Buffer.from(
+    JSON.stringify({ assessmentVersion: "3", spec: SPEC_SOURCE, subject: { id: target }, records: [], ...fields })
+  );
 const finding = (rule: string, fields: Record<string, unknown>) => {
   const result = inspectReportVerdicts(assessment(fields)).findings.find((entry) => entry.rule === rule);
   assert.ok(result, rule);
@@ -45,7 +49,16 @@ test("HD-test-1 leaves a pending mandatory review incomplete", () => {
 
 test("C7-2 requires both procedures and every named role", () => {
   const pin = "a".repeat(64);
-  const claim = { status: "declared", sourceSha256: pin, profiles: [] };
+  const claim = {
+    status: "declared",
+    sourceSha256: pin,
+    profiles: [],
+    procedureScopes: [
+      { caseId: "C7.each-supported-profile", role: as, target },
+      { caseId: "C7.each-supported-profile", role: client, target },
+      { caseId: "C7.owner-stop-time", role: as, target },
+    ],
+  };
   const protocol = {
     id: "C7.each-supported-profile",
     verdict: "not-applicable",
@@ -157,6 +170,7 @@ const applicability = requirementRecord("O9a-2").trigger;
 const observedAbsence = {
   source: "fixture inventory",
   observation: "No registered processing profiles are supported.",
+  binding: { recordId: "O9a-2", role: client as Role, target, observationId: "inventory-observation" },
 };
 const inapplicableCase = {
   caseId: "CL-31/O9a-learned-parameters",
@@ -165,24 +179,224 @@ const inapplicableCase = {
   condition: applicability,
   evidence: [observedAbsence],
 };
-const inventoryObservation = { caseId: "inventory", outcome: "pass", evidence: [observedAbsence] };
+const inventoryObservation = {
+  caseId: "inventory",
+  requirement: inapplicableCase.requirement,
+  outcome: "pass",
+  evidence: [observedAbsence],
+};
 
-test("HD-test-2 refuses another record's trigger", () => {
-  const forged = { ...inapplicableCase, condition: requirementRecord("C7-2").trigger };
-  const result = finding("HD-test-2", { required: [inventoryObservation, forged] });
-  assert.equal(result.status, "fail");
-  assert.ok(result.reason.includes("condition"), result.reason);
-  assert.equal(finding("HD-test-2", { required: [inventoryObservation, inapplicableCase] }).status, "pass");
+const disclosureCase = {
+  caseId: "RS-2/O6-fresh-owner-grant-uses-own-recipient",
+  requirement: { id: "O6-1" },
+  outcome: "pass",
+  observation: { kind: "protocol-visible" },
+  evidence: [{ source: "case exchange", observation: "The request used the owner's recipient." }],
+};
+const procedureId = "O9a.supported-profile";
+const procedurePin = "a".repeat(64);
+const waivedProcedure = {
+  id: procedureId,
+  verdict: "not-applicable",
+  applicableWhen: section9ProcedureById(procedureId)?.condition,
+  sourcedAbsence: { sourceSha256: procedurePin },
+  evidenceByRole: [{ role: client, outcome: "not-applicable" }],
+};
+const procedureScope = { caseId: procedureId, role: client as Role, target };
+const inventoryFor = (scope: Partial<typeof procedureScope>) => ({
+  status: "declared",
+  sourceSha256: procedurePin,
+  profiles: [],
+  procedureScopes: [{ ...procedureScope, ...scope }],
 });
+const legacyEvidence = { source: observedAbsence.source, observation: observedAbsence.observation };
+const observationFrom = (binding: Partial<typeof observedAbsence.binding>) => ({
+  ...inventoryObservation,
+  evidence: [{ ...observedAbsence, binding: { ...observedAbsence.binding, ...binding } }],
+});
+const separateObservation = {
+  ...inapplicableCase,
+  observation: { kind: "protocol-visible", evidence: [observedAbsence] },
+};
+const caseBoundObservation = {
+  ...observedAbsence,
+  binding: { caseId: inventoryObservation.caseId, role: client, target, observationId: "inventory-observation" },
+};
+const discovery = { ...observedAbsence, binding: { ...observedAbsence.binding, observationId: "discovery" } };
+const refusal = {
+  ...observedAbsence,
+  source: "fixture refusal",
+  observation: "The operation was refused.",
+  binding: { ...observedAbsence.binding, observationId: "refusal" },
+};
+const narrowPath = {
+  ...inapplicableCase,
+  condition: { coreLine: 2694, condition: "A narrower path exercised by this case" },
+  absentPath: { path: "fixture path", gap: "Observe the other paths", discovery, refusal },
+};
+const narrowEvidence = { ...inventoryObservation, evidence: [discovery, refusal] };
+const declaredPass = { record: inapplicableCase.requirement, state: "selected", verdict: "pass" };
 
-test("HD-test-2 refuses evidence absent from assessment observations", () => {
-  const required = [
-    { ...inventoryObservation, evidence: [{ ...observedAbsence, source: "other source" }] },
-    inapplicableCase,
-  ];
-  const result = finding("HD-test-2", { required });
-  assert.equal(result.status, "fail");
-  assert.ok(result.reason.includes("evidence"), result.reason);
+for (const [rule, state, expected, fields] of [
+  [
+    "HD-test-2",
+    "independent evidence bound to the record, role and target",
+    "pass",
+    { required: [inventoryObservation, inapplicableCase] },
+  ],
+  [
+    "HD-test-2",
+    "independent evidence bound to the deciding case",
+    "pass",
+    {
+      required: [
+        { ...inventoryObservation, evidence: [caseBoundObservation] },
+        { ...inapplicableCase, evidence: [caseBoundObservation] },
+      ],
+    },
+  ],
+  ["HD-test-2", "case's independently recorded evidence", "pass", { required: [separateObservation] }],
+  [
+    "HD-test-2",
+    "evidence borrowed from another record",
+    "fail",
+    { required: [{ ...inventoryObservation, requirement: { id: "C7-2" } }, inapplicableCase] },
+  ],
+  [
+    "HD-test-2",
+    "self-listed discovery and refusal",
+    "fail",
+    { required: [{ ...inapplicableCase, absentPath: { discovery: observedAbsence, refusal: observedAbsence } }] },
+  ],
+  ["HD-test-2", "verdict citation alone", "fail", { required: [inapplicableCase] }],
+  ["HD-test-2", "evidence for another role", "fail", { required: [observationFrom({ role: as }), inapplicableCase] }],
+  [
+    "HD-test-2",
+    "evidence for another target",
+    "fail",
+    { required: [observationFrom({ target: "other-product" }), inapplicableCase] },
+  ],
+  [
+    "HD-test-2",
+    "evidence naming another observation",
+    "fail",
+    { required: [observationFrom({ observationId: "other-observation" }), inapplicableCase] },
+  ],
+  [
+    "HD-test-2",
+    "older evidence without binding",
+    "incomplete",
+    { required: [{ ...inapplicableCase, evidence: [legacyEvidence] }] },
+  ],
+  ["HD-test-2", "narrower path with bound discovery and refusal", "pass", { required: [narrowEvidence, narrowPath] }],
+  ["HD-test-2", "narrower path with self-listed discovery and refusal", "fail", { required: [narrowPath] }],
+  [
+    "HD-test-2",
+    "another record's Core trigger",
+    "fail",
+    { required: [inventoryObservation, { ...inapplicableCase, condition: requirementRecord("C7-2").trigger }] },
+  ],
+  [
+    "HD-test-2",
+    "older report shape",
+    "incomplete",
+    { assessmentVersion: "2", required: [inventoryObservation, inapplicableCase] },
+  ],
+  ["IR-report-2", "observed disclosure", "pass", { required: [disclosureCase] }],
+  [
+    "IR-report-2",
+    "not-run disclosure with context evidence",
+    "incomplete",
+    { required: [{ ...disclosureCase, outcome: "not-run" }] },
+  ],
+  ["IR-report-2", "pending disclosure", "incomplete", { required: [{ ...disclosureCase, outcome: "pending" }] }],
+  ["IR-report-2", "disclosure with no evidence", "incomplete", { required: [{ ...disclosureCase, evidence: [] }] }],
+  [
+    "IR-report-2",
+    "disclosure with no observation kind",
+    "incomplete",
+    { required: [{ ...disclosureCase, observation: undefined }] },
+  ],
+  [
+    "IR-report-2",
+    "disclosure with malformed evidence",
+    "incomplete",
+    { required: [{ ...disclosureCase, evidence: [{ source: "fixture" }] }] },
+  ],
+  [
+    "IR-report-2",
+    "disclosure procedure with a pending role",
+    "incomplete",
+    {
+      required: [disclosureCase],
+      section9Procedures: [
+        { ...waivedProcedure, verdict: "not-run", evidenceByRole: [{ role: client, outcome: "pending" }] },
+      ],
+    },
+  ],
+  [
+    "IR-report-2",
+    "narrower path beside a deciding pass",
+    "pass",
+    {
+      records: [declaredPass],
+      required: [
+        { ...narrowEvidence, caseId: "CL-31/O9a-other-path", observation: { kind: "protocol-visible" } },
+        narrowPath,
+      ],
+    },
+  ],
+  [
+    "O9a-1",
+    "inventory scope binds the procedure, role and target",
+    "pass",
+    { section9Procedures: [waivedProcedure], processingProfileClaim: inventoryFor({}) },
+  ],
+  [
+    "O9a-1",
+    "inventory scope names another procedure",
+    "incomplete",
+    { section9Procedures: [waivedProcedure], processingProfileClaim: inventoryFor({ caseId: "C7.owner-stop-time" }) },
+  ],
+  [
+    "O9a-1",
+    "inventory scope names another role",
+    "incomplete",
+    { section9Procedures: [waivedProcedure], processingProfileClaim: inventoryFor({ role: as }) },
+  ],
+  [
+    "O9a-1",
+    "inventory scope names another target",
+    "incomplete",
+    { section9Procedures: [waivedProcedure], processingProfileClaim: inventoryFor({ target: "other-product" }) },
+  ],
+] as const) {
+  test(`${rule} / ${state} / ${expected}`, () => {
+    const result = finding(rule, fields);
+    assert.equal(result.status, expected, result.reason);
+  });
+}
+
+test("the assessment writer carries observation bindings and the independent inventory scope", () => {
+  assert.ok(applicability.kind !== "unconditional");
+  const plan = [{ caseId: inapplicableCase.caseId, requirement: requirementRecord("O9a-2") }];
+  const page = buildAssessmentReport({
+    subject: { id: target, limits: [], version: "1" },
+    plan,
+    results: [
+      {
+        caseId: inapplicableCase.caseId,
+        condition: applicability,
+        outcome: "not-applicable",
+        evidence: [observedAbsence],
+        observation: { kind: "protocol-visible", evidence: [observedAbsence] },
+      },
+    ],
+    processingSupport: { source: "fixture inventory", profiles: [], procedureScopes: [procedureScope] },
+  });
+  const fields = JSON.parse(JSON.stringify(page));
+  assert.equal(finding("HD-test-2", fields).status, "pass");
+  assert.equal(finding("O9a-1", fields).status, "pass");
 });
 
 test("O9a-1 uses O9a alone even when O9 has a broken outcome", () => {
@@ -237,9 +451,16 @@ test("HD-test-1 leaves a procedure waived without its assessment inventory incom
   }));
   const fields = { records: [noRole(client, "C2-4"), noRole("resource-server", "O6-1")], section9Procedures };
   assert.equal(finding("HD-test-1", fields).status, "incomplete");
+  const claim = { status: "declared", sourceSha256: pin, profiles: [] };
+  assert.equal(finding("HD-test-1", { ...fields, processingProfileClaim: claim }).status, "incomplete");
   assert.equal(
-    finding("HD-test-1", { ...fields, processingProfileClaim: { status: "declared", sourceSha256: pin, profiles: [] } })
-      .status,
+    finding("HD-test-1", {
+      ...fields,
+      processingProfileClaim: {
+        ...claim,
+        procedureScopes: [{ caseId: id, role: as, target }],
+      },
+    }).status,
     "pass"
   );
 });
