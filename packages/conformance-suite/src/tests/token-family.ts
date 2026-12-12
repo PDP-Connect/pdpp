@@ -5182,7 +5182,7 @@ const ownerDisplayDeletionDate = defineCase(
         reason.fixture("delivered-erasure-instruction", "The erasure instruction in the grant's lifecycle answer")
       );
       const beforeReceipt = needed(
-        await observe(first.id),
+        await observe(first.id, "before-receipt"),
         reason.fixture("owner-page-before-receipt", "The owner's page after delivery and before any received report")
       );
       const recoveryReply = await as.exchange([{ type: RECOVERY, grant_ids: [first.id] }]);
@@ -5203,13 +5203,13 @@ const ownerDisplayDeletionDate = defineCase(
         reply.decoded && reply.bound && reply.answer?.error === undefined;
       const received = await report(deliveredAt);
       const afterReceipt = needed(
-        accepted(received) ? await observe(first.id) : undefined,
+        accepted(received) ? await observe(first.id, "after-receipt") : undefined,
         reason.fixture("owner-page-after-receipt", "An accepted received report and the owner's page after it")
       );
       const repeatedAt = new Date(Math.max(Date.now(), Date.parse(deliveredAt) + 1000)).toISOString();
       const repeated = await report(repeatedAt);
       const afterRepeat = needed(
-        accepted(repeated) ? await observe(first.id) : undefined,
+        accepted(repeated) ? await observe(first.id, "after-repeat") : undefined,
         reason.fixture("owner-page-after-repeat", "An accepted second received report and the owner's page after it")
       );
       return { beforeReceipt, deliveredAt, afterReceipt, repeatedAt, afterRepeat };

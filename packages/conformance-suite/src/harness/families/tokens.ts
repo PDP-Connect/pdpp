@@ -306,15 +306,18 @@ export interface OwnerEndedGrantView {
   };
 }
 
+/** When in the run the owner's page is read: after delivery and before any receipt, after the first receipt, after a repeat. */
+export type OwnerDeletionDateMoment = "before-receipt" | "after-receipt" | "after-repeat";
+
 /**
  * The owner's own page and the server's owner answer for one grant's erasure instruction, read at the same moment.
  * Read-only: the page is opened and read, nothing on it is chosen.
  */
 export interface OwnerDeletionDateView {
-  /** The grant's `deletion_due_by` in the server's owner answer, exactly as served; absent when the answer has none. */
-  readonly ps?: string;
   /** The owner's page as rendered, for the suite to read the grant's erasure entry from. */
   readonly html: string;
+  /** The grant's `deletion_due_by` in the server's owner answer, exactly as served; absent when the answer has none. */
+  readonly ps?: string;
 }
 
 /** Shape-only facts from already captured ordinary issuer observations. Never supply a bearer or raw claim. */
@@ -438,8 +441,14 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly metadataUrl: string;
   /** Read the owner's own grants page for a grant that ended on its own; null when the page shows no entry for it. */
   readonly observeOwnerEndedGrant?: (grantId: string) => Promise<OwnerEndedGrantView | null>;
-  /** Read the owner's page and the server's raw deletion date for a grant's erasure instruction; null when the page is unreachable. */
-  readonly observeOwnerDeletionDate?: (grantId: string) => Promise<OwnerDeletionDateView | null>;
+  /**
+   * Read the owner's page and the server's raw deletion date for a grant's erasure instruction; null when the page is
+   * unreachable. `moment` names the read, so each capture is kept under its own name for the verdict to cite.
+   */
+  readonly observeOwnerDeletionDate?: (
+    grantId: string,
+    moment: OwnerDeletionDateMoment
+  ) => Promise<OwnerDeletionDateView | null>;
   /** Read the receipt stage, receipt time and deletion date the owner is shown for a grant's erasure instruction. Null when the owner's view carries no entry for the grant. */
   readonly observeOwnerReceiptView?: (grantId: string) => Promise<OwnerReceiptView | null>;
   /** Capture the owner's displayed confirmation for the selected synthetic grant after an owner delete. */
