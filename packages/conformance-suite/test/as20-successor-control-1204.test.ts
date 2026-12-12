@@ -74,10 +74,11 @@ async function run(blankFirstRead: boolean) {
 }
 
 describe("AS-20 successor control is a decoded record list", () => {
-  it("withholds a family verdict when only the access credentials are observed after reuse", async () => {
+  // The family verdict needs the successor refresh token refused too, not only the access credentials (Core 2536);
+  // adapter-hook-proofs fails a stand-in that still redeems it (refresh-reuse-spares-successor-refresh-token).
+  it("passes once the access credentials and the successor refresh token are all refused after reuse", async () => {
     const result = await run(false);
-    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
-    assert.ok(legacyDetail(result).includes("successor refresh"));
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
 
   it("is not verified when the successor's pre-replay read is a blank 200", async () => {

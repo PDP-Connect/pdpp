@@ -1509,4 +1509,9 @@ export const HOOKED_DISCRIMINATION_MATRIX: readonly {
     defect: "refresh-reuse-keeps-family-alive",
     adapter: "refreshable",
   },
+  {
+    caseId: "AS-20/refresh-reuse-revokes-the-family",
+    defect: "refresh-reuse-spares-successor-refresh-token",
+    adapter: "refreshable",
+  },
 ];
