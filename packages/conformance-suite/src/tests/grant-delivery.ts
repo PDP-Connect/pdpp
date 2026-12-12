@@ -26,9 +26,13 @@ function grantsFrom(body: unknown): readonly Record<string, unknown>[] | undefin
   return entries.map((entry) => normalizeGrant(object(entry.grant)));
 }
 
+/**
+ * Core 7.3-1: one `authorization_details` element per covered grant. A grant-lifecycle detail describes the token's
+ * lifecycle access, not a covered data grant, so it is not counted; any other element beyond the expected grants is.
+ */
 export function oauthResultCoversEachExpectedGrant(body: unknown, expectedCount: number): boolean {
   const details = object(body).authorization_details;
-  return Array.isArray(details) && details.length === expectedCount;
+  return Array.isArray(details) && details.filter((entry) => object(entry).type !== RECOVERY).length === expectedCount;
 }
 
 function sameGrants(
