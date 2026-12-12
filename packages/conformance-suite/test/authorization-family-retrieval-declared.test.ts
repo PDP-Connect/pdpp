@@ -20,11 +20,32 @@ const declared = (ids: readonly string[]): TargetDeclarations => ({
   inapplicable: ids.map((recordId) => ({ recordId, condition: CONDITIONS[recordId] ?? retrieving, evidence })),
 });
 
+// Since d5d90bb1e a declaration alone does not select Not applicable: the case also needs the run's own
+// measurement that requests naming a declaration by URL were refused and the listener heard no fetch.
+const noRetrieval = {
+  declarations: {
+    pointerProbe: async () => ({
+      controlHits: 1,
+      fetches: 0,
+      requests: [
+        {
+          carrier: "authorization request parameter",
+          method: "GET",
+          path: "/authorize",
+          status: 400,
+          answer: "invalid_request",
+        },
+      ],
+      url: "https://declarations.fixture.invalid/client.json",
+    }),
+  },
+};
+
 const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === CASE_ID);
 
 test("a target that declares no declaration retrieval is Not applicable on every retrieval record", async () => {
   assert.ok(testCase);
-  const result = await testCase.run({} as never, { declarations: declared(IDS) } as never);
+  const result = await testCase.run(noRetrieval as never, { declarations: declared(IDS) } as never);
   assert.ok("byRecord" in result);
   assert.deepEqual(Object.keys(result.byRecord).sort(), [...IDS].sort());
   for (const outcome of Object.values(result.byRecord)) {
@@ -44,7 +65,7 @@ test("one record without a standing declaration, or a retrieval control the targ
     },
   };
   // The audit needs the declarations control, so a target without one stops the case; it is not excused.
-  await assert.rejects(testCase.run({} as never, { declarations: declared(IDS.slice(1)) } as never));
+  await assert.rejects(testCase.run(noRetrieval as never, { declarations: declared(IDS.slice(1)) } as never));
   await assert.rejects(testCase.run({} as never, {} as never));
   // A target that exposes a retrieval control is observed whatever it declares.
   await assert.rejects(testCase.run(exposed as never, { declarations: declared(IDS) } as never));

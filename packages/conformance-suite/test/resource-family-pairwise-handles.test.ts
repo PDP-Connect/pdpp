@@ -80,10 +80,28 @@ async function pairwiseRun(caseId: string, granted: boolean) {
     headers.delete("content-length");
     return new Response(body, { status: response.status, headers });
   };
-  const grant: ResourcesFamily["grant"] = async (selections) => ({
-    ...(await peer.grant(selections)),
-    ...(granted ? { handles: { [first]: PAIRWISE } } : {}),
-  });
+  const grant: ResourcesFamily["grant"] = async (selections) => {
+    const issued = await peer.grant(selections);
+    if (!granted) {
+      return issued;
+    }
+    // A pairwise server's issued grant lists the client's handle in instance_ids (Core 439, 1429), which is
+    // what RS-23a/d judge records against since 599f6aa70; the handles map alone no longer names it there.
+    const issuedGrant = issued.issuedGrant as
+      | { streams?: readonly { instance_ids?: readonly string[] }[] }
+      | undefined;
+    return {
+      ...issued,
+      handles: { [first]: PAIRWISE },
+      issuedGrant: {
+        ...issuedGrant,
+        streams: issuedGrant?.streams?.map((stream) => ({
+          ...stream,
+          instance_ids: stream.instance_ids?.map((handle) => (handle === first ? PAIRWISE : handle)),
+        })),
+      },
+    };
+  };
   const family = new Proxy(peer, {
     get: (target, key) => (key === "grant" ? grant : Reflect.get(target, key)),
   });
