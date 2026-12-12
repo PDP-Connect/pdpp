@@ -487,10 +487,14 @@ export interface OwnerQueryFixture {
     readonly stream: string;
     readonly inside: string;
     readonly insideIdentity?: OwnerScopeWitness;
+    /** An owner credential holding exactly the inside scope, when the family's owner bearer spans more than it. */
+    readonly insideToken?: string;
     readonly outside: readonly {
       readonly boundary: "subject" | "source" | "connection";
       readonly id: string;
       readonly token: string;
+      /** The stream this scope's record is read from, when it is not the inside stream (another source has its own). */
+      readonly stream?: string;
       readonly identity?: OwnerScopeWitness;
       /** Related record with exactly this scope in the owner expansion fixture. */
       readonly expansionId?: string;

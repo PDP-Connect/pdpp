@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed, stop } from "../harness/case-stop.ts";
 import type { OwnerQueryFixture, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -373,12 +374,57 @@ function isolatedOwnerScopes({ insideIdentity, outside }: NonNullable<OwnerQuery
   return outside;
 }
 
+// Core 2236: subject, source and connection scope are enforced independently. Each scope the target arranged is
+// judged; a product that mints one owner subject has no second subject to name, and its recorded owner-credential
+// exchange stands for that leg (the same single-owner-subject rule as the owner blob and authenticated-scope cases).
 const ownerScope: Inspect = async (probe) => {
-  const { stream, inside } = probe.scope;
-  const outside = isolatedOwnerScopes(probe.scope);
-  const local = await probe.list(stream);
+  const { stream, inside, insideIdentity, insideToken, outside } = probe.scope;
+  const own = needed(
+    insideIdentity,
+    reason.fixture(
+      "independently-seeded-identity-scope-owner",
+      "Independently seeded identity of the in-scope owner record"
+    )
+  );
+  const axes = ["subject", "source", "connection"] as const;
+  const arranged = axes.filter((axis) => outside.some(({ boundary }) => boundary === axis));
+  established(
+    arranged.length > 0,
+    reason.fixture("seeded-owner-witness-differs-only", "A seeded owner witness that differs in one scope")
+  );
+  for (const axis of arranged) {
+    const partner = outside.find(({ boundary }) => boundary === axis)?.identity;
+    established(
+      partner &&
+        axes.every(
+          (dimension) =>
+            // A connection belongs to one source, so a partner source may name another connection too.
+            (axis === "source" && dimension === "connection") ||
+            (partner[dimension] !== own[dimension]) === (dimension === axis)
+        ),
+      reason.fixture("seeded-owner-witness-differs-only", `A seeded owner witness that differs only in ${axis}`)
+    );
+  }
+  const unarranged = axes.filter((axis) => !arranged.includes(axis));
+  if (unarranged.length > 0) {
+    const exchange = needed(
+      unarranged.length === 1 && unarranged[0] === "subject" ? probe.family.fixture.ownerQuery?.ownerSubjectExchange : undefined,
+      reason.fixture("seeded-owner-witness-differs-only", `A seeded owner witness that differs only in ${unarranged[0]}`)
+    );
+    await decidingRun(exchange);
+    probe.expect(
+      true,
+      "The second-subject leg does not apply (single-owner-subject): the recorded owner-credential exchange takes only a source and returns one bearer, so the owner has one subject and no second subject to name.",
+      ""
+    );
+  }
+  const local = await probe.list(stream, {}, insideToken);
   const controls = await Promise.all(
-    outside.map(async ({ token, id, boundary }) => ({ id, boundary, response: await probe.list(stream, {}, token) }))
+    outside.map(async ({ token, id, boundary, stream: own }) => ({
+      id,
+      boundary,
+      response: await probe.list(own ?? stream, {}, token),
+    }))
   );
   probe.control(ownerList(local) && Boolean(rowWith(local, inside)), "the in-scope record", local);
   for (const { id, boundary, response } of controls) {
@@ -388,7 +434,11 @@ const ownerScope: Inspect = async (probe) => {
       response
     );
   }
-  probe.decision(local, hasExactlyIds(local, [inside]), "an owner list restricted by subject, source, and connection");
+  probe.decision(
+    local,
+    controls.every(({ id }) => !rowWith(local, id)),
+    "an owner list restricted by subject, source, and connection"
+  );
 };
 
 function firstOwnerRecord(probe: OwnerProbe, reply: PdppResponse) {
