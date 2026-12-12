@@ -324,3 +324,14 @@ test("AS-29d: with no owner choice, a pairwise subject.id passes and one shared 
   );
   assert.equal(await outcome("AS-29a", global, "AS-29d"), "fail");
 });
+
+test("AS-29e: pdpp_instance_bindings nested in a grant element, or an internal identifier in the second client's body, fails", async () => {
+  const { internalIdentifierHidden } = await import("../src/tests/authorization-family-grants.ts");
+  const clean = { label: "first", body: { authorization_details: [{ subject: { id: "pw-1" } }] }, subjectId: "pw-1", internalId: "int-1" };
+  assert.equal(internalIdentifierHidden([clean]).outcome, "pass");
+  const nested = { ...clean, label: "nested", body: { authorization_details: [{ pdpp_instance_bindings: [] }] } };
+  assert.equal(internalIdentifierHidden([clean, nested]).outcome, "fail");
+  const second = { label: "second", body: { authorization_details: [{ subject: { id: "pw-2" }, note: "int-1" }] }, subjectId: "pw-2", internalId: "int-2" };
+  assert.equal(internalIdentifierHidden([clean, second]).outcome, "fail");
+  assert.equal(internalIdentifierHidden([clean, { ...second, body: {}, internalId: undefined }]).outcome, "not-run");
+});

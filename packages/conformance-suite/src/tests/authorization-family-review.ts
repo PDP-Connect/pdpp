@@ -1842,6 +1842,48 @@ export function hasPopulatedDeclarationDirection(html: string | undefined, label
   return [...(html ?? "").matchAll(marker)].some((hit) => !!hit.groups?.label?.replace(HTML_TAG, "").trim());
 }
 
+/** The text a reader sees: markup, scripts and styles removed, `&amp;` decoded, NFC. */
+const visibleText = (html: string) =>
+  html
+    .replaceAll(/<(script|style)\b[\s\S]*?<\/\1\s*>/giu, "")
+    .replaceAll(HTML_TAG, "")
+    .replaceAll(/&(?:amp;)+/gu, "&")
+    .normalize("NFC");
+
+/** One captured review and the display and client-authored values the case submitted for it. */
+export interface RenderedReview {
+  readonly label: string;
+  readonly html: string | undefined;
+  readonly values: readonly string[];
+}
+
+/**
+ * 6.5-5 over every review the case captured: each submitted display or client-authored value the page shows as visible
+ * text must sit in a direction-isolated span (Core 1083). A value the page does not show is not rendered, so it is
+ * listed, not judged; a review with no capture is listed as unread.
+ */
+export function directionOverRendered(reviews: readonly RenderedReview[]): AssertionOutcome {
+  const read = reviews.filter((review): review is RenderedReview & { html: string } => review.html !== undefined);
+  if (read.length === 0) {
+    return directionVerdict(undefined);
+  }
+  const shown = read.flatMap(({ label, html, values }) =>
+    [...new Set(values)]
+      .filter((value) => value.trim() !== "" && visibleText(html).includes(value.normalize("NFC")))
+      .map((value) => ({ label, value, isolated: hasDirectionFor(html, value) }))
+  );
+  const bare = shown.filter(({ isolated }) => !isolated);
+  const unread = reviews.filter(({ html }) => html === undefined).map(({ label }) => label);
+  return observed(
+    "Rendered consent text and its direction, on every captured review",
+    bare.length === 0 && shown.length > 0,
+    `All ${shown.length} rendered display and client-authored values across ${read.length} captured reviews were directionally isolated${unread.length > 0 ? ` (not captured: ${unread.join("; ")})` : ""}.`,
+    shown.length === 0
+      ? "No submitted display or client-authored value was found in the visible text of any captured review."
+      : `Rendered values without direction isolation: ${bare.map(({ label, value }) => `"${value}" on ${label}`).join("; ")}.`
+  );
+}
+
 function directionVerdict(shown: boolean | undefined): AssertionOutcome {
   return shown === undefined
     ? {
@@ -2040,12 +2082,32 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const absentLinks = absentGrant ? record(record(absentGrant.client).client_display) : undefined;
     const absentShownDisplay = absentState.review.shown?.clientDisplay;
     const suppliedLinks = { policy_uri: policy, tos_uri: terms };
-    const direction = directionVerdict(
+    const sampled = directionVerdict(
       review.renderedHtml === undefined
         ? undefined
         : hasDirectionFor(review.renderedHtml, "Fixture Reader") &&
             claims.every((claim) => hasDirectionFor(review.renderedHtml, claim))
     );
+    // Every review this case captured, with every display and client-authored value it submitted for that review: the
+    // inline name and links, the registered names per source state, the claims, and the changed claim set.
+    const inlineValues = ["Fixture Reader", policy, terms];
+    const reviewed = (label: string, state: typeof binding, extra: readonly (string | undefined)[]): RenderedReview => ({
+      label,
+      html: state?.review.renderedHtml,
+      values: [...claims, ...inlineValues, ...extra.filter((value): value is string => typeof value === "string")],
+    });
+    const everyReview = directionOverRendered([
+      { label: "bare client review", html: review.renderedHtml, values: [...claims, ...inlineValues] },
+      { label: "review with changed claims", html: changedClaims.renderedHtml, values: [...claims, "A third voluntary promise.", ...inlineValues] },
+      { label: "client with no name", html: fallback.renderedHtml, values: [...claims] },
+      { label: "second review without links", html: absentState.review.renderedHtml, values: [...claims] },
+      reviewed("client named by a binding", binding, [binding?.registered.names.binding]),
+      reviewed("client named by a software statement", statement, [statement?.registered.names.statement]),
+      reviewed("client named by registration", registered, [registered?.registered.names.registration]),
+    ]);
+    // The sampled check is kept as one arm: it also requires the name and claims to be present and isolated on the main review.
+    const direction: AssertionOutcome =
+      sampled.outcome === "fail" ? sampled : everyReview.outcome === "fail" ? everyReview : sampled.outcome === "pass" ? everyReview : sampled;
     // What the grant carries as the retained client_display (Core 1379): the issued grant is the read the product publishes.
     const retainedDisplay = retained?.clientDisplay ?? (links || undefined);
     const presented = (display: Readonly<Record<string, unknown>> | undefined) =>
