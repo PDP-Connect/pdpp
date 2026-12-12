@@ -315,6 +315,41 @@
       }
     }
   },
+  "profile-deployment-binding/absent": {
+    "sha256": "ae8473cc7bbbdfd6cb8c0bfff277051fe6a1a7c613b3a8c73c03d99affa6a98e",
+    "results": {
+      "profile-publisher-observations": {
+        "status": "not-run",
+        "findings": {
+          "7.3-11": "not-run"
+        },
+        "reasonCode": "input:publisher-independent-inventory-missing"
+      }
+    }
+  },
+  "profile-deployment-binding/mismatched": {
+    "sha256": "ae8473cc7bbbdfd6cb8c0bfff277051fe6a1a7c613b3a8c73c03d99affa6a98e",
+    "results": {
+      "profile-publisher-observations": {
+        "status": "not-run",
+        "findings": {
+          "7.3-11": "not-run"
+        },
+        "reasonCode": "input:publisher-independent-inventory-mismatch"
+      }
+    }
+  },
+  "profile-deployment-binding/present": {
+    "sha256": "ae8473cc7bbbdfd6cb8c0bfff277051fe6a1a7c613b3a8c73c03d99affa6a98e",
+    "results": {
+      "profile-publisher-observations": {
+        "status": "not-applicable",
+        "findings": {
+          "7.3-11": "not-applicable"
+        }
+      }
+    }
+  },
   "registry-entry/cessation-over-one-hour": {
     "sha256": "e04fb169fb4fb9b098aea8245bf8717858f4ed8d1969a3b378a2ef4f591cfcbf",
     "results": {

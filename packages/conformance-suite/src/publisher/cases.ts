@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The publisher and collection-runtime checks as registered family cases, so each record they judge is planned and
-// counted like any other tested record. A case reads only what the actor supplied; it never reruns a test or reads a
-// deployment. A rule the document cannot show stays Not run, naming the artefact that would show it.
+// counted like any other tested record. Document cases inspect the published content. Only inventory measured
+// independently for the run can establish that a deployment condition is absent.
 
 import type { PublisherDocumentsFamily } from "../harness/families/publisher-documents.ts";
 import type { FamilyCase, FamilyRunContext, PerRecordOutcomes } from "../harness/runner.ts";
 import { stop } from "../harness/stop.ts";
-import { inspectProfilePublisherEvidence } from "../profile-publisher.ts";
+import { inspectProfilePublisherEvidence, parseProfileFeatureInventory } from "../profile-publisher.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { digest as subjectDigest } from "../report/shareable.ts";
 import { INPUT, reason, type NeedCode, type Reason } from "../report/verdict.ts";
@@ -43,8 +43,12 @@ function outcomeOf(actor: ExternalClauseActor, source: string, finding: Finding 
   if (finding.status === "fail") {
     return { outcome: "fail", detail: finding.reason, evidence };
   }
-  if (finding.status === "not-applicable" && finding.condition) {
-    return { outcome: "not-applicable", condition: finding.condition, evidence };
+  if (finding.status === "not-applicable") {
+    return {
+      outcome: "not-run",
+      reason: missingInventory,
+      evidence,
+    };
   }
   return {
     outcome: "not-run",
@@ -108,7 +112,12 @@ export function publisherCase(
   };
 }
 
-const captured = (what: string, bytes: Uint8Array) => `Captured ${what} (SHA-256 ${sha256(bytes)})`;
+const captured = (what: string, bytes: Uint8Array) => `Document evidence from ${what} (SHA-256 ${sha256(bytes)})`;
+
+const missingInventory = reason.input(
+  "publisher-independent-inventory-missing",
+  "Supply an independent deployment inventory measured for this run."
+);
 
 function unbound(source: string, need: Reason<NeedCode>): AssertionOutcome {
   return {
@@ -170,11 +179,72 @@ const REPORT_CLASSIFICATION: Readonly<Record<string, string>> = { "HD-report-1":
 const PROFILE_OBSERVATION_CLAUSES = ["7.3-11", "7.8-2", "8.17-2"] as const;
 const profileObservationCaseId = "publisher/profile-observations";
 
-function profileObservationOutcome(clause: string, bytes: Uint8Array | undefined, context?: FamilyRunContext) {
+async function profileApplicabilityOutcome(
+  source: string,
+  result: ReturnType<typeof inspectProfilePublisherEvidence>,
+  context: FamilyRunContext | undefined
+): Promise<AssertionOutcome> {
+  const { clauseId, profile } = result;
+  const { trigger } = requirementRecord(clauseId);
+  if (trigger.kind === "unconditional") {
+    throw stop.suiteError(`No Core condition to assess for ${clauseId}.`);
+  }
+  const deploymentSha256 = context?.reviewIdentity?.deploymentSha256;
+  const capture = deploymentSha256 && (await context?.captureProfileFeatureInventory?.(clauseId));
+  if (!capture) {
+    return unbound(source, missingInventory);
+  }
+  const inventorySha256 = typeof capture.document === "string" ? sha256(capture.document) : undefined;
+  const inventorySource = `Measured profile feature inventory (SHA-256 ${inventorySha256 ?? "unavailable"})`;
+  if (
+    capture.deploymentSha256 !== deploymentSha256 ||
+    deploymentSha256 !== profile.deploymentSha256 ||
+    typeof capture.binding !== "string" ||
+    sha256(capture.binding) !== profile.bindingSha256 ||
+    inventorySha256 !== profile.featureInventorySha256
+  ) {
+    return unbound(
+      inventorySource,
+      reason.input(
+        "publisher-independent-inventory-mismatch",
+        "The independent feature inventory must match this run's deployment and the profile binding and inventory pins."
+      )
+    );
+  }
+  if (parseProfileFeatureInventory(capture.document)?.[clauseId] !== false) {
+    return unbound(
+      inventorySource,
+      reason.input(
+        "publisher-independent-inventory-no-absence",
+        `The independent feature inventory does not establish the Core condition as absent for ${clauseId}.`
+      )
+    );
+  }
+  return {
+    outcome: "not-applicable",
+    condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    evidence: [
+      {
+        source: inventorySource,
+        observation: `The measured inventory records the condition for ${clauseId} as absent on deployment SHA-256 ${deploymentSha256}.`,
+      },
+      {
+        source,
+        observation: "The observation file's subject, deployment and inventory pins match the run evidence.",
+      },
+    ],
+  };
+}
+
+async function profileObservationOutcome(
+  clause: string,
+  bytes: Uint8Array | undefined,
+  context?: FamilyRunContext
+): Promise<AssertionOutcome> {
   const actor = "profile-publisher";
   if (bytes === undefined) {
     return {
-      outcome: "not-run" as const,
+      outcome: "not-run",
       reason: reason.input(INPUT.artifact(actor), `The profile publisher's observation file for ${clause}`),
     };
   }
@@ -187,16 +257,19 @@ function profileObservationOutcome(clause: string, bytes: Uint8Array | undefined
     }
     // Malformed evidence is a document failure even before the supplied subject can be compared.
     const need = result.malformedEvidence ? undefined : subjectNeed(document, context);
-    return need
-      ? unbound(source, need)
-      : outcomeOf(actor, source, {
-          rule: clause,
-          status: result.status,
-          reason: result.malformedEvidence
-            ? result.findings.map(({ reason }) => reason).join("; ")
-            : result.findings.map(({ check, status, reason: detail }) => `${check} ${status}: ${detail}`).join("; "),
-          ...(result.condition && { condition: result.condition }),
-        });
+    if (need) {
+      return unbound(source, need);
+    }
+    if (result.requiresIndependentInventory) {
+      return profileApplicabilityOutcome(source, result, context);
+    }
+    return outcomeOf(actor, source, {
+      rule: clause,
+      status: result.status,
+      reason: result.malformedEvidence
+        ? result.findings.map(({ reason }) => reason).join("; ")
+        : result.findings.map(({ check, status, reason: detail }) => `${check} ${status}: ${detail}`).join("; "),
+    });
   } catch (error) {
     if (!(error instanceof InvalidPublisherDocument)) {
       throw error;
@@ -254,13 +327,15 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
       requirementRecord
     ) as unknown as FamilyCase<"publisherDocuments">["requirements"],
     verdict: "per-record",
-    run(family, context) {
+    async run(family, context) {
       const files = family.profileObservations ?? {};
       const byRecord = Object.fromEntries(
-        PROFILE_OBSERVATION_CLAUSES.map((clause) => [
-          clause,
-          profileObservationOutcome(clause, Object.hasOwn(files, clause) ? files[clause] : undefined, context),
-        ])
+        await Promise.all(
+          PROFILE_OBSERVATION_CLAUSES.map(async (clause) => [
+            clause,
+            await profileObservationOutcome(clause, Object.hasOwn(files, clause) ? files[clause] : undefined, context),
+          ] as const)
+        )
       );
       const suiteErrors = Object.entries(files)
         .filter(([clause]) => !PROFILE_OBSERVATION_CLAUSES.some((known) => known === clause))
@@ -272,7 +347,7 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
             `Unknown profile observation routing key ${JSON.stringify(clause)}. ${captured("observation file", bytes)}.`
           ),
         }));
-      return Promise.resolve({ byRecord, suiteErrors });
+      return { byRecord, suiteErrors };
     },
   },
   publisherCase(
@@ -282,7 +357,7 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
     async (family) =>
       family.evidenceProfile
         ? {
-            source: `Evidence profile "${family.evidenceProfile.name}" run through its attester and verifier "${family.evidenceProfile.verifier.name}"`,
+            source: `Procedure evidence from evidence profile "${family.evidenceProfile.name}" run through its attester and verifier "${family.evidenceProfile.verifier.name}"`,
             findings: (await inspectEvidenceProfile(family.evidenceProfile)).findings,
           }
         : "The evidence profile's attester, independent verifier and type declarations (openEvidenceProfile's profile form)"
@@ -294,7 +369,7 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
     async (family) =>
       family.processingProfile
         ? {
-            source: `Processing profile registration and credential verifier "${family.processingProfile.verifier.name}"`,
+            source: `Procedure evidence from processing profile registration and credential verifier "${family.processingProfile.verifier.name}"`,
             findings: (await inspectProcessingProfile(family.processingProfile)).findings,
           }
         : "The processing profile's registration and its credential verifier with a disposable signer"

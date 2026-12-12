@@ -8,12 +8,12 @@ import { inspectProfilePublisherEvidence } from "./profile-publisher.ts";
 
 const usage = `pnpm --filter @pdpp/conformance-suite conformance:profile-publisher --observations </path/to/file.json>
 
-Evaluate one clause offline from scrubbed observations. The JSON result goes to
-stdout. Exit codes are 0 (pass or documented inapplicability), 1 (a finding
-failed), and 2 (incomplete evidence or invalid input).
+Inspect one observation document offline. The JSON identifies a document
+inspection and carries no run verdict. Exit codes are 0 (document checks passed),
+1 (a document check failed), and 2 (incomplete evidence or invalid input).
 `;
 
-const exitCodes = { pass: 0, fail: 1, incomplete: 2, "not-applicable": 0 };
+const exitCodes = { pass: 0, fail: 1, incomplete: 2 };
 
 export function runProfilePublisherCli(argv: string[], output: Pick<typeof process, "stdout" | "stderr">) {
   let values: ReturnType<typeof parseArgs>["values"];
@@ -39,9 +39,9 @@ export function runProfilePublisherCli(argv: string[], output: Pick<typeof proce
   }
 
   try {
-    const report = inspectProfilePublisherEvidence(readFileSync(values.observations));
-    output.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
-    return exitCodes[report.status];
+    const inspection = inspectProfilePublisherEvidence(readFileSync(values.observations));
+    output.stdout.write(`${JSON.stringify({ kind: "document-inspection", runVerdict: false, inspection }, null, 2)}\n`);
+    return exitCodes[inspection.status];
   } catch {
     output.stderr.write("Supply readable JSON observations with complete profile and deployment pins.\n");
     return 2;

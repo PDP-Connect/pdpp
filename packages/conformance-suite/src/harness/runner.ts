@@ -63,7 +63,7 @@ import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
 /** Independent target evidence available to a family oracle, when supplied by the adapter. */
 export type FamilyRunContext = Pick<TargetAdapter, "applicability" | "controls" | "declarations" | "disposableTarget"> &
-  Partial<Pick<TargetAdapter, "targetId" | "targetVersion">>;
+  Partial<Pick<TargetAdapter, "captureProfileFeatureInventory" | "reviewIdentity" | "targetId" | "targetVersion">>;
 
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];

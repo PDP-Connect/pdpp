@@ -3,7 +3,6 @@
 
 import { createHash } from "node:crypto";
 import { InvalidPublisherDocument, parseDocument } from "./publisher/finding.ts";
-import type { CoreCondition } from "./requirements/catalog.ts";
 import { SPEC_SOURCE } from "./requirements/catalog.ts";
 import { requirementRecord } from "./requirements/records/index.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
@@ -22,7 +21,7 @@ export function profilePublisherCheckId(clauseId: string): string | undefined {
   return isClauseId(clauseId) ? CHECKS[clauseId].id : undefined;
 }
 
-type Status = "pass" | "fail" | "incomplete" | "not-applicable";
+type Status = "pass" | "fail" | "incomplete";
 interface Finding {
   readonly check: string;
   readonly reason: string;
@@ -172,7 +171,7 @@ const evidenceShapes = {
   },
 } as const satisfies Record<keyof typeof CHECKS, Shape>;
 
-function featureInventory(value: unknown): Record<string, unknown> | undefined {
+export function parseProfileFeatureInventory(value: unknown): Record<string, unknown> | undefined {
   if (typeof value !== "string") {
     return undefined;
   }
@@ -562,7 +561,7 @@ export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
 
   const check = CHECKS[clauseId];
   const evidence = object(document.evidence);
-  const inventory = featureInventory(evidence.featureInventory);
+  const inventory = parseProfileFeatureInventory(evidence.featureInventory);
   const malformed =
     document.evidence === undefined
       ? undefined
@@ -576,7 +575,11 @@ export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
           },
           "evidence"
         );
-  let condition: CoreCondition | undefined;
+  const requiresIndependentInventory =
+    !malformed &&
+    provenance === "deployment" &&
+    document.applicability === "not-applicable" &&
+    requirementRecord(clauseId).trigger.kind !== "unconditional";
   let findings: Finding[];
   if (malformed) {
     findings = [finding("evidence-shape", "fail", `malformed-profile-evidence: ${malformed}`)];
@@ -585,37 +588,16 @@ export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
       case "applicable":
         findings = check.evaluate(evidence);
         break;
-      case "not-applicable": {
-        const { trigger } = requirementRecord(clauseId);
-        const { featureInventory } = evidence;
-        if (
-          provenance === "deployment" &&
-          trigger.kind !== "unconditional" &&
-          typeof featureInventory === "string" &&
-          hash(featureInventory) === profile.featureInventorySha256 &&
-          inventory?.[clauseId] === false
-        ) {
-          condition = { coreLine: trigger.coreLine, condition: trigger.condition };
-          findings = [
-            finding(
-              "applicability",
-              "not-applicable",
-              `condition-absent-in-feature-inventory-sha256:${profile.featureInventorySha256}`
-            ),
-          ];
-        } else {
-          findings = [finding("applicability", "incomplete", "feature-applicability-evidence-required")];
-        }
+      case "not-applicable":
+        findings = [finding("applicability", "incomplete", "independent-feature-inventory-required")];
         break;
-      }
       default:
         findings = [finding("applicability", "incomplete", "feature-applicability-undocumented")];
     }
   }
 
-  const evaluatedStatus: Status =
-    (["fail", "incomplete", "pass"] as const).find((value) => findings.some((row) => row.status === value)) ??
-    "not-applicable";
+  const evaluatedStatus = (["fail", "incomplete", "pass"] as const)
+    .find((value) => findings.some(({ status }) => status === value)) ?? "incomplete";
   const status: Status = provenance === "synthetic" && evaluatedStatus === "pass" ? "incomplete" : evaluatedStatus;
   return {
     actor: "profile-publisher",
@@ -624,7 +606,7 @@ export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
     checkId: check.id,
     status,
     ...(malformed && { malformedEvidence: true as const }),
-    ...(condition && { condition }),
+    requiresIndependentInventory,
     coreSha256: SPEC_SOURCE.sha256,
     suiteSha256: SUITE_SHA256,
     profile: {

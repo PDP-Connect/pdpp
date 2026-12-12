@@ -476,6 +476,36 @@ function profile(binding: string) {
   };
 }
 
+/** One document against three kit captures. The document supplies the same claim in every run. */
+export function profileDeploymentReference() {
+  const clauseId = "7.3-11";
+  const binding = "reference-companion-binding";
+  const pins = profile(binding);
+  const publishedInventory = '{"7.3-11":false}';
+  const bytes = json({
+    ...observation(clauseId, { featureInventory: publishedInventory }),
+    provenance: "deployment",
+    applicability: "not-applicable",
+    profile: { ...pins, featureInventorySha256: sha(publishedInventory) },
+  });
+  const independentCapture = {
+    binding,
+    deploymentSha256: pins.deploymentSha256,
+    document: '{"7.3-11":false}',
+  };
+  return {
+    bytes,
+    clauseId,
+    subject: REFERENCE_SUBJECT,
+    reviewIdentity: { deploymentSha256: pins.deploymentSha256, adapterFixtureSha256: sha("reference publisher kit") },
+    captures: {
+      present: independentCapture,
+      absent: undefined,
+      mismatched: { ...independentCapture, document: '{"7.3-11":true}' },
+    },
+  };
+}
+
 const observation = (clauseId: string, evidence: unknown): Loose => ({
   formatVersion: 1,
   subject: REFERENCE_SUBJECT,

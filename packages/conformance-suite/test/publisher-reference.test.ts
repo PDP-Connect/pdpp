@@ -178,20 +178,38 @@ function familyOf(twins: Partial<Record<string, string>> = {}): PublisherDocumen
 
 const REFERENCE_SUBJECT = { id: "reference-client", version: "1" };
 
-async function outcomes(family: PublisherDocumentsFamily, subject = REFERENCE_SUBJECT) {
+async function outcomes(
+  family: PublisherDocumentsFamily,
+  subject = REFERENCE_SUBJECT,
+  capture?: { readonly binding: string; readonly deploymentSha256: string; readonly document: string },
+  runDeploymentSha256 = capture?.deploymentSha256
+) {
+  const target = {
+    targetId: subject.id,
+    targetVersion: subject.version,
+    families: { publisherDocuments: family },
+    ...(runDeploymentSha256 && {
+      reviewIdentity: { deploymentSha256: runDeploymentSha256, adapterFixtureSha256: sha256("reference kit") },
+    }),
+    ...(capture && { captureProfileFeatureInventory: () => Promise.resolve(capture) }),
+  };
   const results = await Promise.all(
     PUBLISHER_DOCUMENT_CASES.map(async (testCase) => {
-      const target = {
-        targetId: subject.id,
-        targetVersion: subject.version,
-        families: { publisherDocuments: family },
-      };
       const rows = await runFamilyAssertions(testCase, target);
       return rows.map((result, index) => [testCase.requirements[index]?.id ?? result.caseId, result] as const);
     })
   );
   return new Map(results.flat());
 }
+
+test("processing-profile outcomes identify procedure evidence for each record", async () => {
+  const results = await outcomes(familyOf());
+  for (const id of ["6.8-9", "6.8-10", "6.8-12a"]) {
+    const row = results.get(id);
+    assert.equal(row?.outcome, "pass", id);
+    assert.match(row.evidence[0].source, /^Procedure evidence /u, id);
+  }
+});
 
 test("registered publisher cases pass on the reference artefacts and fail on a twin, from the captured artefact", async () => {
   const conforming = await outcomes(familyOf());
@@ -291,7 +309,7 @@ test("malformed profile evidence fails its clause while a partial object stays N
   assert.ok("evidence" in incomplete && incomplete.evidence?.[0]?.source.includes(sha256(insufficientContract)));
 });
 
-test("deployment observations need the measured identity and revision before Pass or Not applicable", async () => {
+test("profile observations need the run's subject even when the document has enough content to pass", async () => {
   const id = "7.3-11";
   const base = { ...JSON.parse(doc(`profile-${id}`).toString()), provenance: "deployment" };
   const featureInventory = JSON.stringify({ [id]: false });
@@ -303,13 +321,13 @@ test("deployment observations need the measured identity and revision before Pas
   };
   for (const [observation, want] of [
     [base, "pass"],
-    [inapplicable, "not-applicable"],
+    [inapplicable, "not-run"],
   ] as const) {
     for (const [subject, expectedCode] of [
       [undefined, "input:publisher-subject-missing"],
       [{ ...REFERENCE_SUBJECT, id: "different-target" }, "input:publisher-subject-mismatch"],
       [{ ...REFERENCE_SUBJECT, version: "old" }, "input:publisher-subject-mismatch"],
-      [REFERENCE_SUBJECT, undefined],
+      [REFERENCE_SUBJECT, want === "not-run" ? "input:publisher-independent-inventory-missing" : undefined],
     ] as const) {
       const bytes = Buffer.from(JSON.stringify({ ...observation, subject }));
       // biome-ignore lint/performance/noAwaitInLoops: Keep runner invocations serial on the desktop.
@@ -323,6 +341,9 @@ test("deployment observations need the measured identity and revision before Pas
       assert.equal(result?.outcome, expectedCode ? "not-run" : want);
       assert.equal(result.outcome === "not-run" ? result.reason.code : undefined, expectedCode);
       assert.ok("evidence" in result && result.evidence?.[0]?.source.includes(sha256(bytes)));
+      if (result.outcome === "pass") {
+        assert.match(result.evidence[0].source, /^Document evidence /u);
+      }
     }
   }
 });
@@ -368,7 +389,7 @@ test("supplied invalid publisher documents fail every dependent record with capt
   assert.equal(mismatch.get("7.3-11")?.outcome, "fail");
 });
 
-test("profile inapplicability requires a matching inventory and a deployment capture", async () => {
+test("profile inapplicability needs an independent inventory bound to the run deployment and profile", async () => {
   for (const id of ["7.3-11", "7.8-2", "8.17-2"]) {
     const featureInventory = JSON.stringify({ [id]: false });
     const base = JSON.parse(doc(`profile-${id}`).toString());
@@ -380,38 +401,66 @@ test("profile inapplicability requires a matching inventory and a deployment cap
       profile: { ...base.profile, featureInventorySha256: sha256(featureInventory) },
       evidence: { featureInventory },
     };
-    const evaluate = async (document: object) =>
+    const capture = {
+      binding: base.profile.binding,
+      deploymentSha256: base.profile.deploymentSha256,
+      document: featureInventory,
+    };
+    const evaluate = async (document: object, measured?: typeof capture, runSha256?: string) =>
       (
         await outcomes({
           kind: "publisherDocuments",
           limits: [],
           profileObservations: { [id]: Buffer.from(JSON.stringify(document)) },
-        })
+        }, REFERENCE_SUBJECT, measured, runSha256)
       ).get(id);
     // biome-ignore lint/performance/noAwaitInLoops: Keep runner invocations serial on the desktop.
-    const result = await evaluate(observation);
+    const missing = await evaluate(observation, undefined, capture.deploymentSha256);
+    assert.equal(missing?.outcome, "not-run", id);
+    assert.equal(missing.reason.code, "input:publisher-independent-inventory-missing", id);
+    const result = await evaluate({ ...observation, evidence: undefined }, capture);
     const { trigger } = requirementRecord(id);
     assert.equal(result?.outcome, "not-applicable", id);
     assert.ok(trigger.kind !== "unconditional");
     assert.deepEqual(result.condition, { coreLine: trigger.coreLine, condition: trigger.condition });
-    assert.ok(result.evidence[0].observation.includes(sha256(featureInventory)));
-    assert.equal((await evaluate({ ...observation, provenance: "synthetic" }))?.outcome, "not-run");
-    assert.equal((await evaluate({ ...observation, evidence: undefined }))?.outcome, "not-run");
-    assert.equal(
-      (await evaluate({ ...observation, evidence: { featureInventory: JSON.stringify({ [id]: true }) } }))?.outcome,
-      "not-run"
-    );
+    assert.match(result.evidence[0].source, /^Measured profile feature inventory /u);
+    assert.ok(result.evidence[0].source.includes(sha256(featureInventory)));
+    assert.equal((await evaluate({ ...observation, provenance: "synthetic" }, capture))?.outcome, "not-run");
     const supported = JSON.stringify({ [id]: true });
+    for (const [measured, runSha256] of [
+      [{ ...capture, document: supported }, capture.deploymentSha256],
+      [{ ...capture, binding: "different-binding" }, capture.deploymentSha256],
+      [{ ...capture, deploymentSha256: sha256("different capture") }, capture.deploymentSha256],
+      [capture, sha256("different run")],
+    ] as const) {
+      const mismatch = await evaluate(observation, measured, runSha256);
+      assert.equal(mismatch?.outcome, "not-run", id);
+      assert.equal(mismatch.reason.code, "input:publisher-independent-inventory-mismatch", id);
+    }
     assert.equal(
       (
         await evaluate({
           ...observation,
           profile: { ...observation.profile, featureInventorySha256: sha256(supported) },
           evidence: { featureInventory: supported },
-        })
+        }, { ...capture, document: supported })
       )?.outcome,
       "not-run"
     );
+  }
+});
+
+test("the pinned deployment reference runs the publisher case with present, absent and mismatched inventories", () => {
+  for (const [variant, status, reasonCode] of [
+    ["present", "not-applicable", undefined],
+    ["absent", "not-run", "input:publisher-independent-inventory-missing"],
+    ["mismatched", "not-run", "input:publisher-independent-inventory-mismatch"],
+  ] as const) {
+    assert.deepEqual(observed[`profile-deployment-binding/${variant}`]?.results["profile-publisher-observations"], {
+      status,
+      findings: { "7.3-11": status },
+      ...(reasonCode && { reasonCode }),
+    });
   }
 });
 
@@ -477,7 +526,7 @@ function reportStatuses(bytes: Uint8Array): Readonly<Record<string, string>> {
 }
 
 const realAssessment = await selfTestAssessment();
-const DECIDED = new Set(["pass", "fail", "not-applicable"]);
+const DECIDED = new Set(["pass", "fail"]);
 
 test("the report checks read the self-test target's real assessment and decide every rule the form carries", () => {
   assert.deepEqual(reportStatuses(realAssessment), {
@@ -532,28 +581,21 @@ test("UNDECIDED_ON_ASSESSMENT names exactly the report checks no assessment deci
   assert.deepEqual([...rules].sort(byName), [...reportChecks].sort(byName));
 });
 
-test("a C2 or C8 rule on a target with no client role is Not applicable on the record's own Core condition", async () => {
+test("a report's own role exclusions cannot establish a C2 or C8 run outcome of Not applicable", async () => {
   const results = await outcomes(
     { kind: "publisherDocuments", limits: [], assessment: realAssessment },
     { id: assessmentTarget.targetId, version: assessmentTarget.targetVersion }
   );
   for (const id of ["C2-2", "C2-3", "C8-4", "C8-5"]) {
     const result = results.get(id);
-    const { trigger } = requirementRecord(id);
-    assert.equal(result?.outcome, "not-applicable", id);
-    assert.ok(trigger.kind !== "unconditional", id);
-    assert.deepEqual(
-      result?.outcome === "not-applicable" ? result.condition : undefined,
-      { coreLine: trigger.coreLine, condition: trigger.condition },
-      id
-    );
+    assert.equal(result?.outcome, "not-run", id);
+    assert.equal(result.reason.code, "input:publisher-independent-inventory-missing", id);
   }
 });
 
 test("C2 and C8 report checks distinguish unclaimed roles, missing evidence and unsupported passes", async () => {
-  const coreScope = { coreLine: 2656, condition: "Each case below is a conformance requirement on the roles it names" };
   const cases = [
-    { roles: ["authorization-server"], verdict: "pass", want: "not-applicable", observation: undefined },
+    { roles: ["authorization-server"], verdict: "pass", want: "not-run", observation: undefined },
     { roles: ["client"], verdict: "not-run", want: "not-run", observation: undefined },
     { roles: ["client"], verdict: "not-run", want: "not-run", observation: { deployment: { adapterId: "fixture" } } },
     { roles: ["client"], verdict: "pass", want: "fail", observation: undefined },
@@ -576,9 +618,8 @@ test("C2 and C8 report checks distinguish unclaimed roles, missing evidence and 
     for (const id of ["C2-2", "C2-3", "C8-4", "C8-5"]) {
       const result = results.get(id);
       assert.equal(result?.outcome, want, `${id} ${roles.join()} ${verdict}`);
-      if (result?.outcome === "not-applicable") {
-        assert.deepEqual(result.condition, coreScope);
-        assert.ok(result.evidence[0].observation.includes("names client; the report claims authorization-server"));
+      if (roles[0] === "authorization-server") {
+        assert.equal(result.outcome === "not-run" && result.reason.code, "input:publisher-independent-inventory-missing");
       }
     }
   }

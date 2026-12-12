@@ -4,8 +4,11 @@
 // Runs each reference document through the check that decides its role, and reduces the result to the form the
 // pinned expected file holds: one status per check and per rule.
 
+import { assertionId, runFamilyAssertions } from "../harness/runner.ts";
 import { inspectProfilePublisherEvidence } from "../profile-publisher.ts";
 import { inspectReportClassification } from "../report/classification.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
+import { PUBLISHER_DOCUMENT_CASES } from "./cases.ts";
 import type { ExecutableEvidenceProfile, ProcedureInspection } from "./evidence-profile.ts";
 import { inspectEvidenceProfile } from "./evidence-profile.ts";
 import { classificationStatus, rollUp, sha256 } from "./finding.ts";
@@ -13,7 +16,7 @@ import type { ReferenceProcedure } from "./procedure-reference.ts";
 import { evidenceProfileReferences, processingProfileReferences } from "./procedure-reference.ts";
 import type { ExecutableProcessingProfile } from "./processing-profile.ts";
 import { inspectProcessingProfile } from "./processing-profile.ts";
-import { referenceTargets } from "./reference.ts";
+import { profileDeploymentReference, referenceTargets } from "./reference.ts";
 import { inspectRegistryEntry } from "./registry-entry.ts";
 import { inspectReportVerdicts } from "./report-verdicts.ts";
 import { inspectRuntimeRecords } from "./runtime-records.ts";
@@ -21,6 +24,7 @@ import { inspectRuntimeRecords } from "./runtime-records.ts";
 export interface CheckResult {
   readonly findings: Readonly<Record<string, string>>;
   readonly status: string;
+  readonly reasonCode?: string;
 }
 export type DocumentResult = Readonly<Record<string, CheckResult>>;
 
@@ -119,7 +123,49 @@ export function referenceBreaks(): Readonly<Record<string, readonly string[]>> {
   for (const [target, { references }] of Object.entries(procedureTargets)) {
     entries.push(...Object.entries(references()).map(([name, { breaks }]) => [`${target}/${name}`, breaks] as const));
   }
+  for (const variant of Object.keys(profileDeploymentReference().captures)) {
+    entries.push([`profile-deployment-binding/${variant}`, []]);
+  }
   return Object.fromEntries(entries);
+}
+
+/** Exercise the registered run verdict with the same supplied bytes across independent capture variants. */
+async function observeProfileDeployment(): Promise<[string, ExpectedDocument][]> {
+  const { bytes, clauseId, subject, reviewIdentity, captures } = profileDeploymentReference();
+  const testCase = PUBLISHER_DOCUMENT_CASES.find(({ caseId }) => caseId === "publisher/profile-observations");
+  if (!testCase) {
+    throw new Error("The profile observation case is missing.");
+  }
+  return Promise.all(Object.entries(captures).map(async ([name, capture]) => {
+    const rows = await runFamilyAssertions(testCase, {
+      targetId: subject.id,
+      targetVersion: subject.version,
+      reviewIdentity,
+      captureProfileFeatureInventory: (requestedClause) =>
+        Promise.resolve(requestedClause === clauseId ? capture : undefined),
+      families: {
+        publisherDocuments: { kind: "publisherDocuments", limits: [], profileObservations: { [clauseId]: bytes } },
+      },
+    });
+    const id = assertionId(testCase, requirementRecord(clauseId));
+    const row = rows.find(({ caseId }) => caseId === id);
+    if (!row) {
+      throw new Error(`The profile deployment reference returned no outcome for ${clauseId}.`);
+    }
+    return [
+      `profile-deployment-binding/${name}`,
+      {
+        sha256: sha256(bytes),
+        results: {
+          "profile-publisher-observations": {
+            status: row.outcome,
+            findings: { [clauseId]: row.outcome },
+            ...(row.outcome === "not-run" && { reasonCode: row.reason.code }),
+          },
+        },
+      },
+    ];
+  }));
 }
 
 /** The whole pinned result of every reference, keyed `<target>/<document>`. A procedure has no digest to pin. */
@@ -140,5 +186,6 @@ export async function observeAll(): Promise<Record<string, ExpectedDocument>> {
       entries.push([`${target}/${name}`, { sha256: null, results: { [check]: fromInspection(result) } }]);
     }
   }
+  entries.push(...(await observeProfileDeployment()));
   return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)));
 }

@@ -10,6 +10,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { inspectProfilePublisherEvidence } from "../src/profile-publisher.ts";
+import { inspectReportVerdicts } from "../src/publisher/report-verdicts.ts";
+import { inspectReportClassification } from "../src/report/classification.ts";
 
 const sha = (label: Uint8Array | string) => createHash("sha256").update(label).digest("hex");
 
@@ -300,7 +302,11 @@ test("the standalone publisher command pins each observation file and emits only
   const run = invoke({ ...fixture, profile: { ...fixture.profile, binding: noEcho } });
   assert.equal(run.status, 2, run.stderr);
   assert.ok(!run.stdout.includes(noEcho));
-  const result = JSON.parse(run.stdout);
+  const output = JSON.parse(run.stdout);
+  assert.equal(output.kind, "document-inspection");
+  assert.equal(output.runVerdict, false);
+  assert.equal(output.status, undefined);
+  const { inspection: result } = output;
   assert.equal(result.actor, "profile-publisher");
   assert.equal(result.provenance, "synthetic");
   assert.equal(result.status, "incomplete");
@@ -312,13 +318,30 @@ test("the standalone publisher command pins each observation file and emits only
   assert.equal(result.profile.deploymentSha256, fixture.profile.deploymentSha256);
   assert.equal(result.observationsSha256, sha(run.bytes));
 
+  const unbound = invoke({ ...fixture, provenance: "deployment" });
+  assert.equal(unbound.status, 0);
+  assert.equal(JSON.parse(unbound.stdout).inspection.status, "pass");
+  for (const read of [inspectReportClassification, inspectReportVerdicts, inspectProfilePublisherEvidence]) {
+    assert.throws(() => read(Buffer.from(unbound.stdout)));
+  }
+  const inventory = JSON.stringify({ "8.17-2": false });
+  const selfDeclaredAbsence = invoke({
+    ...fixture,
+    provenance: "deployment",
+    applicability: "not-applicable",
+    profile: { ...fixture.profile, featureInventorySha256: sha(inventory) },
+    evidence: { featureInventory: inventory },
+  });
+  assert.equal(selfDeclaredAbsence.status, 2);
+  assert.equal(JSON.parse(selfDeclaredAbsence.stdout).inspection.status, "incomplete");
+
   const failed = coreReads();
   failed.companion.outside.httpStatus = 200;
   assert.equal(invoke({ ...fixture, evidence: failed }).status, 1);
   assert.equal(invoke({ ...fixture, applicability: undefined }).status, 2);
   const absent = invoke({ ...fixture, applicability: "not-applicable", evidence: undefined });
   assert.equal(absent.status, 2);
-  assert.equal(JSON.parse(absent.stdout).status, "incomplete");
+  assert.equal(JSON.parse(absent.stdout).inspection.status, "incomplete");
 });
 
 // An observed failure wins over a missing input that only limits how a denial or a clean result is read.

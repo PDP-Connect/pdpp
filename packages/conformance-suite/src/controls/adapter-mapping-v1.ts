@@ -26,6 +26,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   blobFixture: "suite fixture",
   capabilities: "deployment",
   capabilityObservations: "deployment",
+  captureProfileFeatureInventory: "deployment",
   clientUnderTest: "app-driver",
   coLocatedIntrospect: "drop: white-box",
   controls: "deployment",

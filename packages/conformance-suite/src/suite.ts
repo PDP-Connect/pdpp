@@ -345,7 +345,16 @@ export async function assessFamilies(
 
 type FamilyAssessmentTarget = Pick<
   TargetAdapter,
-  "absenceProbes" | "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
+  | "absenceProbes"
+  | "answersInProcess"
+  | "beginFamilyCase"
+  | "captureProfileFeatureInventory"
+  | "declarations"
+  | "families"
+  | "limits"
+  | "reviewIdentity"
+  | "targetId"
+  | "targetVersion"
 >;
 
 /** One family case's results, one per record it cites: the unit a rerun replaces. */

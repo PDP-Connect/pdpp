@@ -1333,6 +1333,14 @@ export interface TargetAdapter {
    */
   readonly baseUrl: string;
   /**
+   * Read the kit's measured feature inventory for the binding under test for this Core clause.
+   * The kit selects the binding independently of publisher observation files and measures it on the
+   * deployment pinned by reviewIdentity. document is the exact UTF-8 JSON text that was measured.
+   */
+  captureProfileFeatureInventory?: (
+    clauseId: string
+  ) => Promise<{ readonly binding: string; readonly deploymentSha256: string; readonly document: string } | undefined>;
+  /**
    * Called before each family case, with the family it reads. A target whose families hold
    * per-case state (a fresh store, a fresh grant history) resets it here, so no case sees another's
    * writes. Absent means the families are shared across cases as they are.
