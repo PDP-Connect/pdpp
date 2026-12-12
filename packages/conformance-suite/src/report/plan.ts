@@ -463,7 +463,7 @@ function capturedEvidence(
       ...(enforced && ({ appended: true } as const)),
     })),
   ] as const;
-  return { statuses, evidence, captures: decidingCaptures(exchanges), exchanges };
+  return { statuses, evidence, exchanges };
 }
 
 /**
@@ -553,7 +553,7 @@ export function legacyAssertionResults(
     const aggregate = byCaseId.get(legacy.caseId);
     const result = legacyRecordVerdict(item, legacy, aggregate, enforced);
     const pool = aggregate?.evidence ?? [];
-    const { statuses, evidence, captures, exchanges } = capturedEvidence(legacy.caseId, result, enforced);
+    const { statuses, evidence, exchanges } = capturedEvidence(legacy.caseId, result, enforced);
     // The provenance check reads every exchange the case recorded (a grant's journey may sit in the case's setup).
     const kept = enforced ? { exchanges: [...exchanges, ...pool.filter((row) => !exchanges.includes(row))] } : {};
     const provenance = recordProvenance(result, aggregate);
@@ -581,9 +581,8 @@ export function legacyAssertionResults(
         ];
       case "not-applicable": {
         const { condition, recordEvidenceGap } = result.applicability ?? {};
-        // With the provenance flag on, the case's condition rows are tagged from its deciding captures, as a family
-        // case's are; whatever origin the case wrote on them is dropped.
-        const bind = (rows: readonly AssertionEvidence[]) => (enforced ? boundOrigins(rows, captures) : rows);
+        // A legacy exchange list carries no independently verified binding for its condition rows.
+        const bind = (rows: readonly AssertionEvidence[]) => (enforced ? boundOrigins(rows, []) : rows);
         const [first, ...rest] = bind(result.applicability?.evidence ?? []);
         const declared = result.applicability?.declaredAbsentPath;
         const [discovery, refusal] = declared ? bind([declared.discovery, declared.refusal]) : [];

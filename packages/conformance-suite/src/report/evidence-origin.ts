@@ -44,7 +44,8 @@ export function decidingCaptures(exchanges: readonly Evidence[] | undefined): re
 
 /**
  * Each row with the origin the harness gives it. A row's own `product-capture` claim is dropped: only the recorder's
- * captures confer it. The row must cite each of its exact deciding captures by ID. A `kit-supplied` row keeps its tag.
+ * captures confer it. Callers must supply only trusted captures. An ID inside a serialized result establishes
+ * membership, so a stored result needs independent proof before its captures can be passed here.
  */
 export function boundOrigins(
   rows: readonly AssertionEvidence[],

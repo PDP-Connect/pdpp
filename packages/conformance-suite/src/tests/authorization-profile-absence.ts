@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
+import { provenanceEnforced } from "../harness/provenance-mode.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
@@ -117,19 +118,32 @@ export function processingProfileDuty(
   const evidence = hasRegisteredProcessingPermissions()
     ? `The AS advertises none of the registered processing permissions in pdpp_processing_permissions_supported, so it supports none (Core 1144). Core 2660 reports a processing subcase as not applicable, with metadata evidence, until its defining profile is registered and supported. ${shape}`
     : `No processing permission is registered (Core 1146: only this specification or a registered profile defines one, and this version defines none in use), so no defining profile is registered and supported. Core 2660 reports a processing subcase as not applicable until then, whatever the AS advertises (Core 1144). ${shape}`;
-  const outcome = registeredAdvertised
-    ? undefined
-    : processingNotApplicable(
-        recordId,
-        { source: "Processing-permission registry (Core 1146)", observation: evidence },
-        { source: discovery.source, observation: `Observed processing advertisement. ${shape}` }
-      );
-  return (
-    outcome ?? {
-      outcome: "not-run" as const,
-      reason: reason.input(INPUT.capability("processing-permission"), profileInput),
+  if (!registeredAdvertised) {
+    const advertisement = { source: discovery.source, observation: `Observed processing advertisement. ${shape}` };
+    const cited = citeAuthorizationResponses(advertisement, [], discovery.metadata);
+    if (provenanceEnforced() && cited === advertisement) {
+      return {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "processing-metadata-capture",
+          "The captured authorization-server metadata that advertises processing permissions."
+        ),
+      };
     }
-  );
+    const outcome = processingNotApplicable(
+      recordId,
+      citeAuthorizationResponses(
+        { source: "Processing-permission registry (Core 1146)", observation: evidence },
+        [],
+        discovery.metadata
+      ),
+      cited
+    );
+    if (outcome) {
+      return outcome;
+    }
+  }
+  return { outcome: "not-run", reason: reason.input(INPUT.capability("processing-permission"), profileInput) };
 }
 
 export function processingAbsenceOutcomes(

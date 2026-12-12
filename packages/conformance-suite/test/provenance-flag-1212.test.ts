@@ -7,16 +7,17 @@
 // assessment is what it was before the flag existed.
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import { readBackRestart, restartReady } from "../src/controls/restart-read-back.ts";
-import { installExchangeRecorder } from "../src/harness/case-exchanges.ts";
+import { decidingRun, installExchangeRecorder } from "../src/harness/case-exchanges.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { request } from "../src/harness/http.ts";
-import { withProvenanceFlag } from "../src/harness/provenance-mode.ts";
+import { recordLiveFamilyAssertion, withProvenanceFlag } from "../src/harness/provenance-mode.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
@@ -34,6 +35,8 @@ import type {
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { processingProfileDuty } from "../src/tests/authorization-profile-absence.ts";
+import { discovery } from "../src/tests/authorization-family-support.ts";
 import { observed as ownerObserved } from "../src/tests/owner-lifecycle-kit.ts";
 import { Observation } from "../src/tests/resource-family-kit.ts";
 
@@ -60,6 +63,10 @@ const item = (
 
 const assess = (planned: AssertionPlanItem, result: AssertionResult, provenance?: ProvenanceEnforcement) =>
   buildAssessmentReport({ subject: SUBJECT, plan: [planned], results: [result], ...(provenance && { provenance }) });
+
+/** Use live writer fixtures for the isolated report rules. Integration tests below exercise the actual writer. */
+const assessLiveFixture = (planned: AssertionPlanItem, result: AssertionResult, provenance = ON) =>
+  withProvenanceFlag(true, () => assess(planned, recordLiveFamilyAssertion(result), provenance));
 
 /** An exchange the per-case recorder kept: only the recorder attaches `wire`. */
 const exchange = (method: string, target: string, status: number, extra: Partial<Evidence> = {}): Evidence => ({
@@ -107,7 +114,7 @@ test("with the flag on a pass whose deciding row cites a recorded capture stands
     ],
     exchanges: [exchange("GET", "/v1/streams/notes/records", 200), exchange("POST", "/setup", 201, { appended: true })],
   } as AssertionResult;
-  const report = assess(planned, result, ON);
+  const report = assessLiveFixture(planned, result);
   assert.equal(report.provenance, "enforced");
   const row = outcomeOf(report);
   assert.equal(row?.outcome, "pass");
@@ -181,6 +188,34 @@ test("a legacy assertion cannot borrow an unrelated deciding capture from its ex
   assert.ok(row && "reason" in row && /cite no response/u.test(row.reason.text));
 });
 
+test("a stored legacy condition cannot use an exchange that shares its claimed capture id", () => {
+  const requirement = requirementRecord("AS-37c");
+  assert.ok(requirement.trigger.kind !== "unconditional");
+  const planned: AssertionPlanItem = {
+    caseId: "legacy/processing@AS-37c",
+    requirement,
+    legacy: { caseId: "legacy/processing" },
+  };
+  const [result] = legacyAssertionResults(
+    { cases: [planned], entries: [], outOfScope: [] },
+    [{
+      caseId: "legacy/processing",
+      requirementId: "AS-37c",
+      assertion: "No processing permission is advertised.",
+      outcome: "not-applicable",
+      applicability: {
+        condition: requirement.trigger,
+        evidence: [{ source: "Metadata", observation: "No permissions.", captureIds: ["/metadata"] }],
+      },
+      evidence: [exchange("GET", "/metadata", 200)],
+    }],
+    { provenance: ON }
+  );
+  assert.equal(result?.outcome, "not-applicable");
+  assert.equal(result.evidence[0].origin, undefined);
+  assert.equal(outcomeOf(assess(planned, result, ON))?.outcome, "error");
+});
+
 test("with the flag on a cited row stands and an uncited row beside it is refused", () => {
   const planned = item("RS-1");
   const captures = [exchange("POST", "/declarations", 400)];
@@ -193,13 +228,13 @@ test("with the flag on a cited row stands and an uncited row beside it is refuse
     ],
     exchanges: captures,
   } as AssertionResult;
-  const refused = outcomeOf(assess(planned, mixed, ON));
+  const refused = outcomeOf(assessLiveFixture(planned, mixed));
   assert.equal(refused?.outcome, "error");
   assert.ok(refused && "reason" in refused && refused.reason.text.includes("Adapter-observed owner lifecycle"));
   const whole = { ...mixed, evidence: [{ source: "Declaration refused", observation: "The product refused it." }] };
-  assert.equal(outcomeOf(assess(planned, whole as AssertionResult, ON))?.outcome, "error");
+  assert.equal(outcomeOf(assessLiveFixture(planned, whole as AssertionResult))?.outcome, "error");
   const cited = { ...mixed, evidence: [{ ...whole.evidence[0], captureIds: ["/declarations"] }] };
-  assert.equal(outcomeOf(assess(planned, cited as AssertionResult, ON))?.outcome, "pass");
+  assert.equal(outcomeOf(assessLiveFixture(planned, cited as AssertionResult))?.outcome, "pass");
 });
 
 test("with the flag on a not-applicable on a kit row and an observed pass with no capture are refused", () => {
@@ -266,14 +301,14 @@ test("with the flag on a grant obtained outside the declared entry counts as kit
     exchange("POST", "/api/pdpp/par", 201, { appended: true }),
     exchange("GET", "/pdpp/authorize", 200, { appended: true }),
   ]);
-  const refused = outcomeOf(assess(planned, direct, { deployedEntry: entryAtPar }));
+  const refused = outcomeOf(assessLiveFixture(planned, direct, { deployedEntry: entryAtPar }));
   assert.equal(refused?.outcome, "error");
   assert.ok(refused && "reason" in refused && refused.reason.text.includes("/pdpp/v1/authorize"));
-  assert.equal(outcomeOf(assess(planned, viaPar, { deployedEntry: entryAtPar }))?.outcome, "pass");
+  assert.equal(outcomeOf(assessLiveFixture(planned, viaPar, { deployedEntry: entryAtPar }))?.outcome, "pass");
   assert.equal(outcomeOf(assess(planned, direct))?.outcome, "pass", "flag off: unchanged");
   const fromSetup = read([]);
   const setupRow = outcomeOf(
-    assess(planned, { ...fromSetup, exchanges: [grantRead] } as AssertionResult, { deployedEntry: entryAtPar })
+    assessLiveFixture(planned, { ...fromSetup, exchanges: [grantRead] } as AssertionResult, { deployedEntry: entryAtPar })
   );
   assert.ok(setupRow && "reason" in setupRow && setupRow.reason.text.includes("not in this case's capture"));
 });
@@ -391,12 +426,13 @@ function recorded(): AuthorizationFamily {
 
 async function judgeFamilyRow(
   run: FamilyCase<"authorization">["run"],
-  enforce = true
+  enforce = true,
+  recordId = "AS-1"
 ) {
   const testCase: FamilyCase<"authorization"> = {
     caseId: "test/citation",
     family: "authorization",
-    requirements: [requirementRecord("AS-1")],
+    requirements: [requirementRecord(recordId)],
     run,
   };
   const [planned] = familyPlanItems(testCase);
@@ -404,10 +440,67 @@ async function judgeFamilyRow(
     runFamilyAssertions(testCase, { families: { authorization: createAuthorizationStandIn() } })
   );
   assert.ok(planned && result);
-  // Check that the exact join survives storage in the private results pack.
+  // The private pack retains citation IDs but cannot carry the live result's authority.
   const stored: AssertionResult = JSON.parse(JSON.stringify(result));
-  return { row: outcomeOf(assess(planned, stored, enforce ? ON : undefined)), stored };
+  return { row: outcomeOf(assess(planned, result, enforce ? ON : undefined)), stored, planned };
 }
+
+test("an archived capture id matching the stored exchange still needs independent run binding", async () => {
+  const { row, planned, stored } = await judgeFamilyRow(async () => {
+    const reply = await request(baseUrl, "/archived-reply");
+    return ownerObserved(reply.status === 200, "The reply was available.", [reply]);
+  });
+  assert.equal(row?.outcome, "pass", "the recorder's live result stands");
+  assert.equal(stored.outcome, "pass");
+  const id = stored.exchanges?.[0]?.wire?.captureId;
+  assert.ok(id && stored.evidence[0].captureIds?.includes(id));
+  assert.equal(outcomeOf(assess(planned, stored))?.outcome, "pass", "flag-off replay is unchanged");
+  const archived = outcomeOf(assess(planned, stored, ON));
+  assert.equal(archived?.outcome, "error");
+  assert.ok(archived && "reason" in archived && /cite no response/u.test(archived.reason.text));
+});
+
+test("an archived capture id cannot attest changed exchange content under the original body digest", async () => {
+  const { planned, stored } = await judgeFamilyRow(async () => {
+    const reply = await request(baseUrl, "/digest-reply");
+    return ownerObserved(reply.status === 200, "The reply was available.", [reply]);
+  });
+  assert.equal(stored.outcome, "pass");
+  const [capture] = stored.exchanges ?? [];
+  assert.ok(capture?.wire?.captureId && capture.wire.response.bodySha256);
+  const original = capture.wire.response;
+  assert.equal(createHash("sha256").update(original.body).digest("hex"), original.bodySha256);
+  const body = '{"changed":true}';
+  assert.notEqual(createHash("sha256").update(body).digest("hex"), original.bodySha256);
+  const edited: AssertionResult = {
+    ...stored,
+    exchanges: [{ ...capture, wire: { ...capture.wire, response: { ...original, body } } }],
+  };
+  const archived = outcomeOf(assess(planned, edited, ON));
+  assert.equal(archived?.outcome, "error");
+  assert.ok(archived && "reason" in archived && /cite no response/u.test(archived.reason.text));
+});
+
+test("a standalone processing duty with uncaptured metadata remains unverified", () => {
+  const input = { metadata: { pdpp_processing_permissions_supported: [] }, source: "Kit metadata value" };
+  const decide = () => processingProfileDuty("AS-37c", input, "A processing profile and its issuance trials.");
+  assert.equal(withProvenanceFlag(false, decide).outcome, "not-applicable");
+  const outcome = withProvenanceFlag(true, decide);
+  assert.equal(outcome.outcome, "not-run");
+  assert.ok("reason" in outcome && outcome.reason.text.includes("captured"));
+});
+
+test("a standalone processing duty cites the authorization-server metadata it read", async () => {
+  const { row, stored } = await judgeFamilyRow(async (family) => {
+    const metadataUrl = `${baseUrl}/.well-known/oauth-authorization-server`;
+    const metadata = await decidingRun(() => discovery({ ...family, metadataUrl, request: fetch }));
+    return processingProfileDuty("AS-37c", { metadata, source: metadataUrl }, "A processing profile and its trials.");
+  }, true, "AS-37c");
+  assert.equal(row?.outcome, "not-applicable");
+  assert.equal(stored.outcome, "not-applicable");
+  const id = stored.exchanges?.[0]?.wire?.captureId;
+  assert.ok(id && stored.evidence.every(({ captureIds }) => captureIds?.includes(id)));
+});
 
 test("the owner lifecycle helper cites the exact product reply it judged", async () => {
   const { row, stored } = await judgeFamilyRow(async () => {

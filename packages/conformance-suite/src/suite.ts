@@ -378,7 +378,7 @@ function probeRows(adapter: FamilyAssessmentTarget) {
 
 /**
  * `assessFamilies` that also returns what each family case observed, so the results can be kept and later reassessed.
- * With `rerun`, a case outside `caseIds` is not started: its earlier results stand in, unchanged.
+ * With `rerun`, a case outside `caseIds` is not started. Its earlier results carry no live recorder authority.
  */
 export async function assessFamiliesObserved(
   adapter: FamilyAssessmentTarget,
@@ -428,7 +428,7 @@ export async function assessFamiliesObserved(
       if (!kept) {
         throw new Error(`The earlier run has no result for ${testCase.caseId}.`);
       }
-      family.push({ caseId: testCase.caseId, results: kept });
+      family.push({ caseId: testCase.caseId, results: provenance ? kept.map((result) => ({ ...result })) : kept });
       continue;
     }
     // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target

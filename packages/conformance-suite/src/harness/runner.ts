@@ -57,6 +57,7 @@ import type { FamilyAdapters } from "./family.ts";
 import { withEvidenceRoutes } from "./http.ts";
 import { ObservedConformanceFailure } from "./observed-conformance-failure.ts";
 import { ProductAnswer } from "./product-answer.ts";
+import { recordLiveFamilyAssertion } from "./provenance-mode.ts";
 import { missingPrerequisite } from "./stop.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
@@ -239,7 +240,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
     calls,
     value: { value, exchanges },
   } = await withControlCallLog(() => withExchangeLog(() => runFamilyCaseUnrecorded(testCase, adapter)));
-  return { ...familyResultWithCitations(value, exchanges), ...controlCallsOf(calls) };
+  return recordLiveFamilyAssertion({ ...familyResultWithCitations(value, exchanges), ...controlCallsOf(calls) });
 }
 
 async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
@@ -302,7 +303,9 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
     calls,
     value: { value, exchanges },
   } = await withControlCallLog(() => withExchangeLog(() => runFamilyAssertionsUnrecorded(testCase, adapter)));
-  return value.map((result) => ({ ...familyResultWithCitations(result, exchanges), ...controlCallsOf(calls) }));
+  return value.map((result) =>
+    recordLiveFamilyAssertion({ ...familyResultWithCitations(result, exchanges), ...controlCallsOf(calls) })
+  );
 }
 
 async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(

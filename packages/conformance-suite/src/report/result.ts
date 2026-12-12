@@ -22,6 +22,7 @@ import type { BuildComparison } from "../harness/answering-build.ts";
 import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import { redactCredentials } from "../harness/adapter.ts";
 import type { ControlCall } from "../harness/control-calls.ts";
+import { isLiveFamilyAssertion } from "../harness/provenance-mode.ts";
 import type { CoreCondition, Requirement, RequirementRecord, Role } from "../requirements/catalog.ts";
 import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
@@ -1112,7 +1113,8 @@ function withBoundOrigins(reported: AssertionResult): AssertionResult {
   if (!("evidence" in reported) || !reported.evidence) {
     return reported;
   }
-  const captures = decidingCaptures("exchanges" in reported ? reported.exchanges : undefined);
+  // Packs lack a runner-authenticated receipt. Only a live family result can confer capture origin.
+  const captures = isLiveFamilyAssertion(reported) && "exchanges" in reported ? decidingCaptures(reported.exchanges) : [];
   const [first, ...rest] = boundOrigins(reported.evidence, captures);
   const absent = reported.outcome === "not-applicable" ? reported.absentPath : undefined;
   const [discovery, refusal] = absent ? boundOrigins([absent.discovery, absent.refusal], captures) : [];

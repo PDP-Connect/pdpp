@@ -254,17 +254,18 @@ on), and the assessment is otherwise what it was before the flag.
 
 ### 5.2 Who sets the tag
 
-The tag is set by the harness, never by a case or a kit. With the flag on, the result builder derives it, so a result
-re-assessed from a run's private pack gets the same tags as the live run:
+With the flag on, the result builder derives tags from evidence the harness can authenticate:
 
 1. Product capture comes from the per-case recorder ([src/harness/case-exchanges.ts](src/harness/case-exchanges.ts)).
    On a new flag-on family run, a judgement helper gives the recorder the response it read. The recorder joins by
    response identity and writes the capture ID, request method, redacted URL, and response status beside the facts
    the case checked. It leaves a row untagged if the helper has no recorded response or the case supplies only prose.
-   The report checks the capture IDs, including when it assesses an archived pack. The legacy bridge
-   (`legacyAssertionResults`, [src/report/plan.ts](src/report/plan.ts)) reports exchange statuses as context.
-   A legacy assertion with only an exchange list stays untagged. The harness drops a row's own
-   `product-capture` claim and keeps a `kit-supplied` claim.
+   The report verifies citations on the live recorder's results. A stored result needs a recorder receipt that
+   binds the capture ID and exchange digest to the run, role, record and target. The runner must fix the digest
+   of the pack containing that receipt outside the suite process, in its own `RUN.txt`. The current runner does
+   not write that digest, so archived rows stay untagged. A manifest inside the pack cannot authenticate it.
+   The legacy bridge reports exchange statuses as context. The harness drops a row's own `product-capture`
+   claim and keeps a `kit-supplied` claim.
 2. `kit-supplied` comes from `performControl` outcomes (built), the grant-route rule (5.5, built), and, not built yet,
    the launcher runner and a `TargetAdapter` proxy that wraps every adapter and fixture member and records each call
    (name, arguments digest, returned value digest) in the control-call trail ([src/harness/control-calls.ts](src/harness/control-calls.ts)).

@@ -12,6 +12,7 @@ import { declaredApprovalAbsence, IDENTIFIER_ELECTION_CONDITION } from "../requi
 import type { DeclarationFetchTrace, DeclarationPointerProbe } from "../harness/selection-fixture.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges, outcomeExchange } from "../harness/http.ts";
+import { provenanceEnforced } from "../harness/provenance-mode.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
@@ -489,7 +490,8 @@ const processingAuthority: FamilyCase<"authorization"> = {
         "The earlier training purpose spelling grants ordinary access without any processing permission.",
         "An ordinary grant gained processing authority that the client did not request."
       );
-      const found = { metadata: await discovery(family), source: family.metadataUrl };
+      const metadata = await (provenanceEnforced() ? decidingRun(() => discovery(family)) : discovery(family));
+      const found = { metadata, source: family.metadataUrl };
       const duties = Object.fromEntries(
         Object.entries(PROFILE_DUTY_INPUTS).map(([id, needed]) => [id, processingProfileDuty(id, found, needed)])
       );
