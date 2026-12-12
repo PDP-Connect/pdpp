@@ -30,6 +30,7 @@ import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts"
 import { declarationDisplayOf, declarationLabelBinding } from "./declaration-label-binding.ts";
 import { pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
+import { withStatementPart } from "./statement-part.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
 import {
@@ -1364,22 +1365,6 @@ function jwtSubject(token: string): string | undefined {
   } catch {
     return;
   }
-}
-
-/**
- * An observed pass whose clause also has a part no exchange on this deployment can show: the case keeps the pass as it was
- * measured and leaves the record Not run for the part only the implementer can state (a statement slot). A failure, or an
- * outcome that was never a pass, is returned as it was.
- */
-function withStatementPart(outcome: AssertionOutcome, statementPart: string): AssertionOutcome {
-  return outcome.outcome === "pass"
-    ? {
-        outcome: "not-run" as const,
-        reason: reason.input(INPUT.statementList, statementPart),
-        evidence: outcome.evidence,
-        observedPass: true as const,
-      }
-    : outcome;
 }
 
 /** Core 1431 and 2545: compare the same authenticated person's observed ID Token subject across client sectors. */
