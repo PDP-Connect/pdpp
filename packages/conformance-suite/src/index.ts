@@ -313,9 +313,12 @@ export type { SeparatedIntrospectionFixture } from "./harness/separated-introspe
 export { INTROSPECTION_TIME_VECTORS } from "./harness/separated-introspection.ts";
 export type { SignedTokenStatusEvidence } from "./harness/signed-token-status.ts";
 export { createAuthorizationStandIn } from "./harness/standins/authorization.ts";
+export { openRecordReaderWith } from "./harness/standins/client-readers.ts";
+export { createHeldDataStandIn } from "./harness/standins/held-data-stand-in.ts";
 export { startResourceStandIn } from "./harness/standins/resources.ts";
 /** The resource family's fixture cast and records, as the suite's stand-in seeds them. */
 export { DEFAULT_NAMES, resourceData } from "./harness/standins/resources-data.ts";
+export { cleanSourceDeclaration, createSourceArtifactStandIn } from "./harness/standins/source-artifacts.ts";
 export type { RecordedListExchange, SyncExpansionTranscript } from "./harness/sync-expansion-transcript.ts";
 export type { WithheldRecordCapture } from "./harness/withheld-record-evidence.ts";
 export { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
