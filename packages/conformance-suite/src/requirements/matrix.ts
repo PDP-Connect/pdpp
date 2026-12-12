@@ -9181,6 +9181,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
+      "RS-3/D1a-no-positive-cache-authorizes-after-revocation",
       "RS-3/D1a-clock-rollback-keeps-original-cache-lifetime",
       "RS-3/D1a-restored-cache-keeps-original-lifetime",
       "RS-3/D1a-restored-cache-honors-original-read-deadline",

@@ -75,6 +75,8 @@ const WAITS_IN_REAL_TIME = [
   "/first-single-use-read-window-closes-at-expiry",
   "/D1a-positive-cache-expires-by-sixty-seconds",
   "/D1a-positive-cache-never-outlives-token-exp",
+  // Reads for 55 s of real time; its own test is test/lifecycle-no-positive-cache-1212.test.ts.
+  "/D1a-no-positive-cache-authorizes-after-revocation",
 ];
 for (const scenario of [
   ...LIFECYCLE_DURABILITY_CASES,

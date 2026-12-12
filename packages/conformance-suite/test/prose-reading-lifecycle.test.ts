@@ -247,7 +247,7 @@ const devices =
   (files: readonly { name: string; device: string }[] | undefined) =>
   (): Partial<LifecycleFixture> =>
     files === undefined
-      ? { historyStorageDevices: undefined }
+      ? ({ historyStorageDevices: undefined } as unknown as Partial<LifecycleFixture>)
       : { historyStorageDevices: async () => ({ files: files.map((file) => ({ ...file, read: `st_dev of ${file.name}` })) }) };
 const both = (...patches: ((fixture: LifecycleFixture) => Partial<LifecycleFixture>)[]) => (fixture: LifecycleFixture) =>
   Object.assign({}, ...patches.map((patch) => patch(fixture)));
