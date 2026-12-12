@@ -1297,6 +1297,14 @@ export type ConsumedGrantDecision =
   | { readonly evidence: Evidence; readonly inProcess?: undefined }
   | { readonly evidence?: undefined; readonly inProcess: true };
 
+/** A complete Core-role inventory from an independent source for the subject under review. */
+export interface PublisherRoleEvidence {
+  readonly roles: readonly Role[];
+  readonly source: string;
+  readonly targetId: string;
+  readonly targetVersion: string;
+}
+
 export type ConsumedGrantIssuance =
   | ({ readonly kind: "issued"; readonly grantId: string; readonly accessToken: string } & ConsumedGrantDecision)
   | ({ readonly kind: "refused"; readonly grantId: string } & ConsumedGrantDecision)
@@ -1318,6 +1326,8 @@ export interface TargetAdapter {
    * A capability flag never removes a duty; a role manifest or verified metadata declared here can.
    */
   readonly applicability?: ApplicabilityDeclarations;
+  /** Run-side evidence obtained independently of the supplied publisher documents. */
+  readonly publisherRoleEvidence?: PublisherRoleEvidence;
   /** Read prior observations from normal consent flows over synthetic owner and client records. No live target traffic is initiated by the case. */
   authorizationPrivacyFixture?: () => Promise<AuthorizationPrivacyFixture | null>;
   /**

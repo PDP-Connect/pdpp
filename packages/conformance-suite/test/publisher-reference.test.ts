@@ -18,7 +18,7 @@ import { inspectReportVerdicts } from "../src/publisher/report-verdicts.ts";
 import { observeAll, referenceBreaks } from "../src/publisher/run.ts";
 import { inspectReportClassification } from "../src/report/classification.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
-import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/index.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { registeredFamilyCases } from "../src/tests/family-registry.ts";
@@ -312,17 +312,11 @@ test("UNDECIDED_ON_ASSESSMENT names exactly the report checks no assessment deci
   assert.deepEqual([...rules].sort(byName), [...reportChecks].sort(byName));
 });
 
-test("client scenario rules on a target with no client role use the record's Core condition", async () => {
+test("the report's own role exclusions leave C2 and C8 run outcomes Not run", async () => {
   const results = await outcomes({ kind: "publisherDocuments", limits: [], assessment: realAssessment });
-  for (const id of ["C2-2", "C2-3", "C8-4", "C8-5", "O9a-1"]) {
+  for (const id of ["C2-2", "C2-3", "C8-4", "C8-5"]) {
     const result = results.get(id);
-    const { trigger } = requirementRecord(id);
-    assert.equal(result?.outcome, "not-applicable", id);
-    assert.ok(trigger.kind !== "unconditional", id);
-    assert.deepEqual(
-      result?.outcome === "not-applicable" ? result.condition : undefined,
-      { coreLine: trigger.coreLine, condition: trigger.condition },
-      id
-    );
+    assert.equal(result?.outcome, "not-run", id);
+    assert.equal(result?.reason.code, "input:publisher-independent-role-evidence-missing", id);
   }
 });

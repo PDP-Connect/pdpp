@@ -2,11 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The publisher and collection-runtime checks as registered family cases, so each record they judge is planned and
-// counted like any other tested record. A case reads only what the actor supplied; it never reruns a test or reads a
-// deployment. A rule the document cannot show stays Not run, naming the artefact that would show it.
+// counted like any other tested record. Document cases inspect the published content. Only inventory measured
+// independently for the run can establish that a deployment condition is absent.
 
 import type { PublisherDocumentsFamily } from "../harness/families/publisher-documents.ts";
-import type { FamilyCase, PerRecordOutcomes } from "../harness/runner.ts";
+import type { FamilyCase, FamilyRunContext, PerRecordOutcomes } from "../harness/runner.ts";
 import { inspectProfilePublisherEvidence } from "../profile-publisher.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -17,10 +17,15 @@ import type { Finding } from "./finding.ts";
 import { classificationStatus, sha256 } from "./finding.ts";
 import { inspectProcessingProfile, PROCESSING_PROFILE_RULES } from "./processing-profile.ts";
 import { inspectRegistryEntry, REGISTRY_ENTRY_RULES } from "./registry-entry.ts";
+import type { PublisherRoleExclusion } from "./report-scope.ts";
 import { inspectReportVerdicts, REPORT_VERDICT_RULES } from "./report-verdicts.ts";
 import { inspectRuntimeRecords, RUNTIME_RECORD_RULES } from "./runtime-records.ts";
 
 type Records = readonly [string, ...string[]];
+type PublisherInspection = {
+  readonly findings: readonly Finding[];
+  readonly roleExclusions?: Readonly<Record<string, PublisherRoleExclusion>>;
+};
 
 /** One finding as the outcome of the record it judges. A pass and a fail name what the check read. */
 function outcomeOf(actor: ExternalClauseActor, source: string, finding: Finding | undefined): AssertionOutcome {
@@ -57,8 +62,9 @@ function publisherCase(
   records: Records,
   actor: ExternalClauseActor,
   read: (
-    family: PublisherDocumentsFamily
-  ) => Promise<{ readonly source: string; readonly findings: readonly Finding[] } | string>,
+    family: PublisherDocumentsFamily,
+    context?: FamilyRunContext
+  ) => Promise<(PublisherInspection & { readonly source: string }) | string>,
   rule: (record: string) => string = (record) => record
 ): FamilyCase<"publisherDocuments"> {
   return {
@@ -66,16 +72,16 @@ function publisherCase(
     family: "publisherDocuments",
     requirements: records.map(requirementRecord) as unknown as FamilyCase<"publisherDocuments">["requirements"],
     verdict: "per-record",
-    async run(family) {
-      const read_ = await read(family);
+    async run(family, context) {
+      const read_ = await read(family, context);
       if (typeof read_ === "string") {
         return absent(records, actor, read_);
       }
-      const { source, findings } = read_;
+      const { source, findings, roleExclusions } = read_;
       const byRule = new Map(findings.map((finding) => [finding.rule, finding]));
       return {
         byRecord: Object.fromEntries(
-          records.map((id) => [id, outcomeOf(actor, source, byRule.get(rule(id)))] as const)
+          records.map((id) => [id, roleExclusions?.[id] ?? outcomeOf(actor, source, byRule.get(rule(id)))] as const)
         ),
       };
     },
@@ -87,16 +93,17 @@ const captured = (what: string, bytes: Uint8Array) => `Captured ${what} (SHA-256
 type Member = "assessment" | "report" | "registryEntry" | "runtimeOutput" | "shareableReport";
 
 /** Read the first supplied member, in order, as a JSON document. */
-type Inspect = (bytes: Uint8Array) => { findings: readonly Finding[] } | Promise<{ findings: readonly Finding[] }>;
+type Inspect = (bytes: Uint8Array, context?: FamilyRunContext) => PublisherInspection | Promise<PublisherInspection>;
 
 const document =
-  (what: string, members: readonly Member[], inspect: Inspect) => async (family: PublisherDocumentsFamily) => {
+  (what: string, members: readonly Member[], inspect: Inspect) =>
+  async (family: PublisherDocumentsFamily, context?: FamilyRunContext) => {
     const bytes = members.map((member) => family[member]).find((value) => value !== undefined);
     if (!bytes) {
       return `The ${what} as published, by exact bytes`;
     }
     try {
-      return { source: captured(what, bytes), findings: (await inspect(bytes)).findings };
+      return { ...(await inspect(bytes, context)), source: captured(what, bytes) };
     } catch {
       return `The ${what} as published: the supplied bytes are not a document this check reads`;
     }
@@ -138,7 +145,9 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
     "publisher/report-verdicts",
     REPORT_VERDICT_RULES as unknown as Records,
     "conformance-report-publisher",
-    document("conformance report", ["assessment", "report", "shareableReport"], inspectReportVerdicts)
+    document("conformance report", ["assessment", "report", "shareableReport"], (bytes, context) =>
+      inspectReportVerdicts(bytes, context?.publisherRoleEvidence)
+    )
   ),
   publisherCase(
     "publisher/registry-entry-cessation",

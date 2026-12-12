@@ -61,7 +61,11 @@ import { missingPrerequisite } from "./stop.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
 /** Independent target evidence available to a family oracle, when supplied by the adapter. */
-export type FamilyRunContext = Pick<TargetAdapter, "applicability" | "controls" | "declarations" | "disposableTarget">;
+export type FamilyRunContext = Pick<
+  TargetAdapter,
+  "applicability" | "controls" | "declarations" | "disposableTarget" | "publisherRoleEvidence"
+>;
+type FamilyRunAdapter = FamilyRunContext & Pick<TargetAdapter, "families">;
 
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
@@ -232,7 +236,7 @@ function observedFailure(error: ObservedConformanceFailure) {
 
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "applicability" | "controls" | "disposableTarget">
+  adapter: FamilyRunAdapter
 ): Promise<AssertionResult> {
   installExchangeRecorder();
   const {
@@ -244,7 +248,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
 
 async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "applicability" | "controls" | "disposableTarget">
+  adapter: FamilyRunAdapter
 ): Promise<AssertionResult> {
   const { caseId } = testCase;
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
@@ -295,7 +299,7 @@ async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls" | "disposableTarget">
+  adapter: FamilyRunAdapter
 ): Promise<readonly AssertionResult[]> {
   installExchangeRecorder();
   const {
@@ -307,7 +311,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
 
 async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls" | "disposableTarget">
+  adapter: FamilyRunAdapter
 ): Promise<readonly AssertionResult[]> {
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
   if (!family) {

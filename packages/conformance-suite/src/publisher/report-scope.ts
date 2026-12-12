@@ -1,12 +1,16 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
+import type { PublisherRoleEvidence } from "../harness/adapter.ts";
 import { SECTION_9_SCENARIOS } from "../report/section9-scenarios.ts";
+import { digest } from "../report/shareable.ts";
+import { reason } from "../report/verdict.ts";
+import type { ApplicabilityDecision } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { CORE_ROLES, isCoreRole } from "../requirements/catalog.ts";
 import { CORE_RECORDS, requirementRecord } from "../requirements/records/index.ts";
 import type { Finding } from "./finding.ts";
-import { object, text } from "./finding.ts";
+import { object, rows, text } from "./finding.ts";
 
 /** The roles each scenario names (Core 2656: "Each case below is a conformance requirement on the roles it names"). */
 export function scenarioRoles(id: string): readonly Role[] {
@@ -74,6 +78,76 @@ export function outsideRoleScope(
     reason: `scenario ${scenario} roles are excluded by assessment records: ${roles.map((role) => `${role} (${excluded.get(role)})`).join(", ")}`,
     condition: { coreLine: trigger.coreLine, condition: trigger.condition },
   };
+}
+
+const ROLE_SCOPED_PUBLISHER_RULES = {
+  "C2-2": "C2",
+  "C2-3": "C2",
+  "C2-7": "C2",
+  "C7-1": "C7",
+  "C7-2": "C7",
+  "C7-5": "C7",
+  "C8-4": "C8",
+  "C8-5": "C8",
+} as const;
+
+export type PublisherRoleExclusion = Exclude<ApplicabilityDecision, { outcome: "applies" }>;
+
+const missingRoleEvidence = reason.input(
+  "publisher-independent-role-evidence-missing",
+  "Supply an independent role inventory for the assessed subject and revision that confirms the role exclusion."
+);
+
+function matchesSubject(evidence: PublisherRoleEvidence, subject: Record<string, unknown>): boolean {
+  const { id, version } = subject;
+  const { targetId, targetVersion } = evidence;
+  return (
+    text(targetId) &&
+    text(targetVersion) &&
+    ((id === targetId && version === targetVersion) || (id === digest(targetId) && version === digest(targetVersion)))
+  );
+}
+
+/** Decide scope for a run, including maintainer-owned procedures that have no automated verdict. */
+export function assessmentRoleExclusions(
+  document: Record<string, unknown>,
+  independent?: PublisherRoleEvidence
+): Readonly<Record<string, PublisherRoleExclusion>> {
+  if (!isAssessment(document)) return {};
+  const excluded = excludedAssessmentRoles(rows(document.records));
+  const inventory =
+    independent &&
+    text(independent.source) &&
+    Array.isArray(independent.roles) &&
+    independent.roles.every(isCoreRole) &&
+    matchesSubject(independent, object(document.subject))
+      ? new Set(independent.roles)
+      : undefined;
+  const exclusions: Record<string, PublisherRoleExclusion> = {};
+  for (const [rule, scenario] of Object.entries(ROLE_SCOPED_PUBLISHER_RULES)) {
+    const roles = scenarioRoles(scenario);
+    if (!roles.length || !roles.every((role) => excluded.has(role))) continue;
+    if (!independent || !inventory || roles.some((role) => inventory.has(role))) {
+      exclusions[rule] = { outcome: "not-run", reason: missingRoleEvidence };
+      continue;
+    }
+    const { trigger } = requirementRecord(rule);
+    const condition =
+      trigger.kind === "unconditional"
+        ? { coreLine: 2656, condition: "Each case below is a conformance requirement on the roles it names" }
+        : { coreLine: trigger.coreLine, condition: trigger.condition };
+    exclusions[rule] = {
+      outcome: "not-applicable",
+      condition,
+      evidence: [
+        {
+          source: independent.source,
+          observation: `The independent role inventory for the assessed subject excludes ${roles.join(", ")}.`,
+        },
+      ],
+    };
+  }
+  return exclusions;
 }
 
 const strings = (value: unknown) => Array.isArray(value) && value.length > 0 && value.every(text);

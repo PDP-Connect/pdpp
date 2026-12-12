@@ -352,6 +352,7 @@ type FamilyAssessmentTarget = Pick<
   | "families"
   | "limits"
   | "processingSupport"
+  | "publisherRoleEvidence"
   | "targetId"
   | "targetVersion"
 >;
