@@ -30,7 +30,15 @@ const APPLICABILITY = { topology: { state: "co-located", evidence: [MANIFEST] } 
 const KIND = "8.1-4/rs-enforces-activity-and-kind-from-the-answer";
 const CONTEXT = "8.L2006b/rs-enforces-the-grant-context-from-the-answer";
 /** The changes a Vana throwaway server can make in its stored state. */
-const STORED: ReadonlySet<IntrospectionAnswerChange> = new Set(["kind-unknown", "kind-case", "floor-not-granted", "grant-major", "inactive"]);
+const STORED: ReadonlySet<IntrospectionAnswerChange> = new Set([
+  "kind-unknown",
+  "kind-case",
+  "floor-not-granted",
+  "grant-major",
+  "inactive",
+  "declaration-revision",
+  "floor-emptied",
+]);
 
 /** The stand-in's facet, declared co-located: it records no calls and makes only the stored changes. */
 type Trace = ResourcesFamily["introspection"] extends infer F ? (F extends { outbound?: infer O } ? O : never) : never;

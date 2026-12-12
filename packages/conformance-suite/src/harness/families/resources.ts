@@ -240,6 +240,8 @@ export type IntrospectionAnswerChange =
   /** Each stream's `required_fields` names a field the stream does not grant. */
   | "floor-not-granted"
   | "floor-absent"
+  /** Each stream's `required_fields` is an empty list: a valid frozen floor that the current declaration does not match. */
+  | "floor-emptied"
   | "floor-non-string"
   | "floor-duplicate"
   | "exp-absent"
