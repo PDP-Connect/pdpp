@@ -10,6 +10,7 @@ import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { readRefusal } from "../src/tests/authorization-family-grants.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const found = AUTHORIZATION_CASES.find(({ caseId }) => caseId === "AS-2a/authorization-family-public-capabilities");
@@ -23,7 +24,10 @@ type Leak = (url: URL, headers: Headers) => string | null | { readonly body: str
  * refusals are answered unchanged first (the real-instance arm runs before the ghost arm), and `every` edits every
  * answer that ends a transaction, decline or refusal, as a server stamping each answer would.
  */
-function leaking(leak: Leak, { skip = 0, every }: { skip?: number; every?: (headers: Headers) => void } = {}): AuthorizationFamily {
+function leaking(
+  leak: Leak,
+  { skip = 0, every }: { skip?: number; every?: (headers: Headers) => void } = {}
+): AuthorizationFamily {
   let refusals = 0;
   const standIn = createAuthorizationStandIn();
   const { review } = standIn;
@@ -100,6 +104,8 @@ for (const [label, leak] of Object.entries(LEAKS)) {
     const result = await as2d(leaking(leak));
     assert.equal(result.outcome, "fail", JSON.stringify(result));
     assert.match(JSON.stringify(result), /differed from an ordinary decline/u);
+    // Field names only: the leaked value itself is not printed in the verdict.
+    assert.equal(JSON.stringify(result.evidence).includes(REASON), false, JSON.stringify(result.evidence));
   });
 }
 
@@ -131,4 +137,26 @@ test("AS-2d fails a reason that only the second arm's refusal carries", async ()
   const result = await as2d(leaking(LEAKS["a reason header"] as Leak, { skip: 1 }));
   assert.equal(result.outcome, "fail", JSON.stringify(result));
   assert.match(JSON.stringify(result), /an issued handle with its last character changed/u);
+});
+
+test("a refusal whose body was consumed before the suite read it has no body observation, never an equal one", async () => {
+  const consumed = new Response("anything", { status: 302, headers: { location: "https://app.example/cb?error=access_denied" } });
+  await consumed.text();
+  assert.equal((await readRefusal(consumed))?.body, null);
+  assert.equal((await readRefusal(new Response("", { status: 302 })))?.body, "");
+});
+
+test("AS-2d withholds a verdict when a header varies between ordinary declines in more than stamps and ids", async () => {
+  const words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"];
+  let answers = 0;
+  const result = await as2d(
+    leaking(() => null, {
+      every: (headers) => {
+        headers.set("x-note", words[answers++ % words.length] ?? "");
+      },
+    })
+  );
+  // The legacy kit reports an inconclusive verdict as not-verified.
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  assert.match(JSON.stringify(result), /x-note/u);
 });

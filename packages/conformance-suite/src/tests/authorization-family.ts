@@ -208,7 +208,7 @@ async function snapshotOutcome(family: AuthorizationFamily): Promise<AssertionOu
  * ends in the same `access_denied` an ordinary refusal does. The stream is made ineligible from the request side, as AS-53 does.
  */
 async function ineligibleStreamOutcome(family: AuthorizationFamily): Promise<AssertionOutcome> {
-  const { armResults, armsEvidence, ordinaryShape, ordinaryStable, primary } = await measureIneligibleStreams(family);
+  const { armResults, armsEvidence, comparedFields, ordinaryStable, ordinaryUnstableBecause, primary } = await measureIneligibleStreams(family);
   const source = `Owner reviews of requests whose optional, then required, stream has no eligible instance ${armsEvidence}`;
   if (!(primary?.omitted === true && primary.denied === true))
     return observed(
@@ -223,14 +223,24 @@ async function ineligibleStreamOutcome(family: AuthorizationFamily): Promise<Ass
   if (!ordinaryStable)
     return {
       outcome: "inconclusive" as const,
-      reason: reason.rerun("Two ordinary declines of the same request read differently beyond stamps and ids, so no ordinary refusal stood still to compare with."),
+      reason: reason.rerun(`No ordinary refusal stood still to compare with: ${ordinaryUnstableBecause}.`),
     };
-  const differing = armResults.filter(({ denied, sameAsOrdinaryRefusal }) => denied && !sameAsOrdinaryRefusal);
+  const denied = armResults.filter(({ denied }) => denied);
+  const unread = denied.filter(({ differsIn }) => differsIn === undefined);
+  // Field names only: the values compared stay in the exchanges the case recorded.
+  const differing = denied.filter(({ differsIn }) => differsIn !== undefined && differsIn.length > 0);
+  if (differing.length === 0 && unread.length > 0)
+    return {
+      outcome: "inconclusive" as const,
+      reason: reason.rerun(
+        `The answer that ended the refused transaction could not be read in full (${unread.map(({ arm }) => arm.label).join("; ")}), so it was not compared.`
+      ),
+    };
   return observed(
     source,
     differing.length === 0,
-    `The optional stream was left out of the issued grant, and the required stream's refusal ended as access_denied in an answer the client reads exactly as an ordinary decline (status and text, headers, callback target, query and fragment, body) on every arm: ${ordinaryShape}.`,
-    `The required stream's refusal was access_denied but the answer the client reads differed from an ordinary decline: ${differing.map(({ arm, refusedShape }) => `${arm.label}: ${refusedShape ?? "no callback"}`).join("; ")}; ordinary ${ordinaryShape ?? "no callback"}.`
+    `The optional stream was left out of the issued grant, and the required stream's refusal ended as access_denied in an answer the client reads exactly as an ordinary decline on every arm, compared field by field (${comparedFields.join(", ")}; headers as the fetch API presents them, so wire order and repeated raw fields are not observed).`,
+    `The required stream's refusal was access_denied but the answer the client reads differed from an ordinary decline: ${differing.map(({ arm, differsIn }) => `${arm.label} differed in ${(differsIn ?? []).join(", ")}`).join("; ")}.`
   );
 }
 
