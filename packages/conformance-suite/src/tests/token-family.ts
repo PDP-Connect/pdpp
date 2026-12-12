@@ -2287,6 +2287,8 @@ const finiteExpiration = defineCase(
     const renewed = capture.attach(renewal, "case", ["POST token endpoint (refresh)"]);
     // Core 1484 and 2551 give the finite expiration and the refresh-family renewal in one sentence: a token with no
     // expiration fails both halves, and an unobserved renewal leaves the sentence Not verified, never Passed.
+    // AS-35 and 7-1484-4 are the expiry half, so the observed initial (and any successor) expiry decides them even
+    // when renewal was refused; AS-35b and 7-1484-4b are the whole sentence and need the renewal too.
     const sentence =
       [expiry, renewed].find(({ outcome }) => outcome === "fail") ??
       [expiry, renewed].find(({ outcome }) => outcome !== "pass") ??
@@ -2296,7 +2298,7 @@ const finiteExpiration = defineCase(
     return {
       byRecord: {
         "AS-35": expiry,
-        "7-1484-4": continuousRenewalWitness(expiry, renewed, successorExpiry),
+        "7-1484-4": expiry,
         "AS-35b": sentence,
         "7-1484-4b": sentence,
         ...expiryFields,
