@@ -73,6 +73,54 @@ test("a played client entry leaves AS-1 Not verified and labels its exchanges as
   assert.ok(!sources.includes("OAuth authorization endpoint (GET)"), JSON.stringify(sources));
 });
 
+test("a played client entry fails AS-1 from the advertised endpoint's own answer to the client's request", async () => {
+  // Core 2514 read with Core 43 and RFC 6749 §3.1: a client sends its request to the authorization_endpoint the AS
+  // advertises. The adapter hands over that endpoint's own 404, so AS-1 is judged from it, never from the played step.
+  const standIn = createAuthorizationStandIn(undefined, { pushedRequests: false });
+  const played = new WeakSet<Response>();
+  const answers = new WeakMap<Response, Response>();
+  const posts: string[] = [];
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    request: async (request: Request) => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/authorize") {
+        posts.push(await request.clone().text());
+        return Response.json({ error: "unauthorized" }, { status: 401 });
+      }
+      const response = await standIn.request(request);
+      if (request.method === "GET" && request.url !== standIn.metadataUrl) {
+        played.add(response);
+        answers.set(response, Response.json({ error: { code: 404 } }, { status: 404 }));
+      }
+      return response;
+    },
+    playedEntry: {
+      exchangeOf: (response) => (played.has(response) ? "Owner-session route, played for the client entry" : undefined),
+      missing: "A client-reachable authorization entry in the assessed deployment",
+      clientAnswer: (response) => answers.get(response),
+    },
+  };
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-rar-envelope"));
+  assert.ok(testCase);
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
+  const entry = results.find(({ caseId }) => caseId.endsWith("@AS-1"));
+  assert.equal(entry?.outcome, "fail", JSON.stringify(entry));
+  const observations = entry.evidence.map(({ source, observation }) => `${source}: ${observation}`);
+  assert.ok(
+    observations.some((line) => line.includes("(GET)") && line.includes("HTTP 404")),
+    JSON.stringify(observations)
+  );
+  assert.ok(
+    observations.some((line) => line.includes("(POST)") && line.includes("HTTP 401")),
+    JSON.stringify(observations)
+  );
+  // The POST carries the same valid request the client sent by GET.
+  assert.equal(posts.length, 1);
+  assert.ok(new URLSearchParams(posts[0]).has("authorization_details"));
+  // The server's own validation of the unknown detail type keeps its verdict.
+  assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.4-3"))?.outcome, "pass");
+});
+
 test("a public validation decision does not prove the retained declaration snapshot", async () => {
   // AS-2b is decided by a read of the retained snapshot (5a47141abf); without that read, a passing AS-2a proves nothing about it.
   const { declarationSnapshots: _read, ...authorization } = createAuthorizationStandIn();

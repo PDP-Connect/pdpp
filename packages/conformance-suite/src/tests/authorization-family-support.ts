@@ -208,6 +208,9 @@ function observeExchange(
 /** The authorization-endpoint URL each direct request was sent to, so an inline sign-in page can be followed. */
 const authorizationUrls = new WeakMap<Response, string>();
 
+/** For a response of a played step: the advertised endpoint's own answer to the client's request, and that request's URL. */
+const advertisedAnswers = new WeakMap<Response, { readonly response: Response; readonly url: string }>();
+
 /**
  * What the suite built and asked for, by the response it got back. Only a request a case expects the product to accept
  * is recorded (a deliberate probe is not), so a refusal is attributed only to a request the suite knows was valid.
@@ -314,6 +317,52 @@ export function withExchangeEvidence(
 }
 
 export const record = (value: unknown): Detail => object(value) ?? {};
+
+/** A client's authorization request reached the owner's interaction: a redirect with a Location, or an HTML page. */
+function reachesInteraction(response: Response): boolean {
+  return (
+    (response.status >= 300 && response.status < 400 && response.headers.has("location")) ||
+    (response.status === 200 && (response.headers.get("content-type") ?? "").includes("text/html"))
+  );
+}
+
+/**
+ * AS-1 where the adapter played the client entry: judged from the advertised authorization_endpoint's own answer to the
+ * client's GET (Core 43 with RFC 6749 §3.1, which has the AS support GET there). A form POST of the same request, which
+ * RFC 6749 §3.1 lets an AS also serve, is sent and cited beside it. Without that answer, or when it decides nothing, the
+ * verdict stays as it was.
+ */
+async function judgedAtAdvertisedEntry(
+  family: AuthorizationFamily,
+  verdict: AssertionOutcome,
+  responses: readonly Response[]
+): Promise<AssertionOutcome> {
+  if (verdict.outcome !== "not-run" || verdict.reason.code !== `input:${INPUT.httpTarget}`) {
+    return verdict;
+  }
+  const advertised = responses
+    .map((response) => advertisedAnswers.get(response))
+    .find((answer) => answer !== undefined);
+  if (advertised === undefined || nonDecision(advertised.response) || reachesInteraction(advertised.response)) {
+    return verdict;
+  }
+  const url = new URL(advertised.url);
+  const endpoint = `${url.origin}${url.pathname}`;
+  const posted = await family.request(
+    new Request(endpoint, { method: "POST", body: url.searchParams, redirect: "manual" })
+  );
+  const line = async (method: string, response: Response) => ({
+    source: `Advertised authorization_endpoint (${method}), as a client sends it`,
+    observation: [
+      `HTTP ${response.status}`,
+      ...redirectFacts(response, family.client),
+      ...(await jsonFacts(response)),
+    ].join("; "),
+  });
+  const evidence = [await line("GET", advertised.response), await line("POST", posted)] as const;
+  const detail = `The authorization_endpoint the AS advertises does not take a client's valid authorization request to the owner's interaction: GET answered HTTP ${advertised.response.status}, a form POST answered HTTP ${posted.status}.`;
+  return { outcome: "fail", detail, evidence };
+}
 
 /** The exchange that returned each metadata record `discovery` handed out, so a verdict can cite what it read. */
 const metadataExchanges = new WeakMap<object, Parameters<typeof capturedExchangeEvidence>[0]>();
@@ -428,6 +477,11 @@ export async function oauth(
       family.playedEntry
     );
     authorizationUrls.set(response, location.href);
+    const advertised =
+      family.playedEntry?.exchangeOf(response) === undefined ? undefined : family.playedEntry.clientAnswer?.(response);
+    if (advertised) {
+      advertisedAnswers.set(response, { response: advertised, url: location.href });
+    }
     return recorded(response, query, built);
   };
   /** An unmarked valid request that names a declared preset or view is marked, so a refusal at review can be attributed. */
@@ -512,6 +566,10 @@ export async function oauth(
     const asked = builtRequests.get(response);
     if (asked) {
       builtRequests.set(shaped, asked);
+    }
+    const advertised = advertisedAnswers.get(response);
+    if (advertised) {
+      advertisedAnswers.set(shaped, advertised);
     }
     return {
       response: shaped,
@@ -2432,27 +2490,25 @@ export function shapeCase(
         if (typeof binding === "string") {
           return [id, { outcome: "error" as const, reason: reason.suiteError(binding) }];
         }
-        return [
-          id,
-          withExchangeEvidence(
-            judgeRefusals(
-              decisions,
-              binding,
-              "Matched authorization request decisions",
-              acceptance,
-              dependent,
-              id === entryRequirement,
-              publicEvidenceOnly.includes(id),
-              ownerReviewRefusalRejects(id)
-            ),
-            await exchangeEvidence(
-              ...controlResponses,
-              ...binding.flatMap((index) => invalidResponses[index] ?? []),
-              ...deferred(binding)
-            ),
-            id === entryRequirement
+        const judged = withExchangeEvidence(
+          judgeRefusals(
+            decisions,
+            binding,
+            "Matched authorization request decisions",
+            acceptance,
+            dependent,
+            id === entryRequirement,
+            publicEvidenceOnly.includes(id),
+            ownerReviewRefusalRejects(id)
           ),
-        ];
+          await exchangeEvidence(
+            ...controlResponses,
+            ...binding.flatMap((index) => invalidResponses[index] ?? []),
+            ...deferred(binding)
+          ),
+          id === entryRequirement
+        );
+        return [id, id === entryRequirement ? await judgedAtAdvertisedEntry(family, judged, controlResponses) : judged];
       })
     );
     const byRecord = { ...Object.fromEntries(entries), ...(await additional?.(family)) };

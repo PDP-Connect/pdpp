@@ -423,6 +423,12 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
      * product (Core duty attribution, rows X1 and X2).
      */
     readonly sentParameters?: (response: Response) => SentParameters | undefined;
+    /**
+     * For a response of the played step: the advertised authorization_endpoint's own answer to the client's request,
+     * which the adapter received before it played the step. The suite reads AS-1 from that answer (Core 43 with
+     * RFC 6749 §3.1: the client sends its request to the endpoint the AS advertises). Absent, AS-1 stays Not verified.
+     */
+    readonly clientAnswer?: (response: Response) => Response | undefined;
   };
   readonly privacyReport?: () => Promise<readonly AuthorizationPrivacyFinding[]>;
   readonly privacyStatusChannels?: AuthorizationPrivacyStatusInventory;
