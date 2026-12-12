@@ -40,8 +40,9 @@ class Reshaped extends SelfTestAdapter {
       required_fields: ["id", "title"],
     }));
     const artifact = { ...raw, streams };
+    const { storedGrant: _storedGrant, ...withoutStoredGrant } = staged;
     return {
-      ...staged,
+      ...(this.hideGrant ? withoutStoredGrant : staged),
       approvalArtifact: () => Promise.resolve(this.mutate(artifact)),
       approve: async (...args) => {
         const issued = await staged.approve(...args);
@@ -50,7 +51,8 @@ class Reshaped extends SelfTestAdapter {
         }
         const { rawGrant: _hidden, ...visible } = issued;
         if (this.hideGrant) {
-          return visible;
+          const { tokenResponseBody: _tokenResponseBody, ...withoutTokenResponse } = visible;
+          return withoutTokenResponse;
         }
         // The grant this authorization issues, in Core's grant shape: the values the artifact must carry.
         return {

@@ -161,10 +161,10 @@ test("one allowed expiry discards the partial session, restores the fixture, and
   assert.equal(standIn.resets(), 1);
 });
 
-test("two expiries without independent lifetime evidence remain rerun", async (t) => {
+test("two allowed expiries without independent lifetime evidence leave continuation retention Not run", async (t) => {
   const standIn = fixture(t, { expiry: "always" });
   const observations = await standIn.run();
-  assert.ok(observations.every((row) => row.outcome === "inconclusive" && row.reason.code === "rerun"));
+  assert.ok(observations.every((row) => row.outcome === "not-run" && row.reason.code === "input:sync-continuation-retained"));
   assert.deepEqual(standIn.calls, [...expired, "reset", ...expired]);
 });
 
@@ -178,7 +178,7 @@ test("a proven lifetime shorter than each attempted continuation yields a named 
 test("a second expiry alone does not make an advertised usable lifetime too short", async (t) => {
   const standIn = fixture(t, { expiry: "always", windowMs: 12 });
   const observations = await standIn.run();
-  assert.ok(observations.every((row) => row.outcome === "inconclusive" && row.reason.code === "rerun"));
+  assert.ok(observations.every((row) => row.outcome === "not-run" && row.reason.code === "input:sync-continuation-retained"));
   assert.equal(standIn.resets(), 1);
 });
 
