@@ -283,7 +283,7 @@ async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
       return witnessed &&
         (error.recordId === undefined || testCase.requirements.some(({ id }) => id === error.recordId))
         ? { caseId, ...witnessed }
-        : suiteGap(caseId, "A captured response and cited Core record for the observed failure");
+        : withThrown(suiteGap(caseId, "A captured response and cited Core record for the observed failure"), error);
     }
     return unjudged(caseId, error, onlyRecordId(testCase));
   }
@@ -326,7 +326,10 @@ async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
       const attributedId = error.recordId ?? onlyRecordId(testCase);
       if (!witnessed || (attributedId !== undefined && !testCase.requirements.some(({ id }) => id === attributedId))) {
         return testCase.requirements.map((record) =>
-          suiteGap(assertionId(testCase, record), "A captured response and cited Core record for the observed failure")
+          withThrown(
+            suiteGap(assertionId(testCase, record), "A captured response and cited Core record for the observed failure"),
+            error
+          )
         );
       }
       if (attributedId !== undefined) {
@@ -485,21 +488,53 @@ function unjudged(caseId: string, error: unknown, recordId?: string): AssertionR
   if (stopped) {
     return { caseId, ...redactedStop(stopped) };
   }
-  const gap = suiteGap(caseId, `Completed observation for ${caseId}: the harness could not decode or complete this probe.`);
-  return gap.outcome === "error" ? { ...gap, thrown: thrownException(error) } : gap;
+  return withThrown(
+    suiteGap(caseId, `Completed observation for ${caseId}: the harness could not decode or complete this probe.`),
+    error
+  );
+}
+
+/** An Error result that an exception produced keeps that exception for the private results. */
+function withThrown<T extends { readonly outcome: string }>(result: T, error: unknown): T {
+  return result.outcome === "error" ? { ...result, thrown: thrownException(error) } : result;
+}
+
+/** Read a value from a thrown object that may throw on access or conversion. */
+function guarded(read: () => unknown, fallback: string): string {
+  try {
+    const value = read();
+    return typeof value === "string" ? value : String(value);
+  } catch {
+    return fallback;
+  }
 }
 
 const THROWN_FRAMES = 5;
 const THROWN_MESSAGE_LIMIT = 500;
+const THROWN_NAME_LIMIT = 100;
 
 /**
  * The exception's name, message and first stack frames, for the private pack only: without them a one-off harness
  * error cannot be diagnosed after the run. Credentials are redacted and the message is capped.
  */
 export function thrownException(error: unknown): ThrownException {
-  const name = error instanceof Error ? error.name : typeof error;
-  const message = redactCredentials(error instanceof Error ? error.message : String(error)).slice(0, THROWN_MESSAGE_LIMIT);
-  const frames = (error instanceof Error ? (error.stack ?? "") : "")
+  // A thrown value can be any object: instanceof, a getter or toString can throw, and name is writable.
+  let isError = false;
+  try {
+    isError = error instanceof Error;
+  } catch {
+    isError = false;
+  }
+  const unreadable = "(unreadable)";
+  const name = redactCredentials(isError ? guarded(() => (error as Error).name, unreadable) : typeof error).slice(
+    0,
+    THROWN_NAME_LIMIT
+  );
+  const message = redactCredentials(
+    guarded(() => (isError ? (error as Error).message : String(error)), unreadable)
+  ).slice(0, THROWN_MESSAGE_LIMIT);
+  const stack = isError ? guarded(() => (error as Error).stack ?? "", "") : "";
+  const frames = stack
     .split("\n")
     .filter((line) => /^\s+at /u.test(line))
     .slice(0, THROWN_FRAMES)
@@ -895,7 +930,7 @@ async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: C
         ? { clauseId: conformanceCase.clauseId }
         : { requirementId: conformanceCase.requirementId }),
       assertion: conformanceCase.assertion,
-      ...resultOf(verdictOfThrown(error, conformanceCase.requirementId ?? conformanceCase.clauseId)),
+      ...legacyThrown(verdictOfThrown(error, conformanceCase.requirementId ?? conformanceCase.clauseId), error),
       durationMs: Date.now() - startedAt,
     };
   };
@@ -937,6 +972,7 @@ async function runCaseOn(
   };
 
   let verdict: CaseVerdict;
+  let thrown: unknown = NOT_THROWN;
   try {
     const topologyVerdict = conformanceCase.topology
       ? topologyGate(context.adapter, conformanceCase.topology)
@@ -968,13 +1004,14 @@ async function runCaseOn(
     );
   } catch (error) {
     verdict = verdictOfThrown(error, conformanceCase.requirementId ?? conformanceCase.clauseId);
+    thrown = error;
   }
 
   const durationMs = Date.now() - startedAt;
   const observed = { ...base, ...(verdict.observation && { observation: verdict.observation }) };
   return {
     ...observed,
-    ...resultOf(verdict),
+    ...(thrown === NOT_THROWN ? resultOf(verdict) : legacyThrown(verdict, thrown)),
     ...(verdict.byRecord && { byRecord: resultByRecord(verdict.byRecord) }),
     durationMs,
   };
@@ -1047,6 +1084,14 @@ function redactedReason(typed: Reason): Reason {
 /** A verdict with its reason redacted; a verdict that has none passes through. */
 function redactedVerdict<V extends TypedCaseVerdict | CaseVerdictForRecord>(verdict: V): V {
   return "reason" in verdict && verdict.reason ? { ...verdict, reason: redactedReason(verdict.reason) } : verdict;
+}
+
+const NOT_THROWN = Symbol("not thrown");
+
+/** A legacy case's verdict from what it threw: a harness Error keeps the exception, private results only. */
+function legacyThrown(verdict: CaseVerdict, error: unknown) {
+  const result = resultOf(verdict);
+  return error instanceof CaseStop || error instanceof ProductAnswer ? result : withThrown(result, error);
 }
 
 function resultOf(verdict: CaseVerdict) {

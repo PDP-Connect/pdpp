@@ -6,8 +6,9 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import type { FamilyCase } from "../src/harness/runner.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
+import type { ConformanceCase, FamilyCase } from "../src/harness/runner.ts";
+import { stop } from "../src/harness/case-stop.ts";
+import { runCase, runFamilyAssertions, thrownException } from "../src/harness/runner.ts";
 import { writeEvidencePack } from "../src/report/evidence-pack.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import { publicAssessmentReport } from "../src/report/publish.ts";
@@ -90,4 +91,60 @@ test("a case that throws keeps the exception in the private results only; the ve
   const { privateResults, publicFiles } = throughPack(result, caseId);
   assert.ok(privateResults.includes(MARKER));
   assert.ok(publicFiles.every((text) => !(text.includes(MARKER) || text.includes('"thrown"'))));
+});
+
+test("a legacy case that throws keeps the exception privately; a stop it throws does not", async () => {
+  const context = { adapter: { baseUrl: "https://fixture.invalid" }, streams: [], path: (p: string) => p } as never;
+  const legacy = (run: () => never): ConformanceCase => ({
+    caseId: "AS-1/fixture-legacy-thrown",
+    requirementId: "AS-1",
+    assertion: "A fixture legacy case.",
+    run,
+  });
+  const result = await runCase(
+    legacy(() => {
+      throw new RangeError(`Invalid array length (${MARKER})`);
+    }),
+    context
+  );
+  assert.equal(result.outcome, "error");
+  assert.equal(result.thrown?.name, "RangeError");
+  assert.equal(result.thrown?.message, `Invalid array length (${MARKER})`);
+  const shared = shareableReport(
+    buildReport({
+      suite: { name: "fixture", version: "0.0.0", revision: "fixture-revision", dirty: false },
+      target: { id: "fixture", version: "0.0.0", roles: ["authorization-server"], baseUrl: "https://fixture.invalid" },
+      cases: [result],
+      run,
+    })
+  );
+  assert.ok(!JSON.stringify(shared).includes(MARKER));
+
+  const stopped = await runCase(
+    legacy(() => {
+      throw stop.suiteError("A typed stop the case chose.");
+    }),
+    context
+  );
+  assert.equal(stopped.outcome, "error");
+  assert.equal(stopped.thrown, undefined);
+});
+
+test("an exception that cannot be read or converted is summarised without throwing, and its name is redacted", () => {
+  const hostile = {
+    toString() {
+      throw new Error("toString refuses");
+    },
+  };
+  assert.deepEqual(thrownException(hostile), { name: "object", message: "(unreadable)", frames: [] });
+  const named = new Error("plain");
+  named.name = "Bearer abcdefghijklmnopqrstuvwxyz0123456789";
+  assert.ok(!thrownException(named).name.includes("abcdefghijklmnopqrstuvwxyz0123456789"));
+  const getter = new Error("plain");
+  Object.defineProperty(getter, "message", {
+    get() {
+      throw new Error("getter refuses");
+    },
+  });
+  assert.equal(thrownException(getter).message, "(unreadable)");
 });

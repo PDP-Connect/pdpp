@@ -1443,6 +1443,8 @@ export type CaseResult = CaseScope & {
   readonly detail?: string;
   /** Why a Warning, Inconclusive, Not run or Error case decided as it did: a code that says who acts, and suite text. */
   readonly reason?: Reason;
+  /** The exception behind an Error, private results only; the shareable report never copies it. */
+  readonly thrown?: ThrownException;
   /** The violated precondition duty of a Not run that is blocked by another record's Fail. */
   readonly violation?: BlockingViolation;
   readonly evidence?: readonly Evidence[];
