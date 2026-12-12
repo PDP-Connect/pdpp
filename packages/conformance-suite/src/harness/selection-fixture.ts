@@ -610,8 +610,10 @@ export interface SelectionFixture {
       readonly required: readonly string[];
     }[];
   } | null>;
-  /** Applicable versioned terms and expiry policy, read from this client's authority before consent. */
-  readonly recipientAuthority?: { readonly id: string; readonly version: string; readonly expiresAt: string };
+  /** The versioned terms that apply to this client's next request, read before consent and without the retained
+   * consent evidence. A case calls it right before it submits, so a revision published by an earlier case is seen.
+   * Return null when the adapter cannot read them. */
+  readonly recipientAuthority?: () => Promise<{ readonly id: string; readonly version: string } | null>;
   /** Replay one ordinary synthetic authorization per entry point with a registered and an unregistered fixture
    * callback, and return each response the AS sent. Use only reserved callback hosts. */
   readonly redirectValidation?: () => Promise<readonly RedirectValidationTrace[] | null>;
