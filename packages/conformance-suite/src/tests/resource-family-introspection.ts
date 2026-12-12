@@ -653,6 +653,9 @@ function localRevokedRead(family: ResourcesFamily): Promise<AssertionOutcome> {
       "a response to the revoked bearer"
     );
     expectRefused(seen, after, "a grant the product revoked", { status: 401, code: "authentication_error" });
+    seen.cite(
+      "A client token with an active answer but no resolved grant cannot be built on a co-located server: token_kind is NOT NULL, and a token with no grant resolves inactive (tokens.ts:489-497). The revoked grant is the reachable arm."
+    );
   });
 }
 
@@ -737,14 +740,15 @@ const activityAndKind = defineCase(
     const casing = refused(kindArms[1], 'a kind spelled "Client"');
     const absent = refused(kindArms[2], "an answer with no pdpp_token_kind");
     if (resolvesLocally(family) && !family.openSeparatedResources) {
+      const revoked = await localRevokedRead(family);
       // A co-located server resolves the bearer from its own state. Revoking the grant (inactive) and rewriting the stored
       // kind to a value no profile defines each refuse a token whose syntax is unchanged, so activity and kind come from
       // that state, not the token. An absent kind cannot be stored (token_kind is NOT NULL), so the arm of 8.L1961a
       // that needs it is not measurable here; the unrecognized and case-variant kinds are the "other kinds" it can reach.
       return {
         byRecord: {
-          "8.1-4": joinOutcomes([await localRevokedRead(family), companion, casing]),
-          "8.L1959a": noGrant,
+          "8.1-4": joinOutcomes([revoked, companion, casing]),
+          "8.L1959a": revoked,
           "8.3-19": companion,
           "8.L1961a": joinOutcomes([companion, casing]),
           "8.L2016e": casing,
@@ -835,6 +839,13 @@ const GRANT_CONTEXT_RECORDS = [
   "RS-30b",
 ] as const;
 
+/**
+ * Records whose Core condition is a separated RS acting on a received introspection response (Core 1990-2006, which also
+ * says "A co-located AS and RS MAY resolve the same context through a local equivalent"). Valid co-located topology
+ * evidence observes that condition absent.
+ */
+const SEPARATED_ONLY: ReadonlySet<string> = new Set(["8.L2006b", "8.3-17b", "8.L2002d", "8.3-7"]);
+
 const grantContext = defineCase(
   "rs-enforces-the-grant-context-from-the-answer",
   GRANT_CONTEXT_RECORDS,
@@ -849,7 +860,7 @@ const grantContext = defineCase(
         byRecord: Object.fromEntries(
           GRANT_CONTEXT_RECORDS.map((id) => [
             id,
-            id === "8.L2006b" || id === "8.3-17b"
+            SEPARATED_ONLY.has(id)
               ? observedConditionAbsent(id, colocated)
               : ({ outcome: "not-run", reason: reason.fixture("capture", CAPTURE) } as const),
           ])
@@ -904,20 +915,26 @@ const grantContext = defineCase(
     }
     // The two records Core states only for a separated RS stay Not applicable on a target whose valid topology evidence is
     // co-located, whether or not a throwaway facet could change the stored state (the arms below still run for the others).
-    const condition = (id: "8.L2006b" | "8.3-17b", observed: AssertionOutcome) =>
+    const condition = (id: "8.L2006b" | "8.3-17b" | "8.L2002d" | "8.3-7", observed: AssertionOutcome) =>
       colocated && facetOf(family).localEquivalent ? observedConditionAbsent(id, colocated) : observed;
     return {
       byRecord: {
         "8.L2006b": condition("8.L2006b", refused(streamDropped, "an answer whose grant does not list the requested stream")),
-        "8.L2002d": refused(
-          await changedRead(family, "Read under conflicting bindings", "binding-conflict"),
-          "bindings that name two rs_instance values for one instance",
-          GRANT_INVALID
+        "8.L2002d": condition(
+          "8.L2002d",
+          refused(
+            await changedRead(family, "Read under conflicting bindings", "binding-conflict"),
+            "bindings that name two rs_instance values for one instance",
+            GRANT_INVALID
+          )
         ),
-        "8.3-7": refused(
-          await changedRead(family, "Read under a cross-source binding", "binding-cross-source"),
-          "bindings that put one instance_id under two source_id values",
-          GRANT_INVALID
+        "8.3-7": condition(
+          "8.3-7",
+          refused(
+            await changedRead(family, "Read under a cross-source binding", "binding-cross-source"),
+            "bindings that put one instance_id under two source_id values",
+            GRANT_INVALID
+          )
         ),
         "8.3-17b": condition(
           "8.3-17b",

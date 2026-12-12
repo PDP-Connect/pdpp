@@ -73,10 +73,12 @@ test("a stored required_fields entry the grant does not list is refused from the
   const clean = await outcomes(CONTEXT);
   assert.equal(clean["8.3-13"], "pass");
   // The arms a stored change cannot make stay not run, and the two separated-only records stay not applicable.
-  for (const id of ["8.3-12", "8.3-14", "8.3-15", "8.L2426a", "RS-30a", "RS-30b", "8.L2002d", "8.3-7", "8.L2014b"]) {
+  for (const id of ["8.3-12", "8.3-14", "8.3-15", "8.L2426a", "RS-30a", "RS-30b", "8.L2014b"]) {
     assert.equal(clean[id], "not-run", id);
   }
   assert.equal(clean["8.L2006b"], "not-applicable");
+  assert.equal(clean["8.L2002d"], "not-applicable");
+  assert.equal(clean["8.3-7"], "not-applicable");
   assert.equal(clean["8.3-17b"], "not-applicable");
   assert.equal((await outcomes(CONTEXT, "8.3-13"))["8.3-13"], "fail");
 });
@@ -88,7 +90,7 @@ test("a stored unrecognized or case-differing token kind is refused from the pro
   // 8.L1961a joins the two other kinds a stored change can make; the absent-kind arm cannot be stored.
   assert.equal(clean["8.L1961a"], "pass");
   assert.equal((await outcomes(KIND, "8.3-19"))["8.L1961a"], "fail");
-  assert.equal(clean["8.L1959a"], "not-run");
+  assert.equal(clean["8.L1959a"], "pass");
   assert.equal((await outcomes(KIND, "8.3-19"))["8.3-19"], "fail");
   assert.equal((await outcomes(KIND, "8.L2016e"))["8.L2016e"], "fail");
 });
