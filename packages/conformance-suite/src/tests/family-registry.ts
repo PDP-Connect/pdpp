@@ -9,6 +9,7 @@ import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
 import { OBSERVED_CLIENT_CONSENT_CASES } from "./observed-client-consent.ts";
 import { withTargetInputs } from "./target-inputs.ts";
+import { NOTEST_N2_05_CASES } from "./resource-canonical-clamp-warning.ts";
 
 /**
  * Every registered family's cases. A family joins the assessment plan by adding
@@ -22,6 +23,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...OBSERVED_CLIENT_CONSENT_CASES,
   ],
   resources: [
+    ...NOTEST_N2_05_CASES,
   ],
   sourceArtifacts: [
     ...SOURCE_ARTIFACT_CASES,
