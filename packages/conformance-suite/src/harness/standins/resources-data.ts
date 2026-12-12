@@ -99,7 +99,7 @@ export function resourceData(names: ResourceNames = DEFAULT_NAMES, sourceId = SO
       version: "1",
       streams: streamFixtures.map(({ references: _references, ...stream }) =>
         stream.name === streams.primary
-          ? { ...stream, cursorField: "created_at", defaultViewFields: ["id", "title"], resourceRefFields: ["folder"] }
+          ? { ...stream, cursorField: "created_at", cursorFormat: "date-time", defaultViewFields: ["id", "title"], resourceRefFields: ["folder"] }
           : stream
       ),
     },

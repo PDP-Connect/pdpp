@@ -78,6 +78,7 @@ const source: ClientFixtureSource = {
       instanceIds: ["instance-a"],
       consentTime: { field: FIXTURE.timeField, type: FIXTURE.timeFieldFormat },
       cursorField: FIXTURE.timeField,
+      cursorFormat: FIXTURE.timeFieldFormat,
       views: { summary: [FIXTURE.minimum] },
     },
     {
@@ -93,6 +94,7 @@ const source: ClientFixtureSource = {
       instanceIds: ["instance-a"],
       consentTime: { field: FIXTURE.instantField, type: "date-time" },
       cursorField: FIXTURE.instantField,
+      cursorFormat: "date-time",
     },
     ...[SEEDS.dates, SEEDS.instants].map(({ stream, cursor, consent, format }) => ({
       name: stream,
@@ -101,8 +103,17 @@ const source: ClientFixtureSource = {
       instanceIds: ["instance-a"],
       consentTime: { field: consent, type: format },
       cursorField: cursor,
+      cursorFormat: format,
       views: { chronological: [cursor] },
     })),
+    {
+      // A cursor with no time format: its grants never carry sort_field (AS-13b).
+      name: SEEDS.cursorOnly.stream,
+      requiredFields: [FIXTURE.floor],
+      fields: [FIXTURE.floor, SEEDS.cursorOnly.cursor],
+      instanceIds: ["instance-a"],
+      cursorField: SEEDS.cursorOnly.cursor,
+    },
     {
       name: SEEDS.compound.stream,
       requiredFields: SEEDS.compound.key,
@@ -1032,12 +1043,18 @@ export function createAuthorizationStandIn(
     return structuredClone({
       source: { id: currentDeclaration.id, kind: currentDeclaration.kind },
       declaration_version: currentDeclaration.version,
-      streams: currentDeclaration.streams.map(({ name, views, fields, requiredFields }) => ({
+      streams: currentDeclaration.streams.map(({ name, views, fields, requiredFields, cursorField, cursorFormat }) => ({
         name,
+        ...(cursorField !== undefined && { cursor_field: cursorField }),
         // The fields a stream declares are the schema's properties: what a wildcard or preset must expand to (b566d55503).
         schema: {
           type: "object",
-          properties: Object.fromEntries(fields.map((field) => [field, { type: "string" }])),
+          properties: Object.fromEntries(
+            fields.map((field) => [
+              field,
+              field === cursorField && cursorFormat ? { type: "string", format: cursorFormat } : { type: "string" },
+            ])
+          ),
           required: requiredFields ?? [],
         },
         views: Object.entries(views ?? {}).map(([id, fields]) => ({ id, fields })),

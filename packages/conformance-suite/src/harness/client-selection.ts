@@ -63,6 +63,8 @@ export interface ClientFixtureStream {
   readonly consentTime?: { readonly field: string; readonly type: TimeType };
   readonly consentTimeNullable?: true;
   readonly cursorField?: string;
+  /** The cursor's schema format. Only a date or date-time cursor is frozen as sort_field (Core 1401, 2526). */
+  readonly cursorFormat?: TimeType;
   /** The synthetic default stream resolves opaque view IDs to this field set. */
   readonly defaultViewFields?: readonly string[];
   readonly fields: readonly string[];
@@ -296,7 +298,9 @@ function resolveStream(request: Detail, stream: ClientFixtureStream): CandidateS
       required_fields: stream.requiredFields,
       instance_ids: request.instance_ids === undefined ? instances.slice(0, 1) : instances,
       ...(resources === undefined ? {} : { resources }),
-      ...(stream.cursorField && fields.includes(stream.cursorField) ? { sort_field: stream.cursorField } : {}),
+      ...(stream.cursorField && stream.cursorFormat && fields.includes(stream.cursorField)
+        ? { sort_field: stream.cursorField }
+        : {}),
       ...(range && stream.consentTime ? { time_constraint: { ...stream.consentTime, ...range } } : {}),
     },
   };

@@ -1003,13 +1003,34 @@ export function matchesApprovedFixtureDetail(grant: Detail, requested: Detail): 
   );
 }
 
-/** The same non-temporal declaration needs observed grants with and without the cursor in scope. */
-export function sortWithoutTemporalCursor(rows: readonly Detail[], name: string, cursor: string): AssertionOutcome {
-  if (rows.some((row) => row.name !== name || Object.hasOwn(row, "sort_field"))) {
-    return observed("Issued non-temporal cursor grant", false, "", "The returned stream differs or carries sort_field for a non-temporal cursor.");
+/** One issued grant and the stream fields its own request asked for. */
+export interface CursorIssuance {
+  readonly asked: readonly string[];
+  readonly grant: Detail;
+}
+
+/** The same non-temporal declaration needs observed grants with and without the cursor in scope, each read against its own request. */
+export function sortWithoutTemporalCursor(issued: readonly CursorIssuance[], name: string, cursor: string): AssertionOutcome {
+  for (const { asked, grant } of issued) {
+    const rows = Array.isArray(grant.streams) ? grant.streams.map(record) : [];
+    const [row] = rows;
+    const fields = Array.isArray(row?.fields) ? row.fields : [];
+    if (
+      rows.length !== 1 ||
+      row?.name !== name ||
+      Object.hasOwn(row, "sort_field") ||
+      fields.includes(cursor) !== asked.includes(cursor)
+    ) {
+      return observed(
+        "Issued non-temporal cursor grant",
+        false,
+        "",
+        "An issued grant was not its request's one stream with the cursor granted as asked, or carried sort_field for a non-temporal cursor."
+      );
+    }
   }
-  const selected = rows.some((row) => Array.isArray(row.fields) && row.fields.includes(cursor));
-  const excluded = rows.some((row) => Array.isArray(row.fields) && !row.fields.includes(cursor));
+  const selected = issued.some(({ asked }) => asked.includes(cursor));
+  const excluded = issued.some(({ asked }) => !asked.includes(cursor));
   if (!selected || !excluded) {
     return {
       outcome: "not-run",
@@ -3386,12 +3407,12 @@ export const AUTHORIZATION_GRANT_CASES = [
       };
       if (hasNonTemporalCursor) {
         const normal = await decidingRun(async () => {
-          const rows: Detail[] = [];
+          const issued: CursorIssuance[] = [];
           for (const fields of [[FIXTURE.floor, nonTemporal.cursor], [FIXTURE.floor]]) {
             const result = await attempt(family, selection({ streams: [{ name: nonTemporal.stream, fields }] }));
-            if (result.issued) rows.push(stream(result.grant));
+            if (result.issued) issued.push({ asked: fields, grant: result.grant });
           }
-          return rows;
+          return issued;
         });
         nonTemporalOutcome = sortWithoutTemporalCursor(normal, nonTemporal.stream, nonTemporal.cursor);
       }
@@ -3860,7 +3881,8 @@ export const AUTHORIZATION_GRANT_CASES = [
 
   perRecordCase(["AS-24a", "AS-24b", "AS-24c", "7-1376-4", "AS-24a-mn", "AS-24b-mn"], "independent-grant-identities", async (family) => {
     const firstDetail = selection();
-    const secondDetail = selection();
+    // A different selection binds each grant to its own request: one approval's grant cannot stand in for the other's.
+    const secondDetail = selection({ streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum, FIXTURE.removable] }] });
     const first = await issue(family, firstDetail);
     const second = await issue(family, secondDetail);
     const firstId = text(first.grant.grant_id);

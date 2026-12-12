@@ -407,6 +407,7 @@ test("separate approvals resolve their declarations and narrow within the reques
             instanceIds: ["one", "two"],
             consentTime: { field: "day", type: "date" },
             cursorField: "day",
+            cursorFormat: "date",
           },
           { ...simpleStream, name: "suggestions", instanceIds: ["one"] },
         ],
