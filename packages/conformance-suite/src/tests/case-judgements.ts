@@ -63,6 +63,7 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-22/separated-date-window-uses-introspected-constraint",
   "RS-28/served-evidence-stays-inside-record-envelope",
   "RS-16/resource-discovery-matches-independent-identifier-and-issuer",
+  "RS-30/separated-sparse-read-follows-frozen-introspected-floor",
 ]);
 
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */

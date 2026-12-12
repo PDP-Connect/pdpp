@@ -85,6 +85,22 @@ const recordCondition = (id: string): CoreCondition => {
 const separatedFloorCondition = (): CoreCondition => recordCondition("8.3-10");
 
 /**
+ * The sparse-floor case cites 8.3-10, which states the separated RS only, and 8.3-16, which binds every RS. Each takes its
+ * own verdict (RESOURCE_PER_RECORD_LEGACY_CASES): the measured one, except where the topology evidence leaves 8.3-10 Not
+ * applicable (localSparseFloor). Without this the plan gave 8.3-10 the co-located measurement.
+ */
+function perRecordSparseFloor(testCase: ConformanceCase): ConformanceCase {
+  return {
+    ...testCase,
+    async run(context) {
+      const { byRecord, ...measured } = await testCase.run(context);
+      const verdict = measured as CaseVerdict;
+      return { ...verdict, byRecord: { "8.3-10": verdict, "8.3-16": verdict, ...byRecord } };
+    },
+  };
+}
+
+/**
  * The co-located route for the sparse floor duty (8.3-16 and its siblings): the product's own answer to a sparse read under
  * a grant whose frozen floor is empty. 8.3-10 states the separated RS only, so it keeps the Not applicable the topology
  * evidence gives; every other record of the case takes the measured verdict.
@@ -1114,13 +1130,15 @@ export const SEPARATED_INTROSPECTION_CASES = [
           );
     }
   ),
-  capturedRead(
-    { requirementId: "RS-30" },
-    "separated-sparse-read-follows-frozen-introspected-floor",
-    "Sample: change the current schema's required-field floor for a sparse separated list only; the same frozen grant still governs the result. Does not test other fallback inputs or read surfaces.",
-    frozenProjection,
-    separatedFloorCondition(),
-    localSparseFloor
+  perRecordSparseFloor(
+    capturedRead(
+      { requirementId: "RS-30" },
+      "separated-sparse-read-follows-frozen-introspected-floor",
+      "Sample: change the current schema's required-field floor for a sparse separated list only; the same frozen grant still governs the result. Does not test other fallback inputs or read surfaces.",
+      frozenProjection,
+      separatedFloorCondition(),
+      localSparseFloor
+    )
   ),
   capturedRead(
     { requirementId: "RS-30" },

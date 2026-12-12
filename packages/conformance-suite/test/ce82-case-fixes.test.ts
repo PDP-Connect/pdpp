@@ -161,7 +161,8 @@ test("8.3-10 is Not applicable on a co-located deployment, citing the target's t
     },
   } as unknown as TargetAdapter;
   const legacy = await runCase(separated, makeContext(adapter, []));
-  assert.equal(legacy.outcome, "not-applicable", JSON.stringify(legacy));
+  // Since 1bd3341d8e the co-located route measures the other records itself; 8.3-10 keeps its own Not applicable.
+  assert.equal(legacy.byRecord?.["8.3-10"]?.outcome, "not-applicable", JSON.stringify(legacy));
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
   const results = legacyAssertionResults(plan, [legacy]);
   const result = results.find(({ caseId }) => caseId === `${separated.caseId}@8.3-10`);
