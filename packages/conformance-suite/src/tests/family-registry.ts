@@ -52,6 +52,7 @@ import { NOTEST_N2_05_CASES } from "./notest-n2-05-1211.ts";
 import { NOTEST_VAC_04_CASES } from "./notest-vac-04-1211.ts";
 import { TOKEN_LIFECYCLE_CASES } from "./token-family.ts";
 import { V1_10_SOURCE_ARTIFACT_CASES } from "./v1-10-migrate-sourceartifacts.ts";
+import { OWNER_QUOTA_MOVABLE_CLOCK_CASES } from "./owner-quota-movable-clock.ts";
 
 /**
  * Every registered family's cases. A family joins the assessment plan by adding
@@ -107,6 +108,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...OWNER_RESTORE_CASES,
     ...OWNER_DURABILITY_CASES,
     ...NOTEST_N2_02_CASES,
+    ...OWNER_QUOTA_MOVABLE_CLOCK_CASES,
   ],
 };
 
