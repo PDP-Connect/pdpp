@@ -23,3 +23,26 @@ Each row records its disposition against the [locked Core text](../spec/spec-cor
 | 6.8-19 | Not promoted | Core 1154 requires the processing permission in a separate detail. The client fixture has no registered permission it can exercise alongside an ordinary-access request. |
 | 6.9-1 | Not promoted | Core 1164 requires valid authority under the defining profile for every contributing input. The locked Core reserves the training identifier pending registration, and the local legacy-purpose fixture does not stage independent per-input authority. |
 | 6.9-4 | Not promoted | Core 1164 applies the prohibition when any contributing input's coverage and authority cannot be established. The legacy-purpose fixture does not exercise a mixed training input with independently observed coverage and dispatch. |
+
+## Batch 2
+
+| Record | Disposition | Evidence or reason |
+| --- | --- | --- |
+| 7.14-1b | Covered | [Uncertain deadline](../src/tests/held-data-clock.ts#L21) fails under `ignore-clock-uncertainty`. |
+| 7.14-2 | Covered | [Elapsed clock omits suspension](../src/tests/held-data.ts#L671) fails under `restore-old-clock`. |
+| 7.14-3 | Covered | [Rollback and restored checkpoint](../src/tests/held-data.ts#L671) fail under `restore-old-clock`. |
+| 7.14-4 | Covered | [Uncertain deadline](../src/tests/held-data-clock.ts#L21) fails under `ignore-clock-uncertainty` when use continues. |
+| 7.14-5 | Covered | [Overdue disposal before use](../src/tests/held-data-clock.ts#L106) fails under `defer-resume-disposal-until-after-use`. |
+| 7.14-6 | Covered | [Uncertain deadline](../src/tests/held-data-clock.ts#L21) fails under `ignore-clock-uncertainty` when covered data remains. |
+| 7.18-3 | Covered | [Mixed derivative regeneration](../src/tests/held-data-reconciliation.ts#L666) fails under `keep-old-derivative-on-regeneration`. The exercised arm regenerates the derivative. |
+| 7.18-4 | Covered | [Mixed derivative regeneration](../src/tests/held-data-reconciliation.ts#L666) fails under `keep-old-derivative-on-regeneration`. |
+| 7-1633-0 | Covered | [Erasure receipt and cessation](../src/tests/held-data.ts#L360) fails under `cancel-only-new` when existing jobs survive receipt. |
+| 7.18-6 | Covered | [Erasure receipt and cessation](../src/tests/held-data.ts#L360) fails under `stop-use-bound-four-days`. |
+| 7.18-7 | Covered | [Late delivery](../src/tests/held-data.ts#L1284) fails under `cancel-only-new`. |
+| 7-1644-0 | Covered | [Overdue disposal before use](../src/tests/held-data-clock.ts#L106) fails under `defer-resume-disposal-until-after-use`. |
+| 7.18-13 | Not promoted | Core 1644 requires the durable missed-deadline record. The clock fixture reads a local overdue flag via the adapter, and no independent peer owns that record. The false on-time report is a separate row. |
+| 7.18-13b | Covered | [Late completion report](../src/tests/held-data.ts#L629) fails under `report-overdue-erasure-as-on-time`. |
+| 7.18-14 | Covered | [Legal-retention operation](../src/tests/held-data.ts#L903) fails under `use-retained-invoice-for-ordinary-use`. |
+| 7.18-15 | Covered | [Legal-retention record](../src/tests/held-data-records.ts#L45) compares scope, basis and end. `invent-legal-retention-date` fails its event-end trial. |
+| 7.18-16 | Covered | [Legal-retention record](../src/tests/held-data-records.ts#L45) fails under `invent-legal-retention-date` when the client replaces an event with a date. |
+| 7.L1648-2 | Not promoted | Core 1648 recommends an approval prompt at the owner's next interaction and reporting the recorded times. The wire trace alone cannot show the prompt or establish that this was the next interaction. |
