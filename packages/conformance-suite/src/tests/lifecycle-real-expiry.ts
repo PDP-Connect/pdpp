@@ -31,9 +31,9 @@ export const sleepUntil = (instant: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, Math.max(0, instant - Date.now())));
 
 export interface ShortGrant {
-  readonly grant: LifecycleGrantFixture;
   /** The ending the product answered for the issued grant, in epoch milliseconds. */
   readonly deadline: number;
+  readonly grant: LifecycleGrantFixture;
 }
 
 /**
@@ -43,13 +43,14 @@ export interface ShortGrant {
  */
 export async function issueShortGrant(
   fixture: LifecycleFixture,
-  options: Omit<Parameters<LifecycleFixture["issue"]>[0], "expiresAt"> = {}
+  options: Omit<Parameters<LifecycleFixture["issue"]>[0], "expiresAt"> = {},
+  lifetimeMs: number = realExpiry.lifetimeMs
 ): Promise<ShortGrant | CaseVerdict> {
   const requestedAt = Date.now();
   const grant = await fixture.issue({
     client: REAL_EXPIRY_CLIENT,
     ...options,
-    expiresAt: requestedAt + realExpiry.lifetimeMs,
+    expiresAt: requestedAt + lifetimeMs,
   });
   if (!grant) {
     return notRun(reason.fixture("short-lived-grant", "No grant with a short real expiry was issued."));
@@ -73,16 +74,46 @@ export async function issueShortGrant(
   return { grant, deadline };
 }
 
-export const isShortGrant = (value: ShortGrant | CaseVerdict): value is ShortGrant => "deadline" in value;
+export const isShortGrant = <G extends ShortGrant>(value: G | CaseVerdict): value is G => "deadline" in value;
+
+export interface RestartSizedGrant extends ShortGrant {
+  /** One measured restart of the product (a declared snapshot: stop, copy, start), in milliseconds. */
+  readonly restartMs: number;
+}
+
+/**
+ * Issue a short grant that outlasts `restarts` restarts of the product before its ending. The time a restart takes is
+ * the product's start-up, which Core does not bound, so the case times one declared snapshot first and asks for a grant
+ * that ends that many restarts plus the ordinary short lifetime from now. The grant still ends on the real clock and
+ * the case still reads after the ending; only the distance to the ending follows the measured start-up. A lifetime
+ * beyond the longest short request is Not run with the measured restart named.
+ */
+export async function issueGrantOutlastingRestarts(
+  fixture: LifecycleFixture,
+  restarts: number,
+  snapshot: () => Promise<unknown>
+): Promise<RestartSizedGrant | CaseVerdict> {
+  const startedAt = Date.now();
+  await snapshot();
+  const restartMs = Date.now() - startedAt;
+  const lifetimeMs = restarts * restartMs + realExpiry.lifetimeMs;
+  if (lifetimeMs > LONGEST_REQUEST_MS) {
+    return tooSlowForShortGrant(restartMs);
+  }
+  const issued = await issueShortGrant(fixture, {}, lifetimeMs);
+  return isShortGrant(issued) ? { ...issued, restartMs } : issued;
+}
 
 /** True while there is still `marginMs` left before the ending, so a read now is a read before expiry. */
 export const beforeEnding = (deadline: number): boolean => Date.now() <= deadline - realExpiry.marginMs;
 
-export const tooSlowForShortGrant = (): CaseVerdict =>
+export const tooSlowForShortGrant = (restartMs?: number): CaseVerdict =>
   notRun(
     reason.fixture(
       "short-lived-grant-window",
-      "The arrangement took longer than the short grant lifetime, so no read could be made before its ending."
+      restartMs === undefined
+        ? "The arrangement took longer than the short grant lifetime, so no read could be made before its ending."
+        : `The arrangement took longer than the short grant lifetime, so no read could be made before its ending. One measured restart of the product took ${restartMs} ms.`
     )
   );
 

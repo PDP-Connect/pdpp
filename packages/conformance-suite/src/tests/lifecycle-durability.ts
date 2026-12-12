@@ -48,6 +48,7 @@ import {
   beforeEnding,
   endedWithinRequest,
   isShortGrant,
+  issueGrantOutlastingRestarts,
   issueShortGrant,
   longestCaseWaitMs,
   REAL_EXPIRY_CLIENT,
@@ -1185,17 +1186,18 @@ const staleElection = lifecycleCase(
     if (!(fixture.captureMain && fixture.restoreMain)) {
       return lifecycleControlGap(fixture, ["captureMain", "restoreMain"], "No declared restore or replica controls.");
     }
-    const issued = await issueShortGrant(fixture);
+    // The snapshot, a restart of the product, falls between issuance and the immediate request before the ending.
+    const issued = await issueGrantOutlastingRestarts(fixture, 1, fixture.captureMain);
     if (!isShortGrant(issued)) {
       return issued;
     }
-    const { grant, deadline: scheduledEnd } = issued;
+    const { grant, deadline: scheduledEnd, restartMs } = issued;
     if (!(await fixture.ownerErase(grant.grantId, "at-end")).acknowledged) {
       return notRun(reason.fixture("advance-erasure-election", "No advance erasure election could be staged."));
     }
     const snapshot = await fixture.captureMain();
     if (!beforeEnding(scheduledEnd)) {
-      return tooSlowForShortGrant();
+      return tooSlowForShortGrant(restartMs);
     }
     if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
       return notRun(

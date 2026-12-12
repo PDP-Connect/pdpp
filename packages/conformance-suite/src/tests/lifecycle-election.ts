@@ -8,20 +8,22 @@ import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecyc
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
-import { processingArmVerdict } from "./processing-arm.ts";
+import { DAY } from "./held-data.ts";
 import type { WireObject } from "./lifecycle-case.ts";
 import { entry, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
 import { labelHistoryLossVerdict } from "./lifecycle-durability.ts";
-import { DAY } from "./held-data.ts";
+import type { ShortGrant } from "./lifecycle-real-expiry.ts";
 import {
   beforeEnding,
   isShortGrant,
+  issueGrantOutlastingRestarts,
   issueShortGrant,
   recordedWithinRequest,
   sleepUntil,
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
+import { processingArmVerdict } from "./processing-arm.ts";
 
 const ELECTION_GAP_MS = 1100;
 
@@ -47,8 +49,8 @@ function matchesInstruction(
   );
 }
 
-async function elect(fixture: LifecycleFixture) {
-  const issued = await issueShortGrant(fixture);
+async function elect<G extends ShortGrant>(fixture: LifecycleFixture, issuing: Promise<G | CaseVerdict>) {
+  const issued = await issuing;
   if (!isShortGrant(issued)) {
     return issued;
   }
@@ -69,11 +71,12 @@ const survivesRestore = lifecycleCase(
         "No declared snapshot recovery path and ordinary read operation."
       );
     }
-    const setup = await elect(fixture);
+    // A snapshot and a restore, two restarts of the product, fall between issuance and the read before the ending.
+    const setup = await elect(fixture, issueGrantOutlastingRestarts(fixture, 2, fixture.captureMain));
     if (!("election" in setup)) {
       return setup;
     }
-    const { grant, deadline, election } = setup;
+    const { grant, deadline, election, restartMs } = setup;
     const { instruction } = election;
     if (!(election.acknowledged && instruction)) {
       return notRun(
@@ -86,7 +89,7 @@ const survivesRestore = lifecycleCase(
     const durable = await fixture.captureMain();
     await fixture.restoreMain(durable);
     if (!beforeEnding(deadline)) {
-      return tooSlowForShortGrant();
+      return tooSlowForShortGrant(restartMs);
     }
     const beforeExpiry = await decidingRun(() => query(grant));
     if (beforeExpiry.status !== 200 || !hasLifecycleAnswer(beforeExpiry, grant)) {
@@ -121,7 +124,7 @@ const becomesImmediate = lifecycleCase(
   "Immediate erasure activates the same advance election and later keep, delay, retry or fresh authorization cannot undo it.",
   "protocol-visible",
   async (fixture, query) => {
-    const setup = await elect(fixture);
+    const setup = await elect(fixture, issueShortGrant(fixture));
     if (!("election" in setup)) {
       return setup;
     }
@@ -181,10 +184,7 @@ const becomesImmediate = lifecycleCase(
     const next: LifecycleGrantFixture | null = await fixture.issue({ client: "fixture-a" });
     if (!next || next.grantId === grant.grantId) {
       return notRun(
-        reason.fixture(
-          "new-grant-for-original-client",
-          "No independent new grant for another client after the ending."
-        )
+        reason.fixture("new-grant-for-original-client", "No independent new grant for another client after the ending.")
       );
     }
     // Set-up read: the unrelated grant must be active just before the later operations, so that a later "not
@@ -194,7 +194,9 @@ const becomesImmediate = lifecycleCase(
       return inconclusive(`Pre-operation lifecycle query returned no answer (${beforeOperations.status}).`);
     }
     if (!matches(entry(beforeOperations, next), "active", "permitted")) {
-      return inconclusive("The unrelated grant was not active before the later operations, so they cannot be judged on it.");
+      return inconclusive(
+        "The unrelated grant was not active before the later operations, so they cannot be judged on it."
+      );
     }
     await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" });
     await fixture.ownerErase(grant.grantId, "at-end");
