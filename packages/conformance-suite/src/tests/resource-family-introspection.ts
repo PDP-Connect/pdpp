@@ -843,6 +843,14 @@ async function changedArrayFloor(
     const { token } = await grantOf(family, selection);
     await facet.answer(token, kind === "duplicate" ? "floor-duplicate" : "floor-non-string", affected);
     const read = await readIntrospected(family, seen, token, streams.primary);
+    // A co-located facet changed the stored grant the RS resolves in its own process, and `answer` read it back: there is no
+    // received AS grant to inspect, and the read's own answer decides (Core 2008: "through its local equivalent").
+    if (facet.localEquivalent) {
+      seen.cite(
+        `A primary read under a stored grant whose ${otherStream ? "unused" : "requested"} StreamGrant carries a ${kind} required_fields entry, confirmed by the product's operator control; no RS-to-AS call exists on a co-located server.`
+      );
+      return { ...read, seen };
+    }
     const call = onlyCall(seen, read, "a primary read whose grant contains the malformed StreamGrant");
     established(
       call.active &&
