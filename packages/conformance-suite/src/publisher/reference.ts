@@ -252,6 +252,9 @@ function conformingAssessment() {
       caseId: testCase.caseId,
       requirement: { id: recordId },
       observation: { kind: "adapter-observed", deployment: clone(DEPLOYMENT) },
+      evidence: [
+        { source: "fixture adapter", observation: "The adapter recorded the case's operation and storage surfaces." },
+      ],
       outcome: "pass",
     };
   }
@@ -272,11 +275,11 @@ function conformingAssessment() {
     },
   ];
   const absence = {
-    caseId: "CL-31/O9a-learned-parameters",
+    caseId: "CL-31/O9a-learned-parameter-exception-confers-no-disclosure",
     requirement: { id: "O9a-2" },
     condition: requirementRecord("O9a-2").trigger,
     evidence,
-    observation: { kind: "protocol-visible", deployment: clone(DEPLOYMENT), evidence },
+    observation: { kind: "adapter-observed", deployment: clone(DEPLOYMENT), evidence },
     outcome: "not-applicable",
   };
   const record = (id: string, caseId: string, verdict: string) => ({
@@ -330,20 +333,20 @@ function assessmentTarget(): Target {
     "as-the-suite-writes-it": { breaks: asWritten, bytes: json(written), pinned: false },
     "unverified-record-reported-as-passed": twin(
       written,
-      [...asWritten, "HD-report-2"],
+      [...asWritten, "HD-report-2", "HD-test-1"],
       (d) => claimRecordPass(unpassedRecord(d, (id) => PATH_OR_DURABILITY.test(id))),
       false
     ),
     "unverified-disclosure-record-reported-as-passed": twin(
       written,
-      [...asWritten, "IR-report-2"],
+      [...asWritten, "HD-test-1", "IR-report-2"],
       (d) => claimRecordPass(unpassedRecord(d, (id) => id.startsWith("O") && id !== "O9a")),
       false
     ),
-    "not-applicable-without-evidence": change(["HD-test-2", "O9a-1"], (d) => {
+    "not-applicable-without-evidence": change(["HD-test-1", "HD-test-2", "IR-report-2", "O9a-1"], (d) => {
       Object.assign(caseIn(d, "O9a"), { evidence: [] });
     }),
-    "not-applicable-case-reported-as-passed": change(["HD-test-2", "O9a-1"], (d) => {
+    "not-applicable-case-reported-as-passed": change(["HD-test-1", "HD-test-2", "IR-report-2", "O9a-1"], (d) => {
       claimRecordPass(
         mustFind(
           (d as AssessmentDocument).records.find(({ record }) => record.id === "O9a-2"),

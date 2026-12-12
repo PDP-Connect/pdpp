@@ -122,7 +122,7 @@ export interface AssessmentReport {
   readonly implementationStatement?: ImplementationStatement;
   readonly may: readonly AssessedAssertion[];
   readonly processingProfileClaim?: ReturnType<typeof profileClaimReceipt> &
-    Pick<ProcessingSupportEvidence, "procedureScopes">;
+    Pick<ProcessingSupportEvidence, "procedureObservations" | "procedureScopes">;
   /** One entry per record of the catalogue. A role the subject does not claim is Not applicable `role:<role>`. */
   readonly records: readonly RecordResult[];
   readonly refused?: readonly RefusedStatement[];

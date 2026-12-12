@@ -6,10 +6,23 @@ import { createHash } from "node:crypto";
 import type { ProcessingProfilePin } from "../harness/processing-profile.ts";
 import type { Role } from "../requirements/catalog.ts";
 
+/** An independent procedure observation for one pinned profile, role and assessment subject. */
+export interface ProcessingProcedureObservation {
+  readonly caseId: string;
+  readonly documentSha256: string;
+  readonly idSha256: string;
+  readonly observationId: string;
+  readonly outcome: "reviewed" | "failed";
+  readonly role: Role;
+  readonly target: string;
+  readonly versionSha256: string;
+}
+
 /** Additional processing contracts claimed by this deployment. Claims do not score a profile. */
 export interface ProcessingSupportEvidence {
   /** Existing adapters can still supply identifiers. A versioned claim also identifies the defining bytes. */
   readonly profiles: readonly (string | ProcessingProfilePin)[];
+  readonly procedureObservations?: readonly ProcessingProcedureObservation[];
   /** Procedures and roles the source inventory explicitly covers. Target is the assessment subject ID. */
   readonly procedureScopes?: readonly { readonly caseId: string; readonly role: Role; readonly target: string }[];
   readonly source: string;

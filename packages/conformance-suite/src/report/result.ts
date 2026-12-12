@@ -1138,22 +1138,24 @@ function redactedViolationEvidence(evidence: EvidenceOfCondition): EvidenceOfCon
 
 /** A malformed assertion is a suite fault for this case, not a failure to produce the report. */
 function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): AssertionResult {
+  const observation = reported.observation && {
+    ...reported.observation,
+    ...(reported.observation.evidence && { evidence: redactedEvidence(reported.observation.evidence) }),
+    ...(reported.observation.processingProfileObservationId && {
+      processingProfileObservationId: redactCredentials(reported.observation.processingProfileObservationId),
+    }),
+  };
   const problem = plannedOutcomeProblem(item, reported);
   if (problem) {
     return {
       ...observationProvenance(reported),
-      ...(reported.observation && { observation: reported.observation }),
+      ...(observation && { observation }),
       caseId: reported.caseId,
       outcome: "error",
       reason: reason.suiteError(problem),
     };
   }
-  const observation = reported.observation;
-  const result = privateFailureAssertion(
-    observation?.evidence
-      ? { ...reported, observation: { ...observation, evidence: redactedEvidence(observation.evidence) } }
-      : reported
-  );
+  const result = privateFailureAssertion(observation ? { ...reported, observation } : reported);
   if (isUndecidedOutcome(result)) {
     return redactedStop(result);
   }
@@ -1331,6 +1333,15 @@ export function buildAssessmentReport({
   const roles = new Set(entries.map(({ record }) => record.role).filter(isCoreRole));
   const processingProfileClaim = processingSupport && {
     ...profileClaimReceipt(processingSupport),
+    ...(processingSupport.procedureObservations && {
+      procedureObservations: processingSupport.procedureObservations.map(
+        ({ caseId, documentSha256, idSha256, observationId, outcome, role, target, versionSha256 }) =>
+          ({
+            caseId, documentSha256, idSha256, outcome, role, target, versionSha256,
+            observationId: redactCredentials(observationId),
+          })
+      ),
+    }),
     ...(processingSupport.procedureScopes && {
       procedureScopes: processingSupport.procedureScopes.map(({ caseId, role, target }) => ({ caseId, role, target })),
     }),
@@ -1389,6 +1400,8 @@ export interface DeploymentObservation {
   readonly configurationDigest?: string;
   readonly failureDomains: readonly string[];
   readonly operationSurfaces: readonly string[];
+  readonly outboundSurfaces?: readonly string[];
+  readonly presentationSurfaces?: readonly string[];
   readonly storageSurfaces: readonly string[];
   /** Core C2: receipt, cancellation and completion times, on the test clock the adapter declares. */
   readonly testClock?: {
@@ -1434,6 +1447,8 @@ export interface CaseObservation extends ObservationProvenance {
 type AssessmentObservation = Pick<Partial<CaseObservation>, "kind" | "deployment"> & {
   /** Independently recorded observations, separate from the case's citations supporting its verdict. */
   readonly evidence?: readonly AssertionEvidence[];
+  /** The processing procedure observation that establishes authority for this case. */
+  readonly processingProfileObservationId?: string;
 };
 
 export type CaseScope =

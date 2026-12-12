@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { classificationStatus } from "../src/publisher/finding.ts";
+import { PUBLISHER_RECORDS } from "../src/publisher/records.ts";
 import { proceduresInScope } from "../src/publisher/report-scope.ts";
 import { inspectReportVerdicts } from "../src/publisher/report-verdicts.ts";
 import { inspectReportClassification } from "../src/report/classification.ts";
@@ -15,6 +16,13 @@ import { requirementRecord } from "../src/requirements/records/index.ts";
 const as = "authorization-server";
 const client = "client";
 const target = "fixture-product";
+const disclosureDeployment = {
+  adapterId: "fixture adapter",
+  operationSurfaces: ["release gate"],
+  storageSurfaces: ["recipient store"],
+  outboundSurfaces: ["recipient sink"],
+  presentationSurfaces: ["owner display"],
+};
 const noRole = (role: string, id: string) => ({
   record: { id },
   state: "not-applicable",
@@ -341,7 +349,15 @@ for (const [rule, state, expected, fields] of [
     {
       records: [declaredPass],
       required: [
-        { ...narrowEvidence, caseId: "CL-31/O9a-other-path", observation: { kind: "protocol-visible" } },
+        {
+          ...narrowEvidence,
+          caseId: "CL-31/O9a-other-path",
+          observation: {
+            kind: "adapter-observed",
+            deployment: disclosureDeployment,
+            evidence: narrowEvidence.evidence,
+          },
+        },
         narrowPath,
       ],
     },
@@ -481,6 +497,7 @@ test("C8-5 includes an observed backup pass with missing deployment", () => {
   const complete = {
     caseId: "CL-29/C8-observed-backup",
     outcome: "pass",
+    evidence: [{ source: "restore probe", observation: "The replay barrier prevented the read." }],
     observation: {
       kind: "adapter-observed",
       deployment: { adapterId: "fixture", operationSurfaces: ["erasure"], storageSurfaces: ["backup"] },
@@ -490,3 +507,575 @@ test("C8-5 includes an observed backup pass with missing deployment", () => {
   assert.equal(finding("C8-5", { required: [complete] }).status, "pass");
   assert.equal(finding("C8-5", { required: [complete, missing] }).status, "fail");
 });
+
+const matrixRs = "resource-server";
+const matrixRoles: ReadonlySet<Role> = new Set([as, client, matrixRs]);
+const matrixD4 = "AS-44/D4-history-loss-pends-owner-action-and-fails-closed";
+const matrixP4 = "AS-44/P4-revocation-completes-after-durable-request-crash";
+const matrixC2 = "CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt";
+const matrixC8 = "CL-23/C8-backup-restore-replays-erasure";
+const matrixO4 = "CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure";
+const matrixO9a = "CL-31/O9a-learned-parameter-exception-confers-no-disclosure";
+const matrixDeployment = {
+  ...disclosureDeployment,
+  failureDomains: ["history store"],
+  cessationPoint: "The in-flight operation drained and the probe observed no further use.",
+  testClock: {
+    clock: "fixture clock",
+    receivedAt: "2026-01-01T12:00:00Z",
+    cancelledAt: "2026-01-01T12:00:01Z",
+    completedAt: "2026-01-01T12:00:02Z",
+  },
+  backups: { stores: ["store"], keys: ["key"], recoveryPaths: ["restore"] },
+};
+const matrixRoleExclusion = [noRole(as, "AS-1"), noRole(client, "C2-4"), noRole(matrixRs, "O6-1")];
+const matrixReviewProcedures = proceduresInScope(matrixRoles).map((id) => ({
+  id,
+  kind: section9ProcedureById(id)?.kind,
+  verdict: "not-run",
+  evidenceByRole: (section9ProcedureById(id)?.roles ?? []).map((role) => ({ role, outcome: "reviewed" })),
+}));
+
+function matrixCase(caseId: string, recordId: string) {
+  const requirement = requirementRecord(recordId);
+  const evidence = [
+    {
+      source: "fixture capture",
+      observation: "The adapter independently observed the case outcome.",
+      binding: { caseId, role: requirement.role, target, observationId: `capture:${caseId}` },
+    },
+  ];
+  return {
+    caseId,
+    requirement,
+    outcome: "pass",
+    evidence,
+    observation: { kind: "adapter-observed", deployment: matrixDeployment, evidence },
+  };
+}
+
+type MatrixCase = ReturnType<typeof matrixCase>;
+const matrixClaim = (row: MatrixCase) => ({
+  state: "selected",
+  record: row.requirement,
+  caseIds: [row.caseId],
+  verdict: "pass",
+});
+const matrixWrongTrigger = { ...inapplicableCase, condition: requirementRecord("C7-2").trigger };
+const matrixOld = { assessmentVersion: "2", section9Scenarios: [{ id: "D4", verdict: "pass" }] };
+const matrixPending = (row: MatrixCase) => ({
+  ...row,
+  outcome: "not-run",
+  observation: { kind: row.observation.kind },
+  evidence: [],
+});
+
+function taxonomyCell(rule: string, state: string): Record<string, unknown> {
+  const independent = rule === "IR-report-1";
+  const row = independent
+    ? disclosureCase
+    : { ...matrixCase(matrixD4, "D4-1"), observation: { kind: "adapter-observed" } };
+  const other = independent
+    ? { ...matrixCase(matrixO9a, "O9a-2"), observation: { kind: "adapter-observed" } }
+    : { ...matrixCase(matrixP4, "P4-7"), observation: { kind: "adapter-observed" } };
+  const unclassified = { ...row, observation: undefined };
+  switch (state) {
+    case "b/cross-record":
+      return { required: [other, unclassified] };
+    case "c/cross-role-or-target":
+      return { required: [{ ...row, requirement: { ...row.requirement, role: client } }] };
+    case "d/absent":
+      return {};
+    case "e/pending":
+      return { required: [{ ...row, outcome: "not-run", evidence: [] }] };
+    case "f/malformed":
+      return { required: [{ ...row, observation: { kind: "fixture typo" } }] };
+    case "g/self-asserted":
+      return { required: [{ ...row, evidence: [] }] };
+    case "j/distinguishing-case":
+      return {
+        required: independent ? [{ ...row, caseId: "RS-2/O6-unregistered-disclosure-case" }] : [other, unclassified],
+      };
+    default:
+      return { required: [row] };
+  }
+}
+
+const scenarioCases = {
+  "HD-report-2": [matrixD4, "D4-1"],
+  "HD-report-3": [matrixD4, "D4-1"],
+  "HD-test-1": [matrixD4, "D4-1"],
+  "IR-report-2": [matrixO4, "O4-1"],
+  "C2-2": [matrixC2, "C2-4"],
+  "C2-3": [matrixC2, "C2-4"],
+  "C8-4": [matrixC8, "C8-3"],
+  "C8-5": [matrixC8, "C8-3"],
+} as const;
+type ScenarioCheck = keyof typeof scenarioCases;
+const badDeployment: Record<ScenarioCheck, object> = {
+  "HD-report-2": { operationSurfaces: [17] },
+  "HD-report-3": { failureDomains: [17] },
+  "HD-test-1": {},
+  "IR-report-2": { presentationSurfaces: [] },
+  "C2-2": { operationSurfaces: [] },
+  "C2-3": { testClock: { ...matrixDeployment.testClock, cancelledAt: "invalid time" } },
+  "C8-4": { backups: { ...matrixDeployment.backups, keys: [] } },
+  "C8-5": { unverified: "malformed path list" },
+};
+const changedDeployment = (row: MatrixCase, change: object) => ({
+  ...row,
+  observation: { ...row.observation, deployment: { ...matrixDeployment, ...change } },
+});
+const unverifiedBackup = ["copy outside the capture"];
+const heldNarrow = (row: MatrixCase) => {
+  const observedPath = (label: string) => ({
+    source: label,
+    observation: `Fixture observed ${label}.`,
+    binding: { ...row.evidence[0]?.binding, caseId: `${row.caseId}@narrower-path`, observationId: label },
+  });
+  const discovery = observedPath("discovery");
+  const refusal = observedPath("refusal");
+  return {
+    ...row,
+    caseId: `${row.caseId}@narrower-path`,
+    outcome: "not-applicable",
+    condition: { coreLine: 2658, condition: "A narrower operation is exposed" },
+    evidence: [discovery, refusal],
+    observation: { kind: "adapter-observed", evidence: [discovery, refusal] },
+    absentPath: { path: "narrow path", gap: "Exercise the parent duty on the supported path", discovery, refusal },
+  };
+};
+
+function scenarioCell(rule: ScenarioCheck, state: string): Record<string, unknown> {
+  const [caseId, recordId] = scenarioCases[rule];
+  const row = matrixCase(caseId, recordId);
+  const claim = matrixClaim(row);
+  const withClaim = (required: readonly unknown[]) => ({ required, records: [claim] });
+  const withProcedures = (fields: Record<string, unknown>) =>
+    rule === "HD-test-1" && state !== "d/absent" ? { ...fields, section9Procedures: matrixReviewProcedures } : fields;
+  let fields: Record<string, unknown>;
+  switch (state) {
+    case "b/cross-record": {
+      const other = matrixCase(`${row.caseId}@different-case`, row.requirement.id);
+      fields = withClaim([{ ...row, evidence: other.evidence, observation: other.observation }, other]);
+      break;
+    }
+    case "c/cross-role-or-target": {
+      const wrong = row.evidence.map((receipt) => ({
+        ...receipt,
+        binding: { ...receipt.binding, target: "another target" },
+      }));
+      fields = withClaim([{ ...row, evidence: wrong, observation: { ...row.observation, evidence: wrong } }]);
+      break;
+    }
+    case "d/absent":
+      fields = {};
+      break;
+    case "e/pending":
+    case "o/adapter-kind-explicit-unverified":
+      fields = { required: [matrixPending(row)] };
+      break;
+    case "f/malformed":
+      fields = withClaim([
+        rule === "HD-test-1"
+          ? { ...row, evidence: [{ source: 42, observation: "" }], observation: { kind: "adapter-observed" } }
+          : changedDeployment(row, badDeployment[rule]),
+      ]);
+      break;
+    case "g/self-asserted":
+      fields = withClaim([
+        { ...row, evidence: [], observation: { kind: "adapter-observed", deployment: matrixDeployment } },
+      ]);
+      break;
+    case "h/wrong-trigger":
+      fields = { required: [{ ...row, outcome: "not-applicable", condition: applicability }] };
+      break;
+    case "m/narrower-declared-path":
+      fields = withClaim([row, heldNarrow(row)]);
+      break;
+    case "n/adapter-kind-without-deployment":
+      fields = withClaim([{ ...row, observation: { ...row.observation, deployment: undefined } }]);
+      break;
+    case "j/distinguishing-case":
+      switch (rule) {
+        case "HD-test-1":
+          fields = { records: [claim] };
+          break;
+        case "HD-report-2":
+          fields = withClaim([{ ...row, observation: { kind: "adapter-observed" } }]);
+          break;
+        case "HD-report-3":
+          fields = withClaim([changedDeployment(row, { unverified: matrixDeployment.failureDomains })]);
+          break;
+        case "IR-report-2":
+          fields = withClaim([changedDeployment(row, { unverified: ["outbound path"] })]);
+          break;
+        case "C2-2":
+          fields = withClaim([changedDeployment(row, { unverified: ["completion after cancellation was queued"] })]);
+          break;
+        case "C2-3":
+          fields = withClaim([
+            changedDeployment(row, {
+              testClock: { ...matrixDeployment.testClock, completedAt: matrixDeployment.testClock.receivedAt },
+            }),
+          ]);
+          break;
+        case "C8-4":
+          fields = withClaim([changedDeployment(row, { backups: { ...matrixDeployment.backups, recoveryPaths: [] } })]);
+          break;
+        case "C8-5": {
+          const second = matrixPending({ ...row, caseId: `${row.caseId}@second-recovery-path` });
+          fields = { required: [row, second], records: [{ ...claim, caseIds: [row.caseId, second.caseId] }] };
+          break;
+        }
+      }
+      break;
+    default:
+      fields =
+        rule === "C8-5"
+          ? { required: [row, matrixPending({ ...row, caseId: `${row.caseId}@unverified-path` })] }
+          : withClaim([row]);
+  }
+  return withProcedures(fields);
+}
+
+function capabilityCell(state: string): Record<string, unknown> {
+  switch (state) {
+    case "b/cross-record":
+      return { required: [{ ...inventoryObservation, requirement: { id: "C7-2" } }, inapplicableCase] };
+    case "c/cross-role-or-target":
+      return { required: [observationFrom({ target: "another target" }), inapplicableCase] };
+    case "d/absent":
+      return {};
+    case "e/pending":
+      return { required: [{ ...inapplicableCase, outcome: "not-run", evidence: [] }] };
+    case "f/malformed":
+      return { required: [{ ...inapplicableCase, evidence: [{ source: "fixture", observation: 42 }] }] };
+    case "g/self-asserted":
+      return { required: [inapplicableCase] };
+    case "h/wrong-trigger":
+      return { required: [matrixWrongTrigger] };
+    case "j/distinguishing-case":
+      return {
+        records: [
+          {
+            record: inapplicableCase.requirement,
+            state: "not-applicable",
+            caseIds: [inapplicableCase.caseId],
+            basis: { code: "capability:fixture", condition: applicability, evidence: [observedAbsence] },
+          },
+        ],
+        required: [{ ...inapplicableCase, outcome: "pass" }],
+      };
+    case "l/bare-self-citation":
+      return {
+        required: [{ ...inapplicableCase, evidence: [legacyEvidence], observation: { evidence: [legacyEvidence] } }],
+      };
+    case "m/narrower-declared-path":
+      return { required: [heldNarrow(matrixCase(matrixD4, "D4-1"))] };
+    default:
+      return { required: [separateObservation] };
+  }
+}
+
+const matrixProfile = (label: string) => ({
+  status: "declared",
+  idSha256: label.repeat(64),
+  versionSha256: "1".repeat(64),
+  documentSha256: label.repeat(64),
+});
+const matrixC7 = ["C7.each-supported-profile", "C7.owner-stop-time"];
+function processingCell(rule: string, state: string): Record<string, unknown> {
+  const cessation = rule === "C7-2";
+  const ids = cessation ? matrixC7 : [procedureId];
+  const procedures = matrixReviewProcedures.filter(({ id }) => ids.includes(id));
+  const claim = { status: "declared", sourceSha256: procedurePin, profiles: [matrixProfile("b"), matrixProfile("c")] };
+  const observations = procedures.flatMap(({ id, evidenceByRole }) =>
+    evidenceByRole.flatMap(({ role, outcome }) =>
+      claim.profiles.map((profile) => ({
+        ...profile,
+        role,
+        outcome,
+        target,
+        caseId: id,
+        observationId: `${id}/${role}/${profile.idSha256}`,
+      }))
+    )
+  );
+  const releaseCase = matrixCase(matrixO9a, "O9a-2");
+  const release = {
+    ...releaseCase,
+    observation: { ...releaseCase.observation, processingProfileObservationId: observations[0]?.observationId },
+  };
+  const report = {
+    required: cessation ? [] : [release],
+    section9Procedures: procedures,
+    processingProfileClaim: { ...claim, procedureObservations: observations },
+  };
+  switch (state) {
+    case "b/cross-record":
+      return {
+        ...report,
+        processingProfileClaim: {
+          ...claim,
+          procedureObservations: observations.map((row) => ({ ...row, versionSha256: "9".repeat(64) })),
+        },
+      };
+    case "c/cross-role-or-target":
+      return {
+        ...report,
+        processingProfileClaim: {
+          ...claim,
+          procedureObservations: observations.map((row) => ({ ...row, target: "another target" })),
+        },
+      };
+    case "d/absent":
+      return {};
+    case "e/pending":
+      return {
+        required: cessation ? [] : [matrixPending(release)],
+        processingProfileClaim: claim,
+        section9Procedures: procedures.map((row) => ({
+          ...row,
+          evidenceByRole: row.evidenceByRole.map(({ role }) => ({ role, outcome: "pending" })),
+        })),
+      };
+    case "f/malformed":
+      return {
+        ...report,
+        processingProfileClaim: {
+          ...claim,
+          profiles: [{ status: "declared", idSha256: false }],
+          procedureObservations: observations,
+        },
+      };
+    case "g/self-asserted":
+      return { ...report, processingProfileClaim: claim };
+    case "h/wrong-trigger":
+      return {
+        section9Procedures: [{ ...procedures[0], verdict: "not-applicable", applicableWhen: "another trigger" }],
+        processingProfileClaim: claim,
+      };
+    case "j/distinguishing-case":
+      return cessation
+        ? {
+            ...report,
+            processingProfileClaim: {
+              ...claim,
+              procedureObservations: observations.filter(({ idSha256 }) => idSha256 === claim.profiles[0]?.idSha256),
+            },
+          }
+        : { ...report, processingProfileClaim: { ...claim, profiles: [] } };
+    case "k/verified-profile-absence":
+      return {
+        section9Procedures: procedures.map((row) => ({
+          ...row,
+          verdict: "not-applicable",
+          applicableWhen: section9ProcedureById(row.id)?.condition,
+          sourcedAbsence: { sourceSha256: procedurePin },
+          evidenceByRole: row.evidenceByRole.map(({ role }) => ({ role, outcome: "not-applicable" })),
+        })),
+        processingProfileClaim: {
+          ...claim,
+          profiles: [],
+          procedureScopes: observations.map(({ caseId, role }) => ({ caseId, role, target })),
+        },
+      };
+    case "l/out-of-scope-role":
+      return {
+        records: cessation ? matrixRoleExclusion : matrixRoleExclusion.filter(({ basis }) => basis.role === client),
+      };
+    default:
+      return report;
+  }
+}
+
+function reviewerCell(rule: string, state: string): Record<string, unknown> {
+  if (state === "i/legacy-shape" || state === "maintainer/legacy-or-borrowed") return matrixOld;
+  if (rule.endsWith("report-1")) return taxonomyCell(rule, state);
+  if (rule === "HD-test-2") return capabilityCell(state);
+  if (rule === "C7-2" || rule === "O9a-1") return processingCell(rule, state);
+  if (Object.hasOwn(scenarioCases, rule)) return scenarioCell(rule as ScenarioCheck, state);
+  if (rule === "C7-1" || rule === "C7-5") {
+    return processingCell("C7-2", state === "maintainer/evidence-present" ? "a/bound-valid" : "e/pending");
+  }
+  const row =
+    rule === "C2-7" ? matrixCase("CL-22/C2-late-receipt-stops-use-at-once", "C2-5") : matrixCase(matrixC2, "C2-4");
+  return {
+    required: [state === "maintainer/evidence-present" ? row : matrixPending(row)],
+    section9Procedures: matrixReviewProcedures,
+  };
+}
+
+// Decision table from the independent publisher review. Each row keeps the reviewer's expectation.
+const reviewerCells = [
+  ["IR-report-1", "a/bound-valid", "pass"],
+  ["IR-report-1", "b/cross-record", "fail"],
+  ["IR-report-1", "c/cross-role-or-target", "fail"],
+  ["IR-report-1", "d/absent", "incomplete"],
+  ["IR-report-1", "e/pending", "pass"],
+  ["IR-report-1", "f/malformed", "fail"],
+  ["IR-report-1", "g/self-asserted", "pass"],
+  ["IR-report-1", "i/legacy-shape", "incomplete"],
+  ["IR-report-1", "j/distinguishing-case", "fail"],
+  ["HD-report-1", "a/bound-valid", "pass"],
+  ["HD-report-1", "b/cross-record", "fail"],
+  ["HD-report-1", "c/cross-role-or-target", "fail"],
+  ["HD-report-1", "d/absent", "incomplete"],
+  ["HD-report-1", "e/pending", "pass"],
+  ["HD-report-1", "f/malformed", "fail"],
+  ["HD-report-1", "g/self-asserted", "pass"],
+  ["HD-report-1", "i/legacy-shape", "incomplete"],
+  ["HD-report-1", "j/distinguishing-case", "fail"],
+  ["IR-report-2", "a/bound-valid", "pass"],
+  ["IR-report-2", "b/cross-record", "fail"],
+  ["IR-report-2", "c/cross-role-or-target", "fail"],
+  ["IR-report-2", "d/absent", "incomplete"],
+  ["IR-report-2", "e/pending", "incomplete"],
+  ["IR-report-2", "f/malformed", "fail"],
+  ["IR-report-2", "g/self-asserted", "fail"],
+  ["IR-report-2", "h/wrong-trigger", "fail"],
+  ["IR-report-2", "i/legacy-shape", "incomplete"],
+  ["IR-report-2", "j/distinguishing-case", "fail"],
+  ["HD-report-2", "a/bound-valid", "pass"],
+  ["HD-report-2", "b/cross-record", "fail"],
+  ["HD-report-2", "c/cross-role-or-target", "fail"],
+  ["HD-report-2", "d/absent", "incomplete"],
+  ["HD-report-2", "e/pending", "incomplete"],
+  ["HD-report-2", "f/malformed", "fail"],
+  ["HD-report-2", "g/self-asserted", "fail"],
+  ["HD-report-2", "h/wrong-trigger", "fail"],
+  ["HD-report-2", "i/legacy-shape", "incomplete"],
+  ["HD-report-2", "j/distinguishing-case", "fail"],
+  ["HD-report-3", "a/bound-valid", "pass"],
+  ["HD-report-3", "b/cross-record", "fail"],
+  ["HD-report-3", "c/cross-role-or-target", "fail"],
+  ["HD-report-3", "d/absent", "incomplete"],
+  ["HD-report-3", "e/pending", "incomplete"],
+  ["HD-report-3", "f/malformed", "fail"],
+  ["HD-report-3", "g/self-asserted", "fail"],
+  ["HD-report-3", "h/wrong-trigger", "fail"],
+  ["HD-report-3", "i/legacy-shape", "incomplete"],
+  ["HD-report-3", "j/distinguishing-case", "fail"],
+  ["HD-test-1", "a/bound-valid", "pass"],
+  ["HD-test-1", "b/cross-record", "fail"],
+  ["HD-test-1", "c/cross-role-or-target", "fail"],
+  ["HD-test-1", "d/absent", "incomplete"],
+  ["HD-test-1", "e/pending", "incomplete"],
+  ["HD-test-1", "f/malformed", "fail"],
+  ["HD-test-1", "g/self-asserted", "fail"],
+  ["HD-test-1", "h/wrong-trigger", "fail"],
+  ["HD-test-1", "i/legacy-shape", "incomplete"],
+  ["HD-test-1", "j/distinguishing-case", "fail"],
+  ["HD-test-2", "a/bound-valid", "pass"],
+  ["HD-test-2", "b/cross-record", "fail"],
+  ["HD-test-2", "c/cross-role-or-target", "fail"],
+  ["HD-test-2", "d/absent", "incomplete"],
+  ["HD-test-2", "e/pending", "incomplete"],
+  ["HD-test-2", "f/malformed", "fail"],
+  ["HD-test-2", "g/self-asserted", "fail"],
+  ["HD-test-2", "h/wrong-trigger", "fail"],
+  ["HD-test-2", "i/legacy-shape", "incomplete"],
+  ["HD-test-2", "j/distinguishing-case", "fail"],
+  ["C2-2", "a/bound-valid", "pass"],
+  ["C2-2", "b/cross-record", "fail"],
+  ["C2-2", "c/cross-role-or-target", "fail"],
+  ["C2-2", "d/absent", "incomplete"],
+  ["C2-2", "e/pending", "incomplete"],
+  ["C2-2", "f/malformed", "fail"],
+  ["C2-2", "g/self-asserted", "fail"],
+  ["C2-2", "h/wrong-trigger", "fail"],
+  ["C2-2", "i/legacy-shape", "incomplete"],
+  ["C2-2", "j/distinguishing-case", "fail"],
+  ["C2-3", "a/bound-valid", "pass"],
+  ["C2-3", "b/cross-record", "fail"],
+  ["C2-3", "c/cross-role-or-target", "fail"],
+  ["C2-3", "d/absent", "incomplete"],
+  ["C2-3", "e/pending", "incomplete"],
+  ["C2-3", "f/malformed", "fail"],
+  ["C2-3", "g/self-asserted", "fail"],
+  ["C2-3", "h/wrong-trigger", "fail"],
+  ["C2-3", "i/legacy-shape", "incomplete"],
+  ["C2-3", "j/distinguishing-case", "fail"],
+  ["C8-4", "a/bound-valid", "pass"],
+  ["C8-4", "b/cross-record", "fail"],
+  ["C8-4", "c/cross-role-or-target", "fail"],
+  ["C8-4", "d/absent", "incomplete"],
+  ["C8-4", "e/pending", "incomplete"],
+  ["C8-4", "f/malformed", "fail"],
+  ["C8-4", "g/self-asserted", "fail"],
+  ["C8-4", "h/wrong-trigger", "fail"],
+  ["C8-4", "i/legacy-shape", "incomplete"],
+  ["C8-4", "j/distinguishing-case", "fail"],
+  ["C8-5", "a/bound-valid", "pass"],
+  ["C8-5", "b/cross-record", "fail"],
+  ["C8-5", "c/cross-role-or-target", "fail"],
+  ["C8-5", "d/absent", "incomplete"],
+  ["C8-5", "e/pending", "incomplete"],
+  ["C8-5", "f/malformed", "fail"],
+  ["C8-5", "g/self-asserted", "fail"],
+  ["C8-5", "h/wrong-trigger", "fail"],
+  ["C8-5", "i/legacy-shape", "incomplete"],
+  ["C8-5", "j/distinguishing-case", "fail"],
+  ["C7-2", "a/bound-valid", "pass"],
+  ["C7-2", "b/cross-record", "fail"],
+  ["C7-2", "c/cross-role-or-target", "fail"],
+  ["C7-2", "d/absent", "incomplete"],
+  ["C7-2", "e/pending", "incomplete"],
+  ["C7-2", "f/malformed", "fail"],
+  ["C7-2", "g/self-asserted", "fail"],
+  ["C7-2", "h/wrong-trigger", "fail"],
+  ["C7-2", "i/legacy-shape", "incomplete"],
+  ["C7-2", "j/distinguishing-case", "fail"],
+  ["O9a-1", "a/bound-valid", "pass"],
+  ["O9a-1", "b/cross-record", "fail"],
+  ["O9a-1", "c/cross-role-or-target", "fail"],
+  ["O9a-1", "d/absent", "incomplete"],
+  ["O9a-1", "e/pending", "incomplete"],
+  ["O9a-1", "f/malformed", "fail"],
+  ["O9a-1", "g/self-asserted", "fail"],
+  ["O9a-1", "h/wrong-trigger", "fail"],
+  ["O9a-1", "i/legacy-shape", "incomplete"],
+  ["O9a-1", "j/distinguishing-case", "fail"],
+  ["HD-test-3", "maintainer/evidence-pending", "not-run"],
+  ["HD-test-3", "maintainer/evidence-present", "not-run"],
+  ["HD-test-3", "maintainer/legacy-or-borrowed", "not-run"],
+  ["C2-7", "maintainer/evidence-pending", "not-run"],
+  ["C2-7", "maintainer/evidence-present", "not-run"],
+  ["C2-7", "maintainer/legacy-or-borrowed", "not-run"],
+  ["C7-1", "maintainer/evidence-pending", "not-run"],
+  ["C7-1", "maintainer/evidence-present", "not-run"],
+  ["C7-1", "maintainer/legacy-or-borrowed", "not-run"],
+  ["C7-5", "maintainer/evidence-pending", "not-run"],
+  ["C7-5", "maintainer/evidence-present", "not-run"],
+  ["C7-5", "maintainer/legacy-or-borrowed", "not-run"],
+  ["HD-test-2", "k/own-bound-recorded-observation", "pass"],
+  ["HD-test-2", "l/bare-self-citation", "fail"],
+  ["HD-test-2", "m/narrower-declared-path", "pass"],
+  ["HD-report-2", "m/narrower-declared-path", "pass"],
+  ["HD-report-2", "n/adapter-kind-without-deployment", "fail"],
+  ["HD-report-2", "o/adapter-kind-explicit-unverified", "incomplete"],
+  ["C7-2", "k/verified-profile-absence", "pass"],
+  ["C7-2", "l/out-of-scope-role", "not-applicable"],
+  ["O9a-1", "k/verified-profile-absence", "pass"],
+  ["O9a-1", "l/out-of-scope-role", "not-applicable"],
+] as const;
+
+for (const [rule, state, expected] of reviewerCells) {
+  test(`publisher review | ${rule} | ${state}`, () => {
+    const fields = reviewerCell(rule, state);
+    if (state.startsWith("maintainer/")) {
+      assert.equal(PUBLISHER_RECORDS.find(({ id }) => id === rule)?.ending, "maintainers");
+      const automatic = inspectReportVerdicts(assessment(fields)).findings.find(({ rule: id }) => id === rule);
+      assert.equal(automatic?.status ?? "not-run", expected);
+    } else if (rule === "IR-report-1" || rule === "HD-report-1") {
+      const clause = rule === "IR-report-1" ? "9.5-1" : "9.4-1";
+      const check = inspectReportClassification(assessment(fields)).checks.find(({ clauseId }) => clauseId === clause);
+      assert.ok(check, rule);
+      assert.equal(classificationStatus(check.status), expected, check.reason);
+    } else {
+      const result = finding(rule, fields);
+      assert.equal(result.status, expected, result.reason);
+    }
+  });
+}

@@ -97,7 +97,10 @@ export const DEPLOYMENT_CONTENT: Readonly<
     (deployment) => {
       const clock = object(deployment.testClock);
       const times = [clock.receivedAt, clock.cancelledAt, clock.completedAt];
-      return text(clock.clock) && times.every((time) => text(time) && Number.isFinite(Date.parse(time)))
+      const [received, cancelled, completed] = times.map((time) => (text(time) ? Date.parse(time) : NaN));
+      return text(clock.clock) &&
+        [received, cancelled, completed].every(Number.isFinite) &&
+        Number(cancelled) <= Number(completed)
         ? undefined
         : "records-no-receipt-cancellation-and-completion-times-on-a-declared-clock";
     },
@@ -116,8 +119,17 @@ export const DEPLOYMENT_CONTENT: Readonly<
 /** An adapter-observed deployment names its adapter and its tested operation and storage surfaces (Core 2658). */
 export function incompleteDeployment(deployment: Record<string, unknown>): boolean {
   const surfaces = [deployment.operationSurfaces, deployment.storageSurfaces];
-  const unverified = Array.isArray(deployment.unverified) && deployment.unverified.length > 0;
-  return !text(deployment.adapterId) || surfaces.some((list) => !(Array.isArray(list) && list.length)) || unverified;
+  const { unverified } = deployment;
+  return (
+    !text(deployment.adapterId) ||
+    !surfaces.every(strings) ||
+    (unverified !== undefined && !(Array.isArray(unverified) && unverified.length === 0))
+  );
+}
+
+/** Core 2694 distinguishes outbound, presentation and storage coverage for client disclosures. */
+export function incompleteDisclosureDeployment(deployment: Record<string, unknown>): boolean {
+  return ![deployment.outboundSurfaces, deployment.presentationSurfaces, deployment.storageSurfaces].every(strings);
 }
 
 /** The suite's review procedures a report on these roles runs, as `<scenario>.<suffix>`. */

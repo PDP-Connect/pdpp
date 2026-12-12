@@ -521,6 +521,8 @@ IR-report-1 checks the observation taxonomy of the supplied disclosure rows. Sub
 
 To support a case or capability marked Not applicable, cite a distinct observation with a binding that names the record or deciding case, role, assessment subject ID and observation ID. A Not applicable case can carry separately recorded evidence in `observation.evidence`. Its verdict citations and its absent-path summaries cannot supply that evidence by themselves. For processing procedures, the adapter's profile inventory can supply `procedureScopes` naming the covered procedure, role and subject. The assessment records those scopes alongside the source digest the procedure cites.
 
+For a reviewed processing procedure, supply `procedureObservations` with the procedure ID, role, subject, observation ID, outcome, and digests of the profile identifier, version and defining document. C7 checks each supported profile. An applicable O9a release case cites the procedure observation that establishes authority in `observation.processingProfileObservationId`. Client disclosure observations identify tested outbound, presentation and storage surfaces.
+
 ```sh
 cd packages/conformance-suite
 pnpm conformance:publisher-references          # every document against targets/publisher-reference.expected.json

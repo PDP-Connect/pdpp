@@ -2,10 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { assessmentRoles, inRoleScope, isAssessment, UNSUPPORTED_REPORT_SHAPE } from "../publisher/report-scope.ts";
+import {
+  assessmentRoles,
+  inRoleScope,
+  isAssessment,
+  scenarioRoles,
+  UNSUPPORTED_REPORT_SHAPE,
+} from "../publisher/report-scope.ts";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { ALL_CASES } from "../suite.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
+import { learnedParameterException } from "../tests/independent-recipient.ts";
 import { TALLY_KEYS } from "./legacy-import.ts";
 import { buildSection9ScenarioEvidence, section9ProcedureById, section9ScenarioId } from "./section9-scenarios.ts";
 
@@ -103,27 +110,47 @@ function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array)
     throw new Error("Supply an assessment of this Core revision.");
   }
   const roles = assessmentRoles(rows(document.records));
-  const registered = new Map(ALL_CASES.map((entry) => [entry.caseId, entry.observation?.kind ?? "protocol-visible"]));
+  // The learned-parameter case runs through the held-data family, outside the legacy case list.
+  const registered = new Map(
+    [...ALL_CASES, learnedParameterException].map((entry) => [
+      entry.caseId,
+      entry.observation?.kind ?? "protocol-visible",
+    ])
+  );
   const outcomes = [...rows(document.required), ...rows(document.should), ...rows(document.may)].flatMap((row) => {
-    const caseId = String(row.caseId).split("@")[0] ?? "";
-    const scenario = section9ScenarioId(caseId);
+    const caseId = String(row.caseId);
+    const [base = "", recordId, ...extra] = caseId.split("@");
+    const scenario = section9ScenarioId(base);
+    const requirement = object(row.requirement);
+    const role = requirement.role;
     return scenario && inRoleScope(scenario, roles)
-      ? [{ caseId, scenario, kind: object(row.observation).kind, expected: registered.get(caseId) }]
+      ? [
+          {
+            caseId,
+            scenario,
+            kind: object(row.observation).kind,
+            expected:
+              extra.length === 0 &&
+              (recordId === undefined || recordId === requirement.id) &&
+              (role === undefined || (isCoreRole(role) && roles.has(role) && scenarioRoles(scenario).includes(role)))
+                ? registered.get(base)
+                : undefined,
+          },
+        ]
       : [];
   });
   for (const row of rows(document.section9Procedures)) {
     const caseId = String(row.id);
     const scenario = caseId.split(".")[0] ?? "";
     const procedure = section9ProcedureById(caseId);
-    const observed = rows(row.evidenceByRole).some(
-      ({ role, outcome }) =>
-        isCoreRole(role) &&
-        roles.has(role) &&
-        procedure?.roles.includes(role) &&
-        (outcome === "reviewed" || outcome === "failed")
+    const observed = rows(row.evidenceByRole).filter(
+      ({ role, outcome }) => isCoreRole(role) && roles.has(role) && (outcome === "reviewed" || outcome === "failed")
     );
-    if (observed) {
-      outcomes.push({ caseId, scenario, kind: row.kind, expected: procedure?.kind });
+    if (observed.length && inRoleScope(scenario, roles)) {
+      const expected = observed.every(({ role }) => isCoreRole(role) && procedure?.roles.includes(role))
+        ? procedure?.kind
+        : undefined;
+      outcomes.push({ caseId, scenario, kind: row.kind, expected });
     }
   }
   const checks = REPORT_CLASSIFICATION_CHECK_IDS.map((clauseId) => {
@@ -131,9 +158,7 @@ function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array)
     const invalid = [
       ...new Set(
         group.flatMap(({ caseId, kind, expected }) =>
-          typeof kind === "string" && OBSERVATION_KINDS.has(kind) && (expected === undefined || kind === expected)
-            ? []
-            : [caseId]
+          typeof kind === "string" && OBSERVATION_KINDS.has(kind) && kind === expected ? [] : [caseId]
         )
       ),
     ];

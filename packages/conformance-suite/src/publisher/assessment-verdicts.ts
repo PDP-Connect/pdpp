@@ -14,6 +14,7 @@ import {
   section9ScenarioId,
 } from "../report/section9-scenarios.ts";
 import type { Role } from "../requirements/catalog.ts";
+import { clauseById } from "../requirements/matrix.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import type { Finding } from "./finding.ts";
 import { object, rows, text } from "./finding.ts";
@@ -22,6 +23,7 @@ import {
   DEPLOYMENT_CONTENT,
   excludedAssessmentRoles,
   incompleteDeployment,
+  incompleteDisclosureDeployment,
   inRoleScope,
   isAssessment,
   outsideRoleScope,
@@ -38,6 +40,7 @@ interface Entry {
   readonly caseId: string;
   readonly condition: Record<string, unknown>;
   readonly evidence: readonly unknown[];
+  readonly legacyCaseId: unknown;
   readonly observation: Record<string, unknown>;
   readonly outcome: string;
   readonly recordId: string;
@@ -54,6 +57,7 @@ function entriesOf(document: Record<string, unknown>): readonly Entry[] {
       caseId,
       condition: object(row.condition),
       evidence: Array.isArray(row.evidence) ? row.evidence : [],
+      legacyCaseId: object(row.legacy).caseId,
       observation: object(row.observation),
       outcome: String(row.outcome),
       recordId: String(object(row.requirement).id),
@@ -121,11 +125,16 @@ function read(document: Record<string, unknown>): Reading {
   };
 }
 
-/** A record claimed passed over a case under it that did not pass, or an adapter-observed pass on a partial deployment. */
-function claimBreak(reading: Reading, entry: Entry): string | undefined {
+/** A record marked Pass must have a deciding case result or a supported case waiver. */
+function claimOutcomeProblem(reading: Reading, entry: Entry): string | undefined {
   const record = reading.records.get(entry.recordId);
+  const absence = caseAbsenceProblem(reading, entry);
+  if (absence?.status === "fail") return `${entry.caseId} ${absence.reason}`;
   if (record?.state === "selected" && record.verdict === "pass" && entry.outcome !== "pass") {
-    const validAbsence = entry.outcome === "not-applicable" && !caseAbsenceProblem(reading, entry);
+    const validAbsence =
+      entry.outcome === "not-applicable" &&
+      !absence &&
+      reading.entries.some((other) => other.recordId === entry.recordId && other.outcome === "pass");
     // A narrower path is not a claim about the record's trigger. Another case can decide that record.
     const decidedElsewhere =
       entry.outcome === "not-applicable" &&
@@ -138,8 +147,22 @@ function claimBreak(reading: Reading, entry: Entry): string | undefined {
       return `${entry.recordId} passed over ${entry.base} (${entry.outcome})`;
     }
   }
+  return undefined;
+}
+
+function claimBreak(reading: Reading, entry: Entry): string | undefined {
+  const outcomeProblem = claimOutcomeProblem(reading, entry);
+  if (outcomeProblem) return outcomeProblem;
   if (observedPass(entry) && incompleteDeployment(deploymentOf(entry))) {
     return `${entry.base} adapter-observed-pass-without-a-complete-deployment`;
+  }
+  if (entry.outcome === "pass") {
+    const binding = decisionBindingProblem(reading, entry);
+    if (binding) return `${entry.caseId} ${binding}`;
+    const record = reading.records.get(entry.recordId);
+    if (record?.state === "selected" && record.verdict === "pass" && !hasDecidingObservation(entry)) {
+      return `${entry.caseId} claimed-pass-without-a-deciding-observation`;
+    }
   }
   return undefined;
 }
@@ -178,6 +201,36 @@ function evidenceKey(
     return JSON.stringify([record, caseId ?? null, role, target, observationId]);
   }
   return undefined;
+}
+
+/** Scoped verdict citations must resolve to the deciding case's own observations. */
+function decisionBindingProblem({ caseRecords, target }: Reading, entry: Entry): string | undefined {
+  const receipts = rows(entry.observation.evidence);
+  const citations = entry.evidence.filter((item) => object(item).binding !== undefined);
+  if (!citations.length && !receipts.length) return undefined;
+  const key = (item: unknown) => evidenceKey(item, caseRecords, entry.recordId, target, entry.caseId);
+  const recorded = new Set(receipts.map(key));
+  if (
+    recorded.size === 0 ||
+    recorded.has(undefined) ||
+    citations.some((item) => !key(item) || !recorded.has(key(item)))
+  ) {
+    return "observation-does-not-belong-to-the-deciding-case-role-and-target";
+  }
+  return undefined;
+}
+
+function hasDecidingObservation(entry: Entry): boolean {
+  return (
+    (entry.outcome === "pass" || entry.outcome === "fail") &&
+    hasResultEvidence(entry) &&
+    (entry.observation.kind === "protocol-visible" ||
+      (entry.observation.kind === "adapter-observed" && !incompleteDeployment(deploymentOf(entry))))
+  );
+}
+
+function hasResultEvidence(entry: Entry): boolean {
+  return entry.evidence.some(sourcedObservation) || rows(entry.observation.evidence).some(sourcedObservation);
 }
 
 type AbsenceProblem = Pick<Finding, "reason"> & { status: "fail" | "incomplete" };
@@ -238,7 +291,13 @@ function narrowPathEvidence({ absentPath, condition }: Entry): readonly unknown[
 function caseAbsenceProblem(reading: Reading, entry: Entry): AbsenceProblem | undefined {
   if (entry.outcome !== "not-applicable") return undefined;
   const narrow = narrowPathEvidence(entry);
-  if (!narrow) return absenceProblem(reading, entry.recordId, entry.condition, entry.evidence);
+  if (!narrow) {
+    const problem = absenceProblem(reading, entry.recordId, entry.condition, entry.evidence);
+    // A report that supplies a receipt bundle claims independent provenance. It must resolve its citations.
+    return problem?.status === "incomplete" && Array.isArray(entry.observation.evidence)
+      ? { status: "fail", reason: problem.reason }
+      : problem;
+  }
   const [discovery, refusal] = narrow.map((item) => object(object(item).binding).observationId);
   return text(discovery) && discovery === refusal
     ? { status: "fail", reason: "absent-path-requires-distinct-discovery-and-refusal-observations" }
@@ -281,12 +340,19 @@ function grouped(rule: string, name: string, scope: readonly Entry[], breaks: re
 }
 
 function claimFinding(reading: Reading, rule: string, name: string, scope: readonly Entry[]): Finding {
-  return grouped(
+  const result = grouped(
     rule,
     name,
     scope,
     scope.flatMap((entry) => claimBreak(reading, entry) ?? [])
   );
+  return result.status === "pass" &&
+    !scope.some(
+      (entry) =>
+        hasDecidingObservation(entry) || (entry.outcome === "not-applicable" && !caseAbsenceProblem(reading, entry))
+    )
+    ? { rule, status: "incomplete", reason: `no-deciding-observation-in-scope: ${name}` }
+    : result;
 }
 
 /** Core 2694: an unobserved disclosure assertion cannot establish compliance. */
@@ -294,14 +360,24 @@ function disclosureFinding(reading: Reading, scope: readonly Entry[]): Finding {
   const rule = "IR-report-2";
   const claims = claimFinding(reading, rule, "independent-recipient scenarios O", scope);
   if (claims.status === "fail") return claims;
+  const deploymentGaps = scope.filter(
+    (entry) =>
+      entry.outcome === "pass" &&
+      entry.scenario !== undefined &&
+      scenarioRoles(entry.scenario).includes("client") &&
+      (!observedPass(entry) || incompleteDisclosureDeployment(deploymentOf(entry)))
+  );
+  if (deploymentGaps.length) {
+    return {
+      rule,
+      status: "fail",
+      reason: `client-disclosure-pass-without-tested-surfaces: ${deploymentGaps.map(({ caseId }) => caseId).join(", ")}`,
+    };
+  }
   const missing = scope
     .filter((entry) => {
       if (entry.outcome === "not-applicable") return caseAbsenceProblem(reading, entry) !== undefined;
-      return !(
-        (entry.outcome === "pass" || entry.outcome === "fail") &&
-        (entry.observation.kind === "protocol-visible" || entry.observation.kind === "adapter-observed") &&
-        entry.evidence.some(sourcedObservation)
-      );
+      return !hasDecidingObservation(entry) || decisionBindingProblem(reading, entry) !== undefined;
     })
     .map(({ caseId }) => caseId);
   const reported = new Set(reading.procedures.map(({ id }) => id));
@@ -336,8 +412,23 @@ function capabilityFinding(reading: Reading): Finding {
   if (capability.length === 0 && notApplicable.length === 0) {
     return { rule: "HD-test-2", status: "incomplete", reason: "no-not-applicable-record-or-case-in-the-document" };
   }
-  const unevidenced = capability.flatMap(({ record, basis }) => {
+  const unevidenced = capability.flatMap(({ record, basis, caseIds }): readonly AbsenceProblem[] => {
     const id = String(object(record).id);
+    const cases = Array.isArray(caseIds)
+      ? reading.entries.filter((entry) => entry.recordId === id && caseIds.includes(entry.caseId))
+      : [];
+    const triggerCases = clauseById(id)?.triggerAbsentCaseIds;
+    // The suite lets a designated trigger case settle applicability independently of other diagnostic results.
+    const measuredTrigger = cases.some(
+      (entry) =>
+        entry.outcome === "not-applicable" &&
+        Object.keys(entry.absentPath).length === 0 &&
+        triggerCases?.includes(text(entry.legacyCaseId) ? entry.legacyCaseId : entry.base) &&
+        caseAbsenceProblem(reading, entry)?.status !== "fail"
+    );
+    if (!measuredTrigger && cases.some(({ outcome }) => outcome === "pass")) {
+      return [{ status: "fail", reason: `${id} passed-despite-declared-capability-absence` }];
+    }
     const { evidence, condition } = object(basis);
     const problem = absenceProblem(reading, id, object(condition), Array.isArray(evidence) ? evidence : []);
     return problem ? [{ ...problem, reason: `${id} ${problem.reason}` }] : [];
@@ -401,6 +492,53 @@ function exactProcedure({ procedures }: Reading, id: string): Record<string, unk
   return matches.length === 1 ? matches[0] : undefined;
 }
 
+function profileKey(value: unknown): string | undefined {
+  const { idSha256, versionSha256, documentSha256 } = object(value);
+  const digests = [idSha256, versionSha256, documentSha256];
+  return digests.every((digest) => text(digest) && SHA256.test(digest)) ? digests.join("/") : undefined;
+}
+
+function procedureObservations({ processingProfileClaim, target }: Reading, id: unknown, role: Role) {
+  return rows(processingProfileClaim.procedureObservations).filter(
+    (receipt) => receipt.caseId === id && receipt.role === role && receipt.target === target
+  );
+}
+
+/** A reviewed procedure must carry the receipts for the profiles it claims to have exercised. */
+function profileProcedureStatus(
+  reading: Reading,
+  procedure: Record<string, unknown>,
+  role: Role,
+  inventory: readonly unknown[],
+  requireAll: boolean
+): "pass" | "fail" | "incomplete" {
+  const outcome = roleOutcome(rows(procedure.evidenceByRole), role);
+  if (outcome !== "reviewed" && outcome !== "failed") {
+    return procedure.verdict === "pass" || outcome === "not-applicable" ? "fail" : "incomplete";
+  }
+  const advertised = new Set(
+    inventory.map((profile) => (object(profile).status === "declared" ? profileKey(profile) : undefined))
+  );
+  if (!text(reading.target) || advertised.has(undefined) || advertised.size !== inventory.length) return "fail";
+  const receipts = procedureObservations(reading, procedure.id, role);
+  const covered = new Set(receipts.map(profileKey));
+  if (
+    !receipts.length ||
+    new Set(receipts.map(({ observationId }) => observationId)).size !== receipts.length ||
+    covered.size !== receipts.length ||
+    receipts.some(
+      (receipt) =>
+        !text(receipt.observationId) ||
+        !advertised.has(profileKey(receipt)) ||
+        (receipt.outcome !== "reviewed" && receipt.outcome !== "failed")
+    ) ||
+    (outcome === "failed") !== receipts.some((receipt) => receipt.outcome === "failed") ||
+    (requireAll && covered.size !== advertised.size)
+  )
+    return "fail";
+  return "pass";
+}
+
 function cessationProcedureGap(
   id: string,
   procedure: Record<string, unknown> | undefined,
@@ -411,13 +549,18 @@ function cessationProcedureGap(
     return { missing: [id] };
   }
   const { verdict } = procedure;
-  if (verdict === "pass" || (verdict === "fail" && inventory?.length === 0)) {
+  if ((verdict === "pass" && !inventory?.length) || (verdict === "fail" && inventory?.length === 0)) {
     return { broken: `${id} reports ${verdict} without establishing the processing condition` };
   }
   const missing: string[] = [];
-  for (const role of section9ProcedureById(id)?.roles ?? []) {
-    const status = verdict === "not-applicable" ? procedureAbsenceStatus(reading, id, procedure, role) : "incomplete";
-    if (status === "fail") return { broken: `${id} reports Not applicable without a sourced empty profile inventory` };
+  for (const role of (section9ProcedureById(id)?.roles ?? []).filter((role) => reading.roles.has(role))) {
+    const status =
+      verdict === "not-applicable"
+        ? procedureAbsenceStatus(reading, id, procedure, role)
+        : inventory?.length
+          ? profileProcedureStatus(reading, procedure, role, inventory, true)
+          : "incomplete";
+    if (status === "fail") return { broken: `${id}/${role} lacks a matching observation for its processing claim` };
     if (status === "incomplete") missing.push(`${id}/${role}`);
   }
   return { missing };
@@ -448,7 +591,7 @@ function cessationFinding(reading: Reading): Finding {
         .map(({ caseId }) => `${caseId} passed despite the empty processing profile inventory`)
     );
   }
-  const procedures = proceduresInScope(new Set(scenarioRoles("C7"))).filter((id) => id.startsWith("C7."));
+  const procedures = proceduresInScope(reading.roles).filter((id) => id.startsWith("C7."));
   for (const id of procedures) {
     const gap = cessationProcedureGap(id, exactProcedure(reading, id), reading, inventory);
     missing.push(...(gap.missing ?? []));
@@ -460,13 +603,18 @@ function cessationFinding(reading: Reading): Finding {
     return { rule, status: "fail", reason: breaks.join("; ") };
   }
   if (cases.length > 0 && caseCheck.status === "incomplete") return caseCheck;
-  // Procedure reviews bind a role, but the assessment has no receipt binding them to each supported profile.
-  if (inventory?.length) {
+  if (inventory?.length && missing.length) {
     missing.push("procedure-evidence-bound-to-each-supported-profile");
   }
   return missing.length
     ? { rule, status: "incomplete", reason: `missing-C7-evidence: ${missing.join(", ")}` }
-    : { rule, status: "pass", reason: "every-C7-procedure-and-role-reports-sourced-profile-absence" };
+    : {
+        rule,
+        status: "pass",
+        reason: inventory?.length
+          ? "every-supported-profile-has-its-own-C7-procedure-observations"
+          : "every-C7-procedure-and-role-reports-sourced-profile-absence",
+      };
 }
 
 function learnedParameterFinding(reading: Reading): Finding {
@@ -484,9 +632,10 @@ function learnedParameterFinding(reading: Reading): Finding {
   const procedureId = "O9a.supported-profile";
   const procedure = exactProcedure(reading, procedureId);
   const inventory = declaredProfiles(claim);
+  const decided = cases.filter(({ outcome }) => outcome === "pass" || outcome === "fail");
   if (procedure?.verdict === "not-applicable") {
     const status = procedureAbsenceStatus(reading, procedureId, procedure, "client");
-    if (status === "fail" || cases.some(({ outcome }) => outcome === "pass")) {
+    if (status === "fail" || decided.length > 0) {
       return {
         rule,
         status: "fail",
@@ -499,8 +648,27 @@ function learnedParameterFinding(reading: Reading): Finding {
         ? { rule, status, reason: "the-O9a-procedure-reports-sourced-profile-absence" }
         : { rule, status, reason: `missing-procedure-absence-observation: ${procedureId}/client` };
   }
-  if (inventory?.length === 0 && cases.some(({ outcome }) => outcome === "pass")) {
-    return { rule, status: "fail", reason: "O9a-passed-despite-the-empty-processing-profile-inventory" };
+  if (inventory?.length === 0 && decided.length > 0) {
+    return { rule, status: "fail", reason: "O9a-scored-despite-the-empty-processing-profile-inventory" };
+  }
+  if (decided.length > 0 || procedure?.verdict === "pass") {
+    const observations = new Set(
+      procedureObservations(reading, procedureId, "client").map(({ observationId }) => observationId)
+    );
+    if (
+      procedure &&
+      inventory?.length &&
+      profileProcedureStatus(reading, procedure, "client", inventory, false) === "pass" &&
+      decided.length > 0 &&
+      decided.every(
+        (entry) =>
+          hasDecidingObservation(entry) &&
+          !decisionBindingProblem(reading, entry) &&
+          observations.has(entry.observation.processingProfileObservationId)
+      )
+    )
+      return { rule, status: "pass", reason: "O9a-release-observation-has-a-bound-supported-profile" };
+    return { rule, status: "fail", reason: "O9a-scored-without-a-bound-supported-profile-and-release-observation" };
   }
   if (
     cases.some(
@@ -513,14 +681,25 @@ function learnedParameterFinding(reading: Reading): Finding {
 }
 
 /** Core 2660: the report identifies the exercised storage failure domains. */
-function failureDomainFinding({ section9 }: Reading): Finding {
-  const seen = section9.filter(({ observation }) => observation.kind === "adapter-observed");
+function failureDomainFinding(reading: Reading): Finding {
+  const scope = reading.section9.filter(
+    ({ scenario, observation }) => !scenario?.startsWith("O") && observation.kind === "adapter-observed"
+  );
+  const absence = absenceFinding("HD-report-3", notApplicableProblems(reading, scope));
+  if (absence?.status === "fail") return absence;
+  const seen = scope.filter(({ outcome }) => outcome === "pass" || outcome === "fail");
   if (seen.length === 0) {
     return { rule: "HD-report-3", status: "incomplete", reason: "no-adapter-observed-case-in-scope" };
   }
   const empty = seen.filter((entry) => {
     const domains = deploymentOf(entry).failureDomains;
-    return !(Array.isArray(domains) && domains.length > 0 && domains.every(text));
+    const unverified = deploymentOf(entry).unverified;
+    return (
+      !hasResultEvidence(entry) ||
+      decisionBindingProblem(reading, entry) !== undefined ||
+      !(Array.isArray(domains) && domains.length > 0 && domains.every(text)) ||
+      (Array.isArray(unverified) && domains.every((domain) => unverified.includes(domain)))
+    );
   });
   return empty.length
     ? {
@@ -537,12 +716,20 @@ function deploymentFinding(reading: Reading, rule: keyof typeof DEPLOYMENT_CONTE
   if (outside) {
     return outside;
   }
-  const passes = reading.section9.filter((entry) => entry.scenario === scenario && observedPass(entry));
+  const scope = reading.section9.filter((entry) => entry.scenario === scenario);
+  const absence = absenceFinding(rule, notApplicableProblems(reading, scope));
+  if (absence?.status === "fail") return absence;
+  const passes = scope.filter(observedPass);
   if (passes.length === 0) {
     return { rule, status: "incomplete", reason: `no-adapter-observed-pass-in-scope: ${scenario}` };
   }
   const broken = passes.flatMap((entry) => {
-    const why = missing(deploymentOf(entry));
+    const deployment = deploymentOf(entry);
+    const why =
+      decisionBindingProblem(reading, entry) ??
+      (!hasResultEvidence(entry) ? "no-sourced-case-observation" : undefined) ??
+      missing(deployment) ??
+      (rule === "C2-2" && incompleteDeployment(deployment) ? "incomplete-cessation-observation" : undefined);
     return why ? [`${entry.base} ${why}`] : [];
   });
   return broken.length
@@ -555,23 +742,31 @@ function unobservedPathFinding(reading: Reading): Finding {
   if (outside) {
     return outside;
   }
-  const passes = reading.section9.filter(
+  const scope = reading.section9.filter((entry) => entry.scenario === "C8");
+  const absence = absenceFinding("C8-5", notApplicableProblems(reading, scope));
+  if (absence?.status === "fail") return absence;
+  const passes = scope.filter(
     (entry) =>
       entry.scenario === "C8" && entry.outcome === "pass" && (describesDeployment(entry) || observedPass(entry))
   );
-  if (passes.length === 0) {
-    return { rule: "C8-5", status: "incomplete", reason: "no-C8-pass-with-adapter-observation-or-deployment" };
-  }
   const broken = passes.filter((entry) => {
     const deployment = deploymentOf(entry);
     return (
-      (observedPass(entry) && incompleteDeployment(deployment)) ||
+      !hasResultEvidence(entry) ||
+      decisionBindingProblem(reading, entry) !== undefined ||
+      incompleteDeployment(deployment) ||
       (Array.isArray(deployment.unverified) && deployment.unverified.length > 0)
     );
   });
-  return broken.length
-    ? { rule: "C8-5", status: "fail", reason: `pass-with-an-unobserved-path: ${broken.map((e) => e.base).join(", ")}` }
-    : { rule: "C8-5", status: "pass", reason: "no-C8-pass-leaves-a-path-unobserved" };
+  const unobserved = [
+    ...broken.map(({ base }) => base),
+    ...scope.filter((entry) => entry.outcome !== "pass" && claimBreak(reading, entry)).map(({ base }) => base),
+  ];
+  return unobserved.length
+    ? { rule: "C8-5", status: "fail", reason: `pass-with-an-unobserved-path: ${unobserved.join(", ")}` }
+    : passes.length
+      ? { rule: "C8-5", status: "pass", reason: "no-C8-pass-leaves-a-path-unobserved" }
+      : { rule: "C8-5", status: "incomplete", reason: "no-C8-pass-with-adapter-observation-or-deployment" };
 }
 
 /**
@@ -591,9 +786,27 @@ function subcaseFinding(reading: Reading): Finding {
   });
   const procedures = proceduresInScope(reading.roles);
   const reportedProcedures = new Set(reading.procedures.map(({ id }) => id));
+  if (!listed.length && !reading.section9.length && !reading.procedures.length) {
+    return { rule: "HD-test-1", status: "incomplete", reason: "no-subcase-execution-in-the-document" };
+  }
   const missing = [...new Set([...procedures.filter((id) => !reportedProcedures.has(id)), ...cases])];
   if (missing.length) {
     return { rule: "HD-test-1", status: "fail", reason: `subcases-without-a-row: ${missing.join(", ")}` };
+  }
+  const contradictions = reading.section9.flatMap((entry) => {
+    const binding = decisionBindingProblem(reading, entry);
+    if (entry.outcome === "pass" && binding) return [`${entry.caseId} ${binding}`];
+    if (
+      entry.outcome === "pass" &&
+      !hasResultEvidence(entry) &&
+      reading.records.get(entry.recordId)?.verdict === "pass"
+    ) {
+      return [`${entry.caseId} claimed-pass-without-a-subcase-result`];
+    }
+    return claimOutcomeProblem(reading, entry) ?? [];
+  });
+  if (contradictions.length) {
+    return { rule: "HD-test-1", status: "fail", reason: contradictions.join("; ") };
   }
   const pending = procedures.flatMap((id) => {
     const procedure = exactProcedure(reading, id);
@@ -611,7 +824,11 @@ function subcaseFinding(reading: Reading): Finding {
   });
   pending.push(
     ...reading.section9
-      .filter((entry) => entry.outcome === "not-run" || caseAbsenceProblem(reading, entry))
+      .filter((entry) =>
+        entry.outcome === "not-applicable"
+          ? caseAbsenceProblem(reading, entry)
+          : (entry.outcome !== "pass" && entry.outcome !== "fail") || !hasResultEvidence(entry)
+      )
       .map(({ caseId }) => caseId)
   );
   return pending.length

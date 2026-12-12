@@ -120,6 +120,23 @@
     "processingProfileClaim": {
       "type": "object",
       "properties": {
+        "procedureObservations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["caseId", "documentSha256", "idSha256", "observationId", "outcome", "role", "target", "versionSha256"],
+            "properties": {
+              "caseId": { "type": "string", "minLength": 1 },
+              "documentSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "idSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "observationId": { "type": "string", "minLength": 1 },
+              "outcome": { "enum": ["reviewed", "failed"] },
+              "role": { "type": "string", "minLength": 1 },
+              "target": { "type": "string", "minLength": 1 },
+              "versionSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        },
         "procedureScopes": {
           "type": "array",
           "items": {
@@ -231,6 +248,8 @@
         "adapterId": { "type": "string" },
         "failureDomains": { "type": "array", "items": { "type": "string" } },
         "operationSurfaces": { "type": "array", "items": { "type": "string" } },
+        "outboundSurfaces": { "type": "array", "items": { "type": "string" } },
+        "presentationSurfaces": { "type": "array", "items": { "type": "string" } },
         "storageSurfaces": { "type": "array", "items": { "type": "string" } }
       }
     },
@@ -369,7 +388,8 @@
             "properties": {
               "kind": { "$ref": "#/$defs/observationKind" },
               "deployment": { "$ref": "#/$defs/deploymentObservation" },
-              "evidence": { "$ref": "#/$defs/evidence" }
+              "evidence": { "$ref": "#/$defs/evidence" },
+              "processingProfileObservationId": { "type": "string", "minLength": 1 }
             }
           },
           "reason": {
