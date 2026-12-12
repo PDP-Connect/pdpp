@@ -9,6 +9,7 @@
 //       [--expect-commit SHA] [--lock FILE] [--stagger-ms N] [--dry-run]
 //       [--pixit FILE] [--allow-unused-kit-files] [--legacy-adapter-module]
 //   run --compare A B
+//   run --acknowledge-cleanup RECEIPT [--lock FILE]
 //   fetch --pin suite.env [--cache DIR]
 //   pin COMMIT [--pin suite.env]
 //
@@ -51,9 +52,16 @@ import {
 import { CompareError, caseView, compareRuns } from "../kit/compare.ts";
 import { LauncherError, runLauncher } from "../kit/launcher.ts";
 import type { Lock } from "../kit/lock.ts";
-import { acquireLock, LockBusyError, LockCleanupPendingError, LockLostError } from "../kit/lock.ts";
+import {
+  acknowledgeCleanup,
+  acquireLock,
+  CleanupAcknowledgementError,
+  LockBusyError,
+  LockCleanupPendingError,
+  LockLostError,
+} from "../kit/lock.ts";
 import { fetchSuite, movePin, PinError } from "../kit/pin.ts";
-import { IncompleteCleanupError, stopProcessGroup } from "../kit/process-group.ts";
+import { IncompleteCleanupError, isProcessGroupEmpty, stopProcessGroup } from "../kit/process-group.ts";
 import { KitFileError } from "../kit/schemas.ts";
 import type { PriorResults } from "../kit/shard.ts";
 import { fullGroupFrom, MAX_SLOTS, parseGroupText, splitGroup } from "../kit/shard.ts";
@@ -81,6 +89,7 @@ const RUN_USAGE = `Usage:
         [--expect-commit SHA] [--lock FILE] [--stagger-ms N] [--dry-run]
         [--allow-unused-kit-files] [--legacy-adapter-module]
   pdpp-conformance run --compare A B
+  pdpp-conformance run --acknowledge-cleanup RECEIPT [--lock FILE]
   pdpp-conformance fetch --pin suite.env [--cache DIR]
   pdpp-conformance pin COMMIT [--pin suite.env]
 `;
@@ -173,8 +182,11 @@ interface PartOptions {
   readonly targetPath: string;
 }
 
+type CleanupStage = "up" | "suite" | "down";
+
 interface PartResult {
   readonly incompleteCleanup?: boolean;
+  readonly incompleteCleanupReason?: CleanupStage | "unknown" | undefined;
   readonly lockLost?: boolean;
   readonly rc: number;
   readonly void: boolean;
@@ -245,14 +257,15 @@ async function runPart(o: PartOptions): Promise<PartResult> {
     ...slotEnv,
   };
   let lock: Lock | undefined;
-  let clearCleanupPending: (() => void) | undefined;
+  let cleanupMarker: ReturnType<Lock["markCleanupPending"]> | undefined;
   let up: Record<string, unknown> | undefined;
   let launchStarted = false;
   let rc = 0;
   let isVoid = false;
   let failure: unknown;
   let downError: string | undefined;
-  const incompleteCleanup: { stage: "up" | "suite" | "down"; error: string }[] = [];
+  const incompleteCleanup: { stage: CleanupStage; error: string }[] = [];
+  const exitedGroups = new Map<CleanupStage, number>();
   let unused: string[] = [];
   let ignoredLauncherEnv: string[] = [];
   let adapterModule: { path: string; sha256: string } | undefined;
@@ -294,7 +307,7 @@ async function runPart(o: PartOptions): Promise<PartResult> {
     if (signal.aborted) {
       throw new SetupError("Interrupted before the launcher started.", interrupted ?? 130);
     }
-    clearCleanupPending = lock.markCleanupPending(
+    cleanupMarker = lock.markCleanupPending(
       `launcher=${o.launcher}\ntarget=${o.targetPath}\nstate=${state}\ncleanup receipt=${receipt}`
     );
     launchStarted = true;
@@ -304,6 +317,7 @@ async function runPart(o: PartOptions): Promise<PartResult> {
         verb: "up",
         flags: upFlags,
         env: { ...o.env, ...slotEnv },
+        onExitGroup: (group) => exitedGroups.set("up", group),
         signal,
       });
     } catch (error) {
@@ -377,7 +391,7 @@ async function runPart(o: PartOptions): Promise<PartResult> {
     if (signal.aborted) {
       rc = interrupted ?? 130;
     } else if (!isVoid) {
-      rc = await runSuiteChild(args, childEnv, o.out, signal);
+      rc = await runSuiteChild(args, childEnv, o.out, signal, (group) => exitedGroups.set("suite", group));
     }
   } catch (error) {
     failure = error;
@@ -387,12 +401,16 @@ async function runPart(o: PartOptions): Promise<PartResult> {
   } finally {
     if (launchStarted) {
       try {
-        await runLauncher({ launcher: o.launcher, verb: "down", flags: ["--state", state], env: childEnv });
+        await runLauncher({
+          launcher: o.launcher,
+          verb: "down",
+          flags: ["--state", state],
+          env: childEnv,
+          onExitGroup: (group) => exitedGroups.set("down", group),
+        });
       } catch (error) {
-        if (error instanceof IncompleteCleanupError) {
-          incompleteCleanup.push({ stage: "down", error: error.message });
-        }
         downError = errorText(error);
+        incompleteCleanup.push({ stage: "down", error: downError });
         process.stderr.write(`${downError}\n`);
       }
     }
@@ -400,14 +418,20 @@ async function runPart(o: PartOptions): Promise<PartResult> {
       await lock?.release();
     }
   }
+  // An ordinary exit can leave descendants behind. Let down stop them before checking.
+  for (const [stage, group] of exitedGroups) {
+    if (!isProcessGroupEmpty(group)) {
+      incompleteCleanup.push({
+        stage,
+        error: `Could not confirm cleanup: process group ${group} may still be populated after down.`,
+      });
+    }
+  }
   if (lock?.signal.aborted) {
     failure = lock.signal.reason;
   }
   if (failure !== undefined) {
     rc = exitCodeFor(failure);
-  }
-  if (downError && rc === 0) {
-    rc = 70;
   }
   if (interrupted !== undefined) {
     rc = interrupted;
@@ -461,7 +485,8 @@ async function runPart(o: PartOptions): Promise<PartResult> {
       process.stderr.write(`${cleanup.stage}: ${cleanup.error}\n`);
     }
     return {
-      incompleteCleanup: cleanupFailed,
+      incompleteCleanup: true,
+      incompleteCleanupReason: incompleteCleanup[0]?.stage ?? "unknown",
       rc: CLEANUP_RECEIPT_WRITE_FAILED,
       void: isVoid,
       wallSeconds: Math.round((Date.now() - started) / 1000),
@@ -469,8 +494,17 @@ async function runPart(o: PartOptions): Promise<PartResult> {
   } finally {
     // Release only after recording the outcome or leaving the prewritten marker in place.
     try {
-      if (receiptWritten) {
-        clearCleanupPending?.();
+      if (cleanupMarker && !lock?.signal.aborted) {
+        if (receiptWritten && !cleanupFailed) {
+          cleanupMarker.clear();
+        } else {
+          const details = incompleteCleanup.map(({ stage, error }) => `${stage}: ${error}`).join("\n");
+          try {
+            cleanupMarker.recordIncomplete(details || "unknown: cleanup receipt could not be written.");
+          } catch (error) {
+            process.stderr.write(`Could not update the pending cleanup marker. ${errorText(error)}\n`);
+          }
+        }
       }
     } finally {
       await lock?.release();
@@ -482,7 +516,13 @@ async function runPart(o: PartOptions): Promise<PartResult> {
     }
     process.stderr.write(`${errorText(failure)}\n`);
   }
-  return { incompleteCleanup: cleanupFailed, rc, void: isVoid, wallSeconds: Math.round((Date.now() - started) / 1000) };
+  return {
+    incompleteCleanup: cleanupFailed,
+    incompleteCleanupReason: incompleteCleanup[0]?.stage,
+    rc,
+    void: isVoid,
+    wallSeconds: Math.round((Date.now() - started) / 1000),
+  };
 }
 
 /** The suite's own CLI as a child, in the suite's directory so no stray pics.yaml or pixit.yaml in the caller's is read. */
@@ -490,7 +530,8 @@ function runSuiteChild(
   args: readonly string[],
   env: NodeJS.ProcessEnv,
   out: string,
-  abortSignal: AbortSignal
+  abortSignal: AbortSignal,
+  onExitGroup: (group: number) => void
 ): Promise<number> {
   return new Promise<number>((done, reject) => {
     const child = spawn(process.execPath, [...args], {
@@ -518,6 +559,9 @@ function runSuiteChild(
     child.on("close", (code, signal) => {
       abortSignal.removeEventListener("abort", stopChild);
       if (!stopping) {
+        if (child.pid !== undefined) {
+          onExitGroup(child.pid);
+        }
         done(code ?? (signal ? 128 : 1));
       }
     });
@@ -557,6 +601,7 @@ function parseRunArgs(argv: readonly string[]) {
         "allow-unused-kit-files": { type: "boolean", default: false },
         "legacy-adapter-module": { type: "boolean", default: false },
         compare: { type: "boolean", default: false },
+        "acknowledge-cleanup": { type: "string" },
         help: { type: "boolean", default: false },
       },
     });
@@ -635,6 +680,19 @@ async function runCommand(argv: readonly string[]): Promise<number> {
     process.stdout.write(RUN_USAGE);
     return 0;
   }
+  const lockPath = abs(v.lock ?? process.env.PDPP_MEASURE_LOCK ?? DEFAULT_LOCK);
+  if (v["acknowledge-cleanup"] !== undefined) {
+    const mixed = Object.entries(v).some(
+      ([name, value]) => name !== "acknowledge-cleanup" && name !== "lock" && value !== undefined && value !== false
+    );
+    if (mixed || positionals.length > 0 || !v["acknowledge-cleanup"]) {
+      throw new UsageError("--acknowledge-cleanup needs a receipt path and accepts only --lock.");
+    }
+    const receipt = abs(v["acknowledge-cleanup"]);
+    await acknowledgeCleanup(lockPath, receipt);
+    process.stdout.write(`Acknowledged cleanup for ${receipt} at ${lockPath}.\n`);
+    return 0;
+  }
   if (v.compare) {
     const mixed = Object.entries(v)
       .filter(([name, value]) => name !== "compare" && value !== undefined && value !== false)
@@ -664,7 +722,6 @@ async function runCommand(argv: readonly string[]): Promise<number> {
   const rerun = v["rerun-failed"] ? fileArg("rerun pack", v["rerun-failed"]) : undefined;
   const group = groupFile ? fileArg("group file", groupFile) : undefined;
   const before = readResults(v.before);
-  const lockPath = v.lock ? abs(v.lock) : (process.env.PDPP_MEASURE_LOCK ?? DEFAULT_LOCK);
   checkKit(targetPath, kitDir);
   testHookGuard(kitDir);
   const common = {
@@ -791,7 +848,12 @@ function exitCodeFor(error: unknown): number {
   if (error instanceof SetupError) {
     return error.code;
   }
-  if (error instanceof LockBusyError || error instanceof LockCleanupPendingError || error instanceof LockLostError) {
+  if (
+    error instanceof LockBusyError ||
+    error instanceof LockCleanupPendingError ||
+    error instanceof LockLostError ||
+    error instanceof CleanupAcknowledgementError
+  ) {
     return 75;
   }
   if (error instanceof LauncherError) {
@@ -854,6 +916,7 @@ function joinSlots(
       void: r.void,
       failed,
       incompleteCleanup: r.incompleteCleanup ?? false,
+      incompleteCleanupReason: r.incompleteCleanupReason,
       cases: parts[j]?.length ?? 0,
       wallSeconds: r.wallSeconds,
     };

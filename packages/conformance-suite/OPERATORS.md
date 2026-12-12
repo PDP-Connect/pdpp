@@ -4,6 +4,12 @@ Use a disposable deployment with synthetic owners and records. Some suite cases 
 
 Use the pinned PDPP checkout from the conformance page, Node 24.15 or later and the workspace's pnpm version. Run every command from the repository root.
 
+## Resume after an unconfirmed kit cleanup
+
+`pdpp-conformance run` uses `--lock FILE` if supplied, then `PDPP_MEASURE_LOCK`, then `$XDG_STATE_HOME/pdpp-conformance/measure.lock`. If `XDG_STATE_HOME` is unset, it uses `$HOME/.local/state`. Sharded runs append `.slot-0`, `.slot-1`, and so on to the base lock path. Each lock path protects its own runs. A different lock name or shard has its own cleanup marker, even for the same target. Changing only `--out` keeps the same lock.
+
+When a run reports pending cleanup, use the state and receipt paths in the message to identify the earlier run. Verify that its process groups are empty and its launcher has torn down the deployment. Then acknowledge that run with `pdpp-conformance run --acknowledge-cleanup /path/to/provenance.json --lock /path/to/measure.lock`. Use the exact receipt path from the message even if the file could not be written. For a shard, pass the lock path with its `.slot-N` suffix.
+
 ## Authorization server
 
 Take the route that can exercise your deployment's normal approval and token endpoints.

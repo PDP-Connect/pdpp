@@ -501,7 +501,7 @@ test("down and lock release wait for the interrupted up group to empty after SIG
 test("a group still populated at the cleanup deadline records incomplete cleanup and exits 70", {
   timeout: 25_000,
 }, async () => {
-  const { exit, lines, lock, receipt } = await interruptWithGroupProbe("populated");
+  const { dir, exit, lines, lock, receipt } = await interruptWithGroupProbe("populated");
   const provenance = JSON.parse(readFileSync(receipt, "utf8"));
   assert.deepEqual(exit, [70, null]);
   assert.deepEqual(lines, ["up", "SIGKILL", "populated, lock contender exit 1", "down, lock contender exit 1"]);
@@ -510,8 +510,29 @@ test("a group still populated at the cleanup deadline records incomplete cleanup
   assert.equal(provenance.launcher.down.ok, true);
   assert.equal(provenance.incompleteCleanup[0].stage, "up");
   assert.match(provenance.incompleteCleanup[0].error, /still be populated.*10000 ms/u);
-  const next = await acquireLock(lock, "next run after receipt");
-  await next.release();
+  const marker = `${lock}.cleanup-pending`;
+  const retryLog = join(dir, "retry.log");
+  const retry = () =>
+    cliRun(launcherArgs(join(scratch(), "retry"), ["--lock", lock]), { FAKE_LOG: retryLog, FAKE_UP_FAILS: "1" });
+  assert.deepEqual(
+    { exit: retry().status, marker: existsSync(marker), launched: existsSync(retryLog) },
+    { exit: 75, marker: true, launched: false }
+  );
+  const group = /process group \d+/u.exec(provenance.incompleteCleanup[0].error)?.[0];
+  assert.ok(group);
+  assert.ok(readFileSync(marker, "utf8").includes(group));
+  const wrong = cliRun(["run", "--acknowledge-cleanup", join(dir, "other.json"), "--lock", lock]);
+  assert.equal(wrong.status, 75, wrong.stderr);
+  assert.match(wrong.stderr, /Cleanup acknowledgement refused/u);
+  assert.ok(wrong.stderr.includes(receipt), wrong.stderr);
+  assert.ok(wrong.stderr.includes(group), wrong.stderr);
+  assert.ok(existsSync(marker));
+  const ack = cliRun(["run", "--acknowledge-cleanup", receipt, "--lock", lock]);
+  assert.equal(ack.status, 0, ack.stderr);
+  assert.equal(existsSync(marker), false);
+  assert.equal(existsSync(retryLog), false);
+  assert.equal(retry().status, 70, "the launcher can run after acknowledgement");
+  assert.ok(existsSync(retryLog));
 });
 
 test("a failed cleanup receipt write exits 74 and blocks the next run using the same lock", {
@@ -528,7 +549,7 @@ test("a failed cleanup receipt write exits 74 and blocks the next run using the 
   assert.deepEqual({ exit, retry: retry.status }, { exit: [74, null], retry: 75 });
   assert.match(stderr, /cleanup receipt.*no space left for the receipt/iu);
   assert.match(stderr, /up: Could not confirm cleanup: process group/u);
-  assert.match(retry.stderr, /Cleanup outcome pending a receipt/u);
+  assert.match(retry.stderr, /Cleanup outcome pending (a receipt|verification)/u);
   assert.ok(retry.stderr.includes(receipt), retry.stderr);
   assert.ok(retry.stderr.includes(`state=${join(dir, "out", "state")}`), retry.stderr);
   assert.equal(existsSync(retryLog), false);
@@ -546,6 +567,87 @@ test("incomplete cleanup takes priority over a void slot and is recorded in meas
   assert.equal(measure.incompleteCleanup, true);
   assert.equal(measure.slots[1].incompleteCleanup, true);
 });
+
+test("ordinary launcher exit can still leave a populated process group after down", () => {
+  const dir = scratch();
+  const out = join(dir, "out");
+  const lock = join(dir, "lock");
+  const pidFile = join(dir, "up.pid");
+  const launcher = executable(
+    join(dir, "launch"),
+    `#!/usr/bin/env node
+    if (process.argv[2] === "up") {
+      require("node:fs").writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+      console.log('{"servingInstance":{"commit":"stale"},"env":{"FAKE_BASE":"http://127.0.0.1:9"}}');
+    } else {
+      console.log('{"state":"stopped"}');
+    }
+    `
+  );
+  const probe = join(dir, "probe.cjs");
+  writeFileSync(
+    probe,
+    `const { existsSync, readFileSync } = require("node:fs");
+    const file = ${JSON.stringify(pidFile)};
+    const kill = process.kill;
+    process.kill = (pid, signal) =>
+      signal === 0 && existsSync(file) && pid === -Number(readFileSync(file, "utf8")) ? true : kill(pid, signal);
+    `
+  );
+  const args = launcherArgs(out, ["--expect-commit", "expected", "--lock", lock]);
+  args[2] = launcher;
+  const run = spawnSync(process.execPath, [...process.execArgv, "--require", probe, cli, ...args], {
+    encoding: "utf8",
+  });
+  const marker = `${lock}.cleanup-pending`;
+  assert.deepEqual({ exit: run.status, marker: existsSync(marker) }, { exit: 70, marker: true });
+  const group = readFileSync(pidFile, "utf8");
+  assert.ok(readFileSync(marker, "utf8").includes(`process group ${group}`));
+});
+
+for (const failDown of [false, true]) {
+  test(`a slot with an unwritten receipt reports ${failDown ? "failed down" : "unknown cleanup provenance"}`, () => {
+    const dir = scratch();
+    const out = join(dir, "out");
+    const lock = join(dir, "lock");
+    const receipt = join(out, "slot-0", "provenance.json");
+    const launcher = executable(
+      join(dir, "launch"),
+      `#!/usr/bin/env node
+      if (process.argv[2] === "up") {
+        console.log('{"servingInstance":{"commit":"stale"},"env":{"FAKE_BASE":"http://127.0.0.1:9"}}');
+      } else {
+        require("node:fs").mkdirSync(${JSON.stringify(receipt)});
+        if (${failDown}) process.exit(4);
+        console.log('{"state":"stopped"}');
+      }
+      `
+    );
+    const args = launcherArgs(out, [
+      "--group",
+      join(fixtures, "group.txt"),
+      "--slots",
+      "1",
+      "--expect-commit",
+      "expected",
+      "--lock",
+      lock,
+    ]);
+    args[2] = launcher;
+    const run = cliRun(args);
+    const measure = JSON.parse(readFileSync(join(out, "measure.json"), "utf8"));
+    assert.deepEqual(
+      {
+        exit: run.status,
+        marker: existsSync(`${lock}.slot-0.cleanup-pending`),
+        incomplete: measure.slots[0].incompleteCleanup,
+        reason: measure.slots[0].incompleteCleanupReason,
+      },
+      { exit: 74, marker: true, incomplete: true, reason: failDown ? "down" : "unknown" }
+    );
+    assert.equal(measure.incompleteCleanup, true);
+  });
+}
 
 test("the run exits 75 and tears down when the lock holder dies", { timeout: 20_000 }, async () => {
   const dir = scratch();
@@ -628,17 +730,42 @@ test("P1-3: a signal during the stagger starts no further slot and still runs `d
   assert.match(calls, /down slot=0/u);
 });
 
+test("failed down takes priority over an interrupt with a confirmed empty group", { timeout: 20_000 }, async () => {
+  const dir = scratch();
+  const out = join(dir, "out");
+  const lock = join(dir, "lock");
+  const log = join(dir, "calls.log");
+  const child = spawn(process.execPath, [...process.execArgv, cli, ...launcherArgs(out, ["--lock", lock])], {
+    env: { ...process.env, FAKE_LOG: log, FAKE_UP_SLEEP: "30", FAKE_DOWN_FAILS: "1" },
+  });
+  const closed = once(child, "close");
+  await waitForLog(log, /^up /mu);
+  child.kill("SIGTERM");
+  const [exit] = await closed;
+  const provenance = JSON.parse(readFileSync(join(out, "provenance.json"), "utf8"));
+  assert.deepEqual(
+    { exit, marker: existsSync(`${lock}.cleanup-pending`), stage: provenance.incompleteCleanup?.[0].stage },
+    { exit: 70, marker: true, stage: "down" }
+  );
+  assert.equal(provenance.interruptedBySignalCode, 143);
+});
+
 test("P1-3: a failed `down` is recorded in provenance and the exit is non-zero; a failed launch writes provenance too", () => {
   const dir = scratch();
   const out = join(dir, "out");
-  const r = cliRun(launcherArgs(out, ["--group", join(fixtures, "group.txt")]), {
+  const lock = join(dir, "lock");
+  const r = cliRun(launcherArgs(out, ["--group", join(fixtures, "group.txt"), "--lock", lock]), {
     FAKE_LOG: join(dir, "calls.log"),
     FAKE_DOWN_FAILS: "1",
   });
-  assert.notEqual(r.status, 0);
   const provenance = JSON.parse(readFileSync(join(out, "provenance.json"), "utf8"));
   assert.equal(provenance.launcher.down.ok, false);
   assert.match(provenance.launcher.down.error, /teardown failed/u);
+  assert.ok(existsSync(join(out, "suite.stdout")));
+  assert.deepEqual(
+    { exit: r.status, marker: existsSync(`${lock}.cleanup-pending`), stage: provenance.incompleteCleanup?.[0].stage },
+    { exit: 70, marker: true, stage: "down" }
+  );
 
   const out2 = join(dir, "out2");
   cliRun(launcherArgs(out2), { FAKE_LOG: join(dir, "calls2.log"), FAKE_UP_FAILS: "1" });

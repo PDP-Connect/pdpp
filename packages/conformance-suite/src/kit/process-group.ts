@@ -25,9 +25,13 @@ function signalGroup(group: number, signal: NodeJS.Signals | 0): boolean {
   }
 }
 
+export function isProcessGroupEmpty(group: number): boolean {
+  return !signalGroup(group, 0);
+}
+
 async function waitForEmptyGroup(group: number, timeoutMs: number): Promise<boolean> {
   const deadline = performance.now() + timeoutMs;
-  while (signalGroup(group, 0)) {
+  while (!isProcessGroupEmpty(group)) {
     const remaining = deadline - performance.now();
     if (remaining <= 0) {
       return false;

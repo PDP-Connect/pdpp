@@ -39,6 +39,8 @@ export class LauncherError extends Error {
 export interface LauncherCall {
   readonly env?: NodeJS.ProcessEnv;
   readonly flags?: readonly string[];
+  /** Reports a group's ID on ordinary exit, so the caller can verify it after teardown. */
+  readonly onExitGroup?: (group: number) => void;
   readonly launcher: string;
   /** Aborting terminates the verb's process group and waits for it to be empty. */
   readonly signal?: AbortSignal;
@@ -105,6 +107,9 @@ export function runLauncher(call: LauncherCall): Promise<Record<string, unknown>
       stopWatching();
       if (stopping) {
         return;
+      }
+      if (child.pid !== undefined) {
+        call.onExitGroup?.(child.pid);
       }
       if (failure !== undefined) {
         reject(new LauncherError(verb, launcher, failure));
