@@ -91,6 +91,21 @@ jobs:
           "$RUNNER_TEMP/conformance"
           targets/self-test.expected.json
 
+      - name: Run the client self-test
+        run: |
+          set +e
+          bash packages/conformance-suite/scripts/assess-self-test.sh --target self-test-client --out "$RUNNER_TEMP/conformance-client"
+          result=$?
+          set -e
+          case "$result" in 0|1|2) ;; *) exit "$result" ;; esac
+
+      - name: Compare client outcomes with expectations
+        working-directory: packages/conformance-suite
+        run: >-
+          node --import tsx scripts/check-expectations.ts
+          "$RUNNER_TEMP/conformance-client"
+          targets/self-test-client.expected.json
+
       - name: Verify the published scenario classifications
         working-directory: packages/conformance-suite
         run: >-

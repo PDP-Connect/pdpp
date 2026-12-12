@@ -82,9 +82,10 @@ import { SUITE_SHA256 } from "./suite-identity.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
 import { SelfTestAdapter } from "./targets/self-test-adapter.ts";
+import { SelfTestClientAdapter } from "./targets/self-test-client.ts";
 import { registeredFamilyCaseList } from "./tests/family-registry.ts";
 
-const USAGE = `pdpp-conformance --target <self-test|config.json|module-path> [options]
+const USAGE = `pdpp-conformance --target <self-test|self-test-client|config.json|module-path> [options]
 
 Options:
   --import-legacy <report.json> --subject <subject.json>
@@ -116,6 +117,7 @@ Options:
                      Reproduce the same target and fixture. After a repair, run the new build separately.
   --target <t>       One of:
                        "self-test"  the suite's bundled in-process stand-ins (former name "reference")
+                       "self-test-client"  the suite's own reference client, for the client role
                        a .json path  an HTTP target config (see README)
                        a module path whose default export returns a TargetAdapter
   --json <path>      Write the machine-readable report to this path.
@@ -214,6 +216,9 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
   if (target === "self-test" || target === "reference") {
     // The bundled self-test also runs every family case, each against the suite's fault-free stand-in.
     return new SelfTestAdapter(undefined, undefined, { families: true });
+  }
+  if (target === "self-test-client") {
+    return new SelfTestClientAdapter();
   }
   // A JSON config describes a real server over HTTP, so pointing the suite at a
   // deployment is a config change rather than a code change.
@@ -612,6 +617,9 @@ async function main(): Promise<number> {
 function targetConfiguration(target: string): unknown {
   if (target === "self-test" || target === "reference") {
     return { kind: "self-test" };
+  }
+  if (target === "self-test-client") {
+    return { kind: "self-test-client" };
   }
   if (target.endsWith(".json")) {
     return { kind: "config", config: readJsonFile(target, "Target configuration") };

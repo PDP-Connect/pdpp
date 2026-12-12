@@ -513,6 +513,8 @@ node --import tsx scripts/check-expectations.ts /absolute/path/outside/checkout/
 node --import tsx scripts/check-expectations.ts /absolute/path/outside/checkout/self-test-run targets/self-test.expected.json --update
 ```
 
+The client role has its own self-test, `--target self-test-client`: the client duties run against the suite's own conforming client and held-data stand-in, and CI compares them with [targets/self-test-client.expected.json](targets/self-test-client.expected.json) the same way. Run it with `assess-self-test.sh --target self-test-client --out <dir>` and check it against that file. A client hook the stand-in does not implement stays absent, so its cases read not run and name it.
+
 PDPP has no reference implementation. A product's own conformance target lives in the product's repository and runs a pinned commit of this suite against the product ([docs/targets/README.md](docs/targets/README.md)). It can compare its runs with its own expected file through the same `scripts/check-expectations.ts`.
 
 ## Revising an assertion

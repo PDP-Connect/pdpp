@@ -7,7 +7,10 @@
 # (`--target self-test`). It shows the cases and oracles working end to end and
 # makes no claim about any deployed implementation; its report says so.
 #
-#   bash packages/conformance-suite/scripts/assess-self-test.sh --out <absolute dir outside the checkout>
+#   bash packages/conformance-suite/scripts/assess-self-test.sh --out <absolute dir outside the checkout> [--target self-test|self-test-client]
+#
+# `--target self-test-client` runs the client duties against the suite's own reference client
+# instead; compare it with targets/self-test-client.expected.json.
 #
 # The command installs the workspace dependencies from the lockfile (network needed
 # on a cold store; a warm store takes seconds), runs the suite from its package
@@ -29,6 +32,7 @@ die() {
 here=$(cd "$(dirname "$0")/.." && pwd)
 root=$(cd "$here/../.." && pwd -P)
 out=""
+target="self-test"
 while [ $# -gt 0 ]; do
   case "$1" in
     --out)
@@ -36,8 +40,13 @@ while [ $# -gt 0 ]; do
       out="$2"
       shift 2
       ;;
+    --target)
+      [ $# -ge 2 ] || die "--target needs self-test or self-test-client"
+      case "$2" in self-test | self-test-client) target="$2" ;; *) die "--target must be self-test or self-test-client" ;; esac
+      shift 2
+      ;;
     -h | --help)
-      printf 'usage: %s --out DIR\n' "$0"
+      printf 'usage: %s --out DIR [--target self-test|self-test-client]\n' "$0"
       exit 0
       ;;
     *) die "unknown option: $1" ;;
@@ -64,7 +73,7 @@ printf 'assess-self-test: installing workspace dependencies from the lockfile\n'
 rc=0
 (
   cd "$here"
-  node --import tsx src/cli.ts --target self-test \
+  node --import tsx src/cli.ts --target "$target" \
     --json "$out/report.json" --markdown "$out/report.md" \
     --requirements-json "$out/requirements.json" \
     --assessment-json "$out/assessment.json" --assessment-markdown "$out/assessment.md"
