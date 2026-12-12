@@ -1,8 +1,9 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// One measurement at a time per lock file (measure.sh's flock): the file holds the holder's pid, group and start time.
-// A lock whose holder is gone is taken over.
+// One measurement at a time per lock file: measure.sh's flock(1), kept as flock(1). A small holder process
+// (`flock -n FILE ... cat`) owns the kernel lock and exits when this process closes its stdin or dies, so a crashed run
+// never leaves a lock behind and two runs can never both hold it. The file only carries the holder's description.
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: a port of the shell runners; the style rule is not about behaviour.
 // biome-ignore-all lint/complexity/noForEach: a port of the shell runners; the style rule is not about behaviour.
 // biome-ignore-all lint/performance/noAwaitInLoops: a port of the shell runners; the style rule is not about behaviour.
@@ -20,7 +21,8 @@
 // biome-ignore-all lint/suspicious/useArraySortCompare: a port of the shell runners; the style rule is not about behaviour.
 // biome-ignore-all lint/suspicious/useIterableCallbackReturn: a port of the shell runners; the style rule is not about behaviour.
 
-import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 export class LockBusyError extends Error {
@@ -31,36 +33,59 @@ export class LockBusyError extends Error {
   }
 }
 
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
+export interface Lock {
+  release: () => Promise<void>;
 }
 
-/** Take the lock; returns a release function. Throws `LockBusyError` when a live process holds it. */
-export function acquireLock(path: string, describe: string): () => void {
+/** Take the lock without waiting. Throws `LockBusyError` when another process holds it. */
+export function acquireLock(path: string, describe: string): Promise<Lock> {
   mkdirSync(dirname(path), { recursive: true });
-  const body = `pid=${process.pid}\ngroup=${describe}\nstarted=${new Date().toISOString()}\n`;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const fd = openSync(path, "wx");
-      writeFileSync(fd, body);
-      closeSync(fd);
-      return () => rmSync(path, { force: true });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-        throw error;
+  return new Promise((resolve, reject) => {
+    const holder = spawn("flock", ["-n", "-E", "75", path, "sh", "-c", "echo held; exec cat > /dev/null"], {
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    let out = "";
+    let settled = false;
+    holder.on("error", (error) => {
+      if (!settled) {
+        settled = true;
+        reject(new Error(`flock(1) is required for the measurement lock: ${error.message}`, { cause: error }));
       }
-      const holder = readFileSync(path, "utf8");
-      const pid = Number(/^pid=(\d+)$/mu.exec(holder)?.[1]);
-      if (Number.isInteger(pid) && pid > 0 && alive(pid)) {
-        throw new LockBusyError(path, holder);
+    });
+    holder.stdout.on("data", (chunk: Buffer) => {
+      out += chunk.toString("utf8");
+      if (!settled && out.includes("held")) {
+        settled = true;
+        writeFileSync(path, `pid=${process.pid}\ngroup=${describe}\nstarted=${new Date().toISOString()}\n`);
+        resolve({
+          release: () =>
+            new Promise<void>((done) => {
+              holder.once("close", () => done());
+              try {
+                writeFileSync(path, "");
+              } catch {
+                // The lock is released either way.
+              }
+              holder.stdin.end();
+            }),
+        });
       }
-      rmSync(path, { force: true });
-    }
-  }
-  throw new LockBusyError(path, "(lock could not be taken)");
+    });
+    holder.on("close", (code) => {
+      if (!settled) {
+        settled = true;
+        if (code === 75) {
+          let info = "(holder not recorded)";
+          try {
+            info = readFileSync(path, "utf8") || info;
+          } catch {
+            // keep the default
+          }
+          reject(new LockBusyError(path, info));
+        } else {
+          reject(new Error(`The lock helper ended with exit ${code}.`));
+        }
+      }
+    });
+  });
 }

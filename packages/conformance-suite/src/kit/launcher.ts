@@ -39,6 +39,8 @@ export interface LauncherCall {
   readonly env?: NodeJS.ProcessEnv;
   readonly flags?: readonly string[];
   readonly launcher: string;
+  /** Aborting kills the verb's process (SIGTERM, then SIGKILL after 5 s) and rejects. */
+  readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
   readonly verb: LauncherVerb;
 }
@@ -70,6 +72,16 @@ export function runLauncher(call: LauncherCall): Promise<Record<string, unknown>
         reject(new LauncherError(verb, launcher, `no answer within ${call.timeoutMs ?? DEFAULT_TIMEOUT_MS} ms`))
       );
     }, call.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+    const onAbort = () => {
+      child.kill("SIGTERM");
+      setTimeout(() => child.kill("SIGKILL"), 5000).unref();
+      done(() => reject(new LauncherError(verb, launcher, "interrupted by a signal")));
+    };
+    if (call.signal?.aborted) {
+      onAbort();
+    } else {
+      call.signal?.addEventListener("abort", onAbort, { once: true });
+    }
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf8");
     });

@@ -6,8 +6,12 @@ shift
 printf '%s slot=%s %s\n' "$verb" "${PDPP_CONFORMANCE_SLOT:--}" "$*" >> "${FAKE_LOG:?}"
 case "$verb" in
   up) [[ -z "${FAKE_UP_FAILS:-}" ]] || { echo "boot failed" >&2; exit 3; }
-      printf '{"env":{"FAKE_BASE":"%s"},"servingInstance":{"commit":"abc"}}\n' "${FAKE_SERVER:-http://127.0.0.1:9}" ;;
-  down) printf '{"state":"stopped"}\n' ;;
+      [[ -z "${FAKE_UP_SLEEP:-}" ]] || exec sleep "$FAKE_UP_SLEEP"
+      extra=
+      [[ -z "${FAKE_UP_BAD_ENV:-}" ]] || extra=',"NODE_OPTIONS":"--require /nonexistent"'
+      printf '{"env":{"FAKE_BASE":"%s"%s},"servingInstance":{"commit":"abc"}}\n' "${FAKE_SERVER:-http://127.0.0.1:9}" "$extra" ;;
+  down) [[ -z "${FAKE_DOWN_FAILS:-}" ]] || { echo "teardown failed" >&2; exit 4; }
+      printf '{"state":"stopped"}\n' ;;
   reset) printf '{"state":"reset"}\n' ;;
   restart) printf '{"state":"ready"}\n' ;;
   env) printf '{"env":{"FAKE_BASE":"http://127.0.0.1:9"}}\n' ;;

@@ -35,48 +35,70 @@ export interface RuleDifference {
 const RESULTS_CANDIDATES = ["", "results.json", "evidence/private/results.json", "run/evidence/private/results.json"];
 const ASSESSMENT_CANDIDATES = ["", "assessment.json", "run/assessment.json"];
 
-function findFile(root: string, candidates: readonly string[]): string | undefined {
+const readJson = (path: string): any => JSON.parse(readFileSync(path, "utf8"));
+
+/** The first candidate that exists and, when given, passes `sniff` (so a results file is never read as an assessment). */
+function findFile(root: string, candidates: readonly string[], sniff: (value: any) => boolean): string | undefined {
   for (const candidate of candidates) {
     const path = candidate === "" ? root : join(root, candidate);
-    if (path.endsWith(".json") && existsSync(path)) {
+    if (!(path.endsWith(".json") && existsSync(path))) {
+      continue;
+    }
+    let value: unknown;
+    try {
+      value = readJson(path);
+    } catch (cause) {
+      throw new CompareError(`${path} is not readable JSON.`, { cause });
+    }
+    if (sniff(value)) {
       return path;
     }
   }
   return undefined;
 }
 
-const readJson = (path: string): any => JSON.parse(readFileSync(path, "utf8"));
+const isResults = (v: any) => v !== null && typeof v === "object" && Array.isArray(v.receipts);
+const isAssessment = (v: any) => v !== null && typeof v === "object" && Array.isArray(v.records);
 
-/** caseId -> "outcome [reason]" */
+const stable = (value: unknown): string => String(JSON.stringify(value));
+const codes = (reasons: any): string[] =>
+  (Array.isArray(reasons) ? reasons : [reasons]).map((r) => r?.code).filter((c) => typeof c === "string");
+
+/**
+ * Case view: every receipt outcome (a case seen twice keeps both, in order), every reason code of every legacy and
+ * family entry, and entries that have no receipt. caseId -> text.
+ */
 export function caseView(results: any): Map<string, string> {
-  const reasons = new Map<string, string>();
-  for (const entry of results?.legacy ?? []) {
-    const code = entry?.reason?.code;
-    if (code) {
-      reasons.set(`legacy:${entry.caseId ?? ""}`, code);
+  const parts = new Map<string, { outcomes: string[]; reasons: string[] }>();
+  const slot = (id: string) => {
+    let p = parts.get(id);
+    if (!p) {
+      p = { outcomes: [], reasons: [] };
+      parts.set(id, p);
     }
+    return p;
+  };
+  let anonymous = 0;
+  for (const r of results?.receipts ?? []) {
+    const id = typeof r?.caseId === "string" ? r.caseId : `(receipt without caseId #${anonymous++})`;
+    slot(id).outcomes.push(String(r?.outcome ?? "").toLowerCase());
+  }
+  for (const entry of results?.legacy ?? []) {
+    slot(`legacy:${entry?.caseId ?? ""}`).reasons.push(...codes(entry?.reason));
   }
   for (const entry of results?.family ?? []) {
     for (const item of entry?.results ?? []) {
-      const code = item?.reason?.code;
-      if (code) {
-        reasons.set(`family:${entry.caseId ?? ""}`, code);
-        break;
-      }
+      slot(`family:${entry?.caseId ?? ""}`).reasons.push(...codes(item?.reason));
     }
   }
   const view = new Map<string, string>();
-  for (const r of results?.receipts ?? []) {
-    if ("caseId" in r) {
-      const outcome = String(r.outcome ?? "").toLowerCase();
-      const reason = reasons.get(r.caseId);
-      view.set(r.caseId, reason ? `${outcome} ${reason}` : outcome);
-    }
+  for (const [id, p] of parts) {
+    view.set(id, `${p.outcomes.join("|") || "no-receipt"}${p.reasons.length ? ` [${p.reasons.join(",")}]` : ""}`);
   }
   return view;
 }
 
-/** record id -> "state verdict reason,reason" */
+/** Rule view: one line per record with everything the verdict rests on except raw evidence, plus every assertion. */
 export function ruleView(assessment: any): Map<string, string> {
   const view = new Map<string, string>();
   for (const row of assessment?.records ?? []) {
@@ -84,15 +106,41 @@ export function ruleView(assessment: any): Map<string, string> {
     if (typeof id !== "string") {
       continue;
     }
-    const codes = (row.reasons ?? []).map((r: any) => r?.code).filter(Boolean);
-    view.set(id, [row.state, row.verdict, codes.join(",")].filter((x) => x !== undefined && x !== "").join(" "));
+    view.set(
+      `record ${id}`,
+      stable({
+        state: row.state,
+        verdict: row.verdict,
+        reasons: codes(row.reasons),
+        basis: row.basis,
+        why: row.why,
+        text: row.text,
+        evidenceMode: row.evidenceMode,
+        caseIds: row.caseIds,
+        scope: row.scope,
+        violations: row.violations?.map((x: any) => x?.code ?? x),
+        declaredAnswer: row.declaredAnswer?.status ?? row.declaredAnswer,
+      })
+    );
+  }
+  for (const list of ["required", "should", "may"] as const) {
+    for (const a of assessment?.[list] ?? []) {
+      const key = `${list} ${a?.caseId ?? ""}`;
+      const value = stable({
+        outcome: a?.outcome,
+        reason: a?.reason?.code,
+        condition: a?.condition,
+        recordId: a?.recordId,
+      });
+      view.set(key, view.has(key) ? `${view.get(key)} | ${value}` : value);
+    }
   }
   return view;
 }
 
 function diffViews(view: "case" | "rule", a: Map<string, string>, b: Map<string, string>): RuleDifference[] {
   const out: RuleDifference[] = [];
-  for (const id of [...new Set([...a.keys(), ...b.keys()])].sort()) {
+  for (const id of [...new Set([...a.keys(), ...b.keys()])].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))) {
     const before = a.get(id) ?? "missing";
     const after = b.get(id) ?? "missing";
     if (before !== after) {
@@ -108,22 +156,39 @@ export function compareRuns(
   dirA: string,
   dirB: string
 ): { readonly differences: RuleDifference[]; readonly compared: string[] } {
-  const resultsA = findFile(dirA, RESULTS_CANDIDATES);
-  const resultsB = findFile(dirB, RESULTS_CANDIDATES);
-  const assessA = findFile(dirA, ASSESSMENT_CANDIDATES);
-  const assessB = findFile(dirB, ASSESSMENT_CANDIDATES);
+  const resultsA = findFile(dirA, RESULTS_CANDIDATES, isResults);
+  const resultsB = findFile(dirB, RESULTS_CANDIDATES, isResults);
+  const assessA = findFile(dirA, ASSESSMENT_CANDIDATES, isAssessment);
+  const assessB = findFile(dirB, ASSESSMENT_CANDIDATES, isAssessment);
   const differences: RuleDifference[] = [];
   const compared: string[] = [];
-  if (resultsA && resultsB) {
-    compared.push("cases");
-    differences.push(...diffViews("case", caseView(readJson(resultsA)), caseView(readJson(resultsB))));
-  }
-  if (assessA && assessB) {
-    compared.push("rules");
-    differences.push(...diffViews("rule", ruleView(readJson(assessA)), ruleView(readJson(assessB))));
-  }
+  const side = (
+    name: "cases" | "rules",
+    view: "case" | "rule",
+    a?: string,
+    b?: string,
+    build?: (v: any) => Map<string, string>
+  ) => {
+    if (!(a || b)) {
+      return;
+    }
+    compared.push(name);
+    if (!(a && b)) {
+      // A view one run has and the other lacks is itself a difference: missing evidence is never "no change".
+      differences.push({
+        view,
+        id: `(${name} view)`,
+        before: a ? "present" : "missing",
+        after: b ? "present" : "missing",
+      });
+      return;
+    }
+    differences.push(...diffViews(view, (build as any)(readJson(a)), (build as any)(readJson(b))));
+  };
+  side("cases", "case", resultsA, resultsB, caseView);
+  side("rules", "rule", assessA, assessB, ruleView);
   if (compared.length === 0) {
-    throw new CompareError(`Nothing to compare: no results.json or assessment.json in both ${dirA} and ${dirB}.`);
+    throw new CompareError(`Nothing to compare: no results.json or assessment.json in ${dirA} or ${dirB}.`);
   }
   return { differences, compared };
 }

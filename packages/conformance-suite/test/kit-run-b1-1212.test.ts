@@ -22,14 +22,16 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { ANSWERS_FILE_ENV, loadKitAdapter } from "../src/kit/adapter.ts";
 import { compareRuns } from "../src/kit/compare.ts";
 import { runLauncher } from "../src/kit/launcher.ts";
+import { acquireLock, LockBusyError } from "../src/kit/lock.ts";
 import { movePin } from "../src/kit/pin.ts";
 import { KitFileError, validateKitFile } from "../src/kit/schemas.ts";
 import { parseGroupText, splitGroup } from "../src/kit/shard.ts";
@@ -41,7 +43,7 @@ const scratch = () => mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "kit-b1-"
 function cliRun(args: string[], env: Record<string, string> = {}) {
   return spawnSync(process.execPath, [...process.execArgv, cli, ...args], {
     encoding: "utf8",
-    env: { ...process.env, ...env },
+    env: { PDPP_MEASURE_LOCK: join(scratch(), "measure.lock"), ...process.env, ...env },
   });
 }
 
@@ -50,7 +52,9 @@ function cliRunAsync(
   env: Record<string, string>
 ): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((done) => {
-    const child = spawn(process.execPath, [...process.execArgv, cli, ...args], { env: { ...process.env, ...env } });
+    const child = spawn(process.execPath, [...process.execArgv, cli, ...args], {
+      env: { PDPP_MEASURE_LOCK: join(scratch(), "measure.lock"), ...process.env, ...env },
+    });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (c) => (stdout += c));
@@ -94,7 +98,7 @@ test("a fake launcher and a fixture target.json run one group end to end with no
   const results = JSON.parse(readFileSync(join(out, "evidence", "private", "results.json"), "utf8"));
   assert.deepEqual(results.group, ["legacy:RS-1/list-streams-envelope"]);
   assert.ok([0, 1, 2].includes(r.status ?? -1), `exit ${r.status}: ${r.stderr}`);
-  assert.equal(JSON.parse(readFileSync(join(out, "provenance.json"), "utf8")).launcher.servingInstance.commit, "abc");
+  assert.equal(JSON.parse(readFileSync(join(out, "provenance.json"), "utf8")).launcher.servingInstance.value.commit, "abc");
 });
 
 test("a launcher that cannot start is Not run, still runs nothing, and ends in setup failure", () => {
@@ -249,7 +253,7 @@ test("--compare exits non-zero on any per-rule difference and zero on none", () 
   assert.equal(cliRun(["run", "--compare", join(dir, "a"), join(dir, "b")]).status, 0);
   const diff = cliRun(["run", "--compare", join(dir, "a"), join(dir, "c")]);
   assert.equal(diff.status, 1);
-  assert.match(diff.stdout, /case legacy:x: pass -> pass some-reason/u);
+  assert.match(diff.stdout, /case legacy:x: pass -> pass \[some-reason\]/u);
   assert.equal(compareRuns(join(dir, "a"), join(dir, "b")).differences.length, 0);
 });
 
@@ -267,4 +271,306 @@ test("pin moves PDPP_SUITE_COMMIT and nothing else, and refuses a short hash", (
   );
   assert.throws(() => movePin("abc", file), /40-character/u);
   copyFileSync(file, join(dir, "copy"));
+});
+
+const launcherArgs = (out: string, extra: string[] = []) => [
+  "run",
+  "--launcher",
+  join(fixtures, "launch"),
+  "--target",
+  join(fixtures, "target.json"),
+  "--out",
+  out,
+  ...extra,
+];
+
+function waitForLog(log: string, pattern: RegExp): Promise<void> {
+  return new Promise((ok, fail) => {
+    const started = Date.now();
+    const timer = setInterval(() => {
+      if (existsSync(log) && pattern.test(readFileSync(log, "utf8"))) {
+        clearInterval(timer);
+        ok();
+      } else if (Date.now() - started > 20_000) {
+        clearInterval(timer);
+        fail(new Error(`no ${pattern} in ${log}`));
+      }
+    }, 50);
+  });
+}
+
+test("P1-3: a signal during `up` stops the run and still runs `down`; provenance is written", async () => {
+  for (const [signal, code] of [
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+    ["SIGINT", 130],
+  ] as const) {
+    const dir = scratch();
+    const log = join(dir, "calls.log");
+    const out = join(dir, "out");
+    const child = spawn(process.execPath, [...process.execArgv, cli, ...launcherArgs(out)], {
+      env: { ...process.env, FAKE_LOG: log, FAKE_UP_SLEEP: "30", PDPP_MEASURE_LOCK: join(dir, "m.lock") },
+    });
+    const closed = new Promise<number | null>((done) => child.on("close", done));
+    await waitForLog(log, /^up /mu);
+    child.kill(signal);
+    assert.equal(await closed, code, signal);
+    assert.match(readFileSync(log, "utf8"), /^down /mu, `${signal}: down ran`);
+    assert.equal(JSON.parse(readFileSync(join(out, "provenance.json"), "utf8")).interruptedBySignalCode, code);
+  }
+});
+
+test("P1-3: a signal during the stagger starts no further slot and still runs `down` for the started one", async () => {
+  const dir = scratch();
+  const log = join(dir, "calls.log");
+  const group = join(dir, "g.txt");
+  writeFileSync(group, "legacy:RS-1/list-streams-envelope\nlegacy:RS-1/get-blob-bytes\n");
+  const child = spawn(
+    process.execPath,
+    [
+      ...process.execArgv,
+      cli,
+      ...launcherArgs(join(dir, "out"), ["--group", group, "--slots", "2", "--stagger-ms", "20000"]),
+    ],
+    { env: { ...process.env, FAKE_LOG: log, FAKE_UP_SLEEP: "30" } }
+  );
+  const closed = new Promise<number | null>((done) => child.on("close", done));
+  await waitForLog(log, /^up slot=0/mu);
+  child.kill("SIGTERM");
+  assert.equal(await closed, 143);
+  const calls = readFileSync(log, "utf8");
+  assert.doesNotMatch(calls, /up slot=1/u);
+  assert.match(calls, /down slot=0/u);
+});
+
+test("P1-3: a failed `down` is recorded in provenance and the exit is non-zero; a failed launch writes provenance too", () => {
+  const dir = scratch();
+  const out = join(dir, "out");
+  const r = cliRun(launcherArgs(out, ["--group", join(fixtures, "group.txt")]), {
+    FAKE_LOG: join(dir, "calls.log"),
+    FAKE_DOWN_FAILS: "1",
+  });
+  assert.notEqual(r.status, 0);
+  const provenance = JSON.parse(readFileSync(join(out, "provenance.json"), "utf8"));
+  assert.equal(provenance.launcher.down.ok, false);
+  assert.match(provenance.launcher.down.error, /teardown failed/u);
+
+  const out2 = join(dir, "out2");
+  cliRun(launcherArgs(out2), { FAKE_LOG: join(dir, "calls2.log"), FAKE_UP_FAILS: "1" });
+  const failed = JSON.parse(readFileSync(join(out2, "provenance.json"), "utf8"));
+  assert.match(failed.failure, /did not complete/u);
+});
+
+test("P1-2: --dry-run starts nothing on every path", () => {
+  const dir = scratch();
+  const log = join(dir, "calls.log");
+  const single = cliRun(launcherArgs(join(dir, "o1"), ["--dry-run"]), { FAKE_LOG: log });
+  assert.equal(single.status, 0, single.stderr);
+  assert.match(single.stdout, /Dry run: nothing started/u);
+  const slotted = cliRun(
+    launcherArgs(join(dir, "o2"), ["--group", join(fixtures, "group.txt"), "--slots", "2", "--dry-run"]),
+    {
+      FAKE_LOG: log,
+    }
+  );
+  assert.equal(slotted.status, 0, slotted.stderr);
+  assert.equal(existsSync(log), false, "the launcher was never called");
+});
+
+test("P1-2: flag combinations that can never work are refused up front with exit 64", () => {
+  const dir = scratch();
+  const log = join(dir, "calls.log");
+  const pack = join(dir, "pack");
+  mkdirSync(pack);
+  const group = join(fixtures, "group.txt");
+  const cases: [string[], RegExp][] = [
+    [["--rerun-failed", pack, "--group", group], /--rerun-failed on its own/u],
+    [["--rerun-failed", pack, "--group", group, "--slots", "2"], /--rerun-failed on its own/u],
+    [["--before", pack], /needs --slots/u],
+    [["--allow-missing-answers"], /allow-missing-answers/u],
+    [["--slots", "2", "--full"], /needs --before/u],
+  ];
+  for (const [extra, message] of cases) {
+    const r = cliRun(launcherArgs(join(dir, `o-${extra.length}-${extra[0]?.length}`), extra), { FAKE_LOG: log });
+    assert.equal(r.status, 64, `${extra.join(" ")}: ${r.stderr}`);
+    assert.match(r.stderr, message);
+  }
+  assert.equal(existsSync(log), false, "the launcher was never called");
+});
+
+test("P1-4: the lock is a real kernel lock: a second holder is refused, release frees it, nothing is leaked", async () => {
+  const path = join(scratch(), "m.lock");
+  const first = await acquireLock(path, "first");
+  await assert.rejects(
+    acquireLock(path, "second"),
+    (e: unknown) => e instanceof LockBusyError && /group=first/u.test(e.holder)
+  );
+  await first.release();
+  const again = await acquireLock(path, "third");
+  await again.release();
+});
+
+test("P1-4: a held lock stops a run with exit 75 before the launcher starts; --lock is honoured with --slots", async () => {
+  const dir = scratch();
+  const log = join(dir, "calls.log");
+  const lockPath = join(dir, "m.lock");
+  const held = await acquireLock(lockPath, "someone else");
+  const single = await cliRunAsync(launcherArgs(join(dir, "o1"), ["--lock", lockPath]), { FAKE_LOG: log });
+  assert.equal(single.status, 75);
+  assert.match(single.stderr, /someone else/u);
+  const slotHeld = await acquireLock(`${lockPath}.slot-1`, "slot holder");
+  const group = join(fixtures, "group.txt");
+  const r = await cliRunAsync(
+    launcherArgs(join(dir, "o2"), ["--group", group, "--slots", "2", "--stagger-ms", "0", "--lock", lockPath]),
+    { FAKE_LOG: log, FAKE_SERVER: "http://127.0.0.1:9" }
+  );
+  const slots = JSON.parse(readFileSync(join(dir, "o2", "measure.json"), "utf8")).slots;
+  assert.equal(slots[1].exitCode, 75, r.stderr);
+  assert.doesNotMatch(readFileSync(log, "utf8"), /up slot=1/u);
+  await held.release();
+  await slotHeld.release();
+});
+
+test("P1-1: --compare flags a view present on one side only", () => {
+  const dir = scratch();
+  for (const n of ["a", "b"]) {
+    mkdirSync(join(dir, n));
+    fakeRun(join(dir, n), "pass");
+  }
+  writeFileSync(
+    join(dir, "a", "assessment.json"),
+    JSON.stringify({ records: [{ record: { id: "R1" }, state: "selected", verdict: "pass", reasons: [] }] })
+  );
+  const r = cliRun(["run", "--compare", join(dir, "a"), join(dir, "b")]);
+  assert.equal(r.status, 1);
+  assert.match(r.stdout, /rule \(rules view\): present -> missing/u);
+  const mirrored = cliRun(["run", "--compare", join(dir, "b"), join(dir, "a")]);
+  assert.equal(mirrored.status, 1);
+});
+
+test("P1-1: --compare sees every reason code, duplicate receipts and the full record", () => {
+  const dir = scratch();
+  const write = (name: string, results: unknown, assessment: unknown) => {
+    mkdirSync(join(dir, name, "evidence", "private"), { recursive: true });
+    writeFileSync(join(dir, name, "evidence", "private", "results.json"), JSON.stringify(results));
+    writeFileSync(join(dir, name, "assessment.json"), JSON.stringify(assessment));
+  };
+  const record = (extra: object) => ({
+    records: [{ record: { id: "R1" }, state: "not-applicable", caseIds: ["c"], ...extra }],
+  });
+  write(
+    "a",
+    {
+      receipts: [
+        { caseId: "legacy:x", outcome: "pass" },
+        { caseId: "legacy:x", outcome: "pass" },
+      ],
+      legacy: [{ caseId: "x", reason: { code: "r1" } }],
+      family: [],
+    },
+    record({ basis: { code: "capability:views" } })
+  );
+  write(
+    "b",
+    {
+      receipts: [
+        { caseId: "legacy:x", outcome: "pass" },
+        { caseId: "legacy:x", outcome: "fail" },
+      ],
+      legacy: [
+        { caseId: "x", reason: { code: "r1" } },
+        { caseId: "x", reason: { code: "r2" } },
+      ],
+      family: [],
+    },
+    record({ basis: { code: "role:data-holder" } })
+  );
+  const d = compareRuns(join(dir, "a"), join(dir, "b")).differences;
+  assert.ok(
+    d.some((x) => x.view === "case" && x.after.includes("pass|fail")),
+    "duplicate receipt change"
+  );
+  assert.ok(
+    d.some((x) => x.view === "case" && x.after.includes("r1,r2")),
+    "second reason code"
+  );
+  assert.ok(
+    d.some((x) => x.view === "rule" && x.id === "record R1"),
+    "not-applicable basis change"
+  );
+});
+
+test("P1-5: kit code and kit environment cannot reach the run unasked", () => {
+  const dir = scratch();
+  const log = join(dir, "calls.log");
+  const bad = cliRun(launcherArgs(join(dir, "o1")), {
+    FAKE_LOG: log,
+    FAKE_UP_BAD_ENV: "1",
+    FAKE_SERVER: "http://127.0.0.1:9",
+  });
+  assert.equal(bad.status, 70);
+  assert.match(bad.stderr, /may not set.*NODE_OPTIONS|NODE_OPTIONS.*may not set/u);
+  assert.match(readFileSync(log, "utf8"), /^down /mu, "down ran after refusing the launcher's env");
+
+  const kit = scratch();
+  copyFileSync(join(fixtures, "launch"), join(kit, "launch"));
+  copyFileSync(join(fixtures, "answers.json"), join(kit, "answers.json"));
+  writeFileSync(
+    join(kit, "target.json"),
+    JSON.stringify({
+      id: "x",
+      version: "1",
+      discoveryUrl: { resourceServer: "http://127.0.0.1:9" },
+      adapterModule: "./a.ts",
+    })
+  );
+  const refused = cliRun(
+    ["run", "--launcher", join(kit, "launch"), "--target", join(kit, "target.json"), "--out", join(kit, "o")],
+    { FAKE_LOG: join(kit, "log") }
+  );
+  assert.equal(refused.status, 64);
+  assert.match(refused.stderr, /--legacy-adapter-module/u);
+});
+
+test("P1-6: validated kit files the suite does not read yet are refused, not silently dropped", () => {
+  const kit = scratch();
+  chmodLaunch(kit);
+  copyFileSync(join(fixtures, "target.json"), join(kit, "target.json"));
+  writeFileSync(join(kit, "answers.json"), JSON.stringify({ "capability:views": false, "limit:max-page": 5 }));
+  writeFileSync(join(kit, "expected.json"), JSON.stringify({ "AS-1": { verdict: "pass" } }));
+  const log = join(kit, "log");
+  const r = cliRun(
+    ["run", "--launcher", join(kit, "launch"), "--target", join(kit, "target.json"), "--out", join(kit, "o")],
+    { FAKE_LOG: log }
+  );
+  assert.equal(r.status, 64);
+  assert.match(r.stderr, /answers\.json limit:max-page.*expected\.json/u);
+  assert.equal(existsSync(log), false);
+});
+
+function chmodLaunch(kit: string) {
+  copyFileSync(join(fixtures, "launch"), join(kit, "launch"));
+  chmodSync(join(kit, "launch"), 0o755);
+}
+
+test("P1-6: the generic adapter takes capability truth from answers.json and assumes none", async () => {
+  const dir = scratch();
+  const target = join(dir, "target.json");
+  writeFileSync(
+    target,
+    JSON.stringify({ id: "x", version: "1", discoveryUrl: { resourceServer: "http://127.0.0.1:9" } })
+  );
+  await assert.rejects(loadKitAdapter(target, {}), /capability answers from answers\.json/u);
+  const answers = join(dir, "answers.json");
+  writeFileSync(answers, JSON.stringify({ "capability:views": true }));
+  await assert.rejects(
+    loadKitAdapter(target, { [ANSWERS_FILE_ENV]: answers }),
+    /must answer capability:incrementalSync/u
+  );
+  const full = JSON.parse(readFileSync(join(fixtures, "answers.json"), "utf8"));
+  full["capability:views"] = true;
+  writeFileSync(answers, JSON.stringify(full));
+  const adapter = await loadKitAdapter(target, { [ANSWERS_FILE_ENV]: answers });
+  assert.equal(adapter.capabilities.views, true);
+  assert.equal(adapter.capabilities.selfExport, false);
 });

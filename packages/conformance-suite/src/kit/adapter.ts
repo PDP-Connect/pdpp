@@ -21,12 +21,12 @@
 // biome-ignore-all lint/suspicious/useArraySortCompare: a port of the shell runners; the style rule is not about behaviour.
 // biome-ignore-all lint/suspicious/useIterableCallbackReturn: a port of the shell runners; the style rule is not about behaviour.
 
-import { dirname, resolve } from "node:path";
+import { dirname, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { TargetAdapter } from "../harness/adapter.ts";
+import type { TargetAdapter, TargetCapabilities } from "../harness/adapter.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { httpTargetFromConfig } from "../targets/http-target.ts";
-import { loadKitTarget, resolveEnvRefs } from "./target-config.ts";
+import { loadKitTarget, readKitJson, resolveEnvRefs } from "./target-config.ts";
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
@@ -35,10 +35,64 @@ export function isKitTarget(value: unknown): boolean {
   return value !== null && typeof value === "object" && "discoveryUrl" in value;
 }
 
+/** Set by `run --legacy-adapter-module`: the only way a kit's own TypeScript adapter is loaded. */
+export const ALLOW_ADAPTER_MODULE_ENV = "PDPP_CONFORMANCE_ALLOW_ADAPTER_MODULE";
+/** Set by `run`: the kit's answers.json, from which the generic adapter reads the capability answers. */
+export const ANSWERS_FILE_ENV = "PDPP_CONFORMANCE_ANSWERS";
+
+/** The capability flags of `TargetCapabilities`, each answered as `capability:<name>` in answers.json. */
+const REQUIRED_CAPABILITIES = [
+  "incrementalSync",
+  "ownerTokens",
+  "selfExport",
+  "separatedDeployment",
+  "singleUseGrants",
+  "views",
+] as const;
+const OPTIONAL_CAPABILITIES = ["blobs", "refreshTokens"] as const;
+/** Answer keys the generic adapter reads; any other answer is reported unused by `run`. */
+export const CAPABILITY_ANSWER_KEYS: readonly string[] = [...REQUIRED_CAPABILITIES, ...OPTIONAL_CAPABILITIES].map(
+  (name) => `capability:${name}`
+);
+
+function readCapabilities(env: NodeJS.ProcessEnv): TargetCapabilities {
+  const file = env[ANSWERS_FILE_ENV];
+  if (!file) {
+    throw new Error(
+      `The generic adapter takes its capability answers from answers.json (run sets ${ANSWERS_FILE_ENV}); none was given.`
+    );
+  }
+  const answers = readKitJson("answers", file) as Record<string, unknown>;
+  const flags: Record<string, boolean> = {};
+  const missing: string[] = [];
+  for (const name of [...REQUIRED_CAPABILITIES, ...OPTIONAL_CAPABILITIES]) {
+    const value = answers[`capability:${name}`];
+    if (typeof value === "boolean") {
+      flags[name] = value;
+    } else if ((REQUIRED_CAPABILITIES as readonly string[]).includes(name)) {
+      missing.push(`capability:${name}`);
+    }
+  }
+  if (missing.length > 0) {
+    throw new Error(`answers.json must answer ${missing.join(", ")} (true or false): the suite assumes none.`);
+  }
+  return flags as unknown as TargetCapabilities;
+}
+
 export async function loadKitAdapter(path: string, env: NodeJS.ProcessEnv = process.env): Promise<TargetAdapter> {
   const target = resolveEnvRefs(loadKitTarget(path), env);
   if (target.adapterModule) {
-    const module = (await import(pathToFileURL(resolve(dirname(path), target.adapterModule)).href)) as {
+    if (env[ALLOW_ADAPTER_MODULE_ENV] !== "1") {
+      throw new Error(
+        "target.json names an adapterModule, which is kit code that would produce observations. Run with --legacy-adapter-module to allow it during migration."
+      );
+    }
+    const kitDir = dirname(resolve(path));
+    const modulePath = resolve(kitDir, target.adapterModule);
+    if (!modulePath.startsWith(`${kitDir}${sep}`)) {
+      throw new Error("target.json adapterModule must be inside the kit directory.");
+    }
+    const module = (await import(pathToFileURL(modulePath).href)) as {
       default?: () => TargetAdapter | Promise<TargetAdapter>;
     };
     if (typeof module.default !== "function") {
@@ -60,15 +114,8 @@ export async function loadKitAdapter(path: string, env: NodeJS.ProcessEnv = proc
     roles,
     targetId: target.id,
     targetVersion: target.version,
-    // Without answers the suite assumes no optional capability: a case that needs one reads Not run.
-    capabilities: {
-      incrementalSync: false,
-      ownerTokens: ownerToken !== undefined,
-      selfExport: false,
-      separatedDeployment: false,
-      singleUseGrants: false,
-      views: false,
-    },
+    capabilities: readCapabilities(env),
+    // No stream is declared: a case that needs one reads Not run. Streams come from the suite's fixtures, not the kit.
     streams: [],
     ...(ownerToken === undefined ? {} : { ownerToken }),
   });
