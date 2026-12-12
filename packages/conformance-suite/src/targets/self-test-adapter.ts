@@ -532,6 +532,9 @@ export class SelfTestAdapter implements TargetAdapter {
     return [this.baseUrl];
   }
 
+  /** The conversations stream accepts resources selection; its seeded record's `id` is a canonical single-member key. */
+  readonly resourceSelection = { stream: "conversations", fields: ["id", "title"], resource: "conv_1" } as const;
+
   /**
    * Co-located AS and RS, so the authorization server is the same origin.
    *
@@ -930,7 +933,10 @@ export class SelfTestAdapter implements TargetAdapter {
         name: stream.name,
         fields: [...stream.fields],
         ...(thin ? {} : { instance_ids: [INSTANCE_ID] }),
-        resources: [],
+        // The requested resources, resolved as asked; `drop-requested-resources` states none.
+        resources: this.defects.has("drop-requested-resources")
+          ? []
+          : [...(request.streams.find(({ name }) => name === stream.name)?.resources ?? [])],
         temporal_field: request.timeConstraint?.field ?? null,
         since: request.timeConstraint?.from ?? null,
         until: request.timeConstraint?.to ?? null,

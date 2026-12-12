@@ -5877,21 +5877,15 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "The artifact has separate required resource and processing-permission fields that the cases do not exercise.",
-      },
-    },
     caseIds: [
       "AS-15/final-approval-artifact-carries-resolved-terms",
+      "AS-15/final-approval-artifact-carries-requested-resources",
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-28/instant-review-and-artifact-preserve-exact-boundaries",
       "AS-45/grant-carries-reviewed-expiry",
     ],
     gapNote:
-      "Checks the required fields, configured grant expiry, and exact date-time bounds with controlled inclusive and exclusive wording. Explicit resources on a bounded stream, processing permissions, and other artifact wording need separate evidence.",
+      "Checks the required fields, configured grant expiry, and exact date-time bounds with controlled inclusive and exclusive wording, and that a request naming one resource on a stream whose declaration accepts resources yields an artifact stating exactly that resource. The processing-permission arm is measured: with no processing permission advertised (Core 1144) and a request for an unregistered one refused with invalid_authorization_details, the artifact owes none (Core 2660); any other answer leaves the resources case Not run.",
   },
   {
     clauseId: "7.2-8",
