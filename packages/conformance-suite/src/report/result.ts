@@ -1328,10 +1328,25 @@ function catalogueOrder(records: readonly RecordResult[]): readonly RecordResult
 /** Declared probe coverage. Reports carry labels only, never target captures. */
 export interface DeploymentObservation {
   readonly adapterId: string;
+  /** Core C8: the backup stores, keys and recovery paths the adapter tested. */
+  readonly backups?: {
+    readonly keys: readonly string[];
+    readonly recoveryPaths: readonly string[];
+    readonly stores: readonly string[];
+  };
+  /** Core C2: the fixture's practicable cessation point the adapter observed use against. */
+  readonly cessationPoint?: string;
   readonly configurationDigest?: string;
   readonly failureDomains: readonly string[];
   readonly operationSurfaces: readonly string[];
   readonly storageSurfaces: readonly string[];
+  /** Core C2: receipt, cancellation and completion times, on the test clock the adapter declares. */
+  readonly testClock?: {
+    readonly cancelledAt: string;
+    readonly clock: string;
+    readonly completedAt: string;
+    readonly receivedAt: string;
+  };
   readonly unverified?: readonly string[];
 }
 

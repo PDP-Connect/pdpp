@@ -4,6 +4,7 @@
 import type { FamilyAdapters } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { familyPlanItems } from "../harness/runner.ts";
+import { PUBLISHER_DOCUMENT_CASES } from "../publisher/cases.ts";
 import type { AssertionPlanItem } from "../report/result.ts";
 import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
 import { AUTHORIZATION_CASES } from "./authorization-family.ts";
@@ -67,6 +68,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...OBSERVED_CLIENT_CONSENT_CASES,
     ...OBSERVED_CLIENT_PROOF_CASES,
   ],
+  publisherDocuments: PUBLISHER_DOCUMENT_CASES,
   resources: [
     ...RESOURCE_CASES,
     ...RECORD_READ_CASES,

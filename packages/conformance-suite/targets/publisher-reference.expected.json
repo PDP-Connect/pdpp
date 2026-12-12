@@ -1,4 +1,246 @@
 {
+  "evidence-profile/conforming": {
+    "sha256": null,
+    "results": {
+      "evidence-profile-procedure": {
+        "status": "pass",
+        "findings": {
+          "4.7-30a": "pass",
+          "4.7-30b": "pass",
+          "4.7-30c": "pass",
+          "4.7-30d": "pass",
+          "4.7-30h": "pass",
+          "4.7-34": "pass",
+          "4.7-5": "pass",
+          "4.7-6": "pass",
+          "4.7-7": "pass"
+        }
+      }
+    }
+  },
+  "evidence-profile/covers-pointer-not-authenticated": {
+    "sha256": null,
+    "results": {
+      "evidence-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "4.7-30a": "pass",
+          "4.7-30b": "pass",
+          "4.7-30c": "pass",
+          "4.7-30d": "pass",
+          "4.7-30h": "pass",
+          "4.7-34": "fail",
+          "4.7-5": "pass",
+          "4.7-6": "pass",
+          "4.7-7": "pass"
+        }
+      }
+    }
+  },
+  "evidence-profile/hidden-value-in-proof": {
+    "sha256": null,
+    "results": {
+      "evidence-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "4.7-30a": "pass",
+          "4.7-30b": "fail",
+          "4.7-30c": "pass",
+          "4.7-30d": "fail",
+          "4.7-30h": "pass",
+          "4.7-34": "pass",
+          "4.7-5": "pass",
+          "4.7-6": "pass",
+          "4.7-7": "pass"
+        }
+      }
+    }
+  },
+  "evidence-profile/identifiers-without-namespace": {
+    "sha256": null,
+    "results": {
+      "evidence-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "4.7-30a": "pass",
+          "4.7-30b": "pass",
+          "4.7-30c": "pass",
+          "4.7-30d": "pass",
+          "4.7-30h": "pass",
+          "4.7-34": "pass",
+          "4.7-5": "pass",
+          "4.7-6": "pass",
+          "4.7-7": "fail"
+        }
+      }
+    }
+  },
+  "evidence-profile/issuer-not-bound": {
+    "sha256": null,
+    "results": {
+      "evidence-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "4.7-30a": "pass",
+          "4.7-30b": "pass",
+          "4.7-30c": "pass",
+          "4.7-30d": "pass",
+          "4.7-30h": "pass",
+          "4.7-34": "pass",
+          "4.7-5": "fail",
+          "4.7-6": "pass",
+          "4.7-7": "pass"
+        }
+      }
+    }
+  },
+  "evidence-profile/no-canonical-form": {
+    "sha256": null,
+    "results": {
+      "evidence-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "4.7-30a": "fail",
+          "4.7-30b": "fail",
+          "4.7-30c": "pass",
+          "4.7-30d": "pass",
+          "4.7-30h": "pass",
+          "4.7-34": "pass",
+          "4.7-5": "pass",
+          "4.7-6": "pass",
+          "4.7-7": "pass"
+        }
+      }
+    }
+  },
+  "evidence-profile/owner-and-client-contexts-merged": {
+    "sha256": null,
+    "results": {
+      "evidence-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "4.7-30a": "pass",
+          "4.7-30b": "pass",
+          "4.7-30c": "pass",
+          "4.7-30d": "pass",
+          "4.7-30h": "pass",
+          "4.7-34": "pass",
+          "4.7-5": "fail",
+          "4.7-6": "fail",
+          "4.7-7": "pass"
+        }
+      }
+    }
+  },
+  "evidence-profile/owner-reads-unanswered": {
+    "sha256": null,
+    "results": {
+      "evidence-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "4.7-30a": "pass",
+          "4.7-30b": "pass",
+          "4.7-30c": "pass",
+          "4.7-30d": "pass",
+          "4.7-30h": "fail",
+          "4.7-34": "pass",
+          "4.7-5": "pass",
+          "4.7-6": "pass",
+          "4.7-7": "pass"
+        }
+      }
+    }
+  },
+  "evidence-profile/shared-record-counter": {
+    "sha256": null,
+    "results": {
+      "evidence-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "4.7-30a": "pass",
+          "4.7-30b": "pass",
+          "4.7-30c": "fail",
+          "4.7-30d": "fail",
+          "4.7-30h": "pass",
+          "4.7-34": "pass",
+          "4.7-5": "pass",
+          "4.7-6": "pass",
+          "4.7-7": "pass"
+        }
+      }
+    }
+  },
+  "evidence-profile/type-not-authenticated": {
+    "sha256": null,
+    "results": {
+      "evidence-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "4.7-30a": "pass",
+          "4.7-30b": "pass",
+          "4.7-30c": "pass",
+          "4.7-30d": "pass",
+          "4.7-30h": "pass",
+          "4.7-34": "fail",
+          "4.7-5": "pass",
+          "4.7-6": "pass",
+          "4.7-7": "pass"
+        }
+      }
+    }
+  },
+  "processing-profile/acquisition-grant-not-checked": {
+    "sha256": null,
+    "results": {
+      "processing-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "6.8-10": "pass",
+          "6.8-12a": "fail",
+          "6.8-9": "pass"
+        }
+      }
+    }
+  },
+  "processing-profile/cessation-over-one-hour": {
+    "sha256": null,
+    "results": {
+      "processing-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "6.8-10": "pass",
+          "6.8-12a": "pass",
+          "6.8-9": "fail"
+        }
+      }
+    }
+  },
+  "processing-profile/conforming": {
+    "sha256": null,
+    "results": {
+      "processing-profile-procedure": {
+        "status": "pass",
+        "findings": {
+          "6.8-10": "pass",
+          "6.8-12a": "pass",
+          "6.8-9": "pass"
+        }
+      }
+    }
+  },
+  "processing-profile/deadline-checked-once": {
+    "sha256": null,
+    "results": {
+      "processing-profile-procedure": {
+        "status": "fail",
+        "findings": {
+          "6.8-10": "fail",
+          "6.8-12a": "pass",
+          "6.8-9": "pass"
+        }
+      }
+    }
+  },
   "profile-7.3-11/child-dispatched-under-the-other-grant": {
     "sha256": "89db5442ad3164ac3ee7fa9c556abafd2de7cf481aca6b3a279a21bb0d6ae2c4",
     "results": {
@@ -95,15 +337,41 @@
       }
     }
   },
+  "report-full/backup-path-unobserved-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "fail",
+          "HD-report-2": "fail",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
   "report-full/conforming": {
     "sha256": null,
     "results": {
       "report-verdicts": {
         "status": "pass",
         "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
           "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
           "HD-report-2": "pass",
           "HD-report-3": "pass",
+          "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
           "O9a-1": "pass"
@@ -117,9 +385,14 @@
       "report-verdicts": {
         "status": "fail",
         "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
           "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
           "HD-report-2": "pass",
           "HD-report-3": "pass",
+          "HD-test-1": "pass",
           "HD-test-2": "fail",
           "IR-report-2": "fail",
           "O9a-1": "fail"
@@ -133,12 +406,38 @@
       "report-verdicts": {
         "status": "fail",
         "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
           "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
           "HD-report-2": "pass",
           "HD-report-3": "pass",
+          "HD-test-1": "pass",
           "HD-test-2": "fail",
           "IR-report-2": "pass",
           "O9a-1": "fail"
+        }
+      }
+    }
+  },
+  "report-full/observed-backup-names-no-recovery-path": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "fail",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
         }
       }
     }
@@ -149,9 +448,56 @@
       "report-verdicts": {
         "status": "fail",
         "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
           "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
           "HD-report-2": "pass",
           "HD-report-3": "fail",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-full/observed-stop-names-no-cessation-point": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "fail",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-full/observed-stop-records-no-cancellation-time": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "fail",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
           "O9a-1": "pass"
@@ -165,9 +511,35 @@
       "report-verdicts": {
         "status": "fail",
         "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
           "C7-2": "fail",
+          "C8-4": "pass",
+          "C8-5": "pass",
           "HD-report-2": "fail",
           "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-full/subcase-dropped": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "fail",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
           "O9a-1": "pass"
@@ -181,9 +553,14 @@
       "report-verdicts": {
         "status": "fail",
         "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
           "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
           "HD-report-2": "fail",
           "HD-report-3": "pass",
+          "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
           "O9a-1": "pass"
@@ -197,9 +574,14 @@
       "report-verdicts": {
         "status": "fail",
         "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
           "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
           "HD-report-2": "pass",
           "HD-report-3": "pass",
+          "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "fail",
           "O9a-1": "pass"
@@ -220,9 +602,14 @@
       "report-verdicts": {
         "status": "incomplete",
         "findings": {
+          "C2-2": "incomplete",
+          "C2-3": "incomplete",
           "C7-2": "pass",
+          "C8-4": "incomplete",
+          "C8-5": "incomplete",
           "HD-report-2": "pass",
           "HD-report-3": "incomplete",
+          "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
           "O9a-1": "pass"
@@ -243,9 +630,14 @@
       "report-verdicts": {
         "status": "incomplete",
         "findings": {
+          "C2-2": "incomplete",
+          "C2-3": "incomplete",
           "C7-2": "pass",
+          "C8-4": "incomplete",
+          "C8-5": "incomplete",
           "HD-report-2": "pass",
           "HD-report-3": "incomplete",
+          "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
           "O9a-1": "pass"
@@ -266,9 +658,14 @@
       "report-verdicts": {
         "status": "incomplete",
         "findings": {
+          "C2-2": "incomplete",
+          "C2-3": "incomplete",
           "C7-2": "pass",
+          "C8-4": "incomplete",
+          "C8-5": "incomplete",
           "HD-report-2": "pass",
           "HD-report-3": "incomplete",
+          "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
           "O9a-1": "pass"
@@ -289,9 +686,14 @@
       "report-verdicts": {
         "status": "fail",
         "findings": {
+          "C2-2": "incomplete",
+          "C2-3": "incomplete",
           "C7-2": "pass",
+          "C8-4": "incomplete",
+          "C8-5": "incomplete",
           "HD-report-2": "pass",
           "HD-report-3": "incomplete",
+          "HD-test-1": "pass",
           "HD-test-2": "fail",
           "IR-report-2": "fail",
           "O9a-1": "fail"
@@ -312,9 +714,14 @@
       "report-verdicts": {
         "status": "fail",
         "findings": {
+          "C2-2": "incomplete",
+          "C2-3": "incomplete",
           "C7-2": "pass",
+          "C8-4": "incomplete",
+          "C8-5": "incomplete",
           "HD-report-2": "pass",
           "HD-report-3": "incomplete",
+          "HD-test-1": "pass",
           "HD-test-2": "fail",
           "IR-report-2": "pass",
           "O9a-1": "fail"
@@ -335,9 +742,42 @@
       "report-verdicts": {
         "status": "fail",
         "findings": {
+          "C2-2": "incomplete",
+          "C2-3": "incomplete",
           "C7-2": "fail",
+          "C8-4": "incomplete",
+          "C8-5": "incomplete",
           "HD-report-2": "fail",
           "HD-report-3": "incomplete",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-shareable/subcase-dropped": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "fail",
+        "findings": {
+          "9.4-1": "fail",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "incomplete",
+          "C2-3": "incomplete",
+          "C7-2": "pass",
+          "C8-4": "incomplete",
+          "C8-5": "incomplete",
+          "HD-report-2": "pass",
+          "HD-report-3": "incomplete",
+          "HD-test-1": "fail",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
           "O9a-1": "pass"
@@ -358,9 +798,14 @@
       "report-verdicts": {
         "status": "fail",
         "findings": {
+          "C2-2": "incomplete",
+          "C2-3": "incomplete",
           "C7-2": "pass",
+          "C8-4": "incomplete",
+          "C8-5": "incomplete",
           "HD-report-2": "fail",
           "HD-report-3": "incomplete",
+          "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "pass",
           "O9a-1": "pass"
@@ -381,9 +826,14 @@
       "report-verdicts": {
         "status": "fail",
         "findings": {
+          "C2-2": "incomplete",
+          "C2-3": "incomplete",
           "C7-2": "pass",
+          "C8-4": "incomplete",
+          "C8-5": "incomplete",
           "HD-report-2": "pass",
           "HD-report-3": "incomplete",
+          "HD-test-1": "pass",
           "HD-test-2": "pass",
           "IR-report-2": "fail",
           "O9a-1": "pass"

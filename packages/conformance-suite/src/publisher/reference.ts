@@ -101,6 +101,14 @@ const DEPLOYMENT = {
   operationSurfaces: ["erasure"],
   storageSurfaces: ["held records"],
   failureDomains: ["local store"],
+  cessationPoint: "the fixture's use queue is drained and refuses new work",
+  testClock: {
+    clock: "the fixture's isolated test clock",
+    receivedAt: "2026-12-01T00:00:00.000Z",
+    cancelledAt: "2026-12-01T00:00:00.100Z",
+    completedAt: "2026-12-01T00:00:00.200Z",
+  },
+  backups: { stores: ["nightly snapshot"], keys: ["snapshot key"], recoveryPaths: ["restore from snapshot"] },
 };
 const O9 = "CL-31/O9-non-identifiability-confers-no-disclosure";
 
@@ -147,7 +155,7 @@ interface ReportDocument {
       verdict: string;
       reasons: unknown[];
       evidenceByRole: { role: string; outcome: string }[];
-      observation?: { deployment?: { failureDomains: string[] } };
+      observation?: { deployment?: Loose };
       sourcedAbsence?: unknown;
     }[];
   }[];
@@ -172,6 +180,17 @@ function mustFind<T>(value: T | undefined, what: string): T {
     throw new Error(`The reference report holds no ${what}: the suite's cases changed. Update the reference.`);
   }
   return value;
+}
+
+/** The deployment of the first adapter-observed pass in one scenario. */
+function observedIn(document: ReportDocument, scenario: string): Loose {
+  const row = mustFind(
+    assertionsOf(document, (id) => id === scenario).find(
+      (a) => a.kind === "adapter-observed" && a.verdict === "pass" && a.observation?.deployment
+    ),
+    `adapter-observed ${scenario} pass with a deployment`
+  );
+  return row.observation?.deployment;
 }
 
 const unproven = (assertion: { verdict: string }) =>
@@ -225,8 +244,53 @@ function reportTargets(): { full: Target; shareable: Target } {
       },
       false
     ),
+    "subcase-dropped": twin(
+      base,
+      // The shareable report's classification check also sees the scenario lose a classified row.
+      visible ? ["HD-test-1"] : ["HD-test-1", "9.4-1"],
+      (d) => {
+        const scenario = mustFind(
+          d.section9Scenarios.find(({ id }) => id === "C2"),
+          "C2 scenario"
+        );
+        scenario.assertions = scenario.assertions.slice(1);
+      },
+      false
+    ),
     ...(visible
       ? {
+          "observed-stop-names-no-cessation-point": twin(
+            base,
+            ["C2-2"],
+            (d) => {
+              observedIn(d, "C2").cessationPoint = undefined;
+            },
+            false
+          ),
+          "observed-stop-records-no-cancellation-time": twin(
+            base,
+            ["C2-3"],
+            (d) => {
+              observedIn(d, "C2").testClock.cancelledAt = undefined;
+            },
+            false
+          ),
+          "observed-backup-names-no-recovery-path": twin(
+            base,
+            ["C8-4"],
+            (d) => {
+              observedIn(d, "C8").backups.recoveryPaths = [];
+            },
+            false
+          ),
+          "backup-path-unobserved-reported-as-passed": twin(
+            base,
+            ["C8-5", "HD-report-2"],
+            (d) => {
+              observedIn(d, "C8").unverified = ["offsite key escrow"];
+            },
+            false
+          ),
           "observed-pass-names-no-failure-domain": twin(
             base,
             ["HD-report-3"],

@@ -1298,7 +1298,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1148,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "passive",
     id: "6.8-9",
     level: "must",
     role: "profile-publisher",
@@ -1311,7 +1311,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1148,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "passive",
     id: "6.8-10",
     level: "must",
     role: "profile-publisher",
@@ -1329,7 +1329,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1148,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "passive",
     id: "6.8-12a",
     level: "must",
     role: "profile-publisher",

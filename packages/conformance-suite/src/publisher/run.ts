@@ -6,7 +6,13 @@
 
 import { inspectProfilePublisherEvidence } from "../profile-publisher.ts";
 import { inspectReportClassification } from "../report/classification.ts";
+import type { ExecutableEvidenceProfile, ProcedureInspection } from "./evidence-profile.ts";
+import { inspectEvidenceProfile } from "./evidence-profile.ts";
 import { sha256 } from "./finding.ts";
+import type { ReferenceProcedure } from "./procedure-reference.ts";
+import { evidenceProfileReferences, processingProfileReferences } from "./procedure-reference.ts";
+import type { ExecutableProcessingProfile } from "./processing-profile.ts";
+import { inspectProcessingProfile } from "./processing-profile.ts";
 import { referenceTargets } from "./reference.ts";
 import { inspectRegistryEntry } from "./registry-entry.ts";
 import { inspectReportVerdicts } from "./report-verdicts.ts";
@@ -71,8 +77,52 @@ export interface ExpectedDocument {
   readonly sha256: string | null;
 }
 
-/** The whole pinned result of every reference document, keyed `<target>/<document>`. */
-export function observeAll(): Record<string, ExpectedDocument> {
+/** An executable reference profile and the check that runs it. Its code, not bytes, is the reference. */
+interface ProcedureTarget {
+  readonly check: string;
+  readonly inspect: (profile: never) => Promise<ProcedureInspection>;
+  readonly references: () => Readonly<Record<string, ReferenceProcedure<unknown>>>;
+}
+
+const procedureTargets: Readonly<Record<string, ProcedureTarget>> = {
+  "evidence-profile": {
+    check: "evidence-profile-procedure",
+    inspect: inspectEvidenceProfile as (profile: never) => Promise<ProcedureInspection>,
+    references: evidenceProfileReferences,
+  },
+  "processing-profile": {
+    check: "processing-profile-procedure",
+    inspect: inspectProcessingProfile as (profile: never) => Promise<ProcedureInspection>,
+    references: processingProfileReferences,
+  },
+};
+
+/** Run the check bound to a procedure target on one executable profile. */
+export async function evaluateProcedure(
+  target: "evidence-profile" | "processing-profile",
+  executable: ExecutableEvidenceProfile | ExecutableProcessingProfile
+): Promise<DocumentResult> {
+  const bound = procedureTargets[target];
+  if (!bound) {
+    throw new Error(`No check is bound to reference target ${target}.`);
+  }
+  return { [bound.check]: fromInspection(await bound.inspect(executable as never)) };
+}
+
+/** Every reference, document or procedure, with the rules each twin must break. */
+export function referenceBreaks(): Readonly<Record<string, readonly string[]>> {
+  const entries: (readonly [string, readonly string[]])[] = [];
+  for (const [target, documents] of Object.entries(referenceTargets())) {
+    entries.push(...Object.entries(documents).map(([name, { breaks }]) => [`${target}/${name}`, breaks] as const));
+  }
+  for (const [target, { references }] of Object.entries(procedureTargets)) {
+    entries.push(...Object.entries(references()).map(([name, { breaks }]) => [`${target}/${name}`, breaks] as const));
+  }
+  return Object.fromEntries(entries);
+}
+
+/** The whole pinned result of every reference, keyed `<target>/<document>`. A procedure has no digest to pin. */
+export async function observeAll(): Promise<Record<string, ExpectedDocument>> {
   const entries: [string, ExpectedDocument][] = [];
   for (const [target, documents] of Object.entries(referenceTargets())) {
     for (const [name, { bytes, pinned }] of Object.entries(documents)) {
@@ -80,6 +130,13 @@ export function observeAll(): Record<string, ExpectedDocument> {
         `${target}/${name}`,
         { sha256: pinned ? sha256(bytes) : null, results: evaluateDocument(target, bytes) },
       ]);
+    }
+  }
+  for (const [target, { check, inspect, references }] of Object.entries(procedureTargets)) {
+    for (const [name, { profile: executable }] of Object.entries(references())) {
+      // biome-ignore lint/performance/noAwaitInLoops: references run one at a time so the pinned order is stable.
+      const result = await inspect(executable as never);
+      entries.push([`${target}/${name}`, { sha256: null, results: { [check]: fromInspection(result) } }]);
     }
   }
   return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)));

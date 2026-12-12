@@ -8,6 +8,7 @@ import type { GuidedCapabilityAnswers, GuidedItem } from "./cli/guided-start-cat
 import { guidedDeselection } from "./cli/guided-start-catalog.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
+import { publisherArtifacts } from "./harness/families/publisher-documents.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
 import { withAbsenceProbes } from "./report/absence-probes.ts";
@@ -379,8 +380,12 @@ export async function assessFamiliesObserved(
     readonly group?: GroupSelection;
   } = {}
 ): Promise<{ readonly assessment: AssessmentReport; readonly family: readonly FamilyCaseResults[] }> {
-  // A supplied declaration puts the source-declaration records in scope, assessed against it.
-  const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
+  // A supplied declaration puts the source-declaration records in scope, assessed against it; a publisher's or
+  // collection runtime's supplied artefact does the same for that actor's records.
+  const artifacts = [
+    ...(adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : []),
+    ...publisherArtifacts(adapter.families?.publisherDocuments),
+  ];
   const makePlan = (declarations: TargetDeclarations | undefined) => {
     const full = buildAssessmentPlan({
       roles: [...roles, ...artifacts],

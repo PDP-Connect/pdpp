@@ -5,12 +5,22 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { renderPublisherRecords } from "../scripts/render-publisher-records.ts";
+import { PUBLISHER_ACTORS, plannedKinds, renderPublisherRecords } from "../scripts/render-publisher-records.ts";
+import type { PublisherDocumentsFamily } from "../src/harness/families/publisher-documents.ts";
+import { publisherArtifacts } from "../src/harness/families/publisher-documents.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { PUBLISHER_DOCUMENT_CASES } from "../src/publisher/cases.ts";
+import { evidenceProfileReferences, processingProfileReferences } from "../src/publisher/procedure-reference.ts";
 import { PUBLISHER_RECORDS } from "../src/publisher/records.ts";
 import { referenceTargets } from "../src/publisher/reference.ts";
-import { observeAll } from "../src/publisher/run.ts";
+import { observeAll, referenceBreaks } from "../src/publisher/run.ts";
+import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { registeredFamilyCases } from "../src/tests/family-registry.ts";
 
+const byName = (a: string, b: string) => a.localeCompare(b);
+const NAMED_SOURCE = /SHA-256 [0-9a-f]{64}|run through its attester|credential verifier/u;
+const ARTIFACT_INPUT = /^input:artifact:/u;
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const ROLES = new Set([
   "collection-runtime",
@@ -29,7 +39,7 @@ const FINDING_OF: Readonly<Record<string, readonly string[]>> = {
   "8.17-2": ["in-scope-projection", "outside-grant-denial"],
 };
 
-const observed = observeAll();
+const observed = await observeAll();
 const findingsOf = (document: string) =>
   Object.values(observed[document]?.results ?? {}).flatMap(({ findings }) => Object.entries(findings));
 
@@ -46,8 +56,9 @@ test("the 72 publisher and runtime records each end exactly once, and the table 
 });
 
 test("a record that ends as a check is decided by a finding of a reference target, and the twin of it fails", () => {
-  for (const { id, ending } of PUBLISHER_RECORDS) {
-    if (ending !== "check") {
+  for (const { id, ending, caseId } of PUBLISHER_RECORDS) {
+    // 4.2-2a and 4.2-2b are decided by a resources-family case; its twins are in pdpp-suite-partial-rs-distinct.test.ts.
+    if (ending !== "check" || !caseId?.startsWith("publisher/")) {
       continue;
     }
     const names = FINDING_OF[id] ?? [id];
@@ -71,19 +82,19 @@ test("a record that ends as a check is decided by a finding of a reference targe
   }
 });
 
-test("every conforming document breaks no rule and every twin breaks exactly the rules it names", () => {
-  for (const [target, documents] of Object.entries(referenceTargets())) {
-    for (const [name, { breaks }] of Object.entries(documents)) {
-      const failed = findingsOf(`${target}/${name}`)
-        .filter(([, status]) => status === "fail")
-        .map(([rule]) => rule)
-        .sort((a, b) => a.localeCompare(b));
-      assert.deepEqual(
-        failed,
-        [...breaks].sort((a, b) => a.localeCompare(b)),
-        `${target}/${name}`
-      );
-    }
+test("every conforming reference breaks no rule and every twin breaks exactly the rules it names", () => {
+  const breaks = referenceBreaks();
+  assert.deepEqual(Object.keys(breaks).sort(byName), Object.keys(observed).sort(byName));
+  for (const [key, rules] of Object.entries(breaks)) {
+    const failed = findingsOf(key)
+      .filter(([, status]) => status === "fail")
+      .map(([rule]) => rule)
+      .sort((a, b) => a.localeCompare(b));
+    assert.deepEqual(
+      failed,
+      [...rules].sort((a, b) => a.localeCompare(b)),
+      key
+    );
   }
 });
 
@@ -100,5 +111,108 @@ test("a shareable report cannot show its deployment, so the failure-domain rule 
 test("the profile observation targets stay incomplete: synthetic evidence never reports a deployment pass", () => {
   for (const key of ["profile-7.3-11", "profile-7.8-2", "profile-8.17-2"]) {
     assert.equal(observed[`${key}/conforming`]?.results["profile-publisher-observations"]?.status, "incomplete", key);
+  }
+});
+
+test("the plan treats each record the way its ending says, and each check's case is registered for it", () => {
+  const planned = plannedKinds();
+  const expected = { check: "cases", statement: "statement-slot", maintainers: "gap (suite)" } as const;
+  const registered = registeredFamilyCases();
+  for (const { id, ending, caseId } of PUBLISHER_RECORDS) {
+    const kind = planned.get(id);
+    if (ending === "permission") {
+      // A MAY the catalog lists as a signed statement keeps its slot; either way no case can fail it.
+      assert.ok(kind === "optional" || kind === "statement-slot", `${id} ${kind}`);
+      continue;
+    }
+    assert.equal(kind, expected[ending], id);
+    if (ending === "check") {
+      assert.ok(
+        registered.some(({ caseId: planId, requirement }) => requirement.id === id && planId.startsWith(caseId ?? "-")),
+        `${id} is asserted by ${caseId}`
+      );
+    }
+  }
+});
+
+test("a publisher artefact puts its actor's records in scope; with none supplied they stay out", () => {
+  assert.deepEqual(publisherArtifacts(undefined), []);
+  assert.deepEqual(publisherArtifacts({ kind: "publisherDocuments", limits: [] }), []);
+  const all = buildAssessmentPlan({ roles: PUBLISHER_ACTORS });
+  assert.ok(all.entries.every((entry) => entry.kind === "gap" && entry.cause === "target"));
+});
+
+const doc = (target: string, name = "conforming") => {
+  const found = referenceTargets()[target]?.[name];
+  assert.ok(found, `${target}/${name}`);
+  return found.bytes;
+};
+
+function defined<T>(value: T | undefined): T {
+  assert.ok(value);
+  return value;
+}
+
+function familyOf(twins: Partial<Record<string, string>> = {}): PublisherDocumentsFamily {
+  const observations = Object.fromEntries(
+    ["7.3-11", "7.8-2", "8.17-2"].map((clause) => [clause, doc(`profile-${clause}`)])
+  );
+  return {
+    kind: "publisherDocuments",
+    limits: [],
+    runtimeOutput: doc("runtime-output", twins["runtime-output"]),
+    report: doc("report-full", twins["report-full"]),
+    shareableReport: doc("report-shareable", twins["report-shareable"]),
+    registryEntry: doc("registry-entry", twins["registry-entry"]),
+    profileObservations: observations,
+    evidenceProfile: defined(evidenceProfileReferences()[twins["evidence-profile"] ?? "conforming"]).profile,
+    processingProfile: defined(processingProfileReferences()[twins["processing-profile"] ?? "conforming"]).profile,
+  };
+}
+
+async function outcomes(family: PublisherDocumentsFamily) {
+  const results = await Promise.all(
+    PUBLISHER_DOCUMENT_CASES.map(async (testCase) => {
+      const rows = await runFamilyAssertions(testCase, { families: { publisherDocuments: family } });
+      return rows.map((result, index) => [testCase.requirements[index]?.id ?? result.caseId, result] as const);
+    })
+  );
+  return new Map(results.flat());
+}
+
+test("registered publisher cases pass on the reference artefacts and fail on a twin, from the captured artefact", async () => {
+  const conforming = await outcomes(familyOf());
+  for (const { id, ending, caseId } of PUBLISHER_RECORDS) {
+    if (ending !== "check" || !caseId?.startsWith("publisher/")) {
+      continue;
+    }
+    const result = conforming.get(id);
+    // Synthetic profile observations stay incomplete by design, so their records are Not run, never pass.
+    const want = ["7.3-11", "7.8-2", "8.17-2"].includes(id) ? "not-run" : "pass";
+    assert.equal(result?.outcome, want, `${id}: ${JSON.stringify(result)}`);
+    if (result?.outcome === "pass") {
+      assert.match(result.evidence[0].source, NAMED_SOURCE, id);
+    }
+  }
+  const twins = await outcomes(
+    familyOf({
+      "runtime-output": "key-order-swapped",
+      "report-full": "observed-backup-names-no-recovery-path",
+      "registry-entry": "cessation-over-one-hour",
+      "evidence-profile": "identifiers-without-namespace",
+      "processing-profile": "deadline-checked-once",
+    })
+  );
+  for (const id of ["4.6-9a", "C8-4", "C7-6", "4.7-7", "6.8-10"]) {
+    assert.equal(twins.get(id)?.outcome, "fail", id);
+  }
+  assert.equal(twins.get("4.6-2")?.outcome, "pass");
+});
+
+test("a missing artefact leaves its records Not run, naming the artefact", async () => {
+  const empty = await outcomes({ kind: "publisherDocuments", limits: [] });
+  for (const [id, result] of empty) {
+    assert.equal(result.outcome, "not-run", id);
+    assert.match(result.outcome === "not-run" ? result.reason.code : "", ARTIFACT_INPUT, id);
   }
 });

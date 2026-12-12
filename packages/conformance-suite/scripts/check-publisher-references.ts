@@ -1,7 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-// Run the suite's reference publishers through their checks and compare the whole result with the pinned file.
+// Run the suite's reference publishers, documents and executable profiles, through their checks and compare the whole
+// result with the pinned file.
 // A conforming document must break no rule. Each twin must break exactly the rules it names, and no others.
 //
 //   node --import tsx scripts/check-publisher-references.ts targets/publisher-reference.expected.json [--update]
@@ -10,7 +11,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { referenceTargets } from "../src/publisher/reference.ts";
-import { evaluateDocument, observeAll } from "../src/publisher/run.ts";
+import { evaluateDocument, observeAll, referenceBreaks } from "../src/publisher/run.ts";
 
 const [first, second, third] = process.argv.slice(2);
 
@@ -41,22 +42,20 @@ if (!first || (second && second !== "--update")) {
   throw new Error("usage: check-publisher-references.ts <expected.json> [--update]");
 }
 
-const observed = observeAll();
+const observed = await observeAll();
 const problems: string[] = [];
-for (const [target, documents] of Object.entries(referenceTargets())) {
-  for (const [name, { breaks }] of Object.entries(documents)) {
-    const results = observed[`${target}/${name}`]?.results ?? {};
-    const failed = new Set(
-      Object.values(results).flatMap(({ findings }) =>
-        Object.entries(findings)
-          .filter(([, status]) => status === "fail")
-          .map(([rule]) => rule)
-      )
-    );
-    const want = new Set(breaks);
-    if (failed.size !== want.size || [...want].some((rule) => !failed.has(rule))) {
-      problems.push(`${target}/${name}: breaks [${[...failed].join(", ")}], expected [${breaks.join(", ")}]`);
-    }
+for (const [key, breaks] of Object.entries(referenceBreaks())) {
+  const results = observed[key]?.results ?? {};
+  const failed = new Set(
+    Object.values(results).flatMap(({ findings }) =>
+      Object.entries(findings)
+        .filter(([, status]) => status === "fail")
+        .map(([rule]) => rule)
+    )
+  );
+  const want = new Set(breaks);
+  if (failed.size !== want.size || [...want].some((rule) => !failed.has(rule))) {
+    problems.push(`${key}: breaks [${[...failed].join(", ")}], expected [${breaks.join(", ")}]`);
   }
 }
 
