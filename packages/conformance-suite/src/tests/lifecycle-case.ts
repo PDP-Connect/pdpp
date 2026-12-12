@@ -4,6 +4,8 @@
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { isStop, stopOutcomeOf } from "../harness/case-stop.ts";
 import { performControl } from "../controls/perform.ts";
+import type { RestartReadBack } from "../controls/restart-read-back.ts";
+import { readBackRestart, restartReady } from "../controls/restart-read-back.ts";
 import type { RestorePath } from "../controls/v1.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import { redactCredentials, unavailableHook } from "../harness/adapter.ts";
@@ -144,6 +146,7 @@ export function restorePathGate(deployment: LifecycleDeployment, path: RestorePa
  * kit that declares none. Each call is recorded as a controlCall.
  * Returns undefined once the deployment is restarted from that backup, otherwise the Not run verdict that names what
  * is missing. The calling case declares `restores: "backup"` on `lifecycleCase`, which applies Core 1814 first. It judges nothing: the case reads the product's answers after the restart.
+ * With the provenance flag on, the restart stands only when `readBack` reads the deployment back (restart-read-back.ts).
  */
 export async function restoreFromBackup(
   fixture: LifecycleFixture,
@@ -151,29 +154,36 @@ export async function restoreFromBackup(
   deployment: LifecycleDeployment,
   backup: string,
   terminalEvent: string,
-  path: RestorePath = "backup"
+  path: RestorePath = "backup",
+  readBack?: RestartReadBack
 ): Promise<CaseVerdict | undefined> {
   const { restoreMain } = fixture;
-  const performed = await performControl(
-    "restart",
-    { action: "restart", deployment: deployment.adapterId, restoreFrom: path, terminalEvent, backup },
-    {
-      adapter,
-      // The deployment's declared restart runs first. The fixture's restoreMain is the fallback for kits that declare none.
-      declared: fixture.controls,
-      bindings: restoreMain
-        ? {
-            restart: {
-              kind: "binding",
-              run: async () => {
-                await restoreMain(backup);
-                return { state: "ready", persistedState: true };
+  const restart = () =>
+    performControl(
+      "restart",
+      { action: "restart", deployment: deployment.adapterId, restoreFrom: path, terminalEvent, backup },
+      {
+        adapter,
+        // The deployment's declared restart runs first. The fixture's restoreMain is the fallback for kits that declare none.
+        declared: fixture.controls,
+        bindings: restoreMain
+          ? {
+              restart: {
+                kind: "binding",
+                run: async () => {
+                  await restoreMain(backup);
+                  return { state: "ready", persistedState: true };
+                },
               },
-            },
-          }
-        : {},
-    }
-  );
+            }
+          : {},
+      }
+    );
+  const restarted = await readBackRestart(readBack, restart, restartReady);
+  if ("stop" in restarted) {
+    return notRun(restarted.stop);
+  }
+  const performed = restarted.value;
   if (performed.outcome === "not-run") {
     return notRun(performed.reason);
   }

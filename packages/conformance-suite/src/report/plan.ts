@@ -24,6 +24,8 @@ import {
   RESOURCE_PER_RECORD_LEGACY_CASES,
 } from "../tests/case-judgements.ts";
 import { registeredFamilyCases } from "../tests/family-registry.ts";
+import type { ProvenanceEnforcement } from "./evidence-origin.ts";
+import { boundOrigins, decidingCaptures } from "./evidence-origin.ts";
 import { caseRole } from "./requirements.ts";
 import type {
   AssertionEvidence,
@@ -34,6 +36,7 @@ import type {
   AssessmentSuite,
   CaseResult,
   CaseVerdictForRecord,
+  Evidence,
   ImplementationStatementMismatch,
   SignedStatement,
 } from "./result.ts";
@@ -435,23 +438,50 @@ const passOf = (
   };
 };
 
-/** The suite-owned text that crosses from a legacy result: its assertion and the HTTP statuses it captured. */
-function capturedEvidence(legacyCaseId: string, result: Pick<CaseResult, "assertion" | "evidence">) {
+const exchangeKey = ({ request, response }: Evidence) => `${request.method} ${request.url} ${response.status}`;
+
+/**
+ * With the provenance flag on, a legacy result's exchanges with the recorder's copy attached where the recorder kept
+ * the same exchange for the case (`pool`, the case's whole result): only the recorder's rows can decide.
+ */
+function recorderConfirmed(rows: readonly Evidence[], pool: readonly Evidence[]): readonly Evidence[] {
+  const kept = new Map(pool.flatMap((row) => (row.wire ? [[exchangeKey(row), row.wire] as const] : [])));
+  return rows.map((row) => {
+    const wire = row.wire ?? kept.get(exchangeKey(row));
+    return wire && !row.wire ? { ...row, wire } : row;
+  });
+}
+
+/**
+ * The suite-owned text that crosses from a legacy result: its assertion and the HTTP statuses it captured. With the
+ * provenance flag on, only the statuses of the recorder's deciding captures count (an appended setup exchange decides
+ * nothing), and the rows carry their origin: a legacy case states one assertion and lists the exchanges it rests on,
+ * so the assertion is a product capture when that list holds a deciding capture, and untagged otherwise.
+ */
+function capturedEvidence(
+  legacyCaseId: string,
+  result: Pick<CaseResult, "assertion" | "evidence">,
+  enforced: { readonly pool: readonly Evidence[] } | undefined
+) {
+  const exchanges = enforced ? recorderConfirmed(result.evidence ?? [], enforced.pool) : (result.evidence ?? []);
+  const counted = enforced ? decidingCaptures(exchanges) : exchanges;
   const statuses = [
     ...new Set(
-      (result.evidence ?? [])
+      counted
         .map(({ response }) => response.status)
         .filter((status) => Number.isInteger(status) && status >= 100 && status < 600)
     ),
   ];
+  const captured = enforced && statuses.length > 0 ? ({ origin: "product-capture" } as const) : {};
   const evidence = [
-    { source: legacyCaseId, observation: result.assertion },
+    { source: legacyCaseId, observation: result.assertion, ...captured },
     ...statuses.map((status) => ({
       source: "Captured exchange",
       observation: `The case captured HTTP ${status}.`,
+      ...(enforced && ({ origin: "product-capture" } as const)),
     })),
   ] as const;
-  return { statuses, evidence };
+  return { statuses, evidence, captures: decidingCaptures(exchanges), exchanges };
 }
 
 /**
@@ -481,7 +511,8 @@ function missingRecordVerdict(
 function legacyRecordVerdict(
   item: AssertionPlanItem,
   legacy: NonNullable<AssertionPlanItem["legacy"]>,
-  aggregate: CaseResult | undefined
+  aggregate: CaseResult | undefined,
+  enforced = false
 ): CaseVerdictForRecord & Pick<CaseResult, "caseId" | "assertion" | "testedExample"> {
   if (!aggregate) {
     return {
@@ -496,9 +527,10 @@ function legacyRecordVerdict(
   }
   const verdict = aggregate.byRecord?.[item.requirement.id] ?? missingRecordVerdict(item, legacy, aggregate);
   // A per-record verdict is the case's own judgement of one record; the exchanges the case recorded while deciding
-  // belong to the case, so a record that passed on them keeps them when its verdict carries none of its own.
+  // belong to the case, so a record that passed on them keeps them when its verdict carries none of its own. With the
+  // provenance flag on it does not: the case's other exchanges may decide another record, so this one names its own.
   const inherited =
-    verdict.outcome === "pass" && !("evidence" in verdict) && aggregate.evidence
+    !enforced && verdict.outcome === "pass" && !("evidence" in verdict) && aggregate.evidence
       ? { evidence: aggregate.evidence }
       : {};
   return {
@@ -520,8 +552,13 @@ function legacyRecordVerdict(
 export function legacyAssertionResults(
   plan: AssessmentPlan,
   legacyResults: readonly CaseResult[],
-  options: { readonly answersInProcess?: boolean } = {}
+  options: {
+    readonly answersInProcess?: boolean;
+    /** The provenance flag (ADAPTER-CONTRACT.md 5.1): present means on. Absent, nothing here changes. */
+    readonly provenance?: ProvenanceEnforcement;
+  } = {}
 ): readonly AssertionResult[] {
+  const enforced = options.provenance !== undefined;
   const byCaseId = new Map(legacyResults.map((result) => [result.caseId, result]));
   return plan.cases.flatMap((item): AssertionResult[] => {
     const { legacy } = item;
@@ -532,8 +569,15 @@ export function legacyAssertionResults(
       return [legacyOutcome(item, { caseId: item.caseId, outcome: "error", reason: reason.suiteError(legacy.caseId) })];
     }
     const aggregate = byCaseId.get(legacy.caseId);
-    const result = legacyRecordVerdict(item, legacy, aggregate);
-    const { statuses, evidence } = capturedEvidence(legacy.caseId, result);
+    const result = legacyRecordVerdict(item, legacy, aggregate, enforced);
+    const pool = aggregate?.evidence ?? [];
+    const { statuses, evidence, captures, exchanges } = capturedEvidence(
+      legacy.caseId,
+      result,
+      enforced ? { pool } : undefined
+    );
+    // The provenance check reads every exchange the case recorded (a grant's journey may sit in the case's setup).
+    const kept = enforced ? { exchanges: [...exchanges, ...pool.filter((row) => !exchanges.includes(row))] } : {};
     const provenance = recordProvenance(result, aggregate);
     switch (result.outcome) {
       case "pass":
@@ -543,6 +587,7 @@ export function legacyAssertionResults(
               ? withoutExchange(item, legacy.caseId, options.answersInProcess === true)
               : passOf(item, evidence, result)),
             ...provenance,
+            ...kept,
           },
         ];
       case "fail":
@@ -553,11 +598,18 @@ export function legacyAssertionResults(
             ...provenance,
             detail: `The observed behavior failed this check. ${result.assertion}`,
             evidence,
+            ...kept,
           },
         ];
       case "not-applicable": {
-        const { condition, recordEvidenceGap, declaredAbsentPath } = result.applicability ?? {};
-        const [first, ...rest] = result.applicability?.evidence ?? [];
+        const { condition, recordEvidenceGap } = result.applicability ?? {};
+        // With the provenance flag on, the case's condition rows are tagged from its deciding captures, as a family
+        // case's are; whatever origin the case wrote on them is dropped.
+        const bind = (rows: readonly AssertionEvidence[]) => (enforced ? boundOrigins(rows, captures) : rows);
+        const [first, ...rest] = bind(result.applicability?.evidence ?? []);
+        const declared = result.applicability?.declaredAbsentPath;
+        const [discovery, refusal] = declared ? bind([declared.discovery, declared.refusal]) : [];
+        const declaredAbsentPath = declared && discovery && refusal ? { ...declared, discovery, refusal } : undefined;
         const { trigger } = item.requirement;
         const applies =
           condition &&
@@ -575,11 +627,12 @@ export function legacyAssertionResults(
               condition,
               evidence: [first, ...rest],
               absentPath: { ...declaredAbsentPath, gap: recordEvidenceGap },
+              ...kept,
             },
           ];
         }
         return applies
-          ? [{ caseId: item.caseId, outcome: "not-applicable", condition, evidence: [first, ...rest] }]
+          ? [{ caseId: item.caseId, outcome: "not-applicable", condition, evidence: [first, ...rest], ...kept }]
           : [
               {
                 caseId: item.caseId,
@@ -708,8 +761,11 @@ export function assessPlan({
   results,
   signedStatements,
   suite,
+  provenance,
 }: {
   readonly suite?: AssessmentSuite;
+  /** The provenance flag (ADAPTER-CONTRACT.md 5.1): present means on. */
+  readonly provenance?: ProvenanceEnforcement;
   readonly subject: AssessmentSubject;
   readonly plan: AssessmentPlan;
   readonly results: readonly AssertionResult[];
@@ -726,5 +782,6 @@ export function assessPlan({
     inventory: plan,
     ...(suite && { suite }),
     ...(signedStatements && { signedStatements }),
+    ...(provenance && { provenance }),
   });
 }

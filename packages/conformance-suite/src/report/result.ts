@@ -44,6 +44,8 @@ import { isStatementRecommendation, statementInapplicability } from "../requirem
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { capabilityConsistencyReport } from "../tests/capability-consistency.ts";
+import type { ProvenanceEnforcement } from "./evidence-origin.ts";
+import { boundOrigins, decidingCaptures, provenanceRefusal } from "./evidence-origin.ts";
 import { privateFailureAssertion, withoutFailureExchanges } from "./failure-exchange.ts";
 import type { GovernanceReview } from "./governance-review.ts";
 import { assessGovernanceReview } from "./governance-review.ts";
@@ -1085,14 +1087,38 @@ function samePlannedCondition(value: unknown, scheduled: CoreCondition): boolean
   return supplied.coreLine === scheduled.coreLine && supplied.condition === scheduled.condition;
 }
 
-const redactedEvidence = (evidence: readonly AssertionEvidence[] | undefined): readonly AssertionEvidence[] =>
+/** With `keepAppended` (the provenance flag on), the appended mark survives, so a reader can tell the deciding rows. */
+const redactedEvidence = (
+  evidence: readonly AssertionEvidence[] | undefined,
+  keepAppended = false
+): readonly AssertionEvidence[] =>
   (evidence ?? [])
     .filter(({ source, observation }) => nonblankText(source) && nonblankText(observation))
-    .map(({ source, observation, origin }) => ({
+    .map(({ appended, source, observation, origin }) => ({
+      ...(keepAppended && appended && { appended }),
       source: redactCredentials(source),
       observation: redactCredentials(observation),
       ...(origin && { origin }),
     }));
+
+/**
+ * With the provenance flag on, a family case's rows tagged by the harness from the recorder's captures (whatever the
+ * case wrote on them). A legacy case's rows were tagged by the legacy bridge (`legacyAssertionResults`).
+ */
+function withBoundOrigins(item: AssertionPlanItem, reported: AssertionResult): AssertionResult {
+  if (item.legacy || !("evidence" in reported) || !reported.evidence) {
+    return reported;
+  }
+  const captures = decidingCaptures("exchanges" in reported ? reported.exchanges : undefined);
+  const [first, ...rest] = boundOrigins(reported.evidence, captures);
+  const absent = reported.outcome === "not-applicable" ? reported.absentPath : undefined;
+  const [discovery, refusal] = absent ? boundOrigins([absent.discovery, absent.refusal], captures) : [];
+  return {
+    ...reported,
+    ...(first && { evidence: [first, ...rest] }),
+    ...(absent && discovery && refusal && { absentPath: { ...absent, discovery, refusal } }),
+  } as AssertionResult;
+}
 
 /**
  * The provenance rule (ADAPTER-CONTRACT.md, "Provenance"): a pass decided on a value the kit supplied is refused. The
@@ -1113,14 +1139,17 @@ export function kitSuppliedPassRefusal(caseId: string, outcome: AssertionOutcome
 }
 
 /** A stopped case, with every credential it could carry redacted from its reason and the evidence it quotes. */
-function redactedStop(result: AssertionResult & { readonly outcome: UndecidedVerdict }): AssertionResult {
+function redactedStop(
+  result: AssertionResult & { readonly outcome: UndecidedVerdict },
+  keepAppended = false
+): AssertionResult {
   const redacted = { ...result.reason, text: redactCredentials(result.reason.text) };
   switch (result.outcome) {
     case "inconclusive":
       return {
         ...result,
         reason: redacted as Reason<RerunCode>,
-        ...(result.evidence && { evidence: redactedEvidence(result.evidence) }),
+        ...(result.evidence && { evidence: redactedEvidence(result.evidence, keepAppended) }),
       };
     case "not-run":
       return "violation" in result
@@ -1136,7 +1165,7 @@ function redactedStop(result: AssertionResult & { readonly outcome: UndecidedVer
         : {
             ...result,
             reason: redacted as Reason<NeedCode>,
-            ...(result.evidence && { evidence: redactedEvidence(result.evidence) }),
+            ...(result.evidence && { evidence: redactedEvidence(result.evidence, keepAppended) }),
           };
     default:
       return { ...result, reason: redacted as Reason<ErrorCode> };
@@ -1148,8 +1177,16 @@ function redactedViolationEvidence(evidence: EvidenceOfCondition): EvidenceOfCon
   return first ? [first, ...rest] : evidence;
 }
 
-/** A malformed assertion is a suite fault for this case, not a failure to produce the report. */
-function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): AssertionResult {
+/**
+ * A malformed assertion is a suite fault for this case, not a failure to produce the report. With `enforcement` (the
+ * provenance flag on), a deciding outcome that does not rest on a captured product response is a suite error too.
+ */
+function vetPlannedOutcome(
+  item: AssertionPlanItem,
+  original: AssertionResult,
+  enforcement?: ProvenanceEnforcement
+): AssertionResult {
+  const reported = enforcement ? withBoundOrigins(item, original) : original;
   const problem = plannedOutcomeProblem(item, reported);
   if (problem) {
     return {
@@ -1159,7 +1196,16 @@ function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): 
       reason: reason.suiteError(problem),
     };
   }
-  const refused = kitSuppliedPassRefusal(item.caseId, reported);
+  const refused =
+    kitSuppliedPassRefusal(item.caseId, reported) ??
+    (enforcement &&
+      provenanceRefusal(
+        item.caseId,
+        reported,
+        item.requirement.level,
+        "exchanges" in reported ? (reported.exchanges ?? []) : [],
+        enforcement
+      )?.text);
   if (refused) {
     return {
       ...observationProvenance(reported),
@@ -1168,11 +1214,12 @@ function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): 
       reason: reason.suiteError(refused),
     };
   }
+  const keepAppended = enforcement !== undefined;
   const result = privateFailureAssertion(reported);
   if (isUndecidedOutcome(result)) {
-    return redactedStop(result);
+    return redactedStop(result, keepAppended);
   }
-  const [first, ...rest] = redactedEvidence(result.evidence);
+  const [first, ...rest] = redactedEvidence(result.evidence, keepAppended);
   if (first) {
     const evidence: EvidenceOfCondition = [first, ...rest];
     return result.outcome === "fail"
@@ -1303,8 +1350,11 @@ export function buildAssessmentReport({
   signedStatements = [],
   inventory,
   suite,
+  provenance,
 }: {
   readonly suite?: AssessmentSuite;
+  /** The provenance flag (ADAPTER-CONTRACT.md 5.1): present means on. A migration tool; absent, nothing changes. */
+  readonly provenance?: ProvenanceEnforcement;
   readonly subject: AssessmentSubject;
   readonly plan: readonly AssertionPlanItem[];
   readonly results: readonly AssertionResult[];
@@ -1321,7 +1371,7 @@ export function buildAssessmentReport({
     const reported = byId.get(item.caseId);
     const { level } = item.requirement;
     const result: AssertionResult = reported
-      ? vetPlannedOutcome(item, reported)
+      ? vetPlannedOutcome(item, reported, provenance)
       : { caseId: item.caseId, outcome: "error", reason: reason.suiteError(`Result for ${item.caseId}`) };
     const assertion: AssessedAssertion = { ...result, ...item };
     assessed.set(item.caseId, assertion);
@@ -1348,6 +1398,7 @@ export function buildAssessmentReport({
     required: reportAssertions(required),
     should: reportAssertions(should),
     may: reportAssertions(may),
+    ...(provenance && { provenance: "enforced" as const }),
     signedStatements,
     records,
     counts: countRecords(records),

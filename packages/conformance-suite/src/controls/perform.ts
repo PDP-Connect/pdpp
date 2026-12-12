@@ -26,7 +26,11 @@ export type ControlOutcomeV1<K extends ControlNameV1 = ControlNameV1> =
   | {
       readonly outcome: "observed";
       readonly origin: "kit-supplied";
-      readonly source: "binding" | "legacy";
+      /**
+       * Who acted: the deployment's declared binding (kit code), the case's own binding (suite code, such as a
+       * fallback built from a fixture member), or a legacy adapter member the mapping names (kit code).
+       */
+      readonly source: "deployment" | "case" | "legacy";
       readonly observation: ControlObservationsV1[K];
     }
   | { readonly outcome: "tester-step"; readonly instructions: string }
@@ -135,7 +139,7 @@ export async function performControl<K extends ControlNameV1>(
     const observation = await declaredCall(operation, action, () =>
       recordControlCall({ operation, binding: "deployment", ...(action && { action }) }, () => run(request))
     );
-    return { outcome: "observed", origin: "kit-supplied", source: "binding", observation };
+    return { outcome: "observed", origin: "kit-supplied", source: "deployment", observation };
   }
   const binding = scope.bindings?.[operation] as ControlBindingV1[K] | undefined;
   if (binding?.kind === "binding") {
@@ -143,7 +147,7 @@ export async function performControl<K extends ControlNameV1>(
     const observation = await arrange(`${operation} binding`, () =>
       recordControlCall({ operation, binding: "case", ...(action && { action }) }, () => run(request))
     );
-    return { outcome: "observed", origin: "kit-supplied", source: "binding", observation };
+    return { outcome: "observed", origin: "kit-supplied", source: "case", observation };
   }
   const legacy = await legacyObservation(operation, request, scope);
   if (legacy !== undefined) {

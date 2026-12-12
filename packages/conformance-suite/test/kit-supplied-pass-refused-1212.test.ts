@@ -130,7 +130,7 @@ test("a pass decided on a product capture stands, and a kit row appended after t
   assert.equal(evidence?.[0]?.origin, "product-capture", "the tag reaches the report");
 });
 
-test("a failure is not refused for a kit-supplied row, and an untagged pass is left to the promotion checks", () => {
+test("with the provenance flag off, a failure on a kit-supplied row and an untagged pass are not refused", () => {
   const supplied: AssertionEvidence = { source: "kit", observation: "Kit row.", origin: "kit-supplied" };
   assert.equal(
     kitSuppliedPassRefusal("case", { outcome: "fail", detail: "Observed violation.", evidence: [supplied] }),

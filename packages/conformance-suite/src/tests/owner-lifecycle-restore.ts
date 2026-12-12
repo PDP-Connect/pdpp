@@ -12,6 +12,8 @@
 // A record this scenario cannot decide stays Not run and says what it lacks.
 
 import { performControl } from "../controls/perform.ts";
+import type { RestartReadBack } from "../controls/restart-read-back.ts";
+import { readBackRestart, restartReady } from "../controls/restart-read-back.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { CaseStop, established, needed } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -25,6 +27,13 @@ import { detectedRestoreWording, wholeDirectoryWording } from "./restore-wording
 import { tokenDecision } from "./lifecycle-issuance.ts";
 import type { Query } from "./owner-lifecycle-kit.ts";
 import { issue, ownerFixtureCase } from "./owner-lifecycle-kit.ts";
+
+/**
+ * The suite read of a pre-backup record or grant these restore cases would repeat after the restart. The owner fixtures
+ * offer none the suite can read without a kit member, so with the provenance flag on these cases stop Not run at the
+ * restart (restart-read-back.ts) until one exists.
+ */
+const OWNER_READ_BACK: RestartReadBack | undefined = undefined;
 
 type Outcomes = Readonly<Record<string, AssertionOutcome>>;
 
@@ -166,30 +175,36 @@ async function restoreScenario(fixture: OwnerLifecycleFixture, query: Query): Pr
     (await ownerErase(erased.grantId, "now")).acknowledged,
     reason.fixture("acknowledged-erasure", "An acknowledged owner erasure before the restore")
   );
-  const performed = await performControl(
-    "restart",
-    {
-      action: "restart",
-      deployment: "owner-lifecycle",
-      restoreFrom: "database-only",
-      terminalEvent: kept.grantId,
-      backup: snapshot,
-    },
-    {
-      declared: fixture.controls,
-      bindings: fixture.restoreMain
-        ? {
-            restart: {
-              kind: "binding",
-              run: async () => {
-                await fixture.restoreMain?.(snapshot);
-                return { state: "ready", persistedState: true };
+  const restart = () =>
+    performControl(
+      "restart",
+      {
+        action: "restart",
+        deployment: "owner-lifecycle",
+        restoreFrom: "database-only",
+        terminalEvent: kept.grantId,
+        backup: snapshot,
+      },
+      {
+        declared: fixture.controls,
+        bindings: fixture.restoreMain
+          ? {
+              restart: {
+                kind: "binding",
+                run: async () => {
+                  await fixture.restoreMain?.(snapshot);
+                  return { state: "ready", persistedState: true };
+                },
               },
-            },
-          }
-        : {},
-    }
-  );
+            }
+          : {},
+      }
+    );
+  const restarted = await readBackRestart(OWNER_READ_BACK, restart, restartReady);
+  if ("stop" in restarted) {
+    throw needed(undefined, restarted.stop);
+  }
+  const performed = restarted.value;
   if (performed.outcome !== "observed" || performed.observation.state !== "ready") {
     throw needed(
       undefined,
@@ -492,24 +507,30 @@ async function singleUse(fixture: OwnerLifecycleFixture): Promise<AssertionOutco
   if (first.status !== 200 || typeof token !== "string" || (await read(token)) !== 200) {
     return notRun("usable-first-single-use-window", "No first redemption and usable single-use window.");
   }
-  const performed = await performControl(
-    "restart",
-    { action: "restart", deployment: "owner-lifecycle", restoreFrom: "database-only", terminalEvent: "single-use-code-redemption", backup: snapshot },
-    {
-      declared: fixture.controls,
-      bindings: fixture.restoreMain
-        ? {
-            restart: {
-              kind: "binding",
-              run: async () => {
-                await fixture.restoreMain?.(snapshot);
-                return { state: "ready", persistedState: true };
+  const restart = () =>
+    performControl(
+      "restart",
+      { action: "restart", deployment: "owner-lifecycle", restoreFrom: "database-only", terminalEvent: "single-use-code-redemption", backup: snapshot },
+      {
+        declared: fixture.controls,
+        bindings: fixture.restoreMain
+          ? {
+              restart: {
+                kind: "binding",
+                run: async () => {
+                  await fixture.restoreMain?.(snapshot);
+                  return { state: "ready", persistedState: true };
+                },
               },
-            },
-          }
-        : {},
-    }
-  );
+            }
+          : {},
+      }
+    );
+  const restarted = await readBackRestart(OWNER_READ_BACK, restart, restartReady);
+  if ("stop" in restarted) {
+    return { outcome: "not-run", reason: restarted.stop };
+  }
+  const performed = restarted.value;
   if (performed.outcome !== "observed" || performed.observation.state !== "ready") {
     return notRun("restart", "The deployment did not return to service after the restore from backup.");
   }

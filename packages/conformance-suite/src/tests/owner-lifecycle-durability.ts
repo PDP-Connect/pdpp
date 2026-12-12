@@ -18,6 +18,8 @@
 // record is labelled "isolated control". No product code, state edit or clock move is used.
 
 import { performControl } from "../controls/perform.ts";
+import type { RestartReadBack } from "../controls/restart-read-back.ts";
+import { readBackRestart, restartReady } from "../controls/restart-read-back.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed } from "../harness/case-stop.ts";
 import type { OwnerLifecycleFixture, OwnerLifecycleGrant } from "../harness/owner-lifecycle.ts";
@@ -74,26 +76,40 @@ const unavailableAnswer = (reply: { status: number; json?: unknown; headers: Hea
 // ---------------------------------------------------------------------------------------------------------------------
 // AS-44g
 
-/** The operator puts a database backup back (the path the deployment declares detected). */
-async function restoreBackup(fixture: OwnerLifecycleFixture, snapshot: string, terminalEvent: string): Promise<void> {
-  const performed = await performControl(
-    "restart",
-    { action: "restart", deployment: "owner-lifecycle", restoreFrom: "database-only", terminalEvent, backup: snapshot },
-    {
-      declared: fixture.controls,
-      bindings: fixture.restoreMain
-        ? {
-            restart: {
-              kind: "binding",
-              run: async () => {
-                await fixture.restoreMain?.(snapshot);
-                return { state: "ready", persistedState: true };
+/**
+ * The operator puts a database backup back (the path the deployment declares detected). With the provenance flag on,
+ * the restart stands only when `readBack` reads the deployment back (restart-read-back.ts).
+ */
+async function restoreBackup(
+  fixture: OwnerLifecycleFixture,
+  snapshot: string,
+  terminalEvent: string,
+  readBack?: RestartReadBack
+): Promise<void> {
+  const restart = () =>
+    performControl(
+      "restart",
+      { action: "restart", deployment: "owner-lifecycle", restoreFrom: "database-only", terminalEvent, backup: snapshot },
+      {
+        declared: fixture.controls,
+        bindings: fixture.restoreMain
+          ? {
+              restart: {
+                kind: "binding",
+                run: async () => {
+                  await fixture.restoreMain?.(snapshot);
+                  return { state: "ready", persistedState: true };
+                },
               },
-            },
-          }
-        : {},
-    }
-  );
+            }
+          : {},
+      }
+    );
+  const restarted = await readBackRestart(readBack, restart, restartReady);
+  if ("stop" in restarted) {
+    throw needed(undefined, restarted.stop);
+  }
+  const performed = restarted.value;
   if (performed.outcome !== "observed" || performed.observation.state !== "ready") {
     throw needed(
       undefined,

@@ -8,6 +8,7 @@ import type { GuidedCapabilityAnswers, GuidedItem } from "./cli/guided-start-cat
 import { guidedDeselection } from "./cli/guided-start-catalog.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
 import type { FamilyAdapters } from "./harness/family.ts";
+import { withProvenanceFlag } from "./harness/provenance-mode.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
 import { withAbsenceProbes } from "./report/absence-probes.ts";
@@ -344,8 +345,21 @@ export async function assessFamilies(
 
 type FamilyAssessmentTarget = Pick<
   TargetAdapter,
-  "absenceProbes" | "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
+  | "absenceProbes"
+  | "answersInProcess"
+  | "beginFamilyCase"
+  | "declarations"
+  | "deployedEntry"
+  | "enforceProvenance"
+  | "families"
+  | "limits"
+  | "targetId"
+  | "targetVersion"
 >;
+
+/** The provenance flag as the result builder takes it: absent when the target leaves it off. */
+const provenanceOf = (adapter: Pick<TargetAdapter, "deployedEntry" | "enforceProvenance">) =>
+  adapter.enforceProvenance ? { ...(adapter.deployedEntry && { deployedEntry: adapter.deployedEntry }) } : undefined;
 
 /** One family case's results, one per record it cites: the unit a rerun replaces. */
 export interface FamilyCaseResults {
@@ -390,6 +404,7 @@ export async function assessFamiliesObserved(
     return options.group ? restrictToGroup(full, options.group) : full;
   };
   const plan = makePlan(adapter.declarations);
+  const provenance = provenanceOf(adapter);
   const deselected = new Map(
     plan.cases.flatMap(({ caseId, requirement }) => {
       const item = options.capabilityAnswers && worksheetDeselection(requirement, options.capabilityAnswers);
@@ -424,6 +439,7 @@ export async function assessFamiliesObserved(
     ...family.flatMap((unit) => unit.results).filter(({ caseId }) => planned.has(caseId)),
     ...legacyAssertionResults(plan, options.legacyResults ?? [], {
       answersInProcess: adapter.answersInProcess === true,
+      ...(provenance && { provenance }),
     }).filter(({ caseId }) => !deselected.has(caseId)),
     ...[...deselected].map(([caseId, item]) => ({ caseId, outcome: "not-run" as const, reason: worksheetHold(item) })),
   ];
@@ -456,6 +472,7 @@ export async function assessFamiliesObserved(
     // Existing report folding preserves an observed Fail, Warning, Pass, or Not applicable.
     plan: effectiveDeclarations === adapter.declarations ? plan : makePlan(effectiveDeclarations),
     results,
+    ...(provenance && { provenance }),
   });
   return { assessment: withAbsenceProbes(assessed, probeRows(adapter)), family };
 }
@@ -721,7 +738,23 @@ async function assembleRun({
  * One run, one setup and one teardown, two reports: the legacy case report and the
  * four-outcome assessment of the same target. The assessment comes only when asked for.
  */
-export async function runAssessedSuite(
+export function runAssessedSuite(
+  adapter: TargetAdapter,
+  cases: readonly ConformanceCase[],
+  options: SuiteOptions,
+  withAssessment: boolean
+): Promise<{
+  readonly assessment?: AssessmentReport;
+  readonly observations: SuiteObservations;
+  readonly report: ConformanceReport;
+}> {
+  // Cases that change what they require under the provenance flag (a restart read back) read it from here.
+  return withProvenanceFlag(adapter.enforceProvenance === true, () =>
+    runFlaggedSuite(adapter, cases, options, withAssessment)
+  );
+}
+
+async function runFlaggedSuite(
   adapter: TargetAdapter,
   cases: readonly ConformanceCase[],
   options: SuiteOptions,

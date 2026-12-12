@@ -20,6 +20,7 @@
 
 import type { ControlBindingV1 } from "../controls/v1.ts";
 import type { AbsenceProbeRow } from "./absence-probes.ts";
+import type { DeployedEntry } from "../report/evidence-origin.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
 import type { ProductionRelease, SubjectPins } from "../report/subject.ts";
@@ -1349,6 +1350,17 @@ export interface TargetAdapter {
    */
   blobFixture?: () => Promise<BlobFixture | null>;
   readonly capabilities: TargetCapabilities;
+  /**
+   * The client entry the deployed product offers (ADAPTER-CONTRACT.md 5.5): kit configuration plus the on-screen script
+   * for the owner's step, never kit code. Read only with `enforceProvenance` on.
+   */
+  readonly deployedEntry?: DeployedEntry;
+  /**
+   * The provenance flag (ADAPTER-CONTRACT.md 5.1), on for this product. With it on, a deciding outcome must rest on a
+   * response the suite captured from the product, and a restart must be read back. A migration tool: it is removed, and
+   * the rule always applies, once every product's kit passes with it on. A run with it off says so on its page.
+   */
+  readonly enforceProvenance?: true;
   /** Bounded wire observations already captured by the target's normal isolated setup. Never infer support from PICS. */
   capabilityObservations?: () => Promise<CapabilityObservations>;
 

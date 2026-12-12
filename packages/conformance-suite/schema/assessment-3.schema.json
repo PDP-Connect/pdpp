@@ -162,9 +162,57 @@
     },
     "exitCode": {
       "enum": [0, 1, 2]
+    },
+    "provenance": {
+      "description": "Present when the run had the provenance flag on: every deciding outcome rests on responses the suite captured from the product. Absent, the run did not enforce provenance, and its page says so. The flag is a migration tool; it is removed, and enforcement always applies, once every product's kit passes with it on.",
+      "const": "enforced"
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "required": ["provenance"],
+        "properties": { "provenance": { "const": "enforced" } }
+      },
+      "then": {
+        "properties": {
+          "required": { "type": "array", "items": { "$ref": "#/$defs/provenanceChecked" } },
+          "should": { "type": "array", "items": { "$ref": "#/$defs/provenanceChecked" } },
+          "may": { "type": "array", "items": { "$ref": "#/$defs/provenanceChecked" } }
+        }
+      }
+    }
+  ],
   "$defs": {
+    "provenanceChecked": {
+      "description": "With the provenance flag on, a pass or not-applicable row rests on at least one product capture, and every deciding (non-appended) row is one.",
+      "type": "object",
+      "if": {
+        "required": ["outcome"],
+        "properties": { "outcome": { "enum": ["pass", "not-applicable"] } }
+      },
+      "then": {
+        "required": ["evidence"],
+        "properties": {
+          "evidence": {
+            "type": "array",
+            "contains": {
+              "type": "object",
+              "required": ["origin"],
+              "properties": { "origin": { "const": "product-capture" } }
+            },
+            "items": {
+              "type": "object",
+              "if": { "not": { "required": ["appended"], "properties": { "appended": true } } },
+              "then": {
+                "required": ["origin"],
+                "properties": { "origin": { "const": "product-capture" } }
+              }
+            }
+          }
+        }
+      }
+    },
     "verdict": {
       "enum": ["pass", "warning", "fail", "inconclusive", "not-run", "error"]
     },
@@ -215,8 +263,12 @@
           "observation": {
             "type": "string"
           },
+          "appended": {
+            "description": "Set on a row the harness added after the verdict was decided; such a row decides nothing. Written only when the provenance flag is on; a reader of a file without `provenance` cannot tell the deciding rows apart.",
+            "const": true
+          },
           "origin": {
-            "description": "product-capture: captured from the product's response. kit-supplied: returned by a kit control. A pass is never decided on a kit-supplied row.",
+            "description": "Set by the harness, never by a case or kit. product-capture: bound to a response the per-case recorder captured from the product. kit-supplied: returned by a kit control, member or binding. A deciding row with no origin rests on neither. With `provenance` set to enforced, a deciding outcome rests only on product-capture rows.",
             "enum": ["product-capture", "kit-supplied"]
           },
           "source": {
@@ -291,6 +343,28 @@
           },
           "evidence": {
             "$ref": "#/$defs/evidence"
+          },
+          "controlCalls": {
+            "description": "The controls the case performed (operation, binding, action, start, duration, how it ended), at most 25. Read by the promotion checks.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["operation", "binding", "startedAt"],
+              "properties": {
+                "operation": { "type": "string" },
+                "binding": { "enum": ["deployment", "case"] },
+                "action": { "type": "string" },
+                "startedAt": { "type": "string" }
+              }
+            }
+          },
+          "testedOn": {
+            "description": "The examples a sampled pass was decided on. Read by the promotion checks.",
+            "type": "array"
+          },
+          "legacy": {
+            "description": "The legacy case behind this row and its partial coverage, when the row came from a legacy case. Read by the promotion checks.",
+            "type": "object"
           }
         },
         "allOf": [

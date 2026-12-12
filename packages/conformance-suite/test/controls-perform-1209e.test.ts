@@ -104,7 +104,7 @@ test("a binding acts and observes, and is used before a legacy member or a teste
     { adapter, bindings, legacy }
   );
   assert.equal(outcome.outcome, "observed");
-  assert.ok(outcome.outcome === "observed" && outcome.source === "binding");
+  assert.ok(outcome.outcome === "observed" && outcome.source === "case");
   assert.ok(outcome.outcome === "observed" && outcome.observation.identity === "disposable-1");
   assert.equal(legacyCalls, 0);
 });
@@ -233,10 +233,33 @@ test("the migrated clock advance reaches the binding with the absolute instant a
   assert.deepEqual(outcome, {
     outcome: "observed",
     origin: "kit-supplied",
-    source: "binding",
+    source: "case",
     observation: { effectiveTime: "50000" },
   });
   assert.deepEqual(requested, [50_000]);
+});
+
+test("a declared binding reports the deployment as its source, a case binding the case", async () => {
+  const binding = (effectiveTime: string): ControlBindingV1 => ({
+    clock: { kind: "binding", run: () => Promise.resolve({ effectiveTime }) },
+  });
+  const declared = await performControl(
+    "clock",
+    { action: "advance", untilMs: 1 },
+    { adapter: noAdapter, declared: binding("kit"), bindings: binding("case"), legacy: [] }
+  );
+  const own = await performControl(
+    "clock",
+    { action: "advance", untilMs: 1 },
+    { adapter: noAdapter, bindings: binding("case"), legacy: [] }
+  );
+  assert.deepEqual(
+    [declared, own].map((outcome) => outcome.outcome === "observed" && [outcome.source, outcome.observation]),
+    [
+      ["deployment", { effectiveTime: "kit" }],
+      ["case", { effectiveTime: "case" }],
+    ]
+  );
 });
 
 test("a binding that throws stops the case rather than returning Error or Fail", async () => {

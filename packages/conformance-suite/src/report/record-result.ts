@@ -120,6 +120,11 @@ export interface AssessmentReport {
   readonly exitCode: 0 | 1 | 2;
   readonly implementationStatement?: ImplementationStatement;
   readonly may: readonly AssessedAssertion[];
+  /**
+   * Present when the run had the provenance flag on (ADAPTER-CONTRACT.md 5.1). Absent, the run did not enforce
+   * provenance, and a page built from it must say so in words.
+   */
+  readonly provenance?: "enforced";
   /** One entry per record of the catalogue. A role the subject does not claim is Not applicable `role:<role>`. */
   readonly records: readonly RecordResult[];
   readonly refused?: readonly RefusedStatement[];
