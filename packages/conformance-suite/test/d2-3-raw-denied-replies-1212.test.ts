@@ -3,7 +3,7 @@
 //
 // Core 2687 (D2-3): "Only the requested grant_id differs; no field distinguishes those categories." The case compares
 // the raw replies the product returned for an uncovered, a foreign and an unknown grant: status, headers and body text,
-// not only the decoded entry.
+// not only the decoded entry. D2-2 ("the same HTTP handling") compares the same replies' status and headers.
 
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
@@ -21,7 +21,11 @@ realExpiry.marginMs = 600;
 const SUFFIX = "D2-expired-token-and-indistinguishable-grant-errors";
 
 /** Runs the D2 case; `edit` may replace the second invalid_grant reply the product gives. */
-async function d2(t: TestContext, edit: (reply: Response, text: string) => Response | undefined) {
+async function d2(
+  t: TestContext,
+  edit: (reply: Response, text: string) => Response | undefined,
+  record: "D2-2" | "D2-3" = "D2-3"
+) {
   const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith(`/${SUFFIX}`));
   assert.ok(scenario);
   const { fetch } = globalThis;
@@ -40,7 +44,7 @@ async function d2(t: TestContext, edit: (reply: Response, text: string) => Respo
   });
   const result = await runCase(scenario, makeContext(targetWith(() => ({})), []));
   assert.ok(denied >= 3, "the case asked for three denied categories");
-  return outcomeForRecord(result, "D2-3");
+  return outcomeForRecord(result, record);
 }
 
 it("D2-3 passes when the three denied replies match in status, headers and body text", async (t) => {
@@ -72,5 +76,32 @@ it("D2-3 ignores a header that differs only because of the transport (date, requ
     headers.set("date", "Fri, 12 Dec 2026 00:00:00 GMT");
     return new Response(text, { status: reply.status, headers });
   });
+  assert.equal(legacyOutcomeName(result?.outcome), "pass", JSON.stringify(result));
+});
+
+it("D2-2 passes when the three denied replies share status and headers", async (t) => {
+  const result = await d2(t, () => undefined, "D2-2");
+  assert.equal(legacyOutcomeName(result?.outcome), "pass", JSON.stringify(result));
+});
+
+it("D2-2 fails when one denied category gets a different header", async (t) => {
+  const result = await d2(
+    t,
+    (reply, text) => {
+      const headers = new Headers(reply.headers);
+      headers.set("cache-control", "max-age=60");
+      return new Response(text, { status: reply.status, headers });
+    },
+    "D2-2"
+  );
+  assert.equal(legacyOutcomeName(result?.outcome), "fail", JSON.stringify(result));
+});
+
+it("D2-2 leaves body text to D2-3: a reformatted body with the same handling still passes D2-2", async (t) => {
+  const result = await d2(
+    t,
+    (reply, text) => new Response(JSON.stringify(JSON.parse(text), null, 2), { status: reply.status, headers: reply.headers }),
+    "D2-2"
+  );
   assert.equal(legacyOutcomeName(result?.outcome), "pass", JSON.stringify(result));
 });

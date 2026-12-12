@@ -105,7 +105,10 @@ test("each seeded lie fails only its own record", async () => {
   assert.equal(kinds.byRecord["8.L2046a"]?.outcome, "pass", "a client-only kind list leaves 8.L2046a passing");
   const selfExport = await outcomes("8.L2046a");
   assert.equal(selfExport.byRecord["8.L2046a"]?.outcome, "fail", "a false self-export flag fails 8.L2046a");
-  assert.equal(selfExport.byRecord["8.L2045a"]?.outcome, "pass", "a false self-export flag leaves 8.L2045a passing");
+  // 8.L2045a's measured pass is kept as a statement slot: the inventory's completeness is the implementer's to state.
+  const kept = selfExport.byRecord["8.L2045a"];
+  assert.equal(kept?.outcome, "not-verified", "a false self-export flag leaves 8.L2045a's measured pass standing");
+  assert.ok(JSON.stringify(kept).includes("implements no companion-profile token kind"), JSON.stringify(kept));
 });
 
 test("an unimplemented advertised token kind fails without affecting self-export", async () => {

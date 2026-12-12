@@ -14,7 +14,7 @@ import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-pol
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { recordedExample, sampledPass } from "../report/tested-example.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
-import { reason, VERDICT_SEVERITY } from "../report/verdict.ts";
+import { INPUT, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 
 export const object = (value: unknown): Readonly<Record<string, unknown>> =>
@@ -554,6 +554,22 @@ export function defineCase(
  * One outcome for the observations that together decide one record. A failure in any of them fails the record;
  * a stop in any of them, with no failure, leaves the record at the worst stop. No parts decide nothing.
  */
+/**
+ * An observed pass whose clause also has a part no exchange on this deployment can show: the measured pass is kept
+ * (observedPass) and the record stays Not run for the part only the implementer can state (a statement slot). A failure,
+ * or an outcome that was never a pass, is returned as it was.
+ */
+export function withStatementPart(outcome: AssertionOutcome, statementPart: string): AssertionOutcome {
+  return outcome.outcome === "pass"
+    ? {
+        outcome: "not-run",
+        reason: reason.input(INPUT.statementList, statementPart),
+        ...(outcome.evidence && { evidence: outcome.evidence }),
+        observedPass: true,
+      }
+    : outcome;
+}
+
 export function joinOutcomes(parts: readonly AssertionOutcome[]): AssertionOutcome {
   const failed = parts.filter(
     (part): part is Extract<AssertionOutcome, { outcome: "fail" }> => part.outcome === "fail"

@@ -239,6 +239,7 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
 export const LEFT_TO_STATEMENT: readonly (readonly [string, string])[] = [
   ["RS-2a/grant-constraints-bound-every-read", "also bind every client request on every route"],
   ["RS-11a/version-selection-and-rejection", "no other contract is served under that identifier"],
+  ["8.L2045a/metadata-token-kinds-and-self-export-match-reads", "implements no companion-profile token kind"],
 ];
 
 /** How many files the fault matrix is split over. Each holds about 1/RESOURCE_FAULT_SHARDS of the cells. */

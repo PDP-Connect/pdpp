@@ -15,6 +15,7 @@ import {
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
+import { repeatedFieldFetch } from "../harness/repeated-field-fetch.ts";
 import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -40,6 +41,7 @@ import {
   resourceDecision,
   rows,
   servedHandle,
+  withStatementPart,
 } from "./resource-family-kit.ts";
 
 const TRAILING_SLASH = /\/$/u;
@@ -1308,17 +1310,24 @@ function versionFieldRefusal(response: PdppResponse): boolean {
   );
 }
 
-/** An observed pass keeps its evidence and leaves the record Not run for the part only the implementer can state. */
-function withStatementPart(outcome: AssertionOutcome, statementPart: string): AssertionOutcome {
-  return outcome.outcome === "pass"
-    ? {
-        outcome: "not-run" as const,
-        reason: reason.input(INPUT.statementList, statementPart),
-        evidence: outcome.evidence,
-        observedPass: true as const,
-      }
-    : outcome;
-}
+/**
+ * The four malformed `PDPP-Version` forms Core 2442 lists, each with the label its outcome text uses. Duplicate field
+ * lines carry the same identifier twice, so only the repetition makes the request invalid.
+ */
+const MALFORMED_VERSION_FORMS: readonly {
+  readonly fetch?: typeof fetch;
+  readonly label: string;
+  readonly malformed: string;
+}[] = [
+  { malformed: '"0.1"', label: '"\\"0.1\\""' },
+  { malformed: "", label: '""' },
+  { malformed: "0.1, 0.1", label: '"0.1, 0.1"' },
+  {
+    malformed: "0.1",
+    label: "Two PDPP-Version field lines of 0.1",
+    fetch: repeatedFieldFetch("PDPP-Version", ["0.1", "0.1"]),
+  },
+];
 
 const versioning = defineCase(
   "version-selection-and-rejection",
@@ -1466,20 +1475,24 @@ const versioning = defineCase(
     const malformedParam = new Observation("Error parameter on malformed PDPP-Version", true);
     const malformedOmission = new Observation("No selected contract on malformed PDPP-Version", true);
     const malformedDisclosure = new Observation("Refused malformed PDPP-Version reply carries no record data", true);
-    for (const malformed of ['"0.1"', "", "0.1, 0.1"]) {
+    // Core 2442's four invalid forms: a quoted string, an empty value, a comma-separated list, and duplicate field lines.
+    // `fetch` folds repeated lines into one comma-joined line, so the last form goes out through a transport that writes
+    // the field twice.
+    for (const { malformed, label, fetch } of MALFORMED_VERSION_FORMS) {
       // biome-ignore lint/performance/noAwaitInLoops: each malformed value is one exchange, made in the probe order.
       const response = await malformedSeen.get(family, path, {
         token,
         observeVersion: true,
         headers: { "PDPP-Version": malformed },
         query: { limit: "1" },
+        ...(fetch && { fetch }),
       });
       const error = errorOf(response);
       malformedSeen.expectResponse(
         response,
         response.status === 400 && error.code === "invalid_request",
-        `${JSON.stringify(malformed)} was rejected as invalid_request.`,
-        `${JSON.stringify(malformed)} returned ${response.status}, not 400 invalid_request.`,
+        `${label} was rejected as invalid_request.`,
+        `${label} returned ${response.status}, not 400 invalid_request.`,
         "A protocol decision for the response resource-server reply"
       );
       malformedParam.adopt(malformedSeen, response);
@@ -1507,8 +1520,8 @@ const versioning = defineCase(
       malformedDisclosure.expectResponse(
         response,
         refusalWithoutRecord(response, fixtureTitles),
-        `${JSON.stringify(malformed)} was refused without protected record data.`,
-        `${JSON.stringify(malformed)} was not refused or carried protected record data.`,
+        `${label} was refused without protected record data.`,
+        `${label} was not refused or carried protected record data.`,
         "A resource response to the rejected version request"
       );
     }
@@ -1582,11 +1595,11 @@ const versioning = defineCase(
         "8.L2417a": aliasCode.sampledOutcome(caseId, "Refusals of unsupported HTTP contract identifiers"),
         "8.L2417b": aliasParam.outcome(),
         "8.L2417c": aliasFallback.outcome(),
-        "8.L2442e": malformedSeen.sampledOutcome(caseId, "A quoted, empty, and comma-separated HTTP version value"),
+        "8.L2442e": malformedSeen.outcome(),
         "8.L2484c": disclosure,
         "8.17-10": malformedSeen.sampledOutcome(
           caseId,
-          "Invalid version status and code on three malformed list requests"
+          "Invalid version status and code on four malformed list requests"
         ),
         "8.17-11": joinOutcomes([aliasParam.outcome(), malformedParamOutcome]),
         "8.17-12": joinOutcomes([exactOutcome, main.outcome()]),
@@ -2404,7 +2417,19 @@ const metadataTruth = defineCase(
       kinds.unresolved("an owner-token read served or refused for its authorization");
       selfExport.unresolved("an owner-token read served or refused for its authorization");
     }
-    return { byRecord: { "8.L2045a": kinds.outcome(), "8.L2046a": selfExport.outcome() } };
+    // Every kind the metadata lists was held against a control: client and owner against served reads, a profile kind
+    // against its probe's refused and served pair. That the list leaves out no kind the resource implements rests on the
+    // target's own inventory of profile kinds (profileTokenKindProbes): no client can mint a token of a kind the server
+    // never names, so no exchange shows it.
+    return {
+      byRecord: {
+        "8.L2045a": withStatementPart(
+          kinds.outcome(),
+          "The RS's account that it implements no companion-profile token kind beyond those it advertises in pdpp_token_kinds_supported. The case held each advertised kind against an observed served read; an unadvertised kind cannot be presented from outside."
+        ),
+        "8.L2046a": selfExport.outcome(),
+      },
+    };
   }
 );
 async function compareStreamCounts(

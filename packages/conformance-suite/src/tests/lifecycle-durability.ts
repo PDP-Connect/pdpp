@@ -419,6 +419,12 @@ const lifecycleAuthentication = lifecycleCase(
         denied.push({ response, body, entry: answer, grantId });
       }
       const evidence = denied.map(({ response }) => response.evidence);
+      // Core 2687 "the same HTTP handling": the status and every response header but the per-response ones match across
+      // the three refusals, not only the entry schema and error.
+      const handling = deniedReplyDifference(denied, { body: false });
+      if (!byRecord["D2-2"] && handling !== undefined) {
+        byRecord["D2-2"] = fail(`Denied grants got different HTTP handling: ${handling}.`, evidence);
+      }
       byRecord["D2-2"] ??= pass(evidence);
 
       const normalize = ({ body, entry: answer }: (typeof denied)[number]) => ({
@@ -947,7 +953,10 @@ function deniedReplyShape(response: PdppResponse, grantId: string): { status: nu
 }
 
 /** The first way the denied replies differ beyond the requested grant_id, or undefined when none does. */
-export function deniedReplyDifference(replies: readonly { grantId: string; response: PdppResponse }[]): string | undefined {
+export function deniedReplyDifference(
+  replies: readonly { grantId: string; response: PdppResponse }[],
+  { body = true }: { readonly body?: boolean } = {}
+): string | undefined {
   const shapes = replies.map(({ grantId, response }) => deniedReplyShape(response, grantId));
   const [first, ...rest] = shapes;
   if (!first) {
@@ -963,7 +972,7 @@ export function deniedReplyDifference(replies: readonly { grantId: string; respo
     if (differing !== undefined) {
       return `header "${differing}" is not on every reply`;
     }
-    if (shape.body !== first.body) {
+    if (body && shape.body !== first.body) {
       return "the raw body text differs";
     }
   }

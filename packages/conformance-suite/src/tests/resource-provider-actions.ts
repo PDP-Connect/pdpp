@@ -6,8 +6,7 @@ import { needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { StampPermissions } from "../harness/provider-action.ts";
-import type { AssertionOutcome } from "../report/result.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import { reason } from "../report/verdict.ts";
 import { refusedActionListObservation } from "./resource-provider-action-list-observation.ts";
 import { isSettledClientDeleteRefusal } from "./resource-family-access.ts";
 import {
@@ -18,6 +17,7 @@ import {
   Observation,
   object,
   servedHandle,
+  withStatementPart,
 } from "./resource-family-kit.ts";
 
 const DENIED = { status: "denied" } as const;
@@ -354,21 +354,6 @@ function disclosesOnlyGranted(value: unknown, recordId: string, granted: readonl
     (!namesRecord || entries.every(([key]) => granted.includes(key))) &&
     entries.every(([, item]) => disclosesOnlyGranted(item, recordId, granted))
   );
-}
-
-/**
- * A measured pass whose clause has a part no exchange on this deployment can show keeps its evidence and leaves the
- * record Not run on the implementer's statement (pattern: authorization-family-grants.ts withStatementPart).
- */
-function withStatementPart(outcome: AssertionOutcome, statementPart: string): AssertionOutcome {
-  return outcome.outcome === "pass"
-    ? {
-        outcome: "not-run",
-        reason: reason.input(INPUT.statementList, statementPart),
-        ...(outcome.evidence && { evidence: outcome.evidence }),
-        observedPass: true,
-      }
-    : outcome;
 }
 
 const actionProjection = defineCase(

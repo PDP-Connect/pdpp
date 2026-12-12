@@ -5002,6 +5002,9 @@ function conveyedDeleteReadable(
   return undefined;
 }
 
+/** The owner stages before any client report (Core 1654 "requested, sent"; an owner view may name requested as recorded). */
+const PRE_RECEIPT_STAGES: ReadonlySet<string> = new Set(["requested", "recorded", "sent"]);
+
 const receiptTimeView = defineCase(
   "P4-3",
   "token-family-receipt-time-view",
@@ -5043,13 +5046,20 @@ const receiptTimeView = defineCase(
     const none = omitted.view;
     const noReceipt = none?.receiptAt === undefined && none?.stage !== "receipt-reported";
     const noDate = none?.deletionDate === undefined;
+    // Core 2670 binds the absence to the grant whose request carried no time: the two requests are two distinct grants, and
+    // the owner's entry for this one must show a stage before any report (requested or sent), so an empty or foreign entry
+    // cannot read as "no receipt". The recorded receipt (the entry's receipt time) and the shown deletion date are read
+    // separately.
+    const ownEntry = omitted.first.id !== reported.first.id && PRE_RECEIPT_STAGES.has(none?.stage ?? "");
     const noDateRecord =
       omittedStop ??
       observed(
         omittedSource,
-        noReceipt && noDate,
-        `HTTP 200 on the revocation and the lifecycle answer; the owner view records no receipt (stage ${none?.stage}) and shows no deletion date.`,
-        `The owner view of the grant whose revocation reported no choice time shows stage ${none?.stage}, receipt ${none?.receiptAt}, deletion date ${none?.deletionDate}; the AS derived a receipt or a deletion date from the request's arrival.`
+        ownEntry && noReceipt && noDate,
+        `HTTP 200 on the revocation and the lifecycle answer; the owner's entry for this grant (distinct from the grant that reported a time) shows stage ${none?.stage}, records no receipt time, and shows no deletion date.`,
+        `The owner view of the grant whose revocation reported no choice time shows stage ${none?.stage}, receipt ${none?.receiptAt}, deletion date ${none?.deletionDate}; ${
+          ownEntry ? "the AS derived a receipt or a deletion date from the request's arrival" : "no pre-report stage was shown for this grant's own entry"
+        }.`
       );
     const arrivalRecord =
       omittedStop ??

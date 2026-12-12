@@ -5,13 +5,13 @@
 
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed } from "../harness/case-stop.ts";
-import type { ResourcesFamily } from "../harness/families/resources.ts";
+import type { ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision } from "../harness/http.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import { reason } from "../report/verdict.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
 import {
   carriedValues,
@@ -34,6 +34,7 @@ import {
   observeLeg,
   rows,
   servedHandle,
+  withStatementPart,
   worst,
 } from "./resource-family-kit.ts";
 
@@ -386,18 +387,6 @@ const tombstones = {
   verdict: "per-record" as const,
 };
 
-/** An observed pass keeps its evidence and leaves the record Not run for the part only the implementer can state. */
-function withStatementPart(outcome: AssertionOutcome, statementPart: string): AssertionOutcome {
-  return outcome.outcome === "pass"
-    ? {
-        outcome: "not-run" as const,
-        reason: reason.input(INPUT.statementList, statementPart),
-        evidence: outcome.evidence,
-        observedPass: true as const,
-      }
-    : outcome;
-}
-
 /**
  * The part of an owner tombstone that needs a record to leave an owner query. `rangeAbsent` is set only when the owner
  * stream metadata (a 200 answer) declares no `gte` range for created_at: the case then has no ordinary change that moves
@@ -628,6 +617,9 @@ async function rejectReuse(
   );
 }
 
+/** A grant time range that starts before any fixture record, so it narrows the grant's scope and not its data. */
+const GRANT_RANGE_SINCE = "2000-01-01T00:00:00Z";
+
 const binding: FamilyCase<"resources"> = {
   ...defineCase(
     "tokens-bind-to-their-query-context",
@@ -731,6 +723,49 @@ const binding: FamilyCase<"resources"> = {
         }
         const other = await grantOf(family, selections);
         await mismatch("under another grant", { token: other.token, query: { ...query, changes_since: resume } });
+        // Core 2253 binds the checkpoint to the grant's authorized scope: each scope axis the run can grant independently
+        // (fields, time range, record resources, instance) is altered one at a time. Each altered grant first opens its own
+        // working session (its positive control), so its refusal of the original checkpoint is a binding, not a broken grant.
+        const { instances, records } = family.fixture.cast;
+        const altered: readonly (readonly [string, ResourceStreamSelection])[] = [
+          ["with other granted fields", { ...selection, fields: ["id", "title"] }],
+          ["with a granted time range", { ...selection, timeRange: { since: GRANT_RANGE_SINCE } }],
+          ["naming one granted record", { ...selection, resources: [records.shared] }],
+          ["over another instance", { ...selection, instanceIds: [instances.second] }],
+        ];
+        for (const [what, changed] of altered) {
+          // biome-ignore lint/performance/noAwaitInLoops: each altered grant is arranged, controlled and probed in order.
+          const scoped = await grantOf(family, secondStream ? [changed, secondStream] : [changed]);
+          const own = await sync.get(family, path, { token: scoped.token, query: { ...query, changes_since: "beginning" } });
+          if (!isSessionList(own)) {
+            sync.unresolved(`a working changes_since session under a grant ${what}`);
+            continue;
+          }
+          await mismatch(`under a grant ${what}`, { token: scoped.token, query: { ...query, changes_since: resume } });
+        }
+        // Core 2253 "for an owner token, the subject and effective owner scope": the owner's checkpoint and the client's
+        // are not interchangeable. Without an owner token for the store this arm is not run.
+        const owner = family.ownerToken;
+        if (owner === undefined) {
+          sync.unresolved("An owner token for the store, to bind a checkpoint to the owner's scope");
+          return;
+        }
+        const ownerFirst = await sync.get(family, path, { token: owner, query: { ...query, changes_since: "beginning" } });
+        const ownerResume = next(ownerFirst);
+        if (!isSessionList(ownerFirst) || typeof ownerResume !== "string" || ownerResume.length === 0) {
+          sync.unresolved("an opening owner sync list with a terminal checkpoint");
+          return;
+        }
+        const ownerControl = await sync.get(family, path, {
+          token: owner,
+          query: { ...query, changes_since: ownerResume },
+        });
+        if (!isSessionList(ownerControl)) {
+          sync.unresolved("a same-context owner checkpoint that starts a subsequent changes_since session");
+          return;
+        }
+        await mismatch("under the owner's scope", { token: owner, query: { ...query, changes_since: resume } });
+        await mismatch("by a client, from the owner's scope", { token, query: { ...query, changes_since: ownerResume } });
       });
       const streamExample = secondStream ? ", stream" : "";
       const pageOutcome = page.sampledOutcome(
@@ -739,7 +774,7 @@ const binding: FamilyCase<"resources"> = {
       );
       const syncOutcome = sync.sampledOutcome(
         "RS-21a",
-        `Sync checkpoint reuse with changed fields, token space${streamExample}, and grant`
+        `Sync checkpoint reuse with changed fields, token space${streamExample}, grant, each granted scope axis (fields, time range, record, instance), and between owner and client`
       );
       return {
         byRecord: {
