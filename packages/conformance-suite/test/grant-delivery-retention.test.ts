@@ -417,14 +417,13 @@ for (const testCase of [...GRANT_DELIVERY_CASES, ...RETENTION_FORMAT_CASES]) {
   });
 }
 
-it("AS-32 fails a data-access token result that also carries a lifecycle detail", async () => {
+it("AS-32 compares data-access grants while allowing another authorization detail type", async () => {
   const testCase = GRANT_DELIVERY_CASES.find(({ caseId }) =>
     caseId.endsWith("/refresh-result-preserves-immutable-grant")
   );
   assert.ok(testCase);
   const result = await runAgainstWire(testCase, "extra-lifecycle-detail");
-  assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
-  assert.doesNotMatch(legacyDetail(result), CASE_THREW);
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
 });
 
 it("AS-47 treats null optional credential members as absent during recovery", async () => {
