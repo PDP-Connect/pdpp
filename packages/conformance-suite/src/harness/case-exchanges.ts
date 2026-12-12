@@ -20,6 +20,7 @@ import type {
   RecordedWire,
 } from "../report/result.ts";
 import { WIRE_BODY_LIMIT } from "../report/result.ts";
+import { withCaseSignal } from "./case-time-limit.ts";
 import { capturedExchangeEvidence, keepingRequestUrl } from "./http.ts";
 import type { CapturedExchange } from "./http-evidence-shape.ts";
 import { KEPT_CREDENTIAL_NAMES, wireBodyText, wireHeaderValue, wireTarget } from "./wire-redaction.ts";
@@ -425,7 +426,8 @@ export function installExchangeRecorder(): void {
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
     const copy = logs.getStore() ? requestBodyCopy(input, init) : undefined;
-    const response = await original(input, init);
+    // A case over its time limit aborts every request it has open or makes later (see case-time-limit.ts).
+    const response = await original(input, withCaseSignal(input, init));
     if (logs.getStore()) {
       try {
         const sent = await requestParts(input, init, copy);
