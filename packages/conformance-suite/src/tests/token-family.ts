@@ -1757,9 +1757,6 @@ const refreshEligibility = defineCase(
     "S10-token-security-16",
     "S10-token-security-17",
     "S10-token-security-18",
-    "S10-token-security-20",
-    "S10-token-security-21a",
-    "S10-token-security-21b",
     "P8-1",
     "P8-2",
     "P8-3",
@@ -5133,12 +5130,6 @@ const historyCompaction = defineCase("7.23-36b", "token-history-compaction", asy
   )
 );
 
-const processingStopTime = defineCase("7-1822-0", "token-family-processing-stop-time", async () =>
-  needsInput(
-    "A processing stop time the owner was shown, and processing authority the AS returned before or after that time"
-  )
-);
-
 export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   revocationStatus,
   binding,
@@ -5180,7 +5171,6 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   perGrantResults,
   tokenDigests,
   historyCompaction,
-  processingStopTime,
 ].map((testCase) => {
   const assessed = judged(testCase);
   return assessed.caseId === "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed"

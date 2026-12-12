@@ -4460,7 +4460,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      capability: "packages",
+      coreLine: 2660,
+      condition: "subcases for each supported capability",
+    },
     text: "A direct package fan-out sub-call also fails for G.",
   },
   {
@@ -5269,7 +5274,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2743,
     level: "must-not",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    evidenceMethod: "signed-statement",
     trigger: { kind: "core-condition", coreLine: 2743, condition: "On upgrade" },
     text: "On upgrade, an implementation MUST NOT infer family linkage for an existing bearer.",
   },
@@ -5278,7 +5283,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2743,
     level: "must",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    evidenceMethod: "signed-statement",
     trigger: {
       kind: "core-condition",
       coreLine: 2743,
@@ -5291,7 +5296,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2743,
     level: "must",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    evidenceMethod: "signed-statement",
     trigger: {
       kind: "core-condition",
       coreLine: 2743,

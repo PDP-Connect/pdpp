@@ -8,8 +8,8 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
+import { replicaAbsent } from "./lifecycle-absent-path.ts";
 import {
-  capabilityAbsent,
   endedAsAnswered,
   entry,
   firstUnbound,
@@ -345,7 +345,7 @@ const durableFamilyRevocation = lifecycleCase(
   "The AS keeps an acknowledged family revocation, its original erasure instruction and the owner's receipt through replica takeover and durable restart.",
   "adapter-observed",
   async (fixture, query, deployment) => {
-    const absent = capabilityAbsent(deployment, "lifecycle-replica");
+    const absent = await replicaAbsent(fixture, deployment);
     if (absent) {
       return absent;
     }
