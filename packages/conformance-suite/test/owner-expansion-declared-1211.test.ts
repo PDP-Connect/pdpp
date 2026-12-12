@@ -3,7 +3,7 @@
 //
 // The owner half of Core 2334 (8.L2334c): an owner single-record read expands a relation the owner's own metadata
 // declares. A deployment that declares none is asked, through its declaration route, for one. The bundled stand-in
-// serves no expansion on its primary stream, so these tests put a front in front of it that behaves as a deployment
+// serves the expansion itself, so these tests put a front in front of the stream the case reads that behaves as a deployment
 // would once its declaration route has published one relation ("children") on that stream.
 
 import assert from "node:assert/strict";
@@ -28,7 +28,8 @@ const front = (state: Front) => (peer: ResourcesFamily) => ({
     if (bearer(exchange) !== peer.ownerToken) {
       return answer;
     }
-    const primary = peer.fixture.cast.streams.primary;
+    // The stream the case reads: since ffb29b3faa the stand-in seeds an owner-expansion stream, else the primary one.
+    const primary = peer.fixture.ownerQuery?.expansion?.stream ?? peer.fixture.cast.streams.primary;
     if (exchange.url.pathname.endsWith(`/streams/${primary}`)) {
       const body = parsed(answer);
       const query = (typeof body.query === "object" && body.query ? body.query : {}) as Record<string, unknown>;

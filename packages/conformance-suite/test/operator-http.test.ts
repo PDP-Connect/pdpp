@@ -959,10 +959,16 @@ it("RS-25 attributes freshness timing and frozen instance membership independent
       }
       if (label === "clean capture") {
         assert.equal(operatorReads, 1);
-        const sampled = ["8.5-4", "8.10-4", "8.10-6"];
+        const sampled = ["8.5-4", "8.10-4"];
         assert.deepEqual(
           clauseIds.map(resultOf),
           clauseIds.map((id) => (id === "8.10-5" || sampled.includes(id) ? "pass" : "not-verified"))
+        );
+        // Since e723bc1ee5 the closure case (8.10-6) passes only around a collection the seed control completes inside
+        // the open interval; a closed value alone shows nothing withheld, so it waits on that control.
+        assert.deepEqual(
+          must.find(({ clauseId }) => clauseId === "8.10-6")?.reasons?.map(({ code }) => code),
+          ["control:seed"]
         );
         for (const id of sampled) {
           const entry = must.find(({ clauseId }) => clauseId === id);

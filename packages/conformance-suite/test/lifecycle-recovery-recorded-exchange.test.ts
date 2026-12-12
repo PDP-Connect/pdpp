@@ -38,15 +38,18 @@ const discovery = LIFECYCLE_RECOVERY_EVIDENCE_CASES.find(({ caseId }) =>
 
 it("the discovery pass cites the metadata exchange that decided it, and the seeded omission still fails", async () => {
   assert.ok(discovery);
+  // Since a87682c53f every recorded exchange stays behind a verdict: the cited metadata read is the unmarked row, and
+  // the lifecycle wrapper's own discovery read (src/tests/lifecycle-case.ts) is kept beside it, marked as appended.
+  const cited = (result: Awaited<ReturnType<typeof runCase>>) => (result.evidence ?? []).filter((row) => !row.appended);
   const passing = await runCase(discovery, makeContext(target(), []));
   assert.equal(passing.outcome, "pass", passing.detail ?? "");
-  assert.equal(passing.evidence?.length, 1);
-  assert.equal(passing.evidence?.[0]?.response.status, 200);
-  assert.equal(passing.evidence?.[0]?.request.method, "GET");
+  assert.equal(cited(passing).length, 1);
+  assert.equal(cited(passing)[0]?.response.status, 200);
+  assert.equal(cited(passing)[0]?.request.method, "GET");
+  assert.ok((passing.evidence ?? []).filter((row) => row.appended).every((row) => row.response.status === 200));
 
   const omitted = await runCase(discovery, makeContext(target("omit-recovery-discovery"), []));
   assert.equal(omitted.outcome, "fail", omitted.detail ?? "");
-  assert.equal(omitted.evidence?.length, 1);
-  assert.equal(omitted.evidence?.[0]?.response.status, 200);
-  assert.equal(omitted.evidence?.[0]?.appended, undefined);
+  assert.equal(cited(omitted).length, 1);
+  assert.equal(cited(omitted)[0]?.response.status, 200);
 });

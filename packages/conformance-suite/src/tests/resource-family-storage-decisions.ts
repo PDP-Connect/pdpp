@@ -553,6 +553,10 @@ async function exchangeFieldOrder(family: ResourcesFamily) {
     "An outside field on an absent record was refused as an outside field, before any record lookup.",
     "An outside field on an absent record did not get the field refusal, so the record was looked up first."
   );
+  // A failed record-data leg is the verdict; the source-schema arrangement below must not turn it into Not run.
+  if (seen.failed) {
+    return seen.outcome();
+  }
 
   // Source schema: the stream is not declared, so a lookup that ran first would answer an error.
   const retained = await withdraw(stream, true);
