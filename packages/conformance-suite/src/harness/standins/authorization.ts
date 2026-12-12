@@ -596,6 +596,7 @@ export function createAuthorizationStandIn(
   let currentDeclaration = source;
   let secondInstance = false;
   let declarationLabel: string | undefined;
+  let streamDisplay: Parameters<typeof renderReview>[8];
   let registeredIdentity: { readonly names: IdentityNames; readonly trusted: boolean } = { names: {}, trusted: false };
   const declarations = createDeclarationRegistry(() => fault);
   const elections = new Map<string, IdentifierElection>();
@@ -1366,7 +1367,8 @@ export function createAuthorizationStandIn(
           },
           fault,
           identity,
-          declarationLabel
+          declarationLabel,
+          streamDisplay
         );
       const nullableTime = terms?.streams.some(({ name, time_constraint }) =>
         declaration.streams.some(
@@ -1648,6 +1650,7 @@ export function createAuthorizationStandIn(
         interactionVariants.clear();
         registeredIdentity = { names: {}, trusted: false };
         declarationLabel = undefined;
+        streamDisplay = undefined;
         stateReadable = true;
         return true;
       },
@@ -1667,6 +1670,12 @@ export function createAuthorizationStandIn(
       },
       async setDeclarationLabel(label) {
         declarationLabel = label;
+        streamDisplay = undefined;
+      },
+      async setLocalizedStreamLabel(labels, defaultLanguage, name) {
+        streamDisplay = { stream: FIXTURE.stream, labels: { ...labels }, defaultLanguage, name };
+        currentDeclaration = { ...currentDeclaration, version: "selection-localized-stream-label" };
+        return { stream: FIXTURE.stream };
       },
       // The handle this client holds for the instance of a second source the owner holds: stable, and not the fixture source's.
       async otherSourceInstance(clientId) {

@@ -1794,6 +1794,91 @@ const ISOLATED_TEXT =
   /<(?<element>[a-z][a-z0-9]*)\b(?=[^>]*\bdir\s*=\s*(?:"(?:auto|ltr|rtl)"|'(?:auto|ltr|rtl)'|(?:auto|ltr|rtl)(?=[\s>])))[^>]*>(?<directed>[\s\S]*?)<\/\k<element>\s*>|<bdi\b[^>]*>(?<bdi>[\s\S]*?)<\/bdi\s*>|[\u2066-\u2068](?<unicode>[\s\S]*?)\u2069/giu;
 const HTML_TAG = /<[^>]*>/gu;
 
+const pageText = (html: string | undefined) =>
+  html?.trim()
+    ? renderedConsentText(html)
+        .replaceAll("&#39;", "'")
+        .replaceAll("&quot;", '"')
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">")
+        .replaceAll("&amp;", "&")
+    : undefined;
+
+async function streamLabelBinding(family: AuthorizationFamily): Promise<AssertionOutcome | undefined> {
+  const controls = family.controls;
+  if (!controls?.setLocalizedStreamLabel) return undefined;
+  const client = await oauth(family);
+  const labels = { en: "Saved fixture items", es: "Elementos de prueba guardados", FR: "Éléments de test enregistrés" };
+  const { stream } = await controls.setLocalizedStreamLabel(labels, "FR", "Fixture library");
+  const vectors = [["en-US", "en"], ["es-MX", "es"]] as const;
+  const results = await Promise.all(
+    vectors.map(async ([locale, tag]) => {
+      const pending = await client.direct([selection()], { ui_locales: locale });
+      const review = await decidingRun(() => reviewFrom(family, pending));
+      const response = await review.finish("approve", review.revision);
+      if (!callback(response, family.client)?.get("code")) return undefined;
+      return {
+        expected: { member: `streams[${stream}].display.label`, language: tag, text: labels[tag] },
+        shown: pageText(review.renderedHtml),
+        artifact: review.artifact?.declarationDisplayValues,
+        retained: (await review.retained())?.declarationDisplayValues,
+        revision: review.revision,
+        reading: review.semanticReview?.declarationTextBeyondNameAndStreamLabel,
+      };
+    })
+  );
+  const accepted = results.filter((row): row is NonNullable<typeof row> => row !== undefined);
+  const source = "Localized stream label in captured reviews, approval artifacts and retained consent";
+  const failure = (detail: string) => observed(source, false, "", detail);
+  const missing = (control: string, detail: string): AssertionOutcome => ({
+    outcome: "not-run",
+    reason: reason.fixture(control, detail),
+  });
+  for (const { shown, expected } of accepted) {
+    if (shown !== undefined && !shown.includes(expected.text)) {
+      return failure(`The owner review did not show ${expected.member} for ${expected.language}.`);
+    }
+  }
+  for (const surface of ["artifact", "retained"] as const) {
+    if (accepted.some((row) => row[surface] !== undefined)) {
+      for (const row of accepted) {
+        if (!row[surface]?.some((value) => isDeepStrictEqual(value, row.expected))) {
+          return failure(`The ${surface} did not bind ${row.expected.member} for ${row.expected.language} with its exact text.`);
+        }
+      }
+    }
+  }
+  const [first, second] = accepted;
+  if (first && second && first.revision === second.revision) {
+    return failure("The review revision did not move when only the shown stream label changed.");
+  }
+  if (accepted.length !== vectors.length) {
+    return { outcome: "inconclusive", reason: reason.rerun("Approve both stream-label variants to compare the revision.") };
+  }
+  if (accepted.some(({ shown }) => shown === undefined)) {
+    return missing("rendered-owner-review", "Captured owner reviews are needed for both approved stream labels.");
+  }
+  if (accepted.every(({ artifact }) => artifact === undefined)) {
+    return missing("approval-artifact-display-values", "The approval artifacts must expose the bound stream label.");
+  }
+  if (accepted.every(({ retained }) => retained === undefined)) {
+    return missing("retained-consent-evidence", "Retained consent evidence must expose the bound stream label.");
+  }
+  if (accepted.some(({ reading }) => reading === "more-shown")) {
+    return missing("declaration-display-values", "The owner review shows another declaration value these vectors do not vary.");
+  }
+  if (accepted.some(({ reading }) => reading !== "none")) {
+    return {
+      outcome: "not-run",
+      reason: reason.input(
+        INPUT.review("human-reading-of-declaration-text-beyond-name-and-stream-label"),
+        "Human reading of each approved final review page for declaration-authored text beyond the source name and requested stream label."
+      ),
+    };
+  }
+  return observed(source, true, "The shown stream label was bound in both records and the two approval revisions differed.", "");
+}
+
 function hasDirectionFor(html: string | undefined, authored: string): boolean {
   return [...(html ?? "").matchAll(ISOLATED_TEXT)].some(({ groups }) => {
     const isolated = groups?.directed ?? groups?.bdi ?? groups?.unicode;
@@ -2340,15 +2425,6 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // The shown side is the captured page itself: an accepted vector whose page was not captured, or whose page text does
     // not carry the label, has no independent witness of what the owner was shown (an adapter's own read of the review
     // model is the same copy the artifact and retained record come from).
-    const pageText = (html: string | undefined) =>
-      html?.trim()
-        ? renderedConsentText(html)
-            .replaceAll("&#39;", "'")
-            .replaceAll("&quot;", '"')
-            .replaceAll("&lt;", "<")
-            .replaceAll("&gt;", ">")
-            .replaceAll("&amp;", "&")
-        : undefined;
     const accepting = results.filter(({ accepted }) => accepted);
     const uncaptured = accepting.filter(({ renderedHtml }) => pageText(renderedHtml) === undefined);
     const pageLacks = accepting.filter(({ renderedHtml, expected }) => {
@@ -2449,7 +2525,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 "Human reading of each approved final review page (the run's pages folder): whether it shows declaration-authored text other than the source's display name. The source's name is the only value these vectors change."
               ),
             };
-    const revisionBinding: AssertionOutcome =
+    const nameBinding: AssertionOutcome =
       binding.outcome !== "pass"
         ? binding
         : sharedRevision.length > 0
@@ -2464,7 +2540,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 outcome: "inconclusive" as const,
                 reason: reason.rerun("Approvals under two different chosen labels are needed to see the review revision bind the label."),
               }
-            : eachShownValue(accepting.map(({ declarationText }) => declarationText));
+            : binding;
     // Core 2550: the AS does not reject a request solely because a requested language is unsupported. An entry that
     // refused a request whose tags are all well formed refused it for its language. An entry's refusal of a malformed tag
     // falls under Core 1073 ("The AS ignores each tag it cannot parse"), which has no numbered record: it is kept as
@@ -2521,6 +2597,27 @@ export const AUTHORIZATION_REVIEW_CASES = [
       "FR",
       (await discovery(family)).ui_locales_supported
     );
+    const streamBinding = await streamLabelBinding(family).catch((error: unknown): AssertionOutcome => {
+      if (error instanceof ProductAnswer || isStop(error)) {
+        return {
+          outcome: "inconclusive",
+          reason: reason.rerun("The stream-label arm did not reach two comparable owner approvals."),
+        };
+      }
+      return {
+        outcome: "error",
+        reason: reason.suiteError("The suite could not complete the independent stream-label arm."),
+      };
+    });
+    const readings = accepting.map(({ declarationText }) => declarationText);
+    const revisionBinding =
+      streamBinding?.outcome === "fail"
+        ? streamBinding
+        : nameBinding.outcome !== "pass"
+          ? nameBinding
+          : readings.some((reading) => reading === "more-shown") && streamBinding
+            ? streamBinding
+            : eachShownValue(readings);
     return {
       byRecord: {
         ...Object.fromEntries(LOCALIZED_DISPLAY_RECORDS.map((id) => [id, language])),

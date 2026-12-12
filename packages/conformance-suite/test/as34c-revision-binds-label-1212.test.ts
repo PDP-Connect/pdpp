@@ -60,10 +60,108 @@ test("AS-34c rests on the name's binding only where a reader found no other decl
   assert.deepEqual(await outcomes(reading("name-only")), { "AS-34c": "pass", "7.2-12": "pass" });
 });
 
-test("AS-34c is not run when the page shows declaration values these vectors do not change", async () => {
-  assert.deepEqual(await outcomes(reading("more-shown")), { "AS-34c": "not-verified", "7.2-12": "pass" });
+function withoutStreamControl(base: AuthorizationFamily): AuthorizationFamily {
+  const source = base.controls;
+  assert.ok(source);
+  const { setLocalizedStreamLabel: _omitted, ...controls } = source;
+  return { ...base, controls };
+}
+
+test("AS-34c is not run for a multi-value name review if the stream control is missing", async () => {
+  const result = await outcomes(withoutStreamControl(reading("more-shown")));
+  assert.deepEqual(result, { "AS-34c": "not-verified", "7.2-12": "pass" });
 });
 
 test("AS-34c is not run, never passed, when no reading of the page is recorded", async () => {
   assert.deepEqual(await outcomes(reading(undefined)), { "AS-34c": "not-verified", "7.2-12": "pass" });
+});
+
+type Review = NonNullable<Awaited<ReturnType<NonNullable<AuthorizationFamily["review"]>>>>;
+const isStream = (row: { readonly member: string }) => row.member.endsWith(".display.label");
+
+function streamArm(change: (review: Review) => Review, nameReading: "name-only" | "more-shown" = "more-shown"): AuthorizationFamily {
+  const base = reading(nameReading);
+  const { review } = base;
+  assert.ok(review);
+  return {
+    ...base,
+    async review(...args) {
+      const observed = await review(...args);
+      return observed?.artifact?.declarationDisplayValues?.some(isStream) ? change(observed) : observed;
+    },
+  };
+}
+
+test("AS-34c passes a shown and independently bound stream label", async () => {
+  assert.deepEqual(await outcomes(streamArm((observed) => observed)), { "AS-34c": "pass", "7.2-12": "pass" });
+});
+
+test("AS-34c fails a revision that ignores the stream label even though both records bind it", async () => {
+  const result = await outcomes(streamArm((observed) => ({
+    ...observed,
+    revision: "one-revision-for-every-stream-label",
+    finish: (decision) => observed.finish(decision, observed.revision),
+  })));
+  assert.deepEqual(result, { "AS-34c": "fail", "7.2-12": "pass" });
+});
+
+function dropFromArtifact(observed: Review): Review {
+  const artifact = observed.artifact;
+  assert.ok(artifact);
+  return {
+    ...observed,
+    artifact: { ...artifact, declarationDisplayValues: artifact.declarationDisplayValues?.filter((row) => !isStream(row)) ?? [] },
+  };
+}
+
+for (const [label, change] of [
+  ["missing from the approval artifact", dropFromArtifact],
+  ["missing from retained consent", (observed: Review): Review => ({
+    ...observed,
+    retained: async () => {
+      const retained = await observed.retained();
+      return retained && {
+        ...retained,
+        declarationDisplayValues: retained.declarationDisplayValues?.filter((row) => !isStream(row)) ?? [],
+      };
+    },
+  })],
+  ["tagged with the wrong language", (observed: Review): Review => {
+    const artifact = observed.artifact;
+    assert.ok(artifact);
+    return {
+      ...observed,
+      artifact: {
+        ...artifact,
+        declarationDisplayValues: artifact.declarationDisplayValues?.map((row) =>
+          isStream(row) ? { ...row, language: "unsupported" } : row
+        ) ?? [],
+      },
+    };
+  }],
+  ["absent from the captured review", (observed: Review): Review => ({
+    ...observed,
+    renderedHtml: (observed.renderedHtml ?? "").replaceAll(/<p data-kind="declared-stream-label"[^>]*>.*?<\/p>/gu, ""),
+  })],
+] as const) {
+  test(`AS-34c fails when the stream label is ${label}`, async () => {
+    assert.equal((await outcomes(streamArm(change)))["AS-34c"], "fail");
+  });
+}
+
+for (const value of ["more-shown", undefined] as const) {
+  test(`AS-34c does not pass with additional or unread declaration text: ${String(value)}`, async () => {
+    const family = streamArm((observed) => {
+      const { declarationTextBeyondNameAndStreamLabel: _old, ...rest } = observed.semanticReview ?? {};
+      return {
+        ...observed,
+        semanticReview: value === undefined ? rest : { ...rest, declarationTextBeyondNameAndStreamLabel: value },
+      };
+    });
+    assert.equal((await outcomes(family))["AS-34c"], "not-verified");
+  });
+}
+
+test("an observed stream-label failure wins over a name-only reading", async () => {
+  assert.deepEqual(await outcomes(streamArm(dropFromArtifact, "name-only")), { "AS-34c": "fail", "7.2-12": "pass" });
 });

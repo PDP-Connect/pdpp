@@ -331,6 +331,8 @@ export interface SelectionReviewTerms {
   readonly coreEnforcedConditions?: readonly string[];
   /** Exact rendered declaration member and language attributed to the value by the AS (null for none). */
   readonly declarationLabel?: DeclarationLabel;
+  /** Each exact declaration display member, language and text bound or recorded on this surface. */
+  readonly declarationDisplayValues?: readonly DeclarationLabel[];
   /** Statements visible on this surface before opening any explanation. Omit when unobservable. */
   readonly disclosureStatements?: readonly DisclosureStatement[];
   /** Declaration display values that retained consent evidence records from earlier consent steps. */

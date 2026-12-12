@@ -78,6 +78,8 @@ export interface AuthorizationReview {
      * preset or view labels and meanings (Core 2550, AS item 34). `name-only` means the name is the only such value.
      */
     readonly declarationText?: "name-only" | "more-shown" | null;
+    /** Independent reading: is other declaration text shown besides the name and requested stream label? */
+    readonly declarationTextBeyondNameAndStreamLabel?: "none" | "more-shown" | null;
     readonly independentRecipient?: {
       readonly preventionPromised: boolean;
       readonly restrictionShown: boolean;
@@ -178,6 +180,15 @@ export interface AuthorizationControls extends FamilyControls {
    * supplies them (Core "Display language"). A target without it is judged on the declaration it already carries.
    */
   readonly setLocalizedDeclarationName?: (names: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>;
+  /**
+   * Publish one declaration with a plain source name and a language map for the requested stream's label.
+   * Resolves to the stream whose label was published.
+   */
+  readonly setLocalizedStreamLabel?: (
+    labels: Readonly<Record<string, string>>,
+    defaultLanguage: string,
+    name: string
+  ) => Promise<{ readonly stream: string }>;
   readonly setEligibility: (eligibility: OwnerEligibility) => Promise<void>;
   readonly setIdentifierElection?: (clientId: string, election: IdentifierElection) => Promise<boolean>;
   /**

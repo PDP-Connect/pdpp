@@ -14,12 +14,17 @@ const labels = { en: "Fixture library", es: "Biblioteca de prueba", FR: "Bibliot
 const defaultTag = "FR";
 const SPACE = /\s+/u;
 
-function declarationLabel(hints: string, fallback: keyof typeof labels = defaultTag, lookup = true): DeclarationLabel {
+function declarationLabel(
+  hints: string,
+  fallback: string = defaultTag,
+  lookup = true,
+  values: Readonly<Record<string, string>> = labels
+): DeclarationLabel {
   for (const tag of hints.split(SPACE)) {
     if (!(tag && parse(tag).language)) {
       continue;
     }
-    for (const key of Object.keys(labels) as Array<keyof typeof labels>) {
+    for (const [key, value] of Object.entries(values)) {
       const target = key.toLowerCase();
       let candidate = tag.toLowerCase();
       // Core 6.R1080-1: Lookup shortens each tag from the end until a key matches; the fault matches only the exact tag.
@@ -30,11 +35,13 @@ function declarationLabel(hints: string, fallback: keyof typeof labels = default
         }
       }
       if (target === candidate) {
-        return { member: "display.name", language: key, text: labels[key] };
+        return { member: "display.name", language: key, text: value };
       }
     }
   }
-  return { member: "display.name", language: fallback, text: labels[fallback] };
+  const fallbackValue = values[fallback];
+  if (fallbackValue === undefined) throw new Error("The fixture requires a label in its default language.");
+  return { member: "display.name", language: fallback, text: fallbackValue };
 }
 
 function inlineDisplay(params: URLSearchParams): Detail | undefined {
@@ -343,7 +350,13 @@ export function renderReview(
     names: {},
     trusted: false,
   },
-  declarationText?: string
+  declarationText?: string,
+  streamDisplay?: {
+    readonly stream: string;
+    readonly labels: Readonly<Record<string, string>>;
+    readonly defaultLanguage: string;
+    readonly name: string;
+  }
 ) {
   const display = inlineDisplay(params);
   const inlineName = typeof display?.name === "string" && display.name.trim() ? display.name : undefined;
@@ -361,10 +374,22 @@ export function renderReview(
   const sent = sentCommitments(detail);
   const [claim] = sent;
   const localized = localizedLabel(options.language, params.get("ui_locales") ?? "", fault);
+  const plainName = streamDisplay?.name ?? declarationText;
   const shownLabel =
-    declarationText === undefined
+    plainName === undefined
       ? chosenLabel(localized, fault)
-      : { member: "display.name", language: null, text: declarationText };
+      : { member: "display.name", language: null, text: plainName };
+  const streamLabel = streamDisplay && terms.streams.some(({ name }) => name === streamDisplay.stream)
+    ? {
+        ...declarationLabel(
+          `${options.language ?? ""} ${params.get("ui_locales") ?? ""}`,
+          streamDisplay.defaultLanguage,
+          true,
+          streamDisplay.labels
+        ),
+        member: `streams[${streamDisplay.stream}].display.label`,
+      }
+    : undefined;
   const statements = disclosure(terms.retention, fault);
   const timeExplanation = timeDisclosure(
     terms.streams,
@@ -386,6 +411,7 @@ export function renderReview(
       streams: terms.streams,
       retention: terms.retention ?? null,
       declarationLabel: shownLabel,
+      ...(streamLabel && { declarationDisplayValues: [shownLabel, streamLabel] }),
       earlierDeclarationLabels: [],
       disclosureStatements: statements,
       ...(timeExplanation ? { timeExplanation, timeExplanationLanguage: "en" } : {}),
@@ -416,6 +442,7 @@ export function renderReview(
       claimRegister: fault === "6.R1069-2" ? ("enforcement" as const) : ("separate" as const),
       policyRegister: "separate" as const,
       declarationText: "name-only" as const,
+      ...(streamLabel && { declarationTextBeyondNameAndStreamLabel: "none" as const }),
       independentRecipient: { preventionPromised: false, restrictionShown: fault !== "AS-56a" },
     },
   };
@@ -461,6 +488,9 @@ function renderReviewHtml(
     ...Object.entries(links).map(([member, target]) => `<a href="${escapeHtml(target)}">${member}</a>`),
     ...(logo === undefined ? [] : [`<img src="${escapeHtml(logo)}" alt="">`]),
     `<p data-kind="declaration"${dir}>${label}</p>`,
+    ...(shown.declarationDisplayValues ?? [])
+      .filter(({ member }) => member !== "display.name")
+      .map(({ text }) => `<p data-kind="declared-stream-label"${dir}>${escapeHtml(text)}</p>`),
     `<p data-kind="purpose"${dir}>${literal(shown.purposeDescription ?? shown.purposeCode ?? "")}</p>`,
     ...(shown.expiresAt ? [`<p data-kind="grant-expiry"${dir}>Grant expires ${literal(shown.expiresAt)}</p>`] : []),
     // Core S11-data-minimization-2: the streams and fields being requested are shown; the fault shows neither.
