@@ -8,6 +8,10 @@ import type { AssertionPlanItem } from "../report/result.ts";
 import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
 import { OBSERVED_CLIENT_CONSENT_CASES } from "./observed-client-consent.ts";
+import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflict.ts";
+import { DECLARATION_REVISION_CASE } from "./resource-family-declaration-revision.ts";
+import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
+import { FAILURE_PROBE_CASES } from "./resource-family-failure-probes.ts";
 import { withTargetInputs } from "./target-inputs.ts";
 import { NOTEST_N2_05_CASES } from "./resource-canonical-clamp-warning.ts";
 
@@ -23,6 +27,10 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...OBSERVED_CLIENT_CONSENT_CASES,
   ],
   resources: [
+    DECLARATION_REVISION_CASE,
+    EVIDENCE_PROFILE_SHAPE_CASE,
+    APPEND_ONLY_CONFLICT_CASE,
+    ...FAILURE_PROBE_CASES,
     ...NOTEST_N2_05_CASES,
   ],
   sourceArtifacts: [
