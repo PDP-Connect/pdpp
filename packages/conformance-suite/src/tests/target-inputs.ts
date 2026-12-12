@@ -15,8 +15,6 @@ import { INPUT, reason } from "../report/verdict.ts";
 // Each input names the adapter member that supplies it, and the case that reads that member. Where the suite defines no
 // member yet, the input says so: the target cannot supply it until the suite does.
 const NO_MEMBER = "The suite's target adapter defines no member for this yet";
-const PRE_UPGRADE_STATE =
-  "The lifecycle deployment adapter's issueLegacyFamily and upgradeFamilies members (Core 2743, On upgrade), which AS-21/upgrade-requires-fresh-consent-for-unlinked-family reads; this token case does not read them yet. It needs a bearer issued before the upgrade, to present after it.";
 const SEPARATED_INTROSPECTION =
   "Authenticated resource-server introspection captures from the target adapter's separatedIntrospectionFixture member: the suite introspects as a client, which must not receive instance bindings.";
 const COLLECTION_TIMELINE =
@@ -67,11 +65,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       "resources.openCollectionTimeline",
       `Two collections run in a known order. ${COLLECTION_TIMELINE}`
     ),
-  },
-  "AS-20/token-family-no-single-use-refresh-token": {
-    "S10-token-security-20": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
-    "S10-token-security-21a": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
-    "S10-token-security-21b": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
   },
   "8.L1995a/token-family-introspection-response-members": {
     "AS-18a": reason.control("resources.separatedIntrospectionFixture", SEPARATED_INTROSPECTION),

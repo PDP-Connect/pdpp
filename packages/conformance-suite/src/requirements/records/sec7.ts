@@ -2894,7 +2894,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1806,
     level: "must",
     role: "authorization-server",
-    evidenceMethod: "isolated-control",
+    evidenceMethod: "signed-statement",
     text: "The approved grant identifier set and client binding MUST be fixed in the approval artifact and retained consent evidence.",
     trigger: { kind: "unconditional" },
   },
@@ -3361,7 +3361,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     leadInLine: 1812,
     level: "normative-statement",
     role: "authorization-server",
-    evidenceMethod: "isolated-control",
+    evidenceMethod: "signed-statement",
     text: "Once the AS shows the owner a time by which processing stops, no processing authority it returned before or returns after may permit processing past that time.",
     trigger: {
       kind: "core-condition",
