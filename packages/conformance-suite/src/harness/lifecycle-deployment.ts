@@ -198,6 +198,11 @@ export interface LifecyclePackageFixture {
 }
 
 export interface RecoveryReview {
+  /**
+   * The owner's own read of the review page, with its request. A verdict about what the page shows cites it, so the
+   * exchange it rests on is the page read and not the request that opened the review.
+   */
+  readonly exchange?: CapturedExchange;
   readonly grants: readonly {
     readonly grantId: string;
     readonly clientId: string;
