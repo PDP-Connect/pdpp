@@ -339,6 +339,21 @@ test("the raw key scan names only language maps that repeat a key, and honours e
   assert.deepEqual(repeatedLanguageKeyPointers(JSON.stringify(sourceDeclaration())), []);
 });
 
+test("consent-time types are checked even with unknown schema annotations", () => {
+  const annotations = { x_pdpp_role: "event_time", "connector-metadata": { type: "integer" } };
+  const valid = checkDeclaration(
+    declarationWithConsentTime({ type: ["string", "null"], format: "date-time", ...annotations })
+  );
+  assert.equal(valid.status, "pass");
+  assert.equal(declarationEvidence(valid).find(({ clause_id }) => clause_id === "5.3-5")?.result, "pass");
+
+  const invalid = checkDeclaration(declarationWithConsentTime({ type: ["integer", "null"], ...annotations }));
+  assert.equal(invalid.status, "fail");
+  assert.deepEqual(declarationEvidence(invalid).find(({ clause_id }) => clause_id === "5.3-5")?.issue_codes, [
+    "invalid-consent-time-field",
+  ]);
+});
+
 test("source consent-time declaration requires evidence that the field is string or nullable string", () => {
   for (const [property, code] of [
     [{ format: "date" }, "unverified-consent-time-type"],

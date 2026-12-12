@@ -364,10 +364,15 @@ function resolveConsentTimeSchemas(candidates: Iterable<unknown>, resolveReferen
   return { schemas, hasReference };
 }
 
+interface RecordSchemaInspection {
+  readonly hasUnresolvedKeywords: (schema: Record<string, unknown>) => boolean;
+  readonly resolveReference: (reference: string) => unknown;
+}
+
 function checkConsentTime(
   { consent_time_field: field, schema: record }: Stream,
   path: string,
-  resolveReference: ((reference: string) => unknown) | undefined
+  inspection: RecordSchemaInspection | undefined
 ) {
   if (field === undefined) {
     return { status: "pass", consentTime: undefined } as const;
@@ -382,14 +387,14 @@ function checkConsentTime(
     return invalidFormat;
   }
   const unverified = { status: "not-tested", issue: { path, code: "unverified-consent-time-schema" } } as const;
-  const resolved = resolveReference && resolveConsentTimeSchemas(consentTimeSchemas(record, field), resolveReference);
-  if (resolved === undefined) {
+  if (inspection === undefined) {
+    return unverified;
+  }
+  const resolved = resolveConsentTimeSchemas(consentTimeSchemas(record, field), inspection.resolveReference);
+  if (resolved === undefined || resolved.schemas.some(inspection.hasUnresolvedKeywords)) {
     return unverified;
   }
   const { schemas, hasReference } = resolved;
-  if (schemas.some((schema) => Object.keys(schema).some((key) => !simpleConsentTimeKeywords.has(key)))) {
-    return unverified;
-  }
 
   const typeSets = schemas
     .map((schema) => schema.type)
@@ -513,14 +518,24 @@ function checkRecordSchema(schema: Record<string, unknown>, path: string) {
         return undefined;
       }
     };
+    const inspection: RecordSchemaInspection = {
+      resolveReference,
+      hasUnresolvedKeywords(property) {
+        // JSON Schema 2020-12 §4.3.1 treats unknown keywords as annotations.
+        // Keep known constraints and dialect changes outside this projection.
+        return Object.keys(property).some(
+          (key) => !simpleConsentTimeKeywords.has(key) && (key === "$schema" || typeof ajv.getKeyword(key) === "object")
+        );
+      },
+    };
     if (rootTypeExcludesObjects(schema)) {
       return {
         status: "not-tested",
         issue: { path, code: "stream-schema-excludes-objects" },
-        resolveReference,
+        inspection,
       } as const;
     }
-    return { status: "pass", validate, resolveReference } as const;
+    return { status: "pass", validate, inspection } as const;
   } catch {
     // Compilation can fail on a schema this validator cannot evaluate, even
     // though the metaschema passed. Never fetch a missing schema.
@@ -594,7 +609,7 @@ export function checkDeclaration(value: unknown, options: DeclarationCheckOption
   }
   for (const [index, member] of value.streams.entries()) {
     const schema = checkRecordSchema(member.schema, `/streams/${index}/schema`);
-    const time = checkConsentTime(member, `/streams/${index}/consent_time_field`, schema.resolveReference);
+    const time = checkConsentTime(member, `/streams/${index}/consent_time_field`, schema.inspection);
     for (const check of [time, schema]) {
       if (check.status === "fail") {
         issues.push(check.issue);
