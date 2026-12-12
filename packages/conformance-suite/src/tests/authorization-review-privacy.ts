@@ -340,6 +340,66 @@ function archivedComparison(capture: AuthorizationPrivacyArchive["observations"]
     : notRun(reason.fixture("matched-authorization-privacy-captures", MATCHED_CAPTURE_INPUT));
 }
 
+/**
+ * Core 1228: the AS MUST NOT disclose the owner-facing ineligibility explanation to the client. The duty has a premise:
+ * an explanation exists. A pass therefore needs a non-empty explanation captured on the owner's surface during the
+ * ineligible review and the client's own answer after it; without them nothing was there to disclose and the case is
+ * Not run. The explanation is searched for in every client transcript as written, JSON-escaped, percent-encoded and
+ * form-encoded (a redirect's query encodes a space as "+").
+ */
+export function explanationWithheld(fixture: AuthorizationPrivacyFixture | null | undefined): CaseVerdict {
+  const boundary = fixture?.reviewBoundary;
+  if (!boundary) {
+    return notRun(
+      reason.control(
+        "owner-review",
+        "Requires paired chronological owner and client captures from ordinary synthetic interactive authorization."
+      )
+    );
+  }
+  const { declined, ineligible } = boundary;
+  const explained = ineligible.findIndex(
+    (event) => event.kind === "owner-eligibility-explained" && event.text.trim().length > 0
+  );
+  const explanations = ineligible.flatMap((event) =>
+    event.kind === "owner-eligibility-explained" && event.text.trim() ? [event.text.trim()] : []
+  );
+  const answeredAfter = explained >= 0 && ineligible.slice(explained + 1).some((event) => event.kind === "client");
+  if (!(ordered(ineligible) && explanations.length > 0 && answeredAfter)) {
+    return notRun(
+      reason.fixture(
+        "owner-eligibility-explanation",
+        "A non-empty owner-facing ineligibility explanation captured during the owner's review, followed by the client's own answer."
+      )
+    );
+  }
+  const transcripts = [
+    ...[...declined, ...ineligible].flatMap((event) => (event.kind === "client" ? [event.transcript] : [])),
+    ...(fixture?.declined ? [fixture.declined] : []),
+    ...(fixture?.ineligible ? [fixture.ineligible] : []),
+  ];
+  const spellings = (text: string) => [
+    ...new Set([
+      text,
+      JSON.stringify(text).slice(1, -1),
+      encodeURIComponent(text),
+      new URLSearchParams({ x: text }).toString().slice(2),
+    ]),
+  ];
+  const disclosed = transcripts.some((transcript) => {
+    const captured = JSON.stringify(transcript);
+    return explanations.some((text) => spellings(text).some((form) => captured.includes(JSON.stringify(form).slice(1, -1))));
+  });
+  if (disclosed) {
+    return fail("The owner-facing eligibility explanation appeared in a client-visible transcript.");
+  }
+  if (transcripts.some(usedAdapterCorrelation)) {
+    return suiteError(PRIVACY_CORRELATION_INPUT);
+  }
+  // The explanation itself is not published: a pass says only that it was captured and found in no client transcript.
+  return pass();
+}
+
 export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
   {
     caseId: "AS-55/published-privacy-inventory-identifies-unobserved-paths",
@@ -568,6 +628,17 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       return [eligible, ineligible, withHint].some(usedAdapterCorrelation)
         ? suiteError(PRIVACY_CORRELATION_INPUT)
         : pass();
+    },
+  },
+  {
+    requirementId: "AS-52",
+    caseId: "AS-52/owner-eligibility-explanation-withheld-from-client",
+    assertion:
+      "The owner-facing explanation of a private ineligibility, captured during the owner's review, appears in no client-visible response, header, redirect or transaction state of either paired flow.",
+    observation: { kind: "adapter-observed" },
+    async run({ adapter }) {
+      const fixture = await decidingRun(async () => await adapter.authorizationPrivacyFixture?.());
+      return explanationWithheld(fixture);
     },
   },
 ];

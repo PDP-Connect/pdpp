@@ -33,6 +33,7 @@ import {
   discovery,
   entryPointsOf,
   exchangeEvidence,
+  issuerBoundMetadata,
   nonDecision,
   oauth,
   observeDeferral,
@@ -883,8 +884,24 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
             "6.8-2": withExchangeEvidence(noSubstitution, evidence),
             // Core 1144 has two halves, both seen here: what the AS advertises (no unregistered permission, and a
             // non-empty list stays Not run until each advertised permission's contract is observed) and what it grants
-            // (no unsupported permission probe ends in a grant).
-            "6.8-3": withExchangeEvidence(combineOutcomes([advertisement, noSubstitution]), evidence),
+            // (no unsupported permission probe ends in a grant). "Advertises nothing" is a reading of the issuer's own
+            // metadata object: a reply that did not decode to an object bound to the assessed issuer shows no
+            // advertisement at all, so the advertise half is Not run, never a default pass.
+            "6.8-3": withExchangeEvidence(
+              combineOutcomes([
+                issuerBoundMetadata(metadata, family.metadataUrl)
+                  ? citingMetadata(advertisement, metadata)
+                  : {
+                      outcome: "not-run" as const,
+                      reason: reason.fixture(
+                        "issuer-metadata-binding",
+                        "RFC 8414 metadata that decodes to a JSON object whose issuer derives the assessed metadata URL"
+                      ),
+                    },
+                noSubstitution,
+              ]),
+              evidence
+            ),
             ...processingAbsenceOutcomes(metadata, closed.outcome === "pass", evidence),
           },
         };

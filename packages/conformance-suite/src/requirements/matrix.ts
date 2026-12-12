@@ -4374,9 +4374,9 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-53/declining-required-stream-refuses-detail",
-      "AS-53/unmet-required-field-minimum-denies",
-      "AS-53/unmet-required-time-minimum-denies",
+      "AS-53/declining-required-stream-issues-nothing",
+      "AS-53/unmet-required-field-minimum-issues-nothing",
+      "AS-53/unmet-required-time-minimum-issues-nothing",
     ],
     gapNote:
       "Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority.",
@@ -4398,7 +4398,7 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-52/private-review-finishes-before-client-denial",
+      "AS-52/owner-eligibility-explanation-withheld-from-client",
       "AS-54/private-ineligibility-looks-like-owner-decline",
     ],
     gapNote:
@@ -5663,9 +5663,9 @@ const SECTION_6: readonly ClauseEntry[] = [
       },
     },
     caseIds: [
-      "AS-53/declining-required-stream-refuses-detail",
-      "AS-53/unmet-required-field-minimum-denies",
-      "AS-53/unmet-required-time-minimum-denies",
+      "AS-53/declining-required-stream-issues-nothing",
+      "AS-53/unmet-required-field-minimum-issues-nothing",
+      "AS-53/unmet-required-time-minimum-issues-nothing",
     ],
     gapNote:
       "Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority.",
