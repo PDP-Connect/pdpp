@@ -11,7 +11,7 @@ import { deploymentCase } from "../src/tests/lifecycle-case.ts";
 import { OWNER_ENDING_CASES } from "../src/tests/owner-lifecycle-ending.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import { lacking } from "./fixtures/lacking.ts";
-import { legacyOutcomeName, missingInputOf } from "./legacy-outcome-kit.ts";
+import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const DIGEST = "a".repeat(64);
 const NO_RELEASE = /supplied fixture.*not the deployed product/u;
@@ -58,26 +58,27 @@ async function tokenCase(prefix: string, record: string, evidence: CapturedToken
   return chosen;
 }
 
-test("AS-8 distinguishes complete offline lifecycle observations from one revocation or an observed contradiction", async () => {
+// 0036125218 made AS-8 judge revocation from the case's own introspection before and after an owner revocation, and
+// stopped it reading lifecycle observations the deployment supplied. Supplied observations can therefore neither pass
+// nor fail AS-8; without the owner revocation control the case stays Not run and names that control.
+test("AS-8 is not decided by supplied lifecycle observations, whatever they report", async () => {
   const closed = closedLifecycle();
-  assert.equal((await tokenCase("AS-8", "AS-8", closed)).outcome, "pass");
   const one = { revokedAccess: closed.revokedAccess };
-  assert.equal((await tokenCase("AS-8", "S10-revocation-20", one)).outcome, "pass");
-  const incomplete = await tokenCase("AS-8", "AS-8", one);
-  assert.equal(legacyOutcomeName(incomplete.outcome), "not-verified");
-  assert.ok(missingInputOf(incomplete).toLowerCase().includes("refresh"));
-  assert.equal(
-    legacyOutcomeName((await tokenCase("AS-8", "AS-8", { ...closed, expiredAccess: ending(503, true) })).outcome),
-    "not-verified"
-  );
-  assert.equal((await tokenCase("AS-8", "AS-8", { ...one, revokedRefresh: ending(200, true) })).outcome, "fail");
-  const companion = {
-    kind: "declared",
-    coveredGrants: 2,
-    allCoveredGrantsEnded: true,
-    status: ending(200, true),
-  } as const;
-  assert.equal((await tokenCase("AS-8", "AS-8", { ...closed, companion })).outcome, "fail");
+  const companion = { kind: "declared", coveredGrants: 2, allCoveredGrantsEnded: true, status: ending(200, true) } as const;
+  for (const evidence of [
+    closed,
+    one,
+    { ...closed, expiredAccess: ending(503, true) },
+    { ...one, revokedRefresh: ending(200, true) },
+    { ...closed, companion },
+  ]) {
+    for (const record of ["AS-8", "S10-revocation-20"]) {
+      // biome-ignore lint/performance/noAwaitInLoops: each offline observation is classified on its own.
+      const outcome = await tokenCase("AS-8", record, evidence);
+      assert.equal(outcome.outcome, "not-run", record);
+      assert.equal(outcome.reason.code, "control:tokens.controls.endGrant", record);
+    }
+  }
 });
 
 test("only a read-window observation at least one second past reported exp can contradict a fractional deadline", async () => {
