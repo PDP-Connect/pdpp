@@ -55,6 +55,7 @@ test("a product that never answers HTTP 429 in a bounded burst is Not applicable
       if (result.outcome === "not-applicable") {
         assert.equal(result.condition.coreLine, 2431);
         assert.ok(result.evidence.some(({ observation }) => observation.includes("none was answered HTTP 429")));
+        assert.ok(result.evidence.some(({ source }) => source.startsWith("Core 1739")));
       }
     }
   } finally {
