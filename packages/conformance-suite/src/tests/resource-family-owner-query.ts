@@ -28,6 +28,15 @@ import {
   rows,
 } from "./resource-family-kit.ts";
 
+export function markOwnerSubjectAxisUnobserved(probe: Pick<Observation, "lacks">): void {
+  probe.lacks(
+    reason.fixture(
+      "owner-subject-scope-statement",
+      "An independently established second owner subject, or a pinned statement of why this deployment can only serve one owner subject."
+    )
+  );
+}
+
 type Query = Record<string, string>;
 type Inspect = (probe: OwnerProbe) => Promise<void>;
 
@@ -412,11 +421,7 @@ const ownerScope: Inspect = async (probe) => {
       reason.fixture("seeded-owner-witness-differs-only", `A seeded owner witness that differs only in ${unarranged[0]}`)
     );
     await decidingRun(exchange);
-    probe.expect(
-      true,
-      "The second-subject leg does not apply (single-owner-subject): the recorded owner-credential exchange takes only a source and returns one bearer, so the owner has one subject and no second subject to name.",
-      ""
-    );
+    markOwnerSubjectAxisUnobserved(probe);
   }
   const local = await probe.list(stream, {}, insideToken);
   const controls = await Promise.all(
