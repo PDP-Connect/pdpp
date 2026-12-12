@@ -18,6 +18,7 @@ import {
   grantsOf,
   Observation,
   object,
+  observeLeg,
   resourceDecision,
   servedHandle,
 } from "./resource-family-kit.ts";
@@ -185,6 +186,122 @@ function judgeFollowingSession(
   }
 }
 
+const OWNER_SETUP_ROW = "Owner sync order setup";
+const OWNER_ORDER_ROW = "Owner sync order witness";
+
+/**
+ * Core 2245: `changes_since` always uses the instance, then canonical-key order for records and tombstones. A client
+ * grant over two instances may be refused (Core 1398), so the owner's own scope, which covers the two instances the
+ * owner holds, is the sync context. Four keys are written in both instances; after the owner's checkpoint two are
+ * removed and two are written again, so the next session carries four tombstones and four records that interleave
+ * under a key-major or a records-first order and only fall in one sequence under the instance, then key order.
+ */
+async function observeOwnerSyncOrder(family: ResourcesFamily): Promise<AssertionOutcome> {
+  const { records, instances, streams } = family.fixture.cast;
+  const observed = new Observation("Owner sync session over two authorized instances", true);
+  return await observeLeg(observed, async () => {
+    const token = needed(
+      family.ownerToken,
+      reason.control("resources.ownerToken", "An owner bearer for the owner sync order probe")
+    );
+    const authorized = family.fixture.ownerAuthorizedInstances?.[streams.primary];
+    needed(
+      authorized?.includes(instances.first) && authorized.includes(instances.second) ? authorized : undefined,
+      reason.fixture(
+        "two-independently-authorized-owner-instance",
+        "Two independently authorized owner instance handles for the stream"
+      )
+    );
+    const write = needed(
+      family.controls?.write,
+      reason.control("resources.controls.write", "Write control for the synthetic sync fixture")
+    );
+    const path = `/streams/${streams.primary}/records`;
+    const keys = ["a", "b", "c", "d"].map((suffix) => `${records.added}-owner-order-${suffix}`);
+    const [removed, rewritten] = [keys.slice(0, 2), keys.slice(2)] as const;
+    const both = [instances.first, instances.second];
+    const upsert = async (id: string, title: string, instanceId: string) =>
+      await write({ kind: "upsert", stream: streams.primary, instanceId, id, data: { id, title } });
+    const remove = async (id: string, instanceId: string) =>
+      await write({ kind: "remove", stream: streams.primary, instanceId, id });
+    // One owner session read to its terminal page, every page kept.
+    const session = async (since: string): Promise<readonly PdppResponse[] | undefined> => {
+      const pages: PdppResponse[] = [];
+      let cursor: string | undefined;
+      for (let index = 0; index < 25; index += 1) {
+        // biome-ignore lint/performance/noAwaitInLoops: each page needs the cursor of the page before it.
+        const page = await observed.get(family, path, {
+          token,
+          query: { changes_since: since, limit: "100", order: "desc", ...(cursor && { cursor }) },
+        });
+        if (!decodedListReply(page)) {
+          observed.unresolved("A decoded page of the owner's sync session");
+          return undefined;
+        }
+        pages.push(page);
+        if (object(page.json).has_more === false) {
+          return pages;
+        }
+        const next = object(page.json).next_cursor;
+        if (typeof next !== "string") {
+          observed.unresolved("A continuation cursor on a sync page that has more");
+          return undefined;
+        }
+        cursor = next;
+      }
+      observed.unresolved("The terminal page of the owner's sync session");
+      return undefined;
+    };
+    for (const id of removed) {
+      for (const instanceId of both) {
+        // biome-ignore lint/performance/noAwaitInLoops: fixture writes advance the same store's revisions in order.
+        await upsert(id, OWNER_SETUP_ROW, instanceId);
+      }
+    }
+    const before = await session("beginning");
+    const checkpoint = before && object(before.at(-1)?.json).next_changes_since;
+    if (typeof checkpoint !== "string") {
+      observed.unresolved("A terminal owner session with its resume token");
+      return;
+    }
+    for (const id of removed) {
+      for (const instanceId of both) {
+        // biome-ignore lint/performance/noAwaitInLoops: fixture writes advance the same store's revisions in order.
+        await remove(id, instanceId);
+      }
+    }
+    for (const id of rewritten) {
+      for (const instanceId of both) {
+        // biome-ignore lint/performance/noAwaitInLoops: fixture writes advance the same store's revisions in order.
+        await upsert(id, OWNER_ORDER_ROW, instanceId);
+      }
+    }
+    const after = await session(checkpoint);
+    if (!after) {
+      return;
+    }
+    const expected = keys
+      .flatMap((id) => both.map((instance_id) => ({ instance_id, id })))
+      .sort((a, b) => compareCodePoints(b.instance_id, a.instance_id) || compareCodePoints(b.id, a.id));
+    const seen = after
+      .flatMap(dataOf)
+      .filter((row) => expected.some(({ id, instance_id }) => row.id === id && row.instance_id === instance_id));
+    observed.expect(
+      matchesSyncOrder(seen, expected) &&
+        seen.every((row) => (row.deleted === true) === removed.includes(String(row.id))),
+      "The owner's resumed session listed each tombstone and record by instance, then canonical key.",
+      "The owner's resumed session did not order its records and tombstones by instance, then canonical key.",
+      after
+    );
+    for (const id of rewritten) {
+      for (const instanceId of both) {
+        // biome-ignore lint/performance/noAwaitInLoops: the witness rows are removed in order so a rerun starts clean.
+        await remove(id, instanceId);
+      }
+    }
+  });
+}
+
 /** The case's own per-record observation; a missing one is a suite defect, not a target gap. */
 function ownObservation(observations: Readonly<Record<string, Observation>>, id: string): Observation {
   const observation = observations[id];
@@ -223,14 +340,18 @@ async function judgeHorizonAttempt(family: ResourcesFamily, read: ReadAttempt) {
   const observations = Object.fromEntries(
     HORIZON_RECORDS.map((id) => [id, new Observation("Paginated incremental sync", true)])
   );
+  // No client session can carry the interleaved keys of two instances: the second instance is not stored, or the server
+  // refused the grant over two instances.
+  const clientOrderUnobservable = !secondStored || issuedFor.fanInRefused === true;
   function result(incomplete?: string) {
     return {
+      clientOrderUnobservable,
       byRecord: Object.fromEntries(
         HORIZON_RECORDS.map((id) => {
           const observation = ownObservation(observations, id);
           if (incomplete) {
             observation.unresolved(incomplete);
-          } else if (id === "8.L2245e" && (!secondStored || issuedFor.fanInRefused)) {
+          } else if (id === "8.L2245e" && clientOrderUnobservable) {
             observation.unresolved("A second authorized instance with interleaved keys");
           }
           return [id, observation.outcome()];
@@ -465,25 +586,44 @@ function withShortWindow(first: HorizonAttempt, second: HorizonAttempt) {
   };
 }
 
+/**
+ * Core 1398 lets a server refuse a client grant over two instances, and then no client session carries the interleaved
+ * keys of two instances. The record that the order holds across instances is then read from the owner's own session.
+ */
+async function withOwnerSyncOrder(
+  family: ResourcesFamily,
+  result: { readonly byRecord: Readonly<Record<string, AssertionOutcome>> },
+  clientOrderUnobservable: boolean
+) {
+  if (!clientOrderUnobservable || result.byRecord["8.L2245e"]?.outcome !== "inconclusive") {
+    return result;
+  }
+  return { byRecord: { ...result.byRecord, "8.L2245e": await observeOwnerSyncOrder(family) } };
+}
+
 async function judgeHorizon(family: ResourcesFamily) {
   const first = await observeHorizon(family);
   if (!first.read.expiredContinuation || Object.values(first.result.byRecord).some(({ outcome }) => outcome === "fail")) {
-    return first.result;
+    return withOwnerSyncOrder(family, first.result, first.result.clientOrderUnobservable);
   }
   // Core 321, 2249, 2599 and 2624 allow expiry and require a fresh beginning. Rebuild the staged
   // horizon from the same initial fixture; do not reuse an expired cursor or mix replies across sessions.
   const second = await replayHorizon(family);
   if (!second) {
-    return first.result;
+    return withOwnerSyncOrder(family, first.result, first.result.clientOrderUnobservable);
   }
-  return second.read.expiredContinuation ? withNamedExpiry(withShortWindow(first, second)) : second.result;
+  return withOwnerSyncOrder(
+    family,
+    second.read.expiredContinuation ? withNamedExpiry(withShortWindow(first, second)) : second.result,
+    second.result.clientOrderUnobservable
+  );
 }
 
 /**
  * Both attempts met 410 cursor_expired on a continuation page, which Core allows (321, 2599). A third attempt would
  * meet the same answer, so a leg left open by it is a named skip, not a rerun. Records already decided keep their outcome.
  */
-function withNamedExpiry(result: Awaited<ReturnType<typeof judgeHorizonAttempt>>) {
+function withNamedExpiry(result: { readonly byRecord: Readonly<Record<string, AssertionOutcome>> }) {
   const text =
     "The server expired a continuation page of the resumed sync session with 410 cursor_expired on a first attempt and again on a fresh one (Core 321 and 2599 allow it), so what the later pages hold is not observed.";
   return {

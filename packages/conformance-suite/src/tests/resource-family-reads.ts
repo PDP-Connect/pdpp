@@ -496,9 +496,9 @@ const instanceHandles = defineCase(
       );
     }
     if (issuedFor.fanInRefused) {
-      required.unresolved(
-        "A grant that lists two instances for one stream, which the server refused with unsupported_instance_fan_in; Core 1398 does not oblige it"
-      );
+      // Core 1398 does not oblige a client grant over two instances, but an owner token's scope covers every instance
+      // the owner holds, and Core 2336 conditions the selector on the query context, not on the kind of token.
+      await observeLeg(required, () => observeOwnerRequiredSelector(family, required));
     }
 
     const ownerPages = await observeOwnerInstancePages(family);
@@ -525,6 +525,52 @@ const instanceHandles = defineCase(
     };
   }
 );
+
+/**
+ * Core 2336: `instance_id` is REQUIRED when the query context covers more than one instance of the stream, whether the
+ * two instances hold the key or not. A client grant over two instances may be refused (Core 1398), so the owner's own
+ * scope, which covers the two instances the owner holds, is the context: the single-record read of a key held in both,
+ * in one, and in neither draws 400 invalid_request, and the same read with a covered instance named answers.
+ */
+async function observeOwnerRequiredSelector(family: ResourcesFamily, required: Observation): Promise<void> {
+  const { instances, records, streams: names } = family.fixture.cast;
+  const token = needed(
+    family.ownerToken,
+    reason.control("resources.ownerToken", "An owner bearer for the single-record selector probe")
+  );
+  const authorized = family.fixture.ownerAuthorizedInstances?.[names.primary];
+  const covered = needed(
+    authorized && new Set(authorized).size > 1 ? authorized : undefined,
+    reason.fixture(
+      "two-independently-authorized-owner-instance",
+      "Two independently authorized owner instance handles for the stream"
+    )
+  );
+  const path = `/streams/${names.primary}/records`;
+  // The control: the same owner scope reads the shared key when it names an instance it covers.
+  const named = await required.get(family, `${path}/${records.shared}`, {
+    token,
+    query: { instance_id: instances.first },
+  });
+  established(
+    named.status === 200 && object(named.json).instance_id === instances.first,
+    reason.fixture(
+      "owner-single-record-read-with-instance",
+      "An owner single-record read of the shared key that names a covered instance, as a positive control"
+    )
+  );
+  for (const id of [records.shared, records.secondOnly, records.absent]) {
+    // biome-ignore lint/performance/noAwaitInLoops: each refusal is captured in the order of its lookup scenario.
+    const missing = await required.get(family, `${path}/${id}`, { token });
+    required.expectResponse(
+      missing,
+      matchesResourceError(missing, "invalid_request"),
+      `An owner single read over ${covered.length} covered instances without instance_id was rejected as 400 invalid_request before lookup.`,
+      `An owner single read over ${covered.length} covered instances without instance_id returned HTTP ${missing.status}, without the required 400 invalid_request.`,
+      "An owner resource response to the missing-selector probe"
+    );
+  }
+}
 
 /**
  * A sync session over the same grant. The rows are judged on the first page; the tombstone of a record removed
