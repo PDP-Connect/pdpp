@@ -2110,6 +2110,26 @@ describe("Core record evidence, references and freshness wire controls", () => {
     );
     assert.equal(legacyOutcomeName(partial.outcome), "not-verified", legacyDetail(partial));
     assert.match(legacyDetail(partial), /Measured: time\. Supply a restricted grant for each of: instance, resources, key\./);
+    // Core 402 and 1188: a grant without access to the target's key is a grant without the target stream.
+    const byStream = {
+      ...fixture,
+      restricted: fixture.restricted.map((leg) => (leg.constraint === "key" ? { ...leg, constraint: "stream" as const } : leg)),
+    };
+    const covered = await runWireFixture(
+      "RS-23/client-resource-ref-resolves-or-redacts-in-place",
+      (url, token) => {
+        if (url.pathname.startsWith("/v1/streams/target/")) {
+          return { id: JSON.stringify(target.recordId), instance_id: instance };
+        }
+        return {
+          ...row,
+          instance_id: url.searchParams.get("instance_id"),
+          data: { ...row.data, link: token === "Bearer allow" ? resolved : { ...base, redacted: true } },
+        };
+      },
+      { resourceReferenceFixture: () => Promise.resolve(byStream) }
+    );
+    assert.equal(legacyOutcomeName(covered.outcome), "pass", legacyDetail(covered));
   });
 
   it("distinguishes an unavailable frozen-required value and a stored null over both read paths", async () => {

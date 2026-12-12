@@ -1600,7 +1600,7 @@ const SECTION_4: readonly ClauseEntry[] = [
     observable: "black-box-http",
     caseIds: ["RS-2/lookup-under-independent-stream-grants", "RS-23/client-resource-ref-resolves-or-redacts-in-place"],
     gapNote:
-      "Itemized by axis: the RS-23 case passes only when restricted grants cover instance, resources, time and target-key access, and otherwise names the axes not measured.",
+      "Itemized by axis: the RS-23 case passes only when restricted grants cover instance, resources, time and target-key access, and otherwise names the axes not measured. Key access is measured by a grant without the target stream: Core 402 puts every primary-key field in the schema's required list and Core 1188 puts those in every grant of the stream.",
   },
   {
     clauseId: "4.11-2",

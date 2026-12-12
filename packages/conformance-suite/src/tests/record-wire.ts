@@ -355,7 +355,10 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         }
       }
       // Core 589 names four constraints a target must pass; one measured axis does not stand in for the others.
-      const measured = new Set(restricted.map((leg) => leg.constraint));
+      // Key access is the exception: Core 402 makes the schema list every primary-key field in `required`, and Core 1188
+      // puts the schema-required fields in every grant of the stream. A grant without access to the target's key is
+      // therefore a grant without the target stream, which is the "stream" leg.
+      const measured = new Set<string>(restricted.map((leg) => (leg.constraint === "stream" ? "key" : leg.constraint)));
       const missing = TARGET_CONSTRAINT_AXES.filter((axis) => !measured.has(axis));
       if (missing.length) {
         return notRun(
