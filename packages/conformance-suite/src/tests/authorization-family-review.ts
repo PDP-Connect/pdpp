@@ -2213,9 +2213,17 @@ export const AUTHORIZATION_REVIEW_CASES = [
       })
     );
     const same = (value: unknown, expected: unknown) => isDeepStrictEqual(value, expected);
+    // A page shows the label's text; it need not tag the text's language, so a shown label read off the page with no
+    // language matches on member and text, and the language is witnessed by the artifact and the retained record.
+    const sameLabel = (surface: "shown" | "artifact" | "retained", value: unknown, expected: { member: string; language: string; text: string }) => {
+      const label = value as { member?: unknown; language?: unknown; text?: unknown } | undefined;
+      return surface === "shown" && label && label.language === null
+        ? label.member === expected.member && label.text === expected.text
+        : same(value, expected);
+    };
     const showing = (surface: "shown" | "artifact" | "retained") =>
       results.flatMap(({ surfaces, expected }) =>
-        surfaces === undefined ? [] : [{ label: surfaces[surface], matches: same(surfaces[surface], expected) }]
+        surfaces === undefined ? [] : [{ label: surfaces[surface], matches: sameLabel(surface, surfaces[surface], expected) }]
       );
     const describe = (surface: "shown" | "artifact" | "retained") =>
       showing(surface)
