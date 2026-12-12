@@ -415,7 +415,7 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   },
   {
     id: "durability-storage-placement",
-    clauseIds: ["7.23-33"],
+    clauseIds: ["7.23-1", "7.23-33"],
     method: "executable-coverage",
     setup:
       "Have the operator read, from outside the server, the device of the database, the history anchor and the pending-action journal. Read the durability statement the server serves.",
@@ -428,7 +428,7 @@ export const LIFECYCLE_PROCEDURES: readonly EvidenceProcedure[] = [
   ...withReviewOnlyClauses(
     {
       id: "durability-disclosure",
-      clauseIds: ["7.23-1", "7.23-29"],
+      clauseIds: ["7.23-29"],
       method: "mixed-evidence",
       review:
         "Does the disclosure identify every evidenced storage and recovery boundary on this deployment, with accurate owner-facing limits?",

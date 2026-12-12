@@ -9026,16 +9026,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The implementer must name each undetected restore or failover path that its durability statement has to disclose.",
-      },
-    },
     caseIds: ["AS-44/D4-owner-discloses-durability-and-cache-limits"],
     gapNote:
-      "A structured owner surface discloses the identified undetected path and its effects on a fixture topology. Independently exercising that path and testing other deployments remain unverified.",
+      "The served owner statement is judged by a reader for naming the restore and rollback paths the mechanism does not detect and their effect. A path the deployment and the suite do not know of cannot be shown absent.",
   },
   {
     clauseId: "7.23-2",

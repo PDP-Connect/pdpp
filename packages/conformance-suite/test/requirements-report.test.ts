@@ -1003,3 +1003,11 @@ test("a case that measured the trigger absent decides the record Not applicable 
   // Every case passing meets the partial as before.
   assert.equal(assessClause(clause, resultsFor(clause, "pass"), roles).result, "error");
 });
+
+test("7.23-1 decides from the observed case: the served statement is judged, and no statement slot is left", () => {
+  const clause = clauseWith((candidate) => candidate.clauseId === "7.23-1");
+  const roles = asRoles(clause);
+  assert.equal(clause.partial, undefined);
+  assert.equal(assessClause(clause, resultsFor(clause, "pass"), roles).result, "pass");
+  assert.equal(assessClause(clause, resultsFor(clause, "fail"), roles).result, "fail");
+});
