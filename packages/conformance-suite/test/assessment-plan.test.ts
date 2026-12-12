@@ -281,7 +281,7 @@ test("matrix-linked legacy cases decide client records for the role the case obs
 // plus a pass must rest on an exchange the case recorded in the same run.
 const SERVER_ROWS = [
   // A full row linking two role-matched cases, and a partial row with a gap note.
-  { role: "authorization-server", full: "6.15-16", partial: "6.12-24" },
+  { role: "authorization-server", full: "6.15-16", partial: "7.14-1" },
   { role: "resource-server", full: "8.13-5", partial: "3.0-1" },
 ] as const;
 const exchange = {
@@ -393,7 +393,7 @@ for (const { role, full, partial } of SERVER_ROWS) {
 test("distinct observations and maker statements cannot be established by cases for only part of a duty", () => {
   const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
   for (const [id, scope] of [
-    ["6.12-24", "distinct"],
+    ["7.14-1", "distinct"],
     ["5.6-8", "statement"],
   ] as const) {
     const entry = plan.entries.find(({ record: planned }) => planned.id === id);

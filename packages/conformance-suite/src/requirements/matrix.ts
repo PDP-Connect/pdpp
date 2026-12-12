@@ -4550,16 +4550,9 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "Checking receipt fields for owner-approval claims is a separate exchange; inspect the extra fields of a PAR receipt for any approvability assertion.",
-      },
-    },
+    // The case reads every member of both accepted receipts: only RFC 9126's request_uri and expires_in pass, and any
+    // other member is left Not run for a reading of what it claims.
     caseIds: ["AS-52/pushed-request-captures-are-owner-independent"],
-    gapNote:
-      "Checks equivalence and no OAuth authorization outcome in two ordinary accepted receipts. Inspect additional response fields and any claimed owner eligibility semantics in the deployed binding.",
   },
   {
     clauseId: "6.12-25",
