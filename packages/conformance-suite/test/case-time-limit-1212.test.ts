@@ -8,11 +8,12 @@
 // runner killed every case in the shard with it.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:http";
 import { after, before, describe, it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
-import { CASE_TIME_LIMIT_MS, startCaseTimeLimit } from "../src/harness/case-time-limit.ts";
+import { CASE_TIME_LIMIT_MS, casesTimedOut, startCaseTimeLimit } from "../src/harness/case-time-limit.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import type { ConformanceCase } from "../src/harness/runner.ts";
 import { makeContext, pass, runCases, runFamilyAssertions } from "../src/harness/runner.ts";
@@ -23,6 +24,7 @@ import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "../src/tests/owner-lifecycle-au
 const LIMIT_MS = 300;
 const TIMED_OUT = /timed out after 0\.3 s/u;
 const TIMED_OUT_DECLARED = /timed out after 3 s/u;
+const ONE_TIMED_OUT = /1 case\(s\) timed out/u;
 
 const adapter = {
   targetId: "time-limit",
@@ -74,6 +76,7 @@ describe("per-case time limit", () => {
   });
 
   it("records a hung case as Error 'timed out', aborts its request, and runs the next case", async () => {
+    const countBefore = casesTimedOut();
     let fetchError: unknown;
     let lateFetch: unknown;
     let afterRan = false;
@@ -116,6 +119,8 @@ describe("per-case time limit", () => {
       assert.ok((result.durationMs ?? 0) < LIMIT_MS * 10, "the shard did not wait on the hung case");
     }
     assert.ok(afterRan);
+    // The CLI ends the process when this is not zero, so abandoned work cannot hold the run open (cli.ts).
+    assert.equal(casesTimedOut() - countBefore, 2);
     // The hung request was aborted from the client side, and the abandoned case's later request never went out.
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.ok(fetchError, "the open request was aborted");
@@ -160,6 +165,34 @@ describe("per-case time limit", () => {
       caseId.endsWith("/lifecycle-query-quota-admits-one-per-client-and-grant")
     );
     assert.equal(quota?.timeLimitMs, (2 * 60 * 60 + 600) * 1000);
+  });
+
+  it("a run whose timed-out case left a one-hour timer still ends once the run is complete", () => {
+    // pco9 proof run 20261212T015659: the abandoned quota case's real wait kept the suite process open for 17 min after
+    // its reports were written. The CLI ends with endAfterAbandonedCases; this process does the same.
+    const runner = new URL("../src/harness/runner.ts", import.meta.url).href;
+    const limit = new URL("../src/harness/case-time-limit.ts", import.meta.url).href;
+    const script = [
+      `import { makeContext, pass, runCases } from ${JSON.stringify(runner)};`,
+      `import { endAfterAbandonedCases } from ${JSON.stringify(limit)};`,
+      "const adapter = { targetId: 't', targetVersion: '0', baseUrl: 'http://127.0.0.1:1', roles: ['resource-server'] };",
+      "const waits = { caseId: 'RS-1/real-wait', requirementId: 'RS-1', assertion: 'x', run: () => new Promise((r) => setTimeout(r, 3600000)) };",
+      "const next = { caseId: 'RS-1/next', requirementId: 'RS-1', assertion: 'x', run: async () => pass() };",
+      "const results = await runCases([waits, next], makeContext(adapter, []));",
+      "process.stdout.write(results.map((r) => r.caseId + '=' + r.outcome).join(' '));",
+      "process.exitCode = 3;",
+      "endAfterAbandonedCases();",
+    ].join("\n");
+    const started = Date.now();
+    const child = spawnSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", script], {
+      encoding: "utf8",
+      env: { ...process.env, PDPP_CASE_TIME_LIMIT_MS: "200" },
+      timeout: 60_000,
+    });
+    assert.equal(child.status, 3, child.stderr);
+    assert.equal(child.stdout, "RS-1/real-wait=error RS-1/next=pass");
+    assert.match(child.stderr, ONE_TIMED_OUT);
+    assert.ok(Date.now() - started < 30_000, "the one-hour timer did not hold the process");
   });
 
   it("a case inside the limit is unaffected, and the clock stops once ended", async () => {

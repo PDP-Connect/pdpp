@@ -22,9 +22,12 @@ import {
   ATTESTATION_USAGE,
   attestationScreening,
 } from "./cli/assessment-options.ts";
+import type { ParsedGroup } from "./cli/group-selection.ts";
+import { readGroupIds, selectGroup } from "./cli/group-selection.ts";
 import { GuidedStartError, runGuidedStart } from "./cli/guided-start.ts";
 import { readRunWorksheets, verifyWorksheetTarget, WorksheetError } from "./cli/worksheets.ts";
 import type { TargetAdapter } from "./harness/adapter.ts";
+import { endAfterAbandonedCases } from "./harness/case-time-limit.ts";
 import { rolePlan } from "./plan.ts";
 import { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
 import { renderAssessmentText } from "./report/assessment-text.ts";
@@ -37,8 +40,6 @@ import {
   renderMigratedMarkdown,
   renderMigratedText,
 } from "./report/legacy-import.ts";
-import type { ParsedGroup } from "./cli/group-selection.ts";
-import { readGroupIds, selectGroup } from "./cli/group-selection.ts";
 import { checkDestinations, ReportPathError, writePrivateReport } from "./report/local-files.ts";
 import { renderMarkdown } from "./report/markdown.ts";
 import { publicAssessmentReport } from "./report/publish.ts";
@@ -77,11 +78,11 @@ import {
 } from "./requirements/statements.ts";
 import type { RerunSelection, SuiteObservations } from "./suite.ts";
 import { ALL_CASES, runAssessedSuite, SUITE } from "./suite.ts";
-import { registeredFamilyCaseList } from "./tests/family-registry.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
 import { SelfTestAdapter } from "./targets/self-test-adapter.ts";
+import { registeredFamilyCaseList } from "./tests/family-registry.ts";
 
 const USAGE = `pdpp-conformance --target <self-test|config.json|module-path> [options]
 
@@ -490,7 +491,11 @@ function runScope(values: ReturnType<typeof parseCli>["values"]) {
   const group = selectGroupFromOptions(values);
   const selectedCase = selectCase(values.case, values["review-evidence"]);
   return {
-    cases: selectedCase ? [selectedCase] : group ? ALL_CASES.filter(({ caseId }) => group.legacy.has(caseId)) : ALL_CASES,
+    cases: selectedCase
+      ? [selectedCase]
+      : group
+        ? ALL_CASES.filter(({ caseId }) => group.legacy.has(caseId))
+        : ALL_CASES,
     diagnosticOnly: false,
     group,
     selectedCase,
@@ -1027,22 +1032,25 @@ function writeRunOutputs(
   return combinedExitCode(report, assessment);
 }
 
-main().then(
-  (code) => {
-    process.exitCode = code;
-  },
-  (error: unknown) => {
-    const reason =
-      error instanceof CliError ||
-      error instanceof GuidedStartError ||
-      error instanceof WorksheetError ||
-      error instanceof ReviewEvidenceError ||
-      error instanceof ReportPathError ||
-      error instanceof StatementAnswersError ||
-      error instanceof SuitePublicationIdentityError
-        ? error.message
-        : "Conformance run failed. Check the command options, locked Core snapshot, and output paths.";
-    process.stderr.write(`${reason}\n`);
-    process.exitCode = 1;
-  }
-);
+main()
+  .then(
+    (code) => {
+      process.exitCode = code;
+    },
+    (error: unknown) => {
+      const reason =
+        error instanceof CliError ||
+        error instanceof GuidedStartError ||
+        error instanceof WorksheetError ||
+        error instanceof ReviewEvidenceError ||
+        error instanceof ReportPathError ||
+        error instanceof StatementAnswersError ||
+        error instanceof SuitePublicationIdentityError
+          ? error.message
+          : "Conformance run failed. Check the command options, locked Core snapshot, and output paths.";
+      process.stderr.write(`${reason}\n`);
+      process.exitCode = 1;
+    }
+  )
+  // A case stopped at its time limit may have left work running; do not wait for it once the reports are written.
+  .finally(endAfterAbandonedCases);
