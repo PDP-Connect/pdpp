@@ -1,0 +1,359 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// An adapter for a real PDPP server reached over HTTP.
+//
+// This is the adapter a vendor actually uses, and the one that proves the suite
+// is not shaped around its own bundled fixture. It contains no knowledge of any
+// particular implementation: the Section 8 endpoint paths are the spec's, and
+// everything deployment-specific — base URL, how to obtain tokens, what was
+// seeded — arrives as configuration.
+//
+// Two provisioning strategies are supported, because the spec deliberately
+// leaves credential acquisition out of scope (Core Section 8 "Authentication")
+// and real deployments differ:
+//
+//   `preprovisioned` — the operator supplies tokens they minted out of band.
+//     Works against any target, including one with no automatable grant flow,
+//     which is the common case for a first integration run.
+//   `endpoint` — the suite calls a grant-issuing endpoint the target exposes.
+//     Needed for the cases that must issue a grant of a specific shape
+//     (field-narrowed projections, revocation) rather than reuse a fixed one.
+//
+// Where a strategy cannot supply what a case needs, the adapter returns null and
+// the case reads Not verified with the reason. It never fabricates a token, because
+// a case that silently tests nothing is worse than one that reports a gap.
+//
+// Several methods are `async` without awaiting: the TargetAdapter contract is
+// async because a real adapter may do I/O to mint a token. This one reads
+// credentials the operator supplied in config, so there is nothing to await.
+
+// biome-ignore-all lint/suspicious/useAwait: the TargetAdapter contract is async; this adapter reads operator-supplied config.
+
+import { isDeepStrictEqual } from "node:util";
+import type {
+  GrantRequest,
+  IssuedGrant,
+  SeededStream,
+  TargetAdapter,
+  TargetCapabilities,
+  TargetReviewIdentity,
+} from "../harness/adapter.ts";
+import { stop } from "../harness/case-stop.ts";
+import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
+import { request } from "../harness/http.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
+import type { Role } from "../requirements/catalog.ts";
+
+/** A grant the operator minted out of band, described so cases can match it. */
+export interface PreprovisionedGrant extends GrantRequest {
+  readonly accessToken: string;
+  readonly grantId: string;
+  /** Actual grant artifact captured at issuance, when available. */
+  readonly rawGrant?: unknown;
+}
+
+export interface HttpTargetConfig {
+  readonly baseUrl: string;
+  readonly capabilities: TargetCapabilities;
+  /** A token whose grant has already expired. Without it, expiry is not demonstrable. */
+  /** Independently known stream in the expired token's issued grant. */
+  readonly expiredGrantStream?: string;
+  readonly expiredGrantToken?: string;
+  /** A second subject's owner token. Without it, RS-12 cannot be demonstrated. */
+  readonly foreignSubjectOwnerToken?: string;
+  readonly grants?: {
+    /** Grants minted out of band, matched to the complete requested shape. */
+    readonly preprovisioned?: readonly PreprovisionedGrant[];
+    /**
+     * An endpoint the suite may POST a grant request to, returning
+     * `{ grant_id, access_token, grant? }`. The optional grant is the actual
+     * issued artifact. Deployment-specific and not part of Core;
+     * a target without one still runs every case that fits a preprovisioned grant.
+     */
+    readonly issueEndpoint?: string;
+    /** An endpoint the suite may POST `{ grant_id }` to in order to revoke. */
+    readonly revokeEndpoint?: string;
+    /** Bearer credential authorizing the two endpoints above. */
+    readonly adminToken?: string;
+  };
+  readonly ownerToken?: string;
+  /** Path prefix the Section 8 endpoints extend. Defaults to "/v1". */
+  readonly queryBase?: string;
+  readonly reviewIdentity?: TargetReviewIdentity;
+  readonly roles: readonly Role[];
+  /** Streams the operator seeded, with the shape the suite needs to build requests. */
+  readonly streams: readonly SeededStream[];
+  readonly targetId: string;
+  readonly targetVersion: string;
+  /** Where the target publishes its RFC 9728 metadata document. */
+  readonly wellKnownPath?: string;
+}
+
+function sameFieldSet(a: readonly string[], b: readonly string[]): boolean {
+  const fields = new Set(b);
+  return (
+    a.length === b.length &&
+    fields.size === b.length &&
+    new Set(a).size === a.length &&
+    a.every((field) => fields.has(field))
+  );
+}
+
+function matchesPreprovisionedWindow(
+  grant: PreprovisionedGrant,
+  wanted: GrantRequest,
+  seeded: readonly SeededStream[]
+): boolean {
+  const window = wanted.timeConstraint;
+  if (grant.rawGrant === undefined) {
+    return isDeepStrictEqual(grant.timeConstraint, window);
+  }
+  if (grant.timeConstraint !== undefined && !isDeepStrictEqual(grant.timeConstraint, window)) {
+    return false;
+  }
+  if (!window) {
+    return !hasFrozenWindow(grant.rawGrant, grant.grantId);
+  }
+  if (wanted.streams.length === 0) {
+    return false;
+  }
+  // The window applies to every requested stream, so each must carry exactly this window.
+  return wanted.streams.every((stream) => {
+    const declared = seeded.find(
+      ({ name, consentTimeField }) => name === stream.name && consentTimeField === window.field
+    );
+    const format =
+      declared?.consentTimeFieldFormat ?? ((window.from ?? window.to)?.length === 10 ? "date" : "date-time");
+    return frozenWindowMatches(grant.rawGrant, grant.grantId, stream.name, format, window);
+  });
+}
+
+/**
+ * Whether a preprovisioned grant satisfies a case's request exactly.
+ *
+ * Exact match, not superset: a case narrowing a projection to two fields and
+ * receiving a three-field grant would "pass" its leak check against a grant that
+ * never excluded anything. Matching loosely here would quietly defeat the
+ * field-projection oracle, so a near-miss is Not verified rather than a substitution.
+ */
+function satisfies(grant: PreprovisionedGrant, wanted: GrantRequest, seeded: readonly SeededStream[]): boolean {
+  if (
+    grant.streams.length !== wanted.streams.length ||
+    grant.accessMode !== wanted.accessMode ||
+    grant.purposeCode !== wanted.purposeCode ||
+    !matchesPreprovisionedWindow(grant, wanted, seeded) ||
+    !isDeepStrictEqual(grant.retention, wanted.retention) ||
+    !isDeepStrictEqual(grant.clientClaims, wanted.clientClaims)
+  ) {
+    return false;
+  }
+  const actual = grant.rawGrant === undefined ? grant.streams : returnedGrantStreams(grant.rawGrant, grant.grantId);
+  if (!actual || actual.length !== wanted.streams.length) {
+    return false;
+  }
+  return wanted.streams.every((want) => {
+    const got = grant.streams.find((s) => s.name === want.name);
+    const observed = actual.filter(({ name }) => name === want.name);
+    return (
+      got !== undefined &&
+      got.view === want.view &&
+      observed.length === 1 &&
+      !!observed[0] &&
+      sameFieldSet(observed[0].fields, want.fields)
+    );
+  });
+}
+
+export class HttpTargetAdapter implements TargetAdapter {
+  readonly targetId: string;
+  readonly targetVersion: string;
+  readonly baseUrl: string;
+  queryBase: string | undefined;
+  readonly queryBaseRequired = true;
+  readonly wellKnownPath: string | undefined;
+  readonly reviewIdentity?: TargetReviewIdentity;
+  readonly roles: readonly Role[];
+  readonly capabilities: TargetCapabilities;
+  private readonly config: HttpTargetConfig;
+
+  constructor(config: HttpTargetConfig) {
+    this.config = config;
+    this.targetId = config.targetId;
+    this.targetVersion = config.targetVersion;
+    this.baseUrl = config.baseUrl;
+    this.queryBase = config.queryBase;
+    this.wellKnownPath = config.wellKnownPath;
+    if (config.reviewIdentity !== undefined) {
+      this.reviewIdentity = config.reviewIdentity;
+    }
+    this.roles = config.roles;
+    this.capabilities = config.capabilities;
+  }
+
+  /**
+   * Confirm the target is reachable and serving PDPP before any case runs.
+   *
+   * A target that is not listening produces a cascade of identical connection
+   * failures, one per case, which reads like dozens of conformance defects. One
+   * clear error here names the real problem instead.
+   */
+  async setup(): Promise<{ readonly streams: readonly SeededStream[] }> {
+    let reachable: boolean;
+    try {
+      const probe = await request(this.baseUrl, this.wellKnownPath ?? "/.well-known/oauth-protected-resource");
+      // Any HTTP status means something is listening and speaking HTTP. Whether
+      // the document is correct is RS-16's job to judge, not setup's.
+      reachable = probe.status > 0;
+      if (this.queryBase === undefined && probe.status === 200) {
+        const body = probe.json;
+        if (typeof body === "object" && body !== null && !Array.isArray(body)) {
+          const advertised = (body as Record<string, unknown>).pdpp_core_query_base;
+          if (typeof advertised === "string" && isQueryBasePath(advertised)) {
+            this.queryBase = advertised;
+          }
+        }
+      }
+    } catch (error) {
+      throw new Error(
+        `Target ${this.targetId} is not reachable at ${this.baseUrl}: ${
+          error instanceof Error ? error.message : String(error)
+        }. The suite tests a running server over HTTP; start the target before running it.`,
+        { cause: error }
+      );
+    }
+    if (!reachable) {
+      throw new Error(`Target ${this.targetId} at ${this.baseUrl} did not answer an HTTP probe.`);
+    }
+    return { streams: this.config.streams };
+  }
+
+  async teardown(): Promise<void> {
+    // Deliberately nothing. The suite did not create this target and does not
+    // tear it down: silently deleting data on someone else's server is not a
+    // test runner's business. Records the operator seeded are theirs to remove.
+    await Promise.resolve();
+  }
+
+  /** POST an arrangement request; a transport error means the step did not happen, so the case reruns. */
+  private async arrange(endpoint: string, body: string): Promise<Awaited<ReturnType<typeof request>>> {
+    try {
+      return await request(this.baseUrl, endpoint, {
+        method: "POST",
+        ...(this.config.grants?.adminToken && { token: this.config.grants.adminToken }),
+        headers: { "content-type": "application/json" },
+        body,
+      });
+    } catch (error) {
+      throw stop.rerun(
+        `${endpoint} could not reach the target: ${error instanceof Error ? error.message : String(error)}`,
+        undefined,
+        error
+      );
+    }
+  }
+
+  async issueGrant(wanted: GrantRequest): Promise<IssuedGrant | null> {
+    const preprovisioned = this.config.grants?.preprovisioned?.find((g) => satisfies(g, wanted, this.config.streams));
+    if (preprovisioned) {
+      return {
+        grantId: preprovisioned.grantId,
+        accessToken: preprovisioned.accessToken,
+        streams: returnedGrantStreams(preprovisioned.rawGrant, preprovisioned.grantId) ?? preprovisioned.streams,
+        ...(preprovisioned.rawGrant === undefined ? {} : { rawGrant: preprovisioned.rawGrant }),
+      };
+    }
+
+    const endpoint = this.config.grants?.issueEndpoint;
+    if (!endpoint) {
+      // No way to obtain this grant shape. The case records Not verified, naming the
+      // gap, rather than being silently dropped.
+      return null;
+    }
+
+    const response = await this.arrange(endpoint, JSON.stringify(wanted));
+    if (response.status < 200 || response.status >= 300) {
+      throw new ProductAnswer("issueGrant", { status: response.status });
+    }
+    const body = response.json as { grant_id?: unknown; access_token?: unknown; grant?: unknown } | undefined;
+    if (
+      !(
+        typeof body?.grant_id === "string" &&
+        body.grant_id &&
+        typeof body.access_token === "string" &&
+        body.access_token
+      )
+    ) {
+      throw stop.fixture(
+        "issued-grant-result",
+        `The grant issue step answered HTTP ${response.status} without grant_id/access_token`
+      );
+    }
+    return {
+      grantId: body.grant_id,
+      accessToken: body.access_token,
+      streams:
+        body.grant === undefined
+          ? wanted.streams.map(({ name, fields }) => ({ name, fields }))
+          : (returnedGrantStreams(body.grant, body.grant_id) ?? []),
+      ...(body.grant === undefined ? {} : { rawGrant: body.grant }),
+    };
+  }
+
+  async revokeGrant(grantId: string): Promise<void> {
+    const endpoint = this.config.grants?.revokeEndpoint;
+    if (!endpoint) {
+      // Without a revocation path the AS-8 case cannot establish its precondition
+      // and reports Not verified. A silent return would let it judge a grant that was
+      // never revoked.
+      throw stop.control("revokeGrant", "no grants.revokeEndpoint is configured, so the grant cannot be revoked");
+    }
+    const response = await this.arrange(endpoint, JSON.stringify({ grant_id: grantId }));
+    if (response.status < 200 || response.status >= 300) {
+      throw new ProductAnswer("revokeGrant", { status: response.status });
+    }
+  }
+
+  async ownerToken(): Promise<string | null> {
+    return this.config.ownerToken ?? null;
+  }
+
+  async foreignSubjectOwnerToken(): Promise<string | null> {
+    return this.config.foreignSubjectOwnerToken ?? null;
+  }
+
+  async expiredGrantToken(stream: string): Promise<string | null> {
+    return this.config.expiredGrantStream === stream ? (this.config.expiredGrantToken ?? null) : null;
+  }
+}
+
+function isQueryBasePath(value: string): boolean {
+  if (
+    !value.startsWith("/") ||
+    value.startsWith("//") ||
+    value.includes("\\") ||
+    value.includes("?") ||
+    value.includes("#")
+  ) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value, "https://query-base.invalid");
+    return (
+      parsed.origin === "https://query-base.invalid" &&
+      parsed.pathname === value &&
+      parsed.search === "" &&
+      parsed.hash === ""
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Build an adapter from a JSON config file, so running against a real target is
+ * a config change rather than a code change.
+ */
+export function httpTargetFromConfig(config: HttpTargetConfig): HttpTargetAdapter {
+  return new HttpTargetAdapter(config);
+}
