@@ -246,7 +246,10 @@ describe("transport errors while arranging a case", () => {
       return { ...staged, approve: () => Promise.reject(transportError()) };
     };
     try {
-      const consentCase = CONSENT_ARTIFACT_CASES.find((c) => c.caseId.startsWith("AS-15/final-approval-artifact"));
+      // By exact id: since b37664f441 a second case (…-carries-requested-resources) shares this prefix and sorts first.
+      const consentCase = CONSENT_ARTIFACT_CASES.find(
+        (c) => c.caseId === "AS-15/final-approval-artifact-carries-resolved-terms"
+      );
       assert.ok(consentCase);
       const result = await runCase(consentCase, makeContext(staging, streams));
       assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
