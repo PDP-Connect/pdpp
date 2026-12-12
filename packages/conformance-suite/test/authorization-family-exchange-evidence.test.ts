@@ -79,9 +79,9 @@ test("a public validation decision does not prove the retained declaration snaps
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-public-capabilities"));
   assert.ok(testCase);
   const evidence = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
-  assert.equal(evidence[0]?.caseId.endsWith("@AS-2a"), true, evidence[0]?.caseId);
+  assert.equal(evidence[0]?.caseId.endsWith("@AS-2a"), true, String(evidence[0]?.caseId));
   assert.equal(evidence[0]?.outcome, "pass");
-  assert.equal(evidence[1]?.caseId.endsWith("@AS-2b"), true, evidence[1]?.caseId);
+  assert.equal(evidence[1]?.caseId.endsWith("@AS-2b"), true, String(evidence[1]?.caseId));
   assert.equal(evidence[1]?.outcome, "not-verified");
   assert.ok(evidence[1].missingInput.includes("retained declaration snapshot"), evidence[1].missingInput);
 });
