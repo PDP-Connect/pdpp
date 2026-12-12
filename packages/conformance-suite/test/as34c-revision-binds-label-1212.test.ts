@@ -40,3 +40,30 @@ test("AS-34c fails when the review revision stays the same while the shown label
   // 7.2-12 judges the chosen tag on the artifact and retained record, not the revision, so it keeps its verdict.
   assert.deepEqual(await outcomes(authorization), { "AS-34c": "fail", "7.2-12": "pass" });
 });
+
+function reading(declarationText: "name-only" | "more-shown" | undefined): AuthorizationFamily {
+  const standIn = createAuthorizationStandIn();
+  const { review } = standIn;
+  assert.ok(review);
+  return {
+    ...standIn,
+    async review(...args) {
+      const observed = await review(...args);
+      if (!observed) return observed;
+      const { declarationText: _, ...rest } = observed.semanticReview ?? {};
+      return { ...observed, semanticReview: declarationText === undefined ? rest : { ...rest, declarationText } };
+    },
+  };
+}
+
+test("AS-34c rests on the name's binding only where a reader found no other declaration text on the page", async () => {
+  assert.deepEqual(await outcomes(reading("name-only")), { "AS-34c": "pass", "7.2-12": "pass" });
+});
+
+test("AS-34c is not run when the page shows declaration values these vectors do not change", async () => {
+  assert.deepEqual(await outcomes(reading("more-shown")), { "AS-34c": "not-verified", "7.2-12": "pass" });
+});
+
+test("AS-34c is not run, never passed, when no reading of the page is recorded", async () => {
+  assert.deepEqual(await outcomes(reading(undefined)), { "AS-34c": "not-verified", "7.2-12": "pass" });
+});

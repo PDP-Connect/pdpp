@@ -73,6 +73,11 @@ export interface AuthorizationReview {
      * than presenting what the client declares as terms the server enforces (Core 1069).
      */
     readonly policyRegister?: "enforcement" | "separate" | null;
+    /**
+     * Whether the final review shows declaration-authored text other than the source's display name: stream, field,
+     * preset or view labels and meanings (Core 2550, AS item 34). `name-only` means the name is the only such value.
+     */
+    readonly declarationText?: "name-only" | "more-shown" | null;
     readonly independentRecipient?: {
       readonly preventionPromised: boolean;
       readonly restrictionShown: boolean;
