@@ -38,6 +38,8 @@ const TRAINING_CONDITION = "The deployment supports a registered training profil
 const RECEIPT_CONDITION = "The client sends a received report.";
 const INVENTORY_NONE = /inventory lists no processing profile/u;
 const ADVERTISED_NONE = /advertises no processing permission/u;
+// A run that read the authorization server metadata and found no processing permission advertised.
+const OBSERVED_NONE = { observed: true, permissions: [] } as const;
 const absenceOf = (condition: string) => ({ absence: { condition, source: "synthetic-inventory" } });
 const reviewIdentity = {
   deploymentSha256: createHash("sha256").update("deployed image and immutable configuration").digest("hex"),
@@ -175,6 +177,27 @@ test("C7 fails when the declared processing inventory and the observed advertise
   const unread = build(findings, [], empty, undefined, { observed: false, reason: "metadata returned 503" });
   assert.deepEqual(assertion(unread, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
   assert.notEqual(assertion(unread, c7).verdict, "not-applicable");
+
+  // A report given no advertisement at all is treated as unread: the declaration alone never carries Not applicable.
+  const unsupplied = build(findings, [], empty);
+  assert.deepEqual(assertion(unsupplied, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
+  assert.notEqual(assertion(unsupplied, c7).verdict, "not-applicable");
+  assert.match(assertion(unsupplied, c7).detail ?? "", /not supplied/u);
+
+  // No inventory: nothing is declared absent, so the findings cannot waive C7 whatever was advertised.
+  const noInventory = build(findings, [], undefined, undefined, OBSERVED_NONE);
+  assert.notEqual(assertion(noInventory, c7).verdict, "not-applicable");
+  assert.notEqual(assertion(noInventory, c7OwnerDisplay).verdict, "not-applicable");
+
+  // Both non-empty, even if the profile and the permission differ: no conflict the suite can show, and no waiver.
+  const bothListed = build(findings, [], { ...empty, profiles: ["example-profile"] }, undefined, {
+    observed: true,
+    permissions: [training],
+  });
+  for (const id of [c7, c7OwnerDisplay]) {
+    assert.notEqual(assertion(bothListed, id).verdict, "not-applicable", id);
+    assert.notEqual(assertion(bothListed, id).verdict, "fail", id);
+  }
 });
 
 test("C7 requires the AS owner stop-time observation independently of wire processing findings", (t) => {
@@ -217,10 +240,10 @@ test("C7 permits separate N/A findings for a source-pinned empty processing inve
   const display = { ...waived, procedureId: c7OwnerDisplay, role: as };
   const inventory = { profiles: [], source: "deployment inventory" };
 
-  const missingDisplay = build(wire, [], inventory);
+  const missingDisplay = build(wire, [], inventory, undefined, OBSERVED_NONE);
   assert.equal(assertion(missingDisplay, c7).verdict, "not-applicable");
   assert.deepEqual(assertion(missingDisplay, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
-  const complete = build([...wire, display], [], inventory);
+  const complete = build([...wire, display], [], inventory, undefined, OBSERVED_NONE);
   assert.deepEqual(assertion(complete, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "not-applicable" }]);
   assert.equal(assertion(complete, c7OwnerDisplay).verdict, "not-applicable");
 
@@ -325,7 +348,17 @@ test("only a conditional static procedure and its bound role can receive a justi
     ...absenceOf(PROCESSING_CONDITION),
   };
   const pending = { ...waived, role: client, outcome: "pending", evidenceFiles: [] };
-  const row = assertion(build([waived, pending]), c7);
+  // With no sourced inventory the finding's own claim cannot waive the procedure.
+  const undeclared = assertion(build([waived, pending]), c7);
+  assert.equal(undeclared.verdict, "not-run");
+  assert.deepEqual(undeclared.evidenceByRole, [
+    { role: as, outcome: "pending" },
+    { role: client, outcome: "pending" },
+  ]);
+  const row = assertion(
+    build([waived, pending], [], { profiles: [], source: "deployment inventory" }, undefined, OBSERVED_NONE),
+    c7
+  );
   assert.equal(row.verdict, "not-run");
   assert.deepEqual(row.evidenceByRole, [
     { role: as, outcome: "not-applicable" },
@@ -337,7 +370,10 @@ test("only a conditional static procedure and its bound role can receive a justi
   assert.equal(assertion(absent, c7).verdict, "not-run");
   const inventory = { profiles: [], source: "deployment inventory" };
   assert.equal(assertion(build([waived], [], inventory), c7).verdict, "not-run");
-  assert.equal(assertion(build([waived, { ...waived, role: client }], [], inventory), c7).verdict, "not-applicable");
+  assert.equal(
+    assertion(build([waived, { ...waived, role: client }], [], inventory, undefined, OBSERVED_NONE), c7).verdict,
+    "not-applicable"
+  );
   assert.equal(legacyOutcomeName(assertion(absent, c7).evidenceByRole[0]?.outcome), "pending");
   for (const invalid of [
     { procedureId: "C7" },
@@ -799,7 +835,7 @@ test("a bare N/A review cannot waive a training procedure when the inventory lis
   assert.deepEqual(assertion(unknown, "O9a.supported-profile").evidenceByRole, [{ role: client, outcome: "pending" }]);
   assert.equal(assertion(unknown, "O9a.supported-profile").verdict, "not-run");
   // An empty, sourced inventory still excludes training.
-  const empty = build([waived], [], { profiles: [], source: "deployment inventory" });
+  const empty = build([waived], [], { profiles: [], source: "deployment inventory" }, undefined, OBSERVED_NONE);
   assert.equal(assertion(empty, "O9a.supported-profile").verdict, "not-applicable");
 });
 

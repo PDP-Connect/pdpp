@@ -316,10 +316,14 @@ function passReading(result: CaseResult, kind: Kind): ScenarioReading {
 
 /** An inventory of zero processing profiles also rules out training profiles.
  * A nonempty inventory alone does not identify which profiles permit training, so a training
- * condition stays "unclassified": a review label cannot waive it. */
+ * condition stays "unclassified": a review label cannot waive it. With no sourced inventory the
+ * condition is "undeclared": a review label alone cannot waive it either. */
 function processingApplicability(condition: string | undefined, processing?: ProcessingSupportEvidence) {
-  if (!processing?.source.trim() || (condition !== PROCESSING && condition !== TRAINING)) {
+  if (condition !== PROCESSING && condition !== TRAINING) {
     return;
+  }
+  if (!processing?.source.trim()) {
+    return "undeclared";
   }
   if (processing.profiles.length === 0) {
     return "absent";
@@ -328,10 +332,14 @@ function processingApplicability(condition: string | undefined, processing?: Pro
 }
 
 /**
- * What the run observed in the authorization server's `pdpp_processing_permissions_supported`.
- * The adapter's inventory names profiles and the metadata names permissions, so the two are compared
- * as declared sets that must both be empty or both be non-empty: an inventory that claims none while
- * the server advertises one, or the reverse, is a declaration contradicting the observed outcome.
+ * What the run observed in the authorization server's `pdpp_processing_permissions_supported`; an absent member is
+ * observed as [] ("Absent or empty means the AS supports none", Core Discovery).
+ * The adapter's inventory names profiles and the metadata names permissions. The suite holds no registry that maps a
+ * profile to the permissions it defines, and the inventory carries profile ids only as hashes (profile-scope.ts), so the
+ * two are compared as sets that must both be empty or both be non-empty. An inventory that claims none while the server
+ * advertises one, or the reverse, is a declaration contradicting the observed outcome and fails. Two non-empty sets
+ * never carry Not applicable: only an empty inventory can (procedureOutcome), and only beside an observed empty
+ * advertisement (roleOutcomes).
  */
 export type ProcessingAdvertisement =
   | { readonly observed: true; readonly permissions: readonly string[] }
@@ -356,22 +364,27 @@ function advertisementConflict(
   return null;
 }
 
-function absenceDetail(processing?: ProcessingSupportEvidence, advertisement?: ProcessingAdvertisement) {
-  const unread =
-    advertisement && !advertisement.observed
-      ? ` The authorization server's processing advertisement was not observed (${advertisement.reason}).`
-      : "";
+function absenceDetail(processing: ProcessingSupportEvidence | undefined, advertisement: ProcessingAdvertisement | undefined) {
+  let unread = "";
+  if (!advertisement) {
+    unread = " The authorization server's processing advertisement was not supplied to this report.";
+  } else if (!advertisement.observed) {
+    unread = ` The authorization server's processing advertisement was not observed (${advertisement.reason}).`;
+  }
   return `The adapter declares an empty profile inventory (${processing?.source}).${unread}`;
 }
 
-/** Role outcomes for a procedure; an unread advertisement keeps an empty inventory from carrying Not applicable. */
+/**
+ * Role outcomes for a procedure. An empty inventory carries Not applicable only beside an observed advertisement (which
+ * then matched it as empty): an unread or unsupplied advertisement leaves the inventory a declaration alone, so pending.
+ */
 function roleOutcomes(
   roles: readonly Role[],
   review: (role: Role) => ReviewEvidence["outcome"] | undefined,
   applicability: ReturnType<typeof processingApplicability>,
-  advertisement?: ProcessingAdvertisement
+  advertisement: ProcessingAdvertisement | undefined
 ) {
-  const unread = advertisement && !advertisement.observed && applicability === "absent";
+  const unread = applicability === "absent" && !advertisement?.observed;
   return roles.map((role) => {
     const outcome = procedureOutcome(review(role), applicability);
     return { role, outcome: unread && outcome === "not-applicable" ? ("pending" as const) : outcome };
@@ -392,7 +405,7 @@ function procedureOutcome(
     return review === "not-applicable" ? "not-applicable" : "pending";
   }
   if (review === "not-applicable") {
-    return applicability === "present" || applicability === "unclassified" ? "pending" : "not-applicable";
+    return applicability === undefined ? "not-applicable" : "pending";
   }
   return review === "pass" ? "reviewed" : "pending";
 }
@@ -449,8 +462,9 @@ function procedureAssertions(
   scenario: Scenario,
   roles: ReadonlySet<Role>,
   reviews: ReadonlyMap<string, ReviewEvidence["outcome"]>,
-  processing?: ProcessingSupportEvidence,
-  advertisement?: ProcessingAdvertisement
+  processing: ProcessingSupportEvidence | undefined,
+  // Required, so every builder of procedure evidence states what it observed; undefined reads as unsupplied.
+  advertisement: ProcessingAdvertisement | undefined
 ): AssertionEvidence[] {
   const assertions: AssertionEvidence[] = [];
   for (const [suffix, kind, steps, scope = scenario.roles, condition] of scenario.procedures) {
@@ -460,7 +474,10 @@ function procedureAssertions(
     }
     const procedureId = `${scenario.id}.${suffix}`;
     const applicability = processingApplicability(condition, processing);
-    const conflict = applicability && processing && advertisement && advertisementConflict(processing, advertisement);
+    const conflict =
+      applicability && applicability !== "undeclared" && processing && advertisement
+        ? advertisementConflict(processing, advertisement)
+        : null;
     if (conflict) {
       assertions.push({
         id: procedureId,
@@ -473,7 +490,7 @@ function procedureAssertions(
       });
       continue;
     }
-    // Without the observed metadata an empty inventory is a declaration alone: it cannot carry Not applicable.
+    // Without observed metadata an empty inventory is a declaration alone: it cannot carry Not applicable.
     const evidenceByRole = roleOutcomes(
       applicableRoles,
       (role) => reviews.get(`${procedureId}/${role}`),
