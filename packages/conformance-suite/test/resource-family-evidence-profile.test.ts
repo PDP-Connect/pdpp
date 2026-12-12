@@ -105,8 +105,10 @@ test("the report judges all 13 records on a resources target that produces indep
   for (const row of rows) {
     assert.equal(row.outcome, "pass", `${row.record.id}: ${JSON.stringify(row)}`);
     assert.equal(row.basis, "cases", row.record.id);
-    const wire = JSON.stringify(row);
-    assert.doesNotMatch(wire, PRIVATE_VALUES);
+    // The private copy of each exchange (result.ts `wire`, kept since 4bf9f7262d) holds what the product answered and
+    // never reaches a public view; everything else in the row must not show the hidden values.
+    const shown = JSON.stringify(row, (key, value) => (key === "wire" ? undefined : value));
+    assert.doesNotMatch(shown, PRIVATE_VALUES);
   }
 });
 

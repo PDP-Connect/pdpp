@@ -338,9 +338,11 @@ function singleStream(value: unknown) {
   return Array.isArray(value) && value.length === 1 ? object(value[0]) : undefined;
 }
 
-function issuedFromFixtureDeclaration(grant: ReturnType<typeof grantFrom>): boolean {
+/** The grant names the fixture source and the revision that held the fixture's declaration when the case began. */
+function issuedFromFixtureDeclaration(grant: ReturnType<typeof grantFrom>, fixture: SelectionFixture): boolean {
   return (
-    object(grant?.source)?.id === FIXTURE.source && object(grant?.source_declaration)?.version === FIXTURE.revision
+    object(grant?.source)?.id === FIXTURE.source &&
+    object(grant?.source_declaration)?.version === (fixture.declarationRevision ?? FIXTURE.revision)
   );
 }
 
@@ -404,7 +406,7 @@ function narrowedGrant(
   return (
     !!grant &&
     exactRow(grant.streams, fixture, matchesInstanceIds, time, fields) &&
-    issuedFromFixtureDeclaration(grant) &&
+    issuedFromFixtureDeclaration(grant, fixture) &&
     grant.purpose_code === PURPOSE_CODE &&
     (grant.purpose_description === undefined || grant.purpose_description === PURPOSE_DESCRIPTION) &&
     isDeepStrictEqual(grant.retention, RETENTION) &&
@@ -1046,7 +1048,7 @@ async function statementReview(fixture: SelectionFixture, until?: string) {
   const row = singleStream(grant.streams);
   if (
     !(
-      issuedFromFixtureDeclaration(grant) &&
+      issuedFromFixtureDeclaration(grant, fixture) &&
       grant.access_mode === "continuous" &&
       row?.name === declaration.stream &&
       isDeepStrictEqual(row.time_constraint, { field: declaration.field, type: "date", ...timeRange })
@@ -1178,7 +1180,7 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
   if (
     !(
       result.review &&
-      issuedFromFixtureDeclaration(grant) &&
+      issuedFromFixtureDeclaration(grant, fixture) &&
       grant?.access_mode === "single_use" &&
       matchesWindow(grant.streams)
     )
@@ -1260,7 +1262,7 @@ export const SELECTION_RESOLUTION_CASES = [
         }
         const grant = grantFrom(result.decision);
         const row = singleStream(grant?.streams);
-        if (!(issuedFromFixtureDeclaration(grant) && row?.name === stream.name && exactStrings(row.fields, fields))) {
+        if (!(issuedFromFixtureDeclaration(grant, fixture) && row?.name === stream.name && exactStrings(row.fields, fields))) {
           return inconclusive("The issued grant did not establish the required authorized stream and fields.");
         }
         if (row.sort_field !== declaration.cursor) {
@@ -1297,7 +1299,7 @@ export const SELECTION_RESOLUTION_CASES = [
       const row = singleStream(grant?.streams);
       const mapping = handleMapsToFixtureInstance(grant, fixture, control.decision.instanceBindings, name);
       const unmetControl = failedChecks({
-        "the grant came from the fixture declaration": issuedFromFixtureDeclaration(grant),
+        "the grant came from the fixture declaration": issuedFromFixtureDeclaration(grant, fixture),
         [`the grant names the compound stream (it names ${shownJson(row?.name)})`]: row?.name === name,
         [`the grant's resources are exactly the canonical key (they are ${shownJson(row?.resources)}, the key is ${shownJson(canonical)})`]:
           exactStrings(row?.resources, [canonical]),
@@ -1409,7 +1411,7 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const grant = grantFrom(tested.decision);
       const row = singleStream(grant?.streams);
-      if (!(row && issuedFromFixtureDeclaration(grant))) {
+      if (!(row && issuedFromFixtureDeclaration(grant, fixture))) {
         return inconclusive("The captured authorization issued no grant for the literal-percent resource selection.");
       }
       return exactStrings(row.resources, [PERCENT_LITERAL_RESOURCE])
@@ -1914,7 +1916,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "retained-versioned-recipient-terms",
     "Retained consent identifies the applicable recipient terms and version for the approved selection.",
     async (fixture) => {
-      const authority = fixture.recipientAuthority;
+      const authority = await fixture.recipientAuthority?.();
       if (!(authority?.id && authority.version)) {
         return notRun(reason.control("clients", "Requires independently read versioned recipient terms."));
       }
@@ -2387,7 +2389,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if (
         approval.decision.outcome.body !== undefined &&
         !(
-          issuedFromFixtureDeclaration(grant) &&
+          issuedFromFixtureDeclaration(grant, fixture) &&
           typeof grant?.grant_id === "string" &&
           grant.grant_id.length > 0 &&
           object(grant.client)?.client_id === fixture.clientId &&

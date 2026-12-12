@@ -207,6 +207,12 @@ export interface ResourceControls extends FamilyControls {
  * What a cooperating authorization server changes in its introspection answers for one bearer, so a
  * case can see what the resource server does with an answer it cannot arrange through ordinary OAuth.
  */
+/** The stored values a co-located facet's change replaced and wrote, each read back from the store. */
+export interface StoredChange {
+  readonly before: unknown;
+  readonly after: unknown;
+}
+
 export type IntrospectionAnswerChange =
   /** `active: false` and nothing else. */
   | "inactive"
@@ -239,6 +245,7 @@ export type IntrospectionAnswerChange =
   | "floor-not-array"
   /** Each stream's `required_fields` names a field the stream does not grant. */
   | "floor-not-granted"
+  /** No stream's `required_fields` member, or only the named stream's when a selector is given. */
   | "floor-absent"
   /** Each stream's `required_fields` is an empty list: a valid frozen floor that the current declaration does not match. */
   | "floor-emptied"
@@ -365,7 +372,11 @@ export interface ResourceIntrospectionFacet {
   /** Move the resource server's clock forward, so cached introspection results age. */
   advance: (seconds: number) => void | Promise<void>;
   /** Change later answers for this bearer. The optional selector names a stream, instance binding, source kind, or replacement grant major. */
-  answer: (token: string, change: IntrospectionAnswerChange, selector?: string) => void | Promise<void>;
+  answer: (
+    token: string,
+    change: IntrospectionAnswerChange,
+    selector?: string
+  ) => void | StoredChange | Promise<void | StoredChange>;
   /**
    * Point this resource server at the suite-run peer authorization server at `address`, so it asks that server (found by
    * its RFC 8414 metadata) for every introspection answer. Returns the step that undoes the binding. Absent means the target cannot be bound to an external AS.

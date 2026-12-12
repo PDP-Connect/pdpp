@@ -690,7 +690,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1483,
     level: "should",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    evidenceMethod: "signed-statement",
     text: "That expiration SHOULD be short.",
     trigger: {
       kind: "core-condition",
@@ -2894,7 +2894,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1806,
     level: "must",
     role: "authorization-server",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "isolated-control",
     text: "The approved grant identifier set and client binding MUST be fixed in the approval artifact and retained consent evidence.",
     trigger: { kind: "unconditional" },
   },

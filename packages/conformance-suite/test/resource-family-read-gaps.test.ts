@@ -32,8 +32,9 @@ const proofs: readonly {
     record: "RS-21c",
     fault: "checkpoint-equality-follows-store-revision",
     sibling: "RS-20b",
-    missing: ({ openSyncHistory: _operation, ...family }) => family,
-    input: /controlled clock/u,
+    // No controlled clock is needed since 854deae (real elapsed pause); the write control is.
+    missing: ({ controls: _controls, ...family }) => family,
+    input: /operator control for a hidden field/u,
   },
   {
     record: "RS-23b",
@@ -189,8 +190,9 @@ test("RS-23f takes each context's instance coverage from its own list read, not 
 test("RS-23b reads the foreign target with a bearer for that source alone, and judges a product that redacts same-source links", async () => {
   const clean = await startResourceStandIn();
   const redacting = await startResourceStandIn(undefined, undefined, { readFault: "owner-redacts-same-source" });
+  let opened: Awaited<ReturnType<NonNullable<typeof clean.openRecordReads>>> | undefined;
   try {
-    const opened = await clean.openRecordReads?.();
+    opened = await clean.openRecordReads?.();
     assert.ok(opened);
     const { fixture, ownerToken } = opened.family;
     const cross = fixture.ownerQuery?.crossSourceReference;
@@ -206,6 +208,7 @@ test("RS-23b reads the foreign target with a bearer for that source alone, and j
     const bad = await run(redacting, "RS-23b");
     assert.equal(bad.outcome, "fail", JSON.stringify(bad));
   } finally {
-    await Promise.all([clean.close(), redacting.close()]);
+    // The disposable opened above is its own stand-in; leaving it open keeps the process alive.
+    await Promise.all([clean.close(), redacting.close(), opened?.close()]);
   }
 });

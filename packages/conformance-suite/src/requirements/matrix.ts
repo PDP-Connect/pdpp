@@ -5877,21 +5877,15 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#streamgrant-fields",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "The artifact has separate required resource and processing-permission fields that the cases do not exercise.",
-      },
-    },
     caseIds: [
       "AS-15/final-approval-artifact-carries-resolved-terms",
+      "AS-15/final-approval-artifact-carries-requested-resources",
       "AS-51/floor-and-recipient-terms-bind-review-and-retained-evidence",
       "AS-28/instant-review-and-artifact-preserve-exact-boundaries",
       "AS-45/grant-carries-reviewed-expiry",
     ],
     gapNote:
-      "Checks the required fields, configured grant expiry, and exact date-time bounds with controlled inclusive and exclusive wording. Explicit resources on a bounded stream, processing permissions, and other artifact wording need separate evidence.",
+      "Checks the required fields, configured grant expiry, and exact date-time bounds with controlled inclusive and exclusive wording, and that a request naming one resource on a stream whose declaration accepts resources yields an artifact stating exactly that resource. The processing-permission arm is measured: with no processing permission advertised (Core 1144) and a request for an unregistered one refused with invalid_authorization_details, the artifact owes none (Core 2660); any other answer leaves the resources case Not run.",
   },
   {
     clauseId: "7.2-8",
@@ -7212,16 +7206,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "After recording an advance election, request a processing-authority issuance before the original end; expect it to succeed.",
-      },
-    },
     caseIds: ["AS-42/advance-election-survives-declared-restore-until-original-ending"],
     gapNote:
-      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. Real client use and supported processing issuance remain unverified.",
+      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. The case also measures the processing arm: with no processing permission advertised (Core 1144) and a request for an unregistered one refused with invalid_authorization_details, that arm is not applicable (Core 2660); any other answer leaves the case Not run.",
   },
   {
     clauseId: "7.15-15",
@@ -7960,13 +7947,14 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     partial: {
       "authorization-server": {
-        scope: "distinct",
-        reason: "Ordinary retention outage notices leave the distinct consequences for a processing grant unchecked.",
+        scope: "sample",
+        reason:
+          "The structured ordinary delete surface is measured; the other owner surfaces and languages are more instances of the same statement, left to the owner-disposition-explanation review.",
       },
     },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
     gapNote:
-      "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The consequences for processing grants and other owner surfaces remain unverified.",
+      "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The case also measures the processing-grant arm: with no processing permission advertised (Core 1144) and a request for an unregistered one refused with invalid_authorization_details, that arm is not applicable (Core 2660); any other answer leaves the case Not run. Other owner surfaces remain unverified until the owner-disposition-explanation review.",
   },
   {
     clauseId: "7.18-28",
@@ -9046,19 +9034,14 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "Issue a token or processing authority while an owner revocation is acknowledged, then compare the outcome with the recorded order.",
-      },
-    },
     caseIds: [
       "AS-40/assessment-computation-uses-latest-acknowledged-event",
       "AS-44/pending-lifecycle-write-rechecks-ordered-authority",
+      "AS-44/D1a-refresh-cannot-revive-revoked-grant",
+      "AS-44/D1a-restored-history-issues-no-processing-authority",
     ],
     gapNote:
-      "Cases order direct lifecycle query and write against earlier acknowledged owner actions. Direct token issuance, processing issuance and other history paths remain unverified.",
+      "Cases order lifecycle query and write against earlier acknowledged owner actions, and issuance against an acknowledged revocation: a refresh after it issues no token and no active introspection, and a request for processing authority after it issues no credential, even with a pre-revocation snapshot restored. Other history paths remain unverified.",
   },
   {
     clauseId: "7.23-5",

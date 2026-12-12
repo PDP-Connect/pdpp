@@ -153,6 +153,7 @@ export type {
   ResourceTimeRevision,
   ResourceWrite,
   SignedBlobIntrospectionFacet,
+  StoredChange,
 } from "./harness/families/resources.ts";
 export { RESOURCE_FAULTS } from "./harness/families/resources.ts";
 export type {

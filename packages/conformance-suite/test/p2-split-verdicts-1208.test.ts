@@ -60,7 +60,11 @@ const withOutcome = (found: Record<string, LegacyAssertionResult>, outcome: Lega
 
 const EXACT = "AS-15a/authorization-family-exact-review-and-stale-approval";
 // 6.16-21 moved to its own case (EXPIRY below), which compares the expiry the owner saw with the one issued.
-const EXACT_RECORDS = ["AS-15a", "AS-15b", "AS-15c", "6.16-11", "7.2-6", "7.2-8", "7.2-15", "7.2-17"];
+// Since 44b07f32d3 the case also cites 6.11-11 (required_fields bound across review, artifact and retained copy) and
+// 6.12-33 (eligibility refusal in the owner's own answer). The stand-in answers that refusal with a client callback,
+// which the case does not judge, so 6.12-33 stays Not verified on it.
+const EXACT_RECORDS = ["AS-15a", "AS-15b", "AS-15c", "6.11-11", "6.16-11", "7.2-6", "7.2-8", "7.2-15", "7.2-17"];
+const CALLBACK_REFUSAL = "6.12-33";
 const EXPIRY = "6.16-21/authorization-family-review-and-issued-expiry";
 
 /** The review, its approval artifact and the retained copy change together, so only the changed term is wrong. */
@@ -78,6 +82,9 @@ const sameEverywhere =
 test("AS-15a: the honest stand-in passes every record the case cites", async () => {
   const found = await judged(EXACT, standIn());
   assert.deepEqual(withOutcome(found, "pass").sort(byCode), [...EXACT_RECORDS].sort(byCode));
+  const callback = found[CALLBACK_REFUSAL];
+  assert.ok(callback?.outcome === "not-verified", JSON.stringify(callback));
+  assert.match(callback.missingInput, /the target sent a client callback/u);
 });
 
 test("a review that omits the grant expiry fails 6.16-21", async () => {
@@ -103,7 +110,10 @@ test("AS-15a: a review that drops the purpose description fails 7.2-8 and no oth
 
 test("AS-15a: an approval accepted on a stale revision fails the binding and stale-approval records only", async () => {
   const found = await judged(EXACT, standIn("AS-15a"));
-  assert.deepEqual(withOutcome(found, "fail").sort(byCode), ["7.2-15", "7.2-17", "AS-15b", "AS-15c"].sort(byCode));
+  assert.deepEqual(
+    withOutcome(found, "fail").sort(byCode),
+    ["6.11-11", "7.2-15", "7.2-17", "AS-15b", "AS-15c"].sort(byCode)
+  );
 });
 
 test("AS-15a: a target that retains no artifact leaves the binding records Not verified, never failed", async () => {
@@ -112,7 +122,10 @@ test("AS-15a: a target that retains no artifact leaves the binding records Not v
     reviewing((review) => ({ ...review, retained: () => Promise.resolve(null) }))
   );
   assert.deepEqual(withOutcome(found, "fail"), []);
-  assert.deepEqual(withOutcome(found, "not-verified").sort(byCode), ["7.2-15", "AS-15b"].sort(byCode));
+  assert.deepEqual(
+    withOutcome(found, "not-verified").sort(byCode),
+    ["6.11-11", CALLBACK_REFUSAL, "7.2-15", "AS-15b"].sort(byCode)
+  );
   for (const id of ["AS-15b", "7.2-15"]) {
     const result = found[id];
     assert.equal(result?.outcome === "not-verified" ? result.cause : undefined, "target", id);
@@ -127,7 +140,7 @@ test("AS-15a: a target with no eligibility control leaves only the records that 
   assert.deepEqual(withOutcome(found, "fail"), []);
   assert.deepEqual(
     withOutcome(found, "not-verified").sort(byCode),
-    ["7.2-17", "7.2-6", "AS-15a", "AS-15c"].sort(byCode)
+    [CALLBACK_REFUSAL, "7.2-17", "7.2-6", "AS-15a", "AS-15c"].sort(byCode)
   );
 });
 

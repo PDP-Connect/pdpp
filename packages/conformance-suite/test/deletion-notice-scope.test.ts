@@ -153,5 +153,10 @@ test("a partly prepared processing roster is Not verified, without hiding a know
     (fixture) => ({ ...partial(fixture), ownerEnd: () => Promise.resolve({ acknowledged: false, status: 500 }) }),
     true
   );
-  assert.equal(failed?.outcome, "fail");
+  // Since c464fbf893 AS-41b, a summary statement, files a roster departure under the MUST that carries it (7.15-2,
+  // Core 1566): the known failure stays visible as that record's violation instead of an AS-41b Fail.
+  assert.ok(failed?.outcome === "not-verified", JSON.stringify(failed));
+  assert.equal(failed.blockedBy, "7.15-2");
+  assert.match(failed.missingInput, /separately ended grant with held data/u);
+  assert.equal(outcome.blockedBy, undefined);
 });

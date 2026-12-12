@@ -1538,6 +1538,17 @@ export function accessModeVerdict(
 }
 
 /**
+ * A page shows the label's text; it need not tag the text's language, so a shown label read off the page with no
+ * language matches on member and text, and the language is witnessed by the artifact and the retained record.
+ */
+export function shownLabelMatches(value: unknown, expected: { readonly member: string; readonly language: string | null; readonly text: string }): boolean {
+  const label = value as { member?: unknown; language?: unknown; text?: unknown } | undefined;
+  return label?.language === null
+    ? label.member === expected.member && label.text === expected.text
+    : isDeepStrictEqual(value, expected);
+}
+
+/**
  * Core 1081: with an explicitly empty language preference, and with unsupported preferences, the selected label is
  * the configured default. The shown and artifact labels and the rendered page must all carry it; a missing empty-
  * preference control or rendered observation is Not run.
@@ -1570,7 +1581,7 @@ export function defaultDisplayLabelVerdict(
   }
   const matches = rows.every(
     (row) =>
-      isDeepStrictEqual(row.shown, row.expected) &&
+      shownLabelMatches(row.shown, row.expected) &&
       isDeepStrictEqual(row.artifact, row.expected) &&
       renderedConsentText(row.renderedHtml ?? "").includes(row.expected.text)
   );
@@ -2212,15 +2223,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
         };
       })
     );
-    const same = (value: unknown, expected: unknown) => isDeepStrictEqual(value, expected);
-    // A page shows the label's text; it need not tag the text's language, so a shown label read off the page with no
-    // language matches on member and text, and the language is witnessed by the artifact and the retained record.
-    const sameLabel = (surface: "shown" | "artifact" | "retained", value: unknown, expected: { member: string; language: string; text: string }) => {
-      const label = value as { member?: unknown; language?: unknown; text?: unknown } | undefined;
-      return surface === "shown" && label && label.language === null
-        ? label.member === expected.member && label.text === expected.text
-        : same(value, expected);
-    };
+    const sameLabel = (surface: "shown" | "artifact" | "retained", value: unknown, expected: { member: string; language: string; text: string }) =>
+      surface === "shown" ? shownLabelMatches(value, expected) : isDeepStrictEqual(value, expected);
     const showing = (surface: "shown" | "artifact" | "retained") =>
       results.flatMap(({ surfaces, expected }) =>
         surfaces === undefined ? [] : [{ label: surfaces[surface], matches: sameLabel(surface, surfaces[surface], expected) }]
@@ -2355,8 +2359,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
         accepted,
         locale,
         language: expected.language,
-        shown: surfaces?.shown,
-        matched: surfaces !== undefined && isDeepStrictEqual(surfaces.shown, expected),
+        // The language the AS chose is the tag on the label its review states (the artifact); the owner page marks no language
+        // of its own, so the page supplies the text the owner was shown, which must be that label's text.
+        shown: surfaces?.artifact,
+        matched:
+          surfaces !== undefined &&
+          isDeepStrictEqual(surfaces.artifact, expected) &&
+          surfaces.shown?.text === expected.text,
       })),
       "FR",
       (await discovery(family)).ui_locales_supported
@@ -2917,7 +2926,15 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 if (isStop(error)) {
                   return undefined;
                 }
-                throw error;
+                // The trust and logo records above are already decided; a harness failure in this third review is
+                // charged to the two records it judges, with its message, and does not void the other two.
+                const failed = {
+                  outcome: "error" as const,
+                  reason: reason.suiteError(
+                    `The hosted-client review did not complete: ${error instanceof Error ? error.message : String(error)}`
+                  ),
+                };
+                return { "6.R1033-1-m": failed, "6.R1033-2": failed };
               }
             })()
           : undefined;

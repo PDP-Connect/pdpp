@@ -112,6 +112,7 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   // Core 2686's package fan-out duty binds an AS that issues packages (Core 2660, 1987). Whether it does is measured: a
   // refused package request of two details the AS grants singly makes the record Not applicable on its own condition.
   "D1a-2": { caseIds: ["AS-44/D1a-package-request-refused-so-no-fan-out"] },
+  "D1-4": { caseIds: ["AS-44/D1-stale-replica-never-promotes-obsolete-advance-election"] },
   "8.L2424a": {
     caseIds: ["RS-19/expired-grant-refused"],
     sample: "Authentication error for a record list with an expired-grant bearer.",
@@ -197,12 +198,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // AS-11a and AS-24a state each cited record's own outcome in their case (verdict "per-record"), so the grant
   // records they decide (7-1403-4, 7-1403-5, 7-1376-4) carry no entry here; an entry would force every-record.
   "AS-15a/authorization-family-exact-review-and-stale-approval": ALL,
-  "AS-29a/authorization-family-pairwise-identifiers": {
-    "AS-29c":
-      "needs a controlled representative login and the signed ID Token issued to it, to compare its sub with the authenticated grantor and not the represented subject; the pairwise sample does not independently validate which person authenticated on the target",
-    "AS-29d":
-      "needs an owner choice to disclose a global subject identifier to one client, compared with the default pairwise identifier, and the retained consent evidence for that choice; the grant alone cannot show that the owner chose it or what was retained (setIdentifierElection covers the 7.4 identifier records, not this binding evidence)",
-  },
   // AS-30a/authorization-family-field-and-time-minima and AS-31a/authorization-family-request-commitments-and-retention-shape
   // declare their verdict per record on the case itself (verdict: "per-record"); an entry here would force every-record
   // and erase that split.
@@ -323,10 +318,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "8.L1995a/token-family-introspection-response-members": {
     "AS-18a":
       "for a separated AS and RS the bindings come back in the resource server's authenticated introspection response; the suite has no authenticated resource-server introspection call, so that response is not observed",
-  },
-  "AS-10/token-family-first-single-use-window": {
-    "7.L1483-1":
-      "the Core duty says the first single_use token's expiration SHOULD be short but gives no numeric bound, so the suite has no threshold to judge the observed lifetime against; the lifetime is measured by this case and the duty is left to the owner's review",
   },
   "S10-token-security-12/token-family-code-replay-refused": ALL,
   "AS-19a/token-family-concurrent-code-redemption": ALL,

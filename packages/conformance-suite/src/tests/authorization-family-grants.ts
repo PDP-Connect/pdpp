@@ -889,6 +889,15 @@ const hasUniqueHandles = (row: Detail) => {
 const hasTopLevelFields = (row: Detail) =>
   fieldsList(row).every((field) => typeof field === "string" && !NAMED_PATH.test(field));
 const hasNoWildcardField = (row: Detail) => !fieldsList(row).includes("*");
+/**
+ * Core 1398: an instance handle is opaque. What an exchange can show is that it does not spell out what the client
+ * already knows about the instance: the stream name or the source id.
+ */
+const hasOpaqueHandles = (row: Detail, grant: Detail) => {
+  const known = [text(row.name), text(record(grant.source).id)].flatMap((value) => (value ? [value] : []));
+  const handles = Array.isArray(row.instance_ids) ? row.instance_ids : [];
+  return handles.every((handle) => typeof handle === "string" && !known.some((value) => handle.includes(value)));
+};
 /** Every stream of the grant passes, and there is at least one stream to pass. */
 const everyStream = (streams: readonly Detail[], check: (row: Detail) => boolean) =>
   streams.length > 0 && streams.every(check);
@@ -1181,18 +1190,122 @@ function representativeStability([first, again]: readonly RepresentativeGrant[])
 }
 
 /**
- * Whether an OpenID Connect request makes this client's token response carry an ID Token. Only an issued grant decides:
- * a refused request says nothing about what the AS would have issued, so it is unobserved.
+ * The ID Token an OpenID Connect request makes this client's token response carry: `issued` is whether one came back,
+ * `sub` its subject claim and `subjectId` the `subject.id` of the grant issued in the same response. Undefined when the
+ * request was refused, which says nothing about what the AS would have issued.
  */
-async function idTokenIssued(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
+async function openIdTokenResponse(family: AuthorizationFamily, identity: AuthorizationFamily["client"]) {
   try {
     const result = await decidingRun(() => attempt(family, selection(), undefined, identity, { scope: "openid" }));
-    return result.issued ? !!text(result.body.id_token) : undefined;
+    if (!result.issued) {
+      return;
+    }
+    const idToken = text(result.body.id_token);
+    return { issued: !!idToken, sub: idToken ? jwtSubject(idToken) : undefined, subjectId: text(record(result.grant.subject).id) };
   } catch (error) {
     if (error instanceof CaseStop && error.outcome.outcome !== "error") {
       return;
     }
     throw error;
+  }
+}
+
+type OpenIdTokenResponse = Awaited<ReturnType<typeof openIdTokenResponse>>;
+
+const OPENID_RESPONSES = "Two clients' OpenID Connect token responses (scope openid)";
+
+/**
+ * AS-29c, Core 1431: the rule covers the `sub` of an ID Token "that the AS issues to the client". When both clients asked
+ * for one and neither token response carried it, the condition is measured absent. An issued ID Token is judged: with no
+ * representative, the person who authenticated is the subject, so `sub` is this client's `subject.id` and differs
+ * between the clients. A representative's login is a separate fixture.
+ */
+function idTokenSubject(
+  responses: readonly OpenIdTokenResponse[] | undefined,
+  representatives: readonly RepresentativeGrant[] = []
+): AssertionOutcome {
+  const signedIn = representatives.flatMap(({ authenticated, grantors }) =>
+    authenticated && grantors ? [{ authenticated, grantors }] : []
+  );
+  if (!responses && signedIn.length > 0 && signedIn.length === representatives.length) {
+    return observed(
+      "Representative grants and the ID Tokens issued with them",
+      signedIn.every(({ authenticated, grantors }) => grantors[authenticated.authenticatedSession] === authenticated.subject),
+      "Each ID Token's sub equals the grantors[].id of the representative who authenticated.",
+      "An ID Token's sub is not the grantors[].id of the representative who authenticated."
+    );
+  }
+  if (!responses) {
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "login-and-id-token",
+        "A controlled representative login and the signed ID Token issued to it, to compare its sub with that grantor's grantors[].id."
+      ),
+    };
+  }
+  const answered = responses.flatMap((response) => (response ? [response] : []));
+  if (answered.length < responses.length) {
+    return {
+      outcome: "not-run",
+      reason: reason.productAnswered("request", "An issued grant for each client's OpenID Connect token request"),
+    };
+  }
+  const issued = answered.filter(({ issued: carried }) => carried);
+  if (issued.length === 0) {
+    const { trigger } = requirementRecord("AS-29c");
+    if (trigger.kind !== "core-condition") {
+      throw new Error("AS-29c carries no Core condition to be not applicable under.");
+    }
+    return {
+      outcome: "not-applicable",
+      condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+      evidence: [
+        {
+          source: OPENID_RESPONSES,
+          observation: "Both clients requested scope openid; each token response issued a grant and carried no id_token member.",
+        },
+      ],
+    };
+  }
+  const subs = issued.map(({ sub }) => sub);
+  return observed(
+    OPENID_RESPONSES,
+    issued.every(({ sub, subjectId }) => !!sub && sub === subjectId) && new Set(subs).size === subs.length,
+    "Each issued ID Token's sub equals that client's grant subject.id, and the two clients' sub values differ.",
+    "An issued ID Token's sub is missing, differs from that client's grant subject.id, or is shared by both clients."
+  );
+}
+
+/**
+ * AS-29d, Core 1433: a globally resolvable `subject.id` only on the owner's explicit choice. With no owner choice
+ * arranged, two clients in distinct sectors that receive the same `subject.id` were given a global identifier unchosen.
+ * A target that offers the choice is judged on it by 7.4-4 and 7.4-5; this record then needs that choice.
+ */
+function globalSubjectOnlyByChoice(family: AuthorizationFamily, subjectId: unknown, otherSubjectId: unknown): AssertionOutcome {
+  if (family.controls?.setIdentifierElection) {
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "subject-disclosure-choice",
+        "An owner choice to disclose a global subject identifier to one client, with the consent evidence retained for that choice."
+      ),
+    };
+  }
+  return observed(
+    "Two client-facing grant series, with no owner identifier choice",
+    !!text(subjectId) && !!text(otherSubjectId) && subjectId !== otherSubjectId,
+    "No owner choice was made, and the two clients received different subject.id values, so neither was given one globally resolvable identifier.",
+    "With no owner choice to disclose it, two clients received the same subject.id."
+  );
+}
+
+/** The `sub` claim of a compact JWT's payload, or undefined when the payload does not decode to an object with one. */
+function jwtSubject(token: string): string | undefined {
+  try {
+    return text(record(JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"))).sub);
+  } catch {
+    return;
   }
 }
 
@@ -1768,12 +1881,144 @@ function notApplicableOn(
   };
 }
 
+const PROCESSING_PERMISSION_BASE = "https://pdpp.dev/processing/";
+
+/**
+ * Whether an extension value, at any depth, carries a processing permission: a `processing_permissions` member, a
+ * Core processing permission URI, or a permission the grant itself lists.
+ */
+function carriesProcessingPermission(value: unknown, listed: unknown): boolean {
+  const permissions = new Set(Array.isArray(listed) ? listed.filter((item) => typeof item === "string") : []);
+  const visit = (member: unknown): boolean => {
+    if (typeof member === "string") {
+      return permissions.has(member) || member.startsWith(PROCESSING_PERMISSION_BASE);
+    }
+    if (Array.isArray(member)) {
+      return member.some(visit);
+    }
+    if (typeof member !== "object" || member === null) {
+      return false;
+    }
+    return Object.entries(member).some(
+      ([key, item]) => key === "processing_permissions" || permissions.has(key) || key.startsWith(PROCESSING_PERMISSION_BASE) || visit(item)
+    );
+  };
+  return visit(value);
+}
+
 /** The processing permissions an issued grant lists: absent (none approved), or a non-empty list of unique absolute URIs. */
 function isApprovedPermissionSet(value: unknown): boolean {
   return (
     value === undefined ||
     (Array.isArray(value) && value.length > 0 && value.every(isAbsoluteUri) && new Set(value).size === value.length)
   );
+}
+
+/**
+ * AS-15a's second-instance parts stay unobserved, not stopping the case, when the owner review of the instance choice
+ * cannot be shown: a missing review input, or the product's 4xx answer to a review step the target cannot complete.
+ */
+const unshownInstanceChoice = (error: unknown) =>
+  (error instanceof CaseStop && error.outcome.outcome === "not-run") ||
+  (error instanceof ProductAnswer && error.status >= 400 && error.status < 500);
+
+/**
+ * 7-1398-4 beyond the ordinary grant's one handle. The target gives the owner a second eligible instance of the fixture
+ * source (setSecondInstance answers the source's instance handles as the owner's own routes list them) and the owner
+ * picks both. An issued grant is judged on that stream's handles. A refusal is kept as measured: when the AS refuses the
+ * two-instance pick but issues a grant for each instance picked alone, no issued stream can list more than one handle,
+ * so uniqueness among several handles does not arise (Core 1398: "Multiple handles authorize fan-in only when
+ * explicitly listed"). The verdict names that part as not applicable and the handle checks as observed. Nothing is
+ * returned (the ordinary grant's outcome stands) when the target cannot arrange two instances.
+ */
+async function multipleInstanceHandles(
+  family: AuthorizationFamily,
+  detail: Detail,
+  ordinary: readonly Detail[],
+  ordinaryGrant: Detail
+): Promise<Record<string, AssertionOutcome>> {
+  const arrange = family.controls?.setSecondInstance;
+  if (!(arrange && ordinary.every(hasUniqueHandles) && ordinary.every((row) => hasOpaqueHandles(row, ordinaryGrant)))) {
+    return {};
+  }
+  const picking = (handles: readonly string[]): AuthorizationOwnerChoice => ({
+    streams: { [FIXTURE.stream]: { instanceIds: [...handles] } },
+  });
+  const streamOf = (grant: Detail) =>
+    (Array.isArray(grant.streams) ? grant.streams : []).map(record).find((entry) => entry.name === FIXTURE.stream);
+  try {
+    const listed = await arrange();
+    const eligible = Array.isArray(listed) ? [...new Set(listed.filter((handle) => typeof handle === "string"))] : [];
+    if (eligible.length < 2) {
+      return {};
+    }
+    const picked = eligible.slice(0, 2);
+    let refusal: ProductAnswer | undefined;
+    let both: Awaited<ReturnType<typeof attempt>> | undefined;
+    try {
+      both = await attempt(family, detail, picking(picked));
+    } catch (error) {
+      if (!(error instanceof ProductAnswer && error.status >= 400 && error.status < 500)) throw error;
+      refusal = error;
+    }
+    if (both?.issued) {
+      const row = streamOf(both.grant);
+      const handles = row?.instance_ids;
+      const count = Array.isArray(handles) ? handles.length : 0;
+      return {
+        "7-1398-4": withExchangeEvidence(
+          observed(
+            `Issued grant for one stream after the owner picked both of the source's ${eligible.length} eligible instances`,
+            count === picked.length && !!row && hasUniqueHandles(row) && hasOpaqueHandles(row, both.grant),
+            `The stream lists ${count} distinct, non-empty instance handles, one for each instance the owner picked, and none spells out the stream name or source id.`,
+            `The stream lists ${shownValue(handles)} for the ${picked.length} instances the owner picked: a handle is repeated, empty, missing or not opaque.`
+          ),
+          await exchangeEvidence(both.response)
+        ),
+      };
+    }
+    // A refusal is the product's 4xx on a review step, or an OAuth error the approval returned instead of a code.
+    const callbackError = both?.query?.get("error") ?? undefined;
+    const refused = refusal
+      ? `${refusal.member} answered HTTP ${refusal.status}${refusal.errorCode ? ` ${refusal.errorCode}` : ""}`
+      : both && !both.query?.get("code") && callbackError
+        ? `the approval returned error=${callbackError} instead of a code`
+        : undefined;
+    if (!refused) {
+      // The pick ended without a grant and without a refusal: not a measured refusal.
+      return {};
+    }
+    // The control: each instance picked alone is issued with exactly that one handle, so the refusal is of the pair.
+    const alone = await Promise.all(picked.map((handle) => attempt(family, detail, picking([handle]))));
+    const singleIssued = alone.every(({ issued, grant }) => {
+      const row = issued ? streamOf(grant) : undefined;
+      return !!row && hasUniqueHandles(row) && hasOpaqueHandles(row, grant) && Array.isArray(row.instance_ids) && row.instance_ids.length === 1;
+    });
+    if (!singleIssued) {
+      return {};
+    }
+    return {
+      "7-1398-4": {
+        outcome: "pass",
+        evidence: [
+          {
+            source: "Issued grants (the ordinary grant and one for each of two instances picked alone)",
+            observation:
+              "Observed: every issued stream lists non-empty instance handles, none repeated, and none spells out the stream name or the source id.",
+          },
+          {
+            source: `Owner review naming both of the source's ${eligible.length} eligible instances for one stream`,
+            observation: `Not applicable, measured: the AS refused the two-instance pick (${refused}) and issued a grant for each instance picked alone, so no issued stream lists more than one handle and uniqueness among several handles was not observed. A target that issues a grant naming several handles is judged on that grant.`,
+          },
+        ],
+      },
+    };
+  } catch (error) {
+    // The ordinary grant's records stand; only this record carries why the two-instance exchange was not observed.
+    const outcome = stopOutcomeOf(error);
+    if (outcome === undefined) throw error;
+    return { "7-1398-4": outcome };
+  }
 }
 
 /**
@@ -1900,25 +2145,28 @@ function sectionSevenRows(
       "The grant omits grantors, as the subject approved it.",
       "The grant names grantors although the subject approved it."
     ),
-    "7-1391-7": {
-      outcome: "not-run",
-      reason: reason.fixture(
-        "approved-processing-and-extension-witness",
-        "The ordinary grant has no approved processing permission alongside an independently supported extension."
-      ),
-    },
+    // Core 1391: the duty is a "never", so every issued grant is a sample of it. This grant is judged on what it carries.
+    "7-1391-7": shapeRow(
+      !carriesProcessingPermission(grant.extensions, grant.processing_permissions),
+      grant.extensions === undefined
+        ? "The issued grant has no extensions member, so it carries no processing permission in extensions."
+        : "The issued extensions carry no processing_permissions member and no processing permission URI.",
+      "The issued extensions carry a processing permission."
+    ),
     "7-1397-5": shapeRow(
       everyStream(streams, hasConcreteName),
       "Every issued stream has a concrete name.",
       "An issued stream name is a wildcard or empty."
     ),
-    "7-1398-4": everyStream(streams, hasUniqueHandles)
-      ? {
-          outcome: "not-run",
-          reason: reason.fixture("independent-multiple-instance-handles",
-            "A reviewed grant with at least two independently verified eligible instances of one stream."),
-        }
-      : shapeRow(false, "", "An issued stream repeats an instance handle or lists an empty one."),
+    "7-1398-4": !everyStream(streams, hasUniqueHandles)
+      ? shapeRow(false, "", "An issued stream repeats an instance handle or lists an empty one.")
+      : !everyStream(streams, (row) => hasOpaqueHandles(row, grant))
+        ? shapeRow(false, "", "An issued instance handle spells out the stream name or the source id.")
+        : {
+            outcome: "not-run",
+            reason: reason.fixture("independent-multiple-instance-handles",
+              "A reviewed grant with at least two independently verified eligible instances of one stream."),
+          },
     "7-1399-6": shapeRow(
       everyStream(streams, hasTopLevelFields),
       "Every issued field is a top-level field name.",
@@ -1976,10 +2224,14 @@ export function decisionMembers(
   // The artifact's label counts only when it is its client_id or a display name it binds. The page's label is what it rendered.
   const boundLabel =
     boundTo || requesterLabel === clientId || requesterLabel === clientDisplay?.name ? requesterLabel : undefined;
+  // A declaration name the page shows with no language tag, against an artifact whose review states no label, is a flat name
+  // the AS does not tag or bind: Core binds the exact streams, fields, purpose, retention, client and expiry (Core 897), and the
+  // display text it binds is the text of a language-mapped declaration. A tagged label the artifact lacks still differs.
+  const flatUnboundName = boundTo !== undefined && boundTo.declarationLabel === undefined && declarationLabel?.language === null;
   return {
     clientDisplay: clientDisplay === undefined ? undefined : Object.keys(rendered).length === 0 && boundTo?.clientDisplay === undefined ? undefined : rendered,
     clientId,
-    declarationLabel,
+    declarationLabel: flatUnboundName ? undefined : declarationLabel,
     earlierDeclarationLabels,
     expiresAt,
     purposeCode,
@@ -2546,6 +2798,8 @@ export const AUTHORIZATION_GRANT_CASES = [
             "The issued grant omits a row that the grant definition makes required."
           ),
           ...sectionSevenRows(grant, detail, control.review.shown?.clientDisplay, streams, shapeRow),
+          // Last: the arm may leave the owner with a second instance, which the target's per-case restore removes.
+          ...(await multipleInstanceHandles(family, detail, streams, grant)),
         },
       };
     }
@@ -3138,20 +3392,32 @@ export const AUTHORIZATION_GRANT_CASES = [
       );
       if (restored && secondInstanceControl) {
         await secondInstanceControl();
-        const noChoice = await (await stage(family, detail)).finish();
-        noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
-        chosenKept =
-          instance === undefined
-            ? lacks("Previous review's eligible instance handle")
-            : held(
-                isDeepStrictEqual(
-                  stream(
-                    (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
-                  ).instance_ids,
-                  [instance]
-                ),
-                "the instance the owner chose stayed the only instance in the later grant"
-              );
+        // A target whose review cannot show the owner's instance choice step leaves these two parts unobserved; the
+        // records that rest on the earlier exchanges keep their outcomes.
+        try {
+          const noChoice = await (await stage(family, detail)).finish();
+          noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
+        } catch (error) {
+          if (!unshownInstanceChoice(error)) throw error;
+          noChoiceRefused = lacks("An owner review of the instance choice when two instances are eligible");
+        }
+        try {
+          chosenKept =
+            instance === undefined
+              ? lacks("Previous review's eligible instance handle")
+              : held(
+                  isDeepStrictEqual(
+                    stream(
+                      (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
+                    ).instance_ids,
+                    [instance]
+                  ),
+                  "the instance the owner chose stayed the only instance in the later grant"
+                );
+        } catch (error) {
+          if (!unshownInstanceChoice(error)) throw error;
+          chosenKept = lacks("A grant issued after the owner chose one of two eligible instances");
+        }
       }
     }
     // Facts the shown review decides. With no shown review there is nothing to compare, so each is a missing input.
@@ -3672,6 +3938,16 @@ export const AUTHORIZATION_GRANT_CASES = [
           byRecord: {
             "7-1390-4": assessPairwiseGrantorPresence([first, again, separate].flatMap((row) => (row.issued ? [row.grant] : []))),
             "AS-29a": observed("Two client-facing grant series", false, "", failure),
+            "AS-29c": idTokenSubject(
+              family.representativeSessions
+                ? undefined
+                : [await openIdTokenResponse(family, family.client), await openIdTokenResponse(family, other)]
+            ),
+            "AS-29d": globalSubjectOnlyByChoice(
+              family,
+              record((first.issued ? first : again).grant.subject).id,
+              record(separate.grant.subject).id
+            ),
             "7.4-1": observed(
               "Two client-facing grant series",
               false,
@@ -3716,12 +3992,12 @@ export const AUTHORIZATION_GRANT_CASES = [
       const grantorStability = representativeStability(representatives);
       // An AS with no representative approval issues no `grantors`, and one whose token responses carry no ID Token
       // has no `sub` to compare. What it gives a client are then `subject.id` and the instance handles (Core 1431).
+      const openId =
+        family.representativeSessions || [first, separate].some(({ grant }) => "grantors" in grant)
+          ? undefined
+          : [await openIdTokenResponse(family, family.client), await openIdTokenResponse(family, other)];
       const noSignIn: AssertionOutcome | undefined = await (async () => {
-        if (family.representativeSessions || [first, separate].some(({ grant }) => "grantors" in grant)) {
-          return;
-        }
-        const tokens = [await idTokenIssued(family, family.client), await idTokenIssued(family, other)];
-        if (tokens.some((issued) => issued !== false)) {
+        if (!openId || openId.some((response) => response?.issued !== false)) {
           return;
         }
         const [one, two] = [first.grant, separate.grant];
@@ -3850,11 +4126,13 @@ export const AUTHORIZATION_GRANT_CASES = [
           "The subject.id is the same for one client and differs for a second client.",
           "The subject.id is not pairwise for the grant's client."
         ),
+        "AS-29c": idTokenSubject(openId, representatives),
+        "AS-29d": globalSubjectOnlyByChoice(family, subjectId, record(separate.grant.subject).id),
         "AS-29e": internalHiding,
         "7-1390-4": assessPairwiseGrantorPresence([first.grant, again.grant, separate.grant]),
       };
       if (!sectorsDiffer) {
-        for (const id of ["7.4-1", "7-1398-5", "AS-29a", "7-1378-6"]) {
+        for (const id of ["7.4-1", "7-1398-5", "AS-29a", "7-1378-6", "AS-29d"]) {
           records[id] = sectorNotShown;
         }
       }

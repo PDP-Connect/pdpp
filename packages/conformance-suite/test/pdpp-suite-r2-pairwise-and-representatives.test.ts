@@ -275,3 +275,52 @@ test("7-1390-10: a grantor identifier shared by both clients fails the record", 
   });
   assert.equal(await outcome("7-1390-10", family), "fail");
 });
+
+/** A target with no representative approval and no owner identifier election: the Vana shape. */
+function withoutRepresentativesOrElection(base: AuthorizationFamily = createAuthorizationStandIn()): AuthorizationFamily {
+  const { representativeSessions: _unobserved, ...target } = base;
+  const { setIdentifierElection: _absent, ...controls } = target.controls ?? {};
+  return { ...target, controls } as AuthorizationFamily;
+}
+
+/** Token responses that carry an ID Token whose payload is `claims(grant)`. */
+function idTokenWith(claims: (grant: Record<string, unknown>) => Record<string, unknown>) {
+  return withoutRepresentativesOrElection(
+    rewriting(async (request, response) => {
+      if (!(isToken(request) && response.status === 200)) {
+        return response;
+      }
+      const body = (await response.clone().json()) as Record<string, unknown> & {
+        authorization_details?: { grant?: Record<string, unknown> }[];
+      };
+      const payload = Buffer.from(JSON.stringify(claims(body.authorization_details?.[0]?.grant ?? {}))).toString("base64url");
+      return new Response(JSON.stringify({ ...body, id_token: `e30.${payload}.sig` }), { status: 200, headers: response.headers });
+    }, createAuthorizationStandIn())
+  );
+}
+
+test("AS-29c: two OpenID Connect token responses with no ID Token measure the Core 1431 condition absent", async () => {
+  const own = await result("AS-29a", withoutRepresentativesOrElection(), "AS-29c");
+  assert.equal(own.outcome, "not-applicable");
+  assert.ok("condition" in own && own.condition.coreLine === 1431);
+});
+
+test("AS-29c: an issued ID Token is judged on its sub against the client's subject.id", async () => {
+  const subjectOf = (grant: Record<string, unknown>) => (grant.subject as { id?: string } | undefined)?.id;
+  assert.equal(await outcome("AS-29a", idTokenWith((grant) => ({ sub: subjectOf(grant) })), "AS-29c"), "pass");
+  assert.equal(await outcome("AS-29a", idTokenWith(() => ({ sub: "internal-owner" })), "AS-29c"), "fail");
+});
+
+test("AS-29d: with no owner choice, a pairwise subject.id passes and one shared by two clients fails", async () => {
+  assert.equal(await outcome("AS-29a", withoutRepresentativesOrElection(), "AS-29d"), "pass");
+  const global = withoutRepresentativesOrElection(
+    rewriting((request, response) =>
+      isToken(request) && response.status === 200
+        ? changedGrant(response, (grant) => {
+            grant.subject = { ...(grant.subject as object), id: "did:web:owner.example" };
+          })
+        : response
+    )
+  );
+  assert.equal(await outcome("AS-29a", global, "AS-29d"), "fail");
+});

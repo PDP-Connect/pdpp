@@ -88,9 +88,7 @@ function reviewFrom(_family, observation) { return observation; }
 const tokenModule = await observedCase<typeof import("../src/tests/token-family.ts")>(
   "../src/tests/token-family.ts",
   (source) => {
-    const start = source.indexOf(
-      'async function oauth(family: CapturingTokenFamily, client: TokenLifecycleFamily["client"] = family.client)'
-    );
+    const start = source.indexOf("async function oauth(family: CapturingTokenFamily");
     const end = source.indexOf("/** A form body:", start);
     assert.ok(start >= 0 && end > start, "Inert credential-evidence seam");
     return `${source.slice(0, start)}async function oauth(family) {

@@ -213,6 +213,26 @@ test("RS-27b is measured with refused delete, edit and post requests where no pr
     const result = await decide(family);
     assert.equal(result?.outcome, "pass", JSON.stringify(result));
   });
+  // Core 2228 leaves `instance_id` off the client list surface; a server that refuses it there (as Vana does, 400
+  // "Unsupported query parameter 'instance_id'") must still let the case read the list.
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.method === "GET" &&
+        exchange.url.pathname.endsWith("/records") &&
+        exchange.url.searchParams.has("instance_id")
+          ? {
+              status: 400,
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ error: { type: "invalid_request_error", code: "invalid_request", param: "instance_id" } }),
+            }
+          : undefined,
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "pass", JSON.stringify(result));
+    }
+  );
   // A server that lets a data grant edit a record has treated the grant as action permission.
   await behind(
     {

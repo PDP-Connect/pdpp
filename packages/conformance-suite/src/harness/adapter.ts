@@ -23,6 +23,7 @@ import type { AbsenceProbeRow } from "./absence-probes.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
 import type { ProductionRelease, SubjectPins } from "../report/subject.ts";
+import type { DeclaredBuild } from "./answering-build.ts";
 import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
 import type { TargetDeclarations } from "../requirements/declared-outcomes.ts";
@@ -1196,6 +1197,11 @@ export interface GrantRequest {
      * the view to resolve to; the case compares that against the issued grant.
      */
     readonly view?: string;
+    /**
+     * Canonical resource keys to request on this stream (Core Section 6 `resources`). Sent only when a case sets it,
+     * and only on the stream `resourceSelection` names, whose declaration accepts resources selection.
+     */
+    readonly resources?: readonly string[];
   }[];
   /** Frozen time constraint, when the test exercises time-bound enforcement. */
   readonly timeConstraint?: {
@@ -1880,8 +1886,26 @@ export interface TargetAdapter {
    * separable review step reports those cases Not verified rather than `fail`.
    */
   stageApproval?: (request: GrantRequest) => Promise<StagedApproval | null>;
+  /**
+   * A stream whose retained declaration accepts resources selection (Core Section 4: `selection.resources` is not
+   * false), with fields to request on it and one resource key, canonical under the stream's `primary_key`.
+   * `stageApproval` must send a request naming this stream with its `resources` through the server's ordinary
+   * authorization route. Clause 7.2-7 requires the final approval artifact to carry the exact resolved resources, which
+   * no request without `resources` can show. Absent: that arm of 7.2-7 is Not run.
+   */
+  readonly resourceSelection?: {
+    readonly stream: string;
+    readonly fields: readonly string[];
+    readonly resource: string;
+  };
   /** The exact party, artifacts and configuration the run assesses. A review packet must match it. */
   readonly subject?: SubjectPins;
+  /**
+   * The build the run declares it measured for the server under test (its pin: commit and dirty flag) and that server's
+   * health route (GET, no credential), where it reports the build it runs. Read once per run; the report records the
+   * comparison (`ConformanceReport.answeringBuild`).
+   */
+  readonly answeringBuild?: { readonly declared?: DeclaredBuild; readonly healthUrl?: string };
 
   /**
    * Offer a source declaration to the AS's onboarding surface and report

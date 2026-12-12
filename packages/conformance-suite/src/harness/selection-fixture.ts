@@ -557,6 +557,11 @@ export interface SelectionFixture {
     readonly begin: (election: IdentifierElection) => Promise<IdentifierElection | null>;
     readonly change: (election: IdentifierElection) => Promise<boolean | null>;
   };
+  /** The fixture source's current declaration revision when this fixture was captured, if it is not the boot
+   * revision (`SELECTION_FIXTURE.revision`). A deployment that cannot re-point the source to the boot revision restores
+   * the boot content under a fresh version before each case and names that version here. Omit it when the boot revision
+   * is current. */
+  readonly declarationRevision?: string;
   /** Sole eligible main-stream handle observed by the fixture owner for this client. */
   readonly instanceId: string;
   /** This client's handle for a live instance of another source the owner holds: it exists, is well formed, and is no
@@ -605,8 +610,10 @@ export interface SelectionFixture {
       readonly required: readonly string[];
     }[];
   } | null>;
-  /** Applicable versioned terms and expiry policy, read from this client's authority before consent. */
-  readonly recipientAuthority?: { readonly id: string; readonly version: string; readonly expiresAt: string };
+  /** The versioned terms that apply to this client's next request, read before consent and without the retained
+   * consent evidence. A case calls it right before it submits, so a revision published by an earlier case is seen.
+   * Return null when the adapter cannot read them. */
+  readonly recipientAuthority?: () => Promise<{ readonly id: string; readonly version: string } | null>;
   /** Replay one ordinary synthetic authorization per entry point with a registered and an unregistered fixture
    * callback, and return each response the AS sent. Use only reserved callback hosts. */
   readonly redirectValidation?: () => Promise<readonly RedirectValidationTrace[] | null>;

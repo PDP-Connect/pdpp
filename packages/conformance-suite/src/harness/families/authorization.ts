@@ -170,7 +170,11 @@ export interface AuthorizationControls extends FamilyControls {
   readonly setLocalizedDeclarationName?: (names: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>;
   readonly setEligibility: (eligibility: OwnerEligibility) => Promise<void>;
   readonly setIdentifierElection?: (clientId: string, election: IdentifierElection) => Promise<boolean>;
-  readonly setSecondInstance: () => Promise<void>;
+  /**
+   * Give the owner a second eligible instance of the fixture source. A target may answer the source's eligible instance
+   * handles as the owner's own routes list them (not the consent review), which the suite reads as the independent count.
+   */
+  readonly setSecondInstance: () => Promise<void | readonly string[]>;
 }
 
 export interface AuthorizationPrivacyFinding {

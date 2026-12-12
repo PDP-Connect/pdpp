@@ -18,6 +18,7 @@
 //     observed. Conferring status is the technical committee's act under
 //     GOVERNANCE.md Section 5, and no output of this suite substitutes for it.
 
+import type { BuildComparison } from "../harness/answering-build.ts";
 import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import { redactCredentials } from "../harness/adapter.ts";
 import type { ControlCall } from "../harness/control-calls.ts";
@@ -36,6 +37,7 @@ import {
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import { CLIENT_RECORD_COMPONENTS } from "../requirements/other-party.ts";
 import { pendingErratumFor } from "../requirements/pending-errata.ts";
+import { SUMMARY_RECORD_COMPONENTS } from "../requirements/summary-components.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import type { StatementAnswer, StatementAnswers } from "../requirements/statements.ts";
 import { isStatementRecommendation, statementInapplicability } from "../requirements/statements.ts";
@@ -445,8 +447,7 @@ const uncoveredRecord = (record: RequirementRecord, why: UncoveredWhy, text: str
 
 const dataHolderBasis = (duty: OtherPartyDuty): RoleBasis => ({ code: "role:data-holder", role: "data-holder", duty });
 
-const AGGREGATE_GAP =
-  "Complete independent cross-deployment Resource Server operation coverage; sampled atomic checks cannot establish the whole interface.";
+const AGGREGATE_GAP = "The required Section 8 resource-server records this aggregate is decided from.";
 const PERMISSION_TEXT = "A permission (MAY): no target can fail it, so this suite release asks for no case.";
 const HOSTED_DUTIES_UNDECLARED =
   "A deployment declaration identifying the service's part and the cases that observe it.";
@@ -507,6 +508,23 @@ function readCases(cases: readonly AssertionPlanItem[], assessed: ReadonlyMap<st
   };
 }
 
+/**
+ * The record view of `ClauseEntry.triggerAbsentCaseIds`, as `assessClause` reads it: a Not applicable from a case that
+ * measures the record's own trigger decides the record does not apply, whatever its other cases did, unless one failed.
+ */
+function triggerMeasuredAbsent(record: RequirementRecord, results: readonly AssessedAssertion[]) {
+  const named = clauseById(record.id)?.triggerAbsentCaseIds;
+  if (!named || results.some(({ outcome }) => outcome === "fail")) {
+    return;
+  }
+  for (const result of results) {
+    if (result.outcome === "not-applicable" && !result.absentPath && named.includes(result.legacy?.caseId ?? result.caseId)) {
+      return result;
+    }
+  }
+  return;
+}
+
 /** Section 3.1: the worst verdict of the cases, folded by level. `needs` adds what the record still waits for. */
 function recordFromReading(
   record: RequirementRecord,
@@ -522,6 +540,10 @@ function recordFromReading(
       `Evidence from the deployed Account, observed through an authorizationBroker with no model. This run used the suite's model of Account (${ACCOUNT_MODEL_LABELS[accountModel]}), and a model is not the deployed Account.`
     );
     return selectedRecord(record, caseIds, [{ verdict: "not-run", reason: needed }, ...undecided], { accountModel });
+  }
+  const measuredAbsent = triggerMeasuredAbsent(record, results);
+  if (measuredAbsent) {
+    return capabilityRecord(record, caseIds, measuredAbsent.condition, measuredAbsent.evidence, "observation");
   }
   const [head, ...tail] = contributions;
   if (!head) {
@@ -686,70 +708,133 @@ function checkRecordComponents(
   const sameShare = (a: string, b: string) =>
     shares.get(a)?.part === shares.get(b)?.part && shares.get(a)?.dataHolder === shares.get(b)?.dataHolder;
   return rows.map((row) => {
-    const componentIds = CLIENT_RECORD_COMPONENTS[row.record.id];
+    const summary = SUMMARY_RECORD_COMPONENTS[row.record.id];
+    const componentIds = CLIENT_RECORD_COMPONENTS[row.record.id] ?? summary;
     if (!(row.state === "selected" && row.verdict === "pass" && componentIds)) {
       return row;
+    }
+    // A summary that restates a failing component fails with it.
+    const failing = (summary ?? []).filter((id) => {
+      const component = byId.get(id);
+      return component?.state === "selected" && component.verdict === "fail";
+    });
+    if (failing.length > 0) {
+      const { testedOn: _testedOn, sampleNote: _sampleNote, ...judgment } = row;
+      return {
+        ...judgment,
+        verdict: "fail",
+        reasons: failing.map((id) => reason.violation(`${row.record.id} restates ${id}, which fails`)),
+      };
     }
     const unresolved = componentIds.flatMap((id) => {
       const component = byId.get(id);
       return component && isUnresolved(component) && sameShare(id, row.record.id) ? [component] : [];
     });
-    if (unresolved.length === 0) {
+    // A summary's component that is not in this report (a run of selected cases) is not decided either.
+    const absent = (summary ?? []).filter((id) => !byId.has(id));
+    if (unresolved.length === 0 && absent.length === 0) {
       return row;
     }
     const { testedOn: _testedOn, sampleNote: _sampleNote, ...judgment } = row;
     return {
       ...judgment,
       verdict: "not-run",
-      reasons: unresolved.map(({ record }) =>
-        reason.blockedBy(
-          record.id,
-          `${row.record.id} passes only with its component ${record.id}, which is not decided`
-        )
-      ),
+      reasons: [
+        ...unresolved.map(({ record }) =>
+          reason.blockedBy(
+            record.id,
+            `${row.record.id} passes only with its component ${record.id}, which is not decided`
+          )
+        ),
+        ...absent.map((id) =>
+          reason.fixture("summary-component", `${row.record.id} passes only with its component ${id}, which this report does not include`)
+        ),
+      ],
     };
   });
 }
 
 /**
- * A demonstrated required Section 8 failure contradicts the lead-in. No finite set of sampled positive responses here
- * establishes complete implementation of the cross-deployment interface.
+ * The members of the Section 8 aggregate (Core 1951, "A conformant resource server MUST implement this interface"): every
+ * required Section 8 resource-server record the plan judges. A record the suite lists as stating no duty, a permission and
+ * the aggregate itself are not members.
  */
-function contradictAggregates(
-  rows: readonly RecordResult[],
-  entries: readonly PlannedRecord[]
-): readonly RecordResult[] {
-  const failing = rows.flatMap((row, at) => {
-    const kind = entries[at]?.kind;
-    const { record } = row;
-    // A required duty observed failing contradicts the aggregate, whether the level fold files it as a Fail or as the
-    // suite's error for a statement the governing MUST should carry. A recommendation or a permission does not.
-    return row.state === "selected" &&
-      (row.verdict === "fail" || (row.violations?.length ?? 0) > 0) &&
-      !(record.level === "should" || record.level === "should-not" || record.level === "may") &&
-      (kind === "cases" || kind === "scoped") &&
-      record.id.startsWith("8.") &&
-      record.role === "resource-server"
-      ? [record.id]
-      : [];
-  });
-  if (failing.length === 0) {
+export function isAggregateMember(entry: PlannedRecord): boolean {
+  const { record } = entry;
+  return (
+    record.id.startsWith("8.") &&
+    record.role === "resource-server" &&
+    !(record.level === "should" || record.level === "should-not" || record.level === "may") &&
+    entry.kind !== "aggregate" &&
+    entry.kind !== "not-tested" &&
+    entry.kind !== "optional"
+  );
+}
+
+/** What an undecided member still waits for, in words. */
+function undecidedState(row: RecordResult): string {
+  if (row.state === "uncovered") {
+    return "has no case in this suite release";
+  }
+  if (row.state !== "selected") {
+    return "is not decided";
+  }
+  if (row.evidenceMode === "attested" && row.verdict === "not-run") {
+    return "waits for a signed statement";
+  }
+  return `reads ${row.verdict === "not-run" ? "Not run" : row.verdict}`;
+}
+
+/**
+ * Core 1951 is the conjunction of the required Section 8 duties. The aggregate fails when any required member fails, and
+ * passes only when every member in the same report passes or is Not applicable. Otherwise it is Not run, with one reason
+ * per undecided member. A member closed by a statement counts only where admission's signing step counts it.
+ */
+function decideAggregates(rows: readonly RecordResult[], entries: readonly PlannedRecord[]): readonly RecordResult[] {
+  if (!entries.some(({ kind }) => kind === "aggregate")) {
     return rows;
   }
-  return rows.map((row, at) =>
-    entries[at]?.kind === "aggregate"
-      ? selectedRecord(
-          row.record,
-          [],
-          [
-            {
-              verdict: "fail",
-              reason: reason.violation(`Contradicted by observed required Section 8 records: ${failing.join(", ")}.`),
-            },
-          ]
-        )
-      : row
+  const members = rows.filter((_, at) => {
+    const entry = entries[at];
+    return entry !== undefined && isAggregateMember(entry);
+  });
+  // A required duty observed failing contradicts the aggregate, whether the level fold files it as a Fail or as the
+  // suite's error for a statement the governing MUST should carry.
+  const failing = members
+    .filter((row) => row.state === "selected" && (row.verdict === "fail" || (row.violations?.length ?? 0) > 0))
+    .map(({ record }) => record.id);
+  const undecided = members.filter(
+    (row) =>
+      !failing.includes(row.record.id) &&
+      row.state !== "not-applicable" &&
+      !(row.state === "selected" && row.verdict === "pass")
   );
+  const decide = (row: RecordResult): RecordResult => {
+    if (failing.length > 0) {
+      return selectedRecord(row.record, [], [
+        {
+          verdict: "fail",
+          reason: reason.violation(`Contradicted by observed required Section 8 records: ${failing.join(", ")}.`),
+        },
+      ]);
+    }
+    if (undecided.length > 0) {
+      const [first, ...rest] = undecided.map(
+        (member): Contribution => ({
+          verdict: "not-run",
+          reason: reason.input(
+            INPUT.aggregateMember(member.record.id),
+            `Core 1951 holds only when every required Section 8 record holds; ${member.record.id} ${undecidedState(member)}`
+          ),
+        })
+      );
+      return selectedRecord(row.record, [], [first as Contribution, ...rest]);
+    }
+    return members.length > 0
+      ? selectedRecord(row.record, [], [{ verdict: "pass" }])
+      : uncoveredRecord(row.record, "no-case", AGGREGATE_GAP);
+  };
+  return rows.map((row, at) => (entries[at]?.kind === "aggregate" ? decide(row) : row));
 }
 
 /**
@@ -858,7 +943,7 @@ export function assessRecords(
     entries.map((entry) => assessEntry(entry, ctx)),
     assessed
   );
-  return resolveBlockedBy(contradictAggregates(checkRecordComponents(rows, entries), entries), unselected);
+  return resolveBlockedBy(decideAggregates(checkRecordComponents(rows, entries), entries), unselected);
 }
 
 export const isScopedPass = (record: RecordResult): boolean =>
@@ -1312,6 +1397,8 @@ export interface CaseVerdictForRecord {
   readonly applicability?: CaseApplicability;
   readonly detail?: string;
   readonly evidence?: readonly Evidence[];
+  /** The record's own provenance, when it differs from the case's (a pass bound to the build that answered). */
+  readonly observation?: ObservationProvenance;
   readonly observedPass?: true;
   readonly outcome: Outcome;
   /** The typed reason of a Warning, Inconclusive, Not run or Error outcome. Absent for the others. */
@@ -1426,6 +1513,11 @@ export interface ClauseCoverage {
 }
 
 export interface ConformanceReport {
+  /**
+   * Once per run: the build the server under test reported in its health reply, against the build the run declares it
+   * measured. Holds for every record of the report. Absent when the target names neither.
+   */
+  readonly answeringBuild?: BuildComparison;
   /** An optional worksheet consistency diagnostic, outside every Core coverage count. */
   readonly capabilityConsistency?: ReturnType<typeof capabilityConsistencyReport>;
   /** Cases for clauses with no Section 9 item. */

@@ -534,7 +534,7 @@ export function legacyAssertionResults(
     const aggregate = byCaseId.get(legacy.caseId);
     const result = legacyRecordVerdict(item, legacy, aggregate);
     const { statuses, evidence } = capturedEvidence(legacy.caseId, result);
-    const provenance = observationProvenance(aggregate?.observation);
+    const provenance = recordProvenance(result, aggregate);
     switch (result.outcome) {
       case "pass":
         return [
@@ -605,6 +605,11 @@ export function legacyAssertionResults(
         return [undecidedOutcome(item.caseId, provenance, legacy.caseId, result, evidence)];
     }
   });
+}
+
+/** A per-record verdict that states its own provenance keeps it; the others take the case's. */
+function recordProvenance(result: CaseVerdictForRecord, aggregate: CaseResult | undefined) {
+  return observationProvenance(result.observation ?? aggregate?.observation);
 }
 
 /** Carry the case's own typed stop and its actual blocking evidence into the record. */

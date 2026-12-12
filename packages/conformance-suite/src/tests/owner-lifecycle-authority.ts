@@ -5,7 +5,9 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
+import type { FamilyCase } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
+import type { Query } from "./owner-lifecycle-kit.ts";
 import {
   body,
   capturedRecovery,
@@ -20,7 +22,6 @@ import {
   refusedRead,
   status,
   successfulRead,
-  type Query,
   unboundCapture,
 } from "./owner-lifecycle-kit.ts";
 
@@ -230,114 +231,119 @@ async function quotaWithoutControl(input: {
   return { "7.21-21b": successive };
 }
 
-const queryQuota = ownerCase(
-  "lifecycle-query-quota-admits-one-per-client-and-grant",
-  ["7.21-21b"],
-  async (fixture, query) => {
-    // A target with no control for its quota keeps one of its own. It is judged as it stands, without moving a clock.
-    const enable = fixture.ownerHistory.enableQueryLimit;
-    const began = fixture.now();
-    const { a, b, issuance } = await registeredClientGrants(fixture);
-    const anotherA = await issue(fixture, { client: a.clientId });
-    const anotherB = await issue(fixture, { client: b.clientId });
-    const otherIssues = [
+// The longest honest wait of the suite: it may wait as long as the token it asks for lives, so its time limit is that
+// lifetime, not the runner's generic one (see harness/case-time-limit.ts).
+const queryQuota: FamilyCase<"tokens"> = {
+  timeLimitMs: QUOTA_TOKEN_SECONDS * 1000,
+  ...ownerCase(
+    "lifecycle-query-quota-admits-one-per-client-and-grant",
+    ["7.21-21b"],
+    async (fixture, query) => {
+      // A target with no control for its quota keeps one of its own. It is judged as it stands, without moving a clock.
+      const enable = fixture.ownerHistory.enableQueryLimit;
+      const began = fixture.now();
+      const { a, b, issuance } = await registeredClientGrants(fixture);
+      const anotherA = await issue(fixture, { client: a.clientId });
+      const anotherB = await issue(fixture, { client: b.clientId });
+      const otherIssues = [
+        needOwnerEvidence(
+          issuedArtifact(fixture, anotherA),
+          reason.fixture(
+            "captured-additional-first-client-issuance",
+            "A second captured OAuth issue for the first client"
+          )
+        ),
+        needOwnerEvidence(
+          issuedArtifact(fixture, anotherB),
+          reason.fixture(
+            "captured-additional-second-client-issuance",
+            "A second captured OAuth issue for the second client"
+          )
+        ),
+      ];
       needOwnerEvidence(
-        issuedArtifact(fixture, anotherA),
+        new Set([a.grantId, b.grantId, anotherA.grantId, anotherB.grantId]).size === 4 &&
+          anotherA.clientId === a.clientId &&
+          anotherB.clientId === b.clientId,
         reason.fixture(
-          "captured-additional-first-client-issuance",
-          "A second captured OAuth issue for the first client"
+          "independent-grants-for-each-client",
+          "Two independently issued grants bound to each of two clients"
         )
-      ),
+      );
+      const aBefore = await query(a);
+      const bBefore = await query(b);
+      const anotherABefore = await query(anotherA);
+      const anotherBBefore = await query(anotherB);
       needOwnerEvidence(
-        issuedArtifact(fixture, anotherB),
+        status(aBefore, a.grantId, "active", "permitted") &&
+          status(bBefore, b.grantId, "active", "permitted") &&
+          status(anotherABefore, anotherA.grantId, "active", "permitted") &&
+          status(anotherBBefore, anotherB.grantId, "active", "permitted"),
         reason.fixture(
-          "captured-additional-second-client-issuance",
-          "A second captured OAuth issue for the second client"
+          "successful-pre-quota-queries",
+          "A successful query for every client and grant before applying the quota"
         )
-      ),
-    ];
-    needOwnerEvidence(
-      new Set([a.grantId, b.grantId, anotherA.grantId, anotherB.grantId]).size === 4 &&
-        anotherA.clientId === a.clientId &&
-        anotherB.clientId === b.clientId,
-      reason.fixture(
-        "independent-grants-for-each-client",
-        "Two independently issued grants bound to each of two clients"
-      )
-    );
-    const aBefore = await query(a);
-    const bBefore = await query(b);
-    const anotherABefore = await query(anotherA);
-    const anotherBBefore = await query(anotherB);
-    needOwnerEvidence(
-      status(aBefore, a.grantId, "active", "permitted") &&
-        status(bBefore, b.grantId, "active", "permitted") &&
-        status(anotherABefore, anotherA.grantId, "active", "permitted") &&
-        status(anotherBBefore, anotherB.grantId, "active", "permitted"),
-      reason.fixture(
-        "successful-pre-quota-queries",
-        "A successful query for every client and grant before applying the quota"
-      )
-    );
-    if (!enable) {
-      return await quotaWithoutControl({ fixture, query, a, b, anotherA, anotherB, issuance, otherIssues, began });
-    }
-    await enable();
-    const start = fixture.now();
-    const aFirst = await query(a);
-    const aLimited = await query(a);
-    const interval = advertisedInterval(aLimited, start);
-    needOwnerEvidence(
-      aLimited.evidence && aLimited.status === 429 && Number.isFinite(interval) && interval >= 1000,
-      reason.fixture(
-        "observed-lifecycle-quota-and-retry-interval",
-        "An observed HTTP 429 declaring a positive lifecycle retry interval"
-      )
-    );
-    const bFirst = await query(b);
-    const anotherAFirst = await query(anotherA);
-    const anotherBFirst = await query(anotherB);
-    const bLimited = await query(b);
-    needOwnerEvidence(
-      fixture.now() < start + interval,
-      reason.fixture(
-        "adjacent-grant-queries-in-original-interval",
-        "First queries on the other grants within the original retry interval"
-      )
-    );
-    await fixture.advanceTo(start + interval + 1);
-    const aNext = await query(a);
-    const bNext = await query(b);
-    const anotherANext = await query(anotherA);
-    const anotherBNext = await query(anotherB);
+      );
+      if (!enable) {
+        return await quotaWithoutControl({ fixture, query, a, b, anotherA, anotherB, issuance, otherIssues, began });
+      }
+      await enable();
+      const start = fixture.now();
+      const aFirst = await query(a);
+      const aLimited = await query(a);
+      const interval = advertisedInterval(aLimited, start);
+      needOwnerEvidence(
+        aLimited.evidence && aLimited.status === 429 && Number.isFinite(interval) && interval >= 1000,
+        reason.fixture(
+          "observed-lifecycle-quota-and-retry-interval",
+          "An observed HTTP 429 declaring a positive lifecycle retry interval"
+        )
+      );
+      const bFirst = await query(b);
+      const anotherAFirst = await query(anotherA);
+      const anotherBFirst = await query(anotherB);
+      const bLimited = await query(b);
+      needOwnerEvidence(
+        fixture.now() < start + interval,
+        reason.fixture(
+          "adjacent-grant-queries-in-original-interval",
+          "First queries on the other grants within the original retry interval"
+        )
+      );
+      await fixture.advanceTo(start + interval + 1);
+      const aNext = await query(a);
+      const bNext = await query(b);
+      const anotherANext = await query(anotherA);
+      const anotherBNext = await query(anotherB);
 
-    const admitted = [
-      [aFirst, a],
-      [anotherAFirst, anotherA],
-      [bFirst, b],
-      [anotherBFirst, anotherB],
-      [aNext, a],
-      [anotherANext, anotherA],
-      [bNext, b],
-      [anotherBNext, anotherB],
-    ] as const;
-    return {
-      "7.21-21b": observed(
-        admitted.every(([reply, grant]) => status(reply, grant.grantId, "active", "permitted")),
-        "After an observed HTTP 429, each client can still query its other grants within the retry interval and can query each grant again in the next interval",
-        [
-          ...issuance,
-          ...otherIssues.map(({ reply }) => reply),
-          aLimited,
-          bLimited,
-          ...admitted.map(([reply]) => reply),
-        ],
-        admitted.every(([reply]) => reply.status === 429 || decodedAnswer(reply))
-      ),
-    };
-  },
-  { accessTokenSeconds: QUOTA_TOKEN_SECONDS }
-);
+      const admitted = [
+        [aFirst, a],
+        [anotherAFirst, anotherA],
+        [bFirst, b],
+        [anotherBFirst, anotherB],
+        [aNext, a],
+        [anotherANext, anotherA],
+        [bNext, b],
+        [anotherBNext, anotherB],
+      ] as const;
+      return {
+        "7.21-21b": observed(
+          admitted.every(([reply, grant]) => status(reply, grant.grantId, "active", "permitted")),
+          "After an observed HTTP 429, each client can still query its other grants within the retry interval and can query each grant again in the next interval",
+          [
+            ...issuance,
+            ...otherIssues.map(({ reply }) => reply),
+            aLimited,
+            bLimited,
+            ...admitted.map(([reply]) => reply),
+          ],
+          admitted.every(([reply]) => reply.status === 429 || decodedAnswer(reply))
+        ),
+      };
+    },
+    { accessTokenSeconds: QUOTA_TOKEN_SECONDS }
+  ),
+};
 
 const recoveryRead = ownerCase("inactive-recovery-credential-cannot-read", ["7.22-9b"], async (fixture) => {
   const capture = needOwnerEvidence(

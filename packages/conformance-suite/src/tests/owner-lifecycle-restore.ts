@@ -408,7 +408,7 @@ async function evidenceFailure(fixture: OwnerLifecycleFixture): Promise<Assertio
 
 const restoreAcrossPaths = open(
   "token-family-restore-across-issuance-paths",
-  ["D1-1", "D1-2", "D1-4", "D1a-1", "D1a-3", "D1a-4", "D1a-8"],
+  ["D1-1", "D1-2", "D1a-1", "D1a-3", "D1a-4", "D1a-8"],
   async (fixture, query) => {
     const restored = await restoreScenario(fixture, query);
     const closed = closedFor(restored.afterKept);
@@ -425,11 +425,6 @@ const restoreAcrossPaths = open(
           ? pass("Introspection returned no active result for the ended grant after the restore.")
           : undecided("Introspection after the restore gave no decoded answer.");
     const write = await lifecycleWrite(query, restored.kept);
-    const absent = (what: string) =>
-      notRun(
-        what,
-        "Not decided by this scenario: the deployment has no such feature to restore, which a declaration with the product code that shows it states."
-      );
     return {
       "D1-1": closed,
       "D1-2": p.lifecycle.closed
@@ -437,7 +432,6 @@ const restoreAcrossPaths = open(
         : p.lifecycle.positive
           ? fail("The lifecycle query answered with a stale positive assessment after the restore.")
           : undecided(`The lifecycle query gave no decoded temporarily_unavailable answer (HTTP ${p.lifecycle.status}).`),
-      "D1-4": absent("lifecycle-replica"),
       "D1a-1": refreshFails,
       "D1a-3": write,
       "D1a-4": introspection,

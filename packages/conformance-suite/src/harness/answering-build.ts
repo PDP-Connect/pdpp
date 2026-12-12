@@ -19,8 +19,12 @@ export interface AnsweredBuild {
   readonly commit: string;
   readonly dirty: boolean;
   /** "embedded" (written at build time), "git" (read at start-up), or "launcher" (set by whoever started it). */
-  readonly source: string;
+  readonly source: BuildSource;
 }
+
+const BUILD_SOURCES = ["embedded", "git", "launcher"] as const;
+export type BuildSource = (typeof BUILD_SOURCES)[number];
+const isBuildSource = (value: unknown): value is BuildSource => BUILD_SOURCES.some((source) => source === value);
 
 export type BuildComparison =
   | { readonly kind: "equal"; readonly declared: DeclaredBuild; readonly answered: AnsweredBuild }
@@ -36,7 +40,10 @@ export interface MeasuredBuild {
 
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
 
-/** The `build` member of a health reply, or undefined when it is missing or not exactly a commit and a dirty flag. */
+/**
+ * The `build` member of a health reply, or undefined when it is not a commit, a dirty flag and a known source. Every member
+ * kept is validated, so the comparison can be published without text the target chose.
+ */
 export function answeredBuildOf(health: unknown): AnsweredBuild | undefined {
   if (typeof health !== "object" || health === null) {
     return undefined;
@@ -46,7 +53,7 @@ export function answeredBuildOf(health: unknown): AnsweredBuild | undefined {
     return undefined;
   }
   const { commit, dirty, source } = build as { commit?: unknown; dirty?: unknown; source?: unknown };
-  if (typeof commit !== "string" || !COMMIT.test(commit) || typeof dirty !== "boolean" || typeof source !== "string") {
+  if (typeof commit !== "string" || !COMMIT.test(commit) || typeof dirty !== "boolean" || !isBuildSource(source)) {
     return undefined;
   }
   return { commit, dirty, source };
@@ -119,11 +126,11 @@ export async function measureAnsweringBuild(
       };
     }
     return { comparison: compareBuild(declared, answeredBuildOf(reply.json)), evidence: reply.evidence };
-  } catch (error) {
+  } catch {
     return {
       comparison: {
         kind: "absent",
-        why: `The answering server's health route could not be read: ${error instanceof Error ? error.message : String(error)}`,
+        why: "The answering server's health route could not be read.",
         declared,
       },
     };
