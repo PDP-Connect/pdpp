@@ -8,7 +8,7 @@ import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
-import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
+import type { LifecycleDefect, StandinHealth } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
@@ -53,7 +53,7 @@ const READING_PROVEN = [
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
 const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
 
-const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
+const createTarget = (defect?: LifecycleDefect, health?: StandinHealth): TargetAdapter => ({
   baseUrl: "https://fixture.invalid",
   targetId: "lifecycle-proof",
   targetVersion: "1",
@@ -68,7 +68,7 @@ const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
     singleUseGrants: true,
     views: false,
   },
-  lifecycleDeployment: createLifecycleDeployment(defect),
+  lifecycleDeployment: createLifecycleDeployment(defect, undefined, undefined, health),
   issueGrant: () => Promise.resolve(null),
   ownerToken: () => Promise.resolve(null),
   revokeGrant: () => Promise.resolve(),
@@ -336,8 +336,8 @@ it("held-data lifecycle records cite their own observed answer and isolate each 
 });
 
 /**
- * A server that answers only its health route with `health`, as the deciding server would. The target declares
- * `declared` as the run's build and names this route as the answering server's, so the case compares the two.
+ * A server that answers only its health route with `health`, on an origin no deciding reply came from. The target
+ * declares `declared` as the run's build and names this route as the answering server's.
  */
 const DECLARED = { commit: "0123456789abcdef0123456789abcdef01234567", dirty: false } as const;
 async function withBuild<T>(
@@ -370,6 +370,37 @@ async function withBuild<T>(
     await new Promise((done) => server.close(done));
   }
 }
+/**
+ * The stand-in serving its own health route with `build`, its restarts taking real time as a product's do, so that its
+ * whole-second uptime shows the restart. The target declares `DECLARED` as the run's build.
+ */
+const RESTART_MS = 1100;
+function ownHealth(build: unknown, defect?: LifecycleDefect, restartMs = RESTART_MS): TargetAdapter {
+  const target = createTarget(defect, { ...(build !== undefined && { build }), publicKey: "stand-in-server-key" });
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  return {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      declaredBuild: DECLARED,
+      async open(time, lifetimes) {
+        const fixture = await deployment.open(time, lifetimes);
+        const restart = fixture?.restartAfterRevocationCrash;
+        if (!(fixture && restart)) {
+          return fixture;
+        }
+        return {
+          ...fixture,
+          restartAfterRevocationCrash: async () => {
+            await new Promise((resolve) => setTimeout(resolve, restartMs));
+            await restart();
+          },
+        };
+      },
+    },
+  };
+}
 const reports = (build: unknown) => ({ status: "healthy", version: "0.0.1", ...(build ? { build } : {}) });
 const EQUAL_BUILD_NOTE = /equal to the run's declared build/u;
 const SAME = reports({ ...DECLARED, source: "git" });
@@ -401,8 +432,9 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
   const clean = await outcomes(createTarget());
   assert.equal(legacyOutcomeName(clean["P4-7"]?.outcome), "pass", JSON.stringify(clean["P4-7"]));
   notRunOn(clean, /declares no build/u);
-  // Equal: the answering server reports the declared commit, clean, measured by itself. Both records pass.
-  const equal = await withBuild(createTarget(), SAME, outcomes);
+  // Equal: the answering server reports the declared commit, clean, measured by itself, on the origin of the deciding
+  // replies, with the same server key and a start after each interruption. Both records pass.
+  const equal = await outcomes(ownHealth(SAME.build));
   for (const id of ["P4-7", "S10-revocation-16"]) {
     assert.equal(legacyOutcomeName(equal[id]?.outcome), "pass", `${id}: ${JSON.stringify(equal[id])}`);
   }
@@ -414,21 +446,26 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
   assert.match(JSON.stringify(ordered), /before, or atomically with, the refresh-family revocation/u, JSON.stringify(ordered));
   assert.equal((ordered as { cause?: string }).cause, "target", JSON.stringify(ordered));
   // Different: another commit, or the same commit with changed tracked files. Not run, naming both builds.
-  notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, commit: "f".repeat(40), source: "git" }), outcomes), /ffffffff.*declares 0123456789/u);
-  notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, dirty: true, source: "embedded" }), outcomes), /\(dirty\)/u);
+  notRunOn(await outcomes(ownHealth({ ...DECLARED, commit: "f".repeat(40), source: "git" })), /ffffffff.*declares 0123456789/u);
+  notRunOn(await outcomes(ownHealth({ ...DECLARED, dirty: true, source: "embedded" })), /\(dirty\)/u);
   // Absent: the answering server reports no build, or the target names no health route.
-  notRunOn(await withBuild(createTarget(), reports(undefined), outcomes), /reported no build/u);
+  notRunOn(await outcomes(ownHealth(undefined)), /reported no build/u);
   const target = createTarget();
   notRunOn(await outcomes({ ...target, lifecycleDeployment: { ...target.lifecycleDeployment!, declaredBuild: DECLARED } }), /no health route/u);
   // Launcher-declared: the same commit, but set by whoever started the server rather than measured from its build. It is
   // recorded as such and does not bind a pass.
-  notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, source: "launcher" }), outcomes), /declared by its launcher/u);
+  notRunOn(await outcomes(ownHealth({ ...DECLARED, source: "launcher" })), /declared by its launcher/u);
+  // A health route on another origin than the deciding replies' reports the declared build, but says nothing about the
+  // server that gave them: not run.
+  notRunOn(await withBuild(createTarget(), SAME, outcomes), /not on the origin that gave the deciding replies/u);
+  // The stand-in's own health route, but a restart too quick for its whole-second uptime to show a later start: not run.
+  notRunOn(await outcomes(ownHealth(SAME.build, undefined, 0)), /started after the interruption/u);
   // A retry that carries another disposition and report replaces what was retained: only S10-revocation-16 fails.
-  const replaced = await withBuild(createTarget("retry-replaces-retained-request"), SAME, outcomes);
+  const replaced = await outcomes(ownHealth(SAME.build, "retry-replaces-retained-request"));
   assert.equal(legacyOutcomeName(replaced["S10-revocation-16"]?.outcome), "fail", JSON.stringify(replaced["S10-revocation-16"]));
   assert.notEqual(legacyOutcomeName(replaced["S10-revocation-17"]?.outcome), "fail", JSON.stringify(replaced["S10-revocation-17"]));
   // A family ended before its disposition is recorded: only S10-revocation-17 fails.
-  const early = await withBuild(createTarget("revoke-family-before-recording-disposition"), SAME, outcomes);
+  const early = await outcomes(ownHealth(SAME.build, "revoke-family-before-recording-disposition"));
   assert.equal(legacyOutcomeName(early["S10-revocation-17"]?.outcome), "fail", JSON.stringify(early["S10-revocation-17"]));
   assert.notEqual(legacyOutcomeName(early["S10-revocation-16"]?.outcome), "fail", JSON.stringify(early["S10-revocation-16"]));
   // Without a declared build a wrong answer still fails: the build binding only withholds a pass.

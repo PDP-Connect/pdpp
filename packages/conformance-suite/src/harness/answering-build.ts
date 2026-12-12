@@ -36,6 +36,96 @@ export interface MeasuredBuild {
   readonly comparison: BuildComparison;
   /** The health exchange the answer was read from, when a reply came. */
   readonly evidence?: Evidence;
+  /** What the health reply says about the process that answered it, when a 200 reply came. */
+  readonly reading?: HealthReading;
+}
+
+/** One health reply as read: where it was sent, when, and what it says about the process that answered it. */
+export interface HealthReading {
+  readonly origin: string;
+  /** The server's own public key (`identity.publicKey`), when it reports one. */
+  readonly publicKey?: string;
+  readonly receivedAt: number;
+  readonly sentAt: number;
+  /** Whole seconds since the answering process started (`uptime`), when it reports them. */
+  readonly uptimeSeconds?: number;
+}
+
+function readingOf(origin: string, sentAt: number, receivedAt: number, health: unknown): HealthReading {
+  const { identity, uptime } = (typeof health === "object" && health !== null ? health : {}) as {
+    identity?: unknown;
+    uptime?: unknown;
+  };
+  const publicKey =
+    typeof identity === "object" && identity !== null ? (identity as { publicKey?: unknown }).publicKey : undefined;
+  return {
+    origin,
+    sentAt,
+    receivedAt,
+    ...(typeof publicKey === "string" && publicKey.length > 0 && { publicKey }),
+    ...(typeof uptime === "number" && Number.isSafeInteger(uptime) && uptime >= 0 && { uptimeSeconds: uptime }),
+  };
+}
+
+/** Read a health route once. Undefined when no 200 reply came; never throws. */
+export async function readHealth(
+  healthUrl: string | undefined,
+  fetchImpl?: typeof fetch
+): Promise<{ readonly reading: HealthReading; readonly evidence: Evidence } | undefined> {
+  if (!healthUrl) {
+    return undefined;
+  }
+  try {
+    const url = new URL(healthUrl);
+    const sentAt = Date.now();
+    const reply = await request(url.origin, url.pathname, fetchImpl ? { fetch: fetchImpl } : {});
+    return reply.status === 200
+      ? { reading: readingOf(url.origin, sentAt, Date.now(), reply.json), evidence: reply.evidence }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the health replies describe the process that gave the deciding replies, across a restart the case caused.
+ * Undefined when they do; otherwise the reason. The health route must be on the origin every deciding reply came from;
+ * the server must report the same public key before the interruption and after the deciding reads; and the process
+ * that answered after must have started later than the one that answered before, and not before the interruption.
+ * `uptime` is in whole seconds, so each start is known to within a second and the comparison allows for that.
+ */
+export function answeringProcessTie(input: {
+  readonly decidingOrigins: readonly (string | undefined)[];
+  readonly before: HealthReading | undefined;
+  readonly after: HealthReading | undefined;
+  readonly interruptedAt: number;
+}): string | undefined {
+  const { decidingOrigins, before, after, interruptedAt } = input;
+  if (!(before && after)) {
+    return "The health route was not read both before the interruption and after the deciding replies.";
+  }
+  if (decidingOrigins.length === 0 || decidingOrigins.some((origin) => origin !== after.origin)) {
+    return "The health route is not on the origin that gave the deciding replies.";
+  }
+  if (before.origin !== after.origin) {
+    return "The two health reads were made on different origins.";
+  }
+  if (!(before.publicKey && after.publicKey)) {
+    return "The health reply reports no server public key to tie the two reads to one server.";
+  }
+  if (before.publicKey !== after.publicKey) {
+    return "The server reported a different public key after the interruption than before it.";
+  }
+  if (before.uptimeSeconds === undefined || after.uptimeSeconds === undefined) {
+    return "The health reply reports no uptime, so the restart cannot be seen in it.";
+  }
+  const beforeStartedBy = before.receivedAt - before.uptimeSeconds * 1000;
+  const afterStartedFrom = after.sentAt - (after.uptimeSeconds + 1) * 1000;
+  const afterStartedBy = after.receivedAt - after.uptimeSeconds * 1000;
+  if (afterStartedFrom < beforeStartedBy || afterStartedBy < interruptedAt) {
+    return "The health reply does not show a process that started after the interruption.";
+  }
+  return undefined;
 }
 
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u;
@@ -114,6 +204,7 @@ export async function measureAnsweringBuild(
   }
   try {
     const url = new URL(healthUrl);
+    const sentAt = Date.now();
     const reply = await request(url.origin, url.pathname, fetchImpl ? { fetch: fetchImpl } : {});
     if (reply.status !== 200) {
       return {
@@ -125,7 +216,11 @@ export async function measureAnsweringBuild(
         evidence: reply.evidence,
       };
     }
-    return { comparison: compareBuild(declared, answeredBuildOf(reply.json)), evidence: reply.evidence };
+    return {
+      comparison: compareBuild(declared, answeredBuildOf(reply.json)),
+      evidence: reply.evidence,
+      reading: readingOf(url.origin, sentAt, Date.now(), reply.json),
+    };
   } catch {
     return {
       comparison: {

@@ -205,6 +205,12 @@ export interface KeptExchange {
 /** Exchanges an observer said the verdict rests on. */
 const decidingRows = new WeakSet<Evidence>();
 
+/** The origin each kept row was sent to, before its URL was redacted. In memory only; never written to a report. */
+const rowOrigins = new WeakMap<Evidence, string>();
+
+/** The origin a kept row was sent to, or undefined for a row this recorder did not keep. */
+export const exchangeOrigin = (row: Evidence): string | undefined => rowOrigins.get(row);
+
 function recordInto(
   log: ExchangeLog | undefined,
   exchange: ProductExchange,
@@ -226,6 +232,9 @@ function recordInto(
     if (evidence) {
       const row: Evidence = keepingRequestUrl(evidence, { ...evidence, wire: wireOf(exchange, variant) });
       push(log, row);
+      if (URL.canParse(exchange.url)) {
+        rowOrigins.set(row, new URL(exchange.url).origin);
+      }
       return { decides: () => void decidingRows.add(row) };
     }
   } catch {

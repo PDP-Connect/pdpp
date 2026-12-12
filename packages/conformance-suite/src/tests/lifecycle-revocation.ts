@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { MeasuredBuild } from "../harness/answering-build.ts";
-import { comparisonNote, measureAnsweringBuild } from "../harness/answering-build.ts";
-import { withExchangeLog } from "../harness/case-exchanges.ts";
+import { answeringProcessTie, comparisonNote, measureAnsweringBuild, readHealth } from "../harness/answering-build.ts";
+import { exchangeOrigin, withExchangeLog } from "../harness/case-exchanges.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import type { CaseVerdictForRecord, Evidence } from "../report/result.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import type { CaseVerdictForRecord, Evidence } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
@@ -111,7 +111,6 @@ const revokeCurrent = (reportReceipt: boolean) =>
       return pass();
     }
   );
-
 
 export function supersededRevocationUndecided(status: number | null): boolean {
   return status === null || status >= 500 || isNonDecision(status);
@@ -241,7 +240,10 @@ const crashAndRetry = lifecycleCase(
     const choseAt = clock.real ? clock.T0 : T0 + HOUR;
     await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
     const request = { disposition: "delete" as const, reportedAt: choseAt };
+    // The process that answers before the interruption, read so a later health reply can be tied to a restart.
+    const beforeCrash = await readHealth(fixture.healthUrl);
     await fixture.crashAfterRetainingRevocation();
+    const interruptedAt = Date.now();
     if ((await fixture.revokeToken(grant.refreshToken, "refresh_token", request)) !== null) {
       return crashUnverified(
         "The configured interruption did not terminate the request before its response.",
@@ -256,6 +258,8 @@ const crashAndRetry = lifecycleCase(
     // The state the owner and the client would see between the interruption and the retry: a lifecycle read, no effect.
     // The suite keeps its own record of that reply; S10-revocation-17 is decided on it.
     const { value: beforeResponse, exchanges: beforeExchanges } = await withExchangeLog(() => query(grant));
+    // The process that gave that reply: read now, before anything else can restart it.
+    const afterRestart = await readHealth(fixture.healthUrl);
     const beforeRetry = entry(beforeResponse, grant);
     const retry = await fixture.revokeToken(grant.refreshToken, "refresh_token", request);
     const after = await query(grant);
@@ -272,9 +276,29 @@ const crashAndRetry = lifecycleCase(
     const retention = await retainedNotReplaced(fixture, query, clock, request, choseAt);
     // Once, after the last deciding reply: the build the answering server reports, against the run's declared build.
     const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+    const orderingTie = answeringProcessTie({
+      decidingOrigins: beforeExchanges.map(exchangeOrigin),
+      before: beforeCrash?.reading,
+      after: afterRestart?.reading,
+      interruptedAt,
+    });
+    const retentionTie = retention.restart
+      ? answeringProcessTie({
+          decidingOrigins: retention.restart.deciding.map(exchangeOrigin),
+          before: afterRestart?.reading,
+          after: build.reading,
+          interruptedAt: retention.restart.interruptedAt,
+        })
+      : undefined;
+    const health = (...reads: ({ readonly evidence: Evidence } | undefined)[]) =>
+      reads.flatMap((read) => (read ? [read.evidence] : []));
     return {
       ...verdict,
-      byRecord: crashRecords(verdict, boundToBuild(retention, build), orderIsTheImplementersStatement(boundToBuild(ordering, build))),
+      byRecord: crashRecords(
+        verdict,
+        boundToBuild(retention.verdict, build, retentionTie, health(afterRestart)),
+        orderIsTheImplementersStatement(boundToBuild(ordering, build, orderingTie, health(beforeCrash, afterRestart)))
+      ),
     };
   }
 );
@@ -301,16 +325,32 @@ function onRecordedReplies(verdict: CaseVerdict, recorded: readonly Evidence[], 
 }
 
 /**
- * The binding of a pass to the product: the build the answering server reports equals the run's declared build. Equal
- * keeps the pass and records the comparison on it; different, absent or only declared by the launcher leaves the record
- * not run with the comparison as the reason. A failure stands whatever the build: the binding only withholds a pass.
+ * The binding of a pass to the product: the build the answering server reports equals the run's declared build, and
+ * the health replies describe the process that gave the deciding replies (`answeringProcessTie`: same origin, same
+ * server key, a process started after the interruption). Equal and tied keeps the pass and records the comparison on
+ * it; otherwise the record is not run with the reason, the build comparison's first. A failure stands whatever the
+ * build: the binding only withholds a pass. `earlier` is the health exchanges read before the last one, kept with it.
  */
-function boundToBuild(verdict: CaseVerdict, build: MeasuredBuild): CaseVerdict {
+function boundToBuild(
+  verdict: CaseVerdict,
+  build: MeasuredBuild,
+  untied: string | undefined,
+  earlier: readonly Evidence[]
+): CaseVerdict {
   if (verdict.outcome !== "pass") {
     return verdict;
   }
   const note = comparisonNote(build.comparison);
-  const health = build.evidence ? [build.evidence] : [];
+  const health = [...earlier, ...(build.evidence ? [build.evidence] : [])];
+  if (build.comparison.kind === "equal" && untied !== undefined) {
+    return notRun(
+      reason.control(
+        "lifecycleDeployment.observationFor.answeringBuild",
+        `A health reply from the process that gave the deciding replies, read on their origin before and after the interruption. ${untied}`
+      ),
+      health
+    );
+  }
   if (build.comparison.kind === "equal") {
     return {
       outcome: "pass",
@@ -383,22 +423,33 @@ async function retainedNotReplaced(
   clock: Awaited<ReturnType<typeof lifecycleClock>>,
   request: { readonly disposition: "delete"; readonly reportedAt: number },
   choseAt: number
-): Promise<CaseVerdict> {
+): Promise<{
+  readonly verdict: CaseVerdict;
+  /** When the second interruption was made and the exchanges that decided the record after it. */
+  readonly restart?: { readonly interruptedAt: number; readonly deciding: readonly Evidence[] };
+}> {
   if (!(fixture.revokeToken && fixture.crashAfterRetainingRevocation && fixture.restartAfterRevocationCrash)) {
-    return notRun(reason.control("lifecycleDeployment.open.crashAfterRetainingRevocation", CRASH_SEAMS));
+    return { verdict: notRun(reason.control("lifecycleDeployment.open.crashAfterRetainingRevocation", CRASH_SEAMS)) };
   }
   const grant = await fixture.issue({ refresh: true });
   if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
-    return notRun(reason.fixture("live-refresh-family-for-retry", "A live refresh family for the second interruption"));
+    return {
+      verdict: notRun(
+        reason.fixture("live-refresh-family-for-retry", "A live refresh family for the second interruption")
+      ),
+    };
   }
   await fixture.crashAfterRetainingRevocation();
+  const interruptedAt = Date.now();
   if ((await fixture.revokeToken(grant.refreshToken, "refresh_token", request)) !== null) {
-    return notRun(
-      reason.fixture(
-        "interruption-before-revocation-response",
-        "An interruption from crashAfterRetainingRevocation that ends the revocation request before its response"
-      )
-    );
+    return {
+      verdict: notRun(
+        reason.fixture(
+          "interruption-before-revocation-response",
+          "An interruption from crashAfterRetainingRevocation that ends the revocation request before its response"
+        )
+      ),
+    };
   }
   await fixture.restartAfterRevocationCrash();
   const other = { disposition: "keep" as const, reportedAt: choseAt + clock.HOUR };
@@ -412,18 +463,26 @@ async function retainedNotReplaced(
   });
   const { different, matching, after } = decided;
   const entryAfter = entry(after, grant);
+  const restart = { interruptedAt, deciding };
   if (entryAfter.read_state !== "revoked" && (matching !== 200 || supersededRevocationUndecided(different))) {
-    return inconclusive("Neither the retry with other values nor the matching retry finished the interrupted request.");
+    return {
+      verdict: inconclusive(
+        "Neither the retry with other values nor the matching retry finished the interrupted request."
+      ),
+      restart,
+    };
   }
-  return entryAfter.read_state !== "revoked" ||
+  const verdict =
+    entryAfter.read_state !== "revoked" ||
     entryAfter.held_data !== "erase" ||
     !objectInstruction(entryAfter) ||
     !(await receiptMatches(fixture, grant, choseAt))
-    ? fail(
-        "A retry carrying another disposition and reported_at replaced what the AS had durably retained: the grant did not end with the retained delete and the retained receipt time.",
-        [...deciding, after.evidence]
-      )
-    : onRecordedReplies(pass([after.evidence]), deciding);
+      ? fail(
+          "A retry carrying another disposition and reported_at replaced what the AS had durably retained: the grant did not end with the retained delete and the retained receipt time.",
+          [...deciding, after.evidence]
+        )
+      : onRecordedReplies(pass([after.evidence]), deciding);
+  return { verdict, restart };
 }
 
 function objectInstruction(entryResult: Readonly<Record<string, unknown>>): boolean {

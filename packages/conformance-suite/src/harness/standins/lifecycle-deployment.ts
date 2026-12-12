@@ -232,11 +232,21 @@ function lifecycleObservation(caseId: string) {
   return null;
 }
 
+/**
+ * A health route on the stand-in's own origin, as a product serves one: the build it reports (`build`), its whole
+ * seconds since the last start (`uptime`, reset by `restartAfterRevocationCrash`), and a server key that a restart keeps.
+ */
+export interface StandinHealth {
+  readonly build?: unknown;
+  readonly publicKey: string;
+}
+
 export function createLifecycleDeployment(
   defect?: LifecycleDefect,
   advertisedPermissions?: unknown,
   /** Short lifetimes this stand-in is "started with". Supplying them puts its clock on real time, with no moved clock. */
-  lifetimes?: DeploymentLifetimes
+  lifetimes?: DeploymentLifetimes,
+  health?: StandinHealth
 ): LifecycleDeployment {
   return {
     adapterId: "synthetic-lifecycle",
@@ -381,6 +391,7 @@ export function createLifecycleDeployment(
         null;
       let pauseRevocation = false;
       let restarted = false;
+      let startedAt = Date.now();
       const retainedRevocations = new Map<string, RevocationOptions>();
       const positiveCache = new Map<
         string,
@@ -616,6 +627,16 @@ export function createLifecycleDeployment(
           });
           return;
         }
+        if (health && req.url === "/health" && req.method === "GET") {
+          answer(200, {
+            status: "healthy",
+            version: "0.0.1",
+            ...(health.build !== undefined && { build: health.build }),
+            uptime: Math.floor((Date.now() - startedAt) / 1000),
+            identity: { publicKey: health.publicKey },
+          });
+          return;
+        }
         if (
           !["/lifecycle", "/disconnect", "/replica-lifecycle", "/revoke"].includes(req.url ?? "") ||
           req.method !== "POST"
@@ -784,6 +805,7 @@ export function createLifecycleDeployment(
         ...(lifetimes && { lifetimes }),
         registeredRedirectUri: "https://client.example/callback?state=expected",
         revocationUrl: `http://127.0.0.1:${address.port}/revoke`,
+        ...(health && { healthUrl: `http://127.0.0.1:${address.port}/health` }),
         metadataUrl: `http://127.0.0.1:${address.port}/.well-known/oauth-authorization-server`,
         narrowingFixture: { wider: ["id", "public_note", "private_note"], narrower: ["id", "public_note"] },
         ordinaryDetail: {
@@ -1455,6 +1477,7 @@ export function createLifecycleDeployment(
         },
         async restartAfterRevocationCrash() {
           restarted = true;
+          startedAt = Date.now();
           if (defect === "discard-retained-request-on-restart") {
             retainedRevocations.clear();
           }
