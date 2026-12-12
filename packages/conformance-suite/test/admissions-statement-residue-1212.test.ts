@@ -87,10 +87,16 @@ function statement(
 }
 
 /** The record's admission standing for these results, with these statements attached and screened as the CLI does. */
-function blockersFor(results: readonly AssertionResult[], statements: readonly AttestedStatement[] = []) {
+function blockersFor(
+  results: readonly AssertionResult[],
+  statements: readonly AttestedStatement[] = [],
+  recorded?: string | null
+) {
   const cases = results.map(({ caseId }) => ({ caseId, requirement: RECORD }));
   const plan = buildAssessmentPlan({ roles: ["resource-server"], cases, records: [RECORD] });
-  const measured = assessPlan({ subject, plan, results: [...results], suite });
+  const assessed = assessPlan({ subject, plan, results: [...results], suite });
+  // The digest the run records of the subject its adapter states (suite.ts); `recorded` overrides it.
+  const measured = recorded === null ? assessed : { ...assessed, subjectPinDigest: recorded ?? subjectSha256(PINS) };
   const screened = screenAttestations(measured, statements, { ...context, maxAgeDays: 365 });
   const report: AssessmentReport = screened.report;
   const facts = {
@@ -156,5 +162,15 @@ test("a statement never closes a record with an observed fail", () => {
 
 test("a statement never closes a record with an undecided case for another reason", () => {
   const { naming } = blockersFor([residue("a"), otherInput("b")], [statement()]);
+  assert.ok(missing(naming), JSON.stringify(naming));
+});
+
+test("a run that recorded no subject digest takes no statement, as the in-run screen refuses it", () => {
+  const { naming } = blockersFor([residue("a"), pass("b")], [statement()], null);
+  assert.ok(missing(naming), JSON.stringify(naming));
+});
+
+test("a run that recorded another subject's digest takes no statement", () => {
+  const { naming } = blockersFor([residue("a"), pass("b")], [statement()], hex("another build"));
   assert.ok(missing(naming), JSON.stringify(naming));
 });

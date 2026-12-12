@@ -12,7 +12,7 @@ import type { AttestationContext, AttestedStatement } from "./attestation.ts";
 import { isStatementResidueOnly, screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
 import { assessPlan, buildAssessmentPlan } from "./plan.ts";
-import { publicAssessmentReport, publicEvidenceForm, withoutSourceCitations } from "./publish.ts";
+import { publicAssessmentReport, publicEvidenceForm, withoutSourceCitations, wrongRun } from "./publish.ts";
 import type { NotApplicableRecord, RecordResult } from "./record-result.ts";
 import type { AssertionEvidence, AssessedAssertion, AssessmentReport } from "./result.ts";
 import { isAggregateMember } from "./result.ts";
@@ -571,7 +571,10 @@ function screenedSlots(report: AssessmentReport, intake: IntakeFacts, options: A
   if (
     !(context && statements) ||
     intake.reportSubjectSha256 !== subjectSha256(context.subject) ||
-    context.subject.party.id !== report.subject.id
+    context.subject.party.id !== report.subject.id ||
+    // As the in-run screen refuses them (publish.ts screenAssessment): a run that recorded no subject digest, or another
+    // subject's, takes no statement, whatever the intake says.
+    wrongRun(report, context.subject) !== undefined
   ) {
     return {
       covered: new Set<string>(),

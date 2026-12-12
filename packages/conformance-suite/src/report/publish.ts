@@ -91,7 +91,11 @@ function readableStatement(value: unknown): AttestedStatement | undefined {
   return { ...s, signature: s.signature ?? "" } as AttestedStatement;
 }
 
-function wrongRun(report: AssessmentReport, claimed: SubjectPins): string | undefined {
+/**
+ * Why statements screened against `claimed` cannot apply to this run: it recorded no subject digest, a malformed one, or
+ * another subject's. Both the in-run screen (screenAssessment) and admissions (admissions.ts screenedSlots) refuse on it.
+ */
+export function wrongRun(report: AssessmentReport, claimed: SubjectPins): string | undefined {
   if (!report.subjectPinDigest) return "The run did not record subject pins.";
   if (!SHA256_DIGEST.test(report.subjectPinDigest)) return "The run's recorded subject digest is malformed.";
   return report.subjectPinDigest === subjectSha256(claimed)
