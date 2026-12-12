@@ -71,13 +71,18 @@ const proofFor = (facts: IntakeFacts) => ({
 const fixtureAdmissions: typeof assessAdmissions = (report, intakeFacts, options) => {
   const attached =
     report && options?.statements && options.plan
-      ? assessPlan({
-          subject: report.subject,
-          plan: options.plan,
-          results: [...report.required, ...report.should, ...report.may],
-          signedStatements: options.statements,
-          ...(report.suite && { suite: report.suite }),
-        })
+      ? {
+          ...assessPlan({
+            subject: report.subject,
+            plan: options.plan,
+            results: [...report.required, ...report.should, ...report.may],
+            signedStatements: options.statements,
+            ...(report.suite && { suite: report.suite }),
+          }),
+          // A run given statements records the digest of the subject its adapter states (suite.ts); without it the
+          // statements count for nothing, in the run's screen and in admissions alike.
+          ...(options.context && { subjectPinDigest: subjectSha256(options.context.subject) }),
+        }
       : report;
   const facts = intakeFacts && {
     ...intakeFacts,
