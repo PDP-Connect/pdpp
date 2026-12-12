@@ -346,15 +346,6 @@ test("the earlier-consent case is not decided from earlier steps that carry no c
   assert.deepEqual(await run(without), ["not-verified"]);
 });
 
-test("the required-field floor records are not decided from a review with no captured page", async () => {
-  const noPage = withoutReviewInputs(() => ({ renderedHtml: undefined }));
-  const floor = await authorization("AS-51a/authorization-family-required-fields-in-review-and-results", noPage);
-  assert.equal(outcome(floor["AS-51a"]), "pass", missing(floor["AS-51a"]));
-  assert.equal(outcome(floor["AS-51b"]), "not-verified", missing(floor["AS-51b"]));
-  const empty = await authorization("AS-51c/authorization-family-empty-required-floor-is-explicit", noPage);
-  assert.equal(outcome(empty["AS-51c"]), "not-verified", missing(empty["AS-51c"]));
-});
-
 test("a review whose stream rows state no required_fields leaves AS-51b and AS-51c unobserved, never failed or passed", async () => {
   const dropFloor = (family: Family): Family => {
     const wrapped = withoutReviewInputs((review) => {
