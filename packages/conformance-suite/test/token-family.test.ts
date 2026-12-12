@@ -479,7 +479,8 @@ test("lifecycle retention evidence is scoped to each record's observed replies",
       captures.every(({ source }) => source === "POST lifecycle endpoint"),
       JSON.stringify(result)
     );
-    assert.equal(captures.length, result.caseId.endsWith("7.23-34") ? 1 : 2, JSON.stringify(result));
+    // The live read, the read right after the ending and the late read each back the records that rest on them.
+    assert.equal(captures.length, 3, JSON.stringify(result));
   }
 });
 
@@ -489,7 +490,7 @@ function withoutClock(family: TokenLifecycleFamily): TokenLifecycleFamily {
   return { ...family, controls };
 }
 
-test("without a controlled clock the long-interval records are Not run for the missing clock and show no pass", async () => {
+test("without a controlled clock 7.23-34 and 7.23-35 pass on what is observed and say elapsed retention is not observed", async () => {
   const results = await runWithFetchRewrite(
     "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed",
     () => undefined,
@@ -497,16 +498,41 @@ test("without a controlled clock the long-interval records are Not run for the m
     true
   );
   const byRecord = new Map(results.map((result) => [result.caseId.split("@")[1], result]));
-  assert.equal(byRecord.get("AS-44i")?.outcome, "pass");
   for (const id of ["7.23-34", "7.23-35"]) {
     const result = byRecord.get(id);
-    assert.ok(result, id);
-    assert.equal(result.outcome, "not-run", JSON.stringify(result));
-    // The retention interval is never observed, so no measured pass and no statement slot stands for it.
-    assert.equal("observedPass" in result, false, id);
-    assert.equal(result.outcome === "not-run" && result.reason.code, "control:tokens.controls.advanceTo", id);
-    assert.equal(result.outcome === "not-run" && "evidence" in result && result.evidence !== undefined, false, id);
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+    assert.match(
+      result?.outcome === "pass" ? result.evidence.map(({ observation }) => observation).join(" ") : "",
+      /Retention across elapsed time is not observed/u,
+      id
+    );
   }
+});
+
+test("a purge of the grant's bindings right after the ending fails 7.23-34 without a controlled clock", async () => {
+  let queries = 0;
+  const results = await runWithFetchRewrite(
+    "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed",
+    async (url, _request, response) => {
+      if (url.pathname !== "/grant-lifecycle") {
+        return;
+      }
+      queries += 1;
+      if (queries !== 3) {
+        return;
+      }
+      const body = object(await response.json());
+      return new Response(JSON.stringify({ ...body, grants: [{ grant_id: "grant_other" }] }), {
+        status: response.status,
+        headers: response.headers,
+      });
+    },
+    withoutClock,
+    true
+  );
+  const own = results.find((result) => result.caseId.endsWith("@7.23-34"));
+  assert.ok(own);
+  assert.notEqual(own.outcome, "pass", JSON.stringify(own));
 });
 
 test("without a controlled clock a lost erasure instruction still fails 7.23-35", async () => {
@@ -518,7 +544,7 @@ test("without a controlled clock a lost erasure instruction still fails 7.23-35"
         return;
       }
       queries += 1;
-      if (queries !== 2) {
+      if (queries !== 3) {
         return;
       }
       const body = object(await response.json());
@@ -541,7 +567,7 @@ test("an undecodable lifecycle HTTP response does not decide a lifecycle refusal
     (url) => {
       if (url.pathname === "/grant-lifecycle") {
         queries += 1;
-        if (queries === 2) {
+        if (queries === 3) {
           return new Response("sentinel-server-text", { status: 400 });
         }
       }
@@ -1110,7 +1136,7 @@ test("a wrong-grant lifecycle row cannot pass terminal-state retention", async (
         return;
       }
       queries += 1;
-      if (queries !== 2) {
+      if (queries !== 3) {
         return;
       }
       const body = object(await response.json());
