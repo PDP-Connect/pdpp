@@ -690,7 +690,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1483,
     level: "should",
     role: "authorization-server",
-    evidenceMethod: "exchange",
+    evidenceMethod: "signed-statement",
     text: "That expiration SHOULD be short.",
     trigger: {
       kind: "core-condition",
