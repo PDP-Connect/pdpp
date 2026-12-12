@@ -720,16 +720,18 @@ export function applyBlock({ kitRepo, block, suiteRoot, suiteCommit, acceptDrift
   }
 
   // Plan deletions and import rewrites before touching the kit.
-  const files = kitFiles(kitDir);
-  const resolveSpecifier = kitResolver(kitRepo, kitDir, files);
   for (const [file, moved] of movedSymbols) {
     pending.set(file, moved.whole ? null : removeStatements(read(file), file, moved.symbols));
   }
   for (const test of block.tests ?? []) pending.set(test.path, null);
-  for (const file of files) {
-    if (pending.get(file) === null) continue;
-    const before = read(file);
-    write(file, before, rewriteImports(before, file, block, movedSymbols, resolveSpecifier));
+  if (movedSymbols.size > 0) {
+    const files = kitFiles(kitDir);
+    const resolveSpecifier = kitResolver(kitRepo, kitDir, files);
+    for (const file of files) {
+      if (pending.get(file) === null) continue;
+      const before = read(file);
+      write(file, before, rewriteImports(before, file, block, movedSymbols, resolveSpecifier));
+    }
   }
   if (block.suitePin) {
     const before = read(block.suitePin.file);

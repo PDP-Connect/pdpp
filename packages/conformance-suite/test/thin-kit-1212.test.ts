@@ -345,6 +345,23 @@ test("extensionless, JS-spelled and alias imports are resolved across the whole 
   }
 });
 
+test("an exact-edit block leaves unrelated computed imports alone", () => {
+  const kit = fixtureKit();
+  try {
+    const dynamic = 'const file = "./src/" + "reads"; void import(file);\n';
+    writeFileSync(join(kit.kitDir, "bootstrap.mjs"), dynamic);
+    git(kit.repo, "add", "kit/bootstrap.mjs");
+    git(kit.repo, "commit", "-qm", "add a computed import");
+    const block = kit.block({ units: [], tests: [], config: [], imports: [] });
+    const moved = applyBlock({ kitRepo: kit.repo, block });
+    assert.ok(moved.commit);
+    assert.match(readFileSync(join(kit.kitDir, "src/caller.ts"), "utf8"), /callSite\("new"\)/u);
+    assert.equal(readFileSync(join(kit.kitDir, "bootstrap.mjs"), "utf8"), dynamic);
+  } finally {
+    kit.cleanup();
+  }
+});
+
 test("a missing, mismatched or dirty suite pin stops before touching the kit", () => {
   const kit = fixtureKit();
   const suite = fixtureKit();
