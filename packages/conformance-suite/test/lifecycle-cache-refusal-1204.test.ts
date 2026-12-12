@@ -9,10 +9,12 @@ import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture, LifecycleIntrospectionProbe } from "../src/harness/lifecycle-deployment.ts";
-import { makeContext, runCase } from "../src/harness/runner.ts";
+import { makeContext, pass, runCase } from "../src/harness/runner.ts";
+import type { CaseVerdict } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
+import { labelHistoryLossVerdict } from "../src/tests/lifecycle-durability.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Read = Awaited<ReturnType<LifecycleIntrospectionProbe["read"]>>;
@@ -300,4 +302,13 @@ it("D1a-positive-cache-expires-by-sixty-seconds is Not applicable on a declared 
   assert.equal(legacyOutcomeName(noLifetime.outcome), "not-applicable");
   assert.match(JSON.stringify(noLifetime), /Core line 1819/u);
   assert.match(JSON.stringify(noLifetime), /replica-authorization\.ts:175/u);
+});
+
+it("the moved-clock label names the control and, for a case that registers its own kind, claims no kind", () => {
+  const passed = pass([]) as CaseVerdict;
+  const plain = labelHistoryLossVerdict(passed, "movable clock (libfaketime preload)");
+  assert.equal(plain.outcome === "pass" ? plain.observation?.kind : undefined, "adapter-observed");
+  const registered = labelHistoryLossVerdict(passed, "movable clock (libfaketime preload)", { registeredKind: true });
+  assert.equal(registered.outcome === "pass" ? registered.observation?.kind : "not-a-pass", undefined);
+  assert.match(JSON.stringify(registered), /Isolated control: movable clock \(libfaketime preload\)\./u);
 });

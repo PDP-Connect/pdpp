@@ -56,7 +56,9 @@ async function runMovableClockQuota(family: TokensFamily): Promise<CaseResult> {
   // The label is the one the isolated-control cases carry (lifecycle-durability.ts); its fields are shared by both shapes.
   return labelHistoryLossVerdict(
     movedClockWording(verdict) as unknown as CaseVerdict,
-    `movable clock (${control})`
+    `movable clock (${control})`,
+    // The case registers no kind and runs through no deployment: the label names the control and claims no storage observation.
+    { registeredKind: true }
   ) as unknown as CaseResult;
 }
 
