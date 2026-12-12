@@ -24,6 +24,7 @@ import type {
 } from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles, withAssessedRecords } from "./report/result.ts";
 import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
+import type { ProcessingAdvertisement } from "./report/section9-scenarios.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
 import { shareableAssessmentSubject } from "./report/shareable.ts";
 import { byCode } from "./report/subject.ts";
@@ -34,7 +35,7 @@ import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
 import { CORE_RECORDS } from "./requirements/records/index.ts";
 import { readSuiteRevision } from "./suite-revision.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "./tests/authorization-review-privacy.ts";
-import { AUTHORIZATION_SERVER_CASES } from "./tests/authorization-server.ts";
+import { AUTHORIZATION_SERVER_CASES, observeProcessingAdvertisement } from "./tests/authorization-server.ts";
 import type { CapabilityObservations } from "./tests/capability-consistency.ts";
 import { capabilityConsistencyReport } from "./tests/capability-consistency.ts";
 import { CLIENT_CASES } from "./tests/client.ts";
@@ -651,6 +652,31 @@ interface RunParts {
   readonly withAssessment: boolean;
 }
 
+/** The AS's advertised processing permissions, read once per run so a declared inventory never stands alone. */
+async function readProcessingAdvertisement(
+  adapter: TargetAdapter,
+  roles: RunParts["roles"]
+): Promise<ProcessingAdvertisement | undefined> {
+  if (!(adapter.processingSupport && roles.includes("authorization-server"))) {
+    return undefined;
+  }
+  const asUrl = adapter.authorizationServerUrl;
+  if (!asUrl) {
+    return { observed: false, reason: "the adapter names no authorization server URL" };
+  }
+  const read = await observeProcessingAdvertisement(asUrl).catch(() => null);
+  if (!read) {
+    return { observed: false, reason: `no RFC 8414 metadata document was read for ${asUrl}` };
+  }
+  const { permissions } = read;
+  if (permissions === undefined) {
+    return { observed: true, permissions: [] };
+  }
+  return Array.isArray(permissions) && permissions.every((entry) => typeof entry === "string")
+    ? { observed: true, permissions }
+    : { observed: false, reason: "pdpp_processing_permissions_supported is not an array of strings" };
+}
+
 /** The report, assessment and observations of a run, with a rerun's earlier results carried in unchanged. */
 async function assembleRun({
   adapter,
@@ -667,12 +693,14 @@ async function assembleRun({
   const { rerun } = options;
   const legacy = rerun ? carryForward(rerun.previous.legacy, results) : results;
   const finishedAt = fixedTime ?? new Date().toISOString();
+  const processingAdvertisement = await readProcessingAdvertisement(adapter, roles);
   const report = buildReport({
     suite: { ...SUITE, ...readSuiteRevision() },
     specVersion: DEFAULT_SPEC_VERSION,
     target,
     ...(options.reviewEvidence ? { reviewEvidence: options.reviewEvidence } : {}),
     ...(adapter.processingSupport ? { processingSupport: adapter.processingSupport } : {}),
+    ...(processingAdvertisement && { processingAdvertisement }),
     registeredCases: ALL_CASES,
     run: {
       startedAt: rerun?.startedAt ?? startedAt,

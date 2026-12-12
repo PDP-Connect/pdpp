@@ -36,6 +36,8 @@ const privateText = "synthetic-private";
 const PROCESSING_CONDITION = "The deployment supports a registered processing profile.";
 const TRAINING_CONDITION = "The deployment supports a registered training profile.";
 const RECEIPT_CONDITION = "The client sends a received report.";
+const INVENTORY_NONE = /inventory lists no processing profile/u;
+const ADVERTISED_NONE = /advertises no processing permission/u;
 const absenceOf = (condition: string) => ({ absence: { condition, source: "synthetic-inventory" } });
 const reviewIdentity = {
   deploymentSha256: createHash("sha256").update("deployed image and immutable configuration").digest("hex"),
@@ -66,7 +68,8 @@ function fixture(t: TestContext, roles: readonly Role[]) {
     packets: readonly unknown[],
     cases: readonly CaseResult[] = [],
     processing?: ProcessingSupportEvidence,
-    runTarget: Parameters<typeof buildReport>[0]["target"] = target
+    runTarget: Parameters<typeof buildReport>[0]["target"] = target,
+    advertisement?: Parameters<typeof buildReport>[0]["processingAdvertisement"]
   ) =>
     buildReport({
       suite: { ...SUITE, revision: "a".repeat(40), dirty: false },
@@ -75,6 +78,7 @@ function fixture(t: TestContext, roles: readonly Role[]) {
       cases,
       registeredCases: ALL_CASES,
       ...(processing && { processingSupport: processing }),
+      ...(advertisement && { processingAdvertisement: advertisement }),
       reviewEvidence: { directory, packets },
     });
   return { packet, build };
@@ -126,6 +130,51 @@ test("C4 records the on-wire receipt clock and the owner deletion date as indepe
   const noReceiptReport = build([{ ...wire, outcome: "not-applicable", ...absenceOf(RECEIPT_CONDITION) }]);
   assert.equal(assertion(noReceiptReport, c4).verdict, "not-applicable");
   assert.deepEqual(assertion(noReceiptReport, c4OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
+});
+
+test("C7 fails when the declared processing inventory and the observed advertisement disagree", (t) => {
+  const { packet, build } = fixture(t, [as, client]);
+  const waived = { ...packet, outcome: "not-applicable", ...absenceOf(PROCESSING_CONDITION) };
+  const findings = [
+    ...[as, client].map((role) => ({ ...waived, procedureId: c7, role })),
+    { ...waived, procedureId: c7OwnerDisplay, role: as },
+  ];
+  const empty = { profiles: [], source: "deployment inventory" };
+  const training = "https://pdpp.dev/processing/ai_training";
+
+  // An empty inventory cannot waive C7 while the server advertises a permission: the observation wins.
+  const advertised = build(findings, [], empty, undefined, { observed: true, permissions: [training] });
+  for (const id of [c7, c7OwnerDisplay]) {
+    const row = assertion(advertised, id);
+    assert.equal(row.verdict, "fail", id);
+    assert.ok(
+      row.evidenceByRole.every(({ outcome }) => outcome === "failed"),
+      id
+    );
+    assert.equal(row.sourcedAbsence, undefined, id);
+    const named = row.reasons.map(({ text }) => text).join(" ");
+    assert.match(named, INVENTORY_NONE, id);
+    assert.ok(named.includes(training), id);
+  }
+
+  // The other direction: a declared profile with nothing advertised also fails.
+  const declared = build(findings, [], { ...empty, profiles: ["example-profile"] }, undefined, {
+    observed: true,
+    permissions: [],
+  });
+  const row = assertion(declared, c7);
+  assert.equal(row.verdict, "fail");
+  assert.match(row.reasons.map(({ text }) => text).join(" "), ADVERTISED_NONE);
+
+  // Both empty: the reviewed Not applicable stands, with the observation recorded.
+  const agreeing = build(findings, [], empty, undefined, { observed: true, permissions: [] });
+  assert.equal(assertion(agreeing, c7).verdict, "not-applicable");
+  assert.equal(assertion(agreeing, c7OwnerDisplay).verdict, "not-applicable");
+
+  // A run that could not read the metadata cannot rest Not applicable on the declaration alone.
+  const unread = build(findings, [], empty, undefined, { observed: false, reason: "metadata returned 503" });
+  assert.deepEqual(assertion(unread, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);
+  assert.notEqual(assertion(unread, c7).verdict, "not-applicable");
 });
 
 test("C7 requires the AS owner stop-time observation independently of wire processing findings", (t) => {

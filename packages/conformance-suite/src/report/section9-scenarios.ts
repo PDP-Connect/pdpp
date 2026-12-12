@@ -327,6 +327,57 @@ function processingApplicability(condition: string | undefined, processing?: Pro
   return condition === PROCESSING ? "present" : "unclassified";
 }
 
+/**
+ * What the run observed in the authorization server's `pdpp_processing_permissions_supported`.
+ * The adapter's inventory names profiles and the metadata names permissions, so the two are compared
+ * as declared sets that must both be empty or both be non-empty: an inventory that claims none while
+ * the server advertises one, or the reverse, is a declaration contradicting the observed outcome.
+ */
+export type ProcessingAdvertisement =
+  | { readonly observed: true; readonly permissions: readonly string[] }
+  | { readonly observed: false; readonly reason: string };
+
+function advertisementConflict(
+  processing: ProcessingSupportEvidence,
+  advertisement: ProcessingAdvertisement
+): string | null {
+  if (!advertisement.observed) {
+    return null;
+  }
+  const declared = processing.profiles.length;
+  const advertised = advertisement.permissions;
+  const listed = advertised.length ? `[${advertised.join(", ")}]` : "[]";
+  if (declared === 0 && advertised.length > 0) {
+    return `The adapter's processing inventory lists no processing profile (source: ${processing.source}), but the authorization server advertises pdpp_processing_permissions_supported ${listed}.`;
+  }
+  if (declared > 0 && advertised.length === 0) {
+    return `The adapter's processing inventory lists ${declared} processing profile(s) (source: ${processing.source}), but the authorization server advertises no processing permission: pdpp_processing_permissions_supported ${listed}.`;
+  }
+  return null;
+}
+
+function absenceDetail(processing?: ProcessingSupportEvidence, advertisement?: ProcessingAdvertisement) {
+  const unread =
+    advertisement && !advertisement.observed
+      ? ` The authorization server's processing advertisement was not observed (${advertisement.reason}).`
+      : "";
+  return `The adapter declares an empty profile inventory (${processing?.source}).${unread}`;
+}
+
+/** Role outcomes for a procedure; an unread advertisement keeps an empty inventory from carrying Not applicable. */
+function roleOutcomes(
+  roles: readonly Role[],
+  review: (role: Role) => ReviewEvidence["outcome"] | undefined,
+  applicability: ReturnType<typeof processingApplicability>,
+  advertisement?: ProcessingAdvertisement
+) {
+  const unread = advertisement && !advertisement.observed && applicability === "absent";
+  return roles.map((role) => {
+    const outcome = procedureOutcome(review(role), applicability);
+    return { role, outcome: unread && outcome === "not-applicable" ? ("pending" as const) : outcome };
+  });
+}
+
 function procedureOutcome(
   review: ReviewEvidence["outcome"] | undefined,
   applicability: ReturnType<typeof processingApplicability>
@@ -398,7 +449,8 @@ function procedureAssertions(
   scenario: Scenario,
   roles: ReadonlySet<Role>,
   reviews: ReadonlyMap<string, ReviewEvidence["outcome"]>,
-  processing?: ProcessingSupportEvidence
+  processing?: ProcessingSupportEvidence,
+  advertisement?: ProcessingAdvertisement
 ): AssertionEvidence[] {
   const assertions: AssertionEvidence[] = [];
   for (const [suffix, kind, steps, scope = scenario.roles, condition] of scenario.procedures) {
@@ -408,10 +460,26 @@ function procedureAssertions(
     }
     const procedureId = `${scenario.id}.${suffix}`;
     const applicability = processingApplicability(condition, processing);
-    const evidenceByRole = applicableRoles.map((role) => ({
-      role,
-      outcome: procedureOutcome(reviews.get(`${procedureId}/${role}`), applicability),
-    }));
+    const conflict = applicability && processing && advertisement && advertisementConflict(processing, advertisement);
+    if (conflict) {
+      assertions.push({
+        id: procedureId,
+        kind,
+        verdict: "fail",
+        reasons: [reason.violation(conflict)],
+        evidenceByRole: applicableRoles.map((role) => ({ role, outcome: "failed" as const })),
+        ...(condition ? { applicableWhen: condition } : {}),
+        detail: `${conflict} ${steps}`,
+      });
+      continue;
+    }
+    // Without the observed metadata an empty inventory is a declaration alone: it cannot carry Not applicable.
+    const evidenceByRole = roleOutcomes(
+      applicableRoles,
+      (role) => reviews.get(`${procedureId}/${role}`),
+      applicability,
+      advertisement
+    );
     const { verdict, reasons } = procedureReading(procedureId, evidenceByRole);
     assertions.push({
       id: procedureId,
@@ -421,10 +489,7 @@ function procedureAssertions(
       evidenceByRole,
       ...(condition ? { applicableWhen: condition } : {}),
       ...(applicability === "absent" && processing ? { sourcedAbsence: { source: processing.source } } : {}),
-      detail:
-        applicability === "absent"
-          ? `The adapter declares an empty profile inventory (${processing?.source}). ${steps}`
-          : steps,
+      detail: applicability === "absent" ? `${absenceDetail(processing, advertisement)} ${steps}` : steps,
     });
   }
   return assertions;
@@ -435,7 +500,8 @@ export function buildSection9ScenarioEvidence(
   roles: ReadonlySet<Role>,
   processing?: ProcessingSupportEvidence,
   planned: readonly PlannedSection9Assertion[] = [],
-  reviews: readonly ReviewEvidence[] = []
+  reviews: readonly ReviewEvidence[] = [],
+  advertisement?: ProcessingAdvertisement
 ): readonly Section9ScenarioEvidence[] {
   const applies = (scope: Scope) => scope.some((role) => roles.has(role));
   const cases = new Map(results.map((row) => [row.caseId, row]));
@@ -460,7 +526,7 @@ export function buildSection9ScenarioEvidence(
         assertions.push(caseAssertion(caseId, kind, role, cases.get(caseId)));
       }
     }
-    assertions.push(...procedureAssertions(scenario, roles, procedureReviews, processing));
+    assertions.push(...procedureAssertions(scenario, roles, procedureReviews, processing, advertisement));
     const missingRoles = scenario.roles.filter(
       (role) => roles.has(role) && !assertions.some((row) => row.evidenceByRole.some((entry) => entry.role === role))
     );

@@ -72,6 +72,7 @@ import type { Outcome, RollUp } from "./roll-up.ts";
 import { isOutcome, isUndecidedRollUp, reasonOfCase, sortedReasons, worstRollUp } from "./roll-up.ts";
 import type {
   PlannedSection9Assertion,
+  ProcessingAdvertisement,
   ProcessingSupportEvidence,
   Section9ScenarioEvidence,
 } from "./section9-scenarios.ts";
@@ -1739,6 +1740,8 @@ export function buildReport(input: {
   readonly cases: readonly CaseResult[];
   readonly reviewEvidence?: ReviewEvidenceInput;
   readonly processingSupport?: ProcessingSupportEvidence;
+  /** The run's reading of the authorization server's pdpp_processing_permissions_supported, set beside the inventory. */
+  readonly processingAdvertisement?: ProcessingAdvertisement;
   readonly plannedSection9Assertions?: readonly PlannedSection9Assertion[];
   /** The complete registered case catalogue, independent of the cases selected for execution. */
   readonly registeredCases?: readonly { readonly caseId: string; readonly observation?: CaseObservation }[];
@@ -1850,7 +1853,8 @@ export function buildReport(input: {
     scopedRoles,
     input.processingSupport,
     plannedAssertions,
-    reviewEvidence
+    reviewEvidence,
+    input.processingAdvertisement
   );
   const coverage = [...scopedRoles].map((role) => coverageForRole(role, requirements));
 
