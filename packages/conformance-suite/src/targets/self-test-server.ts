@@ -430,6 +430,8 @@ export type Defect =
   | "accept-superseded-refresh-token"
   /** Refuses a superseded refresh token but leaves the family's access tokens live (AS-20). */
   | "refresh-reuse-keeps-family-alive"
+  /** Revokes the family's access tokens on reuse but still redeems the successor refresh token (AS-20). */
+  | "refresh-reuse-spares-successor-refresh-token"
   | "ignore-projection-for-sync-eligibility"
   /**
    * Re-anchors a paginated `changes_since` session on every page instead of
@@ -1564,6 +1566,9 @@ export class SelfTestServer {
         return null;
       }
     } else if (family.current !== refreshToken) {
+      return null;
+    } else if (this.grants.get(family.grantId)?.revoked && !this.has("refresh-reuse-spares-successor-refresh-token")) {
+      // Reuse revoked the family (Core 2536): its current refresh token needs fresh authorization too.
       return null;
     }
     this.counter += 1;
