@@ -1463,95 +1463,120 @@ export function assessRepresentativeGrantorIds([first, again, other]: readonly R
  * eligible instance behind it. The stream is made ineligible from the request side, so no owner state is changed. Shared by
  * the records that judge the omission and the required refusal (AS-53a, AS-53b, AS-2d).
  */
-// The transaction's own state and code, pinned in the callback query (authorization-family-support.ts callback): masked
-// wherever they appear in the answer, since they differ between any two transactions by design.
-const PER_TRANSACTION_PARAMETERS = new Set(["state", "code"]);
-const MASK = "<per transaction>";
+// The state every staged request sends (authorization-family-support.ts stage fields). The callback that ends the
+// transaction must carry it back exactly once, and a refusal carries no code: both read from the product's Location.
+const SENT_STATE = "synthetic-authorization-state";
+
+const REQUEST_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{16,64})$/iu;
+/**
+ * Headers whose value differs on every answer by their own specification, each left out of the comparison only while its
+ * value has that specification's form: Date (RFC 9110 5.6.7 IMF-fixdate), traceparent (W3C Trace Context), cf-ray, and
+ * request ids as a UUID or a hex token. Any other value, and every other header, is compared exactly.
+ */
+const PER_RESPONSE: Readonly<Record<string, RegExp>> = {
+  date: /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/u,
+  traceparent: /^[0-9a-f]{2}-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/u,
+  "cf-ray": /^[0-9a-f]{16}-[A-Z]{3}$/u,
+  "x-request-id": REQUEST_ID,
+  "request-id": REQUEST_ID,
+  "x-correlation-id": REQUEST_ID,
+};
+const perResponse = (name: string, value: string) => (PER_RESPONSE[name]?.test(value) ? "<per response>" : value);
+
+// Header names the verdict may print. Any other name is printed as one phrase, since a name can itself carry a value.
+const STANDARD_HEADERS = new Set([
+  ...Object.keys(PER_RESPONSE),
+  "access-control-allow-credentials",
+  "access-control-allow-origin",
+  "age",
+  "alt-svc",
+  "cache-control",
+  "connection",
+  "content-encoding",
+  "content-language",
+  "content-length",
+  "content-security-policy",
+  "content-type",
+  "cross-origin-embedder-policy",
+  "cross-origin-opener-policy",
+  "cross-origin-resource-policy",
+  "etag",
+  "expires",
+  "keep-alive",
+  "last-modified",
+  "link",
+  "nel",
+  "permissions-policy",
+  "pragma",
+  "referrer-policy",
+  "report-to",
+  "retry-after",
+  "server",
+  "server-timing",
+  "set-cookie",
+  "strict-transport-security",
+  "transfer-encoding",
+  "vary",
+  "via",
+  "www-authenticate",
+  "x-content-type-options",
+  "x-frame-options",
+]);
+const HEADER = "header ";
+const publicField = (field: string) =>
+  field.startsWith(HEADER) && !STANDARD_HEADERS.has(field.slice(HEADER.length)) ? "a header outside the suite's list of standard names" : field;
+/** Field names fit to print: standard header names as they are, any other header as one phrase. */
+const publicFields = (fields: readonly string[]) => [...new Set(fields.map(publicField))].sort();
 
 /** Everything a client can read from the answer that ends its transaction. */
 interface RefusalRead {
   readonly status: number;
   readonly statusText: string;
   readonly headers: readonly (readonly [string, string])[];
-  readonly target: string | null;
-  readonly query: readonly (readonly [string, string])[] | null;
-  readonly fragment: readonly (readonly [string, string])[] | null;
+  /** The Location exactly as the answer carries it: compared character for character, never normalized. */
+  readonly location: string | null;
   /** Null when the body was consumed before the suite could read it: that surface is unobserved, never equal. */
   readonly body: string | null;
-  /** The answer's own transaction values (query state and code) and Location, masked wherever they appear. */
-  readonly own: readonly string[];
 }
 
 export async function readRefusal(response: Response | undefined): Promise<RefusalRead | undefined> {
   if (!response) return undefined;
-  const location = response.headers.get("location");
-  const target = location ? new URL(location, "https://callback.invalid/") : undefined;
-  const pairs = (params: URLSearchParams) =>
-    [...params].map(([key, value]) => [key, value] as const).sort(([a, x], [b, y]) => a.localeCompare(b) || x.localeCompare(y));
-  const own = [
-    location ?? "",
-    ...(target ? [...target.searchParams].filter(([key]) => PER_TRANSACTION_PARAMETERS.has(key)).map(([, value]) => value) : []),
-  ].filter((value) => value.length > 0);
   return {
     status: response.status,
     statusText: response.statusText,
     headers: [...response.headers].filter(([name]) => name !== "location").sort(([a], [b]) => a.localeCompare(b)),
-    target: target
-      ? `${target.username || target.password ? `${target.username}:${target.password}@` : ""}${target.origin}${target.pathname}`
-      : null,
-    query: target ? pairs(target.searchParams) : null,
-    fragment: target ? pairs(new URLSearchParams(target.hash.slice(1))) : null,
+    location: response.headers.get("location"),
     body: response.bodyUsed ? null : await response.clone().text(),
-    own,
   };
 }
 
-const withoutOwn = (read: RefusalRead, value: string) =>
-  read.own.reduce((text, own) => text.split(own).join(MASK), value);
-// A stamp, length or per-request id: a token (letters, digits, "-" and "_") that holds a digit, or a long one in mixed case
-// as random ids are. Lower-case words are kept, so a diagnostic written into a varying header still differs.
-const skeleton = (value: string) =>
-  value.replace(/[A-Za-z0-9_-]+/gu, (token) =>
-    /[0-9]/u.test(token) || (token.length >= 16 && /[a-z]/u.test(token) && /[A-Z]/u.test(token)) ? "<n>" : token
-  );
-
-/**
- * Which headers vary between two ordinary declines, measured, not listed: a header whose value differs between them only in
- * stamps and ids is compared by its skeleton. One whose skeleton still differs is unexplained: nothing shows its variation
- * is neutral, so the comparison cannot stand and the verdict is withheld (it is named, never compared by name alone).
- */
-function varyingHeaders(first: RefusalRead, second: RefusalRead): { readonly skeletal: ReadonlySet<string>; readonly unexplained: ReadonlySet<string> } {
-  const values = (read: RefusalRead, name: string) =>
-    read.headers.filter(([header]) => header === name).map(([, value]) => withoutOwn(read, value)).join("\n");
-  const names = new Set([...first.headers, ...second.headers].map(([name]) => name));
-  const skeletal = new Set<string>();
-  const unexplained = new Set<string>();
-  for (const name of names) {
-    const [a, b] = [values(first, name), values(second, name)];
-    if (a === b) continue;
-    (skeleton(a) === skeleton(b) ? skeletal : unexplained).add(name);
+/** Whether the answer ends this suite's transaction: its Location carries the sent state exactly once and no code. */
+function correlated(read: RefusalRead | undefined): boolean {
+  if (!read?.location) return false;
+  let query: URLSearchParams;
+  try {
+    query = new URL(read.location, "https://callback.invalid/").searchParams;
+  } catch {
+    return false;
   }
-  return { skeletal, unexplained };
+  return query.getAll("state").length === 1 && query.get("state") === SENT_STATE && !query.has("code");
 }
 
 /**
- * The read answer field by field, transaction values masked and varying headers reduced as measured: status, status
- * text, each header (as the fetch API presents them: wire order and repeated raw fields are not observed), the callback
- * target with any user name, its query and fragment parameters, and the body. Undefined when nothing was read.
+ * The read answer field by field: status, status text, each header (as the fetch API presents them: wire order and
+ * repeated raw fields are not observed; repeated values kept in order), the Location as sent, and the body. Only a
+ * per-response header of its specified form is left out. Undefined when the answer or its body was not read.
  */
-function refusalFields(read: RefusalRead | undefined, varying: ReturnType<typeof varyingHeaders>): Readonly<Record<string, string>> | undefined {
+function refusalFields(read: RefusalRead | undefined): Readonly<Record<string, string>> | undefined {
   if (!read || read.body === null) return undefined;
-  const mask = (value: string) => withoutOwn(read, value);
+  const headers = new Map<string, string[]>();
+  for (const [name, value] of read.headers) headers.set(name, [...(headers.get(name) ?? []), perResponse(name, value)]);
   return {
     status: String(read.status),
     "status text": read.statusText,
-    ...Object.fromEntries(
-      read.headers.map(([name, value]) => [`header ${name}`, varying.skeletal.has(name) ? skeleton(mask(value)) : mask(value)])
-    ),
-    "callback target": read.target ?? "",
-    "callback query": JSON.stringify(read.query?.map(([key, value]) => [key, PER_TRANSACTION_PARAMETERS.has(key) ? MASK : value]) ?? null),
-    "callback fragment": JSON.stringify(read.fragment?.map(([key, value]) => [key, mask(value)]) ?? null),
-    body: mask(read.body),
+    ...Object.fromEntries([...headers].map(([name, values]) => [`${HEADER}${name}`, values.join("\n")])),
+    "callback location": read.location ?? "",
+    body: read.body,
   };
 }
 
@@ -1623,19 +1648,19 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
     });
   const ordinaryReads = [await readRefusal(await decline()), await readRefusal(await decline())];
   const [ordinaryRead, secondRead] = ordinaryReads;
-  const varying =
-    ordinaryRead && secondRead ? varyingHeaders(ordinaryRead, secondRead) : { skeletal: new Set<string>(), unexplained: new Set<string>() };
   const refusalAnswer = (
     answer: { readonly value: { readonly response?: Response | undefined } } | { readonly concluded?: Response | undefined }
   ) => ("value" in answer ? answer.value.response : answer.concluded);
-  const ordinaryFields = refusalFields(ordinaryRead, varying);
-  const secondFields = refusalFields(secondRead, varying);
-  // The two ordinary declines must be read in full and read the same; otherwise nothing measured stands in for "an
-  // ordinary decline", and no comparison with it can pass.
+  const ordinaryFields = refusalFields(ordinaryRead);
+  const secondFields = refusalFields(secondRead);
+  // The two ordinary declines must be read in full, end this transaction (the sent state back once, no code) and read
+  // the same; otherwise nothing measured stands in for "an ordinary decline", and no comparison with it can pass. A header
+  // that varies between them and is not a per-response header of its specified form withholds the verdict.
+  const ordinaryCorrelated = correlated(ordinaryRead) && correlated(secondRead);
   const ordinaryStable =
     ordinaryFields !== undefined &&
     secondFields !== undefined &&
-    varying.unexplained.size === 0 &&
+    ordinaryCorrelated &&
     differingFields(ordinaryFields, secondFields).length === 0;
   const armResults = [];
   for (const arm of arms) {
@@ -1660,8 +1685,8 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
       "value" in refused
         ? refused.value.query?.get("error") === "access_denied" && !refused.value.code
         : callbackError(refused) === "access_denied";
-    const refusedFields = refusalFields(await readRefusal(refusalAnswer(refused)), varying);
-    const differsIn = refusedFields && ordinaryFields ? differingFields(refusedFields, ordinaryFields) : undefined;
+    const refusedFields = refusalFields(await readRefusal(refusalAnswer(refused)));
+    const differsIn = refusedFields && ordinaryFields ? publicFields(differingFields(refusedFields, ordinaryFields)) : undefined;
     armResults.push({
       arm,
       omitted,
@@ -1696,14 +1721,14 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
   return {
     armResults,
     armsEvidence,
-    comparedFields: ordinaryFields ? Object.keys(ordinaryFields).sort() : [],
+    comparedFields: ordinaryFields ? publicFields(Object.keys(ordinaryFields)) : [],
     ordinaryStable,
     ordinaryUnstableBecause:
       ordinaryFields === undefined || secondFields === undefined
         ? "an ordinary decline's answer could not be read in full (no answer, or its body was consumed first)"
-        : varying.unexplained.size > 0
-          ? `headers varied between two ordinary declines in more than stamps and ids: ${[...varying.unexplained].sort().join(", ")}`
-          : `two ordinary declines differed in: ${differingFields(ordinaryFields, secondFields).join(", ")}`,
+        : ordinaryCorrelated
+          ? `two ordinary declines differed in: ${publicFields(differingFields(ordinaryFields, secondFields)).join(", ")}`
+          : "an ordinary decline's callback did not carry the sent state exactly once without a code",
     primary,
     sendEach,
     sentControl,

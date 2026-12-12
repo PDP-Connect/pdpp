@@ -5,7 +5,7 @@
 // an ordinary refusal, without client-visible private diagnostics. A refusal that adds a reason the owner's ordinary
 // decline does not carry tells the client about private eligibility.
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
@@ -52,7 +52,8 @@ function leaking(
           if (refusals <= skip) return answer;
           const headers = new Headers(answer.headers);
           const leaked = leak(url, headers);
-          headers.set("location", url.toString());
+          // A leak that writes the Location itself keeps its exact text; otherwise the edited URL is written back.
+          if (headers.get("location") === target) headers.set("location", url.toString());
           const { body, statusText } = typeof leaked === "object" && leaked !== null ? leaked : { body: leaked, statusText: answer.statusText };
           return new Response(body, { status: answer.status, statusText, headers });
         },
@@ -109,28 +110,86 @@ for (const [label, leak] of Object.entries(LEAKS)) {
   });
 }
 
-// Every answer carries a fresh session cookie and request id, as a real server's would.
+// Every answer carries its own Date, ray and request id, as a real server's would. Each answer's Date is a second later,
+// so the two ordinary declines and the refusal never share one.
+let stamped = 0;
 const stamp = (headers: Headers) => {
-  headers.set("set-cookie", `session=${randomUUID()}; Path=/; HttpOnly`);
-  headers.set("cf-ray", `${randomUUID().slice(0, 16)}-IAD`);
+  stamped += 1;
+  headers.set("date", new Date(Date.UTC(2026, 11, 31, 23, 59, 0) + stamped * 1000).toUTCString());
+  headers.set("cf-ray", `${randomBytes(8).toString("hex")}-IAD`);
+  headers.set("x-request-id", randomUUID());
 };
 
-test("AS-2d passes a refusal whose only differences from an ordinary decline are per-answer cookies and request ids", async () => {
+test("AS-2d passes a refusal whose only differences from an ordinary decline are per-answer dates and request ids", async () => {
   const result = await as2d(leaking(() => null, { every: stamp }));
   assert.equal(result.outcome, "pass", JSON.stringify(result));
 });
 
-test("AS-2d fails a reason written into a cookie that varies on every answer", async () => {
+test("AS-2d fails a reason written beside a per-answer request id", async () => {
   const result = await as2d(
     leaking(
       (_url, headers) => {
-        headers.set("set-cookie", `${headers.get("set-cookie")}; reason=stream-no-eligible-instance`);
+        headers.set("x-request-id", `${headers.get("x-request-id")} stream-no-eligible-instance`);
         return null;
       },
       { every: stamp }
     )
   );
   assert.equal(result.outcome, "fail", JSON.stringify(result));
+  assert.equal(JSON.stringify(result.evidence).includes("stream-no-eligible-instance"), false, JSON.stringify(result.evidence));
+});
+
+test("AS-2d withholds a verdict when a session cookie or a count varies between ordinary declines", async () => {
+  let answers = 0;
+  for (const every of [
+    (headers: Headers) => headers.set("set-cookie", `session=${randomUUID()}; Path=/; HttpOnly`),
+    (headers: Headers) => headers.set("x-owner-count", `count${answers++}`),
+  ]) {
+    // biome-ignore lint/performance/noAwaitInLoops: Each server is measured on its own.
+    const result = await as2d(leaking(() => null, { every }));
+    assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  }
+});
+
+// The callback's own values and exact text: the Location is read from the product's answer, never normalized.
+const LOCATION_LEAKS: Readonly<Record<string, Leak>> = {
+  "a state other than the one sent": (url) => {
+    url.searchParams.set("state", "stream-no-eligible-instance");
+    return null;
+  },
+  "a code on the refusal": (url) => {
+    url.searchParams.set("code", "stream-no-eligible-instance");
+    return null;
+  },
+  "its query parameters in another order": (url, headers) => {
+    headers.set("location", `${url.origin}${url.pathname}?${new URLSearchParams([...url.searchParams].reverse())}`);
+    return null;
+  },
+  "a percent-encoded path character": (url, headers) => {
+    const path = url.pathname.replace(/[a-z](?=[^/]*$)/u, (c) => `%${c.charCodeAt(0).toString(16)}`);
+    headers.set("location", `${url.origin}${path}${url.search}`);
+    return null;
+  },
+};
+
+for (const [label, leak] of Object.entries(LOCATION_LEAKS)) {
+  test(`AS-2d fails an access_denied refusal whose callback has ${label}`, async () => {
+    const result = await as2d(leaking(leak));
+    assert.equal(result.outcome, "fail", JSON.stringify(result));
+    assert.equal(JSON.stringify(result.evidence).includes("stream-no-eligible-instance"), false, JSON.stringify(result.evidence));
+  });
+}
+
+test("AS-2d fails a refusal that adds a header and prints no unlisted header name", async () => {
+  const result = await as2d(
+    leaking((_url, headers) => {
+      headers.set("x-stream-no-eligible-instance", "1");
+      return null;
+    })
+  );
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+  assert.match(JSON.stringify(result), /a header outside the suite's list of standard names/u);
+  assert.equal(JSON.stringify(result).includes("stream-no-eligible-instance"), false, JSON.stringify(result));
 });
 
 test("AS-2d fails a reason that only the second arm's refusal carries", async () => {
@@ -146,7 +205,7 @@ test("a refusal whose body was consumed before the suite read it has no body obs
   assert.equal((await readRefusal(new Response("", { status: 302 })))?.body, "");
 });
 
-test("AS-2d withholds a verdict when a header varies between ordinary declines in more than stamps and ids", async () => {
+test("AS-2d withholds a verdict when a header varies between ordinary declines", async () => {
   const words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"];
   let answers = 0;
   const result = await as2d(
@@ -158,5 +217,5 @@ test("AS-2d withholds a verdict when a header varies between ordinary declines i
   );
   // The legacy kit reports an inconclusive verdict as not-verified.
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
-  assert.match(JSON.stringify(result), /x-note/u);
+  assert.match(JSON.stringify(result), /a header outside the suite's list of standard names/u);
 });

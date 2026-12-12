@@ -239,7 +239,7 @@ async function ineligibleStreamOutcome(family: AuthorizationFamily): Promise<Ass
   return observed(
     source,
     differing.length === 0,
-    `The optional stream was left out of the issued grant, and the required stream's refusal ended as access_denied in an answer the client reads exactly as an ordinary decline on every arm, compared field by field (${comparedFields.join(", ")}; headers as the fetch API presents them, so wire order and repeated raw fields are not observed).`,
+    `The optional stream was left out of the issued grant, and the required stream's refusal ended as access_denied in an answer the client reads exactly as an ordinary decline on every arm, compared field by field (${comparedFields.join(", ")}; the Location character for character, with the sent state exactly once and no code; a Date, traceparent, cf-ray or request-id header of its specified form not compared; headers as the fetch API presents them, so wire order and repeated raw fields are not observed).`,
     `The required stream's refusal was access_denied but the answer the client reads differed from an ordinary decline: ${differing.map(({ arm, differsIn }) => `${arm.label} differed in ${(differsIn ?? []).join(", ")}`).join("; ")}.`
   );
 }
