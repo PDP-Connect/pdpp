@@ -2051,36 +2051,62 @@ describe("Core record evidence, references and freshness wire controls", () => {
   });
 
   it("requires a resolved link for an authorized target and exact in-place redaction for a restricted grant", async () => {
-    const grant = (token: string): IssuedGrant => ({ accessToken: token, grantId: token, streams: [] });
     const target = {
       sourceId: "https://fixture.invalid/sources/a",
       stream: "target",
       recordId: ["item", "01"],
       instanceId: instance,
     };
+    const targetKey = JSON.stringify(target.recordId);
+    const leg = "restricted-instance";
+    const window = { field: "event_at", type: "date-time", until: "2026-04-04T00:00:00Z" };
+    // Each grant as its token endpoint answered it: the issued scope, with the request and status that returned it.
+    const grant = (token: string, rows: readonly object[]): IssuedGrant => ({
+      accessToken: token,
+      grantId: token,
+      streams: [],
+      tokenRequest: { method: "POST", url: "https://fixture.invalid/token" },
+      tokenResponseStatus: 200,
+      tokenResponseBody: {
+        access_token: token,
+        authorization_details: [
+          { type: "https://pdpp.dev/data-access", grant: { grant_id: token, streams: rows } },
+        ],
+      },
+    });
+    const referringRow = { name: stream, instance_ids: [leg], fields: ["id", "link"] };
+    const targetRow = (extra: object = {}) => ({ name: "target", instance_ids: [leg], fields: ["id", "event_at"], ...extra });
+    const issuedScope = {
+      instance: [referringRow, targetRow({ instance_ids: ["other-instance"] })],
+      resources: [referringRow, targetRow({ resources: ["not-the-target"] })],
+      time: [referringRow, targetRow({ time_constraint: window })],
+      key: [referringRow],
+    } as const;
+    const restricted = (["instance", "resources", "time", "key"] as const).map((constraint) => ({
+      grant: grant(`restricted-${constraint}`, issuedScope[constraint]),
+      referringInstanceId: leg,
+      constraint,
+    }));
     const fixture: NonNullable<Awaited<ReturnType<NonNullable<TargetAdapter["resourceReferenceFixture"]>>>> = {
       referring: { stream, id: row.id, field: "link" },
       target,
-      allowed: { grant: grant("allow"), referringInstanceId: instance },
-      restricted: (["instance", "resources", "time", "key"] as const).map((constraint) => ({
-        grant: grant("restricted"),
-        referringInstanceId: "restricted-instance",
-        constraint,
-      })),
+      allowed: { grant: grant("allow", [referringRow, targetRow()]), referringInstanceId: instance },
+      restricted,
+      independentLookup: {
+        targetOnly: grant("target-only", [targetRow()]),
+        expectedData: { id: targetKey, event_at: "2026-04-04T00:00:00Z" },
+      },
     };
     const base = { source_id: target.sourceId, stream: target.stream };
     const resolved = { ...base, record_id: target.recordId, instance_id: instance };
-    for (const [hidden, expected] of [
-      [{ ...base, redacted: true }, "pass"],
-      [{ ...base, redacted: true, record_id: target.recordId }, "fail"],
-      [undefined, "fail"],
-    ] as const) {
-      // biome-ignore lint/performance/noAwaitInLoops: close the synthetic HTTP route before starting the next case.
-      const result = await runWireFixture(
+    const redacted = { ...base, redacted: true };
+    const run = (served: typeof fixture, hidden: unknown) =>
+      runWireFixture(
         "RS-23/client-resource-ref-resolves-or-redacts-in-place",
         (url, token) => {
           if (url.pathname.startsWith("/v1/streams/target/")) {
-            return { id: JSON.stringify(target.recordId), instance_id: instance };
+            // The target's stored instant equals the time leg's exclusive upper bound.
+            return { id: targetKey, instance_id: instance, data: { id: targetKey, event_at: "2026-04-03T19:00:00-05:00" } };
           }
           return {
             ...row,
@@ -2088,49 +2114,54 @@ describe("Core record evidence, references and freshness wire controls", () => {
             data: { ...row.data, link: token === "Bearer allow" ? resolved : hidden },
           };
         },
-        { resourceReferenceFixture: () => Promise.resolve(fixture) }
+        { resourceReferenceFixture: () => Promise.resolve(served) }
       );
+    for (const [hidden, expected] of [
+      [redacted, "pass"],
+      [{ ...redacted, record_id: target.recordId }, "fail"],
+      [undefined, "fail"],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: close the synthetic HTTP route before starting the next case.
+      const result = await run(fixture, hidden);
       assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     }
     // Core 589: one restricted axis does not stand in for the instance, resources and key constraints.
-    const timeOnly = { ...fixture, restricted: fixture.restricted.filter((leg) => leg.constraint === "time") };
-    const partial = await runWireFixture(
-      "RS-23/client-resource-ref-resolves-or-redacts-in-place",
-      (url, token) => {
-        if (url.pathname.startsWith("/v1/streams/target/")) {
-          return { id: JSON.stringify(target.recordId), instance_id: instance };
-        }
-        return {
-          ...row,
-          instance_id: url.searchParams.get("instance_id"),
-          data: { ...row.data, link: token === "Bearer allow" ? resolved : { ...base, redacted: true } },
-        };
-      },
-      { resourceReferenceFixture: () => Promise.resolve(timeOnly) }
-    );
+    const partial = await run({ ...fixture, restricted: restricted.filter((one) => one.constraint === "time") }, redacted);
     assert.equal(legacyOutcomeName(partial.outcome), "not-verified", legacyDetail(partial));
-    assert.match(legacyDetail(partial), /Measured: time\. Supply a restricted grant for each of: instance, resources, key\./);
+    assert.match(legacyDetail(partial), /Measured: time\. Supply, for each of instance, resources, key, a grant of its own/);
     assert.match(legacyDetail(partial), /Key access is measured by a grant without the target stream \(Core 402, 1188, 589\)\./);
     // Core 402 and 1188: a grant without access to the target's key is a grant without the target stream.
     const byStream = {
       ...fixture,
-      restricted: fixture.restricted.map((leg) => (leg.constraint === "key" ? { ...leg, constraint: "stream" as const } : leg)),
+      restricted: restricted.map((one) => (one.constraint === "key" ? { ...one, constraint: "stream" as const } : one)),
     };
-    const covered = await runWireFixture(
-      "RS-23/client-resource-ref-resolves-or-redacts-in-place",
-      (url, token) => {
-        if (url.pathname.startsWith("/v1/streams/target/")) {
-          return { id: JSON.stringify(target.recordId), instance_id: instance };
-        }
-        return {
-          ...row,
-          instance_id: url.searchParams.get("instance_id"),
-          data: { ...row.data, link: token === "Bearer allow" ? resolved : { ...base, redacted: true } },
-        };
-      },
-      { resourceReferenceFixture: () => Promise.resolve(byStream) }
-    );
+    const covered = await run(byStream, redacted);
     assert.equal(legacyOutcomeName(covered.outcome), "pass", legacyDetail(covered));
+    // A label is not a measurement: one grant under four labels, a scope that does not exclude the target, a grant with no
+    // captured issuance, and a time window the target's stored value falls inside each leave that axis unmeasured.
+    const [first] = restricted;
+    assert.ok(first);
+    const relabelled = await run({ ...fixture, restricted: restricted.map((one) => ({ ...one, grant: first.grant })) }, redacted);
+    assert.equal(legacyOutcomeName(relabelled.outcome), "not-verified", legacyDetail(relabelled));
+    assert.match(legacyDetail(relabelled), /Measured: none\./);
+    const { independentLookup: _lookup, ...withoutLookup } = fixture;
+    const swap = (constraint: string, replacement: IssuedGrant) => ({
+      ...fixture,
+      restricted: restricted.map((one) => (one.constraint === constraint ? { ...one, grant: replacement } : one)),
+    });
+    for (const [served, axis] of [
+      [swap("instance", grant("restricted-instance", [referringRow, targetRow()])), "instance"],
+      [swap("resources", grant("restricted-resources", [referringRow, targetRow({ resources: [targetKey] })])), "resources"],
+      [swap("key", grant("restricted-key", [referringRow, targetRow()])), "key"],
+      [swap("time", grant("restricted-time", [referringRow, targetRow({ time_constraint: { ...window, until: "2026-04-05T00:00:00Z" } })])), "time"],
+      [swap("time", { accessToken: "restricted-time", grantId: "restricted-time", streams: [] }), "time"],
+      [withoutLookup, "time"],
+    ] as const) {
+      // biome-ignore lint/performance/noAwaitInLoops: close the synthetic HTTP route before starting the next case.
+      const result = await run(served, redacted);
+      assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${axis}: ${legacyDetail(result)}`);
+      assert.match(legacyDetail(result), new RegExp(`Supply, for each of ${axis}, a grant of its own`));
+    }
   });
 
   it("distinguishes an unavailable frozen-required value and a stored null over both read paths", async () => {

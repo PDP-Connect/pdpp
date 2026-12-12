@@ -3,11 +3,11 @@
 
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import type { BlobFixture } from "../harness/adapter.ts";
+import type { BlobFixture, IssuedGrant, ResourceReferenceFixture } from "../harness/adapter.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { isStop, stopEvidence } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { errorBody, isNonDecision, requestCore, requestCoreBytes } from "../harness/http.ts";
+import { capturedExchanges, errorBody, isNonDecision, requestCore, requestCoreBytes } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
@@ -18,6 +18,118 @@ type JsonObject = Record<string, unknown>;
 
 /** Core 589: the target must pass the grant's instance, resources, time and key-field constraints. */
 const TARGET_CONSTRAINT_AXES = ["instance", "resources", "time", "key"] as const;
+
+const DATA_ACCESS_TYPE = "https://pdpp.dev/data-access";
+
+/** The data-access grant the token endpoint returned for this issued grant, or undefined when there is none to read. */
+function issuedGrantRows(grant: IssuedGrant): readonly JsonObject[] | undefined {
+  const details = object(grant.tokenResponseBody)?.authorization_details;
+  const issued = (Array.isArray(details) ? details : [])
+    .map(object)
+    .filter((detail) => detail?.type === DATA_ACCESS_TYPE)
+    .map((detail) => object(detail?.grant));
+  const [only] = issued;
+  if (issued.length !== 1 || only?.grant_id !== grant.grantId || !Array.isArray(only.streams)) {
+    return;
+  }
+  return only.streams.map(object).filter((row) => row !== undefined);
+}
+
+const strings = (value: unknown) => (Array.isArray(value) ? value.filter((entry) => typeof entry === "string") : []);
+
+/** Whether a time constraint's bounds leave out this value (Core 1185-1186: since inclusive, until exclusive). */
+function outsideWindow(constraint: JsonObject, value: unknown): boolean {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const at = (bound: unknown) => (constraint.type === "date-time" ? Date.parse(String(bound)) : String(bound));
+  const v = at(value);
+  if (typeof v === "number" && Number.isNaN(v)) {
+    return false;
+  }
+  return (
+    (typeof constraint.since === "string" && v < at(constraint.since)) ||
+    (typeof constraint.until === "string" && v >= at(constraint.until))
+  );
+}
+
+type RestrictedLeg = ResourceReferenceFixture["restricted"][number];
+
+/**
+ * The axes this fixture's restricted grants measure. Each counts once per grant of its own (no grant id shared with
+ * another leg) whose issued scope excludes the target on that axis; the token exchange that issued it is cited.
+ */
+function measuredAxes(
+  fixture: ResourceReferenceFixture,
+  targetKey: string,
+  targetTime: JsonObject | undefined,
+  evidence: Evidence[]
+): ReadonlySet<string> {
+  const ids = [fixture.allowed, ...fixture.restricted].map(({ grant }) => grant.grantId);
+  const measured = new Set<string>();
+  for (const leg of fixture.restricted) {
+    const { tokenRequest, tokenResponseStatus, grantId } = leg.grant;
+    const own = ids.filter((id) => id === grantId).length === 1;
+    const axis = own ? issuedAxis(leg, fixture.target, fixture.referring.stream, targetKey, targetTime) : undefined;
+    if (axis && tokenRequest && tokenResponseStatus !== undefined) {
+      measured.add(axis);
+      evidence.push(
+        ...capturedExchanges({
+          request: tokenRequest,
+          status: tokenResponseStatus,
+          body: { restrictedAxis: axis, grantId },
+        })
+      );
+    }
+  }
+  return measured;
+}
+
+/**
+ * The target axis the product's own issued grant for this leg restricts, read from the token endpoint's answer (Core 589,
+ * 1398-1403): the leg's claim is never taken on its word. A leg counts for an axis only when the issued grant lists the
+ * referring stream on the leg's instance handle and the target stream's row (or its absence) excludes the target on that
+ * axis. The time axis also needs the target's consent-time value, read from the product under the target-only grant.
+ */
+function issuedAxis(
+  leg: RestrictedLeg,
+  target: ResourceReferenceFixture["target"],
+  referringStream: string,
+  targetKey: string,
+  targetTime: JsonObject | undefined
+): (typeof TARGET_CONSTRAINT_AXES)[number] | undefined {
+  const issued = issuedGrantRows(leg.grant);
+  const referringRow = issued?.find(({ name }) => name === referringStream);
+  if (!(issued && referringRow && strings(referringRow.instance_ids).includes(leg.referringInstanceId))) {
+    return;
+  }
+  const targetRow = issued.find(({ name }) => name === target.stream);
+  if (leg.constraint === "stream" || leg.constraint === "key") {
+    // Core 402 and 1188: a grant that holds the target's key holds the target stream, so a grant without it lacks the key.
+    return targetRow === undefined ? "key" : undefined;
+  }
+  if (!targetRow) {
+    return;
+  }
+  const handles = strings(targetRow.instance_ids);
+  if (leg.constraint === "instance") {
+    return handles.length > 0 && !handles.includes(leg.referringInstanceId) ? "instance" : undefined;
+  }
+  if (!handles.includes(leg.referringInstanceId)) {
+    return;
+  }
+  if (leg.constraint === "resources") {
+    const { resources } = targetRow;
+    return Array.isArray(resources) && resources.length > 0 && !strings(resources).includes(targetKey)
+      ? "resources"
+      : undefined;
+  }
+  const constraint = object(targetRow.time_constraint);
+  const field = constraint?.field;
+  return constraint && typeof field === "string" && targetTime && outsideWindow(constraint, targetTime[field])
+    ? "time"
+    : undefined;
+}
 
 export function object(value: unknown): JsonObject | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : undefined;
@@ -354,17 +466,31 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
           );
         }
       }
-      // Core 589 names four constraints a target must pass; one measured axis does not stand in for the others.
-      // Key access is the exception: Core 402 makes the schema list every primary-key field in `required`, and Core 1188
-      // puts the schema-required fields in every grant of the stream. A grant without access to the target's key is
-      // therefore a grant without the target stream, which is the "stream" leg.
-      const measured = new Set<string>(restricted.map((leg) => (leg.constraint === "stream" ? "key" : leg.constraint)));
+      // Core 589 names four constraints a target must pass; one measured axis does not stand in for the others. An axis is
+      // measured only by a grant of its own that the product issued with that restriction, as its token endpoint answered.
+      // Key access: Core 402 makes the schema list every primary-key field in `required`, and Core 1188 puts the
+      // schema-required fields in every grant of the stream, so a grant without the target's key is a grant without the
+      // target stream.
+      const targetOnly = fixture.independentLookup?.targetOnly;
+      const timed = targetOnly
+        ? await requestCore(adapter.baseUrl, targetPath, {
+            token: targetOnly.accessToken,
+            query: { instance_id: target.instanceId },
+          })
+        : undefined;
+      // The target-only grant names the target's instance by its own handle; a reply for another record decides nothing.
+      const timedRow =
+        timed?.status === 200 && object(timed.json)?.id === targetId ? object(object(timed.json)?.data) : undefined;
+      if (timed) {
+        evidence.push(timed.evidence);
+      }
+      const measured = measuredAxes(fixture, targetId, timedRow, evidence);
       const missing = TARGET_CONSTRAINT_AXES.filter((axis) => !measured.has(axis));
       if (missing.length) {
         return notRun(
           reason.fixture(
             "restricted-target-axes",
-            `Measured: ${TARGET_CONSTRAINT_AXES.filter((axis) => measured.has(axis)).join(", ") || "none"}. Supply a restricted grant for each of: ${missing.join(", ")}. Key access is measured by a grant without the target stream (Core 402, 1188, 589).`
+            `Measured: ${TARGET_CONSTRAINT_AXES.filter((axis) => measured.has(axis)).join(", ") || "none"}. Supply, for each of ${missing.join(", ")}, a grant of its own whose issued scope (the token endpoint's answer, with its request) excludes the target on that axis. Key access is measured by a grant without the target stream (Core 402, 1188, 589).`
           ),
           evidence
         );
