@@ -290,16 +290,8 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "CL-30/O5-independent-reuse-is-not-processor-use": ALL,
   // Resource cases.
   "RS-6/structured-errors": ALL,
-  "RS-2b/each-disclosure-under-one-grant": {
-    "RS-2a":
-      "the paired reads exercise only the grants' instance and field isolation, without other frozen constraints",
-  },
-  // Core 2498 is about the whole contract served under 0.1, which the alias probes do not read: they show only that
-  // other identifiers do not select 0.1 (8.L2482e). The resource-server records judge that contract piece by piece.
-  "RS-11a/version-selection-and-rejection": {
-    "8.L2498c":
-      "a comparison of the whole HTTP contract served under PDPP-Version 0.1 with Core 0.1; the alias probes show only that other identifiers do not select 0.1",
-  },
+  // The paired reads decide RS-2b, and the instance and field isolation they read is the part of RS-2a they observe.
+  "RS-2b/each-disclosure-under-one-grant": ALL,
   "RS-16a/metadata-names-issuer-and-query-base": ALL,
   // One time-bounded read per probe decides both the inclusive lower bound and the exclusive upper bound.
   "RS-22a/time-bounds-follow-the-frozen-type": ALL,
