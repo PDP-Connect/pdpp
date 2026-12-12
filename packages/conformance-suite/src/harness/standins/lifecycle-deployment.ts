@@ -27,6 +27,7 @@ export type LifecycleDefect =
   | "undecoded-read"
   | "accept-unknown-disposition"
   | "infer-missing-family-link"
+  | "unlinked-family-records-delete"
   | "require-fresh-consent-for-all-families"
   | "single-use-token-ends-with-grant"
   | "preselect-disposition"
@@ -1374,9 +1375,10 @@ export function createLifecycleDeployment(
               options?.clientAuthentication === "confidential" &&
               grant.lifecycleAuthentication &&
               defect !== "confidential-superseded-ignores-delete";
+            // The fault counts a family the upgrade refused for lost bearer linkage as current client authentication.
             const publicCurrent =
               hint === "refresh_token" &&
-              !grant.familyRevoked &&
+              (!grant.familyRevoked || defect === "unlinked-family-records-delete") &&
               (token === grant.currentRefresh || defect === "superseded-public-registers-delete");
             const validDisposition =
               options?.disposition === "delete" &&

@@ -134,7 +134,18 @@ for (const scenario of [
   });
 }
 
-const D4_VARIANT_WORDS = "restored a backup taken before the grant ended; newest part of the history lost";
+// The loop above proves each case against its first listed defect; a case with more than one also fails each later one.
+for (const scenario of TOKEN_LIFECYCLE_CASES) {
+  for (const [, defect] of LIFECYCLE_PROOFS.filter(([suffix]) => scenario.caseId.endsWith(`/${suffix}`)).slice(1)) {
+    it(`${scenario.caseId} fails the ${defect} behavior`, async () => {
+      const result = await runCase(scenario, makeContext(createTarget(defect), []));
+      assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+      assert.doesNotMatch(legacyDetail(result), CASE_THREW);
+    });
+  }
+}
+
+const D4_VARIANT_WORDS ="restored a backup taken before the grant ended; newest part of the history lost";
 
 it("the D4 history-loss record names its variant in plain words and is labelled an isolated control", async () => {
   const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>

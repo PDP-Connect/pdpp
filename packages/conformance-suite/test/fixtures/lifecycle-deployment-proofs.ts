@@ -17,6 +17,7 @@ export const LIFECYCLE_PROOFS = [
   ["advertises-valid-lifecycle-endpoint", "padded-lifecycle-discovery"],
   ["revocation-validates-disposition", "accept-unknown-disposition"],
   ["upgrade-requires-fresh-consent-for-unlinked-family", "infer-missing-family-link"],
+  ["upgrade-requires-fresh-consent-for-unlinked-family", "unlinked-family-records-delete"],
   ["P1-owner-withdrawal-requires-each-disposition", "preselect-disposition"],
   ["P1-owner-withdrawal-requires-each-disposition", "default-omitted-disposition"],
   ["P1-owner-withdrawal-requires-each-disposition", "ended-grant-shown-as-ending"],
