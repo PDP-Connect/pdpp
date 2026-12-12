@@ -2106,13 +2106,14 @@ function noExpiryOmitsExpiresIn(
 /** S10-token-security-9: a token response with no expires_in is a token with no expiration, so its introspection omits exp. */
 function noExpiresInOmitsExp(
   response: Readonly<Record<string, unknown>>,
-  introspection: ReturnType<typeof tokenObservation>
+  introspection: ReturnType<typeof tokenObservation>,
+  condition: { readonly coreLine: number; readonly condition: string } = EXPIRY_CONDITION
 ): AssertionOutcome {
   const source = "Introspection exp for a token response with no expires_in";
   if ("expires_in" in response) {
     return {
       outcome: "not-applicable",
-      condition: EXPIRY_CONDITION,
+      condition,
       evidence: [
         {
           source: "POST token endpoint (authorization code)",
@@ -2269,6 +2270,13 @@ const finiteExpiration = defineCase(
       ),
       "S10-token-security-8": capture.attach(noExpiryOmitsExpiresIn(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
       "S10-token-security-9": capture.attach(noExpiresInOmitsExp(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
+      // Core 2000 states the same omission for the introspection exp member. A token response that carries expires_in
+      // shows a token with an expiration, so the duty does not apply, measured on that response.
+      "8.L2000b": capture.attach(
+        noExpiresInOmitsExp(first.body, status, { coreLine: 2000, condition: "when the token has no expiration" }),
+        "case",
+        INITIAL_EXPIRY_ROUTES
+      ),
     };
     const { renewal, successorExpiry, successorStatedLifetime } = await continuousRenewal(family, as, first);
     // Evidence that the initial token expires cannot settle the lifetime of a token issued on renewal.

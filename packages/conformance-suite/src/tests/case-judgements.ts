@@ -319,10 +319,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   "8.3-2b/internal-subject-id-absent-from-record-reads-and-refusals": ALL,
   // AS-20/token-family-no-single-use-refresh-token is per-record (listed in PER_RECORD_CASES): its case decides each
   // record separately and lists here only the records no exchange in the stand-in can show.
-  "AS-35/token-family-continuous-token-finite-expiration": {
-    "8.L2000b":
-      "the record duty applies only to a token with no expiration; the clean stand-in issues none, and the no-expiration omission is judged in S10-token-security-9 under its stated condition",
-  },
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
   "8.L1995a/token-family-introspection-response-members": {
     "AS-18a":
