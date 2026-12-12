@@ -63,7 +63,7 @@ import type {
   UncoveredRecord,
   UncoveredWhy,
 } from "./record-result.ts";
-import { summarizeRecord, UNCOVERED_WHY } from "./record-result.ts";
+import { roleBasis, summarizeRecord, UNCOVERED_WHY } from "./record-result.ts";
 import type { ClauseResult } from "./requirements.ts";
 import { assessClause, caseRole } from "./requirements.ts";
 import type { ReviewEvidence, ReviewEvidenceInput } from "./review-evidence.ts";
@@ -210,6 +210,8 @@ export type DecidedAssertionOutcome = ObservationProvenance & { readonly observa
         readonly outcome: "not-applicable";
         readonly condition: CoreCondition;
         readonly evidence: EvidenceOfCondition;
+        /** The tested configuration's role scope, on publisher checks outside that scope. */
+        readonly roleBasis?: RoleBasis;
         /**
          * Set when the condition is not this record's trigger but the case measured an absent path (see
          * {@link DeclaredAbsentPath}). It decides nothing for the record: the record's other cases decide it, and with
@@ -556,6 +558,7 @@ function recordFromReading(
     const stood = results.flatMap((result) => (result.outcome === "not-applicable" ? [result] : []));
     const [first] = stood.filter((result) => !result.absentPath);
     if (first) {
+      if (first.roleBasis) return unclaimedRoleRecord(record, first.roleBasis);
       return capabilityRecord(record, caseIds, first.condition, first.evidence, "observation");
     }
     // Every case that stood outside its trigger measured an absent path, which decides nothing for this record.
@@ -1230,6 +1233,9 @@ function plannedOutcomeProblem(item: AssertionPlanItem, result: AssertionOutcome
  */
 function publishedAssertions(entries: readonly PlannedRecord[], records: readonly RecordResult[]) {
   const byCase = new Map(records.flatMap((row) => row.caseIds.map((id) => [id, row] as const)));
+  const outsideRole = new Set(
+    records.flatMap((row) => (row.state === "not-applicable" && "role" in row.basis ? [row.record.id] : []))
+  );
   const declared = new Set(entries.flatMap((entry) => (entry.kind === "declared" ? [entry.record.id] : [])));
   const settled = (row: RecordResult): boolean =>
     declared.has(row.record.id) &&
@@ -1241,7 +1247,10 @@ function publishedAssertions(entries: readonly PlannedRecord[], records: readonl
   return (list: readonly AssessedAssertion[]) =>
     list.flatMap((assertion) => {
       const row = byCase.get(assertion.caseId);
-      if (row && isUndecidedOutcome(assertion) && settled(row)) {
+      if (
+        (row && isUndecidedOutcome(assertion) && settled(row)) ||
+        (assertion.outcome === "not-applicable" && assertion.roleBasis && outsideRole.has(assertion.requirement.id))
+      ) {
         return [];
       }
       const assessedPart = row?.state === "selected" ? row.scope?.assessedPart : undefined;
@@ -1276,11 +1285,11 @@ function resultsByCaseId(plan: readonly AssertionPlanItem[], results: readonly A
 }
 
 /** A record of a role the subject does not claim: Not applicable by role, listed with every other record (Rule 11). */
-const unclaimedRoleRecord = (record: RequirementRecord): NotApplicableRecord => ({
+const unclaimedRoleRecord = (record: RequirementRecord, basis = roleBasis(record.role)): NotApplicableRecord => ({
   state: "not-applicable",
   record,
   caseIds: [],
-  basis: { code: `role:${record.role}`, role: record.role },
+  basis,
 });
 
 /** Assemble one scoped plan. A case with no result is an Error, so an omission is visible and blocks completion. */
@@ -1326,7 +1335,7 @@ export function buildAssessmentReport({
     }
   }
   const entries = inventory?.entries ?? caseRecordsFromPlan(plan);
-  const unclaimed = (inventory?.outOfScope ?? []).map(unclaimedRoleRecord);
+  const unclaimed = (inventory?.outOfScope ?? []).map((record) => unclaimedRoleRecord(record));
   const decided = assessRecords(entries, assessed, signedStatements, unclaimed);
   const records = catalogueOrder([...decided, ...unclaimed]);
   const reportAssertions = publishedAssertions(entries, decided);

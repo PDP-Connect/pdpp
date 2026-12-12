@@ -68,7 +68,6 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   ownerToken: "identities",
   passiveOperatorEvidence: "drop: white-box",
   processingSupport: "deployment",
-  publisherRoleEvidence: "deployment",
   production: "deployment",
   projectionMeaningFixture: "suite fixture",
   provenancePolicyFixture: "suite fixture",

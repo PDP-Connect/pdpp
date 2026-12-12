@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-import type { PublisherRoleEvidence } from "../harness/adapter.ts";
+import { type ClaimedRoleScope, type RoleBasis, roleBasis } from "../report/record-result.ts";
 import { SECTION_9_SCENARIOS } from "../report/section9-scenarios.ts";
 import { digest } from "../report/shareable.ts";
 import { reason } from "../report/verdict.ts";
@@ -91,16 +91,18 @@ const ROLE_SCOPED_PUBLISHER_RULES = {
   "C8-5": "C8",
 } as const;
 
-export type PublisherRoleExclusion = Exclude<ApplicabilityDecision, { outcome: "applies" }>;
+export type PublisherRoleExclusion =
+  | Extract<ApplicabilityDecision, { outcome: "not-run" }>
+  | (Extract<ApplicabilityDecision, { outcome: "not-applicable" }> & { readonly roleBasis: RoleBasis });
 
 const missingRoleEvidence = reason.input(
   "publisher-independent-role-evidence-missing",
-  "Supply an independent role inventory for the assessed subject and revision that confirms the role exclusion."
+  "Supply the tested configuration's claimed role set for the assessed subject and revision."
 );
 
-function matchesSubject(evidence: PublisherRoleEvidence, subject: Record<string, unknown>): boolean {
+function matchesSubject(scope: ClaimedRoleScope, subject: Record<string, unknown>): boolean {
   const { id, version } = subject;
-  const { targetId, targetVersion } = evidence;
+  const { targetId, targetVersion } = scope;
   return (
     text(targetId) &&
     text(targetVersion) &&
@@ -111,24 +113,26 @@ function matchesSubject(evidence: PublisherRoleEvidence, subject: Record<string,
 /** Decide scope for a run, including maintainer-owned procedures that have no automated verdict. */
 export function assessmentRoleExclusions(
   document: Record<string, unknown>,
-  independent?: PublisherRoleEvidence
+  claimedScope?: ClaimedRoleScope
 ): Readonly<Record<string, PublisherRoleExclusion>> {
   if (!isAssessment(document)) return {};
   const excluded = excludedAssessmentRoles(rows(document.records));
-  const inventory =
-    independent &&
-    text(independent.source) &&
-    Array.isArray(independent.roles) &&
-    independent.roles.every(isCoreRole) &&
-    matchesSubject(independent, object(document.subject))
-      ? new Set(independent.roles)
+  const claimed =
+    claimedScope &&
+    Array.isArray(claimedScope.roles) &&
+    claimedScope.roles.every(isCoreRole) &&
+    matchesSubject(claimedScope, object(document.subject))
+      ? new Set(claimedScope.roles)
       : undefined;
   const exclusions: Record<string, PublisherRoleExclusion> = {};
   for (const [rule, scenario] of Object.entries(ROLE_SCOPED_PUBLISHER_RULES)) {
     const roles = scenarioRoles(scenario);
-    if (!roles.length || !roles.every((role) => excluded.has(role))) continue;
-    if (!independent || !inventory || roles.some((role) => inventory.has(role))) {
-      exclusions[rule] = { outcome: "not-run", reason: missingRoleEvidence };
+    const [firstRole] = roles;
+    if (!firstRole) continue;
+    if (!claimed || roles.some((role) => claimed.has(role))) {
+      if (roles.every((role) => excluded.has(role))) {
+        exclusions[rule] = { outcome: "not-run", reason: missingRoleEvidence };
+      }
       continue;
     }
     const { trigger } = requirementRecord(rule);
@@ -139,10 +143,11 @@ export function assessmentRoleExclusions(
     exclusions[rule] = {
       outcome: "not-applicable",
       condition,
+      roleBasis: roleBasis(firstRole),
       evidence: [
         {
-          source: independent.source,
-          observation: `The independent role inventory for the assessed subject excludes ${roles.join(", ")}.`,
+          source: "Tested configuration's claimed role set",
+          observation: `The tested configuration does not claim ${roles.join(", ")}.`,
         },
       ],
     };

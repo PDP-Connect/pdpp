@@ -3,7 +3,6 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { PublisherRoleEvidence } from "../src/harness/adapter.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { PUBLISHER_DOCUMENT_CASES } from "../src/publisher/cases.ts";
 import { classificationStatus } from "../src/publisher/finding.ts";
@@ -11,10 +10,12 @@ import { PUBLISHER_RECORDS } from "../src/publisher/records.ts";
 import { proceduresInScope } from "../src/publisher/report-scope.ts";
 import { inspectReportVerdicts } from "../src/publisher/report-verdicts.ts";
 import { inspectReportClassification } from "../src/report/classification.ts";
+import type { ClaimedRoleScope } from "../src/report/record-result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { section9ProcedureById } from "../src/report/section9-scenarios.ts";
 import { type Role, SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
+import { assessFamiliesObserved } from "../src/suite.ts";
 
 const as = "authorization-server";
 const client = "client";
@@ -455,14 +456,13 @@ test("a role exclusion names a catalog record of its own role", () => {
   });
   assert.ok(excluded.reason.includes("C2-4"), excluded.reason);
   const bytes = assessment({ subject: { id: target, version: "1" }, records: [noRole(client, "C2-4")] });
-  const evidence: PublisherRoleEvidence = {
+  const claimedScope: ClaimedRoleScope = {
     targetId: target,
     targetVersion: "1",
     roles: [as],
-    source: "Independent fixture run catalogue",
   };
   for (const wrong of [{ targetId: "another subject" }, { targetVersion: "2" }, { roles: [client] }] as const) {
-    const result = inspectReportVerdicts(bytes, { ...evidence, ...wrong }).roleExclusions["C2-2"];
+    const result = inspectReportVerdicts(bytes, { ...claimedScope, ...wrong }).roleExclusions["C2-2"];
     assert.equal(result?.outcome, "not-run");
     assert.equal(result?.reason.code, "input:publisher-independent-role-evidence-missing");
   }
@@ -1075,35 +1075,37 @@ const reviewerCells = [
   ["O9a-1", "k/verified-profile-absence", "pass"],
   ["O9a-1", "l/out-of-scope-role", "not-applicable"],
   ["C2-2", "k1/report-only-role-exclusion", "not-run", "input:publisher-independent-role-evidence-missing"],
-  ["C2-2", "k2/independent-role-exclusion", "not-applicable"],
+  ["C2-2", "k2/claimed-role-scope", "not-applicable"],
   ["C2-3", "k1/report-only-role-exclusion", "not-run", "input:publisher-independent-role-evidence-missing"],
-  ["C2-3", "k2/independent-role-exclusion", "not-applicable"],
+  ["C2-3", "k2/claimed-role-scope", "not-applicable"],
   ["C2-7", "k1/report-only-role-exclusion", "not-run", "input:publisher-independent-role-evidence-missing"],
-  ["C2-7", "k2/independent-role-exclusion", "not-applicable"],
+  ["C2-7", "k2/claimed-role-scope", "not-applicable"],
   ["C7-1", "k1/report-only-role-exclusion", "not-run", "input:publisher-independent-role-evidence-missing"],
-  ["C7-1", "k2/independent-role-exclusion", "not-applicable"],
+  ["C7-1", "k2/claimed-role-scope", "not-applicable"],
   ["C7-2", "k1/report-only-role-exclusion", "not-run", "input:publisher-independent-role-evidence-missing"],
-  ["C7-2", "k2/independent-role-exclusion", "not-applicable"],
+  ["C7-2", "k2/claimed-role-scope", "not-applicable"],
   ["C7-5", "k1/report-only-role-exclusion", "not-run", "input:publisher-independent-role-evidence-missing"],
-  ["C7-5", "k2/independent-role-exclusion", "not-applicable"],
+  ["C7-5", "k2/claimed-role-scope", "not-applicable"],
   ["C8-4", "k1/report-only-role-exclusion", "not-run", "input:publisher-independent-role-evidence-missing"],
-  ["C8-4", "k2/independent-role-exclusion", "not-applicable"],
+  ["C8-4", "k2/claimed-role-scope", "not-applicable"],
   ["C8-5", "k1/report-only-role-exclusion", "not-run", "input:publisher-independent-role-evidence-missing"],
-  ["C8-5", "k2/independent-role-exclusion", "not-applicable"],
+  ["C8-5", "k2/claimed-role-scope", "not-applicable"],
 ] as const;
 
-async function publisherRoleCell(rule: string, independent: boolean) {
+async function publisherRoleCell(rule: string, fromConfiguration: boolean) {
   const cessation = rule.startsWith("C7-");
   const records = [noRole(client, "C2-4"), ...(cessation ? [noRole(as, "AS-1")] : [])];
-  const roleEvidence: PublisherRoleEvidence = {
+  const claimedScope: ClaimedRoleScope = {
     targetId: target,
     targetVersion: "1",
     roles: cessation ? [matrixRs] : [as, matrixRs],
-    source: "Independent fixture run catalogue",
   };
-  // An inventory embedded in the report has the same trust as the report's other role labels.
-  const bytes = assessment({ records, subject: { id: target, version: "1" }, publisherRoleEvidence: roleEvidence });
-  const supplied = independent ? roleEvidence : undefined;
+  const bytes = assessment({
+    records: fromConfiguration ? [] : records,
+    subject: { id: target, version: "1" },
+    claimedRoleScope: claimedScope,
+  });
+  const supplied = fromConfiguration ? claimedScope : undefined;
   const testCase = PUBLISHER_DOCUMENT_CASES.find((candidate) => candidate.caseId === "publisher/report-verdicts");
   assert.ok(testCase);
   const index = testCase.requirements.findIndex(({ id }) => id === rule);
@@ -1111,10 +1113,11 @@ async function publisherRoleCell(rule: string, independent: boolean) {
     assert.equal(PUBLISHER_RECORDS.find(({ id }) => id === rule)?.ending, "maintainers");
     return inspectReportVerdicts(bytes, supplied).roleExclusions[rule];
   }
-  const results = await runFamilyAssertions(testCase, {
-    families: { publisherDocuments: { kind: "publisherDocuments", limits: [], assessment: bytes } },
-    ...(supplied && { publisherRoleEvidence: supplied }),
-  });
+  const adapter = {
+    families: { publisherDocuments: { kind: "publisherDocuments", limits: [], assessment: bytes } } as const,
+    publisherRoleEvidence: { ...claimedScope, source: "Fixture role probe or catalogue" },
+  };
+  const results = await runFamilyAssertions(testCase, adapter, supplied);
   return results[index];
 }
 
@@ -1125,8 +1128,10 @@ for (const [rule, state, expected, reasonCode] of reviewerCells) {
       assert.ok(result, rule);
       assert.equal(result.outcome, expected);
       if (result.outcome === "not-run") assert.equal(result.reason.code, reasonCode);
-      if (result.outcome === "not-applicable")
-        assert.equal(result.evidence[0].source, "Independent fixture run catalogue");
+      if (result.outcome === "not-applicable") {
+        const absent = rule.startsWith("C7-") ? as : client;
+        assert.deepEqual(result.roleBasis, { code: `role:${absent}`, role: absent });
+      }
       return;
     }
     const fields = reviewerCell(rule, state);
@@ -1145,3 +1150,26 @@ for (const [rule, state, expected, reasonCode] of reviewerCells) {
     }
   });
 }
+
+test("the family assessment uses the planner's roles and publishes an ordinary SCOPE row", async () => {
+  const bytes = assessment({ subject: { id: target, version: "1" } });
+  const { assessment: published } = await assessFamiliesObserved(
+    {
+      targetId: target,
+      targetVersion: "1",
+      families: { publisherDocuments: { kind: "publisherDocuments", limits: [], assessment: bytes } },
+    },
+    [as, matrixRs],
+    { group: { family: new Set(["publisher/report-verdicts"]), legacy: new Set() } }
+  );
+  const ordinary = published.records.find(({ record }) => record.id === "C2-4");
+  const publisher = published.records.find(({ record }) => record.id === "C2-2");
+  assert.equal(ordinary?.state, "not-applicable");
+  assert.equal(publisher?.state, "not-applicable");
+  assert.deepEqual(publisher.basis, ordinary.basis);
+  assert.deepEqual(publisher.caseIds, ordinary.caseIds);
+  assert.equal(
+    [...published.required, ...published.should, ...published.may].some(({ requirement }) => requirement.id === "C2-2"),
+    false
+  );
+});

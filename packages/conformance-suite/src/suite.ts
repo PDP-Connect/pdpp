@@ -352,7 +352,6 @@ type FamilyAssessmentTarget = Pick<
   | "families"
   | "limits"
   | "processingSupport"
-  | "publisherRoleEvidence"
   | "targetId"
   | "targetVersion"
 >;
@@ -405,6 +404,7 @@ export async function assessFamiliesObserved(
     return options.group ? restrictToGroup(full, options.group) : full;
   };
   const plan = makePlan(adapter.declarations);
+  const claimedRoleScope = { roles, targetId: adapter.targetId, targetVersion: adapter.targetVersion };
   const deselected = new Map(
     plan.cases.flatMap(({ caseId, requirement }) => {
       const item = options.capabilityAnswers && worksheetDeselection(requirement, options.capabilityAnswers);
@@ -433,7 +433,7 @@ export async function assessFamiliesObserved(
     }
     // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
     await adapter.beginFamilyCase?.(testCase.family);
-    family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter) });
+    family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter, claimedRoleScope) });
   }
   const results: AssertionResult[] = [
     ...family.flatMap((unit) => unit.results).filter(({ caseId }) => planned.has(caseId)),

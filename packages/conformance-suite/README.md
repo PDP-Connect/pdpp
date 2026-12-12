@@ -523,7 +523,7 @@ To support a case or capability marked Not applicable, cite a distinct observati
 
 For a reviewed processing procedure, supply `procedureObservations` with the procedure ID, role, subject, observation ID, outcome, and digests of the profile identifier, version and defining document. C7 checks each supported profile. An applicable O9a release case cites the procedure observation that establishes authority in `observation.processingProfileObservationId`. Client disclosure observations identify tested outbound, presentation and storage surfaces.
 
-For C2, C7 and C8, a reported role exclusion leaves the run Not run until an independent role inventory confirms the exclusion for the same subject and revision. Supply that inventory through `publisherRoleEvidence` on the run adapter. The three maintainer-owned duties in those scenarios have role applicability only.
+For C2, C7 and C8, the tested configuration's claimed role set determines scope. The suite writes excluded duties as Not applicable with the same role basis as other scope rows. A report-only exclusion leaves the duty Not run. The three maintainer-owned duties in those scenarios have role applicability only.
 
 ```sh
 cd packages/conformance-suite

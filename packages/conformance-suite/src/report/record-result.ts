@@ -12,7 +12,7 @@
 // reasons and the same basis for a record.
 
 import type { AbsenceProbeReport } from "../harness/absence-probes.ts";
-import type { CoreCondition, RequirementRecord, SPEC_SOURCE } from "../requirements/catalog.ts";
+import type { ClauseRole, CoreCondition, RequirementRecord, Role, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { ImplementationStatement } from "../requirements/declared-outcomes.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import type { StatementAnswer, StatementAnswerStatus } from "../requirements/statements.ts";
@@ -83,6 +83,15 @@ export interface RoleBasis {
   readonly duty?: OtherPartyDuty;
   readonly role: string;
 }
+
+/** The tested configuration's role scope, before any report is read. */
+export interface ClaimedRoleScope {
+  readonly roles: readonly Role[];
+  readonly targetId: string;
+  readonly targetVersion: string;
+}
+
+export const roleBasis = (role: ClauseRole): RoleBasis => ({ code: `role:${role}`, role });
 
 export type NotApplicableRecord = RecordResultBase & {
   readonly basis: CapabilityBasis | RoleBasis;
