@@ -242,6 +242,19 @@ export interface LifecycleRecoveryProbe {
       readonly request?: CapturedRequest;
       readonly approved?: { readonly clientId: string; readonly grantIds: readonly string[] };
       readonly retained?: { readonly clientId: string; readonly grantIds: readonly string[] };
+      /**
+       * The adapter declares that the deployment keeps one stored row as both the approval artifact and the retained
+       * consent evidence (Core 1806). `approved` is then that row read back through the token route, and no second,
+       * independent retained capture exists. Only with this declaration may the case judge on `approved` alone.
+       */
+      readonly oneStoredRow?: true;
+      /** The token endpoint's reply when the approving client redeemed the code: the read-back `approved` comes from. */
+      readonly redemption?: CapturedExchange;
+      /**
+       * A fresh code from a second approval of the same review, redeemed as a different registered client with the same
+       * redirect URI and verifier. It shows whether the stored client binding holds.
+       */
+      readonly foreignRedemption?: CapturedExchange & { readonly clientId: string };
     }>;
   }>;
 }
