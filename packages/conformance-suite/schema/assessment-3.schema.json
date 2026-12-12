@@ -1,0 +1,717 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pdpp.org/schemas/conformance/assessment-3.schema.json",
+  "title": "PDPP conformance assessment, version 3",
+  "description": "The record-level result of one conformance run. Every result has three separate fields: a verdict, the reasons for it, and the evidence mode (NORMS v3 Rule 4). A record is selected (it has a verdict), not applicable (a capability or a role removes it from the claim), or uncovered (this suite release has no eligible case). The old strings not-verified, advisory, other-party, not-tested, optional and out-of-scope, and the fields cause, missingInput and missingInputs, do not appear in version 3.",
+  "type": "object",
+  "required": [
+    "assessmentVersion",
+    "subject",
+    "spec",
+    "required",
+    "should",
+    "may",
+    "signedStatements",
+    "records",
+    "counts",
+    "exitCode"
+  ],
+  "properties": {
+    "assessmentVersion": {
+      "const": "3"
+    },
+    "subject": {
+      "type": "object",
+      "required": ["id", "version", "limits"],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "suite": {
+      "type": "object",
+      "required": ["name", "version", "revision", "dirty"],
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "revision": {
+          "type": ["string", "null"]
+        },
+        "dirty": {
+          "type": ["boolean", "null"]
+        }
+      }
+    },
+    "spec": {
+      "type": "object"
+    },
+    "implementationStatement": {
+      "type": "object"
+    },
+    "statementMismatch": {
+      "type": "object",
+      "required": ["assessedRevision", "reviewedRevision"],
+      "properties": {
+        "assessedRevision": {
+          "type": "string"
+        },
+        "reviewedRevision": {
+          "type": "string"
+        }
+      }
+    },
+    "required": {
+      "$ref": "#/$defs/assessedAssertions"
+    },
+    "should": {
+      "$ref": "#/$defs/assessedAssertions"
+    },
+    "may": {
+      "$ref": "#/$defs/assessedAssertions"
+    },
+    "signedStatements": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "slots": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "refused": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "absenceProbes": {
+      "type": "object",
+      "description": "What the target's absence probes showed beside the records excused as not offered. A rule is confirmed only when every probe that speaks for its item passed; items with no probe are listed in owed.",
+      "required": ["findings", "owed"],
+      "properties": {
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["items", "pics", "coreLine", "productRef", "state", "detail", "rules"],
+            "properties": {
+              "items": { "type": "array", "items": { "type": "string" } },
+              "pics": { "type": "string" },
+              "coreLine": { "type": "integer" },
+              "productRef": { "type": "string" },
+              "state": { "enum": ["passed", "failed", "unobserved", "not-observable"] },
+              "detail": { "type": "string" },
+              "label": { "type": "string" },
+              "status": { "type": "integer" },
+              "bodySha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+              "request": {
+                "type": "object",
+                "required": ["credential", "method", "url"],
+                "properties": {
+                  "credential": { "enum": ["none", "owner", "client", "operator"] },
+                  "method": { "type": "string" },
+                  "url": { "type": "string" }
+                }
+              },
+              "rules": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        },
+        "owed": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["item", "rules"],
+            "properties": { "item": { "type": "string" }, "rules": { "type": "array", "items": { "type": "string" } } }
+          }
+        }
+      }
+    },
+    "subjectPinDigest": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "attestationScreenedAt": {
+      "type": "string"
+    },
+    "records": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/recordResult"
+      }
+    },
+    "counts": {
+      "$ref": "#/$defs/counts"
+    },
+    "exitCode": {
+      "enum": [0, 1, 2]
+    }
+  },
+  "$defs": {
+    "verdict": {
+      "enum": ["pass", "warning", "fail", "inconclusive", "not-run", "error"]
+    },
+    "evidenceMode": {
+      "enum": ["observed", "judged:maker", "judged:programme", "attested"]
+    },
+    "owner": {
+      "enum": ["developer", "suite", "programme"]
+    },
+    "reasonCode": {
+      "description": "A bare code, or a kind and a key joined by the first colon. A key is one token; a catalog record id and an operation name both fit.",
+      "anyOf": [
+        {
+          "enum": [
+            "violation",
+            "should-departure",
+            "rerun",
+            "adapter-error",
+            "suite-error"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^(pending-errata|blocked-by|control|input|fixture|product-answered):[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+        }
+      ]
+    },
+    "reason": {
+      "type": "object",
+      "required": ["code", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/reasonCode"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["observation", "source"],
+        "properties": {
+          "observation": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "recordRef": {
+      "description": "The catalogue entry as the report copies it.",
+      "type": "object",
+      "required": ["id", "role", "level", "coreLine", "text"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "role": {
+          "type": "string"
+        },
+        "level": {
+          "enum": [
+            "must",
+            "must-not",
+            "should",
+            "should-not",
+            "may",
+            "normative-statement"
+          ]
+        },
+        "coreLine": {
+          "type": "integer"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "caseIds": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "assessedAssertions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["caseId", "outcome", "requirement"],
+        "properties": {
+          "caseId": {
+            "type": "string"
+          },
+          "requirement": {
+            "$ref": "#/$defs/recordRef"
+          },
+          "outcome": {
+            "enum": [
+              "pass",
+              "fail",
+              "not-applicable",
+              "inconclusive",
+              "not-run",
+              "error"
+            ]
+          },
+          "reason": {
+            "$ref": "#/$defs/reason"
+          },
+          "detail": {
+            "type": "string"
+          },
+          "evidence": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "outcome": {
+                  "enum": ["inconclusive", "not-run", "error"]
+                }
+              }
+            },
+            "then": {
+              "required": ["reason"],
+              "properties": {
+                "reason": true
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "outcome": {
+                  "const": "fail"
+                }
+              }
+            },
+            "then": {
+              "required": ["detail", "evidence"],
+              "properties": {
+                "detail": true,
+                "evidence": true
+              }
+            }
+          }
+        ],
+        "propertyNames": {
+          "not": {
+            "enum": ["cause", "missingInput", "blockedBy"]
+          }
+        }
+      }
+    },
+    "recordResult": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/selectedRecord"
+        },
+        {
+          "$ref": "#/$defs/notApplicableRecord"
+        },
+        {
+          "$ref": "#/$defs/uncoveredRecord"
+        }
+      ]
+    },
+    "selectedRecord": {
+      "type": "object",
+      "required": [
+        "record",
+        "caseIds",
+        "state",
+        "verdict",
+        "reasons",
+        "evidenceMode"
+      ],
+      "properties": {
+        "record": {
+          "$ref": "#/$defs/recordRef"
+        },
+        "caseIds": {
+          "$ref": "#/$defs/caseIds"
+        },
+        "state": {
+          "const": "selected"
+        },
+        "verdict": {
+          "$ref": "#/$defs/verdict"
+        },
+        "evidenceMode": {
+          "$ref": "#/$defs/evidenceMode"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/reason"
+          }
+        },
+        "scope": {
+          "type": "object",
+          "required": ["assessedPart", "remainder"],
+          "properties": {
+            "assessedPart": {
+              "type": "string"
+            },
+            "remainder": {
+              "$ref": "#/$defs/roleBasis"
+            }
+          }
+        },
+        "violations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["caseId", "detail", "evidence"],
+            "properties": {
+              "caseId": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "evidence": {
+                "$ref": "#/$defs/evidence"
+              }
+            }
+          }
+        },
+        "absentPaths": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["caseId", "path", "evidence"],
+            "properties": {
+              "caseId": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "evidence": {
+                "$ref": "#/$defs/evidence"
+              }
+            }
+          }
+        },
+        "accountModel": {
+          "enum": ["current-account", "account-data-access-check"]
+        },
+        "sampleNote": {
+          "type": "string"
+        },
+        "testedOn": {
+          "type": "array"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "verdict": {
+                "const": "pass"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "reasons": {
+                "type": "array",
+                "maxItems": 0
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "reasons": {
+                "type": "array",
+                "minItems": 1
+              }
+            }
+          }
+        }
+      ],
+      "propertyNames": {
+        "not": {
+          "enum": ["outcome", "cause", "missingInputs", "blockedBy"]
+        }
+      }
+    },
+    "capabilityBasis": {
+      "type": "object",
+      "required": ["code", "item", "condition", "shownBy", "evidence"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^capability:[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+        },
+        "item": {
+          "type": "string",
+          "minLength": 1
+        },
+        "condition": {
+          "type": "object",
+          "required": ["coreLine", "condition"],
+          "properties": {
+            "coreLine": {
+              "type": "integer"
+            },
+            "condition": {
+              "type": "string"
+            }
+          }
+        },
+        "shownBy": {
+          "enum": ["observation", "declaration"]
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
+        }
+      }
+    },
+    "roleBasis": {
+      "type": "object",
+      "required": ["code", "role"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^role:[A-Za-z0-9][A-Za-z0-9._:/-]*$"
+        },
+        "role": {
+          "type": "string",
+          "minLength": 1
+        },
+        "duty": {
+          "type": "object",
+          "required": [
+            "dataHolder",
+            "coreLines",
+            "basis",
+            "declarationSource",
+            "groupId",
+            "groupTitle"
+          ],
+          "properties": {
+            "dataHolder": {
+              "type": "string"
+            },
+            "coreLines": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "basis": {
+              "type": "string"
+            },
+            "declarationSource": {
+              "type": "string"
+            },
+            "groupId": {
+              "type": "string"
+            },
+            "groupTitle": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "notApplicableRecord": {
+      "type": "object",
+      "required": ["record", "caseIds", "state", "basis"],
+      "properties": {
+        "record": {
+          "$ref": "#/$defs/recordRef"
+        },
+        "caseIds": {
+          "$ref": "#/$defs/caseIds"
+        },
+        "state": {
+          "const": "not-applicable"
+        },
+        "basis": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/capabilityBasis"
+            },
+            {
+              "$ref": "#/$defs/roleBasis"
+            }
+          ]
+        }
+      }
+    },
+    "uncoveredRecord": {
+      "type": "object",
+      "required": ["record", "caseIds", "state", "why", "text"],
+      "properties": {
+        "record": {
+          "$ref": "#/$defs/recordRef"
+        },
+        "caseIds": {
+          "$ref": "#/$defs/caseIds"
+        },
+        "state": {
+          "const": "uncovered"
+        },
+        "why": {
+          "enum": ["no-case", "no-duty", "permission"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "counts": {
+      "type": "object",
+      "required": [
+        "records",
+        "selected",
+        "scopedPass",
+        "notApplicable",
+        "uncovered",
+        "byEvidenceMode"
+      ],
+      "properties": {
+        "records": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "selected": {
+          "type": "object",
+          "required": [
+            "pass",
+            "warning",
+            "fail",
+            "inconclusive",
+            "not-run",
+            "error"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "pass": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "warning": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "fail": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "inconclusive": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "not-run": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "error": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "scopedPass": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "notApplicable": {
+          "type": "object",
+          "required": ["capability", "role"],
+          "additionalProperties": false,
+          "properties": {
+            "capability": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "role": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "uncovered": {
+          "type": "object",
+          "required": ["no-case", "no-duty", "permission"],
+          "additionalProperties": false,
+          "properties": {
+            "no-case": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "no-duty": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "permission": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "byEvidenceMode": {
+          "type": "object",
+          "required": [
+            "observed",
+            "judged:maker",
+            "judged:programme",
+            "attested"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "observed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "judged:maker": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "judged:programme": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "attested": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        }
+      }
+    }
+  }
+}
