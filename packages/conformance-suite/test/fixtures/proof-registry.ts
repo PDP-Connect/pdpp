@@ -541,7 +541,7 @@ export const TARGET_DISCRIMINATION_MATRIX: readonly {
   },
   {
     caseId: "RS-1/list-has-more-carries-next-cursor-across-instances",
-    defect: "has-more-without-next-cursor",
+    defect: "cursor-skips-row-across-instances",
   },
   {
     caseId: "RS-7/changes-since-accepted-on-multi-instance-grant",

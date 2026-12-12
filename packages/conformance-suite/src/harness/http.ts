@@ -296,6 +296,15 @@ export function requestUrlOnWire(evidence: Evidence): string | undefined {
   return observedRequestUrls.get(evidence);
 }
 
+/** A copy of evidence (with its wire record attached, say) still answers `requestUrlOnWire` as the original did. */
+export function keepingRequestUrl<Copy extends Evidence>(original: Evidence, copy: Copy): Copy {
+  const url = observedRequestUrls.get(original);
+  if (url !== undefined && !observedRequestUrls.has(copy)) {
+    observedRequestUrls.set(copy, url);
+  }
+  return copy;
+}
+
 /** Resolve protocol links against the wire response, never the URL published in evidence. */
 export function resolveResponseLink(response: PdppResponse, reference: string): string | undefined {
   return URL.parse(reference, wireUrls.get(response))?.href;
