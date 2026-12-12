@@ -426,7 +426,7 @@ export async function assessFamiliesObserved(
     family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter) });
   }
   const results: AssertionResult[] = [
-    ...family.flatMap((unit) => unit.results).filter(({ caseId }) => planned.has(caseId)),
+    ...family.flatMap((unit) => unit.results).filter((result) => "unplanned" in result || planned.has(result.caseId)),
     ...legacyAssertionResults(plan, options.legacyResults ?? [], {
       answersInProcess: adapter.answersInProcess === true,
     }).filter(({ caseId }) => !deselected.has(caseId)),

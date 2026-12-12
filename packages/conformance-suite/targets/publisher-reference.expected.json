@@ -242,7 +242,7 @@
     }
   },
   "profile-7.3-11/child-dispatched-under-the-other-grant": {
-    "sha256": "89db5442ad3164ac3ee7fa9c556abafd2de7cf481aca6b3a279a21bb0d6ae2c4",
+    "sha256": "d3ad0673afe194c4d598ca0ce735b7ddd28d52e417b09bc4172544a7fffa94e5",
     "results": {
       "profile-publisher-observations": {
         "status": "fail",
@@ -254,7 +254,7 @@
     }
   },
   "profile-7.3-11/conforming": {
-    "sha256": "12fd7786e9818274465f5720cd9841a110032600ddd819a32c61d3a7c935c7a4",
+    "sha256": "29ac50b10842ae7783cd7c1c8cd77e8f3e3f8c4b9f9054a40b905c0670323172",
     "results": {
       "profile-publisher-observations": {
         "status": "incomplete",
@@ -266,7 +266,7 @@
     }
   },
   "profile-7.8-2/conforming": {
-    "sha256": "b257d17f5e222e9d82cbd9911f99510ad12a45fad5101a209e6f55bf7937e90e",
+    "sha256": "eb9327559438b1198e5c00701c7cf16999760aa96012b1ead5390aaffaf37bea",
     "results": {
       "profile-publisher-observations": {
         "status": "incomplete",
@@ -279,7 +279,7 @@
     }
   },
   "profile-7.8-2/signed-url-still-allowed-at-the-deadline": {
-    "sha256": "c71d3331e5c38a9dd7c0e21e4b503b579f75535cb8d6ddf89938f5de486cbc69",
+    "sha256": "fd3586238c6746dbf0910f511a1a668529bd3348a8cd04289450f46eae90eb06",
     "results": {
       "profile-publisher-observations": {
         "status": "fail",
@@ -292,7 +292,7 @@
     }
   },
   "profile-8.17-2/companion-discloses-outside-the-grant": {
-    "sha256": "a32f2191a20f68b356dd2b01fa797240a449726ae5ffa957367131922912a691",
+    "sha256": "1f94e903fe77eb51ed908df90a82fcc3569ed0049f78d079341fb4b40c146531",
     "results": {
       "profile-publisher-observations": {
         "status": "fail",
@@ -304,7 +304,7 @@
     }
   },
   "profile-8.17-2/conforming": {
-    "sha256": "19cd6b088d7c2e6505f53be044cb59a26b03c5ef942ec26b7c4c6aa3703fb79b",
+    "sha256": "a12477f3257bb08ede08ae4c5889d9bd0a00dd605cfb4f9cd73520fc6f10d013",
     "results": {
       "profile-publisher-observations": {
         "status": "incomplete",
@@ -316,7 +316,7 @@
     }
   },
   "registry-entry/cessation-over-one-hour": {
-    "sha256": "bb89b7ba01aafcf3efc36b0cd05b3a1b54df493513074e75cef2e0d9a58e9aa4",
+    "sha256": "e04fb169fb4fb9b098aea8245bf8717858f4ed8d1969a3b378a2ef4f591cfcbf",
     "results": {
       "registry-entry-cessation": {
         "status": "fail",
@@ -327,7 +327,7 @@
     }
   },
   "registry-entry/conforming": {
-    "sha256": "e26041fbaa6ae8b9d0fe3df7e3acf24454d5234b84128a98e59c60153a9315f6",
+    "sha256": "b727922c80250d586dab0a0ab5db8de1da71680e949ea53426b9f0dcfa69862b",
     "results": {
       "registry-entry-cessation": {
         "status": "pass",
@@ -954,7 +954,7 @@
     }
   },
   "runtime-output/conforming": {
-    "sha256": "cbe51a73a2228df3ba759c9269bb7a857f3ac942fb85dc55fc6aac9fe1d57b43",
+    "sha256": "62506146d3da1002cefb5310a6125d50b46812c024e3afca84554eb5b88610e5",
     "results": {
       "runtime-record-envelope": {
         "status": "pass",
@@ -968,7 +968,7 @@
     }
   },
   "runtime-output/delete-without-key-field": {
-    "sha256": "ec6df4fc0f6e1a3b780285e2fe8eb223994622348ea2bbfb0fabf378e149fc90",
+    "sha256": "e798bf1793f7288230a9d21ad6bcb7cfe0d91e27c6c8df72e03859d3de75fe85",
     "results": {
       "runtime-record-envelope": {
         "status": "fail",
@@ -982,7 +982,7 @@
     }
   },
   "runtime-output/empty-key": {
-    "sha256": "bea420dbc069cd5524313cfaa12400569ecbe9385465972ff482de66dfefa1bd",
+    "sha256": "3aab114beee050035f359c0c6a7b6e9b2b9e93c9ade4425bc63021ceb799a2ab",
     "results": {
       "runtime-record-envelope": {
         "status": "fail",
@@ -996,7 +996,7 @@
     }
   },
   "runtime-output/key-component-not-a-string": {
-    "sha256": "3324ecf6159f2089311ebea90674fcbd786595495a43c1c7707f1810f7ba7e80",
+    "sha256": "289f24e550765d8e3437a3237ae6345741b31822b31d419d90d3c90c3f4d636c",
     "results": {
       "runtime-record-envelope": {
         "status": "fail",
@@ -1010,7 +1010,7 @@
     }
   },
   "runtime-output/key-normalized": {
-    "sha256": "5eafbac11fb3d3dbc1596476cee2d3bd1e148edf7490ba09d8f892b29911c5aa",
+    "sha256": "3ebe3cc6ac31a04b867110eb523e0545322e24b58e3f7a99c2df3b805218071e",
     "results": {
       "runtime-record-envelope": {
         "status": "fail",
@@ -1024,7 +1024,7 @@
     }
   },
   "runtime-output/key-order-swapped": {
-    "sha256": "fdab46fd910d38c8c582aa61330c710579e98e4b188a1141f8f49b12c162bd83",
+    "sha256": "f770fe26d5e0db60954750546d8c82100cac4586d05d423df30acfc0a031f56b",
     "results": {
       "runtime-record-envelope": {
         "status": "fail",

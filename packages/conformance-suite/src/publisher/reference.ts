@@ -30,6 +30,7 @@ type Loose = any;
 
 const json = (value: unknown) => Buffer.from(`${JSON.stringify(value, null, 2)}\n`);
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+const REFERENCE_SUBJECT = { id: "reference-client", version: "1" };
 
 function twin<T = Loose>(base: T, breaks: readonly string[], mutate: Mutator<T>, pinned: boolean): ReferenceDocument {
   const copy = clone(base);
@@ -45,6 +46,7 @@ type Target = Readonly<Record<string, ReferenceDocument>>;
 function runtimeOutput() {
   return {
     formatVersion: 1,
+    subject: REFERENCE_SUBJECT,
     streams: [
       { name: "contacts", primary_key: ["id"] },
       { name: "visits", primary_key: ["person", "day"] },
@@ -142,8 +144,7 @@ function referenceReport() {
   return buildReport({
     suite: REFERENCE_SUITE,
     target: {
-      id: "reference-client",
-      version: "1",
+      ...REFERENCE_SUBJECT,
       baseUrl: "https://reference.invalid",
       roles: ["client", "authorization-server"],
     },
@@ -353,7 +354,7 @@ function referenceAssessment() {
   const plan = buildAssessmentPlan({ roles: ["client", "authorization-server"] });
   return assessPlan({
     suite: REFERENCE_SUITE,
-    subject: { id: "reference-client", version: "1", limits: [] },
+    subject: { ...REFERENCE_SUBJECT, limits: [] },
     plan,
     results: legacyAssertionResults(plan, referenceCases()),
   });
@@ -440,6 +441,7 @@ function assessmentTarget(): Target {
 function registryTarget(): Target {
   const entry = {
     formatVersion: 1,
+    subject: REFERENCE_SUBJECT,
     permission: "https://reference.invalid/permission/summarize",
     id: "reference-summarize",
     version: "1",
@@ -476,6 +478,7 @@ function profile(binding: string) {
 
 const observation = (clauseId: string, evidence: unknown): Loose => ({
   formatVersion: 1,
+  subject: REFERENCE_SUBJECT,
   provenance: "synthetic",
   clauseId,
   applicability: "applicable",

@@ -271,7 +271,16 @@ export interface AssertionPlanItem {
   readonly requirement: RequirementRecord;
 }
 
-export type AssertionResult = Pick<AssertionPlanItem, "caseId"> & AssertionOutcome & ControlCallTrail;
+/** An input the suite cannot route to a known assertion. It does not judge a Core record. */
+export interface UnplannedSuiteError extends ObservationProvenance {
+  readonly caseId: string;
+  readonly outcome: "error";
+  readonly reason: Reason<"suite-error">;
+  readonly unplanned: true;
+}
+
+export type AssertionResult = ((Pick<AssertionPlanItem, "caseId"> & AssertionOutcome) | UnplannedSuiteError) &
+  ControlCallTrail;
 
 /** The control bindings a case called (src/harness/control-calls.ts). Present only when one was called. */
 export interface ControlCallTrail {
@@ -1275,7 +1284,18 @@ export function buildAssessmentReport({
   /** The record-level plan. Without it, each distinct requirement in `plan` is one record. */
   readonly inventory?: Pick<AssessmentPlan, "entries" | "outOfScope" | "implementationStatement" | "statementMismatch">;
 }): AssessmentReport {
-  const byId = resultsByCaseId(plan, results);
+  const suiteErrors = results
+    .filter((result) => "unplanned" in result)
+    .map(({ caseId, reason: why }) => ({
+      caseId,
+      outcome: "error" as const,
+      reason: reason.suiteError(redactCredentials(why.text)),
+      unplanned: true as const,
+    }));
+  const byId = resultsByCaseId(
+    plan,
+    results.filter((result) => !("unplanned" in result))
+  );
   const required: AssessedAssertion[] = [];
   const should: AssessedAssertion[] = [];
   const may: AssessedAssertion[] = [];
@@ -1301,6 +1321,7 @@ export function buildAssessmentReport({
   const decided = assessRecords(entries, assessed, signedStatements, unclaimed);
   const records = catalogueOrder([...decided, ...unclaimed]);
   const reportAssertions = publishedAssertions(entries, decided);
+  const exitCode = assessmentExitCode(subject, records, inventory?.statementMismatch);
   return {
     assessmentVersion: "3",
     subject,
@@ -1312,9 +1333,10 @@ export function buildAssessmentReport({
     should: reportAssertions(should),
     may: reportAssertions(may),
     signedStatements,
+    ...(suiteErrors.length > 0 && { suiteErrors }),
     records,
     counts: countRecords(records),
-    exitCode: assessmentExitCode(subject, records, inventory?.statementMismatch),
+    exitCode: exitCode === 0 && suiteErrors.length > 0 ? 2 : exitCode,
   };
 }
 

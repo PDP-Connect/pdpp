@@ -187,10 +187,13 @@ The command reads the file offline and prints one JSON result. Exit `0` means pa
 
 Each observation file is a JSON object with these members.
 
+In a conformance run, supply `subject.id` and `subject.version` with the target identity and revision recorded by the runner. Runtime output and registry entries use the same members. Published reports and assessments use their existing target and subject fields. A missing or different subject leaves the case Not run. The report names the SHA-256 of the exact supplied document for each clause it evaluates.
+
 | Member          | Value                                                                                                                                                                                                                            |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `formatVersion` | `1`                                                                                                                                                                                                                              |
 | `clauseId`      | `"7.3-11"`, `"7.8-2"`, or `"8.17-2"`                                                                                                                                                                                             |
+| `subject`       | Identity (`id`) and revision (`version`) of the target as recorded by the conformance runner. |
 | `provenance`    | `"deployment"` for captures from the pinned deployment using synthetic records. Use `"synthetic"` for hand-built evaluator examples.                                                                                             |
 | `profile`       | `documentSha256` of the exact companion document, its `version`, the `binding` name, `deploymentSha256` of the verified deployment manifest, and `featureInventorySha256` of the binding's feature inventory on that deployment. |
 | `applicability` | `"applicable"` with the relevant `evidence` below. Use `"not-applicable"` with `evidence.featureInventory` if the pinned inventory establishes that the clause's condition is absent. Missing or unknown applicability is incomplete. |

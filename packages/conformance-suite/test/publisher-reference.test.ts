@@ -20,7 +20,7 @@ import { inspectReportClassification } from "../src/report/classification.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { rollUpClauseResult } from "../src/report/requirements.ts";
 import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/index.ts";
-import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
+import { ALL_CASES, assessFamilies, runAssessedSuite } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { registeredFamilyCases } from "../src/tests/family-registry.ts";
 
@@ -176,10 +176,17 @@ function familyOf(twins: Partial<Record<string, string>> = {}): PublisherDocumen
   };
 }
 
-async function outcomes(family: PublisherDocumentsFamily) {
+const REFERENCE_SUBJECT = { id: "reference-client", version: "1" };
+
+async function outcomes(family: PublisherDocumentsFamily, subject = REFERENCE_SUBJECT) {
   const results = await Promise.all(
     PUBLISHER_DOCUMENT_CASES.map(async (testCase) => {
-      const rows = await runFamilyAssertions(testCase, { families: { publisherDocuments: family } });
+      const target = {
+        targetId: subject.id,
+        targetVersion: subject.version,
+        families: { publisherDocuments: family },
+      };
+      const rows = await runFamilyAssertions(testCase, target);
       return rows.map((result, index) => [testCase.requirements[index]?.id ?? result.caseId, result] as const);
     })
   );
@@ -227,16 +234,110 @@ test("partial profile observations leave missing clauses Not run and flag unknow
   const bytes = doc("profile-7.3-11", "child-dispatched-under-the-other-grant");
   const family = { kind: "publisherDocuments", limits: [] } as const;
   const partial = await outcomes({ ...family, profileObservations: { "7.3-11": bytes } });
-  const unknown = await outcomes({ ...family, profileObservations: { "7.3-11": bytes, "7.3-typo": bytes } });
+  const mixed = {
+    ...family,
+    profileObservations: { "7.3-11": bytes, "7.3-typo": bytes, "8.17-2": doc("profile-8.17-2") },
+  };
+  const unknown = await outcomes(mixed);
   assert.equal(partial.get("7.3-11")?.outcome, "fail");
   for (const clause of ["7.8-2", "8.17-2"]) {
     const result = partial.get(clause);
     assert.equal(result?.outcome, "not-run", clause);
     assert.ok(result.reason.text.includes(clause));
   }
-  const result = unknown.get("7.3-11");
+  assert.equal(unknown.get("7.3-11")?.outcome, "fail");
+  assert.equal(unknown.get("7.8-2")?.outcome, "not-run");
+  assert.equal(unknown.get("8.17-2")?.outcome, "not-run");
+  const key = "publisher/profile-observations@7.3-typo";
+  const result = unknown.get(key);
   assert.equal(result?.outcome, "error");
-  assert.ok(result.reason.text.includes("unknown clause"));
+  assert.equal(result.reason.code, "suite-error");
+  assert.ok(result.reason.text.includes(sha256(bytes)));
+  const assessment = await assessFamilies(
+    {
+      targetId: REFERENCE_SUBJECT.id,
+      targetVersion: REFERENCE_SUBJECT.version,
+      families: { publisherDocuments: mixed },
+    },
+    []
+  );
+  assert.equal(assessment.suiteErrors?.find(({ caseId }) => caseId === key)?.reason.code, "suite-error");
+});
+
+test("malformed profile evidence fails its clause while a partial object stays Not run", async () => {
+  const withEvidence = (id: string, evidence: unknown) =>
+    Buffer.from(
+      JSON.stringify({ ...JSON.parse(doc(`profile-${id}`).toString()), subject: REFERENCE_SUBJECT, evidence })
+    );
+  const malformedChildren = withEvidence("7.3-11", { children: [null, {}] });
+  const malformedDeadline = withEvidence("7.8-2", { "cached-read": { before: { at: "yesterday" } } });
+  const insufficientContract = withEvidence("8.17-2", { companion: { inside: {} } });
+  const result = await outcomes({
+    kind: "publisherDocuments",
+    limits: [],
+    profileObservations: { "7.3-11": malformedChildren, "7.8-2": malformedDeadline, "8.17-2": insufficientContract },
+  });
+  for (const [id, bytes] of [
+    ["7.3-11", malformedChildren],
+    ["7.8-2", malformedDeadline],
+  ] as const) {
+    const row = result.get(id);
+    assert.equal(row?.outcome, "fail", id);
+    assert.match(row.detail, /^malformed-profile-evidence:/u);
+    assert.ok(row.evidence[0].source.includes(sha256(bytes)));
+  }
+  const incomplete = result.get("8.17-2");
+  assert.equal(incomplete?.outcome, "not-run");
+  assert.ok("evidence" in incomplete && incomplete.evidence?.[0]?.source.includes(sha256(insufficientContract)));
+});
+
+test("deployment observations need the measured identity and revision before Pass or Not applicable", async () => {
+  const id = "7.3-11";
+  const base = { ...JSON.parse(doc(`profile-${id}`).toString()), provenance: "deployment" };
+  const featureInventory = JSON.stringify({ [id]: false });
+  const inapplicable = {
+    ...base,
+    applicability: "not-applicable",
+    profile: { ...base.profile, featureInventorySha256: sha256(featureInventory) },
+    evidence: { featureInventory },
+  };
+  for (const [observation, want] of [
+    [base, "pass"],
+    [inapplicable, "not-applicable"],
+  ] as const) {
+    for (const [subject, expectedCode] of [
+      [undefined, "input:publisher-subject-missing"],
+      [{ ...REFERENCE_SUBJECT, id: "different-target" }, "input:publisher-subject-mismatch"],
+      [{ ...REFERENCE_SUBJECT, version: "old" }, "input:publisher-subject-mismatch"],
+      [REFERENCE_SUBJECT, undefined],
+    ] as const) {
+      const bytes = Buffer.from(JSON.stringify({ ...observation, subject }));
+      // biome-ignore lint/performance/noAwaitInLoops: Keep runner invocations serial on the desktop.
+      const result = (
+        await outcomes({
+          kind: "publisherDocuments",
+          limits: [],
+          profileObservations: { [id]: bytes },
+        })
+      ).get(id);
+      assert.equal(result?.outcome, expectedCode ? "not-run" : want);
+      assert.equal(result.outcome === "not-run" ? result.reason.code : undefined, expectedCode);
+      assert.ok("evidence" in result && result.evidence?.[0]?.source.includes(sha256(bytes)));
+    }
+  }
+});
+
+test("a runtime document for a different revision leaves the claim Not run", async () => {
+  const runtimeOutput = Buffer.from(
+    JSON.stringify({
+      ...JSON.parse(doc("runtime-output").toString()),
+      subject: { ...REFERENCE_SUBJECT, version: "old" },
+    })
+  );
+  const result = (await outcomes({ kind: "publisherDocuments", limits: [], runtimeOutput })).get("4.6-2");
+  assert.equal(result?.outcome, "not-run");
+  assert.equal(result.reason.code, "input:publisher-subject-mismatch");
+  assert.ok("evidence" in result && result.evidence?.[0]?.source.includes(sha256(runtimeOutput)));
 });
 
 test("supplied invalid publisher documents fail every dependent record with captured evidence", async () => {
@@ -273,6 +374,7 @@ test("profile inapplicability requires a matching inventory and a deployment cap
     const base = JSON.parse(doc(`profile-${id}`).toString());
     const observation = {
       ...base,
+      subject: REFERENCE_SUBJECT,
       provenance: "deployment",
       applicability: "not-applicable",
       profile: { ...base.profile, featureInventorySha256: sha256(featureInventory) },
@@ -354,11 +456,11 @@ const SELF_TEST_GROUP = [
   "AS-41/P1-owner-withdrawal-requires-each-disposition",
   "RS-2/O6-fresh-owner-grant-uses-own-recipient",
 ];
+const assessmentTarget = new SelfTestAdapter(undefined, undefined, { families: true });
 
 async function selfTestAssessment(): Promise<Uint8Array> {
   const group = { legacy: new Set(SELF_TEST_GROUP), family: new Set<string>() };
-  const target = new SelfTestAdapter(undefined, undefined, { families: true });
-  const { assessment } = await runAssessedSuite(target, ALL_CASES, { group }, true);
+  const { assessment } = await runAssessedSuite(assessmentTarget, ALL_CASES, { group }, true);
   assert.ok(assessment, "a group run writes an assessment");
   assert.equal(assessment.assessmentVersion, "3");
   return Buffer.from(JSON.stringify(assessment));
@@ -431,7 +533,10 @@ test("UNDECIDED_ON_ASSESSMENT names exactly the report checks no assessment deci
 });
 
 test("a C2 or C8 rule on a target with no client role is Not applicable on the record's own Core condition", async () => {
-  const results = await outcomes({ kind: "publisherDocuments", limits: [], assessment: realAssessment });
+  const results = await outcomes(
+    { kind: "publisherDocuments", limits: [], assessment: realAssessment },
+    { id: assessmentTarget.targetId, version: assessmentTarget.targetVersion }
+  );
   for (const id of ["C2-2", "C2-3", "C8-4", "C8-5"]) {
     const result = results.get(id);
     const { trigger } = requirementRecord(id);
@@ -456,7 +561,7 @@ test("C2 and C8 report checks distinguish unclaimed roles, missing evidence and 
   ] as const;
   for (const { roles, verdict, want, observation } of cases) {
     const report = {
-      target: { roles },
+      target: { ...REFERENCE_SUBJECT, roles },
       section9Scenarios: ["C2", "C8"].map((id) => ({
         id,
         assertions: [{ id: `${id}.observation`, kind: "adapter-observed", verdict, observation }],

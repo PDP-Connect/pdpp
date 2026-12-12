@@ -52,6 +52,141 @@ function instant(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+type Shape = ((value: unknown) => boolean) | { readonly [field: string]: Shape };
+
+/** Missing fields are partial observations. A field that is present must have the documented shape. */
+function malformedPath(value: unknown, shape: Shape, path: string): string | undefined {
+  if (typeof shape === "function") {
+    return shape(value) ? undefined : path;
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return path;
+  }
+  const fields = object(value);
+  for (const [key, child] of Object.entries(shape)) {
+    if (Object.hasOwn(fields, key)) {
+      const malformed = malformedPath(fields[key], child, `${path}.${key}`);
+      if (malformed) {
+        return malformed;
+      }
+    }
+  }
+  return undefined;
+}
+
+const nullableDigest = (value: unknown) => value === null || digest(value);
+const nullableLabel = (value: unknown) => value === null || label(value);
+const decision = (value: unknown) => value === "allowed" || value === "denied";
+const association = { sourceRef: nullableDigest, clientRef: nullableDigest, resourceRef: nullableDigest };
+const childShape = {
+  approved: {
+    captureSha256: digest,
+    grantSha256: digest,
+    localName: label,
+    sourceRef: digest,
+    clientRef: digest,
+    resourceRef: digest,
+    projectionSha256: digest,
+  },
+  control: {
+    ...association,
+    captureSha256: digest,
+    credentialRef: digest,
+    outcome: decision,
+    projectionSha256: digest,
+  },
+  dispatch: {
+    ...association,
+    captureSha256: digest,
+    credentialRef: digest,
+    requestedChild: digest,
+    dispatchedChild: nullableDigest,
+    enforcedGrantSha256: nullableDigest,
+    outcome: decision,
+    projectionSha256: digest,
+  },
+};
+const issuance = {
+  captureSha256: digest,
+  credentialRef: digest,
+  grantSha256: digest,
+  familyRef: digest,
+  accessMode: label,
+  issuedAt: instant,
+  expiresAt: instant,
+};
+const read = {
+  captureSha256: digest,
+  credentialRef: digest,
+  grantSha256: digest,
+  operationSha256: digest,
+  artifactRef: digest,
+  at: instant,
+  outcome: decision,
+};
+const readPath = {
+  before: read,
+  boundary: read,
+  control: { ...read, accessMode: label, validUntil: instant, artifactIssuedAt: instant },
+  support: (value: unknown) => value === "supported" || value === "not-supported",
+  artifactIssuedAt: instant,
+  artifactExpiresAt: instant,
+};
+const companionRead = {
+  captureSha256: digest,
+  grantSha256: nullableDigest,
+  operationSha256: digest,
+  requestedCore: nullableLabel,
+  selectedCore: nullableLabel,
+  httpStatus: (value: unknown) => instant(value) && value >= 100 && value <= 599,
+  projectionSha256: digest,
+  errorCode: nullableLabel,
+  disclosed: (value: unknown) => typeof value === "boolean",
+};
+const coreReads = { inside: companionRead, outside: companionRead };
+
+const evidenceShapes = {
+  "7.3-11": {
+    package: {
+      captureSha256: digest,
+      credentialRef: digest,
+      grantSha256s: (value: unknown) => Array.isArray(value) && value.every(digest),
+    },
+    children: (value: unknown) =>
+      Array.isArray(value) && value.every((child) => !malformedPath(child, childShape, "child")),
+  },
+  "7.8-2": {
+    first: issuance,
+    successor: issuance,
+    grantExpiresAt: (value: unknown) => value === null || instant(value),
+    "live-read": readPath,
+    "cached-read": readPath,
+    "signed-url": readPath,
+  },
+  "8.17-2": {
+    direct: coreReads,
+    companion: coreReads,
+    inside: { operationSha256: digest, projectionSha256: digest },
+    outside: { operationSha256: digest },
+    grantSha256: digest,
+  },
+} as const satisfies Record<keyof typeof CHECKS, Shape>;
+
+function featureInventory(value: unknown): Record<string, unknown> | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+  try {
+    const inventory: unknown = JSON.parse(value);
+    if (typeof inventory === "object" && inventory !== null && !Array.isArray(inventory)) {
+      return object(inventory);
+    }
+  } catch {
+    // Shape validation reports the fixed input path and never quotes supplied bytes.
+  }
+  return undefined;
+}
+
 function distinctCaptures(...rows: Record<string, unknown>[]): boolean {
   const ids = rows.map((row) => row.captureSha256);
   return ids.every(digest) && new Set(ids).size === ids.length;
@@ -427,37 +562,55 @@ export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
 
   const check = CHECKS[clauseId];
   const evidence = object(document.evidence);
+  const inventory = featureInventory(evidence.featureInventory);
+  const malformed =
+    document.evidence === undefined
+      ? undefined
+      : malformedPath(
+          document.evidence,
+          {
+            ...evidenceShapes[clauseId],
+            featureInventory: () =>
+              inventory !== undefined &&
+              (!Object.hasOwn(inventory, clauseId) || typeof inventory[clauseId] === "boolean"),
+          },
+          "evidence"
+        );
   let condition: CoreCondition | undefined;
   let findings: Finding[];
-  switch (document.applicability) {
-    case "applicable":
-      findings = check.evaluate(evidence);
-      break;
-    case "not-applicable": {
-      const { trigger } = requirementRecord(clauseId);
-      const { featureInventory } = evidence;
-      if (
-        provenance === "deployment" &&
-        trigger.kind !== "unconditional" &&
-        typeof featureInventory === "string" &&
-        hash(featureInventory) === profile.featureInventorySha256 &&
-        conditionAbsent(featureInventory, clauseId)
-      ) {
-        condition = { coreLine: trigger.coreLine, condition: trigger.condition };
-        findings = [
-          finding(
-            "applicability",
-            "not-applicable",
-            `condition-absent-in-feature-inventory-sha256:${profile.featureInventorySha256}`
-          ),
-        ];
-      } else {
-        findings = [finding("applicability", "incomplete", "feature-applicability-evidence-required")];
+  if (malformed) {
+    findings = [finding("evidence-shape", "fail", `malformed-profile-evidence: ${malformed}`)];
+  } else {
+    switch (document.applicability) {
+      case "applicable":
+        findings = check.evaluate(evidence);
+        break;
+      case "not-applicable": {
+        const { trigger } = requirementRecord(clauseId);
+        const { featureInventory } = evidence;
+        if (
+          provenance === "deployment" &&
+          trigger.kind !== "unconditional" &&
+          typeof featureInventory === "string" &&
+          hash(featureInventory) === profile.featureInventorySha256 &&
+          inventory?.[clauseId] === false
+        ) {
+          condition = { coreLine: trigger.coreLine, condition: trigger.condition };
+          findings = [
+            finding(
+              "applicability",
+              "not-applicable",
+              `condition-absent-in-feature-inventory-sha256:${profile.featureInventorySha256}`
+            ),
+          ];
+        } else {
+          findings = [finding("applicability", "incomplete", "feature-applicability-evidence-required")];
+        }
+        break;
       }
-      break;
+      default:
+        findings = [finding("applicability", "incomplete", "feature-applicability-undocumented")];
     }
-    default:
-      findings = [finding("applicability", "incomplete", "feature-applicability-undocumented")];
   }
 
   const evaluatedStatus: Status =
@@ -470,6 +623,7 @@ export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
     clauseId,
     checkId: check.id,
     status,
+    ...(malformed && { malformedEvidence: true as const }),
     ...(condition && { condition }),
     coreSha256: SPEC_SOURCE.sha256,
     suiteSha256: SUITE_SHA256,
@@ -483,12 +637,4 @@ export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
     observationsSha256: hash(bytes),
     findings,
   };
-}
-
-function conditionAbsent(inventory: string, clauseId: keyof typeof CHECKS): boolean {
-  try {
-    return object(JSON.parse(inventory))[clauseId] === false;
-  } catch {
-    return false;
-  }
 }

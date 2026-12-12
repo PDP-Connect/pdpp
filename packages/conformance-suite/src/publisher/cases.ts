@@ -6,16 +6,17 @@
 // deployment. A rule the document cannot show stays Not run, naming the artefact that would show it.
 
 import type { PublisherDocumentsFamily } from "../harness/families/publisher-documents.ts";
-import type { FamilyCase, PerRecordOutcomes } from "../harness/runner.ts";
+import type { FamilyCase, FamilyRunContext, PerRecordOutcomes } from "../harness/runner.ts";
 import { stop } from "../harness/stop.ts";
 import { inspectProfilePublisherEvidence } from "../profile-publisher.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import { digest as subjectDigest } from "../report/shareable.ts";
+import { INPUT, reason, type NeedCode, type Reason } from "../report/verdict.ts";
 import type { ExternalClauseActor } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { EVIDENCE_PROFILE_RULES, inspectEvidenceProfile } from "./evidence-profile.ts";
 import type { Finding } from "./finding.ts";
-import { classificationStatus, InvalidPublisherDocument, sha256 } from "./finding.ts";
+import { classificationStatus, InvalidPublisherDocument, object, parseDocument, sha256, text } from "./finding.ts";
 import { inspectProcessingProfile, PROCESSING_PROFILE_RULES } from "./processing-profile.ts";
 import { inspectRegistryEntry, REGISTRY_ENTRY_RULES } from "./registry-entry.ts";
 import { inspectReportVerdicts, REPORT_VERDICT_RULES } from "./report-verdicts.ts";
@@ -24,7 +25,8 @@ import { inspectRuntimeRecords, RUNTIME_RECORD_RULES } from "./runtime-records.t
 type Records = readonly [string, ...string[]];
 type Inspection =
   | { readonly source: string; readonly findings: readonly Finding[] }
-  | { readonly source: string; readonly invalid: string };
+  | { readonly source: string; readonly invalid: string }
+  | { readonly source: string; readonly subjectNeed: Reason<NeedCode> };
 
 /** One finding as the outcome of the record it judges. A pass and a fail name what the check read. */
 function outcomeOf(actor: ExternalClauseActor, source: string, finding: Finding | undefined): AssertionOutcome {
@@ -47,6 +49,7 @@ function outcomeOf(actor: ExternalClauseActor, source: string, finding: Finding 
   return {
     outcome: "not-run",
     reason: reason.input(INPUT.artifact(actor), `An artefact that shows ${finding.rule}; ${source}: ${finding.reason}`),
+    evidence,
   };
 }
 
@@ -60,7 +63,7 @@ export function publisherCase(
   caseId: string,
   records: Records,
   actor: ExternalClauseActor,
-  read: (family: PublisherDocumentsFamily) => Promise<Inspection | string>,
+  read: (family: PublisherDocumentsFamily, context?: FamilyRunContext) => Promise<Inspection | string>,
   rule: (record: string) => string = (record) => record
 ): FamilyCase<"publisherDocuments"> {
   return {
@@ -68,12 +71,17 @@ export function publisherCase(
     family: "publisherDocuments",
     requirements: records.map(requirementRecord) as unknown as FamilyCase<"publisherDocuments">["requirements"],
     verdict: "per-record",
-    async run(family) {
-      const inspection = await read(family);
+    async run(family, context) {
+      const inspection = await read(family, context);
       if (typeof inspection === "string") {
         return absent(records, actor, inspection);
       }
       const { source } = inspection;
+      if ("subjectNeed" in inspection) {
+        return {
+          byRecord: Object.fromEntries(records.map((id) => [id, unbound(source, inspection.subjectNeed)])),
+        };
+      }
       if ("invalid" in inspection) {
         return {
           byRecord: Object.fromEntries(
@@ -87,7 +95,7 @@ export function publisherCase(
       const byRule = new Map<string, Finding>();
       for (const finding of inspection.findings) {
         if (byRule.has(finding.rule)) {
-          throw stop.suiteError(`The ${caseId} check returned a duplicate finding for ${finding.rule}.`);
+          throw stop.suiteError(`The ${caseId} check returned a duplicate finding for ${finding.rule}. ${source}.`);
         }
         byRule.set(finding.rule, finding);
       }
@@ -102,20 +110,54 @@ export function publisherCase(
 
 const captured = (what: string, bytes: Uint8Array) => `Captured ${what} (SHA-256 ${sha256(bytes)})`;
 
+function unbound(source: string, need: Reason<NeedCode>): AssertionOutcome {
+  return {
+    outcome: "not-run",
+    reason: { ...need, text: `${need.text} ${source}.` },
+    evidence: [{ source, observation: need.text }],
+  };
+}
+
+function subjectNeed(document: Record<string, unknown>, context: FamilyRunContext | undefined, member?: Member) {
+  const published = member === "assessment" || member === "shareableReport";
+  const { id, version } = object(
+    member === "report" || member === "shareableReport" ? document.target : document.subject
+  );
+  const { targetId, targetVersion } = context ?? {};
+  if (!(text(id) && text(version) && text(targetId) && text(targetVersion))) {
+    return reason.input("publisher-subject-missing", "Supply the document and run's subject identity and revision.");
+  }
+  if (
+    (id === targetId && version === targetVersion) ||
+    (published && id === subjectDigest(targetId) && version === subjectDigest(targetVersion))
+  ) {
+    return;
+  }
+  return reason.input(
+    "publisher-subject-mismatch",
+    "Supply a document for the subject identity and revision under test."
+  );
+}
+
 type Member = "assessment" | "report" | "registryEntry" | "runtimeOutput" | "shareableReport";
 
 /** Read the first supplied member, in order, as a JSON document. */
 type Inspect = (bytes: Uint8Array) => { findings: readonly Finding[] } | Promise<{ findings: readonly Finding[] }>;
 
 const document =
-  (what: string, members: readonly Member[], inspect: Inspect) => async (family: PublisherDocumentsFamily) => {
-    const bytes = members.map((member) => family[member]).find((value) => value !== undefined);
+  (what: string, members: readonly Member[], inspect: Inspect) =>
+  async (family: PublisherDocumentsFamily, context?: FamilyRunContext) => {
+    const member = members.find((candidate) => family[candidate] !== undefined);
+    const bytes = member && family[member];
     if (!bytes) {
       return `The ${what} as published, by exact bytes`;
     }
     const source = captured(what, bytes);
     try {
-      return { source, findings: (await inspect(bytes)).findings };
+      const document = parseDocument(bytes);
+      const { findings } = await inspect(bytes);
+      const need = subjectNeed(document, context, member);
+      return need ? { source, subjectNeed: need } : { source, findings };
     } catch (error) {
       if (!(error instanceof InvalidPublisherDocument)) {
         throw error;
@@ -126,6 +168,42 @@ const document =
 
 const REPORT_CLASSIFICATION: Readonly<Record<string, string>> = { "HD-report-1": "9.4-1", "IR-report-1": "9.5-1" };
 const PROFILE_OBSERVATION_CLAUSES = ["7.3-11", "7.8-2", "8.17-2"] as const;
+const profileObservationCaseId = "publisher/profile-observations";
+
+function profileObservationOutcome(clause: string, bytes: Uint8Array | undefined, context?: FamilyRunContext) {
+  const actor = "profile-publisher";
+  if (bytes === undefined) {
+    return {
+      outcome: "not-run" as const,
+      reason: reason.input(INPUT.artifact(actor), `The profile publisher's observation file for ${clause}`),
+    };
+  }
+  const source = captured(`observation file for ${clause}`, bytes);
+  try {
+    const document = parseDocument(bytes);
+    const result = inspectProfilePublisherEvidence(bytes);
+    if (result.clauseId !== clause) {
+      throw new InvalidPublisherDocument("The observation file names a different clause.");
+    }
+    // Malformed evidence is a document failure even before the supplied subject can be compared.
+    const need = result.malformedEvidence ? undefined : subjectNeed(document, context);
+    return need
+      ? unbound(source, need)
+      : outcomeOf(actor, source, {
+          rule: clause,
+          status: result.status,
+          reason: result.malformedEvidence
+            ? result.findings.map(({ reason }) => reason).join("; ")
+            : result.findings.map(({ check, status, reason: detail }) => `${check} ${status}: ${detail}`).join("; "),
+          ...(result.condition && { condition: result.condition }),
+        });
+  } catch (error) {
+    if (!(error instanceof InvalidPublisherDocument)) {
+      throw error;
+    }
+    return outcomeOf(actor, source, { rule: clause, status: "fail", reason: error.message });
+  }
+}
 
 export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">[] = [
   publisherCase(
@@ -169,52 +247,34 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
     "registry-maintainer",
     document("registry entry", ["registryEntry"], inspectRegistryEntry)
   ),
-  publisherCase(
-    "publisher/profile-observations",
-    PROFILE_OBSERVATION_CLAUSES,
-    "profile-publisher",
-    // biome-ignore lint/suspicious/useAwait: every reader shares the asynchronous signature of the procedure checks.
-    async (family) => {
-      const files = family.profileObservations;
-      const supplied = Object.keys(files ?? {});
-      if (!files || supplied.length === 0) {
-        return "The profile publisher's observation file for each clause (src/profile-publisher.ts)";
-      }
-      if (supplied.some((clause) => !PROFILE_OBSERVATION_CLAUSES.some((id) => id === clause))) {
-        throw stop.suiteError("The profile observation input names an unknown clause. Use 7.3-11, 7.8-2 or 8.17-2.");
-      }
-      const findings: Finding[] = [];
-      const sources: string[] = [];
-      for (const clause of PROFILE_OBSERVATION_CLAUSES) {
-        const bytes = Object.hasOwn(files, clause) ? files[clause] : undefined;
-        if (bytes === undefined) {
-          findings.push({ rule: clause, status: "incomplete", reason: "no-observation-file-supplied-for-this-clause" });
-          continue;
-        }
-        sources.push(captured(`observation file for ${clause}`, bytes));
-        try {
-          const result = inspectProfilePublisherEvidence(bytes);
-          if (result.clauseId !== clause) {
-            throw new InvalidPublisherDocument("The observation file names a different clause.");
-          }
-          findings.push({
-            rule: clause,
-            status: result.status,
-            reason: result.findings
-              .map(({ check, status, reason: detail }) => `${check} ${status}: ${detail}`)
-              .join("; "),
-            ...(result.condition && { condition: result.condition }),
-          });
-        } catch (error) {
-          if (!(error instanceof InvalidPublisherDocument)) {
-            throw error;
-          }
-          findings.push({ rule: clause, status: "fail", reason: error.message });
-        }
-      }
-      return { source: sources.join("; "), findings };
-    }
-  ),
+  {
+    caseId: profileObservationCaseId,
+    family: "publisherDocuments",
+    requirements: PROFILE_OBSERVATION_CLAUSES.map(
+      requirementRecord
+    ) as unknown as FamilyCase<"publisherDocuments">["requirements"],
+    verdict: "per-record",
+    run(family, context) {
+      const files = family.profileObservations ?? {};
+      const byRecord = Object.fromEntries(
+        PROFILE_OBSERVATION_CLAUSES.map((clause) => [
+          clause,
+          profileObservationOutcome(clause, Object.hasOwn(files, clause) ? files[clause] : undefined, context),
+        ])
+      );
+      const suiteErrors = Object.entries(files)
+        .filter(([clause]) => !PROFILE_OBSERVATION_CLAUSES.some((known) => known === clause))
+        .map(([clause, bytes]) => ({
+          caseId: `${profileObservationCaseId}@${/^[a-zA-Z0-9._-]+$/u.test(clause) ? clause : sha256(clause)}`,
+          outcome: "error" as const,
+          unplanned: true as const,
+          reason: reason.suiteError(
+            `Unknown profile observation routing key ${JSON.stringify(clause)}. ${captured("observation file", bytes)}.`
+          ),
+        }));
+      return Promise.resolve({ byRecord, suiteErrors });
+    },
+  },
   publisherCase(
     "publisher/evidence-profile-procedure",
     EVIDENCE_PROFILE_RULES as unknown as Records,

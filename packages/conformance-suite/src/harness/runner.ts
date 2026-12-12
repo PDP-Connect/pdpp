@@ -26,6 +26,7 @@ import type {
   CaseScope,
   CaseVerdictForRecord,
   Evidence,
+  UnplannedSuiteError,
   TypedCaseVerdict,
 } from "../report/result.ts";
 import { assertCaseScope } from "../report/result.ts";
@@ -61,7 +62,8 @@ import { missingPrerequisite } from "./stop.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
 /** Independent target evidence available to a family oracle, when supplied by the adapter. */
-export type FamilyRunContext = Pick<TargetAdapter, "applicability" | "controls" | "declarations" | "disposableTarget">;
+export type FamilyRunContext = Pick<TargetAdapter, "applicability" | "controls" | "declarations" | "disposableTarget"> &
+  Partial<Pick<TargetAdapter, "targetId" | "targetVersion">>;
 
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
@@ -113,6 +115,7 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
 /** A case's outcome for each record it cites, keyed by record id. A cited record left out was not observed. */
 export interface PerRecordOutcomes {
   readonly byRecord: Readonly<Record<string, AssertionOutcome>>;
+  readonly suiteErrors?: readonly UnplannedSuiteError[];
 }
 
 const isPerRecord = (outcome: AssertionOutcome | PerRecordOutcomes): outcome is PerRecordOutcomes =>
@@ -232,7 +235,7 @@ function observedFailure(error: ObservedConformanceFailure) {
 
 export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "applicability" | "controls" | "disposableTarget">
+  adapter: Pick<TargetAdapter, "families"> & FamilyRunContext
 ): Promise<AssertionResult> {
   installExchangeRecorder();
   const {
@@ -244,7 +247,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
 
 async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "applicability" | "controls" | "disposableTarget">
+  adapter: Pick<TargetAdapter, "families"> & FamilyRunContext
 ): Promise<AssertionResult> {
   const { caseId } = testCase;
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
@@ -295,7 +298,7 @@ async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls" | "disposableTarget">
+  adapter: Pick<TargetAdapter, "families"> & FamilyRunContext
 ): Promise<readonly AssertionResult[]> {
   installExchangeRecorder();
   const {
@@ -307,7 +310,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
 
 async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls" | "disposableTarget">
+  adapter: Pick<TargetAdapter, "families"> & FamilyRunContext
 ): Promise<readonly AssertionResult[]> {
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
   if (!family) {
@@ -350,7 +353,7 @@ async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
       return testCase.requirements.map((record) => unjudged(assertionId(testCase, record), error, record.id));
     }
   }
-  return testCase.requirements.map((record): AssertionResult => {
+  const results = testCase.requirements.map((record): AssertionResult => {
     const caseId = assertionId(testCase, record);
     if (isPerRecord(outcome)) {
       return perRecordAssertion(
@@ -398,6 +401,7 @@ async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
     }
     return recordOutcome(record, caseId, outcome);
   });
+  return isPerRecord(outcome) && outcome.suiteErrors ? [...results, ...outcome.suiteErrors] : results;
 }
 
 /**

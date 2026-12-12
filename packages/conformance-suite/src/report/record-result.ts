@@ -26,6 +26,7 @@ import type {
   EvidenceOfCondition,
   ImplementationStatementMismatch,
   SignedStatement,
+  UnplannedSuiteError,
 } from "./result.ts";
 import type { SampledPass } from "./tested-example.ts";
 import type { EvidenceMode, Reason, Verdict } from "./verdict.ts";
@@ -128,6 +129,7 @@ export interface AssessmentReport {
   readonly signedStatements: readonly SignedStatement[];
   readonly slots?: readonly SlotAttestation[];
   readonly spec: typeof SPEC_SOURCE;
+  readonly suiteErrors?: readonly UnplannedSuiteError[];
   readonly statementMismatch?: ImplementationStatementMismatch;
   readonly subject: AssessmentSubject;
   /** Digest of deployment and configuration pins taken from this run's validated target. */
