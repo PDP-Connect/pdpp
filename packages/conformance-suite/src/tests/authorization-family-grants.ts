@@ -27,6 +27,7 @@ import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
+import { pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
 import {
@@ -3818,12 +3819,19 @@ export const AUTHORIZATION_GRANT_CASES = [
                     "The AS's account that a handle is scoped to issuer, subject and client and is unique across sources, naming a test that changes only the subject, the instance or the issuer: the exchange holds one subject, one issuer and one source's handles. The case observed the client's handles staying the same across its grants, differing for a second client, and the same in every stream of one source."
                   ),
         "AS-29a": pairwiseIdToken(distinct, representatives, noSignIn),
-        "AS-29b": observed(
-          "Two client-facing grant series",
+        // Core 2545: the identifiers stay the same for one client (observed across its two grants), are never given to
+        // another client (observed against the second client), and cannot be reversed by a client: the client-facing
+        // identifiers are tried against the usual encodings and digests of the internal identifier the RS knows. A clean
+        // attempt is a sample of known attacks, not proof of unguessability.
+        "AS-29b": pairwiseNotReversed({
           stableForOneClient,
-          "The subject and instance identifiers of one client are the same in its two grants.",
-          "A client's subject or instance identifier changed between its two grants."
-        ),
+          subjectId: text(subjectId),
+          handles: [...handlesOf(first.grant), ...handlesOf(again.grant)],
+          otherSubjectId: text(record(separate.grant.subject).id),
+          otherHandles: handlesOf(separate.grant),
+          internalId: text(resourceResult.subject_id),
+          known: [family.client.id, family.client.redirectUri, text(first.grant.grant_id) ?? ""].filter(Boolean),
+        }),
         "7-1378-6": observed(
           "Two client-facing grant series",
           !!text(subjectId) &&

@@ -37,10 +37,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
     ),
   },
   "AS-29a/authorization-family-pairwise-identifiers": {
-    "AS-29b": reason.input(
-      INPUT.statementList,
-      "The AS's account of how it derives each identifier; no exchange shows a client cannot reverse one."
-    ),
     "AS-29c": reason.fixture(
       "login-and-id-token",
       "A controlled representative login and the signed ID Token issued to it."
@@ -73,10 +69,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
     ),
   },
   "AS-20/token-family-no-single-use-refresh-token": {
-    "S10-token-security-14": reason.input(
-      INPUT.statementList,
-      "The implementer's account of how refresh issuance and family revocation are serialized; one exchange at a time cannot interleave them."
-    ),
     "S10-token-security-20": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
     "S10-token-security-21a": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),
     "S10-token-security-21b": reason.control("lifecycle.upgradeFamilies", PRE_UPGRADE_STATE),

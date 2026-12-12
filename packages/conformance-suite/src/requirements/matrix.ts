@@ -13409,19 +13409,12 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "the condition the clause states holds",
     observable: "client-capture",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The implementer must state which complete grant scope, disposition, reported_at and credential binding it durably retains before applying any effect of a revocation request.",
-      },
-    },
     caseIds: [
       "AS-44/P4-revocation-completes-after-durable-request-crash",
       "AS-44/P1a-partial-package-delete-preserves-recorded-clocks",
     ],
     gapNote:
-      "Retained request replay and two-child partial recording are observed. Complete persisted credential and scope fields before any effect remain unverified.",
+      "Retained request replay and two-child partial recording are observed, and a retry that carries another disposition and reported_at does not replace the retained request. The grant scope beyond the one family and the credential binding are not separately varied.",
   },
   {
     clauseId: "10.8-10",
@@ -13432,19 +13425,12 @@ const SECTION_10: readonly ClauseEntry[] = [
     specAnchor: "#revocation",
     applicability: "always",
     observable: "client-capture",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The implementer must state its transaction ordering that records the disposition before or with the family revocation.",
-      },
-    },
     caseIds: [
       "AS-44/P4-revocation-completes-after-durable-request-crash",
       "AS-44/P4-family-delete-survives-takeover-and-reopen",
     ],
     gapNote:
-      "A matching retry finishes an interrupted request. For one acknowledged family delete, AS introspection, the instruction and the owner receipt are checked on the promoted replica and after durable reopen alongside an active family. Internal transaction ordering and multi-grant family revocation remain unverified.",
+      "A matching retry finishes an interrupted request. For one acknowledged family delete, AS introspection, the instruction and the owner receipt are checked on the promoted replica and after durable reopen alongside an active family. The state between the interruption and the retry is read once: the family is not ended without the disposition. Multi-grant family revocation remains unverified.",
   },
   {
     clauseId: "10.8-11",
