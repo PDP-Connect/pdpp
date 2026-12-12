@@ -381,6 +381,7 @@ function declaredInapplicableView({ record, basis }: NotApplicable) {
       condition: assessmentText(declared?.condition.condition ?? ""),
     },
     evidence: evidenceView(declared?.evidence ?? []),
+    ...(basis.declaredDeployment && { deployment: basis.declaredDeployment }),
   };
 }
 
@@ -603,6 +604,33 @@ export function assessmentView(report: AssessmentReport) {
               assessedPart: assessmentText(row.scope.assessedPart),
               outcome: row.verdict,
               reasons: row.reasons.map(reasonView),
+            },
+          ]
+        : []
+    ),
+    declaredRoleScope: report.records.flatMap((row) => {
+      if (row.state !== "not-applicable" || !("role" in row.basis) || !row.basis.declaredDeployment) {
+        return [];
+      }
+      const { file, payloadSha256, runCheck } = row.basis.declaredDeployment;
+      return [
+        {
+          id: assessmentText(row.record.id),
+          role: assessmentText(row.basis.role),
+          file: assessmentText(file),
+          digest: assessmentText(payloadSha256),
+          otherParty: isDataHolderDuty(row),
+          noCheck: runCheck === "none-possible",
+        },
+      ];
+    }),
+    declarationFailures: selectedRows.flatMap(({ record, declaredContradiction }) =>
+      declaredContradiction
+        ? [
+            {
+              id: assessmentText(record.id),
+              detail: assessmentText(declaredContradiction.detail),
+              evidence: evidenceView(declaredContradiction.evidence),
             },
           ]
         : []

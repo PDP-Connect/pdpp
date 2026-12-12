@@ -31,7 +31,11 @@ import type {
 import { assertCaseScope } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, isUndecidedOutcome, ownerOf, parseReasonCode, reason } from "../report/verdict.ts";
-import type { ApplicabilityDecision, TopologyCondition } from "../requirements/applicability.ts";
+import type {
+  ApplicabilityDecision,
+  DeclaredDeploymentSource,
+  TopologyCondition,
+} from "../requirements/applicability.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { RequirementRecord } from "../requirements/catalog.ts";
 import { declarationFor } from "../requirements/declared-outcomes.ts";
@@ -61,7 +65,12 @@ import { missingPrerequisite } from "./stop.ts";
 import { withSingleAssertionRecorder } from "./verdict-policy.ts";
 
 /** Independent target evidence available to a family oracle, when supplied by the adapter. */
-export type FamilyRunContext = Pick<TargetAdapter, "applicability" | "controls" | "declarations" | "disposableTarget">;
+export type FamilyRunContext = Pick<
+  TargetAdapter,
+  "applicability" | "controls" | "declarations" | "disposableTarget"
+> & {
+  readonly declaredColocation?: DeclaredDeploymentSource;
+};
 
 /** The records a family case asserts: at least one, each taken from the inventory. */
 export type CaseRecords = readonly [RequirementRecord, ...RequirementRecord[]];
@@ -295,19 +304,23 @@ async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
  */
 export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls" | "disposableTarget">
+  adapter: Pick<TargetAdapter, "families"> & FamilyRunContext,
+  declaredColocation?: DeclaredDeploymentSource
 ): Promise<readonly AssertionResult[]> {
   installExchangeRecorder();
   const {
     calls,
     value: { value, exchanges },
-  } = await withControlCallLog(() => withExchangeLog(() => runFamilyAssertionsUnrecorded(testCase, adapter)));
+  } = await withControlCallLog(() =>
+    withExchangeLog(() => runFamilyAssertionsUnrecorded(testCase, adapter, declaredColocation))
+  );
   return value.map((result) => ({ ...familyResultWithExchanges(result, exchanges), ...controlCallsOf(calls) }));
 }
 
 async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   testCase: FamilyCase<Kind>,
-  adapter: Pick<TargetAdapter, "families" | "declarations" | "applicability" | "controls" | "disposableTarget">
+  adapter: Pick<TargetAdapter, "families"> & FamilyRunContext,
+  declaredColocation: DeclaredDeploymentSource | undefined
 ): Promise<readonly AssertionResult[]> {
   const family = guardFamily<FamilyAdapters[Kind]>(adapter.families?.[testCase.family]);
   if (!family) {
@@ -318,7 +331,16 @@ async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   }
   let outcome: AssertionOutcome | PerRecordOutcomes;
   try {
-    outcome = await runRecordedFamilyCase(testCase, family, adapter);
+    const context = declaredColocation
+      ? {
+          ...(adapter.applicability && { applicability: adapter.applicability }),
+          ...(adapter.controls && { controls: adapter.controls }),
+          ...(adapter.declarations && { declarations: adapter.declarations }),
+          ...(adapter.disposableTarget && { disposableTarget: adapter.disposableTarget }),
+          declaredColocation,
+        }
+      : adapter;
+    outcome = await runRecordedFamilyCase(testCase, family, context);
   } catch (error) {
     if (error instanceof ObservedConformanceFailure) {
       const witnessed = observedFailure(error);
@@ -526,6 +548,7 @@ export interface CaseContext {
   readonly adapter: TargetAdapter;
   /** Present only when a client-under-test run is driving the case. */
   readonly client?: ClientUnderTest;
+  readonly declaredColocation?: DeclaredDeploymentSource;
   /** Identity for observations shared by cases in one runCases invocation. */
   readonly observationScope?: object;
   /**
@@ -648,8 +671,12 @@ export const notApplicable = (
  * Not applicable carries the Core condition and the evidence for it; anything less is Not run naming
  * the evidence that would settle it.
  */
-export function topologyGate(adapter: TargetAdapter, condition: TopologyCondition): CaseVerdict | undefined {
-  return verdictFor(topologyDecision(condition, adapter));
+export function topologyGate(
+  adapter: TargetAdapter,
+  condition: TopologyCondition,
+  declaredColocation?: DeclaredDeploymentSource
+): CaseVerdict | undefined {
+  return verdictFor(topologyDecision(condition, adapter, undefined, declaredColocation));
 }
 
 function verdictFor(decision: ApplicabilityDecision): CaseVerdict | undefined {
@@ -919,7 +946,7 @@ async function runCaseOn(
   let verdict: CaseVerdict;
   try {
     const topologyVerdict = conformanceCase.topology
-      ? topologyGate(context.adapter, conformanceCase.topology)
+      ? topologyGate(context.adapter, conformanceCase.topology, context.declaredColocation)
       : undefined;
     if (topologyVerdict) {
       return { ...base, ...resultOf(topologyVerdict), durationMs: Date.now() - startedAt };

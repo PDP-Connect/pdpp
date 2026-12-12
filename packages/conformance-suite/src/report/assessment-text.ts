@@ -136,7 +136,9 @@ function otherPartyLines(record: View["roles"][number]["otherParty"][number]): s
 
 function declaredInapplicableLines(record: View["roles"][number]["declaredInapplicable"][number]): string[] {
   return [
-    `NOT APPLICABLE · ${record.requirementId} · Core line ${record.coreLine} · declared by the target`,
+    record.deployment
+      ? `Not applicable, by declared deployment${record.deployment.runCheck === "none-possible" ? " (no check against the run is possible)" : ""} · ${record.requirementId} · Core line ${record.coreLine}`
+      : `NOT APPLICABLE · ${record.requirementId} · Core line ${record.coreLine} · declared by the target`,
     `  Core: ${record.coreText}`,
     `  Core condition (line ${record.condition.coreLine}): ${record.condition.condition}`,
     ...record.evidence.map(({ source, observation }) => `  Evidence: ${observation} (source: ${source})`),
@@ -236,6 +238,18 @@ function headerLines(view: View): string[] {
   ];
 }
 
+function deploymentLines(view: View): string[] {
+  return [
+    ...view.declaredRoleScope.map(({ id, role, file, digest, otherParty, noCheck }) =>
+      `${otherParty ? "OTHER PARTY" : "NOT APPLICABLE by role"} · ${id} · ${role} · by declared deployment${noCheck ? " (no check against the run is possible)" : ""} · Declared: ${file} (signed payload SHA-256 ${digest})`
+    ),
+    ...view.declarationFailures.flatMap(({ id, detail, evidence }) => [
+      `FAIL · ${id} · ${detail}`,
+      ...evidence.map(({ source, observation }) => `  Evidence: ${observation} (source: ${source})`),
+    ]),
+  ];
+}
+
 export function renderAssessmentText(report: AssessmentReport, options: { readonly public?: boolean } = {}): string {
   const view = assessmentView(options.public ? publicAssessmentReport(report) : report);
   const lines = headerLines(view);
@@ -243,6 +257,7 @@ export function renderAssessmentText(report: AssessmentReport, options: { readon
     lines.push(...roleLines(role));
   }
   lines.push(...sharedDutyLines(view.sharedDuties));
+  lines.push(...deploymentLines(view));
   for (const [label, assertions, gaps] of [
     ["SHOULD", view.should, view.shouldGaps],
     ["MAY", view.may, view.mayGaps],

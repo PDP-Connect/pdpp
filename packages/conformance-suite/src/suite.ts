@@ -11,6 +11,8 @@ import type { FamilyAdapters } from "./harness/family.ts";
 import type { ConformanceCase, FamilyCase } from "./harness/runner.ts";
 import { assertionId, makeContext, notRun, runCases, runFamilyAssertions } from "./harness/runner.ts";
 import { withAbsenceProbes } from "./report/absence-probes.ts";
+import type { DeclaredFactsInput, VerifiedDeployment } from "./report/declared-deployment.ts";
+import { verifyDeclaredDeployment } from "./report/declared-deployment.ts";
 import { subjectSha256 } from "./report/attestation.ts";
 import { isMultiInstanceCondition, withMultiInstanceDeclaration } from "./report/multi-instance-applicability.ts";
 import type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
@@ -28,7 +30,10 @@ import { readTargetReviewIdentity } from "./report/review-evidence.ts";
 import { shareableAssessmentSubject } from "./report/shareable.ts";
 import { byCode } from "./report/subject.ts";
 import { INPUT, reason } from "./report/verdict.ts";
+import type { DeclaredDeploymentSource } from "./requirements/applicability.ts";
+import { DEPLOYMENT_FACTS, monitorDeploymentConnections, validTopologyEvidence } from "./requirements/applicability.ts";
 import type { RequirementRecord } from "./requirements/catalog.ts";
+import { isCoreRole } from "./requirements/catalog.ts";
 import type { TargetDeclarations } from "./requirements/declared-outcomes.ts";
 import { DEFAULT_SPEC_VERSION } from "./requirements/matrix.ts";
 import { CORE_RECORDS } from "./requirements/records/index.ts";
@@ -336,6 +341,7 @@ export async function assessFamilies(
   options: {
     /** This run's legacy case results, deciding the client records the matrix links to them. */
     readonly legacyResults?: readonly CaseResult[];
+    readonly declaredFacts?: DeclaredFactsInput;
     readonly capabilityAnswers?: GuidedCapabilityAnswers | undefined;
   } = {}
 ): Promise<AssessmentReport> {
@@ -344,8 +350,30 @@ export async function assessFamilies(
 
 type FamilyAssessmentTarget = Pick<
   TargetAdapter,
-  "absenceProbes" | "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
->;
+  | "absenceProbes"
+  | "answersInProcess"
+  | "beginFamilyCase"
+  | "declarations"
+  | "families"
+  | "limits"
+  | "targetId"
+  | "targetVersion"
+  | "applicability"
+  | "authorizationServerUrl"
+  | "subject"
+> &
+  Partial<Pick<TargetAdapter, "capabilities" | "baseUrl">>;
+
+function canUseDeclaredColocation(adapter: FamilyAssessmentTarget): boolean {
+  const resources = adapter.families?.resources;
+  const topology = adapter.applicability?.topology;
+  return (
+    !adapter.capabilities?.separatedDeployment &&
+    resources?.resourceTopology !== "separated" &&
+    !resources?.openSeparatedResources &&
+    !(topology && topology.state !== "unknown" && validTopologyEvidence(topology.evidence, "separated"))
+  );
+}
 
 /** One family case's results, one per record it cites: the unit a rerun replaces. */
 export interface FamilyCaseResults {
@@ -366,26 +394,105 @@ function probeRows(adapter: FamilyAssessmentTarget) {
  * `assessFamilies` that also returns what each family case observed, so the results can be kept and later reassessed.
  * With `rerun`, a case outside `caseIds` is not started: its earlier results stand in, unchanged.
  */
+interface FamilyAssessmentOptions {
+  readonly capabilityAnswers?: GuidedCapabilityAnswers | undefined;
+  readonly capabilityResourceRead?: CapabilityObservations["resourceRead"];
+  readonly declaredFacts?: DeclaredFactsInput;
+  /** A group run judges only these tests, see `restrictToGroup`. */
+  readonly group?: GroupSelection;
+  readonly legacyResults?: readonly CaseResult[];
+  /** Without `previous` (a group run), a case outside `caseIds` is skipped, not carried. */
+  readonly rerun?: { readonly caseIds: ReadonlySet<string>; readonly previous?: readonly FamilyCaseResults[] };
+}
+
 export async function assessFamiliesObserved(
   adapter: FamilyAssessmentTarget,
   roles: ConformanceReport["target"]["roles"],
-  options: {
-    readonly legacyResults?: readonly CaseResult[];
-    readonly capabilityAnswers?: GuidedCapabilityAnswers | undefined;
-    readonly capabilityResourceRead?: CapabilityObservations["resourceRead"];
-    /** Without `previous` (a group run), a case outside `caseIds` is skipped, not carried. */
-    readonly rerun?: { readonly caseIds: ReadonlySet<string>; readonly previous?: readonly FamilyCaseResults[] };
-    /** A group run judges only these tests; see `restrictToGroup`. */
-    readonly group?: GroupSelection;
-  } = {}
+  options: FamilyAssessmentOptions = {}
 ): Promise<{ readonly assessment: AssessmentReport; readonly family: readonly FamilyCaseResults[] }> {
+  const deployment = options.declaredFacts && verifyDeclaredDeployment(options.declaredFacts, adapter);
+  return await assessFamiliesForDeployment(adapter, roles, options, deployment);
+}
+
+const oneProcessFact = DEPLOYMENT_FACTS["as-rs-one-process"];
+type DeploymentObservations = Pick<Parameters<typeof oneProcessFact.contradiction>[0], "exchanges" | "connections">;
+
+function topologyContribution(
+  adapter: FamilyAssessmentTarget,
+  provenance: DeclaredDeploymentSource | undefined,
+  colocation: boolean,
+  observed: DeploymentObservations | undefined
+) {
+  if (!provenance) {
+    return;
+  }
+  const contradiction = oneProcessFact.contradiction({
+    applicability: adapter.applicability,
+    authorizationServerUrl: adapter.authorizationServerUrl,
+    baseUrl: adapter.baseUrl,
+    ...observed,
+  });
+  return colocation || contradiction
+    ? { provenance, conditionFor: oneProcessFact.trigger, ...(contradiction && { contradiction }) }
+    : undefined;
+}
+
+async function runPlannedFamilies(
+  adapter: FamilyAssessmentTarget,
+  planned: ReadonlySet<string>,
+  rerun: FamilyAssessmentOptions["rerun"],
+  colocation: DeclaredDeploymentSource | undefined
+): Promise<readonly FamilyCaseResults[]> {
+  const earlier = new Map(rerun?.previous?.map((unit) => [unit.caseId, unit.results]));
+  // One case at a time: a target holds one set of retained state (grants, declarations) the cases share.
+  const family: FamilyCaseResults[] = [];
+  for (const testCase of registeredFamilyCaseList()) {
+    if (!runsUnderPlan(testCase, planned)) {
+      continue;
+    }
+    if (rerun && !rerun.caseIds.has(testCase.caseId)) {
+      if (!rerun.previous) {
+        continue;
+      }
+      const kept = earlier.get(testCase.caseId);
+      if (!kept) {
+        throw new Error(`The earlier run has no result for ${testCase.caseId}.`);
+      }
+      family.push({ caseId: testCase.caseId, results: kept });
+      continue;
+    }
+    // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
+    await adapter.beginFamilyCase?.(testCase.family);
+    family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter, colocation) });
+  }
+  return family;
+}
+
+async function assessFamiliesForDeployment(
+  adapter: FamilyAssessmentTarget,
+  roles: ConformanceReport["target"]["roles"],
+  options: FamilyAssessmentOptions,
+  deployment: VerifiedDeployment | undefined,
+  readConnections?: Awaited<ReturnType<typeof monitorDeploymentConnections>>
+): Promise<{ readonly assessment: AssessmentReport; readonly family: readonly FamilyCaseResults[] }> {
+  const roleFact = deployment?.fact("claimed-roles");
+  const topologyFact = deployment?.fact("as-rs-one-process");
+  const colocation = topologyFact && canUseDeclaredColocation(adapter) ? topologyFact.provenance : undefined;
+  const connectionsSince =
+    readConnections ?? (topologyFact && (await monitorDeploymentConnections(adapter.families?.resources)));
   // A supplied declaration puts the source-declaration records in scope, assessed against it.
   const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
-  const makePlan = (declarations: TargetDeclarations | undefined) => {
+  const makePlan = (declarations: TargetDeclarations | undefined, observed?: DeploymentObservations) => {
+    const declared = topologyContribution(adapter, topologyFact?.provenance, colocation !== undefined, observed);
     const full = buildAssessmentPlan({
-      roles: [...roles, ...artifacts],
+      roles: [...(roleFact?.value.claimed.filter((role) => role !== "data-holder") ?? roles), ...artifacts],
       artifacts,
       declarations,
+      ...(declared && { declaredConditions: [declared] }),
+      declaredRoleScope: roleFact && {
+        provenance: roleFact.provenance,
+        excludesDataHolder: roleFact.value.notClaimed.includes("data-holder"),
+      },
     });
     return options.group ? restrictToGroup(full, options.group) : full;
   };
@@ -398,28 +505,7 @@ export async function assessFamiliesObserved(
     })
   );
   const planned = new Set(plan.cases.filter(({ caseId }) => !deselected.has(caseId)).map(({ caseId }) => caseId));
-  const earlier = new Map(options.rerun?.previous?.map((unit) => [unit.caseId, unit.results]));
-  // One case at a time: a target holds one set of retained state (grants, declarations) the cases share.
-  const family: FamilyCaseResults[] = [];
-  for (const testCase of registeredFamilyCaseList()) {
-    if (!runsUnderPlan(testCase, planned)) {
-      continue;
-    }
-    if (options.rerun && !options.rerun.caseIds.has(testCase.caseId)) {
-      if (!options.rerun.previous) {
-        continue;
-      }
-      const kept = earlier.get(testCase.caseId);
-      if (!kept) {
-        throw new Error(`The earlier run has no result for ${testCase.caseId}.`);
-      }
-      family.push({ caseId: testCase.caseId, results: kept });
-      continue;
-    }
-    // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
-    await adapter.beginFamilyCase?.(testCase.family);
-    family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter) });
-  }
+  const family = await runPlannedFamilies(adapter, planned, options.rerun, colocation);
   const familyResults = family.flatMap((unit) => unit.results);
   const legacy = legacyAssertionResults(plan, options.legacyResults ?? [], {
     answersInProcess: adapter.answersInProcess === true,
@@ -457,6 +543,13 @@ export async function assessFamiliesObserved(
         options.capabilityResourceRead,
         options.legacyResults
       );
+  const exchanges = topologyFact
+    ? [
+        ...(options.legacyResults ?? []).flatMap((result) => result.evidence ?? []),
+        ...familyResults.flatMap((result) => ("exchanges" in result ? (result.exchanges ?? []) : [])),
+      ]
+    : undefined;
+  const connections = await connectionsSince?.();
   const assessed = assessPlan({
     suite: { ...SUITE, ...readSuiteRevision() },
     subject: shareableAssessmentSubject({
@@ -465,7 +558,10 @@ export async function assessFamiliesObserved(
       limits: [...new Set(limits)],
     }),
     // Existing report folding preserves an observed Fail, Warning, Pass, or Not applicable.
-    plan: effectiveDeclarations === adapter.declarations ? plan : makePlan(effectiveDeclarations),
+    plan:
+      effectiveDeclarations === adapter.declarations && !exchanges
+        ? plan
+        : makePlan(effectiveDeclarations, { ...(exchanges && { exchanges }), ...(connections && { connections }) }),
     results,
   });
   return { assessment: withAbsenceProbes(assessed, probeRows(adapter)), family };
@@ -502,6 +598,7 @@ export interface RerunSelection {
 export interface SuiteOptions {
   readonly capabilityAnswers?: GuidedCapabilityAnswers;
   readonly createClientTarget?: ClientTargetFactory;
+  readonly declaredFacts?: DeclaredFactsInput;
   /** Run and judge only these tests; the report is partial. Not used with `rerun`. */
   readonly group?: GroupSelection;
   readonly rerun?: RerunSelection;
@@ -641,8 +738,10 @@ interface RunParts {
   readonly adapter: TargetAdapter;
   readonly capabilityConsistency: ConformanceReport["capabilityConsistency"] | undefined;
   readonly capabilityResourceRead: CapabilityObservations["resourceRead"];
+  readonly deployment: VerifiedDeployment | undefined;
   readonly fixedTime: string | undefined;
   readonly options: SuiteOptions;
+  readonly readConnections: Awaited<ReturnType<typeof monitorDeploymentConnections>>;
   /** The cases this invocation ran. */
   readonly results: readonly CaseResult[];
   readonly roles: ConformanceReport["target"]["roles"];
@@ -656,6 +755,8 @@ async function assembleRun({
   adapter,
   capabilityConsistency,
   capabilityResourceRead,
+  deployment,
+  readConnections,
   fixedTime,
   options,
   results,
@@ -674,6 +775,7 @@ async function assembleRun({
     ...(options.reviewEvidence ? { reviewEvidence: options.reviewEvidence } : {}),
     ...(adapter.processingSupport ? { processingSupport: adapter.processingSupport } : {}),
     registeredCases: ALL_CASES,
+    ...(roles.length === 0 && deployment?.fact("claimed-roles") && { declaredEmptyRoleScope: true }),
     run: {
       startedAt: rerun?.startedAt ?? startedAt,
       ...(options.selectedCaseId ? { selectedCaseId: options.selectedCaseId } : {}),
@@ -684,16 +786,22 @@ async function assembleRun({
     cases: legacy,
   });
   const observed = withAssessment
-    ? await assessFamiliesObserved(adapter, roles, {
-        legacyResults: legacy,
-        capabilityAnswers: options.capabilityAnswers,
-        capabilityResourceRead,
-        ...(rerun && { rerun: { caseIds: rerun.caseIds.family, previous: rerun.previous.family } }),
-        ...(options.group && {
-          rerun: { caseIds: options.group.family },
-          group: options.group,
-        }),
-      })
+    ? await assessFamiliesForDeployment(
+        adapter,
+        roles,
+        {
+          legacyResults: legacy,
+          capabilityAnswers: options.capabilityAnswers,
+          capabilityResourceRead,
+          ...(rerun && { rerun: { caseIds: rerun.caseIds.family, previous: rerun.previous.family } }),
+          ...(options.group && {
+            rerun: { caseIds: options.group.family },
+            group: options.group,
+          }),
+        },
+        deployment,
+        readConnections
+      )
     : undefined;
   const assessment = observed?.assessment && {
     ...observed.assessment,
@@ -742,7 +850,9 @@ export async function runAssessedSuite(
   readonly observations: SuiteObservations;
   readonly report: ConformanceReport;
 }> {
-  const roles = [...validateTargetRoles(adapter.roles)];
+  const deployment = options.declaredFacts && verifyDeclaredDeployment(options.declaredFacts, adapter);
+  const adapterRoles = validateTargetRoles(adapter.roles);
+  const roles = deployment?.fact("claimed-roles")?.value.claimed.filter(isCoreRole) ?? [...adapterRoles];
   const selected = options.rerun?.caseIds ?? options.group;
   const scopedCases = cases.filter(
     (testCase) => roles.includes(assertCaseScope(testCase)) && (!selected || selected.legacy.has(testCase.caseId))
@@ -765,7 +875,10 @@ export async function runAssessedSuite(
       ...(adapter.production && { production: adapter.production }),
     };
     options.verifyTarget?.(target);
-    const context = makeContext(adapter, streams);
+    const topology = deployment?.fact("as-rs-one-process");
+    const colocation = topology && canUseDeclaredColocation(adapter) ? topology.provenance : undefined;
+    const readConnections = topology && (await monitorDeploymentConnections(adapter.families?.resources));
+    const context = { ...makeContext(adapter, streams), ...(colocation && { declaredColocation: colocation }) };
     const client = roles.includes("client") ? adapter.clientUnderTest : undefined;
     const planned = roles.includes("client")
       ? isolateAccessorCases(scopedCases, adapter, target, options.createClientTarget)
@@ -781,6 +894,8 @@ export async function runAssessedSuite(
       adapter,
       capabilityConsistency,
       capabilityResourceRead,
+      deployment,
+      readConnections,
       fixedTime,
       options,
       results,

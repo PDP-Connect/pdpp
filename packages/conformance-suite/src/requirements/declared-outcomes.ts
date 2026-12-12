@@ -6,6 +6,7 @@
 // those cases observe stands. A declaration fills only what no case observed.
 
 import type { AssertionEvidence } from "../report/result.ts";
+import type { DeploymentCondition } from "./applicability.ts";
 import type { CoreCondition, RequirementRecord } from "./catalog.ts";
 import type { HostedClientDuty, HostedClientService, OtherPartyDuty } from "./other-party.ts";
 import { coreClientDuty, otherPartyDuty } from "./other-party.ts";
@@ -57,6 +58,7 @@ export type PlannedDeclaration =
       readonly condition: CoreCondition;
       readonly evidence: readonly [AssertionEvidence, ...AssertionEvidence[]];
       readonly kind: "not-applicable";
+      readonly deployment?: DeploymentCondition;
     }
   | { readonly kind: "statement"; readonly statement: string };
 

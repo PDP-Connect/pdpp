@@ -22,6 +22,8 @@ import type { BuildComparison } from "../harness/answering-build.ts";
 import type { TargetReviewIdentity } from "../harness/adapter.ts";
 import { redactCredentials } from "../harness/adapter.ts";
 import type { ControlCall } from "../harness/control-calls.ts";
+import type { DeclaredDeploymentSource } from "../requirements/applicability.ts";
+import { deploymentEvidence } from "../requirements/applicability.ts";
 import type { CoreCondition, Requirement, RequirementRecord, Role } from "../requirements/catalog.ts";
 import { isCoreRole, REQUIREMENTS, requirementById, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { EvidenceProcedure } from "../requirements/evidence-plans.ts";
@@ -35,9 +37,9 @@ import {
   hasClauseCheck,
 } from "../requirements/matrix.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
+import { SUMMARY_RECORD_COMPONENTS } from "../requirements/summary-components.ts";
 import { CLIENT_RECORD_COMPONENTS } from "../requirements/other-party.ts";
 import { pendingErratumFor } from "../requirements/pending-errata.ts";
-import { SUMMARY_RECORD_COMPONENTS } from "../requirements/summary-components.ts";
 import { CORE_RECORDS } from "../requirements/records/index.ts";
 import type { StatementAnswer, StatementAnswers } from "../requirements/statements.ts";
 import { isStatementRecommendation, statementInapplicability } from "../requirements/statements.ts";
@@ -474,14 +476,22 @@ function capabilityRecord(
   caseIds: readonly string[],
   condition: CoreCondition,
   evidence: EvidenceOfCondition,
-  shownBy: CapabilityBasis["shownBy"]
+  shownBy: CapabilityBasis["shownBy"],
+  declaredDeployment?: DeclaredDeploymentSource
 ): NotApplicableRecord {
   const item = capabilityItemOf(record);
   return {
     state: "not-applicable",
     record,
     caseIds,
-    basis: { code: `capability:${item}`, condition, evidence, item, shownBy },
+    basis: {
+      code: `capability:${item}`,
+      condition,
+      evidence,
+      item,
+      shownBy,
+      ...(declaredDeployment && { declaredDeployment }),
+    },
   };
 }
 
@@ -627,7 +637,22 @@ function declaredRecord(
 ): RecordResult {
   const observed = assessEntry(entry.underlying, ctx);
   const { declaration, record, statementMismatch } = entry;
-  if (observed.state === "not-applicable" || isDecidedAgainst(observed) || isAccountModelRow(observed)) {
+  const deployment = declaration.kind === "not-applicable" ? declaration.deployment : undefined;
+  if (deployment?.contradiction) {
+    const detail = "The run contradicted the signed deployment declaration.";
+    return {
+      ...selectedRecord(record, observed.caseIds, [{ verdict: "fail", reason: reason.violation(detail) }]),
+      declaredContradiction: {
+        detail,
+        evidence: [...deploymentEvidence(deployment.provenance), ...deployment.contradiction],
+      },
+    };
+  }
+  if (
+    (observed.state === "not-applicable" && !deployment) ||
+    isDecidedAgainst(observed) ||
+    isAccountModelRow(observed)
+  ) {
     return observed;
   }
   if (isPass(observed) && declaration.kind !== "other-party") {
@@ -646,7 +671,14 @@ function declaredRecord(
           ])
         : { state: "not-applicable", record, caseIds, basis: dataHolderBasis(declaration.duty) };
     case "not-applicable":
-      return capabilityRecord(record, caseIds, declaration.condition, declaration.evidence, "declaration");
+      return capabilityRecord(
+        record,
+        caseIds,
+        declaration.condition,
+        declaration.evidence,
+        "declaration",
+        deployment?.provenance
+      );
     case "statement":
       return { ...statementSlot(record, ctx.signedStatements, declaration.statement), caseIds };
     default:
@@ -1258,11 +1290,14 @@ function resultsByCaseId(plan: readonly AssertionPlanItem[], results: readonly A
 }
 
 /** A record of a role the subject does not claim: Not applicable by role, listed with every other record (Rule 11). */
-const unclaimedRoleRecord = (record: RequirementRecord): NotApplicableRecord => ({
+const unclaimedRoleRecord = (
+  record: RequirementRecord,
+  declaredDeployment?: DeclaredDeploymentSource
+): NotApplicableRecord => ({
   state: "not-applicable",
   record,
   caseIds: [],
-  basis: { code: `role:${record.role}`, role: record.role },
+  basis: { code: `role:${record.role}`, role: record.role, ...(declaredDeployment && { declaredDeployment }) },
 });
 
 /** Assemble one scoped plan. A case with no result is an Error, so an omission is visible and blocks completion. */
@@ -1280,7 +1315,10 @@ export function buildAssessmentReport({
   readonly results: readonly AssertionResult[];
   readonly signedStatements?: readonly SignedStatement[];
   /** The record-level plan. Without it, each distinct requirement in `plan` is one record. */
-  readonly inventory?: Pick<AssessmentPlan, "entries" | "outOfScope" | "implementationStatement" | "statementMismatch">;
+  readonly inventory?: Pick<
+    AssessmentPlan,
+    "entries" | "outOfScope" | "implementationStatement" | "statementMismatch" | "declaredRoleScope"
+  >;
 }): AssessmentReport {
   const byId = resultsByCaseId(plan, results);
   const required: AssessedAssertion[] = [];
@@ -1308,8 +1346,13 @@ export function buildAssessmentReport({
     }
   }
   const entries = inventory?.entries ?? caseRecordsFromPlan(plan);
-  const unclaimed = (inventory?.outOfScope ?? []).map(unclaimedRoleRecord);
-  const decided = assessRecords(entries, assessed, signedStatements, unclaimed);
+  const roleScope = inventory?.declaredRoleScope;
+  const unclaimed = (inventory?.outOfScope ?? []).map((record) => unclaimedRoleRecord(record, roleScope?.provenance));
+  const decided = assessRecords(entries, assessed, signedStatements, unclaimed).map((row) =>
+    roleScope?.excludesDataHolder && row.state === "not-applicable" && row.basis.code === "role:data-holder"
+      ? { ...row, basis: { ...row.basis, declaredDeployment: roleScope.provenance } }
+      : row
+  );
   const records = catalogueOrder([...decided, ...unclaimed]);
   const reportAssertions = publishedAssertions(entries, decided, unreported);
   return {
@@ -1725,6 +1768,7 @@ export function buildReport(input: {
   readonly run: ConformanceReport["run"];
   readonly cases: readonly CaseResult[];
   readonly reviewEvidence?: ReviewEvidenceInput;
+  readonly declaredEmptyRoleScope?: true;
   readonly processingSupport?: ProcessingSupportEvidence;
   readonly plannedSection9Assertions?: readonly PlannedSection9Assertion[];
   /** The complete registered case catalogue, independent of the cases selected for execution. */
@@ -1733,7 +1777,7 @@ export function buildReport(input: {
   readonly specVersion?: SpecVersion;
 }): ConformanceReport {
   const specVersion = input.specVersion ?? DEFAULT_SPEC_VERSION;
-  const scopedRoles = new Set(validateTargetRoles(input.target.roles));
+  const scopedRoles = new Set(validateTargetRoles(input.target.roles, input.declaredEmptyRoleScope));
   validateTargetIdentity(input.target);
   const { id, version, baseUrl } = input.target;
   const reviewIdentity = readTargetReviewIdentity(input.target.reviewIdentity);
@@ -2055,8 +2099,8 @@ export function exitCodeFor(
 }
 
 /** Validate untyped JSON and JavaScript adapters before selecting or running any cases. */
-export function validateTargetRoles(roles: readonly Role[]): readonly Role[] {
-  if (!Array.isArray(roles) || roles.length === 0 || roles.some((role) => !isCoreRole(role))) {
+export function validateTargetRoles(roles: readonly Role[], allowEmpty = false): readonly Role[] {
+  if (!Array.isArray(roles) || (!allowEmpty && roles.length === 0) || roles.some((role) => !isCoreRole(role))) {
     throw new Error("Target roles must contain at least one known PDPP Core role.");
   }
   if (new Set(roles).size !== roles.length) {

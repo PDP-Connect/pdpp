@@ -21,6 +21,7 @@ import {
   ATTESTATION_OPTIONS,
   ATTESTATION_USAGE,
   attestationScreening,
+  readDeclaredFacts,
 } from "./cli/assessment-options.ts";
 import type { ParsedGroup } from "./cli/group-selection.ts";
 import { readGroupIds, selectGroup } from "./cli/group-selection.ts";
@@ -33,6 +34,7 @@ import { renderAssessmentMarkdown } from "./report/assessment-markdown.ts";
 import { renderAssessmentText } from "./report/assessment-text.ts";
 import { attachCandidate490, candidate490Heading, candidate490Report } from "./report/candidate-490.ts";
 import { inspectReportClassification } from "./report/classification.ts";
+import { DeclaredDeploymentError } from "./report/declared-deployment.ts";
 import { configurationSha256, readEvidencePack, writeEvidencePack } from "./report/evidence-pack.ts";
 import {
   importLegacyAssessment,
@@ -133,6 +135,8 @@ Options:
                      Not applicable or Uncovered per Core record) as JSON. A full run always prints it; these flags save it.
   --assessment-markdown <path>
                      Write the same assessment as Markdown.
+  --declared-facts <path>
+                     Verify signed deployment facts with --trust-root and --subject before running.
   --assessment-public
                      Hide private target source citations in assessment JSON, Markdown and stdout.
                      Verdicts are unchanged; the default still includes the citations.
@@ -422,7 +426,9 @@ function assessmentInputs(values: RunValues, oneCase: boolean) {
   const signed = [values["trust-root"], values.subject, values.revocations, values.now].some(
     (path) => path !== undefined
   );
-  const screen = signed ? screeningFor(values) : undefined;
+  const declarationPath = values["declared-facts"];
+  const declaredFacts = declarationPath === undefined ? undefined : readDeclaredFacts(declarationPath, values);
+  const screen = signed && (!declaredFacts || values.statements !== undefined) ? screeningFor(values) : undefined;
   const answers =
     !signed && values.statements !== undefined
       ? readStatementAnswers(readJsonFile(values.statements, "The statement answers"), SUITE.version)
@@ -431,7 +437,7 @@ function assessmentInputs(values: RunValues, oneCase: boolean) {
   if (oneCase && (screen || answers || assessmentPaths.some((path) => path !== undefined))) {
     throw new CliError("A one-case run has no assessment. Run the whole suite to assess and attest.");
   }
-  return { screen, answers, assessmentPaths };
+  return { screen, answers, assessmentPaths, declaredFacts };
 }
 
 function selectCase(caseId: string | undefined, reviewEvidencePath: string | undefined) {
@@ -544,6 +550,7 @@ function parseCli() {
       "evidence-pack": { type: "string" },
       "rerun-failed": { type: "string" },
       "assessment-json": { type: "string" },
+      "declared-facts": { type: "string" },
       "assessment-markdown": { type: "string" },
       "assessment-public": { type: "boolean" },
       ...ATTESTATION_OPTIONS,
@@ -696,7 +703,11 @@ interface PackInput {
 }
 
 /** What a pack run needs: the pack it continues, if any, and the identity this run records. */
-function packContext(values: RunValues & { target: string }, worksheets: ReturnType<typeof readRunWorksheets>) {
+function packContext(
+  values: RunValues & { target: string },
+  worksheets: ReturnType<typeof readRunWorksheets>,
+  declaredFacts?: ReturnType<typeof readDeclaredFacts>
+) {
   const pack = values["evidence-pack"];
   if (pack !== undefined && existsSync(resolve(pack))) {
     // Refuse before the target starts, not after a long run: a pack is never written over.
@@ -710,6 +721,7 @@ function packContext(values: RunValues & { target: string }, worksheets: ReturnT
       : configurationSha256({
           target: targetConfiguration(values.target),
           worksheets: worksheetConfiguration(worksheets.files),
+          ...(declaredFacts && { declaredFacts: declaredFacts.document }),
         });
   const identityOf = (candidate: TargetAdapter): RecordedRerunIdentity => ({
     suiteSha256: SUITE_SHA256,
@@ -766,12 +778,12 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     ...(values.pics !== undefined && { pics: values.pics }),
     ...(values.pixit !== undefined && { pixit: values.pixit }),
   });
-  const { parent, identityOf } = packContext(values, worksheets);
+  const { screen, answers, assessmentPaths, declaredFacts } = assessmentInputs(values, selectedCaseId !== undefined);
+  const { parent, identityOf } = packContext(values, worksheets, declaredFacts);
   const originalPath = values["match-report"];
   const original =
     originalPath === undefined ? undefined : readJsonFile(originalPath, "Original shareable Core report");
 
-  const { screen, answers, assessmentPaths } = assessmentInputs(values, selectedCaseId !== undefined);
   const paths = [
     values.json,
     values.markdown,
@@ -782,7 +794,7 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
   checkDestinations(paths, [
     values.target,
     ...worksheets.files,
-    ...[values.statements, values["trust-root"], values.revocations, values.subject].filter(
+    ...[values.statements, values["trust-root"], values.revocations, values.subject, values["declared-facts"]].filter(
       (path) => path !== undefined
     ),
     ...(values["review-evidence"] ? [values["review-evidence"]] : []),
@@ -818,6 +830,7 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
     cases,
     {
       ...(parent && { rerun: rerunSelection(parent) }),
+      ...(declaredFacts && { declaredFacts }),
       ...(group && { group }),
       ...(selectedCaseId && { selectedCaseId }),
       ...(capabilityAnswers && { capabilityAnswers }),
@@ -826,7 +839,12 @@ async function runTarget(values: ReturnType<typeof parseCli>["values"] & { targe
       ...clientTargetOption(adapter, targetPath),
     },
     selectedCaseId === undefined
-  ).catch((error: unknown) => executionFailure(error, values["private-diagnostics"]));
+  ).catch((error: unknown) => {
+    if (error instanceof DeclaredDeploymentError) {
+      throw new CliError(error.message, { cause: error });
+    }
+    return executionFailure(error, values["private-diagnostics"]);
+  });
   const answered = observed && answers ? withStatementAnswers(observed, answers) : observed;
   const assessment = answered && screen ? screen(answered) : answered;
   if (reviewEvidence) {

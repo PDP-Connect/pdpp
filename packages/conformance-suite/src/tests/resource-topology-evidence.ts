@@ -3,10 +3,13 @@
 
 import type { FamilyRunContext } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
-import { validTopologyEvidence } from "../requirements/applicability.ts";
+import { deploymentEvidence, validTopologyEvidence } from "../requirements/applicability.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 
 export function topologyEvidence(context: FamilyRunContext | undefined, state: "separated" | "co-located") {
+  if (state === "co-located" && context?.declaredColocation) {
+    return deploymentEvidence(context.declaredColocation);
+  }
   const topology = context?.applicability?.topology;
   return topology?.state === state ? validTopologyEvidence(topology.evidence, state) : undefined;
 }

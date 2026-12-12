@@ -22,6 +22,7 @@ import { INTROSPECTION_TIME_VECTORS } from "../harness/separated-introspection.t
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { CaseScope } from "../report/result.ts";
 import { INPUT, isUndecidedOutcome, reason } from "../report/verdict.ts";
+import type { DeclaredDeploymentSource } from "../requirements/applicability.ts";
 import { topologyDecision } from "../requirements/applicability.ts";
 import type { CoreCondition } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
@@ -38,8 +39,12 @@ const MISSING_FIXTURE = "Requires actual ordinary AS/RS captures from separatedI
  * topology evidence is Not applicable under that condition; a record whose own condition differs from `cite` is not
  * excused by it.
  */
-function separatedGate(adapter: Parameters<typeof topologyDecision>[1], cite?: CoreCondition): CaseVerdict | undefined {
-  const decision = topologyDecision("separated-deployment", adapter, cite);
+function separatedGate(
+  adapter: Parameters<typeof topologyDecision>[1],
+  cite?: CoreCondition,
+  colocation?: DeclaredDeploymentSource
+): CaseVerdict | undefined {
+  const decision = topologyDecision("separated-deployment", adapter, cite, colocation);
   switch (decision.outcome) {
     case "applies":
       return;
@@ -105,11 +110,12 @@ function perRecordSparseFloor(testCase: ConformanceCase): ConformanceCase {
  * a grant whose frozen floor is empty. 8.3-10 states the separated RS only, so it keeps the Not applicable the topology
  * evidence gives; every other record of the case takes the measured verdict.
  */
-async function localSparseFloor(adapter: TargetAdapter): Promise<CaseVerdict> {
+async function localSparseFloor(adapter: TargetAdapter, colocation?: DeclaredDeploymentSource): Promise<CaseVerdict> {
   const verdict = await localFrozenFloor(adapter);
   const gate = separatedGate(
     { capabilities: adapter.capabilities, ...(adapter.applicability ? { applicability: adapter.applicability } : {}) },
-    separatedFloorCondition()
+    separatedFloorCondition(),
+    colocation
   );
   return gate?.outcome === "not-applicable" ? { ...verdict, byRecord: { "8.3-10": gate } } : verdict;
 }
@@ -169,12 +175,16 @@ function ownerAcrossSources(first: IntrospectionExchange, second: IntrospectionE
  * route depends on valid co-location evidence with no separated-deployment flag. Every other caller of
  * topologyDecision keeps treating the fixture as observable separation.
  */
-function declaresColocation(adapter: TargetAdapter, cite: CoreCondition | undefined): boolean {
+function declaresColocation(
+  adapter: TargetAdapter,
+  cite: CoreCondition | undefined,
+  colocation?: DeclaredDeploymentSource
+): boolean {
   const target = {
     capabilities: adapter.capabilities,
     ...(adapter.applicability ? { applicability: adapter.applicability } : {}),
   };
-  return topologyDecision("separated-deployment", target, cite).outcome === "not-applicable";
+  return topologyDecision("separated-deployment", target, cite, colocation).outcome === "not-applicable";
 }
 
 function separatedCase(
@@ -188,7 +198,7 @@ function separatedCase(
    * equivalent (Core 1957, 2006). A target that verifiably declares co-location is judged here, on its own answers.
    * A separated or undeclared target never takes this route: its gate and fixture are unchanged.
    */
-  local?: (adapter: TargetAdapter) => Promise<CaseVerdict>
+  local?: (adapter: TargetAdapter, colocation?: DeclaredDeploymentSource) => Promise<CaseVerdict>
 ): ConformanceCase {
   const id = scope.requirementId ?? scope.clauseId;
   return {
@@ -196,19 +206,23 @@ function separatedCase(
     caseId: `${id}/${slug}`,
     assertion,
     observation: { kind: "adapter-observed" },
-    async run({ adapter }) {
-      if (local && declaresColocation(adapter, cite)) {
-        return local(adapter);
+    async run({ adapter, declaredColocation }) {
+      if (local && declaresColocation(adapter, cite, declaredColocation)) {
+        return local(adapter, declaredColocation);
       }
       // A duty that Core states only for a separated deployment (it cites a condition) is Not applicable on a target
       // that declares co-location. The introspection capture the adapter also exposes is taken on the one server, so
       // it is not evidence of separation here; the same rule the local route above relies on.
-      const declared = cite !== undefined && declaresColocation(adapter, cite);
+      const declared = cite !== undefined && declaresColocation(adapter, cite, declaredColocation);
       const gate = separatedGate(
         declared
-          ? { capabilities: adapter.capabilities, ...(adapter.applicability ? { applicability: adapter.applicability } : {}) }
+          ? {
+              capabilities: adapter.capabilities,
+              ...(adapter.applicability ? { applicability: adapter.applicability } : {}),
+            }
           : adapter,
-        cite
+        cite,
+        declaredColocation
       );
       if (gate) {
         return gate;

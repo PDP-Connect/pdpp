@@ -879,7 +879,7 @@ async function localRequiredFields(context: CaseContext, fixture: SparseProjecti
 }
 
 async function checkLocalRequiredFields(context: CaseContext) {
-  const gate = topologyGate(context.adapter, "co-located-deployment");
+  const gate = topologyGate(context.adapter, "co-located-deployment", context.declaredColocation);
   if (gate) {
     return gate;
   }

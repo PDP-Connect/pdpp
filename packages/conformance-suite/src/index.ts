@@ -463,6 +463,7 @@ export {
   SOURCE_DECLARATION_STATEMENT_DUTIES,
   SOURCE_SIGNED_STATEMENT_DUTIES,
 } from "./source/family-statements.ts";
+export type { DeclaredFactsInput } from "./report/declared-deployment.ts";
 export { ALL_CASES, assessFamilies, coveredRequirementIds, runAssessedSuite, runSuite, SUITE } from "./suite.ts";
 export { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "./tests/authorization-family.ts";
 /** The authorization-family case helpers a target's own tests drive its family with. */

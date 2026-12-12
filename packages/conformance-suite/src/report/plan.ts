@@ -4,6 +4,8 @@
 // The assessment plan: every duty in Core, joined to the cases that assert it.
 // A record's outcome is then decided by what ran, never by what is missing from a list.
 
+import type { DeclaredDeploymentSource, DeploymentCondition } from "../requirements/applicability.ts";
+import { deploymentEvidence } from "../requirements/applicability.ts";
 import type { ClauseRole, ExternalClauseActor, RequirementRecord } from "../requirements/catalog.ts";
 import { CORE_ROLES } from "../requirements/catalog.ts";
 import type {
@@ -109,13 +111,33 @@ function entryCases(entry: PlannedRecord): readonly AssertionPlanItem[] {
   return entry.kind === "cases" || entry.kind === "scoped" ? entry.cases : [];
 }
 
+function deploymentDeclaration(
+  record: RequirementRecord, contributions: readonly DeploymentCondition[]
+): PlannedDeclaration | undefined {
+  let selected: Extract<PlannedDeclaration, { kind: "not-applicable" }> | undefined;
+  for (const deployment of contributions) {
+    const condition = deployment.conditionFor(record);
+    if (!condition) {
+      continue;
+    }
+    const candidate = { kind: "not-applicable", condition, evidence: deploymentEvidence(deployment.provenance), deployment } as const;
+    if (deployment.contradiction) {
+      return candidate;
+    }
+    selected ??= candidate;
+  }
+  return selected;
+}
+
 /** A declaration sits over a record a case, a slot or a missing suite case would decide; never over another outcome. */
 function declaredEntry(
   entry: PlannedRecord,
   declarations: TargetDeclarations | undefined,
-  statementMismatch: ImplementationStatementMismatch | undefined
+  statementMismatch: ImplementationStatementMismatch | undefined,
+  contributions: readonly DeploymentCondition[]
 ): PlannedRecord {
-  const declaration = declarationFor(entry.record, declarations);
+  const verified = deploymentDeclaration(entry.record, contributions);
+  const declaration = verified ?? declarationFor(entry.record, declarations);
   const sits =
     entry.kind === "cases" || entry.kind === "statement-slot" || (entry.kind === "gap" && entry.cause === "suite");
   return declaration && sits
@@ -124,7 +146,7 @@ function declaredEntry(
         record: entry.record,
         declaration,
         underlying: entry,
-        ...(statementMismatch && { statementMismatch }),
+        ...(statementMismatch && !verified && { statementMismatch }),
       }
     : entry;
 }
@@ -132,6 +154,7 @@ function declaredEntry(
 export interface AssessmentPlan {
   /** Every case to run, once. */
   readonly cases: readonly AssertionPlanItem[];
+  readonly declaredRoleScope?: { readonly provenance: DeclaredDeploymentSource; readonly excludesDataHolder: boolean };
   /** One entry per in-scope record, in Core order. */
   readonly entries: readonly PlannedRecord[];
   readonly implementationStatement?: ImplementationStatement;
@@ -293,6 +316,8 @@ export function buildAssessmentPlan({
   records = CORE_RECORDS,
   notTested = NOT_TESTED_DIRECTLY,
   declarations,
+  declaredConditions = [],
+  declaredRoleScope,
 }: {
   readonly roles: readonly ClauseRole[];
   readonly artifacts?: readonly ExternalClauseActor[];
@@ -301,6 +326,8 @@ export function buildAssessmentPlan({
   readonly notTested?: readonly NotTestedRecord[];
   /** What the target declares about its own outcomes. Absent leaves every record planned as before. */
   readonly declarations?: TargetDeclarations | undefined;
+  readonly declaredConditions?: readonly DeploymentCondition[] | undefined;
+  readonly declaredRoleScope?: AssessmentPlan["declaredRoleScope"];
 }): AssessmentPlan {
   const statement = declarations?.implementationStatement;
   const assessedRevision = declarations?.subjectRevision;
@@ -346,13 +373,14 @@ export function buildAssessmentPlan({
       continue;
     }
     const regular = regularEntry(record, byRecord.get(record.id) ?? [], reasons);
-    entries.push(declaredEntry(regular, declarations, statementMismatch));
+    entries.push(declaredEntry(regular, declarations, statementMismatch, declaredConditions));
   }
   const plannedCases = entries.flatMap(entryCases);
   const byCaseId = new Map(plannedCases.filter((item) => !item.legacy).map((item) => [item.caseId, item]));
   return {
     entries,
     outOfScope,
+    ...(declaredRoleScope && { declaredRoleScope }),
     ...(statementMismatch ? { statementMismatch } : statement && { implementationStatement: statement }),
     cases: [...cases.flatMap((item) => byCaseId.get(item.caseId) ?? []), ...plannedCases.filter((item) => item.legacy)],
   };

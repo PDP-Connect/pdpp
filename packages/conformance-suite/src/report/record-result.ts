@@ -12,6 +12,7 @@
 // reasons and the same basis for a record.
 
 import type { AbsenceProbeReport } from "../harness/absence-probes.ts";
+import type { DeclaredDeploymentSource } from "../requirements/applicability.ts";
 import type { CoreCondition, RequirementRecord, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { ImplementationStatement } from "../requirements/declared-outcomes.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
@@ -19,7 +20,6 @@ import type { StatementAnswer, StatementAnswerStatus } from "../requirements/sta
 import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
 import type {
   AccountModel,
-  AssertionEvidence,
   AssessedAssertion,
   AssessmentSubject,
   AssessmentSuite,
@@ -56,6 +56,7 @@ export type SelectedRecord = RecordResultBase &
     /** Paths the record's cases measured absent. They decided nothing; the cases beside them did. */
     readonly absentPaths?: readonly AbsentPathEvidence[];
     readonly accountModel?: AccountModel;
+    readonly declaredContradiction?: { readonly detail: string; readonly evidence: EvidenceOfCondition };
     readonly evidenceMode: EvidenceMode;
     /** Empty only for pass. Every other verdict has at least one, worst first. */
     readonly reasons: readonly Reason[];
@@ -70,6 +71,7 @@ export type SelectedRecord = RecordResultBase &
 export interface CapabilityBasis {
   readonly code: `capability:${string}`;
   readonly condition: CoreCondition;
+  readonly declaredDeployment?: DeclaredDeploymentSource;
   readonly evidence: EvidenceOfCondition;
   /** The capability item. Until the PICS items are named it is the trigger's capability, or `core-<line>`. */
   readonly item: string;
@@ -79,6 +81,7 @@ export interface CapabilityBasis {
 export interface RoleBasis {
   /** `role:data-holder` for a duty on the app, `role:<core role>` for a role the subject does not claim. */
   readonly code: `role:${string}`;
+  readonly declaredDeployment?: DeclaredDeploymentSource;
   readonly duty?: OtherPartyDuty;
   readonly role: string;
 }
@@ -140,16 +143,20 @@ export interface AssessmentReport {
  * says it, without the evidence. The evidence stays in the assessment, where the publication step screens it.
  */
 export type RecordSummary = { readonly statementStatus?: StatementAnswerStatus } & (
-  | (Pick<SelectedRecord, "caseIds" | "evidenceMode" | "reasons" | "state" | "verdict"> & {
+  | (Pick<
+      SelectedRecord,
+      "caseIds" | "declaredContradiction" | "evidenceMode" | "reasons" | "state" | "verdict"
+    > & {
       readonly id: string;
       /** Present for a pass that covers the service's part only: what was assessed, and whose the remainder is. */
       readonly scope?: { readonly assessedPart: string; readonly remainder: string };
     })
   | (Pick<NotApplicableRecord, "caseIds" | "state"> & {
       readonly id: string;
-      readonly basis:
+      readonly basis: { readonly declaredDeployment?: DeclaredDeploymentSource } & (
         | { readonly code: `capability:${string}`; readonly item: string; readonly shownBy: CapabilityBasis["shownBy"] }
-        | { readonly code: `role:${string}`; readonly role: string };
+        | { readonly code: `role:${string}`; readonly role: string }
+      );
     })
   | (Pick<UncoveredRecord, "caseIds" | "state" | "text" | "why"> & { readonly id: string })
 );
@@ -168,22 +175,26 @@ export function summarizeRecord(row: RecordResult): RecordSummary {
         reasons: row.reasons,
         evidenceMode: row.evidenceMode,
         ...statement,
+        ...(row.declaredContradiction && { declaredContradiction: row.declaredContradiction }),
         ...(row.scope && { scope: { assessedPart: row.scope.assessedPart, remainder: row.scope.remainder.code } }),
       };
-    case "not-applicable":
+    case "not-applicable": {
+      const deployment = row.basis.declaredDeployment && { declaredDeployment: row.basis.declaredDeployment };
       return {
         id,
         caseIds,
         state: "not-applicable",
         ...statement,
         basis: row.basis.code.startsWith("role:")
-          ? { code: row.basis.code as `role:${string}`, role: (row.basis as RoleBasis).role }
+          ? { code: row.basis.code as `role:${string}`, role: (row.basis as RoleBasis).role, ...deployment }
           : {
               code: row.basis.code as `capability:${string}`,
               item: (row.basis as CapabilityBasis).item,
               shownBy: (row.basis as CapabilityBasis).shownBy,
+              ...deployment,
             },
       };
+    }
     case "uncovered":
       return { id, caseIds, state: "uncovered", why: row.why, text: row.text };
     default:

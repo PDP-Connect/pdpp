@@ -128,7 +128,7 @@ export function attestationLabel(kind: StatementFields["kind"]): AttestationLabe
   return kind === "reviewed" ? "Attested — reviewed" : "Attested, not reviewed";
 }
 
-function canonical(value: unknown): string {
+export function canonical(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) =>
     v && typeof v === "object" && !Array.isArray(v)
       ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => byCode(a, b)))
@@ -235,7 +235,12 @@ export function instant(value: unknown): number {
 /** Refuse a configuration that would silently skip a freshness check. */
 const DEFAULT_FRESHNESS_DAYS = 365;
 
-function assertContext({ now, maxAgeDays, subject, revokedStatementSha256 }: AttestationContext): void {
+export function assertAttestationContext({
+  now,
+  maxAgeDays,
+  subject,
+  revokedStatementSha256,
+}: AttestationContext): void {
   readSubjectPins(subject);
   if (!(revokedStatementSha256 instanceof Set)) {
     throw new TypeError("An explicit authoritative statement-revocation set is required.");
@@ -251,7 +256,7 @@ function assertContext({ now, maxAgeDays, subject, revokedStatementSha256 }: Att
   }
 }
 
-function malformed(s: AttestedStatement): Refusal | null {
+function malformed(s: AttestedStatement, deployment: boolean): Refusal | null {
   const fields = [s.signer, s.statement];
   if (fields.some((v) => typeof v !== "string" || v.trim() === "")) {
     return { reason: "malformed", detail: "The statement needs a signer and a statement text." };
@@ -259,8 +264,16 @@ function malformed(s: AttestedStatement): Refusal | null {
   if (!KINDS.includes(s.kind)) {
     return { reason: "malformed", detail: "The statement kind must be self-signed or reviewed." };
   }
-  if (!(Array.isArray(s.requirementIds) && s.requirementIds.length > 0)) {
-    return { reason: "malformed", detail: "The statement names no requirement." };
+  if (
+    !Array.isArray(s.requirementIds) ||
+    (deployment ? s.requirementIds.length !== 0 : s.requirementIds.length === 0)
+  ) {
+    return {
+      reason: "malformed",
+      detail: deployment
+        ? "A deployment declaration requires an empty requirementIds array."
+        : "The statement names no requirement.",
+    };
   }
   if (s.requirementIds.some((id) => typeof id !== "string" || id.trim() === "")) {
     return { reason: "malformed", detail: "Every requirement ID must be a non-empty string." };
@@ -314,8 +327,12 @@ function signatureRefusal(s: AttestedStatement, context: AttestationContext): Re
 }
 
 /** Machine checks on the statement itself, before any slot is considered. */
-function statementRefusals(s: AttestedStatement, context: AttestationContext): readonly Refusal[] {
-  const problem = malformed(s) ?? signatureRefusal(s, context);
+export function signedEnvelopeRefusals(
+  s: AttestedStatement,
+  context: AttestationContext,
+  purpose: "statement" | "deployment"
+): readonly Refusal[] {
+  const problem = malformed(s, purpose === "deployment") ?? signatureRefusal(s, context);
   if (problem) {
     return [problem];
   }
@@ -433,7 +450,7 @@ function screenOne(
   statement: AttestedStatement,
   context: AttestationContext
 ): AcceptedStatement | RefusedStatement {
-  const failed = statementRefusals(statement, context);
+  const failed = signedEnvelopeRefusals(statement, context, "statement");
   if (failed.length > 0) {
     return { statement, refusals: failed };
   }
@@ -501,7 +518,7 @@ export function screenAttestations(
   statements: readonly AttestedStatement[],
   context: AttestationContext
 ): AttestationScreening {
-  assertContext(context);
+  assertAttestationContext(context);
   const accepted: AcceptedStatement[] = [];
   const refused: RefusedStatement[] = [];
   for (const statement of statements) {

@@ -4,14 +4,183 @@
 // Applicability is a finding, not a switch. A capability or topology flag says what a
 // target claims; it can start a case, never remove a duty. A duty leaves the assessment
 // as Not applicable only when evidence the design names shows the Core condition is false
-// (conformance-report-model §1, §2): a role manifest or verified metadata. Everything
-// else is Not run, naming the evidence that would settle it.
+// (conformance-report-model §1, §2): a role manifest, verified metadata or an accepted
+// deployment fact. Everything else is Not run, naming the evidence that would settle it.
 
 import { createHash } from "node:crypto";
-import type { AssertionEvidence } from "../report/result.ts";
+import { isIP } from "node:net";
+import type { ResourcesFamily } from "../harness/families/resources.ts";
+import type { AssertionEvidence, Evidence, EvidenceOfCondition } from "../report/result.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
-import type { CoreCondition } from "./catalog.ts";
+import type { ClauseRole, CoreCondition, RequirementRecord } from "./catalog.ts";
+import { CORE_ROLES } from "./catalog.ts";
+import { CORE_RECORDS } from "./records/index.ts";
+
+const DECLARABLE_ROLES = new Set([...CORE_ROLES, ...CORE_RECORDS.map(({ role }) => role), "data-holder"]);
+
+function claimedRoles(value: unknown) {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("claimed" in value) ||
+    !("notClaimed" in value) ||
+    Object.keys(value).length !== 2
+  ) {
+    return;
+  }
+  const { claimed, notClaimed } = value;
+  if (!(Array.isArray(claimed) && Array.isArray(notClaimed))) {
+    return;
+  }
+  const all: unknown[] = [...claimed, ...notClaimed];
+  if (
+    all.length !== DECLARABLE_ROLES.size ||
+    new Set(all).size !== all.length ||
+    !all.every((role) => typeof role === "string" && DECLARABLE_ROLES.has(role))
+  ) {
+    return;
+  }
+  return { claimed: claimed as readonly (ClauseRole | "data-holder")[], notClaimed: notClaimed as readonly string[] };
+}
+
+/** The file reader dispatches by ID and leaves each fact's interpretation to applicability. */
+export const DEPLOYMENT_FACTS = {
+  "as-rs-one-process": {
+    coreLine: 90,
+    parse: (value: unknown) => (value === true ? true : undefined),
+    trigger: separationCondition,
+    contradiction: separateProcessEvidence,
+  },
+  "claimed-roles": {
+    coreLine: 2506,
+    parse: claimedRoles,
+    trigger: "role-scope",
+    contradiction: "none-possible",
+  },
+} as const satisfies Readonly<
+  Record<
+    string,
+    {
+      readonly coreLine: number;
+      readonly parse: (value: unknown) => unknown;
+      readonly trigger: DeploymentCondition["conditionFor"] | "role-scope";
+          readonly contradiction: ((observations: TopologyObservations) => EvidenceOfCondition | undefined) | "none-possible";
+    }
+  >
+>;
+
+export interface DeclaredDeploymentSource {
+  readonly corroboration: readonly { readonly artifact: string; readonly sha256?: string }[];
+  readonly file: string;
+  readonly runCheck?: "none-possible";
+  readonly payloadSha256: string;
+  readonly source: "Declared";
+}
+
+export interface DeploymentCondition {
+  readonly conditionFor: (record: RequirementRecord) => CoreCondition | undefined;
+  readonly contradiction?: EvidenceOfCondition;
+  readonly provenance: DeclaredDeploymentSource;
+}
+
+type OutboundTrace = NonNullable<NonNullable<ResourcesFamily["introspection"]>["outbound"]>;
+type OutboundConnections = Awaited<ReturnType<OutboundTrace["since"]>>;
+
+interface TopologyObservations {
+  readonly applicability?: ApplicabilityDeclarations | undefined;
+  readonly authorizationServerUrl?: string | undefined;
+  readonly baseUrl?: string | undefined;
+  readonly connections?: OutboundConnections;
+  readonly exchanges?: readonly Evidence[];
+}
+
+/** Only evaluated run evidence can contradict a declaration. Signed corroboration is not run evidence. */
+function separateProcessEvidence(target: TopologyObservations): EvidenceOfCondition | undefined {
+  const topology = target.applicability?.topology;
+  const observed =
+    topology && topology.state !== "unknown" ? validTopologyEvidence(topology.evidence, "separated") : undefined;
+  if (observed) {
+    return observed;
+  }
+
+  const as = target.authorizationServerUrl && URL.parse(target.authorizationServerUrl);
+  const rs = target.baseUrl && URL.parse(target.baseUrl);
+  if (!(as && rs) || as.origin === rs.origin || as.origin === "null" || rs.origin === "null") {
+    return;
+  }
+  const address = as.hostname.replace(/^\[|\]$/gu, "");
+  const port = Number(as.port || (as.protocol === "https:" ? "443" : "80"));
+  if (
+    isIP(address) &&
+    target.connections?.some((connection) => connection.address === address && connection.port === port)
+  ) {
+    return [
+      {
+        source: "Launcher host trace of the resource server process",
+        observation: `The resource server opened a connection to its configured authorization server at ${as.origin}.`,
+      },
+    ];
+  }
+  if (!target.exchanges) {
+    return;
+  }
+  const reply = (origin: string, role: string) => {
+    const exchange = target.exchanges?.find(
+      ({ request, response, wire }) =>
+        wire && response.status >= 200 && response.status < 300 && URL.parse(request.url)?.origin === origin
+    );
+    if (!exchange) {
+      return;
+    }
+    const path = URL.parse(exchange.request.url)?.pathname;
+    return {
+      source: `Recorded ${role} reply`,
+      observation: `${exchange.request.method} ${origin}${path} returned ${exchange.response.status}.`,
+    };
+  };
+  const asReply = reply(as.origin, "AS");
+  const rsReply = reply(rs.origin, "RS");
+  return asReply && rsReply ? [asReply, rsReply] : undefined;
+}
+
+/** Read the existing launcher trace around the judged run, when the adapter supplies one. */
+export async function monitorDeploymentConnections(resources: ResourcesFamily | undefined) {
+  const trace = resources?.introspection?.outbound;
+  const mark = trace && (await trace.mark().catch(() => undefined));
+  if (!trace || mark === undefined) {
+    return;
+  }
+  return () => trace.since(mark).catch(() => undefined);
+}
+
+export function deploymentEvidence(declared: DeclaredDeploymentSource): readonly [AssertionEvidence] {
+  return [
+    { source: declared.source, observation: `${declared.file} (signed payload SHA-256 ${declared.payloadSha256})` },
+  ];
+}
+
+/** Exact catalogue conditions made false by one process. The delayed D1a reply is also a separate AS exchange. */
+const SEPARATION_CONDITIONS = new Map<number, string>([
+  [1991, "For separated AS/RS deployments"],
+  [2006, "The separated RS MUST enforce only from that response"],
+  [2014, "A separated RS"],
+  [2534, "For a separated AS and RS"],
+  [2581, "In a separated deployment"],
+  [2603, "In a separated deployment"],
+  [
+    2686,
+    "a positive introspection response computed before revocation reaches the RS more than 60 seconds after the RS sent the request",
+  ],
+  [2730, "For separated AS/RS deployments"],
+]);
+
+export function separationCondition({ trigger }: RequirementRecord): CoreCondition | undefined {
+  if (trigger.kind === "core-condition" && SEPARATION_CONDITIONS.get(trigger.coreLine) === trigger.condition) {
+    return { coreLine: trigger.coreLine, condition: trigger.condition };
+  }
+  return undefined;
+}
 
 /** Evidence the design accepts for a topology condition. A bare flag or an operator's say-so is not on the list. */
 export const TOPOLOGY_EVIDENCE_KINDS = ["role-manifest", "verified-metadata"] as const;
@@ -251,7 +420,22 @@ function colocatedDuty(
 export function topologyDecision(
   condition: TopologyCondition,
   target: ApplicabilityTarget,
-  cite: CoreCondition = TOPOLOGY_CONDITIONS[condition]
+  cite: CoreCondition = TOPOLOGY_CONDITIONS[condition],
+  declaredColocation?: DeclaredDeploymentSource
+): ApplicabilityDecision {
+  const topology = target.applicability?.topology;
+  if (declaredColocation && !target.capabilities.separatedDeployment &&
+    target.separatedIntrospectionFixture === undefined &&
+    !(topology?.state === "separated" && validTopologyEvidence(topology.evidence, topology.state))) {
+    return condition === "co-located-deployment"
+      ? { outcome: "applies" }
+      : { outcome: "not-applicable", condition: cite, evidence: deploymentEvidence(declaredColocation) };
+  }
+  return observedTopologyDecision(condition, target, cite);
+}
+
+function observedTopologyDecision(
+  condition: TopologyCondition, target: ApplicabilityTarget, cite: CoreCondition
 ): ApplicabilityDecision {
   const declaration = target.applicability?.topology;
   const separatedEvidence =
