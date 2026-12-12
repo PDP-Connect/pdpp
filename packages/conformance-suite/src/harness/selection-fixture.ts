@@ -385,7 +385,10 @@ export interface SelectionInstanceBinding {
 export interface SelectionDecision {
   /** The target's independent owner-to-client instance mapping, if already observed. */
   readonly instanceBindings?: readonly SelectionInstanceBinding[];
-  /** All grant issuance events for this transaction, including superseded/transient grants. */
+  /**
+   * All grant issuance events for this transaction, including superseded/transient grants. Omit it when the history
+   * was not read; an empty list is a read that found no grant issued, which a refused transaction reports.
+   */
   readonly issuance?: readonly { readonly phase: "choices-unresolved" | "approved"; readonly grant: unknown }[];
   /** Actual OAuth client result or refusal, observed after the owner interaction. */
   readonly outcome: SelectionOutcome;

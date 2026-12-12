@@ -393,7 +393,12 @@ function fixture(defect?: string): SelectionFixture {
         );
         const refused = streams.length === 0 || requiredMissing;
         if (refused && defect !== "issue-denied-choice") {
-          return { refusal: (defect && REDIRECT_DEFECTS[defect]) || REFUSED };
+          // The refused transaction's issuance history, as an owner route reads it: none, unless the fault wrote one.
+          const issuance =
+            defect === "issue-before-refusal"
+              ? [{ phase: "choices-unresolved" as const, grant: { grant_id: "written-before-refusal" } }]
+              : [];
+          return { refusal: { ...((defect && REDIRECT_DEFECTS[defect]) || REFUSED), issuance } };
         }
         const clientDisplay =
           options?.clientDisplay &&
@@ -837,6 +842,9 @@ const DEFECTS: Readonly<Record<string, string>> = {
   "optional-preview-choice-is-absent-from-final-approval": "compulsory-optional-label",
   "unmet-required-field-minimum-denies": "issue-denied-choice",
   "unmet-required-time-minimum-denies": "issue-unmet-time",
+  "declining-required-stream-issues-nothing": "issue-before-refusal",
+  "unmet-required-field-minimum-issues-nothing": "issue-before-refusal",
+  "unmet-required-time-minimum-issues-nothing": "issue-before-refusal",
   "declining-all-optional-streams-denies": "issue-denied-choice",
   "optional-unmet-minimum-omits-whole-stream": "weaken-optional",
   "floor-and-recipient-terms-bind-review-and-retained-evidence": "wrong-revision-binding",
