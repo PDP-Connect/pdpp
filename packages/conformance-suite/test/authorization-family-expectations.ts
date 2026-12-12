@@ -190,6 +190,11 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   "7-1390-10": ["AS-29a/authorization-family-pairwise-identifiers"],
   // The dedicated expiry case sees the issued expiry omitted or changed independently of AS-3a's delivery duty.
   "7.3-4": [EXPIRY_CASE],
+  // The exact-review case judges the declaration name the review showed against the declaration's display.name and
+  // default_language (declaration-label-binding.ts). The 6.R1077-1 fault shows every version joined, which is no version
+  // of the name; the 6.R1081-1 fault falls back to "en" where default_language selects "FR" (Core 1079-1081).
+  "6.R1077-1": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
+  "6.R1081-1": ["AS-15a/authorization-family-exact-review-and-stale-approval"],
   "6.16-13": [ALL_LISTED_TERMS],
   // The fixture's historical narrowing switch removes the narrowing disposition disclosure
   // in Core 2562; it is witnessed under AS-46c.

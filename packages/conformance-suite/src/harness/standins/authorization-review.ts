@@ -12,6 +12,8 @@ import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } 
 
 const labels = { en: "Fixture library", es: "Biblioteca de prueba", FR: "Bibliothèque de test" } as const;
 const defaultTag = "FR";
+/** The display the stand-in's declaration publishes; the review shows its name (Core 1079-1081). */
+export const FIXTURE_DECLARATION_DISPLAY = { name: labels, default_language: defaultTag } as const;
 const SPACE = /\s+/u;
 
 function declarationLabel(hints: string, fallback: keyof typeof labels = defaultTag, lookup = true): DeclarationLabel {

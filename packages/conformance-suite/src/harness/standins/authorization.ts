@@ -32,7 +32,7 @@ import { startClientViewResource } from "./authorization-client-view.ts";
 import { createDeclarationRegistry } from "./authorization-declarations.ts";
 import { issueFixtureExpiry, selectFixtureExpiry } from "./authorization-expiry.ts";
 import { prepareRepresentatives, REPRESENTATIVE_SESSIONS } from "./authorization-representatives.ts";
-import { renderReview } from "./authorization-review.ts";
+import { FIXTURE_DECLARATION_DISPLAY, renderReview } from "./authorization-review.ts";
 import type { FixtureBoundFormat } from "./authorization-time-bound.ts";
 
 const ORIGIN = "https://as.conformance.invalid";
@@ -1032,6 +1032,7 @@ export function createAuthorizationStandIn(
     return structuredClone({
       source: { id: currentDeclaration.id, kind: currentDeclaration.kind },
       declaration_version: currentDeclaration.version,
+      display: FIXTURE_DECLARATION_DISPLAY,
       streams: currentDeclaration.streams.map(({ name, views, fields, requiredFields }) => ({
         name,
         // The fields a stream declares are the schema's properties: what a wildcard or preset must expand to (b566d55503).
