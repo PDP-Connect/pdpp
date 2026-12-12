@@ -2313,6 +2313,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           accepted,
           ownerLanguage: vector.language,
           renderedHtml: review.renderedHtml,
+          revision: review.revision,
           locale: vector.locale,
           entryRefusals: review.entryRefusals ?? [],
           expected,
@@ -2415,6 +2416,33 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 `The retained consent evidence differed from the shown label (${describe("retained")}).`
               )
             : language;
+    // AS item 34 also binds each shown display value into the review revision or digest. The vectors approve the same
+    // request under different chosen labels, so a revision that stays the same while the shown label changes does not
+    // bind the label. Revisions that differ for equal labels are allowed (Core does not say what else a revision covers).
+    const labelKey = ({ expected }: (typeof results)[number]) => `${expected.language}\u0000${expected.text}`;
+    const sharedRevision = accepting.flatMap((first, index) =>
+      accepting
+        .slice(index + 1)
+        .filter((second) => labelKey(second) !== labelKey(first) && second.revision === first.revision)
+        .map((second) => `ui_locales "${first.locale}" ("${first.expected.text}") and "${second.locale}" ("${second.expected.text}") share revision ${first.revision}`)
+    );
+    const labelsApproved = new Set(accepting.map(labelKey)).size;
+    const revisionBinding: AssertionOutcome =
+      binding.outcome !== "pass"
+        ? binding
+        : sharedRevision.length > 0
+          ? observed(
+              "Localized consent and immutable approval record",
+              false,
+              "",
+              `The review revision did not move with the shown declaration label: ${sharedRevision.join("; ")}.`
+            )
+          : labelsApproved < 2
+            ? {
+                outcome: "inconclusive" as const,
+                reason: reason.rerun("Approvals under two different chosen labels are needed to see the review revision bind the label."),
+              }
+            : binding;
     // Core 2550: the AS does not reject a request solely because a requested language is unsupported. An entry that
     // refused a request whose tags are all well formed refused it for its language. An entry's refusal of a malformed tag
     // falls under Core 1073 ("The AS ignores each tag it cannot parse"), which has no numbered record: it is kept as
@@ -2488,7 +2516,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
             }))
         ),
         "AS-34b": noRejection,
-        "AS-34c": binding,
+        "AS-34c": revisionBinding,
         "7.2-12": binding,
         "6.5-5": direction,
       },
