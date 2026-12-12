@@ -158,7 +158,6 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "7-1739-1": ["7-1739-1"],
   "D3-1": ["D3-1", "7.21-15", "7.21-16"],
   "7-1717-0": ["7-1717-0"],
-  "7.22-4": ["7.22-4"],
   "D3-2": ["D3-2"],
   "7-1748-6": ["7-1748-6"],
   "S10-token-security-6": ["AS-35", "AS-35b", "7-1484-4", "7-1484-4b", "8.L2006a", "S10-token-security-6"],

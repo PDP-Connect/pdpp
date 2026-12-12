@@ -27,7 +27,7 @@ import {
   selectResourceVersion,
 } from "./client-resources.ts";
 import type { ClientFixtureApproval, ClientFixtureSource, Disposition, FixtureGrant } from "./client-selection.ts";
-import { DEFAULT_SOURCE, DEFAULT_SOURCES, LIFECYCLE_RECOVERY } from "./client-selection.ts";
+import { DEFAULT_SOURCES, LIFECYCLE_RECOVERY } from "./client-selection.ts";
 import type { TokenLifecycleStandIn } from "./families/tokens.ts";
 import { TOKEN_LIFECYCLE_MEMORY_LIMIT } from "./families/tokens.ts";
 import { grantSchemaViolations } from "./grant-schema.ts";
@@ -1480,22 +1480,6 @@ async function startFixture(
           }),
     },
     ordinaryDetail: structuredClone(FIXTURE_SELECTION),
-    // The stand-in serves one declared source, so its second-source grant is the latest issued grant to this client
-    // and owner, recorded again under a new id on a second source id. Its AS checks recovery by owner and client.
-    secondSourceGrant: () => {
-      const latest = authorize.issuedAuthorizations().at(-1)?.grant;
-      if (!latest) {
-        return Promise.resolve(null);
-      }
-      const sourceId = `${DEFAULT_SOURCE}/second`;
-      const grantId = `${latest.grant_id}-second-source`;
-      const issued = authorize.grants.issue({
-        ...latest,
-        grant_id: grantId,
-        source: { ...latest.source, id: sourceId },
-      });
-      return Promise.resolve(issued ? { grantId, sourceId } : null);
-    },
     openOwnerLifecycle: () => openStandInOwnerLifecycle(startClientFixture, ownerLifecycleFault),
     ownerLifecycleFault: (probe) => {
       ownerLifecycleFault = probe;

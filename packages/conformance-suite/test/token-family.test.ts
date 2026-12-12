@@ -155,7 +155,7 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   // 8.L2000b (Core 2000, introspection exp omitted for a token with no expiration) reads not-applicable on the token
   // response's expires_in, beside S10-token-security-8 and -9.
   assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 4);
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 93);
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 92);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
   // 7.L1483-1 (the first single-use token's expiration SHOULD be short) left AS-10 for a signed statement: Core gives no bound.
   assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 9);

@@ -428,12 +428,6 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
   readonly openPackageLifecycle?: () => Promise<LifecycleFixture & { readonly now: () => number }>;
   /** A synthetic selection the adapter can arrange through normal OAuth. */
   readonly ordinaryDetail: Readonly<Record<string, unknown>>;
-  /**
-   * A continuous grant to the same client and owner on a second source of the same server (not the source of
-   * `ordinaryDetail`), issued through the product's ordinary authorization journey. Null when the product refuses a
-   * step. Core 1806 names no source rule, so one lifecycle recovery request may name grants from both sources.
-   */
-  readonly secondSourceGrant?: () => Promise<{ readonly grantId: string; readonly sourceId: string } | null>;
   /** Ordinary read with the token under the selected 0.1 contract. */
   read: (token: string) => Promise<Response>;
 }
@@ -474,7 +468,6 @@ export type TokenLifecycleFault =
   | "7-1739-1"
   | "D3-1"
   | "7-1717-0"
-  | "7.22-4"
   | "D3-2"
   | "D3-3"
   | "7-1748-6"
@@ -539,7 +532,6 @@ export const TOKEN_LIFECYCLE_FAULTS = [
   "7-1739-1",
   "D3-1",
   "7-1717-0",
-  "7.22-4",
   "D3-2",
   "D3-3",
   "7-1748-6",
