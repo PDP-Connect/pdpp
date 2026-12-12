@@ -50,7 +50,7 @@ Clauses enumerated: **792**.
 | Without a case · deployment-review | **30** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **469** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **468** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -58,7 +58,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 374 | 106 | 243 | 25 |
+| authorization-server | 374 | 107 | 242 | 25 |
 | resource-server | 201 | 27 | 165 | 9 |
 | client | 132 | 44 | 86 | 2 |
 
@@ -289,7 +289,7 @@ Rejects a detail whose `processing_permissions` is malformed or contains a dupli
 | --- | --- | --- | --- | --- | --- | --- |
 | `6.8-1` | 1126 | MUST | black-box-http | `AS-14/reserved-ai-training-permission-refused`<br>`AS-14/O7-unknown-release-permission-has-no-ordinary-fallback`<br>`AS-14/malformed-permissions-no-fallback`<br>`AS-36/processing-approval` | authorization-server · distinct. Refusing a duplicate registered permission is separate from refusing unsupported values; a selection listing one registered permission twice must be refused.<br>The duplicate control uses an unregistered URI. Distinguishing duplicate detection from unsupported-value rejection requires a registered and advertised permission. | [processing-permission-negotiation](#processing-permission-negotiation) |
 | `6.8-2` | 1126 | MUST | black-box-http | `AS-14/reserved-ai-training-permission-refused`<br>`AS-14/O7-unknown-release-permission-has-no-ordinary-fallback`<br>`AS-14/malformed-permissions-no-fallback`<br>`AS-36/processing-approval` | authorization-server · distinct. Refusing a mix of supported and unsupported permissions instead of narrowing is a separate exchange; send one registered and one unknown permission and expect refusal.<br>The OAuth/RAR controls exercise malformed, unknown and reserved permission values. Mixed supported and unsupported values require a registered and advertised permission. | [processing-permission-negotiation](#processing-permission-negotiation) |
-| `6.8-3` | 1144 | MUST | black-box-http | `AS-14/unregistered-permission-not-advertised` | authorization-server · statement. Whether an advertised permission implements its complete defining contract is internal; the AS must state which permission contracts it fully implements.<br>Discovery compares the received metadata with the independently registered identifiers. Issuance and implementation of the complete defining contract require separate evidence. | [processing-registration-contract](#processing-registration-contract) |
+| `6.8-3` | 1144 | MUST | black-box-http | `AS-14/unregistered-permission-not-advertised`<br>`AS-14a/authorization-family-closed-processing-permissions` | — | — |
 | `6.9-7` | 1166 | MUST | black-box-http | `AS-14/reserved-ai-training-permission-refused`<br>`AS-14/reserved-ai-training-permission-not-advertised` | authorization-server · sample. Other authorization entry points are other instances of the same reserved-permission refusal.<br>Exercises public metadata and one ordinary selection binding while the permission remains reserved. Other authorization entry points are unobserved. | [processing-permission-negotiation](#processing-permission-negotiation) |
 
 ### AS-15 (authorization-server, MUST)
@@ -2184,7 +2184,6 @@ own evidence record and leaves the automated result unchanged.
 **Applicability evidence.** Record the registry snapshot, metadata and supported issuance configuration. Record an empty list only when all three agree.
 
 - [`2.5-1` (line 143)](../../packages/conformance-suite/spec/spec-core.md#requirements-language) — authorization-server, resource-server
-- [`6.8-3` (line 1144)](../../packages/conformance-suite/spec/spec-core.md#processing-permissions) — authorization-server
 
 ### live-upstream-scope
 
