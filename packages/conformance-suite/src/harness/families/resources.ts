@@ -705,37 +705,33 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   readonly introspection?: ResourceIntrospectionFacet;
   /** Use the profile's normal producer path and independently read the disposable fixture's owner surface.
    * Return null unless that path accepted the initial insert and received a valid same-key write with different data.
-   * Bind both owner reads to that fixture identity; never return text, keys, or credentials.
+   * Hand over the captures only; the suite decodes both verdicts from them. Never return credentials.
    */
   readonly observeAppendOnlyConflict?: () => Promise<{
-    readonly producerReportedConflict: boolean;
-    readonly ownerBefore: boolean | null;
-    readonly ownerAfter: boolean | null;
-    /** Redacted exchanges from the producer write and the independent owner surface. */
+    /** Redacted exchanges from the two producer writes and the independent owner reads. */
     readonly exchanges?: {
-      /** The answer to the same-key write with different data; its `wire.request.body` is the body as sent. */
+      /** The first, accepted write of the fixture record; its `wire.request.body` is the body as sent. */
+      readonly first?: Evidence;
+      /** The answer to the same-key write with different data, on the same route; `wire.request.body` as sent. */
       readonly producer?: Evidence;
-      readonly ownerBefore?: Evidence;
-      readonly ownerAfter?: Evidence;
       /**
        * Every owner read that could show the conflict, as captured just before the differing write and again just after
-       * it, the same reads in the same order. The suite decodes the owner's view from these, never from the booleans.
+       * it, the same reads in the same order, whatever each answered.
        */
       readonly ownerReadsBefore?: readonly Evidence[];
       readonly ownerReadsAfter?: readonly Evidence[];
     };
     /**
-     * The fixture the captures are bound to: the instance, the record key, and the `data` of the stored record and of
-     * the same-key write. The suite ties the producer answer to that write and the owner reads to that record.
+     * The fixture the captures are bound to: the instance, the append-only stream, the record key, and the `data` of the
+     * stored record and of the same-key write.
      */
     readonly fixture?: {
       readonly instanceId: string;
+      readonly stream: string;
       readonly key: string;
       readonly first: unknown;
       readonly differing: unknown;
     };
-    /** The profile-defined marks by which an answer names this conflict, such as a flag value. */
-    readonly conflictMarks?: readonly string[];
   } | null>;
   /** Complete deployment inventory of profile-defined ingest or write interfaces. Empty declares that none is offered. */
   readonly profileWriteInterfaces?: {

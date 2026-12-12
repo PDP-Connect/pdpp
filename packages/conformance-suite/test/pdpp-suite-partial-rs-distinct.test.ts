@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
+import type { Evidence } from "../src/report/result.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { assessFamiliesObserved } from "../src/suite.ts";
@@ -11,75 +12,94 @@ import { registeredFamilyCases } from "../src/tests/family-registry.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "../src/tests/resource-family-append-only-conflict.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
-const exchange = (method: string, status: number, body = "{}", sent?: unknown) => ({
-  request: { method, url: "https://fixture.invalid/observed", headers: {} },
-  response: { status, headers: {}, body },
-  ...(sent === undefined
-    ? {}
-    : {
-        wire: {
-          request: { body: JSON.stringify(sent), headers: {}, target: "/observed" },
-          response: { body, headers: {} },
-        },
-      }),
-});
-
-type Fault = "producer" | "owner" | "untied" | "unbound" | "booleans";
+const ORIGIN = "https://fixture.invalid";
+const INGEST = `${ORIGIN}/v1/streams/operator_append/records/ingest`;
 const FIXTURE_VALUES = /sample|original|replacement/u;
 const KEY = "k-0001";
 const INSTANCE = "instance-a";
 const FIRST = { id: KEY, label: "original-value" };
 const DIFFERING = { id: KEY, label: "replacement-0001" };
 const MARK = "append_only_conflict";
-const read = (url: string, body: string) => ({
-  request: { method: "GET", url, headers: {} },
-  response: { status: 200, headers: {}, body },
+
+type Exchange = Evidence;
+
+const exchange = (method: string, url: string, status: number, body: string, sent?: unknown): Exchange => ({
+  request: { method, url, headers: {} },
+  response: { status, headers: {}, body: body.slice(0, 4096) },
+  wire: {
+    request: {
+      ...(sent === undefined ? {} : { body: JSON.stringify(sent) }),
+      headers: {},
+      target: new URL(url).pathname,
+    },
+    response: { body: body.slice(0, 8192), headers: {} },
+  },
 });
 
+const write = (data: unknown, extra: Record<string, unknown> = {}) => [
+  { key: KEY, instance: INSTANCE, data, ...extra },
+];
+
+interface Capture {
+  first: Exchange;
+  producer: Exchange;
+  before: Exchange[];
+  after: Exchange[];
+  fixture: { instanceId: string; stream: string; key: string; first: unknown; differing: unknown };
+}
+
+type Fault = "producer" | "owner" | "untied" | "unbound";
+
 /**
- * The test double serves its own synthetic producer decision and owner display state, with the captures the suite
- * decodes: the differing write as sent, the producer's answer, and the owner's reads before and after the write.
+ * The test double serves its own synthetic producer decision and owner display state, as the captures the suite
+ * decodes: both writes as sent with their answers, and the owner's reads before and after the differing write.
+ * `edit` swaps one capture to model a product, or an adapter, that the suite must not credit.
  */
-function fixture(fault?: Fault): ResourcesFamily {
-  return {
-    observeAppendOnlyConflict() {
-      const ownerSurface = new Set<string>();
-      const store = new Map([[KEY, FIRST]]);
-      const ownerBefore = ownerSurface.has(KEY);
-      const shownBefore = [
-        read("https://fixture.invalid/records", JSON.stringify([{ key: KEY, data: store.get(KEY) }])),
-      ];
-      const conflict = store.has(KEY) && JSON.stringify(store.get(KEY)) !== JSON.stringify(DIFFERING);
-      if (conflict && fault !== "owner") {
-        ownerSurface.add(KEY);
-      }
-      const after = JSON.stringify([
-        { key: KEY, data: store.get(KEY), ...(ownerSurface.has(KEY) ? { flag: MARK } : {}) },
-      ]);
-      const shownAfter = [read("https://fixture.invalid/records", fault === "unbound" ? "[]" : after)];
-      const sent = [{ key: KEY, instance: INSTANCE, data: fault === "untied" ? FIRST : DIFFERING }];
-      return Promise.resolve({
-        producerReportedConflict: conflict && fault !== "producer",
-        ownerBefore,
-        ownerAfter: ownerSurface.has(KEY),
-        exchanges: {
-          producer: exchange(
-            "POST",
-            200,
-            JSON.stringify({ results: [{ outcome: "unchanged", ...(fault === "producer" ? {} : { flag: MARK }) }] }),
-            fault === "booleans" ? undefined : sent
-          ),
-          ownerBefore: exchange("GET", 200),
-          ownerAfter: exchange("GET", 200),
-          ...(fault === "booleans" ? {} : { ownerReadsBefore: shownBefore, ownerReadsAfter: shownAfter }),
-        },
-        ...(fault === "booleans"
-          ? {}
-          : { fixture: { instanceId: INSTANCE, key: KEY, first: FIRST, differing: DIFFERING } }),
-        conflictMarks: [MARK],
-      });
-    },
-  } as ResourcesFamily;
+function fixture(fault?: Fault, edit: (capture: Capture) => void = () => undefined): ResourcesFamily {
+  const observeAppendOnlyConflict: NonNullable<ResourcesFamily["observeAppendOnlyConflict"]> = () => {
+    const store = new Map<string, unknown>([[KEY, FIRST]]);
+    const recordsRead = (shown: object) =>
+      exchange("GET", `${ORIGIN}/v1/streams/operator_append/records`, 200, JSON.stringify(shown));
+    const before = [recordsRead({ data: [{ key: KEY, data: store.get(KEY) }] })];
+    const conflict = JSON.stringify(store.get(KEY)) !== JSON.stringify(DIFFERING);
+    const shownConflict = conflict && fault !== "owner";
+    const afterBody =
+      fault === "unbound"
+        ? { data: [] }
+        : { data: [{ key: KEY, data: store.get(KEY), ...(shownConflict ? { flag: MARK } : {}) }] };
+    const capture: Capture = {
+      first: exchange(
+        "POST",
+        INGEST,
+        200,
+        JSON.stringify({ results: [{ index: 0, outcome: "accepted" }] }),
+        write(FIRST)
+      ),
+      producer: exchange(
+        "POST",
+        INGEST,
+        200,
+        JSON.stringify({
+          results: [{ index: 0, outcome: "unchanged", ...(fault === "producer" ? {} : { flag: MARK }) }],
+        }),
+        write(fault === "untied" ? FIRST : DIFFERING)
+      ),
+      before,
+      after: [recordsRead(afterBody)],
+      fixture: { instanceId: INSTANCE, stream: "operator_append", key: KEY, first: FIRST, differing: DIFFERING },
+    };
+    edit(capture);
+    return Promise.resolve({
+      exchanges: {
+        first: capture.first,
+        producer: capture.producer,
+        ownerReadsBefore: capture.before,
+        ownerReadsAfter: capture.after,
+      },
+      fixture: capture.fixture,
+    });
+  };
+  return { observeAppendOnlyConflict } as ResourcesFamily;
 }
 
 async function outcomes(adapter: ResourcesFamily) {
@@ -87,6 +107,11 @@ async function outcomes(adapter: ResourcesFamily) {
   assert.ok("byRecord" in result);
   return result.byRecord;
 }
+
+const verdicts = async (adapter: ResourcesFamily) => {
+  const result = await outcomes(adapter);
+  return [result["4.2-2a"], result["4.2-2b"]].map((outcome) => outcome && legacyOutcomeName(outcome.outcome));
+};
 
 test("append-only conflict judges producer and owner separately, with shape-only evidence", async () => {
   for (const [fault, expected] of [
@@ -104,21 +129,144 @@ test("append-only conflict judges producer and owner separately, with shape-only
   assert.equal(legacyOutcomeName(missing["4.2-2b"]?.outcome), "not-verified");
 });
 
-test("the adapter's booleans alone decide neither append-only conflict check", async () => {
-  // Captures without the sent write, the fixture or the owner's reads: the suite has nothing of its own to decode.
-  const result = await outcomes(fixture("booleans"));
-  assert.equal(legacyOutcomeName(result["4.2-2a"]?.outcome), "not-verified");
-  assert.equal(legacyOutcomeName(result["4.2-2b"]?.outcome), "not-verified");
-});
-
 test("a producer answer to a write that is not the same-key write with different data decides nothing", async () => {
-  const result = await outcomes(fixture("untied"));
-  assert.equal(legacyOutcomeName(result["4.2-2a"]?.outcome), "not-verified");
+  const notVerified = ["not-verified", "not-verified"];
+  assert.deepEqual(await verdicts(fixture("untied")), notVerified);
+  const elsewhere = fixture(undefined, (capture) => {
+    capture.producer = {
+      ...capture.producer,
+      request: { ...capture.producer.request, url: `${ORIGIN}/v1/other/ingest` },
+    };
+  });
+  assert.deepEqual(await verdicts(elsewhere), notVerified, "another route");
+  const deletion = fixture(undefined, (capture) => {
+    capture.producer = exchange(
+      "POST",
+      INGEST,
+      200,
+      capture.producer.response.body,
+      write(DIFFERING, { op: "delete" })
+    );
+  });
+  assert.deepEqual(await verdicts(deletion), notVerified, "a deletion");
+  const otherStream = fixture(undefined, (capture) => {
+    capture.fixture = { ...capture.fixture, stream: "operator_mutable" };
+  });
+  assert.deepEqual(await verdicts(otherStream), notVerified, "another stream");
+  const equalData = fixture(undefined, (capture) => {
+    const reordered = { label: FIRST.label, id: KEY };
+    capture.producer = exchange("POST", INGEST, 200, capture.producer.response.body, write(reordered));
+    capture.fixture = { ...capture.fixture, differing: reordered };
+  });
+  assert.deepEqual(await verdicts(equalData), notVerified, "member order alone is not differing data");
 });
 
-test("owner reads after the write that do not show the fixture record decide nothing", async () => {
-  const result = await outcomes(fixture("unbound"));
-  assert.equal(legacyOutcomeName(result["4.2-2b"]?.outcome), "not-verified");
+test("the differing write is tied to the fixture by JSON value, whatever its member order", async () => {
+  const reordered = fixture(undefined, (capture) => {
+    capture.producer = exchange(
+      "POST",
+      INGEST,
+      200,
+      capture.producer.response.body,
+      write({ label: DIFFERING.label, id: KEY })
+    );
+  });
+  assert.deepEqual(await verdicts(reordered), ["pass", "pass"]);
+});
+
+test("only an answer that reports this record's conflict passes 4.2-2a", async () => {
+  const answer = (body: object, status = 200) =>
+    fixture(undefined, (capture) => {
+      capture.producer = exchange("POST", INGEST, status, JSON.stringify(body), write(DIFFERING));
+    });
+  assert.equal((await verdicts(answer({ append_only_conflict: false })))[0], "fail", "a negated flag");
+  assert.equal(
+    (await verdicts(answer({ results: [{ index: 1, flag: MARK }] })))[0],
+    "fail",
+    "another entry's conflict"
+  );
+  assert.equal((await verdicts(answer({ status: "no_conflict" })))[0], "fail", "a denial");
+  assert.equal((await verdicts(answer({ results: [{ index: 0, conflict: true }] })))[0], "pass", "a conflict member");
+  assert.equal((await verdicts(answer({}, 409)))[0], "pass", "HTTP 409");
+  const cut = fixture(undefined, (capture) => {
+    capture.producer = exchange("POST", INGEST, 200, `{"padding":"${"x".repeat(9000)}"}`, write(DIFFERING));
+  });
+  assert.equal((await verdicts(cut))[0], "not-verified", "a body the recorder cut");
+});
+
+test("owner reads that do not show this record before and after the write decide nothing", async () => {
+  assert.equal((await verdicts(fixture("unbound")))[1], "not-verified");
+  // A neighbouring key and a conflict word on another route are not this record's conflict.
+  const neighbour = fixture(undefined, (capture) => {
+    const help = (body: string) => exchange("GET", `${ORIGIN}/help`, 200, JSON.stringify({ text: body }));
+    capture.before = [...capture.before, help("ingest answers")];
+    capture.after = [
+      exchange(
+        "GET",
+        `${ORIGIN}/v1/streams/operator_append/records`,
+        200,
+        JSON.stringify({ data: [{ key: `${KEY}2`, data: FIRST }] })
+      ),
+      help(MARK),
+    ];
+  });
+  assert.equal((await verdicts(neighbour))[1], "not-verified");
+  const otherHost = fixture(undefined, (capture) => {
+    capture.after = capture.after.map((read) => ({
+      ...read,
+      request: { ...read.request, url: "https://elsewhere.invalid/records" },
+    }));
+  });
+  assert.equal((await verdicts(otherHost))[1], "not-verified");
+});
+
+test("the owner's view of this record decides 4.2-2b, however the product words it", async () => {
+  const shownAs = (entry: object, extra: () => Exchange[] = () => []) =>
+    fixture("owner", (capture) => {
+      capture.before = [...capture.before, ...extra()];
+      capture.after = [
+        exchange(
+          "GET",
+          `${ORIGIN}/v1/streams/operator_append/records`,
+          200,
+          JSON.stringify({ data: [{ key: KEY, data: FIRST, ...entry }] })
+        ),
+        ...extra(),
+      ];
+    });
+  assert.equal((await verdicts(shownAs({ conflict: true })))[1], "pass", "a conflict member");
+  assert.equal((await verdicts(shownAs({ rejected: [{ data: DIFFERING }] })))[1], "pass", "the rejected data");
+  const help = () => [exchange("GET", `${ORIGIN}/help`, 200, JSON.stringify({ text: MARK }))];
+  assert.equal((await verdicts(shownAs({ conflict: true }, help)))[1], "pass", "conflict words elsewhere");
+  assert.equal((await verdicts(shownAs({ conflict: false })))[1], "fail", "a denied conflict");
+  // A record whose own data became the differing data is a changed record, not a shown conflict.
+  const replaced = fixture("owner", (capture) => {
+    capture.after = [
+      exchange(
+        "GET",
+        `${ORIGIN}/v1/streams/operator_append/records`,
+        200,
+        JSON.stringify({ data: [{ key: KEY, data: DIFFERING }] })
+      ),
+    ];
+  });
+  assert.equal((await verdicts(replaced))[1], "not-verified");
+  const cut = fixture("owner", (capture) => {
+    capture.after = [
+      ...capture.after,
+      exchange(
+        "GET",
+        `${ORIGIN}/v1/streams/operator_append/records?changes_since=beginning`,
+        200,
+        `{"data":["${"x".repeat(9000)}"]}`
+      ),
+    ];
+    capture.before = [
+      ...capture.before,
+      exchange("GET", `${ORIGIN}/v1/streams/operator_append/records?changes_since=beginning`, 200, "{}"),
+    ];
+  });
+  assert.equal((await verdicts(cut))[1], "not-verified", "a read the recorder cut cannot show the conflict is absent");
 });
 
 test("the conflict case judges only the two conflict records, never the duplicate's storage", async () => {
@@ -204,7 +352,7 @@ test("a read-only resource server still owes append-only storage evidence, with 
 test("append-only attestation booleans cannot decide producer or owner evidence", async () => {
   const noCaptures = await outcomes({
     observeAppendOnlyConflict: async () => ({ producerReportedConflict: true, ownerBefore: false, ownerAfter: true }),
-  } as ResourcesFamily);
+  } as unknown as ResourcesFamily);
   assert.equal(legacyOutcomeName(noCaptures["4.2-2a"]?.outcome), "not-verified");
   assert.equal(legacyOutcomeName(noCaptures["4.2-2b"]?.outcome), "not-verified");
 });
