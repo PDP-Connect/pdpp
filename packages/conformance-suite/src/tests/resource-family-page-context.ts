@@ -190,6 +190,24 @@ export const PAGE_CONTEXT_CASE = defineCase(
         [primaryMetadata]
       );
     }
+    // A declared range filter is still optional to serve (Core 2234 "MAY accept ... range filters explicitly declared
+    // by current serving metadata"; Core 2241 makes the declaration necessary, not sufficient). An owner read that
+    // refuses it with 400 invalid_request leaves no range cursor to bind, as the exact filter leg below does.
+    const rangeFilter = {
+      stream: primary.name,
+      token: owner,
+      query: { "filter[created_at][gte]": "2026-01-01T00:00:00Z" },
+    };
+    const rangeProbe = rangeDeclared ? await read(family, seen, rangeFilter, "100") : undefined;
+    const rangeRefused = !!rangeProbe && matchesResourceError(rangeProbe, "invalid_request");
+    if (rangeProbe && rangeRefused) {
+      seen.expect(
+        true,
+        `The range filter leg does not apply: the owner metadata of ${primary.name} declares query.range_filters, but the owner read refused filter[created_at][gte] with HTTP 400 invalid_request, and Core 2234 says an owner read "MAY accept ... range filters explicitly declared by current serving metadata".`,
+        "",
+        [rangeProbe]
+      );
+    }
     const exactFilter = { stream: primary.name, token: owner, query: { "filter[title]": cast.titles.sharedFirst } };
     const exactProbe = await read(family, seen, exactFilter, "100");
     const exactRefused = exactProbe.status === 400;
@@ -298,11 +316,11 @@ export const PAGE_CONTEXT_CASE = defineCase(
                 (reply: PdppResponse) => dataOf(reply).some(({ id }) => id === cast.records.shared),
               ],
             ] as const satisfies readonly Variation[])),
-        ...(rangeDeclared
+        ...(rangeDeclared && !rangeRefused
           ? ([
               [
                 "range filter",
-                { ...ownerContext, query: { "filter[created_at][gte]": "2026-01-01T00:00:00Z" } },
+                { ...ownerContext, query: rangeFilter.query },
                 (reply: PdppResponse) => dataOf(reply).some(({ id }) => id === cast.records.shared),
               ],
             ] as const satisfies readonly Variation[])

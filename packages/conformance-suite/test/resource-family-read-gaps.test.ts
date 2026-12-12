@@ -212,3 +212,17 @@ test("RS-23b reads the foreign target with a bearer for that source alone, and j
     await Promise.all([clean.close(), redacting.close(), opened?.close()]);
   }
 });
+
+test("8.L2247a does not apply its range-cursor leg when the owner read refuses a declared range filter", async () => {
+  // Core 2234 makes declared owner range filters optional to serve. The stand-in's metadata still declares
+  // query.range_filters on the primary stream, but its owner reads refuse every filter[...] with 400 invalid_request.
+  const refusing = await startResourceStandIn();
+  try {
+    refusing.fault("owner-filters-not-offered");
+    const result = await run(refusing, "8.L2247a");
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
+    assert.match(JSON.stringify(result), /The range filter leg does not apply: the owner metadata of /u);
+  } finally {
+    await refusing.close();
+  }
+});
