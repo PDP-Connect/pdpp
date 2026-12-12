@@ -30,6 +30,7 @@ import {
   SEPARATED_HANDLE_CASE,
 } from "./resource-family-introspection.ts";
 import { OWNER_FILTER_CASE } from "./resource-family-owner-filter.ts";
+import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
 import { PRODUCER_CASES } from "./resource-family-producer.ts";
 import { RECORD_READ_CASES } from "./resource-family-record-reads.ts";
 import {
@@ -57,6 +58,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
   ],
   resources: [
     ...RECORD_READ_CASES,
+    ...OWNER_QUERY_CASES,
     OWNER_FILTER_CASE,
     ...PRODUCER_CASES,
     DECLARATION_REVISION_CASE,
