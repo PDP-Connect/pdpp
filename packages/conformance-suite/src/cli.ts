@@ -16,6 +16,7 @@ import { parse as parseYaml } from "yaml";
 // in-process self-test target, which is how the suite demonstrates itself.
 //
 import { runAdmissions } from "./cli/admissions.ts";
+import { isKitCommand, runKitCommand } from "./cli/run.ts";
 import {
   AssessmentOptionError,
   ATTESTATION_OPTIONS,
@@ -80,11 +81,18 @@ import type { RerunSelection, SuiteObservations } from "./suite.ts";
 import { ALL_CASES, runAssessedSuite, SUITE } from "./suite.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
 import type { HttpTargetConfig } from "./targets/http-target.ts";
+import { isKitTarget, loadKitAdapter } from "./kit/adapter.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
 import { SelfTestAdapter } from "./targets/self-test-adapter.ts";
 import { registeredFamilyCaseList } from "./tests/family-registry.ts";
 
 const USAGE = `pdpp-conformance --target <self-test|config.json|module-path> [options]
+
+Run a kit with its launcher (see ADAPTER-CONTRACT.md):
+  run --launcher <exe> --target <target.json> --out <dir> [--cases <file>] [--slots N] ...
+  run --compare <runA> <runB>     per-rule difference; exit 1 on any
+  fetch --pin <suite.env>         check out the pinned suite revision once
+  pin <commit> [--pin suite.env]  move the pinned suite revision
 
 Options:
   --import-legacy <report.json> --subject <subject.json>
@@ -219,6 +227,10 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
   // deployment is a config change rather than a code change.
   if (target.endsWith(".json")) {
     const config = readJsonFile(target, "Target configuration");
+    if (isKitTarget(config)) {
+      // A kit's target.json (ADAPTER-CONTRACT.md section 2): schema-checked, `{"env": NAME}` references resolved.
+      return await loadKitAdapter(target);
+    }
     const { applicability, ...parsed } = resolveEnvPlaceholders(config) as {
       applicability?: unknown;
       kind?: string;
@@ -567,6 +579,9 @@ function writeStatementList(args: readonly string[]): number {
 }
 
 async function main(): Promise<number> {
+  if (isKitCommand(process.argv[2])) {
+    return await runKitCommand(process.argv.slice(2));
+  }
   if (process.argv[2] === "statement-list") {
     return writeStatementList(process.argv.slice(3));
   }

@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# A fake launcher for the suite's own tests: starts nothing, answers each verb with one JSON object, and logs the call.
+set -euo pipefail
+verb=${1:?}
+shift
+printf '%s slot=%s %s\n' "$verb" "${PDPP_CONFORMANCE_SLOT:--}" "$*" >> "${FAKE_LOG:?}"
+case "$verb" in
+  up) [[ -z "${FAKE_UP_FAILS:-}" ]] || { echo "boot failed" >&2; exit 3; }
+      printf '{"env":{"FAKE_BASE":"%s"},"servingInstance":{"commit":"abc"}}\n' "${FAKE_SERVER:-http://127.0.0.1:9}" ;;
+  down) printf '{"state":"stopped"}\n' ;;
+  reset) printf '{"state":"reset"}\n' ;;
+  restart) printf '{"state":"ready"}\n' ;;
+  env) printf '{"env":{"FAKE_BASE":"http://127.0.0.1:9"}}\n' ;;
+  *) echo "unsupported verb $verb" >&2; exit 64 ;;
+esac

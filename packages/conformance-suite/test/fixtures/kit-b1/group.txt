@@ -1,0 +1,2 @@
+# one cheap case
+legacy:RS-1/list-streams-envelope

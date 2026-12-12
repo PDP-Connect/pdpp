@@ -1,0 +1,5 @@
+{
+  "id": "fake-kit",
+  "version": "1",
+  "discoveryUrl": { "resourceServer": { "env": "FAKE_BASE" } }
+}

@@ -1,0 +1,27 @@
+{
+  "_comment": "Block B1 fragment, written from ADAPTER-MIGRATION.md section 6 because the move script's fragment schema (branch after/thin-b7-1212) was not published when this was written. Re-shape to that schema when it is.",
+  "block": "B1",
+  "kitHead": "b1b502701eb8dee31960629c6f8bf9bf31853c95",
+  "suiteNeeds": "pdpp-conformance run | fetch | pin (src/cli/run.ts)",
+  "files": [
+    { "path": "conformance/run.sh", "blob": "a36e0905feff9420f88a23062fe17de55097c520", "delete": true, "keep": "launcher verbs (K1): the Personal Server and Account boot, pics, subject pins, provenance of the product" },
+    { "path": "conformance/measure.sh", "blob": "550f7a815626d91e1e5631ae121ccc561c5098a7", "delete": true, "keep": "launcher hooks (K1)" },
+    { "path": "conformance/measure-par.sh", "blob": "a24ec75bac9aecd67d288bd1295d664c04f762e4", "delete": true, "keep": "per-slot ports and state as launcher env (K1)" },
+    { "path": "conformance/test.sh", "blob": "96ebad9c6e8be90f87696f2a9fff7cc36aae6701", "delete": true },
+    { "path": "conformance/scripts/suite.sh", "blob": "012473f38bd50cf3fd8ee9b9639bd755a497b9a6", "delete": true },
+    { "path": "conformance/scripts/move-pin.sh", "blob": "9ae823416d1713d0c59cfa3ade606257becabd7e", "delete": true },
+    { "path": "conformance/src/vana-fan-f05.ts", "blob": "c1ec75ae47e10ba7e34fbfa010e9c3f39929218d", "delete": true, "symbols": ["namedOwnerLifecycleLaunch"] },
+    { "path": "conformance/src/vana-personal-server.ts", "blob": "dad7facd5159d03648f9e0c63eb1d2c69cc073fb", "delete": false, "note": "lines 121-479 (createVanaTarget wiring) are replaced by target.json plus the loader; the rest (resolvePlaceholders, vanaTopology) is config, K0", "symbols": ["createVanaTarget", "resolvePlaceholders", "vanaTopology", "VANA_TARGET_CONFIG"] }
+  ],
+  "tests": [
+    { "path": "conformance/test/move-pin.test.ts", "blob": "9c05f05490812fd2c2476331c5e97c424165b966", "delete": true, "movesTo": "test/kit-run-b1-1212.test.ts (pin)" },
+    { "path": "conformance/test/suite-link-concurrency.test.ts", "blob": "cae0c8aff159284bd41c4606c76aaeda3ee837bc", "delete": true, "note": "the kit no longer links the suite into node_modules" },
+    { "path": "conformance/test/vana-personal-server.test.ts", "blob": "214cacce442e757b668848bc81886579e42779eb", "delete": false, "note": "covers target assembly; re-point at target.json and the launcher env names" }
+  ],
+  "config": [
+    { "from": "env PDPP_VANA_PORT, PDPP_VANA_ACCOUNT_PORT, PDPP_VANA_ACCOUNT_GATEWAY_PORT, PDPP_VANA_ACCOUNT_DB_PORT", "to": "launcher: derived from PDPP_CONFORMANCE_SLOT (8420+10i, 3184+10i, 3185+10i, 55439+i)" },
+    { "from": "env PDPP_VANA_ACCOUNT_SLOT, PDPP_VANA_ACCOUNT_STATE_DIR", "to": "launcher: PDPP_CONFORMANCE_SLOT; state under --state (launcher keeps ~/.cache/pdpp-vana-account-slot-i)" },
+    { "from": "env PDPP_VANA_* printed by vana-target.sh env and vana-account.sh env", "to": "launcher `up` JSON .env" }
+  ],
+  "routes": []
+}
