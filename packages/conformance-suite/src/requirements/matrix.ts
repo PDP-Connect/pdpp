@@ -13953,44 +13953,6 @@ const ADDITIONAL_CLAUSES: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     caseIds: ["RS-3/D1a-positive-cache-expires-by-sixty-seconds", "RS-3/D1a-positive-cache-never-outlives-token-exp"],
   },
-  // Core 2562's owner-review duties that the owner lifecycle cases observe. The clause id is the record id, so the
-  // record takes the case's aggregate verdict (the cases carry no per-record result for these three).
-  {
-    clauseId: "AS-46a",
-    requirementIds: ["AS-46"],
-    level: "must",
-    role: ["authorization-server"],
-    text: "On security revocation, shows the owner the ending and its reason and offers the disposition.",
-    specAnchor: "#conformance",
-    applicability: "the AS ends a grant for a security reason",
-    observable: "adapter-observed",
-    caseIds: ["AS-46/P7-security-revocation-offers-later-disposition"],
-  },
-  {
-    clauseId: "AS-46b",
-    requirementIds: ["AS-46"],
-    level: "must",
-    role: ["authorization-server"],
-    text: "Before decommission, offers a disposition for every grant whose held data may remain, shows the stage of each disposition, and warns about each `delete` that no client has received.",
-    specAnchor: "#conformance",
-    applicability: "the condition the clause states holds",
-    observable: "adapter-observed",
-    caseIds: [
-      "AS-46/P9-decommission-shows-undelivered-erasure",
-      "AS-46/P9-decommission-distinguishes-four-disposition-stages",
-    ],
-  },
-  {
-    clauseId: "AS-46d",
-    requirementIds: ["AS-46"],
-    level: "must",
-    role: ["authorization-server"],
-    text: "Lets the owner request erasure for an ended grant while its held data may remain.",
-    specAnchor: "#conformance",
-    applicability: "the condition the clause states holds",
-    observable: "adapter-observed",
-    caseIds: ["AS-42/P1-keep-then-owner-erasure"],
-  },
 ];
 
 export const CLAUSE_MATRIX: readonly ClauseEntry[] = [

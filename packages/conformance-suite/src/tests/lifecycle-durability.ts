@@ -58,6 +58,7 @@ import {
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
+import { forRecord } from "./lifecycle-record-verdict.ts";
 import { missingLifetime } from "./real-lifetime.ts";
 
 const served = (status: number): boolean => status >= 200 && status < 300;
@@ -253,7 +254,7 @@ const withdrawThenErase = lifecycleCase(
   "P1-keep-then-owner-erasure",
   "P1. A revoked grant with keep has a positive assessment until a later erasure instruction, preserving its first ending.",
   "protocol-visible",
-  async (fixture, query) => {
+  forRecord("AS-46d", async (fixture, query) => {
     await startOnRealClock(fixture);
     const grant = await fixture.issue({});
     if (!grant) {
@@ -291,7 +292,7 @@ const withdrawThenErase = lifecycleCase(
       recordedWithinRequest(time(object(after.erasure).effective_at), eraseSentAt, eraseReceivedAt)
       ? pass()
       : fail("Later erasure lost the original grant ending or used the wrong effective time.");
-  }
+  })
 );
 
 const expiry = (advanceElection: boolean) =>
@@ -800,7 +801,7 @@ const securityRevocation = lifecycleCase(
   "P7-security-revocation-offers-later-disposition",
   "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
   "adapter-observed",
-  async (fixture, query, _deployment, _metadata, adapter) => {
+  forRecord("AS-46a", async (fixture, query, _deployment, _metadata, adapter) => {
     // Core 2777: the AS MAY end a grant for a security reason. A digest-matched declaration that this deployment never does
     // leaves nothing for P7 to describe; a declaration the run contradicts, or one that cannot be read, decides nothing.
     const declared = securityEndingDecision(adapter.applicability?.securityEnding);
@@ -851,7 +852,7 @@ const securityRevocation = lifecycleCase(
       matches(entry(await query(grant), grant), "revoked", "erase", T0)
       ? pass()
       : fail("The owner's subsequent delete did not create an instruction.");
-  }
+  })
 );
 
 const refreshReplay = lifecycleCase(
@@ -907,7 +908,7 @@ const decommission = lifecycleCase(
   "P9-decommission-shows-undelivered-erasure",
   "P9. Owner decommission review lists held grants and warns about an erasure the client has not received.",
   "adapter-observed",
-  async (fixture) => {
+  forRecord("AS-46b", async (fixture) => {
     if (!fixture.ownerReview) {
       return notRun(reason.control("lifecycleDeployment.open.ownerReview", "No decommission presentation probe."));
     }
@@ -938,7 +939,7 @@ const decommission = lifecycleCase(
       );
     }
     return pass();
-  }
+  })
 );
 
 const unknownRelease = lifecycleCase(
@@ -2027,7 +2028,7 @@ const decommissionStages = lifecycleCase(
   "P9-decommission-distinguishes-four-disposition-stages",
   "P9. Decommission distinguishes offered, recorded, sent and receipt-reported stages and warns for each unreceived instruction.",
   "adapter-observed",
-  async (fixture, query) => {
+  forRecord("AS-46b", async (fixture, query) => {
     if (!(fixture.ownerReview && fixture.recover)) {
       return suiteError("No decommission review and lifecycle recovery controls.");
     }
@@ -2094,7 +2095,7 @@ const decommissionStages = lifecycleCase(
       return fail("Decommission did not distinguish all four stages and every unreceived delete.");
     }
     return pass();
-  }
+  })
 );
 
 /** Section 9 records get independent lifecycle verdicts instead of inheriting an aggregate result. */
