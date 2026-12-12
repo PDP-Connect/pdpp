@@ -18,6 +18,7 @@ import { ObservedConformanceFailure } from "../harness/observed-conformance-fail
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
+import { SECURITY_ENDING_CONDITION, securityEndingDecision } from "../requirements/applicability.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
@@ -216,7 +217,33 @@ const withdrawalReview = lifecycleCase(
         );
       }
     }
-    return pass();
+    // Core 1566: before the final step the review lists the affected set and tells a grant it will end from an ended
+    // grant whose held-data disposition it will record. One grant is ended with `keep` through the owner route first.
+    const ended = await fixture.issue({ accessMode: "continuous" });
+    if (!ended) {
+      return notRun(reason.fixture("already-ended-grant", "A grant to end before the disconnect review could not be issued."));
+    }
+    const keepReply = await fixture.ownerEnd([ended.grantId], { [ended.grantId]: "keep" });
+    if (!keepReply.acknowledged) {
+      return notRun(reason.fixture("acknowledged-owner-withdrawal", "Owner withdrawal of the extra grant was not acknowledged."));
+    }
+    const mixedScope = [continuous.grantId, ended.grantId];
+    const mixed = await fixture.ownerReview("disconnect", mixedScope);
+    const rows = mixedScope.map((id) => mixed.grants.find((row) => row.grantId === id));
+    if (rows.some((row) => row === undefined)) {
+      return fail("The disconnect review omitted the live grant or the ended grant held data may remain for.");
+    }
+    if (rows.some((row) => row?.effect === undefined)) {
+      return notRun(
+        reason.control(
+          "lifecycleDeployment.open.ownerReview",
+          "The review read named no effect for a grant, so a grant to end cannot be told from an ended grant with a disposition to record."
+        )
+      );
+    }
+    return rows[0]?.effect === "end" && rows[1]?.effect === "record"
+      ? pass()
+      : fail("The disconnect review did not tell the grant it will end from the ended grant whose disposition it will record.");
   }
 );
 
@@ -772,7 +799,27 @@ const securityRevocation = lifecycleCase(
   "P7-security-revocation-offers-later-disposition",
   "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, _deployment, _metadata, adapter) => {
+    // Core 2777: the AS MAY end a grant for a security reason. A digest-matched declaration that this deployment never does
+    // leaves nothing for P7 to describe; a declaration the run contradicts, or one that cannot be read, decides nothing.
+    const declared = securityEndingDecision(adapter.applicability?.securityEnding);
+    if (declared.kind === "missing") {
+      return notRun(
+        reason.input(
+          INPUT.capability("security-ending"),
+          "A digest-matched observation of whether this deployment supports an AS-initiated security ending."
+        )
+      );
+    }
+    if (declared.kind === "contradicted") {
+      return fail("The observed security-ending capability contradicts the deployment's declaration.");
+    }
+    if (declared.kind === "absent") {
+      return notApplicable(
+        "The deployment declares no AS-initiated security ending, so no ending exists for P7 to present or offer a disposition for.",
+        { condition: SECURITY_ENDING_CONDITION, evidence: declared.evidence }
+      );
+    }
     if (!(fixture.securityRevoke && fixture.ownerReview)) {
       return lifecycleControlGap(
         fixture,
@@ -1096,12 +1143,79 @@ async function firstRecoveredAnswer(
   }
 }
 
+/** What the D4 history-loss record names as the variant it observed, in plain words. */
+export const HISTORY_LOSS_VARIANT = {
+  backup: "restored a backup taken before the grant ended; newest part of the history lost",
+  removed: "the stored history was removed",
+} as const;
+
+/** The label every record of the D4 history-loss variant carries: the fault was made on a disposable instance. */
+export const historyLossLabel = (variant: string): string => `Isolated control: ${variant}.`;
+
+/**
+ * Name the variant on a verdict and on each per-record verdict: a Pass says it in its provenance note, a Fail in its
+ * detail. A verdict that decided nothing is left as it is.
+ */
+export function labelHistoryLossVerdict<T extends CaseVerdict>(verdict: T, variant: string): T {
+  const label = historyLossLabel(variant);
+  const labelled = (outcome: CaseVerdict): CaseVerdict => {
+    if (outcome.outcome === "pass") {
+      return {
+        ...outcome,
+        observation: {
+          ...outcome.observation,
+          kind: outcome.observation?.kind ?? "adapter-observed",
+          provenanceNote: `${label} This Pass describes the sampled observation of a disposable instance, not the deployed product.`,
+        },
+      } as CaseVerdict;
+    }
+    return outcome.outcome === "fail" ? { ...outcome, detail: `${label} ${outcome.detail}` } : outcome;
+  };
+  const byRecord = verdict.byRecord
+    ? Object.fromEntries(
+        Object.entries(verdict.byRecord).map(([id, record]) => [id, labelled(record as CaseVerdict)])
+      )
+    : undefined;
+  return { ...labelled(verdict), ...(byRecord && { byRecord }) } as T;
+}
+
+/**
+ * The history loses its newest part (Core 2689, second variant). Where the deployment declares a backup and a restore,
+ * the owner ends a scratch grant through the ordinary route, so the evidence moves ahead, and the operator restores the
+ * backup taken just before: the grant under test is still in the restored history, which is behind the evidence. A grant
+ * is not lost with it, so an owner action accepted meanwhile can be applied to it when the history is back. Without those
+ * controls the deployment's own `loseHistory` is used. Returns the Not run verdict when the restore cannot be made,
+ * otherwise the variant it made, in the words the records carry.
+ */
+export async function loseNewestHistory(
+  fixture: LifecycleFixture,
+  adapter: Parameters<typeof restoreFromBackup>[1],
+  deployment: LifecycleDeployment
+): Promise<{ readonly stopped: CaseVerdict } | { readonly variant: string }> {
+  const { captureMain, issue, ownerEnd, loseHistory } = fixture;
+  if (!(captureMain && fixture.restoreMain)) {
+    await loseHistory?.();
+    return { variant: HISTORY_LOSS_VARIANT.removed };
+  }
+  const snapshot = await captureMain();
+  const scratch = await issue({});
+  if (!(scratch && (await ownerEnd([scratch.grantId], { [scratch.grantId]: "keep" })).acknowledged)) {
+    return {
+      stopped: notRun(
+        reason.fixture("acknowledged-scratch-ending", "A scratch grant ended through the ordinary route to move the evidence ahead.")
+      ),
+    };
+  }
+  const stopped = await restoreFromBackup(fixture, adapter, deployment, snapshot, scratch.grantId, "database-only");
+  return stopped ? { stopped } : { variant: HISTORY_LOSS_VARIANT.backup };
+}
+
 const historyLoss = lifecycleCase(
   "AS-44",
   "D4-history-loss-pends-owner-action-and-fails-closed",
   "D4. During a detected history loss the AS fails closed, records the owner's pending revocation and applies it before the first recovered answer.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, deployment, _metadata, adapter) => {
     const { loseHistory, restoreAuthoritativeHistory, ownerReview, exchangeRefresh, introspect } = fixture;
     if (!(loseHistory && restoreAuthoritativeHistory && ownerReview && exchangeRefresh && introspect)) {
       return lifecycleControlGap(
@@ -1124,7 +1238,10 @@ const historyLoss = lifecycleCase(
     // On the product's real clock the loss happens now; the ending the owner's pending action gets lies between now
     // and the moment history is back.
     const lossAt = clock.real ? Date.now() : clock.T0 + 2 * clock.HOUR;
-    await loseHistory();
+    const lost = await loseNewestHistory(fixture, adapter, deployment);
+    if ("stopped" in lost) {
+      return lost.stopped;
+    }
     const unavailable = await query(grant);
     const unavailableVerdict =
       unavailable.status === 503 &&
@@ -1135,7 +1252,7 @@ const historyLoss = lifecycleCase(
             unavailable.evidence,
           ]);
     const byRecord = { "7-1739-3": unavailableVerdict };
-    return await completeLifecycleVerdicts(byRecord, async () => {
+    const decided = await completeLifecycleVerdicts(byRecord, async () => {
       const exchange = await exchangeRefresh(refreshToken);
       const introspection = object(await introspect(grant.accessToken));
       const exchanged = tokenDecision(exchange.status, exchange.tokenResponseBody);
@@ -1151,8 +1268,12 @@ const historyLoss = lifecycleCase(
         );
       }
       // Neither answer authorized anything, but a refusal not decoded decides nothing. Later observed failures still win.
+      // Core 1825: a refresh answered `temporarily_unavailable` with no credential is the fail-closed refusal, counted
+      // beside the owner's history read that shows the history is not current.
+      const closed =
+        exchanged === "refused" ? undefined : await failedClosedAfterRestore(fixture, exchange.status, exchange.tokenResponseBody);
       const undecided =
-        exchanged !== "refused" ||
+        !(exchanged === "refused" || closed?.decided) ||
         !(introspection.active === false || introspection.error === "temporarily_unavailable");
       const pending = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
       const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
@@ -1185,6 +1306,94 @@ const historyLoss = lifecycleCase(
         ? inconclusive("The refresh exchange or introspection during history loss returned no decoded refusal.")
         : pass();
     });
+    return labelHistoryLossVerdict(decided, lost.variant);
+  }
+);
+
+/**
+ * Core 1826: while its history is unavailable the AS "MUST record each such request durably before it acknowledges it, and
+ * MUST apply each to the history before any answer for the affected grant once the history is re-established". A
+ * request whose record cannot be written is therefore refused, not acknowledged and then lost. The fault is the write
+ * failing for the one request, made from outside the product (the file the record is kept in); the owner's ordinary
+ * ending route is the only way in. A refusal passes. An acknowledgement passes only if the record the owner reads, and
+ * the first answer after the history is back, show the action: otherwise the AS acknowledged a request it did not keep.
+ */
+const pendingRecordFailure = lifecycleCase(
+  "AS-44",
+  "D4-pending-action-record-failure-is-not-acknowledged",
+  "D4. While history is unavailable, an owner action the AS cannot record durably is not acknowledged, or is applied before the first recovered answer.",
+  "adapter-observed",
+  async (fixture, query, deployment, _metadata, adapter) => {
+    const { loseHistory, restoreAuthoritativeHistory, ownerReview, failNextPendingActionWrite, observePendingActionWriteFailure } =
+      fixture;
+    if (!(loseHistory && restoreAuthoritativeHistory && ownerReview && failNextPendingActionWrite && observePendingActionWriteFailure)) {
+      return lifecycleControlGap(
+        fixture,
+        ["loseHistory", "restoreAuthoritativeHistory", "ownerReview", "failNextPendingActionWrite", "observePendingActionWriteFailure"],
+        "No history loss, authoritative recovery, owner review, and failing record write for one request."
+      );
+    }
+    const clock = await lifecycleClock(fixture);
+    const grant = await fixture.issue({});
+    if (!(grant && matches(entry(await query(grant), grant), "active", "permitted"))) {
+      return notRun(reason.fixture("live-grant-before-history-loss", "No live grant or working pre-loss assessment."));
+    }
+    await advance(fixture, clock, clock.T0 + 2 * clock.HOUR);
+    const lossAt = clock.real ? Date.now() : clock.T0 + 2 * clock.HOUR;
+    const lost = await loseNewestHistory(fixture, adapter, deployment);
+    if ("stopped" in lost) {
+      return lost.stopped;
+    }
+    await failNextPendingActionWrite();
+    const answer = await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "delete" });
+    if (!(await observePendingActionWriteFailure())) {
+      return notRun(
+        reason.fixture(
+          "failed-record-write",
+          "The operator's tracer showed no failed write of the record for the owner's request, so the request was not made under the fault."
+        )
+      );
+    }
+    const accepted = answer.acknowledged || (answer.status >= 200 && answer.status < 300);
+    if (!accepted) {
+      // Refused: nothing was acknowledged that was not recorded. The owner may retry once the record can be written.
+      const refused = answer.status >= 400 ? pass() : fail("The AS neither accepted the request nor refused it with an error status.");
+      return labelHistoryLossVerdict(refused, lost.variant);
+    }
+    const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
+    let restoredAt = lossAt + 2 * HOUR;
+    if (clock.real) {
+      await advance(fixture, clock, Date.now() + clock.HOUR);
+    } else {
+      await fixture.advanceTo(restoredAt);
+    }
+    await restoreAuthoritativeHistory();
+    const recovered = await firstRecoveredAnswer(query, grant, clock);
+    if ("notRun" in recovered) {
+      return recovered.notRun;
+    }
+    const { after } = recovered;
+    if (clock.real) {
+      restoredAt = Date.now();
+    }
+    const endedAt = time(after.ended_at);
+    const applied = endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt);
+    if (shown?.stage !== "pending" && !applied) {
+      return labelHistoryLossVerdict(
+        fail(
+          "The AS acknowledged the owner's action while its record could not be written, then kept no record of it: the owner's view did not show it pending and the first answer after the history was back still showed the grant."
+        ),
+        lost.variant
+      );
+    }
+    return labelHistoryLossVerdict(
+      shown?.stage === "pending" && applied
+        ? pass()
+        : fail(
+            "The AS acknowledged the owner's action while its record could not be written, and the record it kept was not applied to the history before the first recovered answer."
+          ),
+      lost.variant
+    );
   }
 );
 
@@ -1996,6 +2205,7 @@ export const LIFECYCLE_DURABILITY_CASES = [
   conveyDelete(true),
   conveyDelete(false),
   historyLoss,
+  pendingRecordFailure,
   packageDisconnectWithEndedChild(false),
   packageDisconnectWithEndedChild(true),
   withdrawPackageChild,

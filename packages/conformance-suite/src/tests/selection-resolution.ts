@@ -27,7 +27,7 @@ import {
 import { failedChecks, shownJson, withUnmet } from "../harness/shown-value.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
-import { readStatementPeriod } from "./review-temporal-wording.ts";
+import { readDateMeaning, readStatementPeriod } from "./review-temporal-wording.ts";
 import { differsBeyondControl } from "./authorization-review-privacy.ts";
 import { compareConsentTimes } from "../source/consent-time.ts";
 import {
@@ -159,7 +159,9 @@ export async function select(
   /** Omit to approve the staged review as presented, with no owner narrowing. */
   choice: OwnerSelection | undefined,
   options?: Parameters<SelectionFixture["submit"]>[1],
-  undecidedWithoutReview = false
+  undecidedWithoutReview = false,
+  /** The case's choice is one the owner's page does not offer: make it on the server's owner route (`chooseRouted`). */
+  routed = false
 ): Promise<
   | (OwnerSelectionResult & {
       readonly streamChoices: StreamChoices | undefined;
@@ -170,7 +172,7 @@ export async function select(
 > {
   // This case does not decide what a locked control means, so the target's own `choose` answers: it keeps the fields the page
   // locks as Required and stops only when the owner's choice cannot be made on the page at all.
-  const observed = await selectOrLocked(fixture, payload, choice, options, undecidedWithoutReview, false);
+  const observed = await selectOrLocked(fixture, payload, choice, options, undecidedWithoutReview, false, routed);
   if ("locked" in observed) {
     // A case that does not decide on a locked control cannot carry this owner choice out: the page offers no such control.
     const [first] = observed.locked;
@@ -193,7 +195,8 @@ export async function selectOrLocked(
   choice: OwnerSelection | undefined,
   options?: Parameters<SelectionFixture["submit"]>[1],
   undecidedWithoutReview = false,
-  decidesLock = true
+  decidesLock = true,
+  routed = false
 ): Promise<
   | (OwnerSelectionResult & {
       readonly streamChoices: StreamChoices | undefined;
@@ -243,7 +246,9 @@ export async function selectOrLocked(
     return { verdict: inconclusive("The valid selection produced no decoded owner-review decision.") } as const;
   }
   const { streamChoices } = staged;
-  const result = await ((decidesLock ? staged.chooseOrLocked : undefined) ?? staged.choose)(choice);
+  const result = await ((routed ? staged.chooseRouted : undefined) ??
+    (decidesLock ? staged.chooseOrLocked : undefined) ??
+    staged.choose)(choice);
   if (result && "locked" in result) {
     return { locked: result.locked, submitted: selectionSubmissionOutcome(staged) };
   }
@@ -682,7 +687,12 @@ export function combineArms(observed: CaseVerdict, refusal: CaseVerdict): CaseVe
   return observed.outcome === "not-applicable" ? refusal : observed;
 }
 
-function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection, timeSubject = false) {
+/**
+ * `routed`: the owner's choice is one the page does not offer (it cannot decline a required stream, and it bounds a
+ * required stream's window at the minimum). The refusal arm makes it on the server's owner route, the one Account's own
+ * consent transport sends owner choices to, so the server's own answer decides the case. The control arm stays on the page.
+ */
+function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection, timeSubject = false, routed = false) {
   const exercise = async (fixture: SelectionFixture): Promise<CaseVerdict> => {
     // Only the time-minimum case is about a date narrowing; the others set up with fields alone. The fields-only
     // control is the inclusion arm: its approval and token exchange are the exchanges its verdict rests on.
@@ -735,7 +745,9 @@ function requiredRefusal(slug: string, assertion: string, choice: OwnerSelection
         ? narrowingSubjectNotRun(decisive(control.decision.outcome))
         : fail("The matched authorization meeting the minimum did not issue the expected grant.", decisive(control.decision.outcome));
     }
-    const arm = timeSubject ? await select(fixture, both, choice) : await selectOrLocked(fixture, both, choice);
+    const arm = timeSubject
+      ? await select(fixture, both, choice, undefined, false, routed)
+      : await selectOrLocked(fixture, both, choice, undefined, false, true, routed);
     if ("locked" in arm) {
       return lockedRefusalArm(arm.locked, decisive(control.decision.outcome));
     }
@@ -791,7 +803,7 @@ function checkTemporalWording(
     return notRun(
       reason.input(
         "review:owner-temporal-explanation",
-        "The owner temporal wording needs a human judgement of the wording: Human review must judge the complete alternative temporal wording."
+        `The owner temporal wording needs a human judgement of the wording: Human review must judge the complete alternative temporal wording. Shown: ${JSON.stringify(text)}`
       )
     );
   }
@@ -884,6 +896,54 @@ const INSTANT_CONTRADICTIONS = [
 ];
 const INSTANT_BOUND_LINE = /^Includes events (?<edge>at or after|before) (?<value>\S+)\.$/u;
 
+const DATE_TIME_TOKEN = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/gu;
+const NOTE_AFTER = /^\s*\([^()]*\)/u;
+
+/**
+ * Core 5.R879 lets the AS phrase the owner explanation its own way. When the exact sentences are absent, read the wording
+ * by what it says about the two instants: each bound is the approved instant (compared as an instant, so another offset
+ * or spelling of it counts), the start is "at or after" and included, the end is "before" and not included. A bound
+ * that names another instant, an included end, an excluded start or a rolling window fails; wording this reader does
+ * not recognise stays with a person.
+ */
+export function readInstantBounds(text: string, requireMeaning: boolean): CaseVerdict | undefined {
+  if (ROLLING_WINDOW === text || /\brolling\b|\b(?:last|past|previous) \d+ (?:days?|weeks?|months?)\b/iu.test(text)) {
+    return fail("The owner review described the date-time window as rolling.");
+  }
+  const tokens = [...text.matchAll(DATE_TIME_TOKEN)];
+  if (tokens.length !== 2 || (requireMeaning && !text.includes(INSTANT_MEANING))) {
+    return undefined;
+  }
+  const [first, second] = tokens as [RegExpMatchArray, RegExpMatchArray];
+  for (const [token, bound] of [
+    [first, INSTANT_RANGE.since],
+    [second, INSTANT_RANGE.until],
+  ] as const) {
+    const order = compareConsentTimes(token[0], bound, "date-time");
+    if (order === undefined) {
+      return undefined;
+    }
+    if (order !== 0) {
+      return fail("The displayed date-time bound differs from the exact approved instant.");
+    }
+  }
+  const through = (token: RegExpMatchArray) => {
+    const end = (token.index ?? 0) + token[0].length;
+    return end + (NOTE_AFTER.exec(text.slice(end))?.[0].length ?? 0);
+  };
+  const startSegment = text.slice(0, through(first));
+  const endSegment = text.slice(through(first), through(second));
+  const NOT_INCLUDED = /\bnot included\b|\bexclusive\b|\bexcluding\b/iu;
+  const INCLUDED = /\(included\)|\binclusive\b|\bincluded\b|\bthrough\b/iu;
+  if (!/\b(?:at or after|on or after)\b/iu.test(startSegment) || !/\bbefore\b/iu.test(endSegment)) {
+    return undefined;
+  }
+  if (NOT_INCLUDED.test(startSegment) || (INCLUDED.test(endSegment) && !NOT_INCLUDED.test(endSegment))) {
+    return fail("The owner review did not state the inclusive start and exclusive end of the date-time window.");
+  }
+  return INCLUDED.test(startSegment) || /\bat or after\b/iu.test(startSegment) ? pass() : undefined;
+}
+
 function instantWording(
   terms: SelectionReviewTerms | undefined,
   witness: readonly Evidence[],
@@ -907,9 +967,15 @@ function instantWording(
     const order = compareConsentTimes(match.value, bound, "date-time");
     return order !== undefined && order !== 0;
   });
-  return misstated
-    ? fail("The displayed date-time bound differs from the exact approved instant.")
-    : checkTemporalWording(text, witness, expected, INSTANT_CONTRADICTIONS, [INSTANT_MEANING]);
+  if (misstated) {
+    return fail("The displayed date-time bound differs from the exact approved instant.");
+  }
+  const exact = checkTemporalWording(text, witness, expected, INSTANT_CONTRADICTIONS, [INSTANT_MEANING]);
+  if (!(isUndecidedOutcome(exact) && text)) {
+    return exact;
+  }
+  const reading = readInstantBounds(text, expected.includes(INSTANT_MEANING));
+  return reading?.outcome === "pass" ? pass(witness) : (reading ?? exact);
 }
 
 async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
@@ -925,6 +991,9 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
     return result.verdict;
   }
   const grant = grantFrom(result.decision);
+  if (result.review && grant === undefined && acceptedOutcome(result.decision.outcome)) {
+    return notRun(reason.fixture("independent-selection-readback", "Requires an independent read of the issued grant."));
+  }
   const expectedTime = { field: FIXTURE.instantField, type: "date-time", ...INSTANT_RANGE };
   const matchesWindow = (streams: unknown) => {
     const row = singleStream(streams);
@@ -942,11 +1011,15 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
   }
 
   const { shown, artifact, revision } = result.review;
+  // Retained consent evidence is served on no ordinary product route, so this case does not require its read: the
+  // retained leg is the statement-scoped part of 7.2-14 (a signed statement closes it), never a copy of the grant.
+  // A target that does read it is still held to the exact bounds.
+  const { retained } = result.decision;
   const bindingFault = checkCapturedTerms(
     [
       ["approval artifact", artifact],
       ["review revision", revision],
-      ["retained consent evidence", result.decision.retained],
+      ...(retained ? [["retained consent evidence", retained] as const] : []),
     ],
     (terms) => matchesWindow(terms.streams),
     "the exact date-time field or bounds"
@@ -954,9 +1027,12 @@ async function instantReview(fixture: SelectionFixture): Promise<CaseVerdict> {
   if (bindingFault?.outcome === "fail") {
     return bindingFault;
   }
+  // The artifact preserves the bounds as terms (checked above); it need not carry an owner explanation of its own.
   const wording = [
     ["final review", shown, [INSTANT_MEANING, INSTANT_START, INSTANT_END]],
-    ["approval artifact", artifact, [INSTANT_START, INSTANT_END]],
+    ...(artifact?.timeExplanation === undefined
+      ? []
+      : [["approval artifact", artifact, [INSTANT_START, INSTANT_END]] as const]),
   ] as const;
   let missing: CaseVerdict | undefined = bindingFault;
   const witness = decisive(result.decision.outcome);
@@ -1312,9 +1388,16 @@ export const SELECTION_RESOLUTION_CASES = [
       }
       const { timeExplanation } = review.review.shown;
       const witness = decisive(review.submitted);
-      return meaning === null
-        ? checkTemporalWording(timeExplanation, witness, ["The date the source records."], [ownerEntered], [])
-        : checkTemporalWording(timeExplanation, witness, [meaning], []);
+      // Core 5.6-9 asks for the declared meaning and nothing else about the wording. The exact-line check stands; when
+      // it can only hand the wording to a person, the explanation is read by sentence for the meaning alone.
+      const expected = meaning ?? "The date the source records.";
+      const wrong = meaning === null ? [ownerEntered] : [];
+      const exact = checkTemporalWording(timeExplanation, witness, [expected], wrong, []);
+      if (!(isUndecidedOutcome(exact) && timeExplanation)) {
+        return exact;
+      }
+      const reading = readDateMeaning(timeExplanation, expected, wrong);
+      return reading.outcome === "pass" ? pass(witness) : reading.outcome === "fail" ? fail(reading.detail) : exact;
     }
   ),
   selectionCase(
@@ -1842,7 +1925,9 @@ export const SELECTION_RESOLUTION_CASES = [
   requiredRefusal(
     "declining-required-stream-refuses-detail",
     "An owner who keeps only the optional stream receives access_denied for the detail containing a declined required stream.",
-    { streams: [optional] }
+    { streams: [optional] },
+    false,
+    true
   ),
   selectionCase(
     "AS-53",
@@ -1914,6 +1999,7 @@ export const SELECTION_RESOLUTION_CASES = [
     "unmet-required-time-minimum-denies",
     "An owner selection excluding part of a required stream's minimum time window ends in access_denied.",
     { streams: [{ ...exactMinimum, timeRange: { ...MINIMUM_RANGE, since: "2026-01-11" } }] },
+    true,
     true
   ),
   selectionCase(
@@ -2305,7 +2391,7 @@ export const SELECTION_RESOLUTION_CASES = [
       };
       const request = detail([stream]);
       const chooseWindow = (timeRange: typeof instantMinimum) =>
-        select(fixture, request, { streams: [{ name: stream.name, fields: stream.fields, timeRange }] });
+        select(fixture, request, { streams: [{ name: stream.name, fields: stream.fields, timeRange }] }, undefined, false, true);
       const control = await finish(await chooseWindow(instantMinimum));
       if ("verdict" in control) {
         return control.verdict;

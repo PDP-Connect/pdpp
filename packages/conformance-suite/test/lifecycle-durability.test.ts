@@ -10,7 +10,11 @@ import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployme
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
-import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
+import {
+  HISTORY_LOSS_VARIANT,
+  labelHistoryLossVerdict,
+  LIFECYCLE_DURABILITY_CASES,
+} from "../src/tests/lifecycle-durability.ts";
 import { LIFECYCLE_ELECTION_CASES } from "../src/tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "../src/tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "../src/tests/lifecycle-issuance.ts";
@@ -109,6 +113,44 @@ for (const scenario of [
     assert.doesNotMatch(legacyDetail(defective), CASE_THREW);
   });
 }
+
+const D4_VARIANT_WORDS = "restored a backup taken before the grant ended; newest part of the history lost";
+
+it("the D4 history-loss record names its variant in plain words and is labelled an isolated control", async () => {
+  const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/D4-history-loss-pends-owner-action-and-fails-closed")
+  );
+  assert.ok(scenario);
+  assert.equal(HISTORY_LOSS_VARIANT.backup, D4_VARIANT_WORDS);
+  const normal = await runCase(scenario, makeContext(createTarget(), []));
+  assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
+  assert.match(normal.observation?.provenanceNote ?? "", /^Isolated control: restored a backup taken before the grant ended; newest part of the history lost\./u);
+  const defective = await runCase(scenario, makeContext(createTarget("forget-pending-delete"), []));
+  assert.equal(legacyOutcomeName(defective.outcome), "fail");
+  assert.match(legacyDetail(defective), new RegExp(`^Isolated control: ${D4_VARIANT_WORDS}\\.`, "u"));
+});
+
+it("labelling a history-loss verdict reaches each per-record verdict and leaves an undecided one alone", () => {
+  const labelled = labelHistoryLossVerdict(
+    {
+      outcome: "pass",
+      byRecord: {
+        "7-1739-3": { outcome: "pass" },
+        "7.23-5": { outcome: "fail", detail: "revived" },
+        "7.23-11": { outcome: "not-run", reason: { code: "fixture:x", text: "x" } },
+      },
+    } as never,
+    HISTORY_LOSS_VARIANT.backup
+  ) as unknown as {
+    observation: { provenanceNote: string };
+    byRecord: Record<string, { observation?: { provenanceNote: string }; detail?: string; outcome: string }>;
+  };
+  assert.match(labelled.observation.provenanceNote, /^Isolated control: restored a backup/u);
+  assert.match(labelled.byRecord["7-1739-3"]?.observation?.provenanceNote ?? "", /^Isolated control: restored a backup/u);
+  assert.match(labelled.byRecord["7.23-5"]?.detail ?? "", /^Isolated control: restored a backup.* revived$/u);
+  assert.equal(labelled.byRecord["7.23-11"]?.outcome, "not-run");
+  assert.equal("detail" in (labelled.byRecord["7.23-11"] ?? {}), false);
+});
 
 it("P1 does not treat a temporarily unavailable disposition read as a failed disposition", async () => {
   const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
@@ -796,4 +838,45 @@ it("a recovery that leaves the history not current is not verified and keeps its
     const rows = "evidence" in result ? (result.evidence ?? []) : [];
     assert.deepEqual(rows.filter((row) => !row.appended).slice(0, 4).map((row) => `${row.request.method} ${row.response.status}`), ["POST 503", "GET 200", "POST 200", "GET 200"], suffix);
   }
+});
+
+it("a server with no introspection cache passes the clock-rollback case on a refused revoked read, and fails when the read is served", async () => {
+  const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) => caseId.endsWith(CLOCK_ROLLBACK));
+  assert.ok(scenario);
+  const noCache = (serveAfterRewind: boolean) =>
+    withControl(undefined, ({ introspectionProbe, rsClock, read }) => {
+      assert.ok(introspectionProbe && rsClock && read);
+      let rewound = false;
+      // The stand-in's elapsed clock only moves when a case advances it; a deployed server's runs on between any two
+      // samples. Each sample here is one real millisecond later than the last, as the witness expects.
+      let sampled = 0;
+      const { cached: _cached, holdNextPositive: _held, ...direct } = introspectionProbe;
+      return {
+        rsClock: {
+          ...rsClock,
+          async rewindWallBy(milliseconds: number) {
+            await rsClock.rewindWallBy(milliseconds);
+            rewound = true;
+          },
+          async sample() {
+            const reading = await rsClock.sample();
+            sampled += 1;
+            return reading && { ...reading, elapsedMs: reading.elapsedMs + sampled };
+          },
+        },
+        introspectionProbe: {
+          ...direct,
+          // The stand-in's own probe read warms and serves from a positive cache. A server with none establishes status
+          // on each read, which is the fixture's plain `read`.
+          read: async (token: string) => {
+            const status = rewound && serveAfterRewind ? 200 : await read(token);
+            return { status, authorized: status === 200 };
+          },
+        },
+      };
+    });
+  const clean = await runCase(scenario, makeContext(noCache(false), []));
+  assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
+  const served = await runCase(scenario, makeContext(noCache(true), []));
+  assert.equal(legacyOutcomeName(served.outcome), "fail", legacyDetail(served));
 });

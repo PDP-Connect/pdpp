@@ -150,6 +150,38 @@ test("a changed retained client display fails only the records that read it", as
   assert.match(found["6.R1053-2"]?.detail ?? "", /retained client claims: observed \["Another claim\."\], expected/u);
 });
 
+const nameOnly = (display: Readonly<Record<string, unknown>> | undefined): { clientDisplay?: Record<string, unknown> } =>
+  display ? { clientDisplay: { name: display.name } } : {};
+
+test("AS-7c binds the client display the page rendered: a page that rendered no policy or terms link is not owed one", async () => {
+  const noLinks = (review: AuthorizationReview): AuthorizationReview => ({
+    ...review,
+    ...(review.shown ? { shown: { ...review.shown, ...nameOnly(review.shown.clientDisplay) } } : {}),
+    ...(review.artifact ? { artifact: { ...review.artifact, ...nameOnly(review.artifact.clientDisplay) } } : {}),
+    retained: async () => {
+      const kept = await review.retained();
+      return kept && { ...kept, ...nameOnly(kept.clientDisplay) };
+    },
+  });
+  const found = await judged(noLinks);
+  assert.equal(found["AS-7c"]?.outcome, "pass", found["AS-7c"]?.detail ?? "");
+  // A link the artifact kept that the page never showed is still a difference.
+  const extra = await judged((review) => {
+    const base = noLinks(review);
+    return base.artifact
+      ? {
+          ...base,
+          artifact: {
+            ...base.artifact,
+            clientDisplay: { ...base.artifact.clientDisplay, policy_uri: "https://client.conformance.invalid/privacy" },
+          },
+        }
+      : base;
+  });
+  assert.equal(extra["AS-7c"]?.outcome, "fail");
+  assert.match(extra["AS-7c"]?.detail ?? "", /artifact client display/u);
+});
+
 test("verdictOver names each failed condition with the value seen beside the value expected", () => {
   const verdict = verdictOver(
     "source",
@@ -305,6 +337,29 @@ test("6.R1299-1: a negated or deferred binding sentence is not the deletion stat
       )
     ),
     "affirmative"
+  );
+  // The sentence Core 1299 uses, as a single sentence.
+  assert.equal(
+    deletionInstructionWording(
+      rows(
+        "If the app offers deletion, choosing it inside the app binds the app at once as an instruction, but it is not instant physical deletion."
+      )
+    ),
+    "affirmative"
+  );
+  assert.equal(
+    deletionInstructionWording(
+      rows(
+        "If the app offers deletion, choosing it inside the app does not bind the app at once as an instruction, but it is not instant physical deletion."
+      )
+    ),
+    "contradiction"
+  );
+  assert.equal(
+    deletionInstructionWording(
+      rows("If the app offers deletion, choosing it inside the app binds the app at once as an instruction.")
+    ),
+    "review"
   );
   assert.equal(deletionInstructionWording(rows("Deleting inside it binds the app at once.")), "review");
   assert.equal(deletionInstructionWording([]), "missing");

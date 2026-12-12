@@ -173,7 +173,7 @@ test("the retention-form refusal is Not verified when the P7D control is refused
   }
 });
 
-test("AS-12 is Not verified when the valid view is not admitted, and fails when the outside view is", async () => {
+test("AS-12 is Not verified when the valid view is not admitted, and is not failed by admitting the outside suggestion", async () => {
   const run = (admit: (document: unknown) => "accepted" | "rejected", read: unknown) =>
     authorizationCase("AS-12/authorization-family-declared-view-field-membership").run({
       declarations: {
@@ -189,37 +189,29 @@ test("AS-12 is Not verified when the valid view is not admitted, and fails when 
     JSON.stringify(refusesAll)
   );
   const admitsOutside = await run((document) => (view(document) === "outside" ? "accepted" : "rejected"), undefined);
-  assert.ok("outcome" in admitsOutside && admitsOutside.outcome === "fail", JSON.stringify(admitsOutside));
+  assert.ok("outcome" in admitsOutside && admitsOutside.outcome === "not-run", JSON.stringify(admitsOutside));
 });
 
-test("AS-12 admits the control and the outside view at one declaration_version and judges only the view", async () => {
+test("AS-12 admits the control and the outside view at one declaration_version and judges only the admission", async () => {
   const versions: unknown[] = [];
-  const stored = new Map<string, unknown>();
   const run = (admitOutside: boolean) =>
     authorizationCase("AS-12/authorization-family-declared-view-field-membership").run({
       declarations: {
         admit: (document: { declaration_version?: unknown }) => {
           versions.push(document.declaration_version);
           const outside = JSON.stringify(document).includes('"fields":["outside"]');
-          if (outside && !admitOutside) {
-            return Promise.resolve("rejected" as const);
-          }
-          stored.set(String(document.declaration_version), document);
-          return Promise.resolve("accepted" as const);
+          return Promise.resolve(outside && !admitOutside ? ("rejected" as const) : ("accepted" as const));
         },
-        // The served document keeps the views and differs elsewhere: Core binds only the view here.
-        read: (_source: string, version: string) => {
-          const document = stored.get(version) as { streams?: unknown[] } | undefined;
-          return Promise.resolve(document === undefined ? undefined : { ...document, extra_member: true });
-        },
+        // A target that serves no readback for a source it did not boot with (the Vana kit's reader): no streams, no views.
+        read: () => Promise.resolve({ source: { id: "urn:conformance:source:admission" }, streams: [] }),
       },
     } as unknown as Family);
   const conforming = await run(false);
   assert.ok("outcome" in conforming && conforming.outcome === "pass", JSON.stringify(conforming));
   assert.equal(new Set(versions).size, 1);
-  stored.clear();
-  const faulty = await run(true);
-  assert.ok("outcome" in faulty && faulty.outcome === "fail", JSON.stringify(faulty));
+  // Core 916: admitting the publisher's suggestion is not a violation, and shows no view the AS defined.
+  const advisory = await run(true);
+  assert.ok("outcome" in advisory && advisory.outcome === "not-run", JSON.stringify(advisory));
 });
 
 /** A legacy selection fixture: the control is refused, and each variant is answered by `variant`. */

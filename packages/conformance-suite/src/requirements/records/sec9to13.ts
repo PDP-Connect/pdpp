@@ -1341,7 +1341,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2777,
+      condition: "The AS MAY also end a grant for a security reason",
+      capability: "security-ending",
+    },
     text: "On security revocation, shows the owner the ending and its reason and offers the disposition.",
   },
   {
@@ -1391,7 +1396,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 942,
+      condition: "When retrieving a declaration",
+      capability: "declaration-retrieval",
+    },
     text: "Retrieves declarations over HTTPS without ambient credentials.",
   },
   {
@@ -1401,7 +1411,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 942,
+      condition: "When retrieving a declaration",
+      capability: "declaration-retrieval",
+    },
     text: "Validates every redirect and final URL against its accepted pointer and network policy.",
   },
   {
@@ -1411,7 +1426,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 942,
+      condition: "When retrieving a declaration",
+      capability: "declaration-retrieval",
+    },
     text: "Validates the destination immediately before each connection and connects only to that validated address.",
   },
   {
@@ -1421,7 +1441,12 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 942,
+      condition: "When retrieving a declaration",
+      capability: "declaration-retrieval",
+    },
     text: "Rejects automatic remote-schema retrieval and fails closed on any failed check, as Section 5 requires.",
   },
   {
@@ -2212,7 +2237,13 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2234,
+      capability: "owner-current-capability-filters",
+      condition:
+        "Owner-token current-capability reads MAY accept exact filters on declared top-level scalar fields and range filters explicitly declared by current serving metadata",
+    },
     text: "Applies the same rules to owner-token range filters on `date` and `date-time` fields, using the declared format.",
   },
   {
@@ -2427,7 +2458,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2607, condition: "Delivers an `evidence` item" },
     text: "Delivers an `evidence` item only when it implements the item's type, the proof is valid over the served values and authenticates the attester, the item's record binding verifies for the caller, and the item does not widen the disclosure.",
   },
   {
@@ -2447,7 +2478,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2607, condition: "Delivers an `evidence` item" },
     text: "Adds no member to an item, delivers no item with an unresolved local reference, never passes an unchecked item through, and marks no item as verified or unverified.",
   },
   {
@@ -2467,7 +2498,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2607, condition: "Delivers evidence on owner-token reads" },
     text: "Delivers evidence on owner-token reads only for types whose profile supports them.",
   },
   {
@@ -2477,7 +2508,9 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    // A processing permission or credential exists only for a detail that carries one (Core 2552, the condition its
+    // sibling records state); an AS whose metadata advertises none issues neither, so there is nothing to mistake for read authority.
+    trigger: { kind: "core-condition", coreLine: 2552, condition: "For a detail that carries a processing permission" },
     text: "Never treats `processing_permissions` or a processing credential as read authority.",
   },
   {
@@ -3749,7 +3782,13 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    // The P7 row's own premise (Core 2673: the AS ends a grant because the client is compromised) is the optional ending of 2777.
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2777,
+      condition: "The AS MAY also end a grant for a security reason",
+      capability: "security-ending",
+    },
     text: "The owner surface shows the ending and its reason and offers the disposition.",
   },
   {
@@ -3759,7 +3798,13 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "isolated-control",
-    trigger: { kind: "unconditional" },
+    // The P7 row's own premise (Core 2673: the AS ends a grant because the client is compromised) is the optional ending of 2777.
+    trigger: {
+      kind: "optional-capability",
+      coreLine: 2777,
+      condition: "The AS MAY also end a grant for a security reason",
+      capability: "security-ending",
+    },
     text: "Choosing `delete` makes the answer `erase`.",
   },
   {

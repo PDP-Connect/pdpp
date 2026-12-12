@@ -2233,7 +2233,10 @@ export function judgeRefusals(
         );
       }
     } else if (publicOnly) {
-      parts.push({ outcome: "not-run" as const, reason: reason.fixture("public-capability-probe", NO_PUBLIC_PROBE) });
+      // The declaration-dependent requests are not this record's evidence; its own public probes, when the case sends any, are.
+      if (own.length === 0) {
+        parts.push({ outcome: "not-run" as const, reason: reason.fixture("public-capability-probe", NO_PUBLIC_PROBE) });
+      }
     } else {
       parts.push(
         deferralOutcome(
@@ -2281,7 +2284,9 @@ export function shapeCase(
    */
   declarationDependent: readonly DeclarationProbe[] = [],
   /** The records that take public-validation evidence only: a request only the declaration makes invalid never decides them under per-owner acceptance. */
-  publicEvidenceOnly: readonly string[] = []
+  publicEvidenceOnly: readonly string[] = [],
+  /** Records judged from their own exchanges, beside the request decisions above; a record named here is not bound to requests. */
+  additional?: (family: AuthorizationFamily) => Promise<Readonly<Record<string, AssertionOutcome>>>
 ) {
   const testCase = defineAuthorizationCase(ids, slug, async (family) => {
     const controls = typeof controlInput === "function" ? await controlInput(family) : controlInput;
@@ -2405,7 +2410,7 @@ export function shapeCase(
         ];
       })
     );
-    const byRecord = Object.fromEntries(entries);
+    const byRecord = { ...Object.fromEntries(entries), ...(await additional?.(family)) };
     return { byRecord };
   });
   return bindings

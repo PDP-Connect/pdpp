@@ -16,6 +16,7 @@ import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
+import { declarationFor } from "../requirements/declared-outcomes.ts";
 import { issue, stage } from "./authorization-family-grants.ts";
 import {
   acceptanceOutcome,
@@ -44,6 +45,19 @@ import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./aut
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { renderedConsentText } from "./consent-artifact.ts";
 import { DATE_RANGE, INSTANT_RANGE, ORDINARY_INSTANT_RANGE } from "./selection-request-shape.ts";
+
+const RETRIEVAL_RECORD_IDS = [
+  "AS-48a",
+  "AS-48b",
+  "AS-48c",
+  "AS-48d",
+  "5.R942-1",
+  "5.R942-2",
+  "5.R942-3a",
+  "5.R942-3b",
+  "5.R944-1",
+  "5.R944-2",
+] as const;
 
 async function absentIdentifierElection(
   family: AuthorizationFamily,
@@ -599,7 +613,6 @@ export const AUTHORIZATION_ADMISSION_CASES = [
       family.declarations,
       reason.control("declarations", "Operator declaration admission control")
     );
-    const read = readBack(registry);
     // Both documents carry the same fresh declaration_version, so the view field is the only member that differs.
     // The out-of-schema document goes first: a refused revision leaves its version free for the control.
     const withView = (field: string) => ({
@@ -609,30 +622,42 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     });
     const outside = await registry.admit(withView("outside"));
     const valid = await registry.admit(withView("title"));
-    // Only the view is compared: Core does not bind the rest of the served document to the submitted one here.
-    const served = record(await read(source.id, "view-field-membership"));
-    const servedStream = Array.isArray(served.streams) ? record(served.streams[0]) : {};
-    const retained = isDeepStrictEqual(servedStream.views, withView("title").streams[0]?.views);
-    // AS-12 is a refusal duty: an admitted out-of-schema view breaks it whatever the control did. A valid view that
-    // is not admitted and read back unchanged shows no refusal that the missing field caused.
+    // Core 916 makes a declared view a publisher's suggestion, and Core 2525 forbids only the AS defining a view with
+    // fields absent from the schema. Core lists the declarations an AS must reject (required, display.fields, time
+    // fields) and a view is not among them. Admitting the suggestion therefore breaks nothing: an AS that keeps the
+    // document as accepted (5.10-4 requires it) and defines no such view conforms. Whether it defines one is judged on
+    // the views it publishes and resolves (AS-12/view-within-declared-schema), not on admission, so this case reaches a
+    // verdict only when the target refuses the suggestion.
     if (outside === "accepted") {
-      return observed("Declaration admission", false, "", "A view naming a field absent from the schema was admitted.");
+      return {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "owner-view-definition",
+          "The target admitted the out-of-schema view as a publisher's suggestion, which Core 916 permits. Admission shows no view defined by the AS; the AS-12 duty is judged on its published and resolved views."
+        ),
+      };
     }
-    if (valid !== "accepted" || !retained) {
-      const detail = `A valid view the target admits and reads back unchanged: the control was ${valid}${valid === "accepted" ? " but read back changed" : ""}, so the refusal of the out-of-schema view cannot be attributed to its missing field`;
-      return valid === "accepted"
-        ? { outcome: "not-run", reason: reason.fixture("retained-declaration-readback", detail) }
-        : { outcome: "inconclusive", reason: reason.rerun(detail) };
+    // The control differs from the refused document only in the view's field, so its admission is what attributes the
+    // refusal to that field. Its readback is not part of this duty: a target may serve no readback for a source it did
+    // not boot with (the Vana kit's reader reports none), and retention of an accepted revision is judged by 5.10-4.
+    if (valid !== "accepted") {
+      return {
+        outcome: "inconclusive",
+        reason: reason.rerun(
+          `A valid view the target admits: the control was ${valid}, so the refusal of the out-of-schema view cannot be attributed to its missing field`
+        ),
+      };
     }
     return observed(
-      "Declaration acceptance and readback",
+      "Declaration admission of a view naming a field outside the schema",
       outside === "rejected",
-      "The valid view was retained, and a view naming a nonexistent field was refused.",
+      "A view naming a nonexistent field was refused, and the same declaration with a view naming a schema field was admitted.",
       `A view naming a field absent from the schema was answered ${outside}, not refused.`
     );
   }),
 
-  defineAuthorizationCase(
+  {
+    ...defineAuthorizationCase(
     ["AS-21a", "AS-21b", "7-1477-0", "7-1477-1", "7-1477-2"],
     "invalid-persisted-state-fails-closed",
     async (family) => {
@@ -650,34 +675,86 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         text(before.body.access_token),
         reason.fixture("issued-grant-observation", "Previously issued access token")
       );
-      const { active } = record(await introspect(previous));
-      const wrongVersion = await load({ version: "unsupported", grants: [before.grant] });
-      const blockedRoutes = await client.submit([selection()]);
-      const route = await restoredRouteDecision(blockedRoutes);
-      const blockedRead = record(await introspect(previous)).active;
-      const wrongShape = await load({ version: "0.1", grants: "malformed" });
-      const recovered = await load({ version: "0.1", grants: [] });
-      const fresh = await issue(family, selection());
+      // The exchanges made from here on (the introspections, the fresh authorization, and the target's answers while it
+      // started on the damaged store) are the ones the verdict rests on.
+      const { active } = record(await decidingRun(() => introspect(previous)));
+      const wrongVersion = await decidingRun(() => load({ version: "unsupported", grants: [before.grant] }));
+      // A target that refuses by not serving gives no route or introspection to probe: nothing was introspected or
+      // handled, and its own diagnostic says the state was refused.
+      const noService = typeof wrongVersion === "object";
+      const route = noService
+        ? undefined
+        : await restoredRouteDecision(await decidingRun(() => client.submit([selection()])));
+      const blockedRead = noService ? false : record(await decidingRun(() => introspect(previous))).active;
+      const wrongShape = await decidingRun(() => load({ version: "0.1", grants: "malformed" }));
+      const recovered = await decidingRun(() => load({ version: "0.1", grants: [] }));
+      const afterRecovery = record(await decidingRun(() => introspect(previous))).active;
+      const fresh = await decidingRun(() => issue(family, selection()));
+      const refused = (loaded: boolean | { readonly diagnostic: string }) => loaded !== true;
+      const diagnostics = [wrongVersion, wrongShape]
+        .flatMap((loaded) => (typeof loaded === "object" ? [loaded.diagnostic] : []))
+        .join(" | ");
       const verdict = observed(
         "Restored authorization state, request handling and introspection",
         active === true &&
-          !wrongVersion &&
-          route.decision !== "accepted" &&
+          refused(wrongVersion) &&
+          route?.decision !== "accepted" &&
           blockedRead === false &&
-          !wrongShape &&
-          recovered &&
-          record(await introspect(previous)).active === false &&
+          refused(wrongShape) &&
+          recovered === true &&
+          afterRecovery === false &&
           fresh.response?.status === 200 &&
           fresh.grant.grant_id !== before.grant.grant_id,
-        "Unsupported version and malformed state fail closed, and a clean replacement requires fresh consent.",
+        `Unsupported version and malformed state fail closed${diagnostics ? ` (target diagnostic: ${diagnostics})` : ""}, and a clean replacement requires fresh consent.`,
         "The AS used unsupported authorization facts or reconstructed authority without fresh consent."
       );
-      if (verdict.outcome === "pass" && (route.decision === "non-decision" || route.decision === "undecodable")) {
+      if (verdict.outcome === "pass" && route && (route.decision === "non-decision" || route.decision === "undecodable")) {
         return { outcome: "inconclusive" as const, reason: reason.rerun(route.lacks) };
       }
-      return verdict;
+      // Core 1477: the reader MUST NOT rebuild a missing binding fact from current configuration. The control is the
+      // grant just issued and read as active; its stored copy then loses the client binding while the configuration
+      // (which still names the client) is untouched. A reader that rebuilt the fact would keep honouring the token.
+      const dropBinding = family.controls?.loadStateMissingBindingFact;
+      const rebuilt: AssertionOutcome = dropBinding
+        ? await (async () => {
+            const issued = requiredObservation(
+              text(fresh.body.access_token),
+              reason.fixture("issued-grant-observation", "Freshly issued access token")
+            );
+            const activeBefore = record(await decidingRun(() => introspect(issued))).active === true;
+            const grantId = requiredObservation(
+              text(fresh.grant.grant_id),
+              reason.fixture("issued-grant-observation", "Freshly issued grant id")
+            );
+            const loaded = await decidingRun(() => dropBinding(grantId));
+            const stillActive =
+              typeof loaded === "object" ? false : record(await decidingRun(() => introspect(issued))).active === true;
+            const kept = await decidingRun(() => load({ version: "0.1", grants: [] }));
+            return observed(
+              "The grant's introspection before and after its stored binding fact was removed",
+              activeBefore && !stillActive && kept === true,
+              `With the client still named by the configuration, the stored grant without its client binding was ${
+                typeof loaded === "object"
+                  ? `refused: the server did not serve it (target diagnostic: ${loaded.diagnostic})`
+                  : "not honoured: its token was no longer active"
+              }, where the same grant was active before.`,
+              activeBefore
+                ? "The token of a grant whose stored copy lost its client binding stayed active: the binding was rebuilt from configuration."
+                : "The control grant was not active before its binding fact was removed, so the change cannot be attributed."
+            );
+          })()
+        : {
+            outcome: "not-run" as const,
+            reason: reason.control(
+              "controls.loadStateMissingBindingFact",
+              "A control that removes the client binding from one stored grant while the configuration still names the client"
+            ),
+          };
+      return { byRecord: { "AS-21a": verdict, "AS-21b": verdict, "7-1477-0": verdict, "7-1477-1": rebuilt, "7-1477-2": verdict } };
     }
   ),
+    verdict: "per-record" as const,
+  },
 
   defineAuthorizationCase(
     ["AS-22a", "AS-22b", "5.R798-2"],
@@ -1082,23 +1159,42 @@ export const AUTHORIZATION_ADMISSION_CASES = [
   processingAuthority,
 
   defineAuthorizationCase(
-    ["AS-48a", "AS-48b", "AS-48c", "AS-48d", "5.R942-1", "5.R942-2", "5.R942-3a", "5.R942-3b", "5.R944-1", "5.R944-2"],
+    RETRIEVAL_RECORD_IDS,
     "retrieval-policy-audit",
-    async (family) => {
+    async (family, context) => {
+      // A target that retrieves no declaration from a pointer (Core 942, "When retrieving a declaration") has no
+      // retrieval to audit. Its sourced declaration of that stands for every record here, but a retrieval control the
+      // family does expose is still observed: a declaration cannot suppress a run the suite can witness.
+      const declaredOut: Record<string, AssertionOutcome> = {};
+      if (!family.declarations?.fetch) {
+        for (const id of RETRIEVAL_RECORD_IDS) {
+          const planned = declarationFor(requirementRecord(id), context?.declarations);
+          if (planned?.kind === "not-applicable") {
+            declaredOut[id] = { outcome: "not-applicable", condition: planned.condition, evidence: planned.evidence };
+          }
+        }
+      }
+      if (RETRIEVAL_RECORD_IDS.every((id) => id in declaredOut)) {
+        return { byRecord: declaredOut };
+      }
       const registry = requiredObservation(
         family.declarations,
         reason.control("declarations", "Declaration retrieval and address-policy audit")
       );
+      const fetchTrace = requiredObservation(
+        registry.fetch,
+        reason.control("declarations.fetch", "Declaration retrieval and address-policy audit")
+      );
       const allowed = requiredObservation(
-        await registry.fetch("accepted-pointer"),
+        await fetchTrace("accepted-pointer"),
         reason.fixture("declaration-retrieval-traces", "Accepted HTTPS declaration capture")
       );
       const outside = requiredObservation(
-        await registry.fetch("redirect-outside-policy"),
+        await fetchTrace("redirect-outside-policy"),
         reason.fixture("declaration-retrieval-traces", "Out-of-policy redirect capture")
       );
       const remote = requiredObservation(
-        await registry.fetch("remote-schema-reference"),
+        await fetchTrace("remote-schema-reference"),
         reason.fixture("declaration-retrieval-traces", "Remote schema refusal capture")
       );
       const traces = [allowed, outside, remote];
@@ -1266,7 +1362,8 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         outcome: "inconclusive" as const,
         reason: reason.rerun("Terminal decisions that distinguish hosted identity refusal from local policy denial."),
       };
-      if (invalidReason === "invalid_client" && policyDenial(policyReason)) {
+      // Core 1023 and item 50 name no error code for the identity refusal: it is any refusal that is not the policy denial.
+      if (invalidReason !== undefined && !policyDenial(invalidReason) && policyDenial(policyReason)) {
         distinguished = observed(
           evidenceSource,
           true,

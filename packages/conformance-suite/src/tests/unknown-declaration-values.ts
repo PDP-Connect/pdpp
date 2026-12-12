@@ -80,6 +80,12 @@ export const SEMANTIC_OR_KIND_TRIGGER = {
   condition: "an unrecognized stream semantic as `append_only` or `mutable_state`, or an unrecognized grant `source.kind`",
 } as const;
 
+/** Core 1112's own words for the 6.7-3 duty: it binds a resource server only when a grant carries such a kind. */
+export const UNRECOGNIZED_SOURCE_KIND_TRIGGER = {
+  coreLine: 1112,
+  condition: "an unrecognized grant `source.kind`",
+} as const;
+
 /** The legacy case's verdict for what the admission probes showed. */
 export function unknownValuesVerdict(found: UnknownValueRefusals, trigger: CoreCondition): CaseVerdict {
   switch (found.kind) {

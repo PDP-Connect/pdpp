@@ -84,9 +84,35 @@ export interface AuthorizationReview {
     readonly approve: (session: string, revision: string) => Promise<boolean>;
   };
   readonly retained: () => Promise<AuthorizationReviewTerms | null>;
+  /**
+   * The declaration display values the approval's retained consent evidence recorded, each with its member, the
+   * language the AS attributed and its exact text, read back through an owner route after the approval. Null when
+   * the evidence could not be read; omit the member when the target offers no such read. The earlier-step case reads
+   * this in place of `retained`, which carries whole review terms the read does not supply.
+   */
+  readonly retainedDisplay?: () => Promise<readonly DeclarationLabel[] | null>;
   readonly revision: string;
   /** A missing disclosureStatements projection means it was not observed. An empty array records an observed absence. */
   readonly shown: AuthorizationReviewTerms | null;
+}
+
+/** What one approval resolved against and retained: the same snapshot when the versions and the review digests agree. */
+export interface DeclarationSnapshotEvidence {
+  readonly grant: {
+    readonly digest: string;
+    readonly reviewDigest: string;
+    readonly sourceId: string;
+    readonly version: string;
+  };
+  /** The review the owner approved; `version` is null when the target did not observe it on that review. */
+  readonly resolution: { readonly reviewDigest: string; readonly version: string | null };
+}
+
+/** The persisted-state reader refused the state by not serving, and the target's own operator log said why. */
+export interface PersistedStateRefusal {
+  readonly refusedToServe: true;
+  /** The target's own diagnostic line, as its operator log carried it. */
+  readonly diagnostic: string;
 }
 
 export interface AuthorizationControls extends FamilyControls {
@@ -111,8 +137,19 @@ export interface AuthorizationControls extends FamilyControls {
   readonly identityClient?: (state: IdentityState) => Promise<IdentityClient | null>;
   /** Independently supplied identifier selected by the owner for this client, when observable. */
   readonly identifierForElection?: (clientId: string) => Promise<string | null>;
-  /** Replace the synthetic persisted state and report whether its reader accepted it. */
-  readonly loadAuthorizationState: (state: unknown) => Promise<boolean>;
+  /**
+   * Replace the synthetic persisted state and report whether its reader accepted it. A target whose reader refuses by
+   * not coming up at all (there is then nothing to send a request to) answers with the refusal, naming the diagnostic
+   * its own operator log gave. A refusal to serve is not an outage: the target must have said why.
+   */
+  readonly loadAuthorizationState: (state: unknown) => Promise<boolean | PersistedStateRefusal>;
+  /**
+   * Take the fact that binds one issued grant to its client out of the stored copy of that grant, leave the deployment's
+   * current configuration as it is (it still names the client), start the server on that state, and report whether the
+   * reader accepted it, as `loadAuthorizationState` does. The grant was issued through the ordinary routes first. A target
+   * without it leaves the duty not to rebuild a missing binding fact from configuration (Core 1477) Not run.
+   */
+  readonly loadStateMissingBindingFact?: (grantId: string) => Promise<boolean | PersistedStateRefusal>;
   /** Changes synthetic eligibility without publishing public capabilities. */
   readonly publishNextDeclaration: () => Promise<{ readonly version: string; readonly addedField: string }>;
   /**
@@ -237,6 +274,13 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
    * 1222). Omit it when the target has no such entry; the answer then stays unsettled and acceptance is as declared.
    */
   readonly publicDeclaration?: (stream: string) => Promise<Response>;
+  /**
+   * The declaration snapshot behind one approved authorization, read through the target's ordinary routes. `grantId` is the
+   * grant the approval issued and `reviewDigest` the digest of the review the owner approved. The target answers with what
+   * the review resolved the selection against and what the grant's retained consent evidence recorded; the suite compares
+   * them (Core 2515, item 2). Null when the target could not read the retained evidence. Omit it when the target has no such read.
+   */
+  readonly declarationSnapshots?: (grantId: string, reviewDigest: string) => Promise<DeclarationSnapshotEvidence | null>;
   readonly declarations?: {
     readonly admit: (document: unknown, protectedResource?: string) => Promise<"accepted" | "rejected" | "violation">;
     /**
@@ -260,7 +304,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
      * membership, 5.10-4 equivocation) require it and are Not run without it. It never stands in for an input.
      */
     readonly read?: (source: string, revision: string) => Promise<unknown>;
-    readonly fetch: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
+    /** Offered only by a target whose AS retrieves declarations from a pointer; a target that retrieves none omits it. */
+    readonly fetch?: (scenario: DeclarationFetchScenario) => Promise<DeclarationFetchTrace | null>;
   };
   /**
    * What the target claims about the deployment under assessment, and where the claim comes
@@ -437,7 +482,7 @@ export const AUTHORIZATION_FAULTS = [
   "AS-30d",
   "AS-30e",
   "AS-31a",
-  "AS-46a",
+  "AS-46c",
   "7.15-10",
   "7.12-1",
   "7.12-2",
@@ -507,6 +552,8 @@ export const AUTHORIZATION_FAULTS = [
   "7-1379-5",
   "7-1379-7",
   "6.R1032-1",
+  "6.R1033-1-m",
+  "6.R1033-2",
   "6.1-7",
   "6.1-12",
   "6.L1032-1",

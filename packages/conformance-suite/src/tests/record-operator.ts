@@ -138,7 +138,8 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
   const result = await fixture.write(duplicate);
   const after = await read.detail("original");
   const delta = await read.sync(baseline.checkpoint);
-  evidence.push(after.evidence, delta.evidence);
+  const reopened = await read.sync("beginning");
+  evidence.push(after.evidence, delta.evidence, reopened.evidence);
   const closed = terminal(delta);
   const retained = matchesStored(after, fixture, original);
   const storedEvidence = [before.evidence, after.evidence];
@@ -148,7 +149,7 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
   const stored = isNonDecision(after.status)
     ? inconclusive("A decided readback of the original record after the duplicate.", storedEvidence)
     : storedDecision;
-  const historyVerdict = duplicateHistoryVerdict(opened, delta);
+  const historyVerdict = duplicateHistoryVerdict(opened, delta, reopened, original.key);
   const byRecord = { "4.2-1a": duplicatePreservationVerdict(stored, historyVerdict), "4.2-1b": historyVerdict };
   const expected = variant === "retry" ? ["accepted", "duplicate"] : ["conflict"];
   if (!expected.includes(result)) {
@@ -164,23 +165,37 @@ async function checkDuplicate(context: CaseContext, variant: "retry" | "conflict
 }
 
 /**
- * Whether the duplicate left a change-history event. Only the product's own sync answer decides: a delta from the
- * pre-duplicate checkpoint that carries a record is an event, and fails. Core names no HTTP surface for stored versions
- * or for history written outside the sync stream, so the fixture's durable counts never decide (they are the adapter's
- * claim, not an answer); with no event visible the "no version or change-history event" leg is not run, with its reason.
+ * Whether the duplicate left a change-history event or a version. Core 292 makes `changes_since` the protocol surface of
+ * the change history ("an implementation detail ... The change history is not exposed as a separate stream"), and Core 274
+ * names what a duplicate leaves there: "A duplicate produces no `changes_since` result; the existing record still appears
+ * in a session that starts from `beginning`." Both are the product's own answers: a delta from the pre-duplicate checkpoint
+ * that carries a record is an event and fails; an empty completed delta, with a fresh session from `beginning` that still
+ * serves the one existing record, is the observable of no new version or event. Whether that record kept its data and
+ * `emitted_at` is the other duty of the sentence and is judged by the owner readback. The fixture's durable counts never
+ * decide (they are the adapter's claim, not an answer).
  */
-function duplicateHistoryVerdict(opened: PdppResponse, delta: PdppResponse): CaseVerdict {
-  const evidence = [opened.evidence, delta.evidence];
-  if (terminal(delta)?.records.length) {
+function duplicateHistoryVerdict(
+  opened: PdppResponse,
+  delta: PdppResponse,
+  reopened: PdppResponse,
+  key: unknown
+): CaseVerdict {
+  const evidence = [opened.evidence, delta.evidence, reopened.evidence];
+  const closed = terminal(delta);
+  if (closed?.records.length) {
     return fail("The duplicate produced a sync event.", evidence);
   }
-  return notRun(
-    reason.fixture(
-      "version-and-history-over-http",
-      "A product answer that shows whether the duplicate created a stored version or a change-history event outside the sync stream. Core names no HTTP surface for either, so only the absence of a sync event is observed."
-    ),
-    evidence
-  );
+  const session = terminal(reopened);
+  if (!(closed && session)) {
+    return inconclusive(
+      "A completed changes_since session after the duplicate and a completed session from beginning.",
+      evidence
+    );
+  }
+  const [only] = session.records;
+  return session.records.length === 1 && only !== undefined && only.id === key && only.deleted !== true
+    ? pass(evidence)
+    : fail("A session from beginning after the duplicate did not serve the one existing record.", evidence);
 }
 
 /** An interrupted read, lost fixture authority or allowed retention expiry cannot prove a producer mutation. */
@@ -632,6 +647,72 @@ function checkWindowExitDelta(
       );
 }
 
+/**
+ * The state a previously usable horizon needs is lost by restoring a whole-store copy taken before the horizon's records
+ * were written (Core 315, 321, 2599). The restored store never held that horizon, so the checkpoint names history it
+ * does not have.
+ */
+/**
+ * An owner sync checkpoint, presented after the operator's whole-store restore removed the history it names, is refused
+ * as 410 cursor_expired, while the same checkpoint resumed before the restore (Core 315, 321, 2599).
+ *
+ * The 410 is produced by controlled history loss (isolated control). A server that keeps its history does not expire
+ * a checkpoint by age, and no ordinary route makes the horizon unavailable on the reference store: deleting the
+ * connection answers instance_unavailable before any checkpoint check, and only an owner source reset erases history.
+ */
+export async function checkUnavailableHistory(context: CaseContext) {
+  const arranged = await openEmptyOperator(context, "mutable_state");
+  if (!arranged) {
+    return notRun(
+      reason.control(
+        "seed",
+        "Requires an independently observed empty mutable-state instance using the normal producer path."
+      )
+    );
+  }
+  const { fixture, read } = arranged;
+  const { wholeStore } = fixture;
+  if (!wholeStore) {
+    return notRun(
+      reason.control(
+        "restart",
+        "Losing history needs a whole-store backup taken before the checkpoint and restored afterwards; the deployment offers no such control. Partial history loss is not allowed under the restore ruling."
+      )
+    );
+  }
+  const backup = await arrange("copy the whole store", () => wholeStore.capture());
+  const original = sample(fixture.stream, "original");
+  if ((await arrange("insert the original record", () => fixture.write(original))) !== "accepted") {
+    return notRun(
+      reason.productAnswered("recordOperatorFixture.write", "The fixture did not accept its initial valid record.")
+    );
+  }
+  const opened = await read.sync("beginning");
+  const baseline = terminal(opened);
+  const evidence = [opened.evidence];
+  if (!baseline?.records.some((row) => row.id === original.key)) {
+    return inconclusive("A complete opening session that includes the record written after the copy.", evidence);
+  }
+  const usable = await read.sync(baseline.checkpoint);
+  evidence.push(usable.evidence);
+  if (!terminal(usable)) {
+    return inconclusive("A completed session from the checkpoint while its history was still held.", evidence);
+  }
+  await arrange("restore the whole store copy", () => wholeStore.restore(backup));
+  const lost = await read.sync(baseline.checkpoint);
+  evidence.push(lost.evidence);
+  if (isCursorExpired(lost)) {
+    return pass(evidence);
+  }
+  if (isNonDecision(lost.status)) {
+    return inconclusive(`HTTP ${lost.status} did not decide the checkpoint presented after the restore.`, evidence);
+  }
+  return fail(
+    "The checkpoint was accepted after the store lost the history it named, instead of returning 410 cursor_expired.",
+    evidence
+  );
+}
+
 export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-7/consent-time-update-outside-window-emits-tombstone",
@@ -739,14 +820,6 @@ export const RECORD_OPERATOR_CASES: readonly ConformanceCase[] = [
     clauseId: "4.4-7",
     observation: { kind: "adapter-observed" },
     assertion: "Losing the state needed for a previously usable horizon returns 410 cursor_expired.",
-    run: () =>
-      Promise.resolve(
-        notRun(
-          reason.control(
-            "restart",
-            "A whole-store backup taken before the checkpoint needs restart.backup at a chosen moment; the deployment offers no such control. Partial history loss is not allowed under the restore ruling."
-          )
-        )
-      ),
+    run: checkUnavailableHistory,
   },
 ];

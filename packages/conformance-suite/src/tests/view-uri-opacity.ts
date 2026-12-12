@@ -44,11 +44,18 @@ function missingPublishedViewRead(status: number, text: string, evidence?: reado
     : inconclusive(text, evidence);
 }
 
-/** `base` with a counter added until no published id equals it, so the candidate is unrecognized by construction. */
-function unpublished(base: string, publishedIds: readonly string[], contains = false): string {
-  const clash = (name: string) => publishedIds.some((id) => (contains ? name.includes(id) : name === id));
+/** Choose a finite, plain control that cannot contain any published identifier. */
+export function plainUnknownView(publishedIds: readonly string[]): string | null {
+  for (const candidate of ["unpublished-view", ..."abcdefghijklmnopqrstuvwxyz"]) {
+    if (!publishedIds.some((id) => candidate.includes(id))) return candidate;
+  }
+  return null;
+}
+
+/** Append a counter only to avoid an exact published identifier. */
+function unpublished(base: string, publishedIds: readonly string[]): string {
   let candidate = base;
-  for (let count = 2; clash(candidate); count += 1) {
+  for (let count = 2; publishedIds.includes(candidate); count += 1) {
     candidate = `${base}-${count}`;
   }
   return candidate;
@@ -117,7 +124,10 @@ export const VIEW_URI_RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       }
       // A refusal alone does not show the URI was opaque: a server that parsed it and rejected a part
       // answers with a structured 4xx too. An opaque server refuses a plain unknown id the same way.
-      const plain = unpublished("unpublished-view", publishedIds, true);
+      const plain = plainUnknownView(publishedIds);
+      if (!plain) {
+        return notRun(reason.fixture("plain-unknown-view", "No plain comparison can avoid the published view identifiers."), evidence);
+      }
       const plainResponse = await requestCore(adapter.baseUrl, recordsPath, {
         token: owner,
         query: { ...query, view: plain },

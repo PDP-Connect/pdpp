@@ -420,3 +420,53 @@ test("RS-9a is not a pass when the product rejects every list request, filtered 
   filterFixture(t, () => reply(400, INVALID_REQUEST));
   assert.notEqual(await rs9a(), "pass");
 });
+
+// Core 2234 covers every client-token request carrying a filter. A product that refuses the plain list but serves
+// the sync shape or a single-record read with a filter must fail; on the base case, which probes only the plain
+// list, this product passed.
+function filterPathFixture(
+  t: TestContext,
+  answer: (path: string, query: Record<string, string | undefined>) => PdppResponse
+): void {
+  t.mock.method(Observation.prototype, "adopt", function (this: Observation) {
+    this.cite("In-process reply adopted");
+  });
+  t.mock.method(
+    Observation.prototype,
+    "get",
+    function (
+      this: Observation,
+      _family: ResourcesFamily,
+      path: string,
+      options?: Parameters<Observation["get"]>[2]
+    ) {
+      this.cite("In-process path fixture");
+      return Promise.resolve(answer(path, { ...(options?.query ?? {}) }));
+    }
+  );
+}
+
+test("RS-9a fails a product that serves filters on the sync shape and single-record reads", async (t) => {
+  filterPathFixture(t, (path, query) => {
+    const filtered = Object.keys(query).some((name) => name.startsWith("filter["));
+    if (!filtered) {
+      return reply(200, LIST);
+    }
+    const refused =
+      query.fields !== undefined || (path.endsWith("/records") && query.changes_since === undefined);
+    return refused ? reply(400, INVALID_REQUEST) : reply(200, LIST);
+  });
+  assert.equal(await rs9a(), "fail");
+});
+
+test("RS-9a fails a product that answers unknown_field beside a filter, showing the declaration was read first", async (t) => {
+  filterPathFixture(t, (_path, query) => {
+    if (query.fields === "no_such_field") {
+      return reply(400, { error: { code: "unknown_field", message: "no such field" } });
+    }
+    return Object.keys(query).some((name) => name.startsWith("filter["))
+      ? reply(400, INVALID_REQUEST)
+      : reply(200, LIST);
+  });
+  assert.equal(await rs9a(), "fail");
+});

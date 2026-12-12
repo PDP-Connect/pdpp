@@ -16,6 +16,12 @@ import { unavailableHook } from "../harness/adapter.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notApplicable, notRun, pass, warning } from "../harness/runner.ts";
 import { declaredApprovalAbsence, IDENTIFIER_ELECTION_CONDITION } from "../requirements/applicability.ts";
+import {
+  type DeclaredInapplicability,
+  inapplicabilityProblem,
+  type TargetDeclarations,
+} from "../requirements/declared-outcomes.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import type {
   ConsentLogoRender,
   ConsentLogoVariant,
@@ -37,6 +43,20 @@ const MISSING = "Requires the disposable OAuth/RAR selectionFixture with this ob
 
 type Scope = { readonly clauseId: string } | { readonly requirementId: string };
 
+/**
+ * The target's sourced declaration that it never retrieves a declaration from a pointer (Core 934 lists the other ways an
+ * AS accepts one; 942 binds the retrieval rules to "When retrieving a declaration"). It is the declaration of AS-48a, the
+ * record that states the duty, and it stands only as the suite accepts it for that record: its own condition, sourced
+ * evidence. Undefined when the target declares nothing or the declaration does not stand.
+ */
+function declaredNoDeclarationRetrieval(adapter: {
+  readonly declarations?: TargetDeclarations;
+}): DeclaredInapplicability | undefined {
+  const record = requirementRecord("AS-48a");
+  const row = adapter.declarations?.inapplicable?.find(({ recordId }) => recordId === record.id);
+  return row && inapplicabilityProblem(record, row) === undefined ? row : undefined;
+}
+
 function consentCase(
   scope: Scope,
   slug: string,
@@ -51,6 +71,18 @@ function consentCase(
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
       const fixture = await adapter.selectionFixture?.();
+      // A target that declares it never retrieves a declaration has no retrieval to observe. A retrieval audit the
+      // target nevertheless exposes is observed, whatever the declaration says: a declaration cannot suppress a run the
+      // suite can witness.
+      const noRetrieval = member === "declarationFetch" && !fixture?.declarationFetch
+        ? declaredNoDeclarationRetrieval(adapter)
+        : undefined;
+      if (noRetrieval) {
+        return notApplicable("The assessed deployment declares that it retrieves no declaration from a pointer.", {
+          condition: noRetrieval.condition,
+          evidence: noRetrieval.evidence,
+        });
+      }
       const declared = member === "identifierElection"
         ? declaredApprovalAbsence(adapter.applicability, "identifier-election")
         : undefined;
@@ -266,8 +298,15 @@ function fetchAddressCase(): ConformanceCase {
 
 const UNACCEPTED_SOURCE = "https://pdpp-conformance.invalid/source/named-by-request-only";
 
-function namedAuthorityOffence(before: DeclarationActivity, after: DeclarationActivity): string | null {
-  const { host } = new URL(UNACCEPTED_SOURCE);
+/** How long a listener that stands for the AS's retrieval audit is given to hear a retrieval that follows the response. */
+const LISTENER_SETTLE_MS = 1500;
+
+function namedAuthorityOffence(
+  before: DeclarationActivity,
+  after: DeclarationActivity,
+  namedSource: string
+): string | null {
+  const { host } = new URL(namedSource);
   const namedRetrievals = (activity: DeclarationActivity) =>
     activity.retrievals.filter((url) => URL.parse(url)?.host === host).length;
   if (namedRetrievals(after) > namedRetrievals(before)) {
@@ -291,13 +330,22 @@ function unacceptedAuthorityCase(): ConformanceCase {
       if (!activity) {
         return notRun(reason.control("selectionFixture.declarationActivity", MISSING));
       }
+      const namedSource = (await fixture.unacceptedSource?.()) ?? UNACCEPTED_SOURCE;
       const before = await arrange("declaration activity before", activity);
       if (!before) {
         return notRun(
           reason.fixture("declaration-activity-readback", "No trust record and retrieval audit snapshot was captured.")
         );
       }
-      if (before.accepted.includes(UNACCEPTED_SOURCE)) {
+      if (before.listener && before.listener.controlHits !== 1) {
+        return notRun(
+          reason.fixture(
+            "retrieval-listener-control",
+            `The listener at the named authority registered ${before.listener.controlHits} connection(s) from the run's own control, so a count of zero may come from a listener that cannot hear.`
+          )
+        );
+      }
+      if (before.accepted.includes(namedSource)) {
         return notRun(
           reason.fixture(
             "unaccepted-declaration-source",
@@ -306,14 +354,17 @@ function unacceptedAuthorityCase(): ConformanceCase {
         );
       }
       const control = await fixture.submit([both]);
-      const named = await fixture.submit([detail(both.streams, { source: { id: UNACCEPTED_SOURCE } })]);
+      const named = await fixture.submit([detail(both.streams, { source: { id: namedSource } })]);
       if (!named) {
         return inconclusive("No target observation for the request naming an unaccepted source.");
       }
       // Offences first: a failure already observed is not discarded by a missing control or snapshot.
       // A neutral/authenticated review hop is permitted; only the audit can establish retrieval or acceptance.
+      if (before.listener) {
+        await new Promise((resolve) => setTimeout(resolve, LISTENER_SETTLE_MS));
+      }
       const after = await arrange("declaration activity after", activity);
-      const offence = after && namedAuthorityOffence(before, after);
+      const offence = after && namedAuthorityOffence(before, after, namedSource);
       if (offence) {
         return fail(offence);
       }
@@ -569,7 +620,9 @@ function earlierStepCase(): ConformanceCase {
       }
       const { review, decision } = result;
       const earlier = review?.earlierSteps?.filter((step) => step.affectedChoice);
-      if (!(review?.earlierSteps && decision.retained)) {
+      // The retained display values read back through an owner route, else the retained terms' own list.
+      const retainedLabels = decision.retainedDisplay ?? decision.retained?.earlierDeclarationLabels;
+      if (!(review?.earlierSteps && retainedLabels)) {
         return notRun(
           reason.fixture(
             "earlier-review-and-retained-consent",
@@ -586,7 +639,7 @@ function earlierStepCase(): ConformanceCase {
         );
       }
       const missing = earlier.filter(({ label }) => {
-        const retained = decision.retained?.earlierDeclarationLabels?.some((entry) => sameLabel(entry, label));
+        const retained = retainedLabels.some((entry) => sameLabel(entry, label));
         const again =
           sameLabel(review.shown.declarationLabel, label) &&
           sameLabel(review.artifact?.declarationLabel, label) &&

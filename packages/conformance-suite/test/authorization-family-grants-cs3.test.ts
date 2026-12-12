@@ -221,6 +221,91 @@ for (const error of ["server_error", "temporarily_unavailable"]) {
   });
 }
 
+// 6.11-2 and AS-30c: an owner who leaves no stream selected may be refused by the approval route itself (400 access_denied,
+// no redirect). That answer is the refusal, and it issues no code, so it decides both records.
+test("6.11-2 and AS-30c: a no-stream approval answered 400 access_denied by the approval route is a refusal", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    finish: async (decision, revision) => {
+      const response = await review.finish(decision, revision);
+      return response.headers.get("location")?.includes("error=access_denied")
+        ? Response.json({ error: "access_denied" }, { status: 400 })
+        : response;
+    },
+  }));
+  assert.equal(await outcome("AS-30a", family, "6.11-2"), "pass");
+  assert.equal(await outcome("AS-30a", family, "AS-30c"), "pass");
+});
+
+// A 400 whose error is not a decision does not stand in for the refusal.
+test("6.11-2: a 400 approval answer that is not a refusal code is not passed as refused", async () => {
+  const family = reviewing((review) => ({
+    ...review,
+    finish: async (decision, revision) => {
+      const response = await review.finish(decision, revision);
+      return response.headers.get("location")?.includes("error=access_denied")
+        ? Response.json({ error: "server_error" }, { status: 400 })
+        : response;
+    },
+  }));
+  assert.notEqual(await outcome("AS-30a", family, "6.11-2"), "pass");
+});
+
+/** A family whose approval, once the fixture has lost its eligible instance, is answered by `answer`. */
+function afterEligibilityLoss(answer: (real: Response) => Response | Promise<Response>): AuthorizationFamily {
+  const base = standIn();
+  const setEligibility = base.controls?.setEligibility;
+  assert.ok(setEligibility);
+  let lost = false;
+  const controlled: AuthorizationFamily = {
+    ...base,
+    controls: {
+      ...base.controls,
+      setEligibility: async (value) => {
+        await setEligibility(value);
+        lost = value === "no-instance";
+      },
+    },
+  };
+  return reviewing(
+    (review) => ({
+      ...review,
+      finish: async (decision, revision) => {
+        const response = await review.finish(decision, revision);
+        return lost ? answer(response) : response;
+      },
+    }),
+    controlled
+  );
+}
+
+test("6.12-33: an approval refused in the owner's own answer stays within the review", async () => {
+  const family = afterEligibilityLoss(() => Response.json({ error: "access_denied" }, { status: 400 }));
+  assert.equal(await outcome("AS-15a", family, "6.12-33"), "pass");
+});
+
+test("6.12-33: a code issued after eligibility changed fails", async () => {
+  const family = afterEligibilityLoss(
+    () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "https://client.conformance.invalid/callback?code=issued&state=s" },
+      })
+  );
+  assert.notEqual(await outcome("AS-15a", family, "6.12-33"), "pass");
+});
+
+test("6.12-33: a refusal sent to the client callback is left undecided", async () => {
+  const family = afterEligibilityLoss(
+    () =>
+      new Response(null, {
+        status: 302,
+        headers: { location: "https://client.conformance.invalid/callback?error=access_denied&state=s" },
+      })
+  );
+  assert.equal(await outcome("AS-15a", family, "6.12-33"), "not-verified");
+});
+
 // P1-7 (AS-46): a reissued grant is narrower only if its authority lies inside the old grant's.
 test("AS-46: a reissued grant with a single field outside the old grant is not narrower", async () => {
   const base = standIn();
@@ -245,7 +330,7 @@ test("AS-46: a reissued grant with a single field outside the old grant is not n
       return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
     },
   };
-  assert.equal(await outcome("AS-46a", family, "AS-46c"), "fail");
+  assert.equal(await outcome("AS-46c", family, "AS-46c"), "fail");
 });
 
 // P2 (7.2-13): with no earlier step that affected a choice there is nothing to bind; that is a missing fixture, not a failure.
@@ -556,4 +641,20 @@ test("AS-28 does not credit a negated statement about records leaving the time w
   // The negation contradicts only the records-leave disclosure (AS-28d); the bounds and meaning (AS-28a) are unchanged.
   assert.equal(await outcome("AS-28a", family, "AS-28d"), "fail");
   assert.equal(await outcome("AS-28a", family, "AS-28a"), "pass");
+});
+
+// 7.2-13: a target that reads retained display values back through an owner route supplies them as `retainedDisplay`.
+test("7.2-13: the retained display values an owner route returned decide whether earlier text was kept", async () => {
+  const kept = reviewing((review) => ({
+    ...review,
+    retained: () => Promise.resolve(null),
+    retainedDisplay: async () => (review.earlierSteps ?? []).map(({ label }) => label),
+  }));
+  assert.equal(await outcome("7.2-13", kept), "pass");
+  const dropped = reviewing((review) => ({
+    ...review,
+    retained: () => Promise.resolve(null),
+    retainedDisplay: async () => [],
+  }));
+  assert.equal(await outcome("7.2-13", dropped), "fail");
 });

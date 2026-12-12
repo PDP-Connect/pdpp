@@ -640,8 +640,8 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
           response.evidence,
         ]);
       }
-      return response.headers.get(VERSION_HEADER) === value
-        ? fail("The unsupported request identifier was echoed as selected.", [response.evidence])
+      return response.headers.has(VERSION_HEADER)
+        ? fail("An unsupported-version reply included PDPP-Version without selecting a contract.", [response.evidence])
         : pass([response.evidence]);
     }
   ),

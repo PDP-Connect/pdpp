@@ -176,6 +176,13 @@ describe("RS-32a staged-schema case: an observed wrong denial wins over an uncon
     const result = await runStaged((present) => (present ? [allowed, denied[0]] : [allowed]), right);
     assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
   });
+  it("passes when the other denied field stays declared in both states and only the changed field moves", async () => {
+    const result = await runStaged(
+      (present) => (present ? [allowed, denied[1], denied[0]] : [allowed, denied[1]]),
+      right
+    );
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  });
   it("leaves the case unverified when the product's schema never changed, whatever the arranging step reports", async () => {
     const result = await runStaged(() => [allowed], right);
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
@@ -184,5 +191,91 @@ describe("RS-32a staged-schema case: an observed wrong denial wins over an uncon
     const result = await runStaged(() => 429, right);
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
     assert.match(legacyDetail(result), /metadata read answered 429/u);
+  });
+});
+
+describe("RS-32 field denial order shown by exchanges (no trace)", () => {
+  async function runExchanges(options: {
+    readonly withdrawnGrantedStatus?: number;
+    readonly refusalAfterWithdrawal?: "same" | "not-found";
+    readonly absentRecordStatus?: number;
+    readonly withdrawnNames?: readonly string[] | null;
+  }) {
+    assert.ok(traced);
+    let withdrawn = false;
+    const calls: boolean[] = [];
+    const fixture: FieldRefusalFixture = {
+      stream,
+      recordId: "proof-row",
+      grant,
+      grantedField: allowed,
+      deniedFields: denied,
+      frozenFields: [allowed],
+      stageSchema: () => Promise.resolve([allowed]),
+      withdrawStream: (value) => {
+        withdrawn = value;
+        calls.push(value);
+        return Promise.resolve(options.withdrawnNames === undefined ? (value ? [] : [stream]) : options.withdrawnNames);
+      },
+    };
+    const refusal = { error: { code: "field_not_granted", param: "fields", message: `Outside the grant: ${denied.join(", ")}.` } };
+    const notFound = { error: { code: "not_found", message: "Not found" } };
+    const result = await runWire(
+      traced,
+      (url, _token, reply) => {
+        const mixed = (url.searchParams.get("fields")?.split(",").length ?? 0) > 1;
+        const isDetail = url.pathname.endsWith("/records") === false;
+        if (isDetail) {
+          if (mixed) {
+            reply(403, refusal);
+          } else {
+            reply(options.absentRecordStatus ?? 404, notFound);
+          }
+          return;
+        }
+        if (mixed) {
+          if (withdrawn && options.refusalAfterWithdrawal === "not-found") {
+            reply(404, notFound);
+          } else {
+            reply(403, refusal);
+          }
+          return;
+        }
+        if (withdrawn) {
+          reply(options.withdrawnGrantedStatus ?? 404, notFound);
+          return;
+        }
+        reply(200, {
+          object: "list",
+          data: [
+            { object: "record", id: "proof-row", stream, instance_id: "i", data: { id: "proof-row", [allowed]: "v" } },
+          ],
+        });
+      },
+      { fieldRefusalFixture: () => Promise.resolve(fixture) }
+    );
+    return { result, calls };
+  }
+  it("passes when absent-record and withdrawn-declaration reads still answer the field refusal, and restores the declaration", async () => {
+    const { result, calls } = await runExchanges({});
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+    assert.deepEqual(calls, [true, false]);
+  });
+  it("fails when the withdrawn declaration changes the refusal", async () => {
+    const { result, calls } = await runExchanges({ refusalAfterWithdrawal: "not-found" });
+    assert.equal(legacyOutcomeName(result.outcome), "fail", legacyDetail(result));
+    assert.deepEqual(calls, [true, false]);
+  });
+  it("is not verified when the withdrawn declaration changes no granted read", async () => {
+    const { result } = await runExchanges({ withdrawnGrantedStatus: 200 });
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  });
+  it("is not verified when an absent record is not refused by the control read", async () => {
+    const { result } = await runExchanges({ absentRecordStatus: 200 });
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+  });
+  it("is not verified when the product still reports the stream declared", async () => {
+    const { result } = await runExchanges({ withdrawnNames: [stream] });
+    assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
   });
 });

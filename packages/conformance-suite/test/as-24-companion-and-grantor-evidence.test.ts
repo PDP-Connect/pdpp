@@ -19,6 +19,35 @@ async function caseResults(id: string, authorization: AuthorizationFamily) {
   };
 }
 
+
+/** An AS with no companion credential: a request that carries more than one authorization detail is refused (Core 1333). */
+function refusingTwoDetails(family: AuthorizationFamily, advertise?: Record<string, unknown>): AuthorizationFamily {
+  const { companionAuthorization: _absent, ...ordinaryOnly } = family;
+  const count = (raw: string | null) => {
+    try {
+      const parsed: unknown = JSON.parse(raw ?? "");
+      return Array.isArray(parsed) ? parsed.length : 0;
+    } catch {
+      return 0;
+    }
+  };
+  return {
+    ...ordinaryOnly,
+    request: async (request) => {
+      if (request.url === ordinaryOnly.metadataUrl && advertise) {
+        const body = (await (await ordinaryOnly.request(request)).json()) as Record<string, unknown>;
+        return Response.json({ ...body, ...advertise });
+      }
+      const sent = new URL(request.url).searchParams.get("authorization_details");
+      const body = request.method === "POST" ? new URLSearchParams(await request.clone().text()).get("authorization_details") : null;
+      if (count(sent) > 1 || count(body) > 1) {
+        return Response.json({ error: "invalid_authorization_details" }, { status: 400 });
+      }
+      return ordinaryOnly.request(request);
+    },
+  };
+}
+
 test("one companion review can approve one detail and decline another; separate grants also have separate lifecycle", async () => {
   const verdict = await caseResults("AS-24a", createAuthorizationStandIn());
   assert.equal(verdict("AS-24a"), "pass");
@@ -48,14 +77,13 @@ test("a shared grant identifier fails only the companion grant-independence chec
 });
 
 test("missing fixture and indeterminate lifecycle are not passes", async () => {
-  const standIn = createAuthorizationStandIn();
-  const { companionAuthorization: _absent, ...ordinaryOnly } = standIn;
-  const absent = await caseResults("AS-24a", ordinaryOnly);
+  const absent = await caseResults("AS-24a", refusingTwoDetails(createAuthorizationStandIn()));
   // Core 1333: without a companion credential a request carries one detail, which the ordinary approval and decline decide.
   assert.equal(absent("AS-24a"), "pass");
   assert.equal(absent("AS-24b"), "pass");
-  assert.equal(absent("AS-24a-mn"), "not-run");
-  assert.equal(absent("AS-24b-mn"), "not-run");
+  // The AS refuses two details and advertises no package endpoint, so no companion credential exists to observe.
+  assert.equal(absent("AS-24a-mn"), "not-applicable");
+  assert.equal(absent("AS-24b-mn"), "not-applicable");
   const another = createAuthorizationStandIn();
   const companion = another.companionAuthorization;
   assert.ok(companion);
@@ -65,6 +93,23 @@ test("missing fixture and indeterminate lifecycle are not passes", async () => {
   });
   assert.equal(incomplete("AS-24a-mn"), "pass");
   assert.equal(incomplete("AS-24b-mn"), "inconclusive");
+});
+
+test("an AS that advertises a package endpoint keeps the companion records not run without a companion fixture", async () => {
+  const advertising = await caseResults(
+    "AS-24a",
+    refusingTwoDetails(createAuthorizationStandIn(), { pdpp_package_disconnect_endpoint: "/disconnect" })
+  );
+  assert.equal(advertising("AS-24a-mn"), "not-run");
+  assert.equal(advertising("AS-24b-mn"), "not-run");
+});
+
+test("an AS that accepts two details with no companion fixture keeps the companion records not run", async () => {
+  const standIn = createAuthorizationStandIn();
+  const { companionAuthorization: _absent, ...ordinaryOnly } = standIn;
+  const accepting = await caseResults("AS-24a", ordinaryOnly);
+  assert.equal(accepting("AS-24a-mn"), "not-run");
+  assert.equal(accepting("AS-24b-mn"), "not-run");
 });
 
 test("two client sectors and repeated representative approval establish the observed pairwise identifiers", async () => {

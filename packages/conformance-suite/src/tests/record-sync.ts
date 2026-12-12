@@ -10,8 +10,13 @@ import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
-import { object, rows } from "./record-wire.ts";
+import { deliversEvidenceItem, object, rows } from "./record-wire.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
+
+const historyLossControl = reason.control(
+  "restart",
+  "Losing history needs a whole-store backup taken before the checkpoint and restored afterwards; the deployment offers no such control. Partial history loss is not allowed under the restore ruling."
+);
 
 /** A still-unobserved resumed read is not a verdict on its contents (Core 321, 2226, 2599). */
 function undecidedResume(response: PdppResponse) {
@@ -76,6 +81,15 @@ function hasIndependentSparseWitness(
   );
 }
 
+/**
+ * Core 449 applies the effective projection to record `data` and evidence. A sparse row that carries an evidence item
+ * needs the profile's own witness to judge that half, so the case reports it unjudged instead of passing the data half.
+ */
+const EVIDENCE_PROJECTION_UNJUDGED = reason.fixture(
+  "evidence-profile-witness",
+  "A sparse read delivered an evidence item, and no profile witness shows what the projection should have kept of it."
+);
+
 async function checkSparseChange(context: CaseContext, fixture: SparseProjectionFixture) {
   const { adapter, path } = context;
   const { grant, stream, record, requestedField, requiredFields, omittedField, sync } = fixture;
@@ -119,6 +133,10 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
       [opening.evidence]
     );
   }
+  const evidenceSeen = (rowsSeen: readonly Record<string, unknown>[]) => rowsSeen.some(deliversEvidenceItem);
+  if (evidenceSeen(opened ? [opened] : [])) {
+    return notRun(EVIDENCE_PROJECTION_UNJUDGED);
+  }
   const evidence = [opening.evidence];
   let cursor = initial.checkpoint;
   for (const [field, eligible] of [
@@ -149,6 +167,9 @@ async function checkSparseChange(context: CaseContext, fixture: SparseProjection
       );
     }
     const matching = closed.data.filter((row) => matches(row, record.id, record.instanceId));
+    if (evidenceSeen(matching)) {
+      return notRun(EVIDENCE_PROJECTION_UNJUDGED);
+    }
     if (!sparseDeltaMatches(matching, expectedData, eligible)) {
       return fail(
         eligible
@@ -298,6 +319,13 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
       )
     );
   }
+  const { wholeStore } = sync;
+  if (checkHistory && !wholeStore) {
+    return notRun(historyLossControl);
+  }
+  // The copy is taken before this case reads or changes anything, so the checkpoint the case later presents names
+  // history the restored store never held (Core 601).
+  const backup = checkHistory && wholeStore ? await arrange("copy the whole store", () => wholeStore.capture()) : undefined;
   const token = allowed.grant.accessToken;
   const endpoint = path(`/streams/${encodeURIComponent(referring.stream)}/records`);
   const targetKey = typeof target.recordId === "string" ? target.recordId : JSON.stringify(target.recordId);
@@ -447,11 +475,21 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     );
   }
   // A whole-store backup taken before the checkpoint is the only history loss the restore ruling allows.
-  return notRun(
-    reason.control(
-      "restart",
-      "A whole-store backup taken before the checkpoint needs restart.backup at a chosen moment; the deployment offers no such control. Partial history loss is not allowed under the restore ruling."
-    )
+  if (!(wholeStore && backup !== undefined)) {
+    return notRun(historyLossControl);
+  }
+  await arrange("restore the whole store copy", () => wholeStore.restore(backup));
+  const expired = await list({ changes_since: later.checkpoint, limit: "2" });
+  evidence.push(expired.evidence);
+  if (isCursorExpired(expired)) {
+    return pass(evidence);
+  }
+  if (isNonDecision(expired.status)) {
+    return inconclusive(`HTTP ${expired.status} did not decide the checkpoint presented after the restore.`, evidence);
+  }
+  return fail(
+    "The checkpoint that carried the redacted reference was accepted after the store lost the history it named, instead of returning 410 cursor_expired.",
+    evidence
   );
 }
 

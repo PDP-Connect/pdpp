@@ -496,7 +496,13 @@ async function changedRead(
     const token = await freshGrant(family);
     await facetOf(family).answer(token, change, stream);
     const result = await readIntrospected(family, seen, token, family.fixture.cast.streams.primary);
-    onlyCall(seen, result, `a read whose introspection answer was changed (${change})`);
+    // A co-located facet changes the state the RS resolves locally: there is no call to capture, and `answer` confirmed
+    // the change. The read's own answer decides.
+    if (!facetOf(family).localEquivalent) {
+      onlyCall(seen, result, `a read whose introspection answer was changed (${change})`);
+    } else {
+      seen.cite(`A read under a stored change confirmed by the product's operator control (${change}); no RS-to-AS call exists on a co-located server.`);
+    }
     return { response: result.response, seen, calls: result.calls };
   } catch (error) {
     if (!isStop(error)) {
@@ -794,9 +800,13 @@ const grantContext = defineCase(
         );
       }
     }
+    // The two records Core states only for a separated RS stay Not applicable on a target whose valid topology evidence is
+    // co-located, whether or not a throwaway facet could change the stored state (the arms below still run for the others).
+    const condition = (id: "8.L2006b" | "8.3-17b", observed: AssertionOutcome) =>
+      colocated && facetOf(family).localEquivalent ? observedConditionAbsent(id, colocated) : observed;
     return {
       byRecord: {
-        "8.L2006b": refused(streamDropped, "an answer whose grant does not list the requested stream"),
+        "8.L2006b": condition("8.L2006b", refused(streamDropped, "an answer whose grant does not list the requested stream")),
         "8.L2002d": refused(
           await changedRead(family, "Read under conflicting bindings", "binding-conflict"),
           "bindings that name two rs_instance values for one instance",
@@ -807,10 +817,13 @@ const grantContext = defineCase(
           "bindings that put one instance_id under two source_id values",
           GRANT_INVALID
         ),
-        "8.3-17b": refused(
-          await changedRead(family, "Read of a handle with no binding", "binding-missing"),
-          "an answer with no binding for the granted handle",
-          GRANT_INVALID
+        "8.3-17b": condition(
+          "8.3-17b",
+          refused(
+            await changedRead(family, "Read of a handle with no binding", "binding-missing"),
+            "an answer with no binding for the granted handle",
+            GRANT_INVALID
+          )
         ),
         "8.L2014b": refused(
           await changedRead(family, "Read through a binding to no stored instance", "binding-unstored"),
@@ -1001,7 +1014,8 @@ async function peerClientRead(
 }
 
 export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
-  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "8.L2014c"], async (family) => {
+  // Core 2603: "In a separated deployment, resolves every handle through `pdpp_instance_bindings`."
+  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "8.L2014c", "RS-24a"], async (family) => {
     const { instances, streams } = family.fixture.cast;
     const path = `/streams/${encodeURIComponent(streams.primary)}/records`;
     // The owner leg uses the cooperating AS of the ordinary deployment; the peer binds the RS to another AS after it.
@@ -1030,6 +1044,10 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
           "A client list read with a missing binding."
         ),
         "8.L2014c": owner,
+        "RS-24a": seen.sampledOutcome(
+          "RS-24a/separated-reads-need-introspected-bindings",
+          "The separated client list refuses a missing binding; only that handle case is sampled."
+        ),
       },
     };
   }),

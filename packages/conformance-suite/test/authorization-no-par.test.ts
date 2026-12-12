@@ -11,8 +11,11 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import {
   ALSO_OBSERVED_BY,
   chooseCaseResult,
+  isNotObservableOnStandIn,
+  ownerAcceptsDeclarationForCase,
   policyExpiryForCase,
   READS_ANOTHER_SURFACE,
+  reportsReviewedRevisionForCase,
   UNOBSERVABLE_UNDER,
 } from "./authorization-family-expectations.ts";
 import { runLegacyFamilyAssertions, runLegacyFamilyCase } from "./legacy-outcome-kit.ts";
@@ -37,6 +40,8 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
     pushedRequests: false,
     supportsProcessingPermission: ["AS-36d", "7.3-4"].includes(testCase.requirements[0]?.id ?? ""),
     ...(policyExpiryForCase(testCase.caseId) && { policyExpiry: true, offersOwnerExpiry: false }),
+    ...(ownerAcceptsDeclarationForCase(testCase.caseId) && { declarationAcceptance: "owner" as const }),
+    ...(reportsReviewedRevisionForCase(testCase.caseId) && { reportsReviewedRevision: true }),
   });
   authorization.fault(fault);
   if (testCase.verdict !== "per-record" && !testCase.unjudged) {
@@ -45,7 +50,8 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
   // A case that states its records apart fails when any record fails and passes only when every one passes.
   // A record the case declares it does not judge is Not verified by design; it neither passes nor fails the case.
   const results = (await runLegacyFamilyAssertions(testCase, { families: { authorization } })).filter(
-    ({ caseId }) => !Object.keys(testCase.unjudged ?? {}).some((id) => caseId.endsWith(`@${id}`))
+    ({ caseId }) =>
+      !Object.keys(testCase.unjudged ?? {}).some((id) => caseId.endsWith(`@${id}`)) && !isNotObservableOnStandIn(caseId)
   );
   const chosen = chooseCaseResult(results);
   return chosen
@@ -73,7 +79,12 @@ test("every authorization MUST case passes on the clean stand-in without PAR", a
     const selected = mustCases[index];
     assert.ok(selected);
     const judgesNone = selected.requirements.every(({ id }) => selected.unjudged?.[id] !== undefined);
-    assert.equal(result.outcome, judgesNone ? "not-verified" : "pass", JSON.stringify(result));
+    // A record pinned as not observable on the stand-in is filtered out of a per-record case's result (see run()).
+    assert.equal(
+      result.outcome,
+      judgesNone || isNotObservableOnStandIn(selected.caseId) ? "not-verified" : "pass",
+      JSON.stringify(result)
+    );
   }
 });
 
@@ -101,17 +112,15 @@ for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATIO
       const observes =
         (cites(testCase, fault) &&
           testCase.unjudged?.[fault] === undefined &&
-          READS_ANOTHER_SURFACE[fault]?.includes(testCase.caseId) !== true) ||
+          READS_ANOTHER_SURFACE[fault]?.includes(testCase.caseId) !== true &&
+          UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) !== true) ||
         ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
       const judgesNone = testCase.requirements.every(({ id }) => testCase.unjudged?.[id] !== undefined);
-      const baseline = judgesNone ? "not-verified" : "pass";
+      const baseline = judgesNone || isNotObservableOnStandIn(testCase.caseId) ? "not-verified" : "pass";
       const unobservableOutcome =
         UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) === true ? "not-verified" : baseline;
-      assert.equal(
-        result.outcome,
-        observes ? "fail" : unobservableOutcome,
-        `${testCase.caseId}: ${JSON.stringify(result)}`
-      );
+      const expected = observes ? "fail" : unobservableOutcome;
+      assert.equal(result.outcome, expected, `${testCase.caseId}: ${JSON.stringify(result)}`);
     }
   });
 }

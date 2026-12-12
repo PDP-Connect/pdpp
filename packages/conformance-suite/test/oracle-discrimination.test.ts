@@ -535,6 +535,18 @@ describe("RS-12 attributes a foreign 200 only to a record the seeded subject alo
     }
   }
 
+  /** A real owner credential of another authority: this server does not know it, so it answers 401 invalid_token. */
+  class OtherAuthorityToken extends SelfTestAdapter {
+    override foreignSubjectOwnerToken(): Promise<string | null> {
+      return Promise.resolve("owner-token-issued-by-another-authority");
+    }
+  }
+
+  it("passes when the foreign owner's credential is refused as an inactive token (Core 2434: 401)", async () => {
+    const result = await runRs12(new OtherAuthorityToken());
+    assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  });
+
   it("passes when the foreign subject's own store holds the same records", async () => {
     const result = await runRs12(new AlikeStores(undefined, new Set<Defect>(["ignore-subject-scope"])));
     assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
@@ -1331,6 +1343,17 @@ describe("RS-1/get-blob-bytes discriminates byte fidelity", () => {
       const result = await runBlobCase("redirect-malformed", false, CASE_ID);
       assert.equal(legacyOutcomeName(result.outcome), "fail");
       assert.match(legacyDetail(result), LOCATION_PATTERN);
+    });
+
+    it("reports the signed-link deadline records not applicable from a direct blob 200, and not from a redirect", async () => {
+      for (const kind of ["token", "grant"] as const) {
+        const caseId = `RS-18/loopback-signed-url-expires-by-${kind}-deadline`;
+        const direct = await runBlobCase("correct", false, caseId);
+        assert.equal(direct.outcome, "not-applicable", legacyDetail(direct));
+        assert.equal(direct.byRecord?.["RS-18d"]?.outcome, "not-applicable");
+        const redirected = await runBlobCase("redirect-valid", false, caseId);
+        assert.equal(redirected.outcome, "not-run", legacyDetail(redirected));
+      }
     });
 
     it("is unsupported, not passed, for a direct 200", async () => {
@@ -3016,6 +3039,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
     | "restamp-retry"
     | "restamp-without-history"
     | "extra-history"
+    | "drop-from-beginning"
     | "ignore-conflict"
     | "accept-bad-key"
     | "require-label-on-delete"
@@ -3037,6 +3061,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
     let serial = 0;
     let versions = 0;
     let events = 0;
+    let duplicated = false;
     const fixture: RecordOperatorFixture = {
       stream,
       instanceId: instance,
@@ -3068,6 +3093,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
             versions += 1;
             events += 1;
           }
+          duplicated = true;
           return Promise.resolve("duplicate");
         }
         const saved =
@@ -3112,7 +3138,11 @@ describe("ordinary disposable Section 4 operator cases", () => {
         const data = [
           ...[...stored]
             .filter(([id, record]) =>
-              defect === "restamp-without-history" ? !earlier?.has(id) : earlier?.get(id) !== record
+              defect === "drop-from-beginning" && duplicated && from === "beginning"
+                ? false
+                : defect === "restamp-without-history"
+                  ? !earlier?.has(id)
+                  : earlier?.get(id) !== record
             )
             .map(([, record]) => row(record)),
           ...[...removed].filter((id) => earlier?.has(id) || defect === "emit-transient").map(tombstone),
@@ -3168,18 +3198,22 @@ describe("ordinary disposable Section 4 operator cases", () => {
           legacyOutcomeName(outcomeForRecord(result, "4.2-1a")?.outcome),
           defect.startsWith("restamp-") ? "fail" : "pass"
         );
+        // Core 292 and 274: the sync stream is the protocol surface of change history, so an empty delta with the one
+        // existing record still served from beginning is the observable of no new event.
         assert.equal(
           legacyOutcomeName(outcomeForRecord(result, "4.2-1b")?.outcome),
-          defect === "restamp-retry" ? "fail" : "not-verified"
+          defect === "restamp-retry" ? "fail" : "pass"
         );
       }
     }
-    // Durable version counts are the adapter's claim, not a product answer, so a duplicate that only the counts show
-    // (no sync event, stored record unchanged) is never decided: the case passes on what the wire shows and the
-    // version-and-history record is not run.
+    // Durable version counts are the adapter's claim, not a product answer: a duplicate that only the counts show
+    // (no sync event, stored record unchanged) is decided by what the wire shows, never by the counts.
     const countsOnly = await writeCase(retry, "append_only", "extra-history");
     assert.equal(legacyOutcomeName(countsOnly.outcome), "pass", legacyDetail(countsOnly));
-    assert.equal(legacyOutcomeName(outcomeForRecord(countsOnly, "4.2-1b")?.outcome), "not-verified");
+    assert.equal(legacyOutcomeName(outcomeForRecord(countsOnly, "4.2-1b")?.outcome), "pass");
+    // A session from beginning that no longer serves the existing record after a duplicate breaks Core 274's observable.
+    const dropped = await writeCase(retry, "append_only", "drop-from-beginning");
+    assert.equal(legacyOutcomeName(outcomeForRecord(dropped, "4.2-1b")?.outcome), "fail", legacyDetail(dropped));
     const occupied = await writeCase(replacement, "mutable_state", "occupied");
     assert.equal(legacyOutcomeName(occupied.outcome), "not-verified", legacyDetail(occupied));
   });
@@ -3679,10 +3713,11 @@ describe("8.10-12: a client record list's freshness entries carry no staleness v
 });
 
 describe("history-loss cases under the restore ruling", () => {
-  it("4.4-7 ends Not run naming restart.backup and asks for no history edit", async () => {
+  it("4.4-7 ends Not run without an observed empty instance, and asks for no history edit", async () => {
+    // The whole-store copy is the fixture's own control (record-operator.ts checkUnavailableHistory), so a target that
+    // supplies no operator fixture is Not run at the instance it cannot observe, before any history is touched.
     const result = await runWireFixture("4.4-7/unavailable-history-refuses-the-original-checkpoint", () => undefined);
     assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-    assert.match(legacyDetail(result), /restart/u);
-    assert.match(legacyDetail(result), /chosen moment/u);
+    assert.match(legacyDetail(result), /empty mutable-state instance/u);
   });
 });

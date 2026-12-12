@@ -39,6 +39,8 @@ export const DECLARATION_SELECTION_FIXTURE = {
   instants: { stream: "fixture_sort_instants", cursor: "edited_at", consent: "created_at", format: "date-time" },
   period: { stream: "fixture_statements", field: "statement_day", meaning: "The statement's posted day." },
   compound: { stream: "fixture_editions", key: ["id", "edition"], components: ["Catalogue A", "Second"] },
+  /** Declares a cursor field and no consent_time_field: a time_range on it is refused. Provisioned beside the other streams. */
+  cursorOnly: { stream: "fixture_cursor_only", cursor: "updated_marker" },
   fieldFloor: {
     stream: "fixture_required_editions",
     primaryKey: ["entry_id"],
@@ -177,6 +179,12 @@ export interface RedirectValidationTrace {
 export interface DeclarationActivity {
   /** Declaration authority pointers in the deployment's trust record. */
   readonly accepted: readonly string[];
+  /**
+   * Set when `retrievals` is not the AS's own audit but what a listener the run owns recorded at the named
+   * authority's address: the connections one control connection from the run registered. A listener that did not hear
+   * its control proves nothing by hearing nothing, so the case then decides no retrieval from it.
+   */
+  readonly listener?: { readonly controlHits: number };
   /** URLs the AS requested while retrieving declarations, from its normal outbound request audit. */
   readonly retrievals: readonly string[];
 }
@@ -359,6 +367,8 @@ export interface SelectionDecision {
   readonly refusalCoreConditions?: readonly string[];
   /** Optional terms read independently from persisted consent evidence. */
   readonly retained?: SelectionReviewTerms;
+  /** Declaration display values the persisted consent evidence recorded, read back through an owner route after approval. */
+  readonly retainedDisplay?: readonly DeclarationLabel[];
 }
 
 /**
@@ -436,6 +446,13 @@ export interface SelectionSubmission {
    * never locks a control; the case then uses `choose`.
    */
   readonly chooseOrLocked?: (choice?: OwnerSelection) => Promise<OwnerSelectionResult | LockedOwnerChoice | null>;
+  /**
+   * `choose`, except that a choice the owner's page does not offer (a declined required stream, a window bound past the
+   * page's own limits, a bound the page's control cannot spell) is made on the server's owner route instead of stopping the
+   * case. The same route and request body a production owner surface sends; the server's own answer decides the case.
+   * Omit when the surface has one route only; the case then uses `choose`.
+   */
+  readonly chooseRouted?: (choice?: OwnerSelection) => Promise<OwnerSelectionResult | null>;
   readonly outcome: SelectionOutcome;
   /** The request actually observed at submission, when captured. Never include request header values. */
   readonly sent?: CapturedRequest;
@@ -469,6 +486,12 @@ export interface SelectionFixture {
   /** Snapshot the deployment's declaration trust record and its outbound declaration retrieval audit.
    * Read-only; the suite calls it before and after an ordinary request. */
   readonly declarationActivity?: () => Promise<DeclarationActivity | null>;
+  /**
+   * The source id the request naming an unaccepted source (AS-52) names. A target with no retrieval audit of its own
+   * names the address of a listener the run owns, as authority and declaration address, so a retrieval would reach the
+   * listener. Omit it to name the suite's reserved address.
+   */
+  readonly unacceptedSource?: () => Promise<string>;
   /** Offer the AS one synthetic declaration pointer on a reserved host through a synthetic resolver, and return
    * the AS's own audit records for each hop. In "redirect-outside-policy" the redirect target resolves to an
    * address the deployment's policy denies. Never send live traffic to private networks. */

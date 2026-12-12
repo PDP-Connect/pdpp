@@ -5,6 +5,7 @@
 
 import type { KeyObject } from "node:crypto";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
+import { recordProductExchange } from "../case-exchanges.ts";
 import { clientCredentials } from "../client-authentication.ts";
 import { createFixtureGrants } from "../client-grants.ts";
 import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../client-oauth.ts";
@@ -549,6 +550,13 @@ export interface AuthorizationStandInOptions {
    * the same request is deferred to the owner's review and refused there as `access_denied` (Core 1220, 1222).
    */
   readonly declarationAcceptance?: "public" | "owner";
+  /**
+   * The owner review's JSON names the declaration revision it resolved against, as a product's review route does, and the
+   * stand-in records that exchange. Off by default: it adds one exchange row to every case that reads a review.
+   */
+  readonly reportsReviewedRevision?: boolean;
+  /** Issue a grant that lists a field the owner added outside the request, as a target that ignores the ceiling would. */
+  readonly grantsOverCeilingFields?: boolean;
   /** What the stand-in claims about its deployment. Defaults to a production claim; `null` makes no claim. */
   readonly deploymentPurpose?: "production" | "test" | null;
   /** Offer RFC 9126 pushed requests. Core makes PAR a SHOULD, so `false` models a conformant server that has none. */
@@ -576,6 +584,8 @@ export function createAuthorizationStandIn(
   let now = startTime;
   let running = true;
   let stateReadable = true;
+  // Grants whose stored copy lost its client binding (loadStateMissingBindingFact); a clean load forgets them.
+  const unboundGrants = new Set<string>();
   let fault: AuthorizationFault | undefined;
   let eligibility: OwnerEligibility = "eligible";
   let currentDeclaration = source;
@@ -659,10 +669,12 @@ export function createAuthorizationStandIn(
     { readonly params: URLSearchParams; readonly declaration: ClientFixtureSource; readonly expiresAt: number }
   >();
   const activeGrantByTerms = new Map<string, string>();
+  // The declaration version each review resolved against, by review digest, and the snapshot each grant retained.
+  const reviewedVersions = new Map<string, string>();
+  const grantSnapshots = new Map<string, { digest: string; reviewDigest: string; sourceId: string; version: string }>();
 
   function eligibleDeclaration(declaration: ClientFixtureSource, clientId: string) {
-    const state = fault === "AS-53a" && eligibility === "optional-ineligible" ? "eligible" : eligibility;
-    return ownerDeclaration(declaration, state).map((accepted) => ({
+    return ownerDeclaration(declaration, eligibility).map((accepted) => ({
       ...accepted,
       streams: accepted.streams.map((stream) => ({
         ...stream,
@@ -1012,8 +1024,14 @@ export function createAuthorizationStandIn(
     return structuredClone({
       source: { id: currentDeclaration.id, kind: currentDeclaration.kind },
       declaration_version: currentDeclaration.version,
-      streams: currentDeclaration.streams.map(({ name, views }) => ({
+      streams: currentDeclaration.streams.map(({ name, views, fields, requiredFields }) => ({
         name,
+        // The fields a stream declares are the schema's properties: what a wildcard or preset must expand to (b566d55503).
+        schema: {
+          type: "object",
+          properties: Object.fromEntries(fields.map((field) => [field, { type: "string" }])),
+          required: requiredFields ?? [],
+        },
         views: Object.entries(views ?? {}).map(([id, fields]) => ({ id, fields })),
       })),
       selection_presets: Object.entries(currentDeclaration.presets ?? {}).map(([id, streams]) => ({ id, streams })),
@@ -1068,6 +1086,10 @@ export function createAuthorizationStandIn(
         }
         return issued;
       };
+      // A reader that does not rebuild a missing binding from configuration no longer honours such a grant's token.
+      if (fault !== "AS-21a" && response.authorization_details.some(({ grant }) => unboundGrants.has(grant.grant_id))) {
+        return { active: false };
+      }
       const authorization_details = response.authorization_details.map(({ type, grant }) => ({
         type,
         grant: {
@@ -1093,7 +1115,7 @@ export function createAuthorizationStandIn(
             ? NARROWING_DISCLOSURES.keep.incomplete
             : NARROWING_DISCLOSURES.keep.complete,
         delete:
-          fault === "AS-46a" || fault === "7.12-2"
+          fault === "AS-46c" || fault === "7.12-2"
             ? NARROWING_DISCLOSURES.delete.incomplete
             : NARROWING_DISCLOSURES.delete.complete,
         async finish(disposition) {
@@ -1125,6 +1147,17 @@ export function createAuthorizationStandIn(
       scope: options.declarationAcceptance ?? "public",
       source: "stand-in declaration registry",
     },
+    declarationSnapshots: (grantId, reviewDigest) => {
+      const grant = grantSnapshots.get(grantId);
+      return Promise.resolve(
+        grant
+          ? {
+              grant,
+              resolution: { reviewDigest, version: reviewedVersions.get(reviewDigest) ?? null },
+            }
+          : null
+      );
+    },
     ...(options.deploymentPurpose !== null && {
       deployment: { purpose: options.deploymentPurpose ?? "production", source: "stand-in deployment declaration" },
     }),
@@ -1146,7 +1179,24 @@ export function createAuthorizationStandIn(
       });
     },
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: The captured review binds recipient, eligibility, render and revision in one transaction.
-    async review(location, choice = {}) {
+    async review(location, requestedChoice = {}) {
+      // A target that ignores the ceiling (grantsOverCeilingFields) takes the owner's added field and lists it in the grant.
+      const askedOutside =
+        options.grantsOverCeilingFields === true &&
+        Object.values(requestedChoice.streams ?? {}).some((chosen) => chosen?.fields?.includes(FIXTURE.outside));
+      const choice = askedOutside
+        ? {
+            ...requestedChoice,
+            streams: Object.fromEntries(
+              Object.entries(requestedChoice.streams ?? {}).map(([name, chosen]) => [
+                name,
+                chosen === null
+                  ? null
+                  : { ...chosen, fields: (chosen.fields ?? []).filter((field) => field !== FIXTURE.outside) },
+              ])
+            ),
+          }
+        : requestedChoice;
       const interaction = new URL(location, ORIGIN);
       const handle = interaction.searchParams.get("request");
       const pending = handle && interactions.get(handle);
@@ -1183,6 +1233,17 @@ export function createAuthorizationStandIn(
         });
       }
       const declaration = fault === "AS-16a" ? currentDeclaration : pending.declaration;
+      // The product's owner review names the declaration revision it resolved against; a case that compares that revision with
+      // the issued grant's reads it from this captured exchange, as it reads a real product's review JSON (7.3-4).
+      if (options.reportsReviewedRevision) {
+        recordProductExchange({
+          method: "GET",
+          url: interaction.href,
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ review: { data: { source_declaration_version: declaration.version } } }),
+        });
+      }
       const clientId = params.get("client_id") ?? "";
       const sessions = choice.representativeSessions;
       const expiry = selectFixtureExpiry(now, options, choice.expiresAt, sessions !== undefined);
@@ -1227,10 +1288,21 @@ export function createAuthorizationStandIn(
             }
           : approvable;
       // The approves-in-review fault lets the owner approve a deferred request by granting a stream the declaration supports.
-      const requested =
+      const deferred =
         faultOn(pending.entryPoint, "approves-in-review") && deferredToReview.has(detail)
           ? { ...asked, streams: [{ name: FIXTURE.stream, fields: [FIXTURE.minimum] }], selection_preset: undefined }
           : asked;
+      // Core 1220 and 1226 (AS-53a): an optional stream that names an instance with no eligible instance is left out. The
+      // fault treats it as required, so the whole request fails instead.
+      const requested =
+        fault === "AS-53a" && Array.isArray(deferred.streams)
+          ? {
+              ...deferred,
+              streams: deferred.streams.map((row) =>
+                object(row)?.instance_ids === undefined ? row : { ...object(row), necessity: "required" }
+              ),
+            }
+          : deferred;
       // The minimum request: the grant faults below apply to any approval of a request that carries a minimum, whether the
       // owner approves it as presented or declines an optional stream.
       const minimumRequest = detailRequestsMinimum(detail);
@@ -1265,7 +1337,13 @@ export function createAuthorizationStandIn(
           });
       const pairwiseSubject = fault === "AS-29a" ? subject : pairwise("subject", subject, clientId);
       const subjectId = elections.get(clientId) === "chosen" ? CHOSEN_IDENTIFIER : pairwiseSubject;
-      const identity = clientId === client.id ? registeredIdentity : undefined;
+      // A hosted client whose document the AS fetched and found to name its own address is verified by domain control.
+      const identity =
+        clientId === client.id
+          ? registeredIdentity
+          : clientId === hostedClients.valid.id
+            ? { names: {}, trusted: false, verifiedDomain: new URL(clientId).hostname }
+            : undefined;
       const rendered =
         terms &&
         renderReview(
@@ -1323,6 +1401,7 @@ export function createAuthorizationStandIn(
       const reviewedEligibility = eligibility;
       const reviewedInstanceCount = secondInstance;
       let retained: AuthorizationReviewTerms | null = null;
+      reviewedVersions.set(revision, declaration.version);
       return {
         // The synthetic surface omits its entire access section for this fault; its artifact still binds the terms.
         shown: shown && structuredClone(fault === "S11-data-minimization-2" ? { ...shown, streams: [] } : shown),
@@ -1411,9 +1490,18 @@ export function createAuthorizationStandIn(
               if (fault === "AS-11a" && stream.name === SEEDS.compound.stream && stream.resources) {
                 return { ...stream, resources: stream.resources.map((id) => id.replaceAll("%41", "A")) };
               }
+              if (askedOutside && stream.name === FIXTURE.stream) {
+                return { ...stream, fields: [...stream.fields, FIXTURE.outside] };
+              }
               return withStreamFault(withMinimumFault(stream, fault, minimumRequest), fault);
             });
             const grantedExpiry = issueFixtureExpiry(selectedExpiry, fault);
+            grantSnapshots.set(grantId, {
+              sourceId: declaration.id,
+              version: declaration.version,
+              digest: createHash("sha256").update(`${declaration.id}\n${declaration.version}`).digest("hex"),
+              reviewDigest: approvedRevision,
+            });
             const grant = {
               ...terms,
               streams,
@@ -1527,6 +1615,7 @@ export function createAuthorizationStandIn(
           return stateReadable;
         }
         grants.clear();
+        unboundGrants.clear();
         for (const { id } of clients) {
           grants.set(id, createFixtureGrants(clock, clientCredentials({ clientId: id })));
         }
@@ -1547,6 +1636,10 @@ export function createAuthorizationStandIn(
         stateReadable = true;
         return true;
       },
+      async loadStateMissingBindingFact(grantId) {
+        unboundGrants.add(grantId);
+        return true;
+      },
       async identityClient(state) {
         // This stand-in has one registered requester; it takes on the identity of the state asked for.
         const names = identityNamesFor(state, {
@@ -1559,6 +1652,10 @@ export function createAuthorizationStandIn(
       },
       async setDeclarationLabel(label) {
         declarationLabel = label;
+      },
+      // The handle this client holds for the instance of a second source the owner holds: stable, and not the fixture source's.
+      async otherSourceInstance(clientId) {
+        return pairwise("instance", "other-source:instance-a", clientId);
       },
       async setIdentifierElection(clientId, election) {
         if (

@@ -12,6 +12,7 @@ import type { FixtureRecordWrite } from "../record-operator-fixture.ts";
 import type { ResourceCollectionTimeline } from "../resource-collection.ts";
 import type { ProvenanceClass, ResourceProvenanceProbe } from "../resource-provenance.ts";
 import type { ResourceReviewReceipts } from "../resource-review-receipts.ts";
+import type { WholeStoreBackup } from "../whole-store-backup.ts";
 
 /** Selects a fixture exchange without changing its Core query parameters. */
 export const RESOURCE_PROBE_HEADER = "x-pdpp-conformance-control";
@@ -369,6 +370,13 @@ export interface ResourceIntrospectionFacet {
    */
   readonly bindPeer?: (address: string) => Promise<() => void>;
   calls: () => readonly ResourceIntrospectionCall[];
+  /**
+   * Declared by a co-located facet whose `answer` changes the stored state the resource server resolves in its own
+   * process (Core 1957, 2006: "a local equivalent"), so no RS-to-AS call exists to capture. A case then judges the read
+   * from the product's HTTP answer alone and does not require a captured call; the facet's `answer` must itself confirm
+   * the changed state, and still stops with a typed reason for a change it cannot make.
+   */
+  readonly localEquivalent?: true;
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
   /** Stall the next answer after validation starts, then change later answers to inactive. */
   delayNext?: (token: string, seconds: number) => void | Promise<void>;
@@ -540,6 +548,11 @@ export interface ResourceSyncHistory {
   readonly loseHistory: (checkpoint: string) => void | Promise<void>;
   readonly now: () => number;
   readonly retentionSeconds: number;
+  /**
+   * The operator's whole-store backup and restore of a throwaway deployment. When present, a case loses history by
+   * restoring a copy taken before the checkpoints it later presents (Core 315, 2599) instead of pruning one baseline.
+   */
+  readonly wholeStore?: WholeStoreBackup;
 }
 
 export type ResourceFailureKind =
@@ -596,6 +609,19 @@ export type ResourceProcessingRequest = (
   streams: readonly ResourceStreamSelection[],
   permission: string
 ) => Promise<PdppResponse>;
+
+/**
+ * A second server run by a different owner, for a deployment that serves exactly one owner per server. It is a separate
+ * throwaway server with its own owner credential and its own records; the first server's owner has no part in it.
+ */
+export interface OtherOwnerServer {
+  /** Absolute URL the other server's Core endpoint paths extend (no trailing slash). */
+  readonly queryBase: string;
+  /** An owner bearer the other server issued to its own owner. */
+  readonly ownerToken: string;
+  /** A stream in which the other owner's own read lists records. */
+  readonly stream: string;
+}
 
 export interface ResourcesFamily extends ConformanceFamily<"resources", ResourceControls> {
   /** Independently configured issuer inventory, or an explicit dynamic issuer policy. */
@@ -704,10 +730,26 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
    */
   readonly openFailureProbe?: (kind: ResourceFailureKind) => Promise<ResourceFailureProbe>;
   /**
+   * Publish a current declaration without the named stream (`true`), or the full declaration again (`false`), through
+   * the deployment's ordinary declaration route, preserving issued grants and stored records. Return the stream names
+   * the product reports as retained for the source, or null when it did not accept the change. With it a case can
+   * show from exchanges that an outside-field refusal comes before the source-schema lookup.
+   */
+  readonly withdrawStream?: (stream: string, withdrawn: boolean) => Promise<readonly string[] | null>;
+  /**
    * End one of the owner's connections through the deployment's own owner route and return its answer. Offer it only
    * on a disposable deployment: a connection ended this way is not restored.
    */
   readonly disconnectOwnerInstance?: (instanceId: string) => Promise<PdppResponse>;
+  /**
+   * The sources this deployment serves, each with a path under `queryBase` that names that source and that a client
+   * must authenticate to read. Read through the deployment's ordinary routes; nothing here is a control. The case asks
+   * for each path without a token and reads the challenge, so it decides from what the product serves: a deployment
+   * with one resource identifier answers every source with the same metadata document.
+   */
+  readonly servedSourceProbes?: () => Promise<
+    readonly { readonly sourceId: string; readonly path: string; readonly query?: Readonly<Record<string, string>> }[]
+  >;
   /** Open the complete configured inventory of independently reachable protected sources in one deployment. */
   readonly openProtectedSources?: () => Promise<{
     readonly sources: readonly ResourcesFamily[];
@@ -741,6 +783,17 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   }) => Promise<SignedBlobIntrospectionFacet>;
   /** Open independently inventoried resources with an isolated horizon-retention clock and loss control. */
   readonly openSyncHistory?: () => Promise<ResourceSyncHistory>;
+  /**
+   * Declared by a deployment that serves one subject per server: its owner is the one subject, and no route adds a
+   * second to a running server. With `openOtherOwnerServer` it lets the suite judge owner isolation across two servers.
+   */
+  readonly ownerSubjects?: "single";
+  /**
+   * For a co-located single-subject deployment: a second throwaway server run by a different owner, offered only when
+   * the product's own introspection shows that owner's credential is unknown here and names a different subject.
+   * Null when no such server can be offered.
+   */
+  readonly openOtherOwnerServer?: () => Promise<OtherOwnerServer | null>;
   /** Owner bearer for this store, when the adapter issues one. */
   readonly ownerToken?: string;
   /**
@@ -764,6 +817,16 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
   }[];
   /** An ordinary protected endpoint for testing the authentication challenge. */
   readonly protectedUrl: string;
+  /**
+   * For a co-located deployment, which has no separated fixture: issue an ordinary grant by selecting a preset from the
+   * published declaration. Same duty as the introspection facet's `grantFromPreset`; the facet's is used when present.
+   */
+  readonly grantFromPreset?: (name: string) => Promise<ResourceGrant>;
+  /**
+   * For a co-located deployment: publish a revision that replaces the named preset in the real source declaration,
+   * through the operator's normal registration path. Same duty as the facet's `publishPreset`.
+   */
+  readonly publishPreset?: (name: string, streams: readonly ResourceStreamSelection[]) => Promise<void>;
   /** Publish a new declaration through the operator's normal registration path, preserving the source identity and its records. */
   readonly publishTimeRevision?: (revision: ResourceTimeRevision) => Promise<void>;
   /** Absolute URL the Core endpoint paths extend, as the adapter declares it (no trailing slash). */
@@ -821,6 +884,8 @@ export type ResourceFault =
   | "7-1398-6"
   | "7-1398-7"
   | "7-1403-6"
+  | "owner-filters-not-offered"
+  | "owner-expansions-not-offered"
   | OwnerQueryFault
   | "8.L1957a"
   | "8.3-1"
@@ -990,6 +1055,8 @@ export const RESOURCE_FAULTS = [
   "7-1398-7",
   "7-1403-6",
   ...OWNER_QUERY_FAULTS,
+  "owner-filters-not-offered",
+  "owner-expansions-not-offered",
   "8.L1957a",
   "8.3-1",
   "8.L2006b",

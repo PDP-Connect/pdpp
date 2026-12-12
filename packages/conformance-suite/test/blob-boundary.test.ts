@@ -317,7 +317,11 @@ describe("owner filter narrowing case", () => {
       const result = await runOwner(mode);
       assert.equal(legacyOutcomeName(result.outcome), "fail", `${mode}: ${legacyDetail(result)}`);
     }
-    assert.equal(legacyOutcomeName((await runOwner("rejects-filters")).outcome), "not-verified");
+    // A refused valid exact filter (Core 2234 makes owner filters optional) is Not applicable, by measurement.
+    const refused = await runOwner("rejects-filters");
+    assert.equal(legacyOutcomeName(refused.outcome), "not-applicable", legacyDetail(refused));
+    assert.equal(refused.applicability?.condition?.coreLine, 2234);
+    assert.match(refused.applicability?.evidence?.[0]?.observation ?? "", /owner filters not offered \(measured\)/u);
     // A throttled read or a 200 with no list decides nothing: Not verified, never a pass or a fail.
     for (const mode of ["empty-without-list", "throttles-filter", "throttles-empty"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.

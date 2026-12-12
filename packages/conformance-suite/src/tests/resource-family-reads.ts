@@ -755,6 +755,49 @@ export function observesExactKnownProjection(
     rows.some((row) => dataObject(row) && exact(row));
 }
 
+const hasEvidenceItems = (row: Record<string, unknown>) => Array.isArray(row.evidence) && row.evidence.length > 0;
+
+/**
+ * Core 451: "For a client-token read, the RS MUST NOT add a field outside the granted field set." The sentence is about
+ * the fields a record serves, so the product's own list and detail answers decide it: every served `data` member is in
+ * the granted set. A response that delivers an evidence item could widen the projection through that item, which these
+ * reads do not observe, so it keeps the evidence-item witness this record used to ask for.
+ */
+function grantedFieldSetOutcome(
+  source: Observation,
+  responses: readonly PdppResponse[],
+  granted: ReadonlySet<string>
+): AssertionOutcome {
+  const reads = new Observation("Fields served beyond the granted field set on the same reads", true);
+  const served = responses.map((response) => {
+    reads.adopt(source, response);
+    const body = object(response.json);
+    return { response, rows: body.object === "list" ? dataOf(response) : [body] };
+  });
+  if (served.some(({ rows }) => rows.some(hasEvidenceItems))) {
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "independent-evidence-item-projection",
+        "A bound evidence item with independently observed granted and withheld fields. A source profile label or normal data response is not that witness.",
+      ),
+    };
+  }
+  for (const { response, rows } of served) {
+    if (response.status !== 200 || rows.length === 0) {
+      reads.unresolved("An answered client-token list and detail read of the granted record");
+      continue;
+    }
+    reads.expect(
+      rows.every((row) => dataObject(row.data) && Object.keys(row.data).every((name) => granted.has(name))),
+      "Every record the client-token read served carried only fields of the granted field set.",
+      "A client-token read served a record data member outside the granted field set (Core 451).",
+      [response]
+    );
+  }
+  return reads.outcome();
+}
+
 const noNulls: FamilyCase<"resources"> = {
   ...defineCase("withheld-members-are-absent", ["RS-26a", "4.3-3", "4.7-20"], async (family) => {
     const { instances, records, titles, streams } = family.fixture.cast;
@@ -787,13 +830,7 @@ const noNulls: FamilyCase<"resources"> = {
       byRecord: {
         "RS-26a": projection,
         "4.3-3": projection,
-        "4.7-20": {
-          outcome: "not-run",
-          reason: reason.fixture(
-            "independent-evidence-item-projection",
-            "A bound evidence item with independently observed granted and withheld fields. A source profile label or normal data response is not that witness.",
-          ),
-        },
+        "4.7-20": grantedFieldSetOutcome(seen, [list, detail], new Set(["id", "title"])),
       },
     };
   }),
@@ -886,12 +923,41 @@ const requiredFloor = defineCase(
       "A sparse request changed the stored projection or returned an unrequested member.",
       "A protocol decision for the list resource-server reply"
     );
+    const complete = object(baseline.json).has_more === false && object(list.json).has_more === false;
+    if (complete) {
+      seen.expectResponse(
+        list,
+        list.status === 200 && preservesProjectedRecordIds([...originalById.keys()], dataOf(list)),
+        "Changing projected fields preserved every record in the complete list.",
+        "Changing projected fields omitted, duplicated, or added a record in the complete list.",
+        "A response showing whether the complete sparse list preserved record membership"
+      );
+    } else {
+      seen.lacks(
+        reason.fixture(
+          "complete-sparse-and-baseline-lists",
+          "Complete membership in both lists is required to confirm that projection kept every record."
+        )
+      );
+    }
     return seen.sampledOutcome(
       "RS-30c/required-fields-survive-narrowing",
       "Record data in a sparse client list, compared with the fixture-required fields and the stored members visible before narrowing; does not exercise evidence items or declaration changes."
     );
   }
 );
+
+export function preservesProjectedRecordIds(
+  baselineIds: readonly unknown[],
+  records: readonly Readonly<Record<string, unknown>>[]
+): boolean {
+  const returnedIds = new Set(records.map((record) => record.id));
+  return (
+    records.length === baselineIds.length &&
+    returnedIds.size === baselineIds.length &&
+    baselineIds.every((id) => typeof id === "string" && returnedIds.has(id))
+  );
+}
 
 const noReturnedRecords = (response: PdppResponse): boolean => {
   const { data } = object(response.json);

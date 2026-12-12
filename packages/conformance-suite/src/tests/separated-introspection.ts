@@ -26,7 +26,7 @@ import type { CoreCondition } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { normalizeGrant } from "./authorization-server.ts";
 import { object, rows } from "./record-wire.ts";
-import { localApprovedConstraints, localMalformedFloor, localTimeWindow } from "./separated-local.ts";
+import { localApprovedConstraints, localGrantMajor, localMalformedFloor, localTimeWindow } from "./separated-local.ts";
 
 type Json = Record<string, unknown>;
 const DATA_ACCESS = "https://pdpp.dev/data-access";
@@ -1123,7 +1123,9 @@ export const SEPARATED_INTROSPECTION_CASES = [
       return faultOutcome(evidence, "unknown-grant-major", expected, (result) =>
         refused(result, 400, "unsupported_version")
       );
-    }
+    },
+    undefined,
+    localGrantMajor
   ),
   separatedCase(
     { requirementId: "AS-27" },

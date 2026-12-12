@@ -8,6 +8,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
+import { replicaAbsent } from "./lifecycle-absent-path.ts";
 import type { EndWindow, LifecycleClock } from "./lifecycle-clock.ts";
 import { advance, endedAtClock, lifecycleClock } from "./lifecycle-clock.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
@@ -156,7 +157,7 @@ const staleReplica = lifecycleCase(
   "A replica frozen with an advance election refuses current assessment or returns the exact authoritative earlier instruction.",
   "protocol-visible",
   async (fixture, query, deployment) => {
-    const absent = capabilityAbsent(deployment, "lifecycle-replica");
+    const absent = await replicaAbsent(fixture, deployment);
     if (absent) {
       return absent;
     }

@@ -66,16 +66,10 @@ describe("target inputs", () => {
   it("names the adapter member that supplies each adapter-observed input, or says the suite defines none", () => {
     // Core 2658 covers held-data assertions only, so it is not cited for lookup order, collection timing or introspection.
     const observed = [
-      "8.L2259a",
-      "8.L2334c",
       "8.L2184a",
       "8.10-8",
       "8.L2195f",
-      "7-1477-1",
       "AS-2b",
-      "AS-5a",
-      "8.L2002b",
-      "8.L2006a",
       "AS-18a",
     ];
     const inputs = new Map([

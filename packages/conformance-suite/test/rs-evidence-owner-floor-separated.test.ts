@@ -55,11 +55,11 @@ test("omitting a declared owner floor fails only the schema-floor record", async
   );
 });
 
-test("one empty evidence response does not decide an item duty or establish absence of a condition", async () => {
+test("reads that serve no evidence excuse the delivery duties, but never the binding or unchecked-item conditions", async () => {
   const peer = await startResourceStandIn();
   try {
     const { openEvidenceProfile: _open, ...family } = peer;
-    assert.equal(legacyOutcomeName((await result(family, "4.7-28.1")).outcome), "not-verified");
+    assert.equal(legacyOutcomeName((await result(family, "4.7-28.1")).outcome), "not-applicable");
     assert.equal(legacyOutcomeName((await result(family, "4.7-8a")).outcome), "not-verified");
   } finally {
     await peer.close();

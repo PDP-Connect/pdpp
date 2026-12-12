@@ -4,12 +4,15 @@
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { isDeepStrictEqual } from "node:util";
 import { isNonDecision } from "../harness/http.ts";
-import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { LifecycleDeployment, LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import { judgeDeleteProse } from "./owner-delete-prose.ts";
+import { processingArmVerdict } from "./processing-arm.ts";
+import { labelHistoryLossVerdict, loseNewestHistory } from "./lifecycle-durability.ts";
 import { judgeProseReading } from "./prose-reading.ts";
 import {
   capabilityAbsent,
@@ -186,7 +189,9 @@ async function judgeProseNotices(
   ];
   // Core 1652 and Erasure "AS records and owner statements" require each statement: a missing one fails the case.
   const failing = verdicts.find((verdict) => verdict.kind !== "ok");
-  return failing ? fail(failing.detail) : pass();
+  // Core 1652 states the processing-grant outage consequence only for a grant with a processing permission, which an AS
+  // that supports none cannot issue (Core 1144, 2660).
+  return failing ? fail(failing.detail) : ((await processingArmVerdict(fixture)) ?? pass());
 }
 
 const erasureNotices = lifecycleCase(
@@ -244,9 +249,12 @@ const erasureNotices = lifecycleCase(
     if (wrong(first, finite.grantId, 7) || wrong(second, indefinite.grantId, null)) {
       return fail("The owner received incorrect scope, delivery, exception or permanent-outage terms.");
     }
-    return first && second
-      ? pass()
-      : notRun(reason.fixture("paired-owner-delete-captures", "The adapter could not capture both delete surfaces."));
+    if (!(first && second)) {
+      return notRun(reason.fixture("paired-owner-delete-captures", "The adapter could not capture both delete surfaces."));
+    }
+    // Core 1652 states the processing-grant outage consequence only for a grant with a processing permission, which an AS
+    // that supports none cannot issue (Core 1144, 2660).
+    return (await processingArmVerdict(fixture)) ?? pass();
   }
 );
 
@@ -399,16 +407,45 @@ const singleDiskClaim = lifecycleCase(
   }
 );
 
+/**
+ * The owner's notice for a history that is unavailable (Core 1826). It is served only while the history is unavailable.
+ * The product's own words are served with the durability words and are read as served; where none came, the history is
+ * lost the way the D4 case loses it (an ordinary backup restore on the disposable instance) and the owner's history is
+ * read again.
+ */
+async function readPendingNotice(
+  fixture: LifecycleFixture,
+  deployment: LifecycleDeployment,
+  adapter: Parameters<typeof loseNewestHistory>[1]
+) {
+  let read = await readDurabilityNotice(fixture);
+  let variant: string | undefined;
+  if (read.view && "prose" in read.view && !read.view.pending) {
+    const lost = await loseNewestHistory(fixture, adapter, deployment);
+    if ("stopped" in lost) {
+      return { stopped: lost.stopped };
+    }
+    variant = lost.variant;
+    read = await readDurabilityNotice(fixture);
+  }
+  return { ...read, variant };
+}
+
 const readPropagation = lifecycleCase(
   "AS-44",
   "D4-owner-explains-read-propagation-while-history-unavailable",
   "While history is unavailable the owner is told read access ends within the bounded propagation period and a cached result permits reads only within its original lifetime and deadline.",
   "adapter-observed",
-  async (fixture, _query, deployment) => {
-    const { view, verdict } = await readDurabilityNotice(fixture);
+  async (fixture, _query, deployment, _metadata, adapter) => {
+    const read = await readPendingNotice(fixture, deployment, adapter);
+    if ("stopped" in read) {
+      return read.stopped;
+    }
+    const { view, verdict, variant } = read;
     if (!view) {
       return verdict;
     }
+    const labelled = (decided: CaseVerdict) => (variant ? labelHistoryLossVerdict(decided, variant) : decided);
     if ("prose" in view) {
       if (!view.pending) {
         return notRun(
@@ -418,7 +455,7 @@ const readPropagation = lifecycleCase(
           )
         );
       }
-      return judgeProseReading({
+      return labelled(judgeProseReading({
         name: PENDING_READING,
         core: "Core 1826",
         lines: view.pending,
@@ -430,7 +467,7 @@ const readPropagation = lifecycleCase(
             text: "says an existing cached introspection result permits reads only within its original cache lifetime and applicable read deadline",
           },
         ],
-      });
+      }));
     }
     return view.honorsOriginalCacheLifetime &&
       view.honorsOriginalReadDeadline &&
@@ -438,6 +475,49 @@ const readPropagation = lifecycleCase(
       view.propagationBoundMs <= 60_000
       ? pass()
       : fail("The owner statement misstated the original read propagation limits.");
+  }
+);
+
+const pendingEffects = lifecycleCase(
+  "AS-44",
+  "D4-owner-notice-states-pending-and-no-authority",
+  "While history is unavailable the owner is shown that the action is recorded and pending, and that the AS issues no tokens or processing authority and returns no positive assessments meanwhile.",
+  "adapter-observed",
+  async (fixture, _query, deployment, _metadata, adapter) => {
+    const read = await readPendingNotice(fixture, deployment, adapter);
+    if ("stopped" in read) {
+      return read.stopped;
+    }
+    const { view, verdict, variant } = read;
+    if (!view) {
+      return verdict;
+    }
+    if (!("prose" in view) || !view.pending) {
+      return notRun(
+        reason.fixture(
+          "owner-statement-while-history-unavailable",
+          "The owner surface served no statement for a history that is unavailable, and the case cannot make history unavailable."
+        )
+      );
+    }
+    const decided = judgeProseReading({
+      name: PENDING_READING,
+      core: "Core 1826",
+      lines: view.pending,
+      reading: deployment.proseReadings?.[PENDING_READING],
+      clauses: [
+        { id: "action-recorded-and-pending", text: "says the owner's action is recorded and pending" },
+        {
+          id: "issues-no-tokens-or-processing-authority",
+          text: "says the AS issues no tokens or processing authority for the affected grants meanwhile",
+        },
+        {
+          id: "returns-no-positive-assessments",
+          text: "says the AS returns no positive assessments for the affected grants meanwhile",
+        },
+      ],
+    });
+    return variant ? labelHistoryLossVerdict(decided, variant) : decided;
   }
 );
 
@@ -634,6 +714,7 @@ export const LIFECYCLE_ERASURE_EVIDENCE_CASES = [
   durabilityNotices,
   singleDiskClaim,
   readPropagation,
+  pendingEffects,
   compactionRestore,
   terminalPayload,
 ] as const;

@@ -36,14 +36,13 @@ REAL_PAUSE.wait = (ms, fixture) => fixture.advanceTo(fixture.now() + ms);
 
 /**
  * Records that decide nothing on this moved-clock stand-in whatever fault is seeded. AS-42c, 7-1746-2 and 7-1746-4 wait
- * for a short grant to end on the real clock (owner-advance-erasure-real-expiry.test.ts). C4-4 needs a day of waiting.
+ * for a short grant to end on the real clock (owner-advance-erasure-real-expiry.test.ts).
  * AS-43a is Not applicable when no processing permission is advertised (Core 1650).
  */
 const ALWAYS: Readonly<Record<string, string>> = {
   "AS-42c": "not-verified",
   "7-1746-2": "not-verified",
   "7-1746-4": "not-verified",
-  "C4-4": "not-verified",
   "AS-43a": "not-applicable",
 };
 const MISSING_OWNER_OPERATION = /owner-ending and erasure-history operation/u;
@@ -127,12 +126,12 @@ const mutations: readonly {
       "7-1652-0",
       "AS-42d",
       "AS-43c",
-      "C4-4",
       "D5-3",
       "D5-5",
       "D5-6",
     ],
     unverified: [
+      "C4-4",
       "P1-5",
       "7-1748-1",
       "7-1748-2",
@@ -229,9 +228,16 @@ for (const { fault, fails, unverified = [] } of mutations) {
   });
 }
 
-async function runWithOwnerFixture(id: string, change: (fixture: OwnerLifecycleFixture) => OwnerLifecycleFixture) {
+async function runWithOwnerFixture(
+  id: string,
+  change: (fixture: OwnerLifecycleFixture) => OwnerLifecycleFixture,
+  fault?: OwnerLifecycleFault
+) {
   const peer = await startClientFixture();
   try {
+    if (fault) {
+      peer.tokenLifecycle.ownerLifecycleFault(fault);
+    }
     const scenario = cases.find(({ requirements }) => requirements.some((record) => record.id === id));
     const open = peer.tokenLifecycle.openOwnerLifecycle;
     assert.ok(scenario && open);
@@ -319,6 +325,45 @@ test("a deployment with no stored-instruction readback gets the client-receipt v
   assert.equal(outcomes["D5-5"]?.outcome, "pass");
 });
 
+const withoutLedger = (fixture: OwnerLifecycleFixture): OwnerLifecycleFixture => {
+  const history = fixture.ownerHistory;
+  assert.ok(history);
+  return {
+    ...fixture,
+    ownerHistory: {
+      ...history,
+      instruction: () =>
+        Promise.reject(stop.control("tokens.openOwnerLifecycle.ownerHistory.instruction", "no ledger")),
+    },
+  };
+};
+
+test("a deployment with no stored-instruction readback gets the retained-report verdicts from the owner display", async () => {
+  const outcomes = await runWithOwnerFixture("C9-4", withoutLedger);
+  for (const id of ["7-1748-3", "AS-42e", "C9-4", "C9-5", "C9-6"]) {
+    assert.equal(outcomes[id]?.outcome, "pass", `${id}: ${JSON.stringify(outcomes[id])}`);
+  }
+});
+
+test("without a stored-instruction readback, an accepted invalid retention end fails the refusal records", async () => {
+  const outcomes = await runWithOwnerFixture("C9-4", withoutLedger, "accept-invalid-retained-end");
+  assert.equal(outcomes["C9-6"]?.outcome, "fail");
+  assert.equal(outcomes["AS-42e"]?.outcome, "fail");
+  assert.equal(outcomes["C9-4"]?.outcome, "pass");
+});
+
+test("without a stored-instruction readback, a retained report shown as completed fails the display records", async () => {
+  const outcomes = await runWithOwnerFixture("C9-4", withoutLedger, "display-retained-as-completed");
+  assert.equal(outcomes["C9-4"]?.outcome, "fail");
+  assert.equal(outcomes["AS-42e"]?.outcome, "fail");
+  assert.equal(outcomes["C9-6"]?.outcome, "pass");
+});
+
+test("without a stored-instruction readback, a deletion date shown after redelivery fails C4-4", async () => {
+  const outcomes = await runWithOwnerFixture("C4-4", withoutLedger, "deadline-before-receipt");
+  assert.equal(outcomes["C4-4"]?.outcome, "fail");
+});
+
 test("failure to end the third grant cannot hide the earlier two-grant owner review", async () => {
   const outcomes = await runWithOwnerFixture("P1-1", (fixture) => ({
     ...fixture,
@@ -346,7 +391,7 @@ test("the sent verdict and timing evidence survive a missing recovery input", as
   });
   assert.equal(outcomes["D5-3"]?.outcome, "pass");
   assert.equal(outcomes["7-1652-0"]?.outcome, "pass");
-  assert.equal(outcomes["C4-4"]?.outcome, "not-verified");
+  assert.equal(outcomes["C4-4"]?.outcome, "pass");
   assert.equal(outcomes["D5-4"]?.outcome, "not-verified");
 });
 

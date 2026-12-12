@@ -11,7 +11,12 @@ import type { LifecycleDisposition, LifecycleGrantFixture } from "../harness/lif
 import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
-import { SECURITY_ENDING_CONDITION, securityEndingEvidence } from "../requirements/applicability.ts";
+import type { CoreCondition } from "../requirements/catalog.ts";
+import {
+  SECURITY_ENDING_CONDITION,
+  SECURITY_ENDING_OWNER_DISPLAY_CONDITION,
+  securityEndingDecision,
+} from "../requirements/applicability.ts";
 import { expectedEffect, isLiveRoleObserved, keepTermsShown, retentionLimitShown } from "./owner-keep-terms.ts";
 import {
   answer,
@@ -40,7 +45,7 @@ import {
   unboundCapture,
   undeclaredView,
 } from "./owner-lifecycle-kit.ts";
-import { deleteNotice, outageWarning } from "./owner-notice-observation.ts";
+import { deleteNotice, deleteNoticeReviewed, outageWarning } from "./owner-notice-observation.ts";
 import {
   absentProcessingArm,
   acquiredRecord,
@@ -239,8 +244,18 @@ const ownerChoices = ownerCase(
               reason: reason.fixture("bound-owner-delete-review", "A decoded, bound owner delete review."),
             } as const)
           : joinOwnerOutcomes([
-              deleteNotice(a.delete, active.grantId, await fixture.erasureEvidence?.ownerNotice?.(active.grantId)),
-              deleteNotice(b.delete, consumed.grantId, await fixture.erasureEvidence?.ownerNotice?.(consumed.grantId)),
+              await deleteNoticeReviewed(
+                a.delete,
+                active.grantId,
+                await fixture.erasureEvidence?.ownerNotice?.(active.grantId),
+                fixture.erasureEvidence?.reviewOwnerDeleteNotice
+              ),
+              await deleteNoticeReviewed(
+                b.delete,
+                consumed.grantId,
+                await fixture.erasureEvidence?.ownerNotice?.(consumed.grantId),
+                fixture.erasureEvidence?.reviewOwnerDeleteNotice
+              ),
             ])),
     };
     let ended: LifecycleGrantFixture;
@@ -644,10 +659,8 @@ function withSecurityEndingApplicability(probe: FamilyCase<"tokens">): FamilyCas
   return {
     ...probe,
     async run(family, context) {
-      const declared = context?.applicability?.securityEnding;
-      if (declared === undefined) return probe.run(family, context);
-      const captured = securityEndingEvidence(declared);
-      if (captured?.supported === true && captured.observedSupported) return probe.run(family, context);
+      const decision = securityEndingDecision(context?.applicability?.securityEnding);
+      if (decision.kind === "runs") return probe.run(family, context);
       const missing: AssertionOutcome = {
         outcome: "not-run",
         reason: reason.input(
@@ -655,22 +668,25 @@ function withSecurityEndingApplicability(probe: FamilyCase<"tokens">): FamilyCas
           "A digest-matched observation of whether this deployment supports an AS-initiated security ending."
         ),
       };
-      let ending: AssertionOutcome = missing;
-      if (captured) {
-        const evidence = [{
-          source: `${captured.kind}: ${captured.source}`,
-          observation: `Security-ending support observed as ${captured.observedSupported} (evidence SHA-256 ${captured.sha256}).`,
-        }] as const;
-        ending = captured.supported !== captured.observedSupported
+      if (decision.kind === "missing") {
+        return { byRecord: { "P7-1": missing, "P7-2": missing, "7.15-4b": missing, "P7-3": missing } };
+      }
+      // Every record of Core's P7 row (2673) describes what follows an AS-initiated ending, so each binds only when one exists.
+      const answer = (condition: CoreCondition): AssertionOutcome =>
+        decision.kind === "contradicted"
           ? {
               outcome: "fail",
               detail: "The observed security-ending capability contradicts the deployment's declaration.",
-              evidence,
+              evidence: decision.evidence,
             }
-          : { outcome: "not-applicable", condition: SECURITY_ENDING_CONDITION, evidence };
-      }
+          : { outcome: "not-applicable", condition, evidence: decision.evidence };
       return {
-        byRecord: { "P7-1": ending, "P7-2": missing, "7.15-4b": missing, "P7-3": missing },
+        byRecord: {
+          "P7-1": answer(SECURITY_ENDING_CONDITION),
+          "P7-2": answer(SECURITY_ENDING_CONDITION),
+          "7.15-4b": answer(SECURITY_ENDING_OWNER_DISPLAY_CONDITION),
+          "P7-3": answer(SECURITY_ENDING_CONDITION),
+        },
       };
     },
   };

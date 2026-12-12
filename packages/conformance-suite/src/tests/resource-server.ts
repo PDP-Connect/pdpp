@@ -37,7 +37,9 @@ import { noteCandidate490OwnerViews } from "../report/candidate-490.ts";
 import type { Evidence } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
-import { object, rows } from "./record-wire.ts";
+import { ownerFilterRefused, ownerFilterRefusedApplicability } from "./owner-filter-offer.ts";
+import { deliversEvidenceItem, object, rows } from "./record-wire.ts";
+import { hasCoreMetadataValues } from "./resource-family-access.ts";
 import { resolvedFieldAllowlist } from "./resolved-grant.ts";
 
 /**
@@ -378,7 +380,7 @@ function blobRefMimeTypes(data: Record<string, unknown> | undefined): unknown[] 
   return found;
 }
 
-async function discoverBlobInstance(
+export async function discoverBlobInstance(
   adapter: TargetAdapter,
   path: (suffix: string) => string,
   fixture: BlobFixture,
@@ -1199,12 +1201,12 @@ async function checkOwnerFilterNarrows({ adapter, streams, path }: CaseContext):
     token: owner,
     query: { ...ownerQuery, [filterKey]: choice.value },
   });
-  if (filtered.status === 400) {
-    return notRun(
-      reason.productAnswered(
-        "resource-records.owner-filter",
-        `The target rejects an owner exact filter on declared field "${choice.field}" (400). Owner filters are optional in v0.1, so the narrowing property does not apply.`
-      )
+  if (ownerFilterRefused(filtered)) {
+    // Core 2234 makes owner filters optional: a refused valid exact filter shows the capability is not offered.
+    return notApplicable(
+      `The target refused an owner exact filter on declared field "${choice.field}" (HTTP ${filtered.status}) and served no records, so it does not offer owner filters (measured).`,
+      ownerFilterRefusedApplicability(filtered, choice.field),
+      [control.evidence, filtered.evidence]
     );
   }
   if (isNonDecision(filtered.status)) {
@@ -1355,6 +1357,16 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         return fail(
           "The client single-record response did not preserve the requested data and the frozen required fields exactly.",
           evidence
+        );
+      }
+      // Core 449 projects evidence as it projects `data`. With no evidence item delivered in either read, the data
+      // projection is the whole projection observed; a delivered item needs the profile's own witness.
+      if ([row, detail].some((served) => served && deliversEvidenceItem(served as Record<string, unknown>))) {
+        return notRun(
+          reason.fixture(
+            "evidence-profile-witness",
+            "A sparse read delivered an evidence item, and no profile witness shows what the projection should have kept of it."
+          )
         );
       }
       return pass(evidence);
@@ -2221,6 +2233,16 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       ];
       const evidence: Evidence[] = [control.evidence];
       const served: string[] = [];
+      const labelled = (verdict: CaseVerdict): CaseVerdict =>
+        probe.isolatedControl
+          ? {
+              ...verdict,
+              observation: {
+                kind: "adapter-observed",
+                provenanceNote: `The unrecognized token kind was produced by a controlled stored-state fault (isolated control): ${probe.isolatedControl}`,
+              },
+            }
+          : verdict;
       for (const operation of operations) {
         // biome-ignore lint/performance/noAwaitInLoops: each probe is a separate authorization decision against shared target state.
         const response = await requestCore(adapter.baseUrl, path(operation.suffix), { token: probe.accessToken });
@@ -2230,12 +2252,12 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
         }
       }
       if (served.length > 0) {
-        return fail(
+        return labelled(fail(
           `A token whose introspection reports the unrecognized kind 'pdpp-conformance-unknown-kind' was not refused with an authorization error: ${served.join(", ")}. Core Section 8 "Token kind extensibility": an RS receiving a \`pdpp_token_kind\` it does not recognize MUST treat the token as unauthorized for all operations defined in this specification. Serving it means applying the rules of a kind this token is not, to permissions this specification never defined.`,
           evidence
-        );
+        ));
       }
-      return pass(evidence);
+      return labelled(pass(evidence));
     },
   },
 
@@ -3203,10 +3225,14 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (isNonDecision(response.status)) {
         return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
       }
-      if (response.status !== 403 && response.status !== 404) {
-        return fail(`Expected the foreign-subject read to be refused with 403 or 404, got ${response.status}.`, [
-          response.evidence,
-        ]);
+      // A foreign owner's credential from another authority is inactive here, and Core 2434 and 2598 item 19 answer every
+      // inactive access token with 401 invalid_token. That is a refusal, as 403 and 404 are; any data in it is not.
+      const refused = response.status === 401 || response.status === 403 || response.status === 404;
+      if (!refused || Object.hasOwn(object(response.json) ?? {}, "data")) {
+        return fail(
+          `Expected the foreign-subject read to be refused with 401, 403 or 404 and no data, got ${response.status}.`,
+          [response.evidence]
+        );
       }
       return pass([response.evidence]);
     },
@@ -3565,15 +3591,10 @@ export const RESOURCE_SERVER_CASES: readonly ConformanceCase[] = [
       if (!body || typeof body.resource !== "string") {
         return fail("The metadata document is missing the RFC 9728 `resource` member.", [response.evidence]);
       }
-      const required = [
-        "pdpp_core_query_base",
-        "pdpp_token_kinds_supported",
-        "pdpp_self_export_supported",
-        "pdpp_provider_connect_version",
-      ];
-      const missing = required.filter((member) => !(member in body));
-      if (missing.length > 0) {
-        return fail(`The metadata document is missing PDPP members: ${missing.join(", ")}.`, [response.evidence]);
+      if (!hasCoreMetadataValues(body, body.resource)) {
+        return fail("Protected resource metadata is missing a required PDPP member or carries an invalid value.", [
+          response.evidence,
+        ]);
       }
       return pass([response.evidence]);
     },

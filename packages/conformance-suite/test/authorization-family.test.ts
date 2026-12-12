@@ -4,28 +4,27 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import type {
-  AuthorizationFault,
-  AuthorizationOwnerChoice,
-  AuthorizationReview,
-} from "../src/harness/families/authorization.ts";
+import { stop } from "../src/harness/case-stop.ts";
+import type { AuthorizationFault, AuthorizationOwnerChoice } from "../src/harness/families/authorization.ts";
 import { AUTHORIZATION_FAULTS, AUTHORIZATION_MEMORY_LIMIT } from "../src/harness/families/authorization.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
-import { SELECTION_FIXTURE as FIXTURE } from "../src/harness/selection-fixture.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
-import { ProductAnswer } from "../src/harness/product-answer.ts";
-import { stop } from "../src/harness/case-stop.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
 import {
   ALSO_OBSERVED_BY,
   chooseCaseResult,
   isNotApplicableOnStandIn,
+  isNotObservableOnStandIn,
   NOT_APPLICABLE_UNDER,
+  namesStandInGap,
+  ownerAcceptsDeclarationForCase,
   policyExpiryForCase,
   READS_ANOTHER_SURFACE,
+  reportsReviewedRevisionForCase,
   UNOBSERVABLE_UNDER,
 } from "./authorization-family-expectations.ts";
 import {
@@ -50,19 +49,10 @@ const cites = (testCase: FamilyCase<"authorization">, fault: string) =>
 
 // Pin the supported fixture's evidence gaps independently of case-judgements.ts.
 const EXPECTED_UNJUDGED: Readonly<Record<string, readonly string[]>> = {
-  // Core 2515: PAR admission does not correlate resolution and issuance to the same retained declaration.
-  "AS-2a/authorization-family-public-capabilities": ["AS-2b", "AS-2c", "AS-2d"],
-  // Core 1477: a MUST NOT about rebuilding facts from current configuration; the stand-in's configuration does not change between load and read.
-  "AS-21a/authorization-family-invalid-persisted-state-fails-closed": ["7-1477-1"],
-  // Core 1403: the fixture holds one eligible instance, so no request pairs resources with several handles (AS-11b, 7-1403-5).
-  "AS-11a/authorization-family-canonical-resource-keys": ["7-1403-5", "AS-11b"],
   "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": ["AS-28b"],
   // Core 2545: the representative exchange observes AS-29a; AS-29b's reversal clause is not probed.
-  "AS-29a/authorization-family-pairwise-identifiers": ["7-1398-5", "7.4-2b", "AS-29b", "AS-29c", "AS-29d"],
+  "AS-29a/authorization-family-pairwise-identifiers": ["AS-29b", "AS-29c", "AS-29d"],
   "AS-34a/authorization-family-localized-display-binding": ["AS-34d"],
-  // Core 6.R1033-1-m is a MAY and 6.R1033-2 governs a domain-control status this stand-in never presents.
-  "6.R1032-1/authorization-family-trust-signal-and-logo-rendering": ["6.R1033-1-m", "6.R1033-2"],
-  "AS-46a/authorization-family-narrowing-by-revoke-and-reissue": ["AS-46a", "AS-46b", "AS-46d"],
   "AS-48a/authorization-family-retrieval-policy-audit": ["AS-48b", "AS-48c"],
 };
 const expectedUnjudged = (testCase: FamilyCase<"authorization">) => EXPECTED_UNJUDGED[testCase.caseId] ?? [];
@@ -82,6 +72,8 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
   const authorization = createAuthorizationStandIn(undefined, {
     supportsProcessingPermission: ["AS-36d", "7.3-4"].includes(testCase.requirements[0]?.id ?? ""),
     ...(policyExpiryForCase(testCase.caseId) && { policyExpiry: true, offersOwnerExpiry: false }),
+    ...(ownerAcceptsDeclarationForCase(testCase.caseId) && { declarationAcceptance: "owner" as const }),
+    ...(reportsReviewedRevisionForCase(testCase.caseId) && { reportsReviewedRevision: true }),
   });
   authorization.fault(fault);
   if (testCase.verdict !== "per-record" && !testCase.unjudged) {
@@ -94,8 +86,9 @@ async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationF
       .filter(({ id }) => expectedUnjudged(testCase).includes(id))
       .map((record) => assertionId(testCase, record))
   );
+  // A record the stand-in gives no independent evidence for is Not verified there too; the clean-run test pins its reason.
   const results = (await runLegacyFamilyAssertions(testCase, { families: { authorization } })).filter(
-    ({ caseId }) => !unjudged.has(caseId)
+    ({ caseId }) => !unjudged.has(caseId) && !isNotObservableOnStandIn(caseId)
   );
   const chosen = chooseCaseResult(results);
   return chosen
@@ -129,6 +122,8 @@ test("every authorization case passes clean and contributes to the scoped report
             authorization: createAuthorizationStandIn(undefined, {
               supportsProcessingPermission: ["AS-36d", "7.3-4"].includes(testCase.requirements[0]?.id ?? ""),
               ...(policyExpiryForCase(testCase.caseId) && { policyExpiry: true, offersOwnerExpiry: false }),
+              ...(ownerAcceptsDeclarationForCase(testCase.caseId) && { declarationAcceptance: "owner" as const }),
+              ...(reportsReviewedRevisionForCase(testCase.caseId) && { reportsReviewedRevision: true }),
             }),
           },
         })
@@ -146,15 +141,21 @@ test("every authorization case passes clean and contributes to the scoped report
   for (const result of results.map(legacyAssertion)) {
     if (unobserved.has(result.caseId)) {
       assert.ok(result.outcome === "not-verified" && result.cause === "suite", JSON.stringify(result));
+    } else if (isNotObservableOnStandIn(result.caseId)) {
+      assert.ok(
+        result.outcome === "not-verified" && namesStandInGap(result.caseId, JSON.stringify(result)),
+        JSON.stringify(result)
+      );
     } else if (!(result.outcome === "not-applicable" && isNotApplicableOnStandIn(result.caseId))) {
       assert.equal(result.outcome, "pass", JSON.stringify(result));
     }
   }
-  const judgedPlan = plan.filter(({ caseId }) => !unobserved.has(caseId));
+  const decidedHere = (caseId: string) => !unobserved.has(caseId) && !isNotObservableOnStandIn(caseId);
+  const judgedPlan = plan.filter(({ caseId }) => decidedHere(caseId));
   const report = buildAssessmentReport({
     subject,
     plan: judgedPlan,
-    results: results.filter(({ caseId }) => !unobserved.has(caseId)),
+    results: results.filter(({ caseId }) => decidedHere(caseId)),
   });
   assert.equal(report.exitCode, 0);
   assert.equal(report.required.length + report.should.length + report.may.length, judgedPlan.length);
@@ -186,10 +187,11 @@ for (const fault of AUTHORIZATION_FAULTS) {
       const observes =
         (cites(testCase, fault) &&
           !expectedUnjudged(testCase).includes(fault) &&
-          READS_ANOTHER_SURFACE[fault]?.includes(testCase.caseId) !== true) ||
+          READS_ANOTHER_SURFACE[fault]?.includes(testCase.caseId) !== true &&
+          UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) !== true) ||
         ALSO_OBSERVED_BY[fault]?.includes(testCase.caseId) === true;
       const judgesNone = testCase.requirements.every(({ id }) => expectedUnjudged(testCase).includes(id));
-      const baseline = judgesNone ? "not-verified" : "pass";
+      const baseline = judgesNone || isNotObservableOnStandIn(testCase.caseId) ? "not-verified" : "pass";
       let unobservableOutcome =
         UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) === true ? "not-verified" : baseline;
       if (NOT_APPLICABLE_UNDER[fault]?.includes(testCase.caseId) === true) {
@@ -376,7 +378,8 @@ for (const [fault, failing] of [
   ["6.11-1b", ["6.11-1a", "6.11-1b", "4.3-6a"]],
   ["6.11-2", ["6.11-2"]],
   ["6.11-9", ["6.11-9"]],
-  ["6.14-5", ["6.14-5", "6.15-10", "AS-30c"]],
+  // The fault drops the required stream, so the grant's frozen floor is absent and the floor records fail with it (521ac36daf).
+  ["6.14-5", ["4.3-6a", "6.11-1a", "6.11-1b", "6.14-5", "6.15-10", "AS-30c"]],
   ["6.15-4", ["6.15-4", "AS-30b", "AS-30c"]],
   ["6.15-10", ["6.15-10", "AS-30c"]],
   ["AS-30a", ["6.15-11", "AS-30c"]],
@@ -446,19 +449,7 @@ test("the AS-30d fault fails the AS-30d record and its OAuth-binding record 6.15
 // AS-30d reports an unmet minimum as access_denied. A target that does that, but wrongly accepts an
 // unrelated over-ceiling selection, violated the ceiling (AS-30b), not AS-30d.
 function acceptingOverCeiling() {
-  const stand = createAuthorizationStandIn();
-  const review: NonNullable<typeof stand.review> = (location, choice) => {
-    const narrowed = Object.fromEntries(
-      Object.entries(choice?.streams ?? {}).map(([name, chosen]) => [
-        name,
-        chosen === null
-          ? null
-          : { ...chosen, fields: (chosen.fields ?? []).filter((field) => field !== FIXTURE.outside) },
-      ])
-    );
-    return stand.review?.(location, choice ? { ...choice, streams: narrowed } : choice) ?? Promise.resolve(null);
-  };
-  return new Proxy(stand, { get: (target, name) => (name === "review" ? review : Reflect.get(target, name)) });
+  return createAuthorizationStandIn(undefined, { grantsOverCeilingFields: true });
 }
 
 test("AS-30d is not failed by an unrelated over-ceiling acceptance; the ceiling record owns that failure", async () => {
@@ -1167,7 +1158,7 @@ test("AS-13c keeps the owner metadata, the ordinary read and the view read as un
 
 test("7.3-4 fails an issued grant carrying an explicitly empty processing_permissions when none was approved", async () => {
   // Core 1385: the issued member is present only when nonempty; an empty list is allowed only on the request (Core 1093).
-  const stand = createAuthorizationStandIn();
+  const stand = createAuthorizationStandIn(undefined, { reportsReviewedRevision: true });
   const addEmpty = (value: unknown): unknown => {
     if (Array.isArray(value)) {
       return value.map(addEmpty);
@@ -1234,7 +1225,10 @@ function acknowledgingRegistry(behavior: "keeps" | "replaces" | "accepts-differe
           }
           return { accepted: false, status: 400, errorCode: "declaration_equivocation", body: {} };
         }
-        const retained = prior && prior.content === content && behavior !== "names-submission" ? prior : { content, digest: digestOf(bytes) };
+        const retained =
+          prior && prior.content === content && behavior !== "names-submission"
+            ? prior
+            : { content, digest: digestOf(bytes) };
         if (!prior || behavior === "accepts-different") {
           held.set(key, retained);
         }

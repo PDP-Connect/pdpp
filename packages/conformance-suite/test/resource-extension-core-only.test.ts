@@ -1,0 +1,92 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// Core 2060 on a deployment that offers no registered-evidence configuration and publishes no extension profile: its own
+// answers decide the exact client tombstone (8.L2060c) and the frozen projection and mandatory refusals (8.L2060d).
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { stop } from "../src/harness/case-stop.ts";
+import type { ResourcesFamily } from "../src/harness/families/resources.ts";
+import type { FamilyCase } from "../src/harness/runner.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
+import { resourceFront } from "./fixtures/resource-front.ts";
+
+const byPrefix = (prefix: string): FamilyCase<"resources"> => {
+  const found = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith(prefix));
+  assert.ok(found, prefix);
+  return found;
+};
+
+/** The family as the Personal Server's kit supplies it: the Core-only configuration opens itself, the other is refused. */
+const coreOnlyOffer = (family: ResourcesFamily): ResourcesFamily => ({
+  ...family,
+  openExtensionDeployment: (configuration) => {
+    if (configuration === "core-only") {
+      return Promise.resolve({ family, installedProfiles: [], close: () => Promise.resolve() });
+    }
+    throw stop.control(
+      "openExtensionDeployment.registered-evidence",
+      "The deployment implements no extension profile, so it cannot be provisioned with the registered evidence-discovery profile."
+    );
+  },
+});
+
+async function outcome(prefix: string, edit?: (body: string, url: URL) => string) {
+  const peer = await startResourceStandIn();
+  const front = edit ? await resourceFront(peer, { reply: edit }) : undefined;
+  try {
+    const family = coreOnlyOffer(front?.family ?? peer);
+    const [result] = await runFamilyAssertions(byPrefix(prefix), { families: { resources: family } });
+    return result;
+  } finally {
+    await front?.close();
+    await peer.close();
+  }
+}
+
+const withExtraMember = (body: string, member: string, applies: (row: Record<string, unknown>) => boolean) => {
+  const parsed: unknown = JSON.parse(body);
+  const edit = (row: unknown) =>
+    typeof row === "object" && row !== null && applies(row as Record<string, unknown>)
+      ? { ...(row as Record<string, unknown>), [member]: true }
+      : row;
+  const doc = parsed as Record<string, unknown>;
+  return JSON.stringify(Array.isArray(doc.data) ? { ...doc, data: doc.data.map(edit) } : edit(doc));
+};
+
+test("8.L2060c passes on a deployment that publishes no extension profile and keeps the exact client tombstone", async () => {
+  const result = await outcome("8.L2060c/");
+  assert.equal(result?.outcome, "pass", JSON.stringify(result));
+});
+
+test("8.L2060c fails when the client tombstone carries a member outside Core's shape", async () => {
+  const result = await outcome("8.L2060c/", (body, url) =>
+    url.searchParams.has("changes_since") ? withExtraMember(body, "profile_hint", (row) => row.deleted === true) : body
+  );
+  assert.equal(result?.outcome, "fail", JSON.stringify(result));
+});
+
+test("8.L2060c is not run when the deployment publishes an extension profile it cannot open", async () => {
+  const result = await outcome("8.L2060c/", (body, url) =>
+    url.pathname.includes("oauth-protected-resource")
+      ? JSON.stringify({ ...(JSON.parse(body) as object), capabilities: { "https://fixture.invalid/profile": true } })
+      : body
+  );
+  assert.equal(result?.outcome, "not-run", JSON.stringify(result));
+});
+
+test("8.L2060d passes on a deployment that publishes no extension profile and holds Core's projection limits", async () => {
+  const result = await outcome("8.L2060d/");
+  assert.equal(result?.outcome, "pass", JSON.stringify(result));
+});
+
+test("8.L2060d fails when client stream metadata gains a member outside Core's closed set", async () => {
+  const result = await outcome("8.L2060d/", (body) => {
+    const doc = JSON.parse(body) as Record<string, unknown>;
+    return doc.object === "stream_metadata" ? JSON.stringify({ ...doc, profile_hint: true }) : body;
+  });
+  assert.equal(result?.outcome, "fail", JSON.stringify(result));
+});

@@ -119,10 +119,36 @@ function recordEnvelope(read: OperatorRead) {
   return body?.object === "list" && typeof body.has_more === "boolean" && Array.isArray(body.data) ? body : undefined;
 }
 
+/**
+ * A read made under an identifier the deployment does not serve: Core 2478-2486 require 400 `unsupported_version`, no
+ * representation, and no selected contract (so no `PDPP-Version` response field).
+ */
+function refusedUnserved(read: OperatorRead): boolean {
+  return (
+    read.requestedVersion !== undefined &&
+    read.requestedVersion !== CORE_HTTP_VERSION &&
+    read.response.status === 400 &&
+    object(object(read.response.body)?.error)?.code === "unsupported_version" &&
+    headerLines(read.response, PDPP_VERSION_HEADER).length === 0 &&
+    !recordEnvelope(read) &&
+    !Array.isArray(object(read.response.body)?.data)
+  );
+}
+
 const OWNER_SORT_CASE = "8.12-29/owner-list-uses-current-cursor-field";
 const OWNER_SORT_LIMIT = String(Object.keys(OWNER_LIST_SORT_WITNESSES).length);
 
-function sortScopeConfirmed(fixture: NonNullable<OperatorHttpFixture["ownerListSort"]>): boolean {
+type OwnerSortFixture = NonNullable<OperatorHttpFixture["ownerListSort"]>;
+
+/** The historical client grants of the capture, each with the client handles of the instances it must cover. */
+function historicalClientReads(fixture: OwnerSortFixture) {
+  const { client, instances } = fixture;
+  return "grants" in client
+    ? client.grants.map(({ grant, asc }, index) => ({ grant, asc, handles: [instances[index]?.client] }))
+    : [{ grant: client.grant, asc: client.asc, handles: instances.map(({ client: handle }) => handle) }];
+}
+
+function sortScopeConfirmed(fixture: OwnerSortFixture): boolean {
   const { currentDeclaration: current, priorDeclaration: prior, instances, owner, client } = fixture;
   const scope = owner?.scope;
   if (
@@ -145,39 +171,50 @@ function sortScopeConfirmed(fixture: NonNullable<OperatorHttpFixture["ownerListS
   ) {
     return false;
   }
-  const grant = object(client.grant);
-  if (
-    !grant ||
-    grantSchemaViolations(grant).length ||
-    object(grant.source)?.id !== current.sourceId ||
-    object(grant.source_declaration)?.version !== prior.version
-  ) {
-    return false;
-  }
-  const [member, extra] = grant.streams as { [key: string]: unknown; instance_ids: string[] }[];
-  return (
-    !!member &&
-    !extra &&
-    member.name === current.stream &&
-    member.sort_field === prior.cursorField &&
-    member.resources === undefined &&
-    member.time_constraint === undefined &&
-    member.instance_ids.length === 2 &&
-    instances.every(({ client: handle }) => member.instance_ids.includes(handle))
-  );
+  return historicalClientReads(fixture).every(({ grant: issued, handles }) => {
+    const grant = object(issued);
+    if (
+      !grant ||
+      grantSchemaViolations(grant).length ||
+      object(grant.source)?.id !== current.sourceId ||
+      object(grant.source_declaration)?.version !== prior.version
+    ) {
+      return false;
+    }
+    const [member, extra] = grant.streams as { [key: string]: unknown; instance_ids: string[] }[];
+    return (
+      !!member &&
+      !extra &&
+      member.name === current.stream &&
+      member.sort_field === prior.cursorField &&
+      member.resources === undefined &&
+      member.time_constraint === undefined &&
+      member.instance_ids.length === handles.length &&
+      handles.every((handle) => typeof handle === "string" && member.instance_ids.includes(handle))
+    );
+  });
 }
 
-function capturedSortOrder(read: OperatorRead, stream: string, handles: readonly string[]): string[] | undefined {
+/**
+ * The record ids of one terminal page, in the order read, when the page holds exactly the witnesses named by `ids`
+ * (default: all six) and each is at the instance handle its seed names.
+ */
+function capturedSortOrder(
+  read: OperatorRead,
+  stream: string,
+  handles: readonly string[],
+  ids: readonly string[] = Object.keys(OWNER_LIST_SORT_WITNESSES)
+): string[] | undefined {
   const page = recordEnvelope(read);
   const records = rows(page);
-  if (
-    !confirmed(read) ||
-    page?.has_more !== false ||
-    records?.length !== Object.keys(OWNER_LIST_SORT_WITNESSES).length
-  ) {
+  if (!confirmed(read) || page?.has_more !== false || records?.length !== ids.length) {
     return;
   }
-  const expected = new Map(Object.entries(OWNER_LIST_SORT_WITNESSES).map(([id, seed]) => [id, handles[seed.instance]]));
+  const expected = new Map(
+    Object.entries(OWNER_LIST_SORT_WITNESSES)
+      .filter(([id]) => ids.includes(id))
+      .map(([id, seed]) => [id, handles[seed.instance]])
+  );
   const order: string[] = [];
   for (const row of records) {
     if (
@@ -196,6 +233,14 @@ function capturedSortOrder(read: OperatorRead, stream: string, handles: readonly
   return order;
 }
 
+/** The witnesses of the given instance (or all of them) in the historical client order: ascending prior_at. */
+function historicalOrder(instance?: number): string[] {
+  return Object.entries(OWNER_LIST_SORT_WITNESSES)
+    .filter(([, seed]) => instance === undefined || seed.instance === instance)
+    .sort(([, left], [, right]) => compareCodePoints(left.prior_at, right.prior_at))
+    .map(([id]) => id);
+}
+
 function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVerdict {
   if (
     !(fixture && sortScopeConfirmed(fixture) && isDeepStrictEqual(fixture.seededRecords, OWNER_LIST_SORT_WITNESSES))
@@ -209,14 +254,14 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
   }
   const {
     owner,
-    client,
     instances,
     currentDeclaration: { stream },
   } = fixture;
+  const clientReads = historicalClientReads(fixture);
   const queries = [
     [owner.asc, "asc"],
     [owner.desc, "desc"],
-    [client.asc, "asc"],
+    ...clientReads.map(({ asc }) => [asc, "asc"] as const),
   ] as const;
   if (
     !queries.every(
@@ -233,16 +278,21 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
       )
     );
   }
-  const clientOrder = capturedSortOrder(
-    client.asc,
-    stream,
-    instances.map(({ client: handle }) => handle)
-  );
-  if (!isDeepStrictEqual(clientOrder, ["b", "f", "e", "c", "a", "d"])) {
+  // The control: every client grant lists the records of its own instances in the historical order (ascending prior_at).
+  const clientHandles = instances.map(({ client: handle }) => handle);
+  const historical = clientReads.every(({ asc, handles }) => {
+    const covered = handles.map((handle) => clientHandles.indexOf(handle as string));
+    const ids = Object.entries(OWNER_LIST_SORT_WITNESSES)
+      .filter(([, seed]) => covered.includes(seed.instance))
+      .map(([id]) => id);
+    const expected = covered.length === clientHandles.length ? historicalOrder() : historicalOrder(covered[0]);
+    return isDeepStrictEqual(capturedSortOrder(asc, stream, clientHandles, ids), expected);
+  });
+  if (!historical) {
     return notRun(
       reason.fixture(
         "owner-and-client-sort-captures",
-        "The positive control did not return all six records in the historical client sort order."
+        "The positive control did not return the records of its grant in the historical client sort order."
       )
     );
   }
@@ -257,7 +307,7 @@ function ownerListSort({ ownerListSort: fixture }: OperatorHttpFixture): CaseVer
     return fail("The descending owner list returned the seeded records in the wrong current cursor-field order.");
   }
   return asc && desc
-    ? pass([...readEvidence(owner.asc), ...readEvidence(owner.desc), ...readEvidence(client.asc)])
+    ? pass([...readEvidence(owner.asc), ...readEvidence(owner.desc), ...clientReads.flatMap(({ asc }) => readEvidence(asc))])
     : notRun(
         reason.fixture(
           "owner-and-client-sort-captures",
@@ -690,6 +740,50 @@ function requestPath(read: OperatorRead): string | undefined {
 }
 
 /** Both reads address the same record path under the same grant and stream, so only the contract can differ. */
+/** Core 2247 and 2490 with one contract: the cursor works on it; the same continuation under another identifier is refused. */
+function oneContractContinuation(oneContract: NonNullable<OperatorHttpFixture["oneContract"]>) {
+  const { first, original, unserved } = oneContract;
+  const marker = recordEnvelope(first)?.next_cursor;
+  if (
+    !(
+      confirmed(first) &&
+      typeof marker === "string" &&
+      marker &&
+      first.requestedVersion === CORE_HTTP_VERSION &&
+      original.requestedVersion === CORE_HTTP_VERSION &&
+      original.query?.cursor === marker &&
+      unserved.query?.cursor === marker &&
+      isDeepStrictEqual(original.query, unserved.query) &&
+      sameReadTarget(original, unserved) &&
+      sameReadTarget(first, original)
+    )
+  ) {
+    return notRun(
+      reason.fixture(
+        "versioned-continuation-captures",
+        "The captured requests did not establish the same working continuation and an unserved identifier."
+      )
+    );
+  }
+  const worked = confirmed(original) && Boolean(rows(original.response.body)?.length);
+  const refused = refusedUnserved(unserved);
+  const evidence = [...readEvidence(original), ...readEvidence(unserved)];
+  const verdict =
+    worked && refused
+      ? pass(evidence)
+      : fail(
+          worked
+            ? "The continuation was not refused as unsupported_version, without data or a selected contract, under an identifier the deployment does not serve."
+            : "The cursor did not continue under the contract that issued it.",
+          evidence
+        );
+  const record =
+    verdict.outcome === "pass" && !evidence.length
+      ? notRun(reason.fixture("versioned-continuation-captures", "Captured continuation requests at both identifiers."))
+      : verdict;
+  return { ...verdict, byRecord: { "8.L2247b": record } };
+}
+
 function sameReadTarget(a: OperatorRead, b: OperatorRead): boolean {
   const path = requestPath(a);
   return (
@@ -1226,9 +1320,36 @@ export const OPERATOR_HTTP_CASES = [
         const permitted = tokens([headers.get(field) ?? ""]);
         return permitted.includes(name) || (allowWildcard && !browser.credentialed && permitted.includes("*"));
       };
+      // Core 2494 asks that permitting PDPP-Version not broaden which origins or credentials the deployment authorizes.
+      // For the approved origin and for one origin nobody approved, the same preflight without PDPP-Version in the
+      // requested headers is the control: its origin and credential answers must equal those of the version preflight,
+      // and an unapproved origin must stay refused unless the deployment's own policy allows any origin.
+      const stranger = "https://unapproved-origin.example";
+      const preflightFor = (originHeader: string, requested: string) =>
+        request(target.origin, endpoint.pathname, {
+          method: "OPTIONS",
+          redirect: "manual",
+          headers: {
+            Origin: originHeader,
+            "Access-Control-Request-Method": "GET",
+            "Access-Control-Request-Headers": requested,
+          },
+        });
+      const originAnswer = (headers: Headers) =>
+        [headers.get("Access-Control-Allow-Origin"), headers.get("Access-Control-Allow-Credentials")].join("|");
+      const approvedWithout = await preflightFor(browser.origin, "authorization");
+      const strangerWith = await preflightFor(stranger, "authorization, pdpp-version");
+      const strangerWithout = await preflightFor(stranger, "authorization");
+      const strangerAnswer = strangerWith.headers.get("Access-Control-Allow-Origin");
+      const notBroadened =
+        originAnswer(approvedWithout.headers) === originAnswer(preflight.headers) &&
+        originAnswer(strangerWithout.headers) === originAnswer(strangerWith.headers) &&
+        (browser.policyAllowsAnyOrigin || (strangerAnswer !== stranger && strangerAnswer !== "*")) &&
+        !(browser.credentialed === false && strangerWith.headers.get("Access-Control-Allow-Credentials") === "true");
       const supported =
         preflight.status >= 200 &&
         preflight.status < 300 &&
+        notBroadened &&
         allowsOrigin(preflight.headers) &&
         allowsHeader(preflight.headers, "Access-Control-Allow-Headers", "pdpp-version", true) &&
         allowsHeader(preflight.headers, "Access-Control-Allow-Headers", "authorization", false);
@@ -1238,9 +1359,9 @@ export const OPERATOR_HTTP_CASES = [
         allowsOrigin(read.headers) &&
         read.headers.get(PDPP_VERSION_HEADER) === CORE_HTTP_VERSION &&
         allowsHeader(read.headers, "Access-Control-Expose-Headers", "pdpp-version", true)
-        ? pass([preflight.evidence, read.evidence])
+        ? pass([preflight.evidence, read.evidence, approvedWithout.evidence, strangerWith.evidence, strangerWithout.evidence])
         : fail(
-            "The approved browser origin did not receive the required version request and response header permissions."
+            "The approved browser origin did not receive the required version request and response header permissions without the version permission changing which origins or credentials were authorized."
           );
     }
   ),
@@ -1307,7 +1428,33 @@ export const OPERATOR_HTTP_CASES = [
     "RS-11",
     "incompatible-list-format-keeps-its-own-http-version",
     "A separately defined incompatible list format is served under its own identifier while the same 0.1 read returns the seeded Core list.",
-    ({ incompatibleList }) => {
+    ({ incompatibleList, oneContract }) => {
+      if (!incompatibleList && oneContract) {
+        // One contract: no incompatible contract is served at all. Under 0.1 the list is the seeded Core list, and the
+        // identifier of any other contract gets no representation (Core 2498: an incompatible contract MUST NOT be served as 0.1).
+        const { list, rows: seeded, unservedList } = oneContract;
+        if (!seeded.length || list.requestedVersion !== CORE_HTTP_VERSION) {
+          return notRun(
+            reason.fixture(
+              "incompatible-list-captures",
+              "The controls did not identify the seeded Core list and the explicit 0.1 read."
+            )
+          );
+        }
+        const evidence = [...readEvidence(list), ...readEvidence(unservedList)];
+        if (!(confirmed(list) && isDeepStrictEqual(rows(list.response.body), seeded))) {
+          return fail(
+            `The seeded Core list was not served under 0.1 (status ${list.response.status}, ${rows(list.response.body)?.length ?? "no"} rows).`,
+            evidence
+          );
+        }
+        return refusedUnserved(unservedList)
+          ? pass(evidence)
+          : fail(
+              `An identifier the deployment does not serve was not refused without a representation (status ${unservedList.response.status}).`,
+              evidence
+            );
+      }
       if (!incompatibleList) {
         return notRun(
           reason.fixture(
@@ -1351,7 +1498,10 @@ export const OPERATOR_HTTP_CASES = [
     "RS-11",
     "continuation-is-bound-to-the-selected-contract",
     "A normal cursor works under its selected Core contract and is classified as invalid_cursor at a separately confirmed supported contract.",
-    ({ cursor }) => {
+    ({ cursor, oneContract }) => {
+      if (!cursor && oneContract) {
+        return oneContractContinuation(oneContract);
+      }
       if (!cursor) {
         return notRun(
           reason.fixture(

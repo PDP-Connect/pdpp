@@ -28,8 +28,8 @@ test("6.12-3 no longer cites the undeclared-stream case", () => {
   const clause = CLAUSE_MATRIX.find((c) => c.clauseId === "6.12-3");
   assert.ok(clause);
   assert.ok(!clause.caseIds.includes(CASE));
-  // The sibling refusals that remain were not reassigned.
-  assert.ok(clause.caseIds.includes("AS-2/undeclared-field-refused"));
+  // The lane moved the clause to the family case AS-2a/authorization-family-public-capabilities; no AS-2 declaration case cites it.
+  assert.deepEqual(clause.caseIds, []);
 });
 
 test("no clause other than a public-invalidity one cites the undeclared-stream case", () => {

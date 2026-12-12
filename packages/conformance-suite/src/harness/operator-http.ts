@@ -58,12 +58,26 @@ interface OwnerSortRead extends OperatorRead {
   readonly stream: string;
 }
 
+interface OwnerSortClientRead {
+  /** The original issued grant for the credential used by this captured read. */
+  readonly grant: unknown;
+  readonly asc: OwnerSortRead;
+}
+
 interface OwnerListSortCapture {
-  readonly client: {
-    /** The original issued grant for the credential used by this captured read. */
-    readonly grant: unknown;
-    readonly asc: OwnerSortRead;
-  };
+  /**
+   * The historical client control: one grant over both instances, or, for a deployment whose authorization server
+   * issues no grant over more than one instance of a stream, one grant per instance (`grants[i]` covers `instances[i]`).
+   */
+  readonly client:
+    | {
+        /** The original issued grant for the credential used by this captured read. */
+        readonly grant: unknown;
+        readonly asc: OwnerSortRead;
+      }
+    | {
+        readonly grants: readonly [OwnerSortClientRead, OwnerSortClientRead];
+      };
   /** Current accepted declaration facts, obtained from serving configuration independently of the lists. */
   readonly currentDeclaration: {
     readonly sourceId: string;
@@ -112,6 +126,21 @@ export interface OperatorHttpFixture {
     readonly original: OperatorRead;
     readonly otherContractControl: OperatorRead;
     readonly otherContractContinuation: OperatorRead;
+  };
+  /**
+   * A deployment that serves exactly one HTTP contract (Core 0.1). Reads of one client scope, all with explicit
+   * `PDPP-Version: 0.1` except the `unserved*` ones, which name an identifier the deployment does not serve:
+   * `first` is a one-record page with a `next_cursor`; `original` is the continuation of that cursor; `unserved` is the
+   * same continuation under the unserved identifier; `list` is the whole seeded list; `unservedList` is that same list
+   * read under the unserved identifier; `rows` is the seeded list from the fixture's own records, in served order.
+   */
+  readonly oneContract?: {
+    readonly first: OperatorRead;
+    readonly list: OperatorRead;
+    readonly original: OperatorRead;
+    readonly rows: readonly unknown[];
+    readonly unserved: OperatorRead;
+    readonly unservedList: OperatorRead;
   };
   /** Same ordinary read with and without one harmless, unknown top-level member. */
   readonly extension?: {

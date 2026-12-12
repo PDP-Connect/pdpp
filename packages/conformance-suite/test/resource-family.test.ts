@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { stop } from "../src/harness/case-stop.ts";
 import type { ResourceFault, ResourcesFamily } from "../src/harness/families/resources.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { DEFAULT_NAMES } from "../src/harness/standins/resources-data.ts";
@@ -78,6 +79,186 @@ test("the cases take every identity from the family's fixture", async () => {
   }
 });
 
+test("RS-11b is measured on the one contract a deployment offers, and fails if a field refusal is lost", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "RS-11b"));
+  assert.ok(probe);
+  const alone = (family: ResourcesFamily): ResourcesFamily => {
+    const { openContractChange: _unused, ...single } = family;
+    return single;
+  };
+  const decide = async (family: ResourcesFamily) => {
+    const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: alone(family) } });
+    return result;
+  };
+  await behind({}, async (family) => {
+    const result = await decide(family);
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+    assert.match(JSON.stringify(result), /no contract serves/u);
+  });
+  // A server that serves the "unoffered" identifier is a deployment with a second contract: the arm needs the control.
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.headers["pdpp-version"] === "0.2"
+          ? {
+              status: 200,
+              headers: { "content-type": "application/json", "pdpp-version": "0.2" },
+              body: JSON.stringify({ object: "list", data: [], has_more: false }),
+            }
+          : undefined,
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+      assert.ok(result.missingInput.includes("control enabling another HTTP contract"), result.missingInput);
+    }
+  );
+  // A field outside the grant that is answered with data is a failure on the one contract.
+  await behind(
+    {
+      forward: (exchange) => {
+        if (exchange.url.searchParams.get("fields") !== "body") {
+          return exchange;
+        }
+        const url = new URL(exchange.url);
+        url.searchParams.set("fields", "title");
+        return { ...exchange, url };
+      },
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("RS-27a is measured with a refused action request where no provider action is offered", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "RS-27a"));
+  assert.ok(probe);
+  const decide = async (family: ResourcesFamily) => {
+    const { openProviderAction: _unused, ...plain } = family;
+    const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: plain } });
+    return result;
+  };
+  await behind({}, async (family) => {
+    const result = await decide(family);
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+  });
+  // A read that stops working once the action request has been refused is a failure.
+  let acted = false;
+  await behind(
+    {
+      answer: (exchange) => {
+        acted ||= exchange.method === "DELETE";
+        return acted && exchange.method === "GET" && exchange.url.pathname.includes("/records/")
+          ? {
+              status: 403,
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ error: { type: "permission_error", code: "grant_invalid", message: "x" } }),
+            }
+          : undefined;
+      },
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("8.17-8 is Not applicable where one HTTP contract is offered and still needs the control where another is served", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "8.17-8"));
+  assert.ok(probe);
+  const alone = (family: ResourcesFamily): ResourcesFamily => {
+    const { openContractChange: _unused, ...single } = family;
+    return single;
+  };
+  const decide = async (family: ResourcesFamily) => {
+    const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: alone(family) } });
+    return result;
+  };
+  await behind({}, async (family) => {
+    const result = await decide(family);
+    assert.equal(result?.outcome, "not-applicable", JSON.stringify(result));
+    assert.match(JSON.stringify(result), /no other HTTP contract is available \(measured\)/u);
+  });
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.headers["pdpp-version"] === "0.2"
+          ? {
+              status: 200,
+              headers: { "content-type": "application/json", "pdpp-version": "0.2" },
+              body: JSON.stringify({ object: "list", data: [], has_more: false }),
+            }
+          : undefined,
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "not-verified", JSON.stringify(result));
+      assert.match(JSON.stringify(result), /control enabling another HTTP contract/u);
+    }
+  );
+});
+
+test("RS-27b is measured with refused delete, edit and post requests where no provider action is offered", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "RS-27b"));
+  assert.ok(probe);
+  const decide = async (family: ResourcesFamily) => {
+    const { openProviderAction: _unused, ...plain } = family;
+    const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: plain } });
+    return result;
+  };
+  await behind({}, async (family) => {
+    const result = await decide(family);
+    assert.equal(result?.outcome, "pass", JSON.stringify(result));
+  });
+  // A server that lets a data grant edit a record has treated the grant as action permission.
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.method === "PATCH"
+          ? { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "ok" }) }
+          : undefined,
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.equal(result?.outcome, "fail", JSON.stringify(result));
+    }
+  );
+});
+
+test("8.17-18 is Not applicable where every other contract identifier is refused, and keeps its duty where one is served", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "8.17-18"));
+  assert.ok(probe);
+  const decide = async (family: ResourcesFamily) => {
+    const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
+    return results.find(({ caseId }) => caseId.endsWith("@8.17-18"));
+  };
+  await behind({}, async (family) => {
+    const result = await decide(family);
+    assert.equal(result?.outcome, "not-applicable", JSON.stringify(result));
+    assert.match(JSON.stringify(result), /selected no second HTTP contract/u);
+  });
+  // A server that serves the "unoffered" identifier has a second contract: the cursor-binding arm is then owed, not excused.
+  await behind(
+    {
+      answer: (exchange) =>
+        exchange.headers["pdpp-version"] === "0.2"
+          ? {
+              status: 200,
+              headers: { "content-type": "application/json", "pdpp-version": "0.2" },
+              body: JSON.stringify({ object: "list", data: [], has_more: false }),
+            }
+          : undefined,
+    },
+    async (family) => {
+      const result = await decide(family);
+      assert.notEqual(result?.outcome, "not-applicable", JSON.stringify(result));
+    }
+  );
+});
+
 test("new metadata, version, provenance, freshness and action probes name absent deployment inputs", async () => {
   const standIn = await startResourceStandIn();
   try {
@@ -97,13 +278,9 @@ test("new metadata, version, provenance, freshness and action probes name absent
       ["8.L2060d", "complete inventory"],
       ["S12-extensions-1", "complete inventory"],
       ["S12-extensions-2", "complete inventory"],
-      ["8.17-8", "control enabling another HTTP contract"],
-      ["RS-11b", "control enabling another HTTP contract"],
       ["RS-17", "known-provenance RS decision"],
       ["RS-25b", "collection producer and independently controllable clock"],
       ["RS-25c", "collection producer and independently controllable clock"],
-      ["RS-27a", "independently issued action permission and data grant"],
-      ["RS-27b", "independently issued action permission and data grant"],
     ] as const;
     for (const [record, missing] of cases) {
       const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === record));
@@ -391,10 +568,7 @@ test("RS-10 accepts an HTTP 400 for an unknown parameter or unsupported view wit
   try {
     const results = await runLegacyFamilyAssertions(byId("RS-10"), { families: { resources: front.family } });
     assert.equal(results.find(({ caseId }) => caseId.includes("@8.L2230b"))?.outcome, "pass");
-    assert.equal(
-      legacyOutcomeName(results.find(({ caseId }) => caseId.includes("@8.L2222a"))?.outcome),
-      "pass"
-    );
+    assert.equal(legacyOutcomeName(results.find(({ caseId }) => caseId.includes("@8.L2222a"))?.outcome), "pass");
   } finally {
     await front.close();
     await peer.close();
@@ -1351,6 +1525,38 @@ test("the Core-only case decides from the published metadata, and withholds the 
     assert.equal(unreadable.reason.code, "fixture:installed-profile-not-derivable");
   } finally {
     await Promise.all(fronts.map((front) => front.close()));
+    await peer.close();
+  }
+});
+
+test("S12-extensions-1 is Not applicable where no extension profile exists to provision, and keeps its duty otherwise", async () => {
+  const probe = RESOURCE_CASES.find((item) => item.requirements.some(({ id }) => id === "S12-extensions-1"));
+  assert.ok(probe);
+  const peer = await startResourceStandIn();
+  const open = peer.openExtensionDeployment;
+  assert.ok(open);
+  const decide = async (family: ResourcesFamily) => {
+    const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
+    return result;
+  };
+  // The one configuration the Vana kit opens: Core-only. The registered one stops with a named control.
+  const coreOnly = (installed: readonly string[]): ResourcesFamily => ({
+    ...peer,
+    openExtensionDeployment: async (configuration) => {
+      if (configuration === "registered-evidence") {
+        throw stop.control("openExtensionDeployment.registered-evidence", "No extension profile can be provisioned.");
+      }
+      return { ...(await open(configuration)), installedProfiles: installed };
+    },
+  });
+  try {
+    const absent = await decide(coreOnly([]));
+    assert.equal(absent?.outcome, "not-applicable", JSON.stringify(absent));
+    assert.match(JSON.stringify(absent), /no extension profile is implemented \(measured\)/u);
+    // An operator inventory that names an installed profile is no absence: the duty stays, and the missing control is named.
+    const installed = await decide(coreOnly(["registered-evidence"]));
+    assert.equal(installed?.outcome, "not-verified", JSON.stringify(installed));
+  } finally {
     await peer.close();
   }
 });

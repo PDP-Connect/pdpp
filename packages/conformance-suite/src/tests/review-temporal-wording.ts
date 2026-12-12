@@ -149,3 +149,37 @@ export function readStatementPeriod(text: string, period: StatementPeriod): Temp
     ? { outcome: "pass" }
     : { outcome: "unrecognised" };
 }
+
+/** Sentences the owner review adds around a date bound that are other duties' (bounds, content, leaving the window). */
+const KNOWN_TIME_SENTENCES: readonly RegExp[] = [
+  /^A matching record can include data from outside these dates\.$/u,
+  /^Records are matched only by their `[^`]+` value\.$/u,
+  /^While access continues, the app can see a record leave these dates when its `[^`]+` value changes\.$/u,
+  /^This includes new records as they arrive\.$/u,
+];
+
+const plain = (text: string) => text.toLowerCase().replace(/[.\s]+$/u, "");
+
+/**
+ * Read an owner review's explanation for the statement of whose day a date is (Core 5.6-9). The duty names one fact,
+ * the field's declared meaning (or, with none declared, that the date is the one the source records). The review may
+ * quote it inside a longer sentence about the bounds, as the page does. Every other sentence must be one of the known
+ * disclosures about the window; any other sentence may say something else about the date, so the text goes to a
+ * person. A text that carries a wrong meaning fails.
+ */
+export function readDateMeaning(
+  text: string,
+  meaning: string,
+  wrongMeanings: readonly string[]
+): TemporalReading {
+  const said = plain(text);
+  if (wrongMeanings.some((wrong) => said.includes(plain(wrong)))) {
+    return { outcome: "fail", detail: "The owner review gave a date meaning other than the one the declaration states." };
+  }
+  const sentences = text.split(/(?<=\.)\s+(?=[A-Z`])/u).map((sentence) => sentence.trim());
+  const stated = sentences.filter((sentence) => plain(sentence).includes(plain(meaning)));
+  const others = sentences.filter((sentence) => !stated.includes(sentence));
+  return stated.length > 0 && others.every((sentence) => KNOWN_TIME_SENTENCES.some((known) => known.test(sentence)))
+    ? { outcome: "pass" }
+    : { outcome: "unrecognised" };
+}

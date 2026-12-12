@@ -28,6 +28,10 @@ import { FAMILY_AUDIT_PROOFS } from "./proof-registry.ts";
 const UNDECIDED_FAULTS: readonly ResourceFault[] = [
   "serves-unknown-kind-labelled-unknown",
   "serves-unknown-kind-without-decision-record",
+  // A conformant target that offers no owner filters: pdpp-suite-owner-query.test.ts proves the owner-filter cases report it.
+  "owner-filters-not-offered",
+  // Likewise for owner expansion: pdpp-suite-owner-expansion-offer.test.ts proves the expansion cases report it.
+  "owner-expansions-not-offered",
 ];
 export const LEGACY_RESOURCE_FAULTS = RESOURCE_FAULTS.filter(
   (fault) => !((OWNER_QUERY_FAULTS as readonly ResourceFault[]).includes(fault) || UNDECIDED_FAULTS.includes(fault))

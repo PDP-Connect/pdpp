@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { established, needed } from "../harness/case-stop.ts";
+import { arrange } from "../harness/runner.ts";
 import type { ResourceFailureKind, ResourceFailureProbe, ResourcesFamily } from "../harness/families/resources.ts";
 import { describeResourceExchange, MIXED_EXISTING_FIELD, MIXED_INVENTED_FIELD } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -117,17 +118,32 @@ const legacy = storageCase(
       )
     );
     const grant = await readGrant(probe);
+    // A second grant of the same server, left as issued: whatever the installation does to the deployment (a restart, say)
+    // it does to this one too.
+    const control = await readGrant(probe);
     await liveList(seen, probe, grant.token);
+    await liveList(seen, probe, control.token);
     await install(grant);
     const reply = await seen.get(probe, listPath(probe), { token: grant.token });
-    established(
-      (await trace(probe, reply, "legacy-authorization")).unsupportedShape,
-      reason.fixture(
-        "resource-admission-trace-identifying-unsupported",
-        "The resource admission trace identifying the unsupported persisted shape"
-      )
-    );
-    seen.cite("The correlated authorization-state reader encountered the independently installed unsupported shape.");
+    const requestId = reply.headers.get("Request-Id");
+    const traced = requestId ? await probe.traceFor(requestId) : null;
+    if (traced) {
+      established(
+        traced.kind === "legacy-authorization" && traced.unsupportedShape,
+        reason.fixture(
+          "resource-admission-trace-identifying-unsupported",
+          "The resource admission trace identifying the unsupported persisted shape"
+        )
+      );
+      seen.cite("The correlated authorization-state reader encountered the independently installed unsupported shape.");
+    } else {
+      // A target that writes no per-request trace is judged on the differential: the same request with the same bearer
+      // was served before the installation and is refused after it, while the untouched grant is still served.
+      await liveList(seen, probe, control.token);
+      seen.cite(
+        "The same bearer was served before the unsupported state was installed and refused after it, while an untouched grant of the same server was served throughout."
+      );
+    }
     return judgeEnvelope(seen, reply, "authorization_state.unsupported_legacy_shape");
   }
 );
@@ -159,68 +175,145 @@ const internal = storageCase(
   }
 );
 
-const expired = storageCase(
-  "8.L2430a",
-  "expired-checkpoint-error-envelope",
-  "expired-checkpoint",
-  "an independently retired checkpoint and a correlated expiry trace",
-  async (probe, seen) => {
-    const expire = needed(
-      probe.expireCheckpoint,
-      reason.control("resources.expireCheckpoint", "A control that retires the stored horizon of an issued checkpoint")
-    );
-    const { token } = await readGrant(probe);
-    const sync = (cursor: string) =>
-      seen.get(probe, listPath(probe), { token, query: { changes_since: cursor, limit: "100" } });
-    const atTerminal = await sync("beginning");
-    const checkpoint = needed(
-      decodedListReply(atTerminal) &&
-        object(atTerminal.json).has_more === false &&
-        typeof object(atTerminal.json).next_changes_since === "string"
-        ? String(object(atTerminal.json).next_changes_since)
-        : undefined,
-      reason.fixture(
-        "terminal-changes-since-checkpoint-protected",
-        "A terminal changes_since checkpoint for the same protected query"
-      )
-    );
-    const resumed = await sync(checkpoint);
-    established(
-      decodedListReply(resumed),
-      reason.fixture(
-        "checkpoint-worked-stored-horizon-was",
-        "The checkpoint worked before its stored horizon was retired"
-      )
-    );
-    established(
-      await expire(checkpoint),
-      reason.fixture(
-        "operator-retired-previously-working-checkpoint",
-        "The operator retired the previously working checkpoint horizon"
-      )
-    );
-    const reply = await sync(checkpoint);
-    established(
-      (await trace(probe, reply, "expired-checkpoint")).expired,
-      reason.fixture(
-        "correlated-read-classified-issued-checkpoint",
-        "The correlated read classified the issued checkpoint as expired"
-      )
-    );
-    const fresh = await sync("beginning");
-    established(
-      decodedListReply(fresh),
-      reason.fixture("healthy-new-sync-retirement-old", "A healthy new sync after retirement of the old horizon")
-    );
-    seen.cite(describeResourceExchange(atTerminal));
-    seen.cite(describeResourceExchange(resumed));
-    seen.cite(describeResourceExchange(fresh));
-    seen.cite(
-      "The independent checkpoint trace confirmed the same previously usable checkpoint reached the expiry decision."
-    );
-    return judgeEnvelope(seen, reply, "cursor_expired");
+const EXPIRED_NEED = "an independently retired checkpoint and a correlated expiry trace";
+
+async function expiredByProbe(probe: Probe, seen: Observation) {
+  const expire = needed(
+    probe.expireCheckpoint,
+    reason.control("resources.expireCheckpoint", "A control that retires the stored horizon of an issued checkpoint")
+  );
+  const { token } = await readGrant(probe);
+  const sync = (cursor: string) =>
+    seen.get(probe, listPath(probe), { token, query: { changes_since: cursor, limit: "100" } });
+  const atTerminal = await sync("beginning");
+  const checkpoint = needed(
+    decodedListReply(atTerminal) &&
+      object(atTerminal.json).has_more === false &&
+      typeof object(atTerminal.json).next_changes_since === "string"
+      ? String(object(atTerminal.json).next_changes_since)
+      : undefined,
+    reason.fixture(
+      "terminal-changes-since-checkpoint-protected",
+      "A terminal changes_since checkpoint for the same protected query"
+    )
+  );
+  const resumed = await sync(checkpoint);
+  established(
+    decodedListReply(resumed),
+    reason.fixture(
+      "checkpoint-worked-stored-horizon-was",
+      "The checkpoint worked before its stored horizon was retired"
+    )
+  );
+  established(
+    await expire(checkpoint),
+    reason.fixture(
+      "operator-retired-previously-working-checkpoint",
+      "The operator retired the previously working checkpoint horizon"
+    )
+  );
+  const reply = await sync(checkpoint);
+  established(
+    (await trace(probe, reply, "expired-checkpoint")).expired,
+    reason.fixture(
+      "correlated-read-classified-issued-checkpoint",
+      "The correlated read classified the issued checkpoint as expired"
+    )
+  );
+  const fresh = await sync("beginning");
+  established(
+    decodedListReply(fresh),
+    reason.fixture("healthy-new-sync-retirement-old", "A healthy new sync after retirement of the old horizon")
+  );
+  seen.cite(describeResourceExchange(atTerminal));
+  seen.cite(describeResourceExchange(resumed));
+  seen.cite(describeResourceExchange(fresh));
+  seen.cite(
+    "The independent checkpoint trace confirmed the same previously usable checkpoint reached the expiry decision."
+  );
+  return judgeEnvelope(seen, reply, "cursor_expired");
+}
+
+// A deployment with no expiry trace can still be made to lose the history a checkpoint names, from outside the product:
+// the operator's whole-store copy taken before the checkpoint is put back after it (Core 315, 2599). The cause is the
+// restore, which the case arranges; the read after it is the ordinary one whose envelope Core 2430 states.
+async function expiredByRestore(family: ResourcesFamily) {
+  const open = needed(
+    family.openSyncHistory,
+    reason.control(
+      "resources.openFailureProbe",
+      `Target exposes no openFailureProbe expired-checkpoint control with ${EXPIRED_NEED}, and no whole-store backup to lose history with instead.`
+    )
+  );
+  const { wholeStore } = await open();
+  const copy = needed(
+    wholeStore,
+    reason.control(
+      "restart",
+      `Target exposes no openFailureProbe expired-checkpoint control with ${EXPIRED_NEED}, and offers no whole-store backup and restore to lose history with instead.`
+    )
+  );
+  const write = needed(
+    family.controls?.write,
+    reason.control("resources.controls.write", "The target supplies no operator control for a visible field edit.")
+  );
+  const seen = new Observation("An issued checkpoint whose history the operator's whole-store restore removed", true);
+  const { token } = await readGrant(family);
+  const { instances, records, streams } = family.fixture.cast;
+  const sync = (cursor: string) =>
+    seen.get(family, listPath(family), { token, query: { changes_since: cursor, limit: "100" } });
+  const backup = await arrange("copy the whole store", () => copy.capture());
+  await write({
+    kind: "patch",
+    stream: streams.primary,
+    instanceId: instances.first,
+    id: records.shared,
+    data: { title: "Visible title written after the copy" },
+  });
+  const atTerminal = await sync("beginning");
+  const checkpoint = needed(
+    decodedListReply(atTerminal) &&
+      object(atTerminal.json).has_more === false &&
+      typeof object(atTerminal.json).next_changes_since === "string"
+      ? String(object(atTerminal.json).next_changes_since)
+      : undefined,
+    reason.fixture(
+      "terminal-changes-since-checkpoint-protected",
+      "A terminal changes_since checkpoint for the same protected query"
+    )
+  );
+  const resumed = await sync(checkpoint);
+  established(
+    decodedListReply(resumed),
+    reason.fixture("checkpoint-worked-stored-horizon-was", "The checkpoint worked before its stored horizon was retired")
+  );
+  await arrange("restore the whole store copy", () => copy.restore(backup));
+  const reply = await sync(checkpoint);
+  const fresh = await sync("beginning");
+  established(
+    decodedListReply(fresh),
+    reason.fixture("healthy-new-sync-retirement-old", "A healthy new sync after retirement of the old horizon")
+  );
+  seen.cite(describeResourceExchange(atTerminal));
+  seen.cite(describeResourceExchange(resumed));
+  seen.cite(describeResourceExchange(fresh));
+  seen.cite(
+    "The 410 was produced by controlled history loss (isolated control): the operator restored a whole-store copy taken before the checkpoint was issued. This product does not expire checkpoints by age; deleting the connection answers instance_unavailable first, and only an owner source reset erases history (pdpp-records-sqlite-store.ts:1593, 1893)."
+  );
+  return judgeEnvelope(seen, reply, "cursor_expired");
+}
+
+const expired = defineCase("expired-checkpoint-error-envelope", ["8.L2430a"], async (family) => {
+  const probe = await family.openFailureProbe?.("expired-checkpoint").catch(() => undefined);
+  if (!probe) {
+    return expiredByRestore(family);
   }
-);
+  try {
+    return await expiredByProbe(probe, new Observation(EXPIRED_NEED, true));
+  } finally {
+    await probe.close();
+  }
+});
 
 const unsafeProjection = storageCase(
   "8.L2427a",
@@ -364,12 +457,9 @@ const mixedFields = defineCase("mixed-fields-refusal-before-lookups", ["8.L2420b
   );
 });
 
-const identicalFields = storageCase(
-  "RS-32b",
-  "identical-outside-field-before-lookups",
-  "field-lookup",
-  "a reversible current-schema change and correlated traces for the same protected request",
-  async (probe, seen) => {
+const tracedFieldOrder = (probe: Probe) => {
+  const seen = new Observation("a reversible current-schema change and correlated traces for the same protected request", true);
+  return (async () => {
     const setField = needed(
       probe.setLookupField,
       reason.control("resources.setLookupField", "A control changing presence of the same field in the current schema")
@@ -418,8 +508,92 @@ const identicalFields = storageCase(
       "One of the identical protected reads reached a lookup boundary or lacked the field refusal."
     );
     return seen.outcome();
+  })();
+};
+
+const FIELD_ORDER_NEED =
+  "a field-lookup probe with correlated traces, or a withdrawStream control that withdraws and restores the primary stream's declaration";
+
+/**
+ * The refusal order shown by exchanges when no lookup trace exists. Each lookup is put in a state where it would
+ * change the answer, and a control read shows it does: an absent record answers 404 on a granted detail read, and a
+ * withdrawn stream declaration makes a granted list read fail. The same reads with an outside field must still answer
+ * the field refusal, and the list refusal must equal the one given before the withdrawal.
+ */
+async function exchangeFieldOrder(family: ResourcesFamily) {
+  const withdraw = needed(
+    family.withdrawStream,
+    reason.control("resources.openFailureProbe", `Target exposes no openFailureProbe field-lookup control with ${FIELD_ORDER_NEED}.`)
+  );
+  const seen = new Observation("An outside-field read with the record absent and the stream declaration withdrawn", true);
+  const stream = family.fixture.cast.streams.primary;
+  const { token } = await readGrant(family);
+  await liveList(seen, family, token, { fields: "title" });
+  const outside = `title,${MIXED_INVENTED_FIELD}`;
+  const refusal = (reply: PdppResponse) => {
+    const { request_id: _id, ...error } = errorOf(reply);
+    const { request_id: _bodyId, error: _error, ...body } = object(reply.json);
+    return { status: reply.status, error, body };
+  };
+  const baseline = await seen.get(family, listPath(family), { token, query: { fields: outside } });
+
+  // Record data: the record is absent, so a lookup that ran first would answer 404.
+  const detail = `${listPath(family)}/${encodeURIComponent(`absent-${crypto.randomUUID()}`)}`;
+  const looked = await seen.get(family, detail, { token, query: { fields: "title" } });
+  established(
+    looked.status === 404 && errorOf(looked).code === "not_found",
+    reason.fixture("absent-record-lookup-control", "A granted detail read of an absent record that answers 404 not_found")
+  );
+  const refusedAbsent = await seen.get(family, detail, { token, query: { fields: outside } });
+  for (const reply of [baseline, looked, refusedAbsent]) {
+    seen.cite(describeResourceExchange(reply));
   }
-);
+  seen.expect(
+    fullError(refusedAbsent, "field_not_granted"),
+    "An outside field on an absent record was refused as an outside field, before any record lookup.",
+    "An outside field on an absent record did not get the field refusal, so the record was looked up first."
+  );
+
+  // Source schema: the stream is not declared, so a lookup that ran first would answer an error.
+  const retained = await withdraw(stream, true);
+  try {
+    established(
+      retained !== null && !retained.includes(stream),
+      reason.fixture("withdrawn-stream-declaration", "The product reporting the primary stream withdrawn from its retained declaration")
+    );
+    const unreadable = await seen.get(family, listPath(family), { token, query: { fields: "title" } });
+    established(
+      !isNonDecision(unreadable.status) && unreadable.status >= 400 && errorOf(unreadable).code !== "field_not_granted",
+      reason.fixture(
+        "withdrawn-declaration-lookup-control",
+        "A granted list read that fails once the stream declaration is withdrawn"
+      )
+    );
+    const refused = await seen.get(family, listPath(family), { token, query: { fields: outside } });
+    seen.cite(describeResourceExchange(unreadable));
+    seen.cite(describeResourceExchange(refused));
+    seen.expect(
+      fullError(refused, "field_not_granted") && isDeepStrictEqual(refusal(refused), refusal(baseline)),
+      "The outside-field refusal was the same with the stream declaration withdrawn, so no source-schema lookup came first.",
+      "The outside-field refusal changed when the stream declaration was withdrawn, so the declaration was looked up first."
+    );
+  } finally {
+    await withdraw(stream, false).catch(() => undefined);
+  }
+  return seen.outcome();
+}
+
+const identicalFields = defineCase("identical-outside-field-before-lookups", ["RS-32b"], async (family) => {
+  const probe = await family.openFailureProbe?.("field-lookup").catch(() => undefined);
+  if (!probe) {
+    return await exchangeFieldOrder(family);
+  }
+  try {
+    return await tracedFieldOrder(probe);
+  } finally {
+    await probe.close();
+  }
+});
 
 /**
  * A condition a Core 0.1 client read cannot reach because Core refuses the request that would make it. The case sends

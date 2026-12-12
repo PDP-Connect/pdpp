@@ -151,11 +151,24 @@ const SNAPSHOT_RECORDS: readonly [string, ...string[]] = ["8.L2197a", "8.L2197b"
 /** The not-run verdict a duty keeps when freshness absence does not excuse it. */
 const NEEDS_FRESHNESS = reason.fixture("client-response-carries-freshness", "A client response that carries freshness");
 
+/** A record whose own Core condition is the resource server attaching `freshness` (Core 2175, 2040, 2595). */
+const ATTACHES_FRESHNESS = /\battaches `freshness`/u;
+type Trigger = ReturnType<typeof requirementRecord>["trigger"];
+function conditionedOnFreshness(trigger: Trigger): trigger is Exclude<Trigger, { readonly kind: "unconditional" }> {
+  if (trigger.kind === "optional-capability" && trigger.capability === "freshness-metadata") {
+    return true;
+  }
+  return (
+    (trigger.kind === "core-condition" || trigger.kind === "optional-capability") &&
+    ATTACHES_FRESHNESS.test(trigger.condition)
+  );
+}
+
 /**
  * Each record is excused by its own planned Core condition, so a record whose trigger is the attaching of freshness
- * (Core 2175, 2040) takes the not-applicable verdict. A record that holds without freshness stays not run.
+ * (Core 2175, 2040, 2595) takes the not-applicable verdict. A record that holds without freshness stays not run.
  */
-function whenFreshnessAbsent(
+export function whenFreshnessAbsent(
   records: readonly string[],
   absent: Extract<AssertionOutcome, { outcome: "not-applicable" }>
 ) {
@@ -163,17 +176,31 @@ function whenFreshnessAbsent(
     byRecord: Object.fromEntries(
       records.map((id) => {
         const { trigger } = requirementRecord(id);
-        return trigger.kind !== "unconditional" && trigger.condition.includes("freshness")
+        return conditionedOnFreshness(trigger)
           ? [id, { ...absent, condition: { coreLine: trigger.coreLine, condition: trigger.condition } }]
           : [id, { outcome: "not-run" as const, reason: NEEDS_FRESHNESS }];
       })
     ),
   };
 }
+
+/** A 200 with missing or unusable data is not evidence that a member was omitted. */
+export function freshnessAbsenceIsObserved(
+  stream: string,
+  reads: readonly (readonly [string, Pick<PdppResponse, "status" | "json">])[]
+): boolean {
+  const [listing, metadata, page] = reads;
+  if (!(listing && metadata && page && reads.every(([, response]) => response.status === 200))) return false;
+  return (
+    rows(object(listing[1].json).data).map(object).some(({ name }) => name === stream) &&
+    Object.keys(object(metadata[1].json)).length > 0 &&
+    Array.isArray(object(page[1].json).data)
+  );
+}
+
 /**
- * When every client response read decoded and none carries a freshness member, the optional array is absent: Core 2175
- * makes attaching it a MAY, so the duties on its entries do not arise. A response that did not decode shows nothing, so
- * the case keeps its fixture need.
+ * Only decodable captured replies that omit freshness can support absence.
+ * Missing or unrelated replies leave the case undecided.
  */
 function freshnessNotAttached(
   fetched: Observation,
@@ -181,13 +208,7 @@ function freshnessNotAttached(
   stream: string,
   reads: readonly (readonly [string, PdppResponse])[]
 ): ReturnType<typeof whenFreshnessAbsent> {
-  const [listing] = reads;
-  const listed = listing
-    ? rows(object(listing[1].json).data)
-        .map(object)
-        .some(({ name }) => name === stream)
-    : false;
-  const decoded = listed && reads.every(([, response]) => response.status === 200);
+  const decoded = freshnessAbsenceIsObserved(stream, reads);
   if (!decoded) {
     // `unobservable` stops the case when nothing failed; with a failure already seen, that failure decides it.
     return fetched.unobservable(NEEDS_FRESHNESS) as never;

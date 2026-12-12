@@ -151,6 +151,47 @@ export function deleteNotice(
     : absent();
 }
 
+/** The owner's delete words as `deleteNotice` reads them: each section's text, one line per part, in the order shown. */
+function renderedDeleteNotice(value: unknown): string | undefined {
+  if (!(value && typeof value === "object" && !Array.isArray(value))) {
+    return undefined;
+  }
+  const parts = Object.values(value).flatMap((part) =>
+    typeof part === "string" ? [part] : Array.isArray(part) ? [part.filter((item) => typeof item === "string").join("\n")] : []
+  );
+  return parts.length > 0 && parts.every((part) => part.trim() !== "") ? parts.join("\n") : undefined;
+}
+
+/**
+ * `deleteNotice`, then an independent review of the exact words when the case's own check could not match them to
+ * Core 1652. The review decides only what the check left Not run: a contradiction or a contrary period the check
+ * found still fails, and words nobody has reviewed stay Not run.
+ */
+export async function deleteNoticeReviewed(
+  value: unknown,
+  grantId: string,
+  normalized?: StructuredOwnerDeleteNotice | null,
+  review?: (grantId: string, renderedText: string) => Promise<boolean | null>
+): Promise<AssertionOutcome> {
+  const own = deleteNotice(value, grantId, normalized);
+  const text = renderedDeleteNotice(value);
+  if (own.outcome !== "not-run" || !review || text === undefined) {
+    return own;
+  }
+  const verdict = await review(grantId, text);
+  if (verdict === null) {
+    return own;
+  }
+  const evidence = [{ source: "Independent review of the captured owner delete notice", observation: text }] as const;
+  return verdict
+    ? { outcome: "pass", evidence }
+    : {
+        outcome: "fail",
+        detail: "An independent review found that the captured owner delete notice omits or contradicts a statement Core 1652 requires.",
+        evidence,
+      };
+}
+
 export function processingOutageNotice(
   value: unknown,
   grantId: string,

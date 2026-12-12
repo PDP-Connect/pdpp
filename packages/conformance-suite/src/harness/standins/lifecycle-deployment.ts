@@ -30,6 +30,7 @@ export type LifecycleDefect =
   | "require-fresh-consent-for-all-families"
   | "single-use-token-ends-with-grant"
   | "preselect-disposition"
+  | "ended-grant-shown-as-ending"
   | "default-omitted-disposition"
   | "withdrawal-erases"
   | "expiry-erases"
@@ -51,6 +52,7 @@ export type LifecycleDefect =
   | "restore-adopts-stale-election"
   | "convey-stamps-arrival"
   | "forget-pending-delete"
+  | "ack-unrecorded-pending"
   | "package-delete-skips-ended-child"
   | "package-retry-resets-clocks"
   | "package-records-wrong-instruction-clocks"
@@ -341,6 +343,8 @@ export function createLifecycleDeployment(
       const durable = new Map<string, Grant>();
       const terminalRecords = new Map<string, unknown>();
       let failEvidence = false;
+      let failPending = false;
+      let pendingWriteFailed = false;
       let servingInstance = "primary";
       let generation = 0;
       let replica: { history: Map<string, Grant>; sequence: number } | undefined;
@@ -892,7 +896,7 @@ export function createLifecycleDeployment(
           return {
             // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: One projected row joins the recorded instruction stage and its receipt display.
             grants: ids.flatMap<LifecycleOwnerView["grants"][number]>((grantId) => {
-              if (pendingEnds.has(grantId) || (authoritativeHistory && pending.has(grantId))) {
+              if (pendingEnds.has(grantId) || ((authoritativeHistory || !current()) && pending.has(grantId))) {
                 return [{ grantId, stage: "pending" as const, choices: [] }];
               }
               const grant = history.get(grantId);
@@ -937,6 +941,7 @@ export function createLifecycleDeployment(
                 {
                   grantId,
                   choices: ["keep", "delete"],
+                  effect: grant.ended === undefined || defect === "ended-grant-shown-as-ending" ? ("end" as const) : ("record" as const),
                   ...(defect === "preselect-disposition" ? { selected: "keep" } : {}),
                   ...(erasure?.completed ? { stage: "completed" as const } : stage && { stage }),
                   ...(retained &&
@@ -1033,6 +1038,16 @@ export function createLifecycleDeployment(
           }
           const interrupted = failedChild && ids.includes(failedChild.grantId) ? failedChild : undefined;
           let precedingGrantId: string | undefined;
+          // An ending accepted while the history is not current is held, and the acknowledged position does not move.
+          const held = Boolean(authoritativeHistory) || !current();
+          if (failPending && held) {
+            failPending = false;
+            pendingWriteFailed = true;
+            // The record of the request cannot be written. The fault: the request is acknowledged all the same.
+            return defect === "ack-unrecorded-pending"
+              ? { acknowledged: false, status: 200 }
+              : { acknowledged: false, status: 503 };
+          }
           for (const id of ids) {
             if (id === interrupted?.grantId) {
               pendingEnds.add(id);
@@ -1051,7 +1066,9 @@ export function createLifecycleDeployment(
             } else {
               pendingEnds.delete(id);
             }
-            if (authoritativeHistory && disposition[id] === "delete") {
+            // While the history is not current (lost, or restored from a backup behind the acknowledged events) the owner's
+            // delete is accepted and held as pending until the history is re-established.
+            if (held && disposition[id] === "delete") {
               pending.add(id);
               continue;
             }
@@ -1084,8 +1101,10 @@ export function createLifecycleDeployment(
               precedingGrantId = id;
             }
           }
-          sequence += 1;
-          acknowledged = sequence;
+          if (!held) {
+            sequence += 1;
+            acknowledged = sequence;
+          }
           const complete = !interrupted || defect === "report-multi-grant-complete-with-pending";
           return { acknowledged: complete, status: complete ? 200 : 503 };
         },
@@ -1107,6 +1126,13 @@ export function createLifecycleDeployment(
               instruction: { id: grant.erasure.id ?? `erasure-${id}`, acceptedAt: grant.erasure.accepted },
             }),
           };
+        },
+        async failNextPendingActionWrite() {
+          failPending = true;
+          pendingWriteFailed = false;
+        },
+        async observePendingActionWriteFailure() {
+          return pendingWriteFailed;
         },
         async failNextTerminalEvidenceWrite() {
           failEvidence = true;
@@ -1584,11 +1610,16 @@ export function createLifecycleDeployment(
           history = new Map();
         },
         async restoreAuthoritativeHistory() {
-          if (!authoritativeHistory) {
+          if (!authoritativeHistory && current()) {
             return;
           }
-          history = authoritativeHistory;
-          authoritativeHistory = undefined;
+          if (authoritativeHistory) {
+            history = authoritativeHistory;
+            authoritativeHistory = undefined;
+          } else {
+            // A history restored from a backup behind the acknowledged events is re-established from the evidence.
+            sequence = acknowledged;
+          }
           if (defect !== "forget-pending-delete") {
             for (const id of pending) {
               const grant = history.get(id);

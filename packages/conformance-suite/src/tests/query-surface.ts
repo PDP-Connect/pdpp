@@ -25,6 +25,7 @@ import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import type { ConsentTimeFormat } from "../source/consent-time.ts";
 import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.ts";
 import { clientSyncCheckpointContext } from "./record-context.ts";
+import { checkUnavailableHistory } from "./record-operator.ts";
 import { object, rows } from "./record-wire.ts";
 import { observedFrozenWindow, resolvedFieldAllowlist } from "./resolved-grant.ts";
 
@@ -1290,7 +1291,14 @@ export const QUERY_SURFACE_CASES: readonly ConformanceCase[] = [
     assertion:
       "An expired changes_since cursor is answered with 410 cursor_expired, while a live cursor from the same session still resumes.",
     // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the expired and live cursor controls must stay adjacent to preserve their shared-session comparison.
-    async run({ adapter, streams, path }) {
+    async run(context) {
+      const { adapter, streams, path } = context;
+      // A target with no hook to retire one token loses history the other way Core allows: the operator's whole-store
+      // restore of a throwaway deployment, after which the checkpoint it issued earlier is presented (Core 315, 2599).
+      if (!adapter.expireSyncCursor && adapter.recordOperatorFixture) {
+        const lost = await checkUnavailableHistory(context);
+        return lost.outcome === "pass" || lost.outcome === "fail" ? { ...lost, byRecord: { "8.L2226c": lost } } : lost;
+      }
       const got = await grantForMutableStream(adapter, streams);
       if ("need" in got) {
         return notRun(got.need);

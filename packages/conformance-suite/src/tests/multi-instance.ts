@@ -252,6 +252,75 @@ function grantedSeededFields(
   return undefined;
 }
 
+/** Core 2336: the explicit-instance duty is conditioned on the query context covering more than one instance. */
+const FAN_IN_DUTY_CONDITION = {
+  coreLine: 2336,
+  // The sentence as the record 8.13-2 states it, closing period included; the report accepts only an exact match.
+  condition: "It is REQUIRED when the query context covers more than one instance of the stream.",
+} as const;
+
+/**
+ * When no grant lists two handles, a refusal the authorization server gave to an ordinary two-instance selection,
+ * together with an owner grant list that gained no grant, shows no client grant can cover two instances, so the
+ * fan-in duty has no trigger (Core 2336: "For a client token, that is when the grant lists more than one handle for
+ * the stream"). Undefined when the adapter cannot make the attempt, so the case stays Not run.
+ *
+ * Core does not say whether an AS may refuse a selection that lists more than one instance; Core 1184 and 1398 only
+ * say what omission and an explicit list mean. The outcome rests on the observed refusal, not on a Core permission.
+ */
+async function refusedFanIn(adapter: TargetAdapter): Promise<CaseVerdict | undefined> {
+  const attempt = await adapter.fanInSelectionAttempt?.();
+  if (!attempt) {
+    return undefined;
+  }
+  const { refusal, grantsBefore, grantsAfter, instanceIds, stream } = attempt;
+  const evidence = [refusal, grantsBefore.evidence, grantsAfter.evidence];
+  if (new Set(instanceIds).size < 2) {
+    return notRun(
+      reason.fixture("fan-in-selection", "The attempt must list at least two distinct instance handles for one stream."),
+      evidence
+    );
+  }
+  const status = refusal.response.status;
+  if (isNonDecision(status) || status >= 500) {
+    return inconclusive(`The two-instance selection answered ${status === 0 ? "no HTTP response" : `HTTP ${status}`}, so no decision was observed.`, evidence);
+  }
+  if (!(status >= 400)) {
+    return inconclusive(
+      "The authorization server did not refuse the two-instance selection, so a fan-in grant should have been arranged.",
+      evidence
+    );
+  }
+  if (grantsBefore.evidence.response.status !== 200 || grantsAfter.evidence.response.status !== 200) {
+    return inconclusive("The owner's grant list did not answer 200 on both reads, so no grant was shown absent.", evidence);
+  }
+  const before = new Set(grantsBefore.grantIds);
+  const issued = grantsAfter.grantIds.filter((id) => !before.has(id));
+  if (issued.length > 0) {
+    return inconclusive(
+      `The owner's grant list gained ${issued.length} grant after the refusal, so the refusal did not stop issuance.`,
+      evidence
+    );
+  }
+  return notApplicable(
+    "The authorization server refused a selection of two instances for one stream and issued no grant, so no client grant lists more than one handle and a fan-in single-record read cannot arise.",
+    {
+      condition: FAN_IN_DUTY_CONDITION,
+      evidence: [
+        {
+          source: `${refusal.request.method} ${refusal.request.url}`,
+          observation: `HTTP ${status} to an owner selection of stream ${stream} listing ${instanceIds.length} handles.`,
+        },
+        {
+          source: `${grantsAfter.evidence.request.method} ${grantsAfter.evidence.request.url}`,
+          observation: `The owner's grant list holds the same ${before.size} grant ids after the refusal as before it.`,
+        },
+      ],
+    },
+    evidence
+  );
+}
+
 export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-23/owner-single-instance-read-allows-omitted-selector",
@@ -533,10 +602,14 @@ export const MULTI_INSTANCE_CASES: readonly ConformanceCase[] = [
     async run({ adapter, path }) {
       const fixture = await adapter.issueMultiInstanceGrant?.();
       if (!fixture || new Set(fixture.instanceIds).size < 2) {
-        return notRun(
-          reason.input(
-            "capability:multi-instance",
-            "Requires a grant with at least two instance handles for one disposable stream."
+        const refused = await refusedFanIn(adapter);
+        return (
+          refused ??
+          notRun(
+            reason.input(
+              "capability:multi-instance",
+              "Requires a grant with at least two instance handles for one disposable stream."
+            )
           )
         );
       }

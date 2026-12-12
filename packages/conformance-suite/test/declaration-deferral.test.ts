@@ -97,11 +97,19 @@ test("a server that defers declaration-dependent checks to owner review reads No
   }
 });
 
-test("a server that defers the undeclared stream, field and preset to owner review reads Not verified on AS-2a, never Pass", async () => {
+test("a server that defers the undeclared stream, field and preset to owner review passes AS-2a on its public probe and leaves AS-2c to the review", async () => {
   const results = await recordsOf(CAPABILITIES, family(OWNER));
-  assert.equal(results["AS-2a"]?.outcome, "not-verified", reason(results["AS-2a"]));
-  // No public probe decides it: its requests are private eligibility, which AS-2a (Core 2515) does not take evidence from.
-  assert.match(reason(results["AS-2a"]), NO_PUBLIC_PROBE);
+  // The empty field list is public invalidity, refused in public whoever owns the declaration acceptance: AS-2a's evidence.
+  assert.equal(results["AS-2a"]?.outcome, "pass", reason(results["AS-2a"]));
+  // The three private-eligibility probes are AS-2c's, and the suite does not pass a record on a deferral it cannot compare.
+  assert.equal(results["AS-2c"]?.outcome, "not-verified", reason(results["AS-2c"]));
+  assert.match(reason(results["AS-2c"]), PRIVACY_EQUIVALENCE);
+});
+
+test("a client-visible declaration-dependent refusal beside an accepted matched control fails AS-2c, not AS-2a", async () => {
+  const results = await recordsOf(CAPABILITIES, family({ ...OWNER, acceptanceFault: "leaks-error" }));
+  assert.equal(results["AS-2c"]?.outcome, "fail", reason(results["AS-2c"]));
+  assert.equal(results["AS-2a"]?.outcome, "pass", reason(results["AS-2a"]));
 });
 
 test("a server that defers the unsupported selection parameter to owner review reads Not verified on 5.3-7, never Pass", async () => {
@@ -129,7 +137,7 @@ test("a review that issues a code for what the declaration cannot support fails 
   assert.match(reason(results["6.11-14"]), AUTHORIZATION_CODE);
 });
 
-test("5.3-7 fails under a leak and under an approval in review; AS-2a, which takes public evidence only, stays Not verified", async () => {
+test("5.3-7 fails under a leak and under an approval in review; AS-2a, which takes public evidence only, still passes on its public probe", async () => {
   for (const acceptanceFault of ["leaks-error", "approves-in-review"] as const) {
     const options = { ...OWNER, acceptanceFault };
     // biome-ignore lint/performance/noAwaitInLoops: Each fault is its own run; the order does not matter.
@@ -137,7 +145,7 @@ test("5.3-7 fails under a leak and under an approval in review; AS-2a, which tak
       recordsOf(CAPABILITIES, family(options)),
       recordsOf(UNSUPPORTED, family(options)),
     ]);
-    assert.equal(capabilities["AS-2a"]?.outcome, "not-verified", acceptanceFault);
+    assert.equal(capabilities["AS-2a"]?.outcome, "pass", acceptanceFault);
     assert.equal(unsupported["5.3-7"]?.outcome, "fail", acceptanceFault);
   }
 });
@@ -416,7 +424,6 @@ const TIME_PRIVATE = ["6.15-7", "6.15-16"] as const;
 const TIME_ALL = [...TIME_PUBLIC, ...TIME_PRIVATE] as const;
 const DATE_TIME_BOUND = /T/u;
 const PUBLIC_CAPABILITY = /publicly supports/u;
-const NO_PUBLIC_PROBE = /public probe/u;
 const NO_OBSERVATION = /no target observation/iu;
 
 test("legacy time-window minima: without public capabilities the wrong-bound-type probe is private, and a client-visible error beside its control fails", async () => {

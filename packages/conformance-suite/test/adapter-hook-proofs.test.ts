@@ -148,7 +148,7 @@ describe("localized approval oracles use render and retained evidence independen
     });
   }
 
-  it("an adapter's own no-owner-preference claim never yields a pass; the request preference is still judged", async () => {
+  it("an adapter's declared no-owner-preference drops the owner leg; the request and default legs decide", async () => {
     const conformanceCase = ALL_CASES.find(
       ({ caseId }) => caseId === "AS-34/localized-consent-selects-owner-request-or-default-language"
     );
@@ -169,14 +169,29 @@ describe("localized approval oracles use render and retained evidence independen
       };
       return adapter;
     };
-    // Request preference honoured, owner precedence unverifiable: not run, never an unqualified pass.
+    // Declared absent: the owner leg is dropped, so the request and default legs decide and the case passes.
     const honoured = await runCase(conformanceCase, makeContext(withoutPreference(true, "es"), []));
-    assert.equal(legacyOutcomeName(honoured.outcome), "not-verified", legacyDetail(honoured));
-    // The effective owner preference is unknown, so any label in that scenario (even French) is not a violation.
+    assert.equal(legacyOutcomeName(honoured.outcome), "pass", legacyDetail(honoured));
+    // Whatever label the dropped owner leg rendered (even French) is not judged.
     const otherLabel = await runCase(conformanceCase, makeContext(withoutPreference(true, "fr"), []));
-    assert.equal(legacyOutcomeName(otherLabel.outcome), "not-verified", legacyDetail(otherLabel));
+    assert.equal(legacyOutcomeName(otherLabel.outcome), "pass", legacyDetail(otherLabel));
+    // Not declared: the owner leg is judged, and a wrong label fails.
     const silent = await runCase(conformanceCase, makeContext(withoutPreference(false, "fr"), []));
     assert.equal(legacyOutcomeName(silent.outcome), "fail", legacyDetail(silent));
+    // Declared absent does not excuse a wrong request-language leg.
+    const wrongRequest = new SelfTestAdapter() as TargetAdapter;
+    wrongRequest.renderLocalizedConsent = (input) => {
+      const review = consentObservation(input);
+      return Promise.resolve(
+        input.ownerLanguage
+          ? { ...review, ownerLanguagePreference: "unsupported" as const }
+          : input.uiLocales
+            ? { ...review, rendered: [DISPLAY_BY_LANGUAGE.fr] }
+            : review
+      );
+    };
+    const failing = await runCase(conformanceCase, makeContext(wrongRequest, []));
+    assert.equal(legacyOutcomeName(failing.outcome), "fail", legacyDetail(failing));
   });
 
   it("fails when a malformed locale is shortened to a supported language", async () => {
@@ -203,6 +218,7 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
   );
   assert.ok(conformanceCase);
   let omitRequired = false;
+  let deliverEvidence = false;
   const record = { id: "item-a", instanceId: "instance-a", data: { name: "Notebook", tags: null, count: 3 } };
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://fixture.invalid");
@@ -210,7 +226,14 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
       res.setHeader("PDPP-Version", "0.1");
     }
     const data = { tags: null, ...(omitRequired && url.pathname.endsWith("item-a") ? {} : { name: "Notebook" }) };
-    const response = { object: "record", id: record.id, instance_id: record.instanceId, stream: "items", data };
+    const response = {
+      object: "record",
+      id: record.id,
+      instance_id: record.instanceId,
+      stream: "items",
+      data,
+      ...(deliverEvidence ? { evidence: [{ type: "synthetic", ref: "evidence-1" }] } : {}),
+    };
     if (url.searchParams.get("fields") !== "tags") {
       res.writeHead(400).end();
       return;
@@ -246,6 +269,12 @@ it("RS-30 sparse-fieldset oracle catches a single-record response that drops the
     const violating = await runCase(conformanceCase, context);
     assert.equal(legacyOutcomeName(violating.outcome), "fail", legacyDetail(violating));
     assert.ok(legacyDetail(violating).includes("single-record response"));
+    // Core 449 projects evidence as it projects data: a sparse read that delivers an evidence item is not judged
+    // from its data alone, so the case does not pass it.
+    omitRequired = false;
+    deliverEvidence = true;
+    const withEvidence = await runCase(conformanceCase, context);
+    assert.equal(legacyOutcomeName(withEvidence.outcome), "not-verified", legacyDetail(withEvidence));
   } finally {
     await closeLoopback(server);
   }

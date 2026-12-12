@@ -94,7 +94,7 @@ test("each closed record is a suite-judged record cited by its named case", () =
 test("the conforming stand-in passes the pinned records it can observe", async () => {
   const out = await outcomes(standIn());
   for (const id of PINNED) {
-    assert.equal(out[id], id === "AS-11b" ? "not-verified" : "pass", `${id}: ${JSON.stringify(out)}`);
+    assert.equal(out[id], "pass", `${id}: ${JSON.stringify(out)}`);
   }
 });
 
@@ -102,8 +102,7 @@ for (const [fault, failing] of Object.entries(DEFECTS)) {
   test(`the ${fault} defect fails exactly the records it names`, async () => {
     const out = await outcomes(standIn(fault as AuthorizationFault));
     for (const id of PINNED) {
-      const baseline = id === "AS-11b" ? "not-verified" : "pass";
-      const expected = failing.includes(id) ? "fail" : baseline;
+      const expected = failing.includes(id) ? "fail" : "pass";
       assert.equal(out[id], expected, `${fault} -> ${id}: ${JSON.stringify(out)}`);
     }
   });

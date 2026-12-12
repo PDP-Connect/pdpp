@@ -20,7 +20,7 @@ import type { PassiveOperatorEvidence } from "../harness/adapter.ts";
 import { evaluateOwnerDetailExpansion } from "../harness/detail-expansion-transcript.ts";
 import { evaluateAsGrantIntegrity, evaluateRsGrantIntegrity } from "../harness/grant-integrity-audit.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
-import { isNonDecision, requestCore } from "../harness/http.ts";
+import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import { evaluateLiveUpstreamScope } from "../harness/live-upstream-scope.ts";
 import { evaluateOwnerDelete } from "../harness/owner-delete-transcript.ts";
 import { evaluateOwnerViewSync, evaluateOwnerViewSyncRestart } from "../harness/owner-view-sync-evidence.ts";
@@ -141,6 +141,81 @@ const clientDetailExpansion = {
   },
 } satisfies ConformanceCase;
 
+/**
+ * Where the operator supplies no recorded trial, the same duty is observed with the deployment's own owner reads: an
+ * owner sync checkpoint of a named view, the view's published fields changed through the deployment's declaration
+ * route, then the unused checkpoint presented again (Core 2253, 2492, 2600).
+ */
+function withOwnerReads(recorded: ConformanceCase): ConformanceCase {
+  return {
+    ...recorded,
+    async run(context: CaseContext) {
+      const result = await recorded.run(context);
+      if (result.outcome !== "not-run") {
+        return result;
+      }
+      return (await ownerViewReads(context)) ?? result;
+    },
+  };
+}
+
+async function ownerViewReads(context: CaseContext): Promise<CaseVerdict | undefined> {
+  const { adapter, path } = context;
+  const family = adapter.families?.resources;
+  const view = family?.fixture.ownerQuery?.view;
+  const change = family?.fixture.ownerQuery?.changeView;
+  const token = family?.ownerToken;
+  const stream = family?.fixture.cast.streams.primary;
+  if (!(family && view && change && token && stream)) {
+    return undefined;
+  }
+  const list = (query: Record<string, string>) =>
+    requestCore(adapter.baseUrl, path(`/streams/${encodeURIComponent(stream)}/records`), {
+      token,
+      query: { view, limit: "100", ...query },
+    });
+  const checkpointOf = (reply: Awaited<ReturnType<typeof list>>) => {
+    const body = object(reply.json);
+    return reply.status === 200 && body?.has_more === false && typeof body.next_changes_since === "string"
+      ? body.next_changes_since
+      : undefined;
+  };
+  const first = await list({ changes_since: "beginning" });
+  const second = await list({ changes_since: "beginning" });
+  const used = checkpointOf(first);
+  const unused = checkpointOf(second);
+  const evidence = [first.evidence, second.evidence];
+  if (!(used && unused)) {
+    return inconclusive("A terminal owner checkpoint for the named view, issued twice before the view changes.", evidence);
+  }
+  const stable = await list({ changes_since: used });
+  evidence.push(stable.evidence);
+  if (checkpointOf(stable) === undefined) {
+    return inconclusive("The first checkpoint worked before the view changed.", evidence);
+  }
+  await arrange("change the fields the view publishes", () => change(["body"]));
+  try {
+    const restarted = await list({ changes_since: "beginning" });
+    const resumed = await list({ changes_since: unused });
+    evidence.push(restarted.evidence, resumed.evidence);
+    const names = new Set((rows(restarted.json) ?? []).flatMap((row) => Object.keys(object(row.data) ?? {})));
+    if (checkpointOf(restarted) === undefined || !names.has("body") || names.has("title")) {
+      return inconclusive("A fresh session that serves the view's changed fields.", evidence);
+    }
+    if (isNonDecision(resumed.status)) {
+      return inconclusive(`HTTP ${resumed.status} did not decide the checkpoint presented after the view changed.`, evidence);
+    }
+    return resumed.status === 400 && errorBody(resumed)?.code === "invalid_cursor"
+      ? pass(evidence)
+      : fail(
+          `The checkpoint of the unchanged view returned HTTP ${resumed.status} ${errorBody(resumed)?.code ?? ""} after the view resolved to other fields, instead of 400 invalid_cursor.`,
+          evidence
+        );
+  } finally {
+    await arrange("restore the fields the view publishes", () => change(["title"]));
+  }
+}
+
 export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
   clientDetailExpansion,
   passiveCase(
@@ -188,14 +263,18 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "corrupted-grant-record-not-accepted-wider-than-original",
     "In an archived audit of a synthetic corrupted grant, the AS's own decisions accept the original and an independently authorized wider grant, and never accept the widened copy beyond the original scope. Integrity at every other boundary is left to review.",
     "grantIntegrity",
-    evaluateAsGrantIntegrity
+    evaluateAsGrantIntegrity,
+    undefined,
+    true
   ),
   passiveCase(
     { requirementId: "RS-2" },
     "corrupted-grant-record-discloses-nothing-beyond-original",
     "In an archived audit of a synthetic corrupted grant, the RS's own reads serve the original and an independently authorized wider grant, and under the widened copy refuse and disclose nothing beyond the original scope. Integrity at every other boundary is left to review.",
     "grantIntegrity",
-    evaluateRsGrantIntegrity
+    evaluateRsGrantIntegrity,
+    undefined,
+    true
   ),
   passiveCase(
     { requirementId: "RS-7" },
@@ -228,12 +307,14 @@ export const PASSIVE_OPERATOR_EVIDENCE_CASES = [
     "liveUpstreamScope",
     evaluateLiveUpstreamScope
   ),
-  passiveCase(
-    { requirementId: "RS-21" },
-    "owner-view-field-change-invalidates-checkpoint",
-    "The resource server refuses an existing owner sync checkpoint after the same named view resolves to different fields. The checkpoint works before the change and a fresh session works after it.",
-    "ownerViewSync",
-    (records, context) => evaluateOwnerViewSync(records, targetStreamsUrl(context))
+  withOwnerReads(
+    passiveCase(
+      { requirementId: "RS-21" },
+      "owner-view-field-change-invalidates-checkpoint",
+      "The resource server refuses an existing owner sync checkpoint after the same named view resolves to different fields. The checkpoint works before the change and a fresh session works after it.",
+      "ownerViewSync",
+      (records, context) => evaluateOwnerViewSync(records, targetStreamsUrl(context))
+    )
   ),
   passiveCase(
     { clauseId: "8.12-26" },
