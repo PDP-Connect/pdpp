@@ -804,9 +804,11 @@ const bindings = defineCase(
   async (family, context) => {
     const colocated = topologyEvidence(context, "co-located");
     if (!family.openSeparatedResources && family.resourceTopology !== "separated" && colocated) {
+      // A declared topology does not remove a separated-only duty: RS-24a and RS-24b are closed (not applicable) only
+      // by the connect-trace measurement in resource-family-introspection.ts (measuredCoLocation).
       return {
         byRecord: {
-          "RS-24a": observedConditionAbsent("RS-24a", colocated),
+          "RS-24a": missing("Target exposes no local-equivalent capture of its outbound connections; only that measurement removes this separated-only duty (separated-reads-need-introspected-bindings)."),
           "RS-24b": missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),
           "RS-24c": missing("Target exposes no local-equivalent capture for omitted owner bindings."),
         },

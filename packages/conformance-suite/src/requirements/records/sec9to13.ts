@@ -2323,7 +2323,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "resource-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: { kind: "core-condition", coreLine: 2603, condition: "In a separated deployment" },
     text: "Fails a client request with 403 `grant_invalid` when a handle the request needs has no binding or names no stored instance.",
   },
   {
@@ -4498,7 +4498,11 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "must-not",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2686,
+      condition: "the RS retains a positive introspection result computed before revocation, still within its original cache lifetime and applicable read deadline",
+    },
     text: "The restore MUST NOT restart either limit.",
   },
   {

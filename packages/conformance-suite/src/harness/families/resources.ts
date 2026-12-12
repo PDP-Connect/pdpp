@@ -377,6 +377,15 @@ export interface ResourceIntrospectionFacet {
    * the changed state, and still stops with a typed reason for a change it cannot make.
    */
   readonly localEquivalent?: true;
+  /**
+   * The outbound internet connections the resource server's process opened, taken from outside that process (a host
+   * trace of its connect calls), so a case can observe that no request left the server while it decided client reads.
+   * Absent means the target offers no such measurement.
+   */
+  readonly outbound?: {
+    readonly mark: () => Promise<number>;
+    readonly since: (mark: number) => Promise<readonly { readonly family: string; readonly address: string; readonly port: number }[]>;
+  };
   readonly clientTokenFormat?: "opaque" | "self-contained-jwt";
   /** Stall the next answer after validation starts, then change later answers to inactive. */
   delayNext?: (token: string, seconds: number) => void | Promise<void>;

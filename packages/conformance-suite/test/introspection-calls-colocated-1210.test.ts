@@ -21,11 +21,13 @@ const MANIFEST = {
 
 const SEPARATED_ONLY = {
   "8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection": ["8.L2006c", "8.3-1"],
-  "8.L2006b/rs-enforces-the-grant-context-from-the-answer": ["8.L2006b", "8.3-17b", "8.L2002d", "8.3-7"],
+  // Not applicable only after the server's outbound connections were measured (resource-family-introspection.ts
+  // measuredCoLocation); a facet with no trace leaves them not run.
+  "8.L2006b/rs-enforces-the-grant-context-from-the-answer": [],
 } as const;
 
 for (const [caseId, notApplicable] of Object.entries(SEPARATED_ONLY)) {
-  test(`${caseId}: a facet that cannot record calls leaves the separated-only records not applicable`, async () => {
+  test(`${caseId}: a facet that cannot record calls leaves the separated-only records as the topology and the measurement allow`, async () => {
     const probe = RESOURCE_CASES.find((item) => item.caseId === caseId);
     assert.ok(probe);
     const standIn = await startResourceStandIn();
