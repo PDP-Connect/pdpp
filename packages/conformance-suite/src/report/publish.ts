@@ -263,15 +263,17 @@ function projectPublicAssessment(report: AssessmentReport): AssessmentReport {
       case "inconclusive":
         return assertion.evidence ? { ...assertion, evidence: assertion.evidence.map(projectEvidence) } : assertion;
       case "not-run":
-        return "violation" in assertion
-          ? {
-              ...assertion,
-              violation: {
-                ...assertion.violation,
-                evidence: mapEvidence(assertion.violation.evidence, projectEvidence),
-              },
-            }
-          : assertion;
+        if ("violation" in assertion) {
+          return {
+            ...assertion,
+            violation: {
+              ...assertion.violation,
+              evidence: mapEvidence(assertion.violation.evidence, projectEvidence),
+            },
+          };
+        }
+        // A statement residue carries the observed pass as evidence: its private sources are withheld as a pass's are.
+        return assertion.evidence ? { ...assertion, evidence: assertion.evidence.map(projectEvidence) } : assertion;
       default:
         return assertion;
     }
