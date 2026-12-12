@@ -54,7 +54,7 @@ const carriesCredential = (value: unknown): boolean => {
     return (CREDENTIAL_MEMBERS.has(name) && credentialValue) || carriesCredential(member);
   });
 };
-const issuesCredential = (reply: { readonly body: unknown }) => {
+export const issuesCredential = (reply: { readonly body: unknown }) => {
   if (typeof reply.body === "string") {
     try {
       const location = new URL(reply.body);

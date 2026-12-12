@@ -65,6 +65,7 @@ import { LIFECYCLE_DURABILITY_CASES } from "./tests/lifecycle-durability.ts";
 import { LIFECYCLE_ELECTION_CASES } from "./tests/lifecycle-election.ts";
 import { LIFECYCLE_ERASURE_EVIDENCE_CASES } from "./tests/lifecycle-erasure-evidence.ts";
 import { LIFECYCLE_ISSUANCE_CASES } from "./tests/lifecycle-issuance.ts";
+import { LIFECYCLE_PROCESSING_AUTHORITY_CASES } from "./tests/lifecycle-processing-authority.ts";
 import { LIFECYCLE_ORDERING_CASES } from "./tests/lifecycle-ordering.ts";
 import { LIFECYCLE_RECORDED_EVENT_CASES } from "./tests/lifecycle-recorded-events.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "./tests/lifecycle-recovery.ts";
@@ -133,6 +134,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
   ...LIFECYCLE_ISSUANCE_CASES,
+  ...LIFECYCLE_PROCESSING_AUTHORITY_CASES,
   ...TOKEN_LIFECYCLE_CASES,
   ...LIFECYCLE_REVOCATION_CASES,
   ...LIFECYCLE_RETENTION_REPORT_CASES,
