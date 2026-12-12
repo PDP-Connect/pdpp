@@ -7212,16 +7212,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "After recording an advance election, request a processing-authority issuance before the original end; expect it to succeed.",
-      },
-    },
     caseIds: ["AS-42/advance-election-survives-declared-restore-until-original-ending"],
     gapNote:
-      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. Real client use and supported processing issuance remain unverified.",
+      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. The case also measures the processing arm: with no processing permission advertised (Core 1144) and a request for an unregistered one refused with invalid_authorization_details, that arm is not applicable (Core 2660); any other answer leaves the case Not run.",
   },
   {
     clauseId: "7.15-15",
@@ -7958,15 +7951,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason: "Ordinary retention outage notices leave the distinct consequences for a processing grant unchecked.",
-      },
-    },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
     gapNote:
-      "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The consequences for processing grants and other owner surfaces remain unverified.",
+      "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The case also measures the processing-grant arm: with no processing permission advertised (Core 1144) and a request for an unregistered one refused with invalid_authorization_details, that arm is not applicable (Core 2660); any other answer leaves the case Not run.",
   },
   {
     clauseId: "7.18-28",
@@ -9046,19 +9033,14 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "always",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "Issue a token or processing authority while an owner revocation is acknowledged, then compare the outcome with the recorded order.",
-      },
-    },
     caseIds: [
       "AS-40/assessment-computation-uses-latest-acknowledged-event",
       "AS-44/pending-lifecycle-write-rechecks-ordered-authority",
+      "AS-44/D1a-refresh-cannot-revive-revoked-grant",
+      "AS-44/D1a-restored-history-issues-no-processing-authority",
     ],
     gapNote:
-      "Cases order direct lifecycle query and write against earlier acknowledged owner actions. Direct token issuance, processing issuance and other history paths remain unverified.",
+      "Cases order lifecycle query and write against earlier acknowledged owner actions, and issuance against an acknowledged revocation: a refresh after it issues no token and no active introspection, and a request for processing authority after it issues no credential, even with a pre-revocation snapshot restored. Other history paths remain unverified.",
   },
   {
     clauseId: "7.23-5",
