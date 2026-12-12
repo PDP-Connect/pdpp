@@ -48,7 +48,7 @@ const requirement = (id: string) => {
   assert.ok(found, id);
   return found;
 };
-const STATEMENT_SLOT = requirement("8.17-2"); // evidence method: signed-statement
+const STATEMENT_SLOT = requirement("8.17-23"); // evidence method: signed-statement
 const EXECUTABLE = requirement("8.L1957a"); // evidence method: exchange
 assert.equal(STATEMENT_SLOT.evidenceMethod, "signed-statement");
 assert.equal(EXECUTABLE.evidenceMethod, "exchange");

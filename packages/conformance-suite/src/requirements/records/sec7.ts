@@ -514,7 +514,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1421,
     level: "must",
     role: "profile-publisher",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "passive",
     text: "A binding supporting such tokens MUST preserve each grant's source and client association during enforcement.",
     trigger: {
       kind: "core-condition",
@@ -725,7 +725,7 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     coreLine: 1483,
     level: "must",
     role: "profile-publisher",
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "passive",
     text: "A binding that allows this MUST let the resource server enforce the window end, including under a cached introspection result and for a signed blob URL.",
     trigger: {
       kind: "core-condition",

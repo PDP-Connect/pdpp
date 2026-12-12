@@ -19,6 +19,7 @@
   "scripts": {
     "check": "ultracite check",
     "conformance:profile-publisher": "node --import tsx src/profile-publisher-cli.ts",
+    "conformance:publisher-references": "node --import tsx scripts/check-publisher-references.ts targets/publisher-reference.expected.json",
     "conformance:source": "node --import tsx src/source-cli.ts",
     "fix": "ultracite fix",
     "matrix:md": "node --import tsx scripts/render-matrix-md.ts",

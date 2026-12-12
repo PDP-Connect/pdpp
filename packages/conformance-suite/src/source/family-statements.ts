@@ -78,19 +78,7 @@ export const EXTERNAL_ACTOR_STATEMENT_DUTIES: readonly SignedStatementDuty[] = [
     "The registry's decisions and entries are its maintainers' acts over time; no artifact the suite receives records them."
   ),
   duty(
-    "6.8-9",
-    "A profile is a separate published document; the Core text and every artifact this suite receives show nothing about what the profile defines."
-  ),
-  duty(
-    "6.8-10",
-    "A profile is a separate published document; the Core text and every artifact this suite receives show nothing about what the profile defines."
-  ),
-  duty(
     "6.8-11",
-    "A profile is a separate published document; the Core text and every artifact this suite receives show nothing about what the profile defines."
-  ),
-  duty(
-    "6.8-12a",
     "A profile is a separate published document; the Core text and every artifact this suite receives show nothing about what the profile defines."
   ),
   duty(
@@ -130,14 +118,6 @@ export const EXTERNAL_ACTOR_STATEMENT_DUTIES: readonly SignedStatementDuty[] = [
     "A companion profile is a separate published document; the Core text and every artifact this suite receives show nothing about what it defines."
   ),
   duty(
-    "7.3-11",
-    "A profile is a separate published document; the Core text and every artifact this suite receives show nothing about what the profile defines."
-  ),
-  duty(
-    "7.8-2",
-    "Whether a binding lets the resource server enforce the window end is fixed by the binding's published definition; no artifact this suite receives records it."
-  ),
-  duty(
     "8.L2016c",
     "A profile is a separate published document; the Core text and every artifact this suite receives show nothing about what the profile defines."
   ),
@@ -148,10 +128,6 @@ export const EXTERNAL_ACTOR_STATEMENT_DUTIES: readonly SignedStatementDuty[] = [
   duty(
     "8.6-2",
     "What a later revision of this specification does with a member is the specification publisher's act when it publishes; no artifact this suite receives records it."
-  ),
-  duty(
-    "8.17-2",
-    "A profile is a separate published document; the Core text and every artifact this suite receives show nothing about what the profile defines."
   ),
   duty(
     "8.L2498a",

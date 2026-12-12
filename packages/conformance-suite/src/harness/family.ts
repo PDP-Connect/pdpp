@@ -3,6 +3,7 @@
 
 import type { AuthorizationFamily } from "./families/authorization.ts";
 import type { HeldDataFamily } from "./families/held-data.ts";
+import type { PublisherDocumentsFamily } from "./families/publisher-documents.ts";
 import type { ResourcesFamily } from "./families/resources.ts";
 import type { SourceArtifactsFamily } from "./families/source-artifacts.ts";
 import type { TokenLifecycleFamily } from "./families/tokens.ts";
@@ -19,6 +20,7 @@ export interface FamilyControls {
 export interface FamilyAdapters {
   readonly authorization: AuthorizationFamily;
   readonly heldData: HeldDataFamily;
+  readonly publisherDocuments: PublisherDocumentsFamily;
   readonly resources: ResourcesFamily;
   readonly sourceArtifacts: SourceArtifactsFamily;
   readonly tokens: TokenLifecycleFamily;
