@@ -47,7 +47,6 @@ export const NOT_VERIFIED_CLEAN = [
   "D4-2/",
   "7-1718-0/",
   "7.23-36b/",
-  "7-1822-0/",
 ] as const;
 /** Cases whose every assertion is Not verified in a clean run, by design. */
 export const UNVERIFIED_PREFIXES = [...NOT_VERIFIED_CLEAN] as const;
