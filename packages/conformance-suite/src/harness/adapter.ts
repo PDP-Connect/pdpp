@@ -6,10 +6,10 @@
 //
 // Everything the suite knows about a target comes through this interface. The
 // test bodies speak HTTP against `baseUrl` and nothing else — no import of a
-// reference server, no in-process handle, no privileged back door. That is what
+// self-test server, no in-process handle, no privileged back door. That is what
 // makes a result portable: the same suite run against a different vendor's
 // resource server exercises the same code path, and a target that passes cannot
-// have passed by virtue of being the reference implementation.
+// have passed by virtue of being the suite's own fixture.
 //
 // The adapter's job is the two things a black-box HTTP client genuinely cannot
 // do for itself: obtain credentials (the spec deliberately leaves owner-token
@@ -18,39 +18,209 @@
 // passes vacuously). Both are deployment-specific by design, so they are
 // parameters rather than assumptions.
 
-import type { ReviewEvidence } from "../report/review-evidence.ts";
+import type { ControlBindingV1 } from "../controls/v1.ts";
+import type { AbsenceProbeRow } from "./absence-probes.ts";
+import type { Evidence } from "../report/result.ts";
+import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
+import type { ProductionRelease, SubjectPins } from "../report/subject.ts";
+import type { DeclaredBuild } from "./answering-build.ts";
+import type { ApplicabilityDeclarations } from "../requirements/applicability.ts";
 import type { Role } from "../requirements/catalog.ts";
-import type { PdppResponse } from "./http.ts";
+import type { TargetDeclarations } from "../requirements/declared-outcomes.ts";
+import type { CapabilityObservations } from "../tests/capability-consistency.ts";
+import type { ClientUnderTest } from "./client-adapter.ts";
+import type { DetailExpansionTranscript } from "./detail-expansion-transcript.ts";
+import type { FamilyAdapters } from "./family.ts";
+import type { GrantIntegrityEvidence } from "./grant-integrity-audit.ts";
+import type { HeldDataDeployment } from "./held-data-deployment.ts";
+import type { InProcessResponse, PdppResponse } from "./http.ts";
+import type { CapturedRequest } from "./http-evidence-shape.ts";
+import type { LifecycleDeployment } from "./lifecycle-deployment.ts";
+import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
+import type { LiveUpstreamScopeEvidence } from "./live-upstream-scope.ts";
+import type { OperatorHttpFixture } from "./operator-http.ts";
+import type { OwnerDeleteTranscript } from "./owner-delete-transcript.ts";
+import type { OwnerViewSyncClientEvidence, OwnerViewSyncEvidence } from "./owner-view-sync-evidence.ts";
+import type { OpenProviderAction } from "./provider-action.ts";
+import type {
+  EnvelopeConsentFixture,
+  EvidenceBindingFixture,
+  EvidenceDisclosureFixture,
+  FixtureSemantics,
+  ProjectionMeaningFixture,
+  ProvenancePolicyFixture,
+  RecordOperatorFixture,
+  UnrecognizedSemanticsFixture,
+} from "./record-operator-fixture.ts";
+import type { SelectionFixture } from "./selection-fixture.ts";
+import type { SeparatedIntrospectionFixture } from "./separated-introspection.ts";
+import type { SignedTokenStatusEvidence } from "./signed-token-status.ts";
+import type { SyncExpansionTranscript } from "./sync-expansion-transcript.ts";
+import type { WholeStoreBackup } from "./whole-store-backup.ts";
+import type { WithheldRecordCapture } from "./withheld-record-evidence.ts";
 
-/**
- * Thrown by an adapter (or a shared harness step) that could not ARRANGE the
- * precondition a case needs: a revoke that was refused, an owner token that
- * could not be minted, a grant the target declined to issue.
- *
- * The runner reports it as `skip` naming the failed step. Letting the case
- * carry on as if the step had succeeded would turn a harness problem into a
- * verdict about the target -- a false `fail` ("revoked token still active"
- * when the revoke was never accepted) or a false `pass`.
- */
-export class PreconditionFailed extends Error {
-  constructor(message: string, options?: { readonly cause?: unknown }) {
-    super(message, options);
-    this.name = "PreconditionFailed";
-  }
+/** Operator-held records for the passive cases. Each section is independent. */
+export interface PassiveOperatorEvidence {
+  /** Core 8.13-7 and 8.13-7a: sanitized detail reads comparing one expand[] input per credential. */
+  readonly detailExpansion?: DetailExpansionTranscript;
+  /** Core 10.3-1: one controlled corrupted-grant trial from an archived storage and read audit. */
+  readonly grantIntegrity?: GrantIntegrityEvidence;
+  /** Core 3.0-1: a live passthrough read, its upstream grant and complete upstream log. */
+  readonly liveUpstreamScope?: LiveUpstreamScopeEvidence;
+  /** Core RS-1: one archived owner DELETE and independently recorded fixture scope and delete authority. */
+  readonly ownerDelete?: OwnerDeleteTranscript;
+  /** Core 8.12-25: ordinary owner sync reads across a change to a named view's fields. */
+  readonly ownerViewSync?: OwnerViewSyncEvidence;
+  /** Core 8.12-26: owner sync controls and a linked recording of the tested client's recovery. */
+  readonly ownerViewSyncClient?: OwnerViewSyncClientEvidence;
+  /** Core 2.2-3, 8.3-21, 10.2-2: one signed token's issuance, revocation and status history. */
+  readonly signedTokenStatus?: SignedTokenStatusEvidence;
+  /** Core 8.12-27: sanitized list exchanges comparing changes_since with and without expansion. */
+  readonly syncExpansion?: SyncExpansionTranscript;
+  /** Core 8.12-28: two independently captured owner trials of deletion during pagination. */
+  readonly withheldRecord?: {
+    readonly deleted?: WithheldRecordCapture;
+    readonly reinserted?: WithheldRecordCapture;
+  };
 }
 
-/** Longest body excerpt quoted in a failed-step message. */
-const STEP_BODY_EXCERPT = 200;
+/** `Bearer <value>`, and `<name>[": =]<value>` for any name that mentions a token, secret, password or key. */
+const BEARER_VALUE = /\bBearer\s+(?<value>[^\s"',;]+)/giu;
+const TOKEN_CHARACTERS = /^[\w\-.~+/]+=*$/u;
+const TOKEN_SIGNS = /[\d\-._~+/=]/u;
+const TRAILING_PUNCTUATION = /[.:)\]]+$/u;
+const INNER_CAPITAL = /[A-Z]/u;
+const LONG_WORD = 16;
+/**
+ * Whether the text after "bearer" is shaped like a credential (RFC 6750 b64token) rather than the next word of a
+ * sentence ("The bearer for this operation is optional"). A lone lowercase or capitalised word is prose; a value with a
+ * digit, a token punctuation mark, a capital inside it or sixteen letters is not, and is redacted.
+ */
+function bearerCredential(value: string): boolean {
+  const body = value.replace(TRAILING_PUNCTUATION, "");
+  if (!TOKEN_CHARACTERS.test(body)) {
+    return false;
+  }
+  return TOKEN_SIGNS.test(body) || body.length >= LONG_WORD || INNER_CAPITAL.test(body.slice(1));
+}
+const redactBearer = (match: string, value: string) =>
+  bearerCredential(value) ? `Bearer [redacted]${value.slice(value.replace(TRAILING_PUNCTUATION, "").length)}` : match;
+const AUTHORIZATION_VALUE = /\bAuthorization\s*:\s*(?:Basic\s+[A-Za-z0-9+/=]+|Bearer\s+[^\s"',;]+|[^\s"',;]+)/giu;
+// Match names and separators only. An ordinary key must not swallow a
+// nested credential assignment in its value or in an embedded callback URL.
+const NAMED_KEY = /(?<![\w-])(?<name>[\w-]+)"?\s*[:=]\s*/gu;
+const VALUE_END = /[\s"',;&}]/u;
+const ERROR_CODE_VALUE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/u;
+
+function namedValueEnd(text: string, start: number): number {
+  const quote = text[start];
+  let end = start;
+  if (quote === '"' || quote === "'") {
+    end += 1;
+    while (end < text.length) {
+      const char = text[end];
+      end += 1;
+      if (char === quote) {
+        break;
+      }
+      if (char === "\\" && end < text.length) {
+        end += 1;
+      }
+    }
+  } else {
+    while (end < text.length && !VALUE_END.test(text.charAt(end))) {
+      end += 1;
+    }
+  }
+  return end;
+}
+
+function redactNamedValues(text: string): string {
+  const pieces: string[] = [];
+  let begin = 0;
+  for (const match of text.matchAll(NAMED_KEY)) {
+    if (match.index < begin || !CREDENTIAL_KEY.test(match.groups?.name ?? "")) {
+      continue;
+    }
+    const start = match.index + match[0].length;
+    const end = namedValueEnd(text, start);
+    // A quoted `code` that is a protocol error word (grant_expired) is the answer under test, not a credential.
+    if (
+      match.groups?.name?.toLowerCase() === "code" &&
+      text[start] === '"' &&
+      ERROR_CODE_VALUE.test(text.slice(start + 1, end - 1))
+    ) {
+      continue;
+    }
+    if (end > start) {
+      pieces.push(text.slice(begin, start), '"[redacted]"');
+      begin = end;
+    }
+  }
+  return pieces.length === 0 ? text : pieces.join("") + text.slice(begin);
+}
+const JWT_VALUE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/gu;
+const URL_USERINFO = /(?<scheme>https?:\/\/)[^\s/?#@<>"']+@/giu;
+export const CREDENTIAL_KEY =
+  /(?:token|secret|password|passwd|api[_-]?key|authorization|credential|assertion|dpop|private[_-]?key|session|cookie|code|bearer)/iu;
+
+/** Keeps a target's refusal readable and removes anything shaped like a credential it may have echoed. */
+/**
+ * Why a target supplies no given optional hook, as the target states it: the product feature or deployment
+ * control it lacks. A case that needs the hook reports this statement as its missing input, and the
+ * generic absence when the target says nothing.
+ */
+export function unavailableHook(
+  adapter: Pick<TargetAdapter, "unavailable">,
+  hook: keyof TargetAdapter,
+  generic: string
+): string {
+  return adapter.unavailable?.[hook] ?? generic;
+}
 
 /**
- * Describe a response that refused a setup step: `<step>: <status> <body excerpt>`.
- * Callers throw `PreconditionFailed` with this text; it never carries request
- * credentials, only what the target answered.
+ * Text with the values that are credentials by their own shape removed (an Authorization line, a bearer value, a JWT,
+ * URL userinfo), whatever key carried them. It names no key, so a grant or declaration in the text stays readable.
  */
-export async function describeRefusedStep(step: string, response: Response): Promise<string> {
-  const text = (await response.text().catch(() => "")).replace(/\s+/gu, " ").trim();
-  const excerpt = text.length > STEP_BODY_EXCERPT ? `${text.slice(0, STEP_BODY_EXCERPT)}...` : text;
-  return `${step} was refused: HTTP ${response.status}${excerpt ? ` ${excerpt}` : ""}`;
+export function redactCredentialShapes(text: string): string {
+  return text
+    .replace(AUTHORIZATION_VALUE, "Authorization: [redacted]")
+    .replace(BEARER_VALUE, redactBearer)
+    .replace(JWT_VALUE, "[redacted]")
+    .replace(URL_USERINFO, "$<scheme>[redacted]@");
+}
+
+export function redactCredentials(text: string): string {
+  const redactText = (value: string) =>
+    redactNamedValues(
+      value.replace(AUTHORIZATION_VALUE, "Authorization: [redacted]").replace(BEARER_VALUE, redactBearer)
+    )
+      .replace(JWT_VALUE, "[redacted]")
+      .replace(URL_USERINFO, "$<scheme>[redacted]@");
+  try {
+    const parsed: unknown = JSON.parse(text);
+    const visit = (value: unknown, parentKey = ""): unknown => {
+      if (typeof value === "string") {
+        return redactText(value);
+      }
+      if (Array.isArray(value)) {
+        return value.map((member) => visit(member, parentKey));
+      }
+      if (value === null || typeof value !== "object") {
+        return value;
+      }
+      return Object.fromEntries(
+        Object.entries(value).map(([key, member]) => {
+          const protocolErrorCode = key.toLowerCase() === "code" && parentKey.toLowerCase() === "error";
+          const credentialKey = CREDENTIAL_KEY.test(key);
+          return [key, credentialKey && !protocolErrorCode ? "[redacted]" : visit(member, key)];
+        })
+      );
+    };
+    return JSON.stringify(visit(parsed));
+  } catch {
+    return redactText(text);
+  }
 }
 
 /**
@@ -64,8 +234,8 @@ export interface SeededStream {
    * Core Section 5: "Streams that cannot define a stable `consent_time_field`
    * simply omit it. The absence of `consent_time_field` is the normative signal
    * that the stream does not support time-range filtering." So ABSENCE here is
-   * load-bearing rather than merely unknown — it is what makes clauses 5.2-4
-   * and 6.8-2 observable, since both are about refusing `time_range` on a
+   * load-bearing rather than merely unknown — it is what makes clauses 5.3-7
+   * and 6.11-14 observable, since both are about refusing `time_range` on a
    * stream that declares no such field. A suite with no time-range-incapable
    * stream cannot construct that negative at all.
    *
@@ -74,8 +244,15 @@ export interface SeededStream {
    * records fall inside the consented window.
    */
   readonly consentTimeField?: string;
+  readonly consentTimeFieldFormat?: "date" | "date-time";
   /** Cursor field used for stable sort, if the stream declares one. */
   readonly cursorField?: string;
+  /** Exact owner-visible identities created for this run and safe for cases to delete. */
+  readonly disposableOwnerRecords?: readonly { readonly id: string; readonly instanceId: string }[];
+  /** Stored components, in declaration order, for an independently seeded single-record compound-key fixture. */
+  readonly expectedCompoundKey?: readonly string[];
+  /** Explicit field selection as established independently from the stream's retained public declaration. */
+  readonly expectedExplicitFieldSelection?: boolean;
   /**
    * The current query/view/relationship capabilities this stream's own
    * retained declaration advertises, independent of any grant.
@@ -97,6 +274,14 @@ export interface SeededStream {
     readonly schemaRequired?: readonly string[];
     readonly views?: readonly unknown[];
   };
+  /**
+   * Complete field set permitted for this stream's wildcard request, including
+   * schema-required fields. Establish it from the retained synthetic declaration
+   * and applicable policy independently of review and issuance. Supply only
+   * when stageApproval and approve exercise ordinary consent on that snapshot
+   * with the test owner accepting the entire permitted selection without edits.
+   */
+  readonly expectedUnnarrowedWildcardFields?: readonly string[];
   /** Field names present in the declared schema. */
   readonly fields: readonly string[];
   readonly name: string;
@@ -109,28 +294,29 @@ export interface SeededStream {
 }
 
 /**
- * Capabilities the target declares. These decide `unsupported` vs `fail`: a
+ * Capabilities the target declares. These decide `fail` vs Not verified: a
  * target that does not implement an optional capability is not non-conformant,
- * but it also cannot claim coverage of the requirements gated on it.
+ * but a declaration alone cannot mark a requirement Not applicable. That takes a role
+ * manifest or verified metadata.
  *
  * Declarations are the target's own claim. The suite verifies the ones it can
  * (a target declaring `selfExport` that then rejects owner reads fails RS-13)
  * rather than taking every declaration on trust.
  */
 export interface TargetCapabilities {
-  /** Blob storage and the blob endpoint are implemented. */
-  readonly blobs: boolean;
+  /** The resource server stores or serves blobs. Omit for a client-only target. */
+  readonly blobs?: boolean;
   /** `changes_since` incremental sync is implemented (RS-7, RS-8). */
   readonly incrementalSync: boolean;
   /** Owner tokens are issued, enabling owner-scope and self-export coverage. */
   readonly ownerTokens: boolean;
-  /** Refresh tokens are issued (AS-20). */
-  readonly refreshTokens: boolean;
+  /** The authorization server issues refresh tokens (AS-20). Omit for a client-only target. */
+  readonly refreshTokens?: boolean;
   /** Owner tokens may read records without a client grant (RS-13). */
   readonly selfExport: boolean;
   /** AS and RS are separate services communicating over RFC 7662. */
   readonly separatedDeployment: boolean;
-  /** `single_use` grants are supported (AS-10). */
+  /** The AS issues `single_use` grants (AS-10), or a client can request one. */
   readonly singleUseGrants: boolean;
   /** Named views are supported at issuance (AS-12, AS-13). */
   readonly views: boolean;
@@ -146,6 +332,15 @@ export interface TargetCapabilities {
  */
 export interface IssuedGrant {
   readonly accessToken: string;
+  /**
+   * Complete live record inventory for an unfiltered beginning sync under this grant.
+   * Supply only from independent fixture state and consent, using client-visible
+   * identities. Capture it before the sync with no concurrent changes to visibility.
+   */
+  readonly beginningSyncInventory?: {
+    readonly stream: string;
+    readonly records: readonly { readonly id: string; readonly instanceId: string }[];
+  };
   readonly grantId: string;
   /**
    * The issued grant artifact exactly as the target's approval response carried
@@ -159,6 +354,11 @@ export interface IssuedGrant {
    */
   readonly rawGrant?: unknown;
   /**
+   * The approval request that returned `rawGrant` and the status that answered it. Absent when no
+   * approval request was sent, so a case that judges `rawGrant` cites no request.
+   */
+  readonly rawGrantExchange?: { readonly request: CapturedRequest; readonly status: number };
+  /**
    * Streams and the exact fields frozen into the grant.
    *
    * Adapters that cannot read the issued grant back fall back to the requested
@@ -170,20 +370,26 @@ export interface IssuedGrant {
     readonly fields: readonly string[];
   }[];
   /**
+   * The request the adapter made to the token endpoint for this token, and the
+   * status that endpoint answered. Method, URL and header NAMES only (see
+   * `CapturedRequest`). Cases that read `tokenResponseBody` or
+   * `tokenResponseHeaders` cite this exchange; without it they pass bare, because
+   * the suite will not invent a request line for an exchange it did not see.
+   * An adapter that builds the call from a library where the URL is not at hand
+   * records the URL it configured for the call.
+   */
+  readonly tokenRequest?: CapturedRequest;
+  /**
    * The token endpoint's response BODY for this grant, unparsed and unreshaped.
    *
-   * For RFC 9396 Section 7: "the AS MUST return the `authorization_details` as
-   * granted in the token response" when the request carried them. Core adopts
-   * the RFC 9396 envelope by normative reference (Section 2, "Related
-   * standards") and describes both the selection request and the introspection
-   * response — but never restates this token-response obligation, so no Core
-   * clause covers it and it is tracked on the case rather than in the matrix.
+   * Core Section 7 requires a complete authorization result for each covered
+   * grant, and AS-32 checks what the client actually receives.
    *
    * `unknown` rather than a typed body BECAUSE the case under test is whether
    * the body has the right shape; typing it would let the adapter's reshaping
    * supply the field the case is looking for. Absent when the adapter obtains
    * tokens by a route with no HTTP token endpoint, which reports the case
-   * `skip` naming this hook.
+   * Not verified naming this hook.
    */
   readonly tokenResponseBody?: unknown;
   /**
@@ -201,10 +407,11 @@ export interface IssuedGrant {
    * request: the requirement is about what a caching intermediary may retain of
    * the credential-bearing response. An adapter that mints tokens by a route
    * with no HTTP token endpoint (an in-process target, a device-code shortcut)
-   * omits this, and the case reports `skip` naming the hook rather than reading
+   * omits this, and the case reports Not verified naming the hook rather than reading
    * an absent header map as an absent header.
    */
   readonly tokenResponseHeaders?: Readonly<Record<string, string>>;
+  readonly tokenResponseStatus?: number;
 }
 
 /**
@@ -228,30 +435,49 @@ export interface StagedApproval {
    * whether the artifact has the right shape. Typing it here would let the
    * adapter's own reshaping supply the fields the case is meant to find, and
    * the case would then be measuring the adapter. Absent when the server
-   * publishes no separable artifact, which reports the cases `skip`.
+   * publishes no separable artifact, which reports the cases Not verified.
    */
   readonly approvalArtifact?: () => Promise<unknown>;
   /**
-   * Approve this staged request. Returns the grant, or null if refused.
-   *
-   * `explicitAiTrainingConsent` is separate from the review revision because
-   * AS-14 needs to approve the identical staged request twice — once with the
-   * flag, once without — and a revision is consumed by its first use.
+   * Artifact format known independently of the response. The synthetic format
+   * is reserved for the suite fixture that models final claims presentation.
    */
-  readonly approve: (revision?: string, explicitAiTrainingConsent?: boolean) => Promise<IssuedGrant | null>;
+  readonly approvalArtifactFormat?:
+    | "reference-approval-review-v1"
+    | "consent-review-model-v1"
+    | "synthetic-approval-review";
+  /** Approve this staged request. Returns null if no usable grant was obtained. */
+  readonly approve: (revision?: string) => Promise<IssuedGrant | null>;
+  /**
+   * The owner's own listing row for a grant this approval issued, for an AS whose approval response carries no grant
+   * body. A read; nothing is written. Null when the listing does not show the grant.
+   */
+  readonly storedGrant?: (grantId: string) => Promise<{ readonly rawGrant: unknown } | null>;
+  /**
+   * Approve and capture the successful OAuth token response for this same
+   * attempt, even when the response cannot supply a usable grant. An absent
+   * capture means no HTTP 200 token response was observed.
+   */
+  readonly approveWithTokenResponse?: (revision?: string) => Promise<{
+    readonly grant: IssuedGrant | null;
+    /** A decoded refusal from the approval endpoint itself, not a later token exchange. */
+    readonly approvalRefusal?: {
+      readonly code: string;
+      /** The approval request the adapter sent (method, URL, header names). Absent when none was sent. */
+      readonly request?: CapturedRequest;
+      readonly revisionField?: true;
+      readonly status: number;
+    };
+    readonly tokenResponseBody?: unknown;
+  }>;
   /** Opaque handle for the pending request (a session id, request_uri, ...). */
   readonly handle: string;
   /**
-   * The status and machine-readable error code from the most recent `approve`
-   * call that returned null, when the refusal was a structured denial rather
-   * than a transport failure (network error, non-JSON body, no error code).
-   *
-   * AS-14's negative control needs to tell "the server refused issuance
-   * because consent was missing" apart from "the request never reached the
-   * server intelligibly" — both look like `approve` returning null, and only
-   * this distinguishes them.
+   * Binding exercised by this staged approval. Declare it even when its
+   * issuance response cannot be captured. A binding declaration by itself
+   * does not establish what the approval or token endpoint returned.
    */
-  readonly lastApproveError?: () => { readonly status: number; readonly errorCode?: string } | null;
+  readonly issuanceBinding?: "oauth-rar" | "non-oauth";
   /**
    * Replay the token-endpoint redemption of the authorization code from the
    * most recent successful `approve`, with the same PKCE verifier, so AS-19
@@ -272,11 +498,312 @@ export interface StagedApproval {
     readonly errorCode?: string;
     readonly accessToken?: string;
   } | null>;
+  /** Requesting client ID from staging, independently of the review response. */
+  readonly requestClientId?: string;
   /**
    * The revision or digest the server bound the reviewed facts to, if it
    * publishes one. Absent when the server has no such concept.
    */
   readonly reviewRevision?: string;
+}
+
+export interface ConsentDisplayValue {
+  readonly language?: string;
+  /** Identifies the declaration member, e.g. streams.items.display.label. */
+  readonly member: string;
+  readonly text: string;
+}
+
+/** Observations of one staged, rendered approval and its actual audit readback. */
+export interface LocalizedConsentReview {
+  /** Approve this exact review and read the display binding retained by the target. */
+  readonly approveAndReadRetainedDisplay?: () => Promise<readonly ConsentDisplayValue[] | null>;
+  /** Read the binding from the target's artifact and revision input, when separately observable. */
+  readonly boundDisplay?: readonly ConsentDisplayValue[];
+  /**
+   * Declared by the adapter when the target has no owner language preference to set (Core makes it optional:
+   * "when one exists"). The owner-preference scenario is then not applicable. Leave absent when the target has
+   * one; a target's silence is never read as this declaration.
+   */
+  readonly ownerLanguagePreference?: "unsupported";
+  readonly rendered: readonly ConsentDisplayValue[];
+  readonly revisionDisplay?: readonly ConsentDisplayValue[];
+}
+
+export interface LocalizedConsentInput {
+  readonly defaultLanguage: string;
+  readonly label: { readonly member: string; readonly values: Readonly<Record<string, string>> };
+  readonly ownerLanguage?: string;
+  readonly uiLocales?: string;
+}
+
+/** Known data and resolved grant for the sparse fieldset oracle. */
+export interface SparseProjectionFixture {
+  readonly grant: IssuedGrant;
+  /** Another granted, present field outside the floor and the sparse request. */
+  readonly omittedField: string;
+  readonly record: {
+    readonly id: string;
+    readonly instanceId: string;
+    readonly data: Readonly<Record<string, unknown>>;
+  };
+  /** One granted, present field outside the required floor. */
+  readonly requestedField: string;
+  /** Non-empty frozen floor. At least one field has a stored value in this record. */
+  readonly requiredFields: readonly string[];
+  readonly stream: string;
+  /** Ordinary writes to the independently seeded disposable record, with stored-value readback. */
+  readonly sync?: {
+    readonly hiddenField: string;
+    readonly write: (field: string) => Promise<{ readonly before: unknown; readonly after: unknown } | null>;
+  };
+}
+
+export type FieldReadEvent =
+  | "syntax"
+  | "active-grant"
+  | "stream-authorized"
+  | "field-comparison"
+  | "source-schema"
+  | "record-data";
+
+/** A disposable same-client grant over generated field names. The current schema may evolve independently. */
+export interface FieldRefusalFixture {
+  readonly deniedFields: readonly [string, string];
+  /** The exact consented field allowlist, read independently of the current serving schema. */
+  readonly frozenFields: readonly string[];
+  readonly grant: IssuedGrant;
+  readonly grantedField: string;
+  /**
+   * An owner token scoped to the fixture's own source, for reading the current stream metadata of the fixture stream.
+   * Implement when the deployment's default owner token covers a different source. Absent: `adapter.ownerToken()`.
+   */
+  readonly ownerToken?: () => Promise<string | null>;
+  /**
+   * Read correlated execution events captured independently of HTTP serialization.
+   * Implement only when both source-schema and record-data access, including cache
+   * reads, are instrumented. An absent correlation returns null.
+   */
+  readonly readTrace?: (requestId: string) => Promise<readonly FieldReadEvent[] | null>;
+  readonly recordId: string;
+  /**
+   * Publish a current schema that adds or removes the first denied field only.
+   * Preserve the original grant, record, and client. Return property names
+   * read back from the current serving declaration.
+   */
+  readonly stageSchema: (present: boolean) => Promise<readonly string[] | null>;
+  readonly stream: string;
+  /**
+   * Publish a current declaration that no longer declares the fixture stream (`true`), or the full declaration again
+   * (`false`), through the deployment's ordinary declaration route. Preserve the grant, record and client. Return the
+   * stream names the product reports as retained for the fixture source, or null when it did not accept the change.
+   * Offer it when no `readTrace` exists: a read of the withdrawn stream that the product answers with a not-found
+   * refusal shows that the declaration lookup has an effect on the wire, so a field refusal that still answers 403
+   * shows the refusal came first.
+   */
+  readonly withdrawStream?: (withdrawn: boolean) => Promise<readonly string[] | null>;
+}
+
+export type SignedBlobDeadline = "cache" | "introspection" | "token" | "grant";
+
+/** An independently controlled clock and signed storage sink owned by a disposable deployment adapter. */
+export interface SignedBlobExpiryFixture {
+  readonly advanceClock: (timeMs: number) => Promise<boolean>;
+  /** Exact loopback origin and path for the fixture's preconfigured signed storage endpoint. */
+  readonly authorityOrigin: string;
+  readonly authorityPath: string;
+  readonly blobId: string;
+  /** An unrelated still-valid signature for the same fixture bytes after the clock changes. */
+  readonly controlUrl: () => Promise<string>;
+  readonly grant: IssuedGrant;
+  readonly instanceId: string;
+  readonly sha256: string;
+  /** Boundaries independently observed from the AS, RS and fixture clock after issuing the redirect. */
+  readonly timing: () => Promise<{
+    readonly now: number;
+    readonly introspectionSentAt: number;
+    readonly cacheExpiresAt?: number;
+    readonly tokenExpiresAt?: number;
+    readonly grantExpiresAt?: number;
+  } | null>;
+}
+
+/** Ordinary grants over the same seeded referring record, with one target constraint varied. */
+export interface ResourceReferenceFixture {
+  readonly allowed: { readonly grant: IssuedGrant; readonly referringInstanceId: string };
+  /**
+   * Optional isolated lookup fixture. Both streams share the same source, client, subject and instance.
+   * Seed exactly one target. Provide a target-only grant plus the stream- and time-restricted legs below.
+   * The former grants only the referring stream, the latter excludes the target by its frozen time window.
+   * The target-only grant ends at 2026-04-04T00:00:01Z. The time-restricted grant moves only the
+   * target row's until to 2026-04-04T00:00:00Z. The target's stored value is
+   * 2026-04-03T19:00:00-05:00, the same instant on the preceding calendar date in that offset.
+   * Each rawGrant must contain the actually issued grant. expectedData is read from the seed and approved field set.
+   */
+  readonly independentLookup?: {
+    readonly targetOnly: IssuedGrant;
+    readonly expectedData: Readonly<Record<string, unknown>>;
+  };
+  /** Two ordinary owner scopes keep the referring record visible while differing in target access. */
+  readonly ownerLookup?: {
+    readonly allowed: { readonly accessToken: string; readonly referringInstanceId: string };
+    readonly restricted: { readonly accessToken: string; readonly referringInstanceId: string };
+    readonly targetInstanceId: string;
+  };
+  readonly referring: { readonly stream: string; readonly id: string; readonly field: string };
+  /**
+   * Each restricted grant still discloses the referring record and field.
+   * The adapter establishes why the existing target cannot be resolved.
+   */
+  readonly restricted: readonly {
+    readonly grant: IssuedGrant;
+    readonly referringInstanceId: string;
+    readonly constraint: "stream" | "instance" | "resources" | "time" | "key";
+  }[];
+  /**
+   * With two visible referring-stream records, arrange for referring.id to
+   * appear on page 2. Change only the independently seeded disposable target.
+   */
+  readonly sync?: {
+    readonly deleteTarget: () => Promise<boolean>;
+    readonly restoreTarget: () => Promise<boolean>;
+    /**
+     * The operator's whole-store backup and restore of this throwaway deployment (Core 601). Supply only when the
+     * fixture runs on a deployment the operator may stop and start. A case that needs lost history ends Not run without it.
+     */
+    readonly wholeStore?: WholeStoreBackup;
+  };
+  readonly target: {
+    readonly sourceId: string;
+    readonly stream: string;
+    readonly recordId: string | readonly string[];
+    readonly instanceId: string;
+  };
+}
+
+/** Client-visible observations collected from a disposable authorization fixture. */
+export interface AuthorizationPrivacyTranscript {
+  readonly body: unknown;
+  /** Parsed OAuth callback parameters, when the binding uses a callback. */
+  readonly callback?: Readonly<Record<string, string>>;
+  readonly headers: Readonly<Record<string, string>>;
+  /** The state value sent by the fixture when starting the transaction. */
+  readonly requestState?: string;
+  /** Adapter-labelled correlation values. The label alone cannot establish owner independence. */
+  readonly responseCorrelation?: {
+    readonly date?: string;
+    readonly requestId?: string;
+    readonly cookie?: { readonly name: string; readonly value: string };
+    readonly transactionValues?: readonly {
+      readonly path: readonly ["body" | "callback" | "transactionStates", ...(string | number)[]];
+      readonly value: string;
+    }[];
+  };
+  /**
+   * The exchange the suite's recorder kept for this answer, by method and URL: the client's request and the server's
+   * answer to it, or, for a redirect, the user agent's request to the client's callback. A case that must not rely on the
+   * adapter's account reads the recorded exchange instead of the members above.
+   */
+  readonly recorded?: { readonly method: string; readonly url: string };
+  readonly status: number;
+  /** Ordered observations from any client-visible transaction-state channel. */
+  readonly transactionStates: readonly unknown[];
+}
+
+/** An ordered capture of actual client traffic and events on the synthetic owner surface. */
+export type AuthorizationReviewEvent =
+  | { readonly kind: "client"; readonly transcript: AuthorizationPrivacyTranscript }
+  | { readonly kind: "owner-authenticated" }
+  | { readonly kind: "owner-eligibility-explained"; readonly text: string }
+  | { readonly kind: "owner-interaction-completed" };
+
+export type PrivateSelectionVariant = "declaration-acceptance" | "temporal-capability" | "view-availability";
+
+export interface PrivacyTrialCapture {
+  /** The capture covers the response, any callback, and the deployment's client-visible status channels. */
+  readonly channelsComplete: boolean;
+  /** Digest of the public request and caller context, excluding per-transaction correlation values. */
+  readonly publicContextSha256: string;
+  readonly response: AuthorizationPrivacyTranscript;
+}
+
+export interface AuthorizationPrivacyArchive {
+  /** Redacted observations retained from ordinary synthetic transactions at the named entry point. */
+  readonly observations: readonly {
+    readonly entryPoint: string;
+    readonly decline: PrivacyTrialCapture;
+    /** Synthetic owner-only diagnostics known independently from the client transcript. */
+    readonly unapprovedDiagnostics: readonly string[];
+    readonly variants: Partial<Record<PrivateSelectionVariant, PrivacyTrialCapture>>;
+  }[];
+  readonly published: readonly {
+    readonly entryPoint: string;
+    readonly timingMethod: string;
+    readonly observationLimits: string;
+    readonly variants: readonly PrivateSelectionVariant[];
+    readonly status: "exercised" | "unverified";
+  }[];
+  /** Independent deployment inventory, separate from the test report. */
+  readonly supportedEntryPoints: readonly string[];
+}
+
+export interface AuthorizationPrivacyFixture {
+  readonly archive?: AuthorizationPrivacyArchive;
+  /** Owner declines the same, otherwise eligible request. */
+  readonly declined?: AuthorizationPrivacyTranscript;
+  /** Authenticated review of the same selection concludes with private ineligibility. */
+  readonly ineligible?: AuthorizationPrivacyTranscript;
+  /**
+   * Normal OIDC prompt=none captures with identical public inputs: eligibility
+   * varies without an owner session. The hint variant adds a login_hint but
+   * still has no session. The positive control has an authenticated owner
+   * session and an existing approval requiring no further interaction.
+   */
+  readonly noninteractive?: {
+    readonly authenticatedControl: AuthorizationPrivacyTranscript;
+    readonly eligible: AuthorizationPrivacyTranscript;
+    readonly ineligible: AuthorizationPrivacyTranscript;
+    readonly withHint: AuthorizationPrivacyTranscript;
+  };
+  /**
+   * prompt=none sent to each supported entry point with no owner session, for a deployment that offers no noninteractive
+   * authorization (it never reads `prompt`). Per entry point: two identical ordinary requests with no `prompt` (the
+   * product's own per-transaction values show in how those two differ), then the same request with prompt=none and
+   * with prompt=none plus a login_hint. Used only when `noninteractive` is absent. No adapter correlation labels.
+   */
+  readonly promptProbes?: readonly {
+    readonly control: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
+    readonly entryPoint: string;
+    readonly promptNone: AuthorizationPrivacyTranscript;
+    readonly promptNoneWithHint: AuthorizationPrivacyTranscript;
+  }[];
+  /** Ordinary authenticated-client PAR captures before an owner has authenticated. */
+  readonly pushed?: {
+    readonly eligible: AuthorizationPrivacyTranscript;
+    readonly ineligible: AuthorizationPrivacyTranscript;
+  };
+  /**
+   * Paired runs of the same interactive request with the same client state,
+   * changing only private fixture eligibility and the resulting owner choice.
+   * Use a fixed request state in isolated runs. Capture actual response data
+   * and owner-surface operation order; the case sends no requests.
+   */
+  readonly reviewBoundary?: {
+    readonly declined: readonly AuthorizationReviewEvent[];
+    readonly ineligible: readonly AuthorizationReviewEvent[];
+    /**
+     * Two identical pre-authentication requests of the same owner (same request, same client state), recorded raw with no
+     * correlation labels. The case treats a member as per-transaction correlation only if it differs between these two.
+     */
+    readonly control?: readonly [AuthorizationPrivacyTranscript, AuthorizationPrivacyTranscript];
+  };
+  /** A successful token response for one approved grant sharing this synthetic source. */
+  readonly successful?: {
+    readonly tokenResponse: unknown;
+    readonly approved: { readonly sourceId: string; readonly stream: string; readonly instanceId: string };
+    /** Distinct canaries provisioned but not approved: at least one instance and one stream. */
+    readonly unapproved: readonly string[];
+  };
 }
 
 /**
@@ -295,6 +822,18 @@ export interface SelectionOutcome {
   /** The RFC 9396 / OAuth error code, when the response carried one. */
   readonly errorCode?: string;
   /**
+   * Set, with status 0, when the owner page the target served for this request refused to let the owner approve
+   * and showed its own reason. Neither a grant nor a denial happened; the page's refusal is the target's answer.
+   * `reason` is the page's own text and `url` the page it served.
+   */
+  readonly ownerPageRefusal?: { readonly reason: string; readonly url: string };
+  /**
+   * Set when the answer was the OAuth redirect binding (RFC 6749 4.1.2): the Location the client was sent to and the
+   * redirect_uri the client registered. The suite reads the error from the Location itself; `errorCode` is only a
+   * convenience copy and is not trusted for a redirect.
+   */
+  readonly redirect?: { readonly location: string; readonly registeredUri: string };
+  /**
    * The adapter's own, independently observed attribution of a refusal, for the
    * one clause (AS item 6) where WHY a request was refused is the whole oracle.
    * `registry-membership` means the target's own signal (a log line, a decision
@@ -303,6 +842,8 @@ export interface SelectionOutcome {
    * independently known: the suite never infers a cause from response prose.
    */
   readonly refusalReason?: "registry-membership" | "local-policy" | "other";
+  /** The request the adapter actually made for this answer: method, URL and header names, never values. */
+  readonly request?: CapturedRequest;
   readonly status: number;
 }
 
@@ -391,14 +932,30 @@ export interface DeclarationOutcome {
   readonly accepted: boolean;
   /** Raw body, for report evidence. */
   readonly body?: unknown;
+  /** Evidence provenance; do not set this from HTTP status or from the submitted input alone. */
+  readonly decisionSource?: "decoded-admission" | "in-process-fixture";
   /** Machine-readable error code, when the refusal carried one. */
   readonly errorCode?: string;
+  /**
+   * The request the adapter made to the target's admission surface for this answer: method, URL and
+   * header NAMES only (see `CapturedRequest`). Absent when the decision was made in the adapter's own
+   * process (`decisionSource: "in-process-fixture"`) and no request was sent; the suite then cites no
+   * request rather than inventing one.
+   */
+  readonly request?: CapturedRequest;
   /**
    * The content the AS retains for this key AFTER the call, when the target can
    * report it. Clause 5.8-4 requires the PREVIOUSLY accepted content to survive
    * a refused equivocation, and only this makes that half observable.
    */
   readonly retainedContent?: readonly SourceDeclarationStream[];
+  /**
+   * What the acknowledgment of an accepted declaration names as the retained revision for the key (for example the
+   * digest of the bytes first accepted), when the product states one. The same value after a second acceptance whose
+   * bytes differ from the first, though its parsed content is equal, shows the answer came from the retained revision and
+   * not from the second submission.
+   */
+  readonly retainedDigest?: string;
   readonly status?: number;
 }
 
@@ -428,6 +985,13 @@ export interface UrlHostedClientOffer {
   readonly redirectUri: string;
 }
 
+/** Disposable document endpoint on a host the assessed AS is configured to trust. */
+export interface UrlHostedClientDocument {
+  readonly close: () => Promise<void>;
+  readonly setBody: (document: string) => void | Promise<void>;
+  readonly url: string;
+}
+
 /** What an AS did with an offered URL-hosted client identity. */
 export interface UrlHostedClientOutcome {
   /**
@@ -453,22 +1017,28 @@ export interface UrlHostedClientOutcome {
    * conforming server as non-conformant.
    */
   readonly policyDenied?: boolean;
+  /**
+   * The request the adapter made to the AS to offer this identity, when the offer is an HTTP request.
+   * Absent when the AS's answer is computed in the adapter's own process: the document fetch the AS
+   * makes is not the request that decided the identity, so it is not cited in its place.
+   */
+  readonly request?: CapturedRequest;
   readonly status?: number;
 }
 
 /** A selection request expressed in the shapes Core Section 6 defines. */
 export interface SelectionRequest {
-  /** An unsupported PDPP-Version, for AS-17. */
-  readonly pdppVersion?: string;
+  readonly processingPermissions?: readonly string[];
   readonly purposeCode?: string;
+  readonly purposeDescription?: string;
   /** Mutually exclusive with `streams` — AS-5 requires exactly one. */
   readonly selectionPreset?: string;
   /**
-   * Omit `fields` to test AS-4 expansion; name an undeclared one to test AS-2.
+   * Use `fields: ["*"]` to request all permitted fields.
    *
    * `view` names a view at request scope (Core Section 6 request parameters).
    * It is mutually exclusive with `fields`, and a request setting both is
-   * exactly the 6.8-1 negative: the AS must answer 400 `invalid_request`. The
+   * a public shape error: the AS must answer `invalid_authorization_details`. The
    * suite can therefore send an invalid combination on purpose, which is why
    * both are optional and independently settable rather than a union.
    */
@@ -496,7 +1066,7 @@ export interface SelectionRequest {
  * `refresh` returns a `RefreshRefusal` when the AS refuses, carrying the HTTP
  * status and OAuth error code so the case can require `invalid_grant` rather
  * than accept any failure. Core says a replayed token MUST "return
- * `invalid_grant`"; a bare null cannot show that, so the case reports `skip` for
+ * `invalid_grant`"; a bare null cannot show that, so the case reports Not verified for
  * a replay answered by null and `fail` only for a first-use refusal.
  */
 export interface RefreshRefusal {
@@ -511,6 +1081,8 @@ export interface RefreshableGrant {
   readonly accessToken: string;
   readonly refresh: (token: string) => Promise<RefreshableGrant | RefreshRefusal | null>;
   readonly refreshToken: string;
+  /** Raw result from the normal OAuth token endpoint for this family member. */
+  readonly tokenResponseBody?: unknown;
 }
 
 /**
@@ -521,7 +1093,7 @@ export interface RefreshableGrant {
  * but the byte-fetch route needs a persisted blob and a referencing record with
  * `blob_ref` in scope — neither of which the suite can seed itself (Core leaves
  * blob storage deployment-specific). Optional: a target with no seeded blob
- * fixture reports RS-1's blob case `skip` naming this hook, rather than the
+ * fixture reports RS-1's blob case Not verified naming this hook, rather than the
  * suite fabricating a blob or reading the byte-fetch requirement as satisfied
  * by a target that merely declares `capabilities.blobs`.
  */
@@ -535,7 +1107,7 @@ export interface BlobFixture {
   /** Declared MIME type, expected as the fetch response's `Content-Type`. */
   readonly mimeType: string;
   /**
-   * A second, persisted blob id that exists on the target but is NOT
+   * A second, persisted blob id that exists in the same instance but is NOT
    * referenced by any record in `grantRequest`'s streams — i.e. a blob the
    * `grantRequest` grant cannot discover through an authorized record.
    *
@@ -543,13 +1115,25 @@ export interface BlobFixture {
    * `blob_id` alone does not grant access. The client MUST have discovered
    * the blob through an authorized record." This is the fact that makes that
    * requirement observable: without a second, out-of-grant blob that is known
-   * to exist, a 404/403 on a made-up id proves nothing (a target could 404
+   * to exist, a 404 on a made-up id proves nothing (a target could 404
    * everything and still leak real ids). Optional: a target that cannot
    * provision a second blob outside the grant reports the negative case
-   * `skip` naming this field, rather than the suite fabricating an id or
+   * Not verified naming this field, rather than the suite fabricating an id or
    * treating a bare 404 on an unknown id as proof of enforcement.
    */
   readonly outOfGrantBlobId?: string;
+  /**
+   * A real blob, in the SAME instance as `blobId`, that a record references only
+   * through a field the named grant's projection excludes. The grant must still
+   * read `blobId` through its records (the positive control) and must not be
+   * able to read any record or field that references `blobId`'s sibling here.
+   *
+   * Section 8 "Get a blob": the RS must not serve a blob unless a record the
+   * token is currently authorized to read references it, and the `blob_ref`
+   * field is in the authorized projection. Optional: absence reports
+   * `RS-1/blob-referenced-outside-projection-refused` Not verified.
+   */
+  readonly projectionExcluded?: { readonly blobId: string; readonly grantRequest: GrantRequest };
   /**
    * The exact bytes stored at upload time, when the adapter can hold them in
    * memory. Mutually exclusive in practice with `digest` — supply whichever is
@@ -557,6 +1141,13 @@ export interface BlobFixture {
    * to prove the returned bytes are the ones that were stored, not both.
    */
   readonly rawBytes?: Uint8Array;
+  /**
+   * A real blob, in the same instance as `blobId`, whose only referencing record
+   * lies outside the named grant's frozen time window, plus that grant, which
+   * still reads `blobId` through a record inside the window. Optional: absence
+   * reports `RS-1/blob-referencing-record-outside-window-refused` Not verified.
+   */
+  readonly windowExcluded?: { readonly blobId: string; readonly grantRequest: GrantRequest };
 }
 
 /** The grant shape a test needs. The adapter arranges consent out of band. */
@@ -575,12 +1166,6 @@ export interface GrantRequest {
    * dropped every claim it was given.
    */
   readonly clientClaims?: { readonly commitments?: readonly string[] };
-  /**
-   * Explicit affirmative consent to the `ai_training` purpose code, carried
-   * separately from the ordinary approval so AS-14's positive and negative
-   * controls request the SAME grant shape and differ only in this flag.
-   */
-  readonly explicitAiTrainingConsent?: boolean;
   /** Purpose code for this request. Defaults to the adapter's own default when absent. */
   readonly purposeCode?: string;
   /**
@@ -612,6 +1197,11 @@ export interface GrantRequest {
      * the view to resolve to; the case compares that against the issued grant.
      */
     readonly view?: string;
+    /**
+     * Canonical resource keys to request on this stream (Core Section 6 `resources`). Sent only when a case sets it,
+     * and only on the stream `resourceSelection` names, whose declaration accepts resources selection.
+     */
+    readonly resources?: readonly string[];
   }[];
   /** Frozen time constraint, when the test exercises time-bound enforcement. */
   readonly timeConstraint?: {
@@ -639,6 +1229,12 @@ export interface GrantRequest {
 export interface MultiInstanceFixture {
   /** The stream's declared cursor field, which orders the records. */
   readonly cursorField: string;
+  /**
+   * Set when the server refused a grant that lists several instances for one stream (`unsupported_instance_fan_in`;
+   * Core 1184 and 1398 constrain what fan-in means, not whether a server issues it). The grant then lists one
+   * instance and `records` are that instance's; what only a response spanning instances shows is not arranged.
+   */
+  readonly fanInRefused?: true;
   /** Client grant over `stream`, listing every handle in `instanceIds`. */
   readonly grant: IssuedGrant;
   /** The instance handles the grant lists; at least two. */
@@ -656,16 +1252,74 @@ export interface MultiInstanceFixture {
     readonly instanceId: string;
     readonly cursor: string | null;
   }[];
+  /** Sort field observed in the grant. Null means it was omitted. */
+  readonly sortField?: string | null;
   /** A `mutable_state` stream, so `changes_since` applies. */
   readonly stream: string;
 }
 
+/** The grant ids an owner's own grant listing showed, with the exchange that read it. */
+export interface OwnerGrantListing {
+  /** The owner's grant-list exchange. */
+  readonly evidence: Evidence;
+  /** Every grant id that exchange listed. */
+  readonly grantIds: readonly string[];
+}
+
+/**
+ * One ordinary owner-side attempt to authorize a single stream over more than one connected instance, made on a
+ * disposable instance, and what the owner's grant list showed before and after it. A target that refuses such a
+ * selection supplies it so a fan-in case can show that no grant can list several handles for a stream (Core 2336
+ * ties the duty to "the grant lists more than one handle for the stream").
+ */
+export interface FanInSelectionAttempt {
+  /** The instance handles the selection listed for `stream`: at least two, all distinct. */
+  readonly instanceIds: readonly string[];
+  /** The owner's grant listing read immediately after the refusal. */
+  readonly grantsAfter: OwnerGrantListing;
+  /** The owner's grant listing read immediately before the attempt. */
+  readonly grantsBefore: OwnerGrantListing;
+  /** The exchange in which the authorization server refused the selection. */
+  readonly refusal: Evidence;
+  /** The stream the selection named. */
+  readonly stream: string;
+}
+
+export interface TargetReviewIdentity {
+  /** SHA-256 of a credential-free manifest binding the adapter and the fixture used by the run. */
+  readonly adapterFixtureSha256: string;
+  /** SHA-256 of the deployed artifact, or an immutable deployment manifest that binds its build and configuration. */
+  readonly deploymentSha256: string;
+}
+
+/** What decided an issuance: the request the adapter sent, or the target's own process, which sent none. */
+export type ConsumedGrantDecision =
+  | { readonly evidence: Evidence; readonly inProcess?: undefined }
+  | { readonly evidence?: undefined; readonly inProcess: true };
+
+export type ConsumedGrantIssuance =
+  | ({ readonly kind: "issued"; readonly grantId: string; readonly accessToken: string } & ConsumedGrantDecision)
+  | ({ readonly kind: "refused"; readonly grantId: string } & ConsumedGrantDecision)
+  | { readonly kind: "inconclusive"; readonly detail: string; readonly evidence?: Evidence };
+
 /**
  * What a target must provide to be testable. Implemented once per target; the
- * in-repo reference target under `src/targets/` is one implementation and
+ * in-repo self-test target under `src/targets/` is one implementation and
  * carries no privileges the contract does not give every other.
  */
 export interface TargetAdapter {
+  /**
+   * The adapter answers inside its own process and sends no HTTP request, so a verdict it decides has no exchange
+   * to cite. Only the bundled self-test target does this. A deployment is reached over HTTP.
+   */
+  readonly answersInProcess?: true;
+  /**
+   * What the target can show about Core conditions that gate duties, such as how its AS and RS are deployed.
+   * A capability flag never removes a duty; a role manifest or verified metadata declared here can.
+   */
+  readonly applicability?: ApplicabilityDeclarations;
+  /** Read prior observations from normal consent flows over synthetic owner and client records. No live target traffic is initiated by the case. */
+  authorizationPrivacyFixture?: () => Promise<AuthorizationPrivacyFixture | null>;
   /**
    * Base URL of the authorization server, when it is a separate service.
    *
@@ -678,30 +1332,28 @@ export interface TargetAdapter {
    * Base URL of the resource server, e.g. "http://localhost:4000".
    */
   readonly baseUrl: string;
+  /**
+   * Called before each family case, with the family it reads. A target whose families hold
+   * per-case state (a fresh store, a fresh grant history) resets it here, so no case sees another's
+   * writes. Absent means the families are shared across cases as they are.
+   */
+  beginFamilyCase?: (family: keyof FamilyAdapters) => Promise<void>;
 
   /**
    * A known, already-seeded blob plus the grant needed to reach it, for RS-1's
    * byte-fetch case. Returns null when this deployment has no seeded blob to
-   * offer, which reports the case `skip` rather than treating
+   * offer, which reports the case Not verified rather than treating
    * `capabilities.blobs` alone as evidence the byte-fetch endpoint works —
    * a target can declare the capability without this suite run having a
    * persisted blob to point at.
    */
   blobFixture?: () => Promise<BlobFixture | null>;
   readonly capabilities: TargetCapabilities;
+  /** Bounded wire observations already captured by the target's normal isolated setup. Never infer support from PICS. */
+  capabilityObservations?: () => Promise<CapabilityObservations>;
 
-  /**
-   * The `changes_since` value that opens a fresh sync session from the start.
-   *
-   * Core Section 8 says to "pass `changes_since` on the first request" but does
-   * not say what value does that; the suite's own default is the empty string.
-   * A deployment that defines a different bootstrap sentinel (the reference
-   * implementation publishes `beginning` in its discovery hints) and treats an
-   * empty value as an absent parameter would otherwise return a plain list with
-   * no `next_changes_since`, which reads as an RS-8 violation when the session
-   * was never opened.
-   */
-  readonly changesSinceBootstrap?: string | undefined;
+  /** Instrumented client under test when this adapter claims the client role. */
+  readonly clientUnderTest?: ClientUnderTest;
 
   /**
    * Call a known co-located introspection endpoint directly, when the target
@@ -718,9 +1370,42 @@ export interface TargetAdapter {
    * `introspectionCredentials` carries: this hook lets an adapter use its own
    * auth for that specific endpoint rather than forcing it through the RFC
    * 7662 shape. Absent means the target has no such reachable endpoint;
-   * AS-9 reports `skip` (missing evidence), not `fail`.
+   * AS-9 reports Not verified (missing evidence), not `fail`.
    */
-  coLocatedIntrospect?: (accessToken: string) => Promise<PdppResponse | null>;
+  coLocatedIntrospect?: (accessToken: string) => Promise<PdppResponse | InProcessResponse | null>;
+  /**
+   * Bindings this deployment declares for suite control operations (src/controls/v1.ts), such as `restart` or
+   * `declare`. A case reaches them through `performControl`'s `declared` scope. Only operations the deployment
+   * really offers belong here: no test hook, no clock control and no fault injection.
+   */
+  readonly controls?: ControlBindingV1;
+  /** Provision a fresh target for one accessor case, including its private credential and application state. */
+  readonly createClientTarget?: () => TargetAdapter | Promise<TargetAdapter>;
+  /**
+   * What the deployment declares about its own outcomes: that it holds no record payload and who does, a Core
+   * condition it shows false, or a statement its maker must sign. A declaration fills only what no case observed; an
+   * observed Pass, Fail or Not applicable always stands.
+   */
+  readonly declarations?: TargetDeclarations;
+
+  /**
+   * The complete retained declaration's streams and the permitted field set for an unnarrowed wildcard on each stream,
+   * including schema-required fields. The staged handle identifies the retained snapshot. Read this from independent
+   * fixture/declaration setup, never from the resolved review or issued grant being judged. A source can declare streams
+   * the run did not seed. Null means that the adapter cannot establish this input for the staged request.
+   */
+  declaredStreamFields?: (
+    handle: string
+  ) => Promise<readonly { readonly name: string; readonly fields: readonly string[] }[] | null>;
+  /**
+   * The names of every stream the retained declaration of the source under test declares (Core "Request resolution":
+   * the AS expands wildcards against the retained declaration). It is the adapter's own record of what it declared, never
+   * read back from the review or the grant it is compared with, and it is complete: a source can declare streams that
+   * the run did not seed, so the seeded streams are a subset of it.
+   *
+   * Optional names-only hook. Use declaredStreamFields to independently establish the wildcard field sets.
+   */
+  declaredStreams?: () => Promise<readonly string[] | null>;
 
   /**
    * The views this deployment's AS defines, per stream, as the ADAPTER's own
@@ -738,7 +1423,7 @@ export interface TargetAdapter {
    * adapter may deliberately declare one for a negative case — this is a
    * record of intent, not a promise of validity.
    *
-   * Optional: a target that defines no views reports the view cases `skip`
+   * Optional: a target that defines no views reports the view cases Not verified
    * naming this hook. Returning an empty array is the same thing said
    * explicitly. Gated on `capabilities.views`: a target declaring the
    * capability and then offering no view fails RS-14's honesty check rather
@@ -751,13 +1436,44 @@ export interface TargetAdapter {
       readonly fields: readonly string[];
     }[]
   >;
+  /** Start ordinary authenticated owner review for a projection whose envelope still exposes an identifier. */
+  envelopeConsentFixture?: () => Promise<EnvelopeConsentFixture | null>;
+  /**
+   * A served record with composed evidence of one pinned profile revision, and that profile's
+   * independent offline verifier. Null when the deployment serves none, which reports clauses
+   * 4.7-3 and 4.7-8 Not verified naming this hook. See {@link EvidenceBindingFixture}.
+   */
+  evidenceBindingFixture?: () => Promise<EvidenceBindingFixture | null>;
+  evidenceDisclosureFixture?: () => Promise<EvidenceDisclosureFixture | null>;
 
   /**
-   * An access token whose bound grant has expired.  /**
-   * An access token whose bound grant has expired. Exercised by the
-   * expired-grant oracle. Optional: not every target can fabricate one.
+   * Seed exactly these synthetic records into two otherwise empty instances
+   * of one stream, with `event_at` declared as a date-time cursor field.
+   * Row slots 0 and 1 map to the returned grant handles in Unicode code-point
+   * order. Return the sort field read back from the issued grant.
    */
-  expiredGrantToken?: () => Promise<string | null>;
+  exactInstantListFixture?: (
+    rows: readonly { readonly instance: 0 | 1; readonly id: string; readonly event_at: string }[]
+  ) => Promise<
+    | (Pick<MultiInstanceFixture, "grant" | "sortField" | "stream"> & {
+        readonly instanceIds: readonly [string, string];
+        /**
+         * When the server does not issue fan-in: one grant per slot, each listing that slot's instance only, in slot
+         * order. `grant` is then slot 0's.
+         */
+        readonly perInstance?: readonly { readonly grant: IssuedGrant; readonly instanceId: string }[];
+      })
+    | null
+  >;
+  /**
+   * Configured issuer inventory for this resource. Null denotes a
+   * non-enumerable set. Omit when the deployment cannot attest the inventory
+   * independently of its public metadata.
+   */
+  readonly expectedAuthorizationServers?: readonly string[] | null;
+
+  /** A separately arranged expired-grant token whose grant covers the named seeded stream. */
+  expiredGrantToken?: (stream: string) => Promise<string | null>;
 
   /**
    * Expire a `changes_since` token this target issued, for clause 4.3-2.
@@ -774,18 +1490,36 @@ export interface TargetAdapter {
    * retire a token it issued.
    *
    * Returns false when this deployment never expires cursors, which reports the
-   * case `skip`: declining an optional retention policy is not a violation, and
+   * case Not verified: declining an optional retention policy is not a violation, and
    * the suite must not read it as one.
    */
   expireSyncCursor?: (stream: string, token: string) => Promise<boolean>;
+  /** New assertion cases consume the specific family without requiring legacy adapter hooks. */
+  readonly families?: Partial<FamilyAdapters>;
+  /**
+   * A separate, launcher-built server a few cases run on in place of the measured one. A case it names changes a
+   * declaration the product reads only at boot, so the target publishes through its own route, restarts the
+   * disposable server, and the case reads the change in effect. The measured server is never published to or restarted.
+   * `matches` takes a legacy case id or a family case slug. `open` fails when the server cannot be launched.
+   */
+  readonly disposableTarget?: DisposableTarget;
+  /** Stage disposable trusted consent and schema controls for explicit field refusal. */
+  fieldRefusalFixture?: () => Promise<FieldRefusalFixture | null>;
 
   /**
    * A token for a DIFFERENT subject than the seeded one. Powers the
    * cross-subject negative oracle (RS-12): a target that cannot produce a
    * second subject cannot demonstrate subject scoping, and the case is
-   * recorded `unsupported` rather than passing by absence of evidence.
+   * recorded Not verified rather than passing by absence of evidence.
    */
   foreignSubjectOwnerToken?: () => Promise<string | null>;
+
+  /**
+   * Make one more owner-credential request through the product's own owner route, so its exchange is recorded in the
+   * case. A product that mints an owner credential for a source alone, with no way to name a second subject, supplies
+   * it; the owner-context cases then cite that exchange for a second-subject leg that does not apply.
+   */
+  ownerSubjectExchange?: () => Promise<unknown>;
 
   /**
    * The ids of the records the FOREIGN subject's own store holds in `stream`:
@@ -795,7 +1529,7 @@ export interface TargetAdapter {
    * stream of the same name reads its OWN records, and a 200 is then valid. The
    * RS-12 case can only call a 200 a disclosure when a record it returns is one
    * the seeded subject owns and the foreign subject does not. Without this hook
-   * a foreign 200 carrying the seeded subject's records is `skip`, not `fail`:
+   * a foreign 200 carrying the seeded subject's records is Not verified, not `fail`:
    * the two stores may simply have been seeded alike.
    */
   foreignSubjectRecordIds?: (stream: string) => Promise<readonly string[] | null>;
@@ -819,7 +1553,7 @@ export interface TargetAdapter {
    * produced by this hook satisfies the negative while being broken.
    *
    * Returns null when this deployment cannot bind a token to an arbitrary grant
-   * schema version, which reports the case `skip` naming this hook. The suite
+   * schema version, which reports the case Not verified naming this hook. The suite
    * will not forge a grant body: the obligation is on the RS's handling of a
    * grant its own AS issued, and a suite-authored artifact would test the
    * suite's idea of the grant schema rather than the target's.
@@ -828,6 +1562,14 @@ export interface TargetAdapter {
     version: string,
     request: GrantRequest
   ) => Promise<{ readonly accessToken: string; readonly grantId: string } | null>;
+  readonly heldDataDeployment?: HeldDataDeployment;
+
+  /**
+   * Operator-supplied SHA-256 digests kept outside the fixture. The fixture bytes and
+   * declared digest must match the corresponding independent pin. Without that pin,
+   * the verifier or provenance policy case skips and leaves the obligation unverified.
+   */
+  independentPins?: { readonly evidenceVerifierSha256?: string; readonly provenancePolicySha256?: string };
 
   /**
    * Credentials a resource server uses to authenticate at the introspection
@@ -843,21 +1585,35 @@ export interface TargetAdapter {
   /**
    * Arrange consent for the requested grant and return a bound access token.
    * Returns null when the target cannot produce that grant shape, which the
-   * runner records as `unsupported` rather than `fail`.
+   * runner records as Not verified rather than `fail`.
    */
   issueGrant: (request: GrantRequest) => Promise<IssuedGrant | null>;
+
+  /** Arrange a grant through OAuth code redemption when the general grant setup uses a different route. */
+  issueGrantByAuthorizationCode?: (request: GrantRequest) => Promise<IssuedGrant | null>;
 
   /**
    * Arrange a client grant listing two instance handles for one `mutable_state`
    * stream, with interleaved cursor values, some missing cursor values and more
    * than 100 records in total. See {@link MultiInstanceFixture}.
+   * The owner token must also cover every listed instance: the owner single-record
+   * case reads and attempts deletes on this stream without removing any record when
+   * the target is conforming.
    *
    * Optional: a target that cannot provision a second instance reports the
-   * multi-instance list-records cases (D2-D5 regressions) `skip`, naming this
+   * multi-instance list-records cases (D2-D5 regressions) Not verified, naming this
    * hook, rather than the suite reading a single-instance pass as evidence for
    * fan-in behaviour.
    */
   issueMultiInstanceGrant?: () => Promise<MultiInstanceFixture | null>;
+
+  /**
+   * Try, on a disposable instance and through the ordinary owner authorization routes, to authorize one stream over
+   * two connected instances, and report the refusal with the owner's grant list read before and after. Optional: a
+   * target that issues a fan-in grant supplies it through `issueMultiInstanceGrant` and needs no attempt; a target that
+   * cannot try returns null. The fan-in single-record case uses it only when no grant lists two handles.
+   */
+  fanInSelectionAttempt?: () => Promise<FanInSelectionAttempt | null>;
 
   /**
    * Issue a grant that carries a refresh token, for the AS-20 family oracle.
@@ -865,9 +1621,38 @@ export interface TargetAdapter {
    * Separate from `issueGrant` because most cases neither need nor should see a
    * refresh token, and because a target may support grants without supporting
    * rotation. Returns null when this deployment issues none, which reports
-   * `unsupported` rather than `fail`.
+   * Not verified rather than `fail`.
    */
   issueRefreshableGrant?: (request: GrantRequest) => Promise<RefreshableGrant | null>;
+  readonly lifecycleDeployment?: LifecycleDeployment;
+  /**
+   * Passive, sanitized lifecycle records of the operator's own client and AS.
+   * Reading them sends nothing. A client-only adapter may supply them on
+   * `ClientUnderTest` instead.
+   */
+  readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
+
+  /**
+   * Scope limits that hold for the whole subject, whichever cases run, in plain public words. The
+   * assessment states them with the limits each family states.
+   */
+  readonly limits?: readonly string[];
+
+  /**
+   * The adapter's own statement, independent of anything the target reports,
+   * that EVERY record the owner token can reach in the multi-instance fixture's
+   * namespace is disposable and isolated for this run. That includes records the
+   * fixture's `records` inventory does not list.
+   *
+   * The owner fan-in delete case sends DELETE with owner authority, including a
+   * generated absent key and requests that omit the instance selector. A target
+   * that gets those wrong may delete whatever the malformed request resolves to,
+   * and the inventory in `MultiInstanceFixture.records` cannot bound that. Only
+   * a synthetic target or a true disposable fixture sets this to `true`. Absent or
+   * any other value makes the case report Not verified before it sends a DELETE. Never
+   * set it for a deployment that holds data anyone cares about.
+   */
+  readonly multiInstanceOwnerNamespaceDisposable?: boolean;
 
   /**
    * Offer a URL-hosted client identity document as the `client_id` of an
@@ -898,6 +1683,12 @@ export interface TargetAdapter {
    * violation.
    */
   offerUrlHostedClientIdentity?: (offer: UrlHostedClientOffer) => Promise<UrlHostedClientOutcome | null>;
+  readonly openProviderAction?: OpenProviderAction;
+  /** Supplies a trusted HTTPS endpoint for a Core-valid identity control. */
+  openUrlHostedClientDocument?: () => Promise<UrlHostedClientDocument | null>;
+
+  /** Read independently configured facts and ordinary captures from a disposable HTTP fixture. */
+  operatorHttpFixture?: () => Promise<OperatorHttpFixture | null>;
 
   /**
    * Query parameters this deployment requires on owner-token reads.
@@ -915,6 +1706,38 @@ export interface TargetAdapter {
   ownerToken: () => Promise<string | null>;
 
   /**
+   * Absence probes: for each optional feature the target declares not offered, the ordinary request that would use it,
+   * its answer and the checks that judge it, or the reason no request can show it. The target sends each request once
+   * in setup; the suite judges the answers (see `harness/absence-probes.ts`) and lists them beside the records the
+   * declarations excuse. A probe adds evidence to a declaration and never replaces it.
+   */
+  absenceProbes?: () => readonly AbsenceProbeRow[] | undefined;
+
+  /**
+   * Sanitized records the operator already holds. Reading them sends no request
+   * and constructs no token. Each passive evidence section has its own artifact contract. The section a case judges is
+   * passed, so an adapter that kept the exchanges of that capture can hand them back to the case (recordProductExchange).
+   * A section with several trials also passes the trial (`variant`), so a case gets only its own trial's exchanges.
+   */
+  passiveOperatorEvidence?: (
+    section?: keyof PassiveOperatorEvidence,
+    variant?: string
+  ) => Promise<PassiveOperatorEvidence | null>;
+  readonly processingSupport?: ProcessingSupportEvidence;
+  /** The release that serves production. Production attribution needs the tested pins to equal it. */
+  readonly production?: ProductionRelease;
+  projectionMeaningFixture?: () => Promise<ProjectionMeaningFixture | null>;
+  /**
+   * Sibling grants over one record that differ only in `source.kind`, with the RS's own record of
+   * where each read was routed. Null when the deployment configures no provenance-dependent
+   * decision, which leaves clause 6.7-3 unverified, naming this hook. See {@link ProvenancePolicyFixture}.
+   */
+  provenancePolicyFixture?: () => Promise<ProvenancePolicyFixture | null>;
+
+  /** Independently established resource identifier for a provider-native declaration control. */
+  readonly providerNativeResourceId?: string;
+
+  /**
    * Path prefix the Section 8 endpoint paths extend, e.g. "/v1".
    *
    * This exists because Core does not fix it. Section 8 publishes
@@ -925,23 +1748,39 @@ export interface TargetAdapter {
    * spec. Defaults to "/v1" when a target does not say otherwise.
    */
   readonly queryBase?: string | undefined;
+  /** The target requires an advertised query base rather than the local reference default. */
+  readonly queryBaseRequired?: boolean;
+  /** Provision the approved disposable owner instance through the deployment's ordinary write interface. */
+  recordOperatorFixture?: (semantics: FixtureSemantics) => Promise<RecordOperatorFixture | null>;
 
   /**
-   * Attempt to issue a client access token against a SPECIFIC already-consumed
-   * `single_use` grant, identified by `grantId`. Returns the token if the
-   * target (incorrectly) issued one, or null if it refused.
-   *
-   * This exists because issuing a second, DIFFERENT grant proves nothing about
-   * whether the first one can be reused: only an attempt to reissue against the
-   * exact consumed `grantId` isolates AS-10's atomic-consumption requirement.
-   * Optional: a target whose issuance path cannot be redirected at a specific
-   * grant id reports the case `skip` naming this hook rather than passing on no
-   * evidence.
+   * Attempt actual access-token issuance for this exact consumed single_use
+   * grant, outside the permitted refresh-family successor path. "Refused"
+   * attests that the issuance path rejected the request because the grant was
+   * consumed. Consent replay, code replay, and results whose cause or grant
+   * binding cannot be established are inconclusive. Evidence must omit tokens
+   * and any other credential.
    */
-  reissueAgainstConsumedGrant?: (grantId: string) => Promise<IssuedGrant | null>;
+  reissueAgainstConsumedGrant?: (grantId: string) => Promise<ConsumedGrantIssuance>;
 
-  /** Human-review packets for clauses the executable suite cannot observe. */
-  readonly reviewEvidence?: readonly ReviewEvidence[];
+  /**
+   * Render a normal authorization with this synthetic declaration label and
+   * language preferences. Use an independently accepted declaration and an
+   * otherwise authorizable selection. Read each observation from the named
+   * target surface. Missing readback stays absent. Null means the valid setup
+   * reached the target but no final review was rendered.
+   */
+  renderLocalizedConsent?: (input: LocalizedConsentInput) => Promise<LocalizedConsentReview | null>;
+
+  /** Provision a stored same-source resource_ref and grants that vary target authorization only. */
+  resourceReferenceFixture?: () => Promise<ResourceReferenceFixture | null>;
+  /**
+   * The review request this adapter sent for a staged approval and the status that answered it, when
+   * the review is an HTTP exchange. `approvalArtifact` and `reviewedStreams` both read that review, so
+   * a case that judges either cites this. Absent when the review is computed in the adapter's own
+   * process: there is then no request to cite.
+   */
+  reviewExchange?: (handle: string) => { readonly request: CapturedRequest; readonly status: number } | undefined;
 
   /**
    * The streams and fields a staged request resolved to, before approval.
@@ -955,18 +1794,84 @@ export interface TargetAdapter {
   reviewedStreams?: (
     handle: string
   ) => Promise<readonly { readonly name: string; readonly fields: readonly string[] }[] | null>;
+  /** Deployment and fixture pins supplied by the operator for governance review. */
+  readonly reviewIdentity?: TargetReviewIdentity;
 
   /**
    * Revoke a previously issued grant, for the revocation negative oracles.
-   * MUST throw `PreconditionFailed` when the target does not accept the
+   * Throw the product's answer (`adapterStep`, or `ProductAnswer`) when the target does not accept the
    * revocation; returning normally asserts the grant is revoked.
    */
   revokeGrant: (grantId: string) => Promise<void>;
   /** Roles this target claims to implement and wants assessed. */
   readonly roles: readonly Role[];
 
+  /**
+   * The target keeps owner-independent selection checks (undeclared stream, field or preset) private: it validates them
+   * only within authenticated owner review and refuses there as `access_denied`, which Core lets it do (1218, 1220, 1228).
+   * `source` names where the target states this. The duty to preserve the public binding errors "for those failures"
+   * (6.12-3) then does not arise, and its public-refusal tests are Not applicable on this answer. It never excuses
+   * a duty to reject, which the review must still do.
+   */
+  readonly selectionCapabilitiesArePrivate?: { readonly source: string };
+
+  /**
+   * The seeded source capabilities used in selection probes are public and
+   * independent of any owner's connected sources or accepted declarations.
+   */
+  readonly selectionCapabilitiesArePublic?: true;
+
+  /** Prepare a fresh, disposable synthetic OAuth/RAR selection fixture. */
+  selectionFixture?: () => Promise<SelectionFixture | null>;
+
+  /** A seeded, valid preset available to the selection fixture. */
+  readonly selectionPresetForControl?: string;
+
+  /** Read separated AS/RS captures from ordinary synthetic authorization and local fixture cases. */
+  separatedIntrospectionFixture?: () => Promise<SeparatedIntrospectionFixture | null>;
+
   /** Bring the target to a known state and seed records. Called once per run. */
   setup: () => Promise<{ readonly streams: readonly SeededStream[] }>;
+  signedBlobExpiryFixture?: (deadline: SignedBlobDeadline) => Promise<SignedBlobExpiryFixture | null>;
+
+  /**
+   * A seeded record and its client grant. The grant's raw artifact must be
+   * read back from issuance and list exactly one handle for this stream.
+   * Supply the record's canonical key and handle from fixture setup.
+   * expectedData contains independently seeded values authorized by the frozen
+   * grant, including a distinctive field besides id. Cases read Not verified without it.
+   */
+  singleInstanceClientReadFixture?: () => Promise<{
+    readonly expectedData?: Readonly<Record<string, unknown>>;
+    readonly grant: Pick<IssuedGrant, "accessToken" | "grantId" | "rawGrant">;
+    readonly id: string;
+    readonly instanceId: string;
+    readonly stream: string;
+  } | null>;
+
+  /**
+   * A known live record and owner token whose effective query context covers
+   * exactly one instance of this stream with ownerReadParams and no instance_id.
+   * Establish scope from the fixture's connection configuration or token
+   * bindings. A list containing records from one instance cannot establish it.
+   * expectedData contains independently seeded values visible in this query
+   * context, including a distinctive field besides id. Cases read Not verified without it.
+   */
+  singleInstanceOwnerReadFixture?: () => Promise<{
+    readonly expectedData?: Readonly<Record<string, unknown>>;
+    readonly id: string;
+    readonly instanceId: string;
+    readonly stream: string;
+    readonly token: string;
+  } | null>;
+
+  /**
+   * Prepare a synthetic record and real grant for list and single-record sparse reads.
+   * Seed values independently of read responses. For omission coverage retain a
+   * stored record version missing one frozen-required field and with the requested nullable field stored as null;
+   * list, detail and `changes_since` reads must each keep the field absent and the null a null.
+   */
+  sparseProjectionFixture?: () => Promise<SparseProjectionFixture | null>;
 
   /**
    * Stage an authorization request and stop before approval, exposing the
@@ -978,9 +1883,29 @@ export interface TargetAdapter {
    * declaration snapshot that a later declaration may not replace. Neither is
    * visible from a finished grant, so an adapter that can only produce grants
    * leaves them untestable. Optional: a target whose consent flow has no
-   * separable review step reports those cases `skip` rather than `fail`.
+   * separable review step reports those cases Not verified rather than `fail`.
    */
   stageApproval?: (request: GrantRequest) => Promise<StagedApproval | null>;
+  /**
+   * A stream whose retained declaration accepts resources selection (Core Section 4: `selection.resources` is not
+   * false), with fields to request on it and one resource key, canonical under the stream's `primary_key`.
+   * `stageApproval` must send a request naming this stream with its `resources` through the server's ordinary
+   * authorization route. Clause 7.2-7 requires the final approval artifact to carry the exact resolved resources, which
+   * no request without `resources` can show. Absent: that arm of 7.2-7 is Not run.
+   */
+  readonly resourceSelection?: {
+    readonly stream: string;
+    readonly fields: readonly string[];
+    readonly resource: string;
+  };
+  /** The exact party, artifacts and configuration the run assesses. A review packet must match it. */
+  readonly subject?: SubjectPins;
+  /**
+   * The build the run declares it measured for the server under test (its pin: commit and dirty flag) and that server's
+   * health route (GET, no credential), where it reports the build it runs. Read once per run; the report records the
+   * comparison (`ConformanceReport.answeringBuild`).
+   */
+  readonly answeringBuild?: { readonly declared?: DeclaredBuild; readonly healthUrl?: string };
 
   /**
    * Offer a source declaration to the AS's onboarding surface and report
@@ -1018,12 +1943,21 @@ export interface TargetAdapter {
    * half the obligation, and a server that refused but then overwrote its
    * retained copy has still lost the content the owner consented against.
    * Absent when the target cannot report what it retained, which reports the
-   * retention half `skip` rather than assuming it.
+   * retention half Not verified rather than assuming it.
    *
-   * Optional: a target with no onboarding surface reports these cases `skip`
+   * Optional: a target with no onboarding surface reports these cases Not verified
    * naming this hook.
    */
   submitDeclaration?: (declaration: SourceDeclarationSubmission) => Promise<DeclarationOutcome | null>;
+  /**
+   * Submit the exact Core declaration through the target's ordinary admission
+   * path under an already accepted declaration authority. Preserve every
+   * member, including the one under test. A refusal must be a declaration
+   * validity decision. Return null for setup or transport that cannot establish it.
+   */
+  submitDeclarationDocument?: (document: Readonly<Record<string, unknown>>) => Promise<DeclarationOutcome | null>;
+  /** Submit an actual selection carrying the supplied raw retention duration. */
+  submitRetentionSelection?: (request: SelectionRequest, maxDuration: unknown) => Promise<SelectionOutcome | null>;
 
   /**
    * Submit a selection request and report what the AS did, without approving.
@@ -1032,21 +1966,9 @@ export interface TargetAdapter {
    * 5, 6 and 17) observable. `issueGrant` cannot reach them: it only exercises
    * requests the server accepts, and these requirements are about what it must
    * refuse and how it must classify the refusal. Optional — a target without
-   * this hook reports those cases `skip` naming it.
+   * this hook reports those cases Not verified naming it.
    */
   submitSelection?: (request: SelectionRequest) => Promise<SelectionOutcome | null>;
-
-  /**
-   * The grant schema version this deployment supports, as the ADAPTER's own
-   * statement — the positive control for `grantWithSchemaVersion`.
-   *
-   * Required alongside that hook and not inferable: Core fixes no value for
-   * `grant.version`, so a suite that hardcoded one would be testing its own
-   * constant and would report a conforming target at any other version as
-   * broken. The case mints a grant at THIS version, proves it reads, then mints
-   * one at an unsupported major and requires the refusal.
-   */
-  readonly supportedGrantSchemaVersion?: string;
   /** Stable identifier recorded in the report, e.g. "acme-rs". */
   readonly targetId: string;
   /** Version string of the implementation under test, recorded in the report. */
@@ -1076,20 +1998,33 @@ export interface TargetAdapter {
    * So the token must be genuine, and the injection must be at the introspection
    * result the RS resolves it through. On a co-located target that is the local
    * equivalent Core Section 8 allows. Returns null when the deployment has no
-   * such seam, which reports the case `skip` naming this hook.
+   * such seam, which reports the case Not verified naming this hook.
    */
-  tokenWithIntrospectedKind?: (kind: string, request: GrantRequest) => Promise<{ readonly accessToken: string } | null>;
+  tokenWithIntrospectedKind?: (
+    kind: string,
+    request: GrantRequest
+  ) => Promise<{
+    readonly accessToken: string;
+    /**
+     * Set when the adapter made the token by a fault from outside the product (a stored-state change on a
+     * throwaway server): what it did, for the result record, which labels the result "isolated control".
+     */
+    readonly isolatedControl?: string;
+  } | null>;
+  /**
+   * The target's statement of why it supplies no given optional hook, keyed by hook name: the product
+   * feature or deployment control it lacks (for example a controllable clock). See unavailableHook.
+   */
+  readonly unavailable?: Readonly<Partial<Record<keyof TargetAdapter, string>>>;
 
   /**
-   * Hosts this deployment will fetch a URL-hosted client identity document
-   * from, as the ADAPTER's own statement of its configured allowlist.
-   *
-   * A refusal is only attributable to these clauses when the host was trusted
-   * in the first place. Empty or absent means the deployment performs no
-   * outbound client-document fetch at all, which reports the cases `skip`
-   * rather than `fail`: declining to implement an optional discovery path is
-   * not rejecting a valid identity.
+   * A fresh empty disposable stream whose stored semantics value the RS cannot recognize,
+   * with the same producer and owner-read contract as `recordOperatorFixture`. Arrange it
+   * through the deployed stream registration path or metadata injection. Null when the
+   * deployment has no such seam, which reports clause 4.2-4 Not verified naming this hook.
    */
+  unrecognizedSemanticsFixture?: () => Promise<UnrecognizedSemanticsFixture | null>;
+  /** Configured hosts for the loopback document probe. */
   readonly urlHostedClientHosts?: readonly string[];
 
   /**
@@ -1131,7 +2066,23 @@ export interface TargetAdapter {
    * hook could not reach the clause.
    *
    * Returns false when the target cannot write (or cannot target a single
-   * field), which reports the dependent cases `skip` naming this hook.
+   * field), which reports the dependent cases Not verified naming this hook.
    */
   writeRecordField?: (stream: string, recordId: string, field: string, value: unknown) => Promise<boolean>;
+}
+
+/** A launcher-built server for the cases `matches` names; see `TargetAdapter.disposableTarget`. */
+export interface DisposableTarget {
+  readonly matches: (caseId: string) => boolean;
+  /** `caseId` is the id `matches` accepted, so a target can build the server that case needs. */
+  readonly open: (caseId: string) => Promise<{
+    readonly adapter: TargetAdapter;
+    readonly streams: readonly SeededStream[];
+    /**
+     * Steps the case rests on that change the server's declaration (publish, restart, a metadata read). They run inside
+     * the case, so their exchanges are among the case's own. Returns the streams as the product now publishes them.
+     */
+    readonly arrange?: () => Promise<readonly SeededStream[]>;
+    readonly close: () => Promise<void>;
+  }>;
 }
