@@ -9458,11 +9458,12 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     caseIds: [
+      "AS-44g/token-family-history-unavailable-owner-requests",
       "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
       "AS-44/D4-pending-action-record-failure-is-not-acknowledged",
     ],
     gapNote:
-      "The first recovered answer reflects the pending owner action, and a request whose record failed to write is refused or kept, never acknowledged and lost. Other persistence domains remain unverified.",
+      "Isolated control: the process is killed (SIGKILL) right after the owner's requests are acknowledged while the history is unavailable, and the restarted process still lists each one. The first recovered answer reflects the pending owner action, and a request whose record failed to write is refused or kept, never acknowledged and lost. Other persistence domains remain unverified.",
   },
   {
     clauseId: "7.23-24",

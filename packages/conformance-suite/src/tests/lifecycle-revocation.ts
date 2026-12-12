@@ -174,6 +174,9 @@ const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
  * The seams that put the AS between durable retention and the first effect of a revocation (Core 2670, P4 variant).
  * S10-revocation-16 and S10-revocation-17 are also decided here, because only this case reads those seams.
  */
+/** The seam that kills the server while a revocation request is inside it (S10-revocation-16 and -17). */
+const IN_REQUEST_SEAM =
+  "The lifecycle deployment adapter's crashDuringRevocation member: a kill of the server from outside a chosen time after a revocation request reached it, answered or not, with restartAfterRevocationCrash";
 const CRASH_SEAMS =
   "The lifecycle deployment adapter's crashAfterRetainingRevocation and restartAfterRevocationCrash members, with revokeToken and ownerReview";
 /**
@@ -269,12 +272,21 @@ const crashAndRetry = lifecycleCase(
         ? fail("Restart lost the authenticated request or retry reset its original receipt clock.", [after.evidence])
         : pass([after.evidence]);
     const ordering = onRecordedReplies(recordedBeforeEnded(beforeRetry, verdict), beforeExchanges, beforeResponse.evidence);
-    const retention = await retainedNotReplaced(fixture, query, clock, request, choseAt);
+    const retained = await retainedNotReplaced(fixture, query, clock, request, choseAt);
+    // The kills above land after the product answered, so they cannot show the order inside the request; the sweep can.
+    const sweep = await inRequestSweep(fixture, query, request, choseAt);
+    const retention = both(retained, sweep.retention);
     // Once, after the last deciding reply: the build the answering server reports, against the run's declared build.
     const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
     return {
       ...verdict,
-      byRecord: crashRecords(verdict, boundToBuild(retention, build), boundToBuild(ordering, build)),
+      byRecord: crashRecords(
+        // P4-7 (Core 2670 variant): retention durable before effects is what the in-request kills read; the final reply
+        // and receipt alone cannot show it.
+        isolatedControl(both(verdict, boundToBuild(sweep.retention, build))),
+        isolatedControl(boundToBuild(retention, build)),
+        isolatedControl(boundToBuild(both(ordering, sweep.ordering), build))
+      ),
     };
   }
 );
@@ -400,6 +412,145 @@ async function retainedNotReplaced(
         [...deciding, after.evidence]
       )
     : onRecordedReplies(pass([after.evidence]), deciding);
+}
+
+/**
+ * The kill points of the in-request sweep, in milliseconds after the revocation request reached the server. Each sample
+ * is a fresh family; the server is killed (SIGKILL, from outside) that long after the request was forwarded, answered or
+ * not, and started again on the same state.
+ */
+export const IN_REQUEST_KILL_MS = [0, 2, 5, 10, 20, 40, 80, 160] as const;
+
+/** What one interrupted request left behind, read on the lifecycle route before any retry. */
+export interface InRequestSample {
+  readonly afterMs: number;
+  /** The caller received the product's answer before the kill. */
+  readonly answered: boolean;
+  /** untouched: the family still reads; complete: ended with the request's disposition and receipt time. */
+  readonly state: "untouched" | "complete" | "ended-without-disposition" | "ended-with-other-values" | "undecoded";
+  readonly detail: string;
+}
+
+/**
+ * S10-revocation-17 on the sweep. A kill that lands inside the request shows the order of its writes from outside:
+ * ended without the disposition is the order Core 2783 forbids. The record is decided only when unanswered kills fell
+ * on both sides of the commit (some untouched, some complete), so at least one kill landed inside the request.
+ */
+export function judgeInRequestOrdering(samples: readonly InRequestSample[]): CaseVerdict {
+  const split = samples.find((sample) => sample.state === "ended-without-disposition");
+  if (split) {
+    return fail(
+      `A kill ${split.afterMs} ms into the revocation request left the family ended without its delete disposition: ${split.detail}.`
+    );
+  }
+  const inside = samples.filter((sample) => !sample.answered);
+  const before = inside.filter((sample) => sample.state === "untouched").length;
+  const after = inside.filter((sample) => sample.state === "complete").length;
+  if (before === 0 || after === 0) {
+    return notRun(
+      reason.fixture(
+        "in-request-kills-straddle-commit",
+        `Kills inside the revocation request on both sides of its commit. Of ${samples.length} kills, ${before} unanswered left the family untouched and ${after} unanswered found it ended with its disposition.`
+      )
+    );
+  }
+  // The deciding replies (the lifecycle reads after each restart) are attached as evidence by onRecordedReplies.
+  return pass();
+}
+
+/**
+ * S10-revocation-16 on the sweep. Where an unanswered kill found the family ended, the values the AS retained before
+ * that effect must be the request's own: the delete disposition, its erasure instruction and the request's reported_at as
+ * the receipt time, read before any retry re-supplies them.
+ */
+export function judgeInRequestRetention(samples: readonly InRequestSample[]): CaseVerdict {
+  const wrong = samples.find((sample) => sample.state === "ended-with-other-values");
+  if (wrong) {
+    return fail(
+      `A kill ${wrong.afterMs} ms into the revocation request left the family ended without the request's retained values: ${wrong.detail}.`
+    );
+  }
+  const effected = samples.filter((sample) => !sample.answered && sample.state === "complete");
+  if (effected.length === 0) {
+    return notRun(
+      reason.fixture(
+        "in-request-kill-after-effect",
+        "An unanswered kill that found the revocation's effect, so what was retained before it could be read."
+      )
+    );
+  }
+  // The deciding replies (the lifecycle reads after each restart) are attached as evidence by onRecordedReplies.
+  return pass();
+}
+
+async function inRequestSweep(
+  fixture: LifecycleFixture,
+  query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
+  request: { readonly disposition: "delete"; readonly reportedAt: number },
+  choseAt: number
+): Promise<{ readonly ordering: CaseVerdict; readonly retention: CaseVerdict }> {
+  const { crashDuringRevocation, restartAfterRevocationCrash, revokeToken } = fixture;
+  if (!(crashDuringRevocation && restartAfterRevocationCrash && revokeToken)) {
+    const missing = notRun(reason.control("lifecycleDeployment.open.crashDuringRevocation", IN_REQUEST_SEAM));
+    return { ordering: missing, retention: missing };
+  }
+  const samples: InRequestSample[] = [];
+  const recorded: Evidence[] = [];
+  for (const afterMs of IN_REQUEST_KILL_MS) {
+    const grant = await fixture.issue({ refresh: true });
+    if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
+      const missing = notRun(reason.fixture("live-refresh-family-for-sweep", "A live refresh family for each kill point"));
+      return { ordering: missing, retention: missing };
+    }
+    await crashDuringRevocation(afterMs);
+    const status = await revokeToken(grant.refreshToken, "refresh_token", request);
+    await restartAfterRevocationCrash();
+    const { value: read, exchanges } = await withExchangeLog(() => query(grant));
+    recorded.push(...exchanges);
+    const found = entry(read, grant);
+    const detail = `read_state ${String(found.read_state)}, held_data ${String(found.held_data)} (answer ${status === null ? "cut" : `HTTP ${status}`})`;
+    let state: InRequestSample["state"];
+    if (!decodedLifecycle(found)) {
+      state = "undecoded";
+    } else if (found.read_state === "active") {
+      state = "untouched";
+    } else if (found.held_data !== "erase") {
+      state = "ended-without-disposition";
+    } else {
+      state = objectInstruction(found) && (await receiptMatches(fixture, grant, choseAt)) ? "complete" : "ended-with-other-values";
+    }
+    samples.push({ afterMs, answered: status !== null, state, detail });
+  }
+  return {
+    ordering: onRecordedReplies(judgeInRequestOrdering(samples), recorded),
+    retention: onRecordedReplies(judgeInRequestRetention(samples), recorded),
+  };
+}
+
+/** Fail first, then any verdict short of pass, else one pass carrying both evidences. */
+function both(first: CaseVerdict, second: CaseVerdict): CaseVerdict {
+  if (first.outcome === "fail") return first;
+  if (second.outcome === "fail") return second;
+  if (first.outcome !== "pass") return first;
+  if (second.outcome !== "pass") return second;
+  const observation = second.observation ?? first.observation;
+  const joined = pass([...(first.evidence ?? []), ...(second.evidence ?? [])]);
+  return observation ? { ...joined, observation } : joined;
+}
+
+const ISOLATED_CONTROL =
+  "Isolated control: a throwaway server killed (SIGKILL) from outside its process during and after the revocation request, then started again on the same state; no clock moved.";
+
+/** The label every record this case decides carries on a pass: its evidence comes from kills made from outside. */
+function isolatedControl(verdict: CaseVerdict): CaseVerdict {
+  if (verdict.outcome !== "pass") {
+    return verdict;
+  }
+  const note = verdict.observation?.provenanceNote;
+  return {
+    ...verdict,
+    observation: { kind: "adapter-observed", provenanceNote: note ? `${ISOLATED_CONTROL} ${note}` : ISOLATED_CONTROL },
+  };
 }
 
 function objectInstruction(entryResult: Readonly<Record<string, unknown>>): boolean {

@@ -25,7 +25,12 @@ import { realExpiry } from "../src/tests/lifecycle-real-expiry.ts";
 import { LIFECYCLE_RECORDED_EVENT_CASES } from "../src/tests/lifecycle-recorded-events.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retention-reports.ts";
-import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
+import {
+  type InRequestSample,
+  judgeInRequestOrdering,
+  judgeInRequestRetention,
+  LIFECYCLE_REVOCATION_CASES,
+} from "../src/tests/lifecycle-revocation.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
 import { json, lifecycleTarget, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
@@ -396,19 +401,24 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
       assert.match(JSON.stringify(result), pattern, `${id}: ${JSON.stringify(result)}`);
     }
   };
-  // The stand-in declares no build for the run, so its replies describe a fixture: P4-7 passes on it, and
-  // S10-revocation-16 and -17, which pass only when the answering server reports the declared build, are not run.
+  // The stand-in declares no build for the run, so its replies describe a fixture. P4-7, S10-revocation-16 and -17
+  // rest on the in-request kills, which pass only when the answering server reports the declared build: not run.
   const clean = await outcomes(createTarget());
-  assert.equal(legacyOutcomeName(clean["P4-7"]?.outcome), "pass", JSON.stringify(clean["P4-7"]));
+  assert.equal(clean["P4-7"]?.outcome, "not-verified", JSON.stringify(clean["P4-7"]));
+  assert.match(JSON.stringify(clean["P4-7"]), /declares no build/u);
   notRunOn(clean, /declares no build/u);
   // Equal: the answering server reports the declared commit, clean, measured by itself. Both records pass.
   const equal = await withBuild(createTarget(), SAME, outcomes);
   for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
     assert.equal(legacyOutcomeName(equal[id]?.outcome), "pass", `${id}: ${JSON.stringify(equal[id])}`);
   }
-  // The two bound records state the build comparison, not the case's note that its replies may describe a fixture.
+  // The bound records state the build comparison, not the case's note that its replies may describe a fixture, and
+  // carry the isolated-control label of the kills they rest on.
   for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
     assert.match(JSON.stringify(equal[id]), EQUAL_BUILD_NOTE, `${id}: ${JSON.stringify(equal[id])}`);
+  }
+  for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
+    assert.match(JSON.stringify(equal[id]), /Isolated control: a throwaway server killed/u, `${id}: ${JSON.stringify(equal[id])}`);
   }
   // Different: another commit, or the same commit with changed tracked files. Not run, naming both builds.
   notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, commit: "f".repeat(40), source: "git" }), outcomes), /ffffffff.*declares 0123456789/u);
@@ -983,4 +993,30 @@ it("a server with no introspection cache passes the clock-rollback case on a ref
   assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
   const served = await runCase(scenario, makeContext(noCache(true), []));
   assert.equal(legacyOutcomeName(served.outcome), "fail", legacyDetail(served));
+});
+
+const killAt = (afterMs: number, answered: boolean, state: InRequestSample["state"]): InRequestSample => ({
+  afterMs,
+  answered,
+  state,
+  detail: state,
+});
+
+it("S10-revocation-16 and -17 on the in-request kills: kills on both sides of the commit decide, a split fails", () => {
+  const straddled = [killAt(0, false, "untouched"), killAt(5, false, "complete"), killAt(160, true, "complete")];
+  assert.equal(judgeInRequestOrdering(straddled).outcome, "pass");
+  assert.equal(judgeInRequestRetention(straddled).outcome, "pass");
+  // Every kill before the request took effect, or every answer already sent: no kill landed inside, nothing decided.
+  const early = [killAt(0, false, "untouched"), killAt(5, false, "untouched")];
+  assert.equal(judgeInRequestOrdering(early).outcome, "not-run");
+  assert.equal(judgeInRequestRetention(early).outcome, "not-run");
+  const late = [killAt(0, false, "untouched"), killAt(5, true, "complete")];
+  assert.equal(judgeInRequestOrdering(late).outcome, "not-run");
+  // The family ended without its disposition: the order Core 2783 forbids, whatever else was seen.
+  const split = [...straddled, killAt(2, false, "ended-without-disposition")];
+  assert.equal(judgeInRequestOrdering(split).outcome, "fail");
+  // Ended with a disposition but not the request's reported_at or instruction: what was retained was not the request.
+  const other = [...straddled, killAt(10, false, "ended-with-other-values")];
+  assert.equal(judgeInRequestRetention(other).outcome, "fail");
+  assert.equal(judgeInRequestOrdering(other).outcome, "pass");
 });

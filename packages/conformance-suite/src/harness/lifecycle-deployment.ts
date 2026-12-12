@@ -377,6 +377,12 @@ export interface LifecycleFixture {
   readonly controls?: ControlBindingV1;
   /** Arm one failure immediately after durable retention and before the normal revocation request completes. */
   crashAfterRetainingRevocation?: () => Promise<void>;
+  /**
+   * Arm a kill of the disposable service (SIGKILL, from outside its process) `afterMs` milliseconds after the next
+   * revocation request reached it, whether or not it has answered by then; a cut answer reaches the caller as no
+   * response. `restartAfterRevocationCrash` starts it again on the same durable state.
+   */
+  crashDuringRevocation?: (afterMs: number) => Promise<void>;
   disableToken?: (token: string) => Promise<void>;
   readonly erasureEvidence?: LifecycleErasureEvidence;
   exchangeRefresh?: (token: string) => Promise<{

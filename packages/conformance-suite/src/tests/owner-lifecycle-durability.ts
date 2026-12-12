@@ -195,7 +195,7 @@ async function firstAnswer(query: Query, grant: OwnerLifecycleGrant) {
 
 const unavailableHistory = ownerFixtureCase(
   "token-family-history-unavailable-owner-requests",
-  ["AS-44g", "7.23-22b", "7.23-23b", "D4-4"],
+  ["AS-44g", "7.23-22b", "7.23-23b", "7.23-23", "D4-4"],
   async (fixture, query): Promise<Outcomes> => {
     const captureMain = needed(fixture.captureMain, control("captureMain", "A backup of the authorization history"));
     needed(fixture.restoreMain ?? fixture.controls?.restart, control("restoreMain", "The operator's restore of that backup"));
@@ -324,6 +324,8 @@ const unavailableHistory = ownerFixtureCase(
       "7.23-22b": accepted,
       "D4-4": worst(accepted, shown, applied),
       "7.23-23b": worst(durable, applied),
+      // The same sentence under clause 7.23-23 (Core 1826): durable before acknowledged, applied before any answer.
+      "7.23-23": worst(durable, applied),
       "AS-44g": worst(accepted, shown, durable, applied),
     };
   }
