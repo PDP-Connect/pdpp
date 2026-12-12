@@ -1232,6 +1232,35 @@ export function policyRegisterVerdict(
 }
 
 /**
+ * Core 2520 (AS item 7): the three categories the data-container reading does not separate from each other, requester
+ * identity metadata, structured policy declarations and client-authored claims, are kept apart on the final review. This is
+ * a person's reading of the page capture, not a difference between HTML elements.
+ */
+export function identityPolicyClaimsVerdict(
+  html: string | undefined,
+  reading: "distinct" | "merged" | null | undefined
+): AssertionOutcome {
+  if (!html?.trim()) {
+    return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the requester, the policy declarations and the claims.");
+  }
+  if (reading === undefined || reading === null) {
+    return {
+      outcome: "not-run",
+      reason: reason.input(
+        INPUT.review("human-reading-of-identity-policy-claims"),
+        "Human reading of identity, policy and claims: whether the final owner review keeps requester identity metadata, the client's structured policy declarations and its claims apart from each other is read from the page capture, not judged from a difference between HTML elements."
+      ),
+    };
+  }
+  return observed(
+    "Final owner review, independently read",
+    reading === "distinct",
+    "Requester identity, structured policy declarations and client claims were kept apart from each other.",
+    "Two or more of requester identity, structured policy declarations and client claims were merged into one category."
+  );
+}
+
+/**
  * Core 1075: an AS that supports `ui_locales` SHOULD publish `ui_locales_supported`. Support is the observed effect of the
  * request parameter: a preference list naming a language other than the declaration's default moved the label the owner was
  * shown to that language. With support observed, a missing list, or one that omits an observed language, is a departure;
@@ -2252,10 +2281,24 @@ export const AUTHORIZATION_REVIEW_CASES = [
           absentShownDisplay,
         }),
         // The client's logo and the trust indicator.
-        "AS-7a": judge(
-          [logo, noIndicator, ...verifiedIndicator],
-          "No remote logo was rendered and the trust indicator followed verification."
-        ),
+        // Core 2520 names four categories that stay semantically distinct. The data-container reading keeps the data
+        // descriptions apart from the other three; the identity-policy-claims reading keeps those three apart from each other;
+        // the claim and policy registers keep the client's statements apart from the enforced terms. The logo and trust
+        // indicator are how the requester identity is rendered under the AS's own trust policy.
+        "AS-7a": joinOutcomes([
+          judge(
+            [logo, noIndicator, ...verifiedIndicator],
+            "No remote logo was rendered and the trust indicator followed verification."
+          ),
+          dataContainerReading,
+          identityPolicyClaimsVerdict(review.renderedHtml, review.semanticReview?.identityPolicyClaims),
+          claimRegisterVerdict(
+            review.renderedHtml,
+            shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
+            review.semanticReview?.claimRegister
+          ),
+          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister),
+        ]),
         "6.R1034-2": unapprovedLogoVerdict(review.renderedHtml, logoUri, review.assetTrace),
         "AS-7d": retainedLinksVerdict({
           html: review.renderedHtml,

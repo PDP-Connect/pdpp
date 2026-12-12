@@ -78,6 +78,11 @@ export interface AuthorizationReview {
      * preset or view labels and meanings (Core 2550, AS item 34). `name-only` means the name is the only such value.
      */
     readonly declarationText?: "name-only" | "more-shown" | null;
+    /**
+     * Whether the page keeps requester identity metadata, the client's structured policy declarations and its claims apart
+     * from each other, rather than merging any two into one category (Core 2520, AS item 7).
+     */
+    readonly identityPolicyClaims?: "distinct" | "merged" | null;
     readonly independentRecipient?: {
       readonly preventionPromised: boolean;
       readonly restrictionShown: boolean;
