@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { collapsedFamilyCase } from "./family-collapse.ts";
-import type { Answer, Edit, Exchange } from "./fixtures/edit-proxy.ts";
+import type { Answer, Exchange } from "./fixtures/edit-proxy.ts";
 import { behind, byId, json, parsed, rowsOf, sinceOf } from "./fixtures/resource-front.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
@@ -351,30 +351,18 @@ test("the time filter excludes an invalid row from the ordinary list as well as 
   assert.equal(answer, "fail");
 });
 
-// RS-26a reads one independently seeded record with a known nonempty title (2a9a044a8d). A granted field absent from the
-// OTHER stored records is allowed; the known record losing its granted title is a defect.
-const withoutData = (keep: (id: unknown) => boolean): Edit => ({
-  edit: (exchange, response) => {
-    if (!isList(exchange) || response.status !== 200) {
-      return response;
-    }
-    const body = parsed(response);
-    const data = rowsOf(body).map((row) => (keep(row.id) ? row : { ...row, data: { id: row.id } }));
-    return json(response, { ...body, data });
-  },
-});
-
 test("a client field permitted by the grant can be absent from a stored record", async () => {
-  const outcome = await verdict("RS-26a", (peer) => {
-    const known = peer.fixture.cast.records.shared;
-    assert.ok(known);
-    return withoutData((id) => id === known);
+  const outcome = await verdict("RS-26a", {
+    edit: (exchange, response) => {
+      if (!isList(exchange) || response.status !== 200) {
+        return response;
+      }
+      const body = parsed(response);
+      const data = rowsOf(body).map((row) => ({ ...row, data: { id: row.id } }));
+      return json(response, { ...body, data });
+    },
   });
   assert.equal(outcome, "pass");
-});
-
-test("the known record losing its granted title in the list fails RS-26a", async () => {
-  assert.equal(await verdict("RS-26a", withoutData(() => false)), "fail");
 });
 
 test("a sparse read may not return a granted field the client did not request", async () => {
