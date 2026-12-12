@@ -277,7 +277,8 @@ async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
       .map((cited) => recordOutcome(cited, caseId, outcome))
       .find((result) => isUndecidedOutcome(result) && outcome.outcome === "not-applicable");
     return refused ?? checkPassEvidence(caseId, outcome);
-  } catch (error) {
+  } catch (caught) {
+    const error = classifiable(caught);
     if (error instanceof ObservedConformanceFailure) {
       const witnessed = observedFailure(error);
       return witnessed &&
@@ -320,7 +321,8 @@ async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
   let outcome: AssertionOutcome | PerRecordOutcomes;
   try {
     outcome = await runRecordedFamilyCase(testCase, family, adapter);
-  } catch (error) {
+  } catch (caught) {
+    const error = classifiable(caught);
     if (error instanceof ObservedConformanceFailure) {
       const witnessed = observedFailure(error);
       const attributedId = error.recordId ?? onlyRecordId(testCase);
@@ -492,6 +494,24 @@ function unjudged(caseId: string, error: unknown, recordId?: string): AssertionR
     suiteGap(caseId, `Completed observation for ${caseId}: the harness could not decode or complete this probe.`),
     error
   );
+}
+
+/**
+ * The thrown value, or a plain Error when testing its class throws. A thrown value can be any object, and a Proxy's
+ * getPrototypeOf trap makes instanceof throw; without this the catch that classifies it throws a second exception and
+ * the case result is lost. Each class a catch here tests is tried, without short-circuit, since each walks the chain.
+ */
+export function classifiable(error: unknown): unknown {
+  try {
+    const classes = [Error, CaseStop, ProductAnswer, ObservedConformanceFailure, DOMException];
+    for (const kind of classes) {
+      // The test is run only for whether it throws.
+      void (error instanceof kind);
+    }
+    return error;
+  } catch {
+    return new Error("The thrown value could not be classified: testing its class threw.");
+  }
 }
 
 /** An Error result that an exception produced keeps that exception for the private results. */
@@ -786,7 +806,8 @@ const ARRANGEMENT_HOOKS: ReadonlySet<string | symbol> = new Set([
 export async function arrange<T>(label: string, step: () => Promise<T>): Promise<T> {
   try {
     return await step();
-  } catch (error) {
+  } catch (caught) {
+    const error = classifiable(caught);
     if (isStop(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
@@ -832,7 +853,7 @@ function adapterThrew(member: string, error: unknown): unknown {
   if (isStop(error) || error instanceof ObservedConformanceFailure) {
     return error;
   }
-  const said = error instanceof Error ? error.message : String(error);
+  const said = guarded(() => (error instanceof Error ? error.message : String(error)), "(unreadable)");
   return unsupportedControl(member, error) ?? stop.adapterError(`${member} threw: ${redactCredentials(said)}`, error);
 }
 
@@ -860,7 +881,8 @@ function guardFamily<Family extends object>(family: Family | undefined): Family 
                 throw adapterThrew(member, error);
               })
             : result;
-        } catch (error) {
+        } catch (caught) {
+          const error = classifiable(caught);
           throw adapterThrew(member, error);
         }
       };
@@ -875,7 +897,8 @@ function caseApplies(conformanceCase: ConformanceCase, context: CaseContext): bo
       throw new Error("The applicability check did not return a boolean.");
     }
     return applies;
-  } catch (error) {
+  } catch (caught) {
+    const error = classifiable(caught);
     if (isStop(error) || error instanceof ObservedConformanceFailure) {
       throw error;
     }
@@ -943,7 +966,8 @@ async function runCaseUnrecorded(conformanceCase: ConformanceCase, rawContext: C
       opened = await limit.within(() => outsideCaseLog(() => disposable.open(conformanceCase.caseId)));
       const arrangeOpened = opened.arrange?.bind(opened);
       streams = (arrangeOpened && (await limit.within(arrangeOpened))) ?? opened.streams;
-    } catch (error) {
+    } catch (caught) {
+      const error = classifiable(caught);
       return unarranged(error);
     }
     return await runCaseOn(conformanceCase, { ...makeContext(opened.adapter, streams), observationScope: {} }, limit);
@@ -1002,7 +1026,8 @@ async function runCaseOn(
       () => limit.within(() => conformanceCase.run(context)),
       context.adapter.authorizationServerUrl
     );
-  } catch (error) {
+  } catch (caught) {
+    const error = classifiable(caught);
     verdict = verdictOfThrown(error, conformanceCase.requirementId ?? conformanceCase.clauseId);
     thrown = error;
   }

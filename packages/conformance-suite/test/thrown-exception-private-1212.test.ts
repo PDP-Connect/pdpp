@@ -27,11 +27,20 @@ function throughPack(result: AssertionResult, caseId: string) {
   const requirement = CORE_RECORDS.find(({ id }) => id === "AS-1");
   assert.ok(requirement);
   const subject = { id: "fixture", version: "0.0.0", limits: [] };
-  const assessment = buildAssessmentReport({ subject, plan: [{ caseId: result.caseId, requirement }], results: [result] });
+  const assessment = buildAssessmentReport({
+    subject,
+    plan: [{ caseId: result.caseId, requirement }],
+    results: [result],
+  });
   const family = [{ caseId, results: [result] }];
   const diagnostics = buildReport({
     suite: { name: "fixture", version: "0.0.0", revision: "fixture-revision", dirty: false },
-    target: { id: subject.id, version: subject.version, roles: ["authorization-server"], baseUrl: "https://fixture.invalid" },
+    target: {
+      id: subject.id,
+      version: subject.version,
+      roles: ["authorization-server"],
+      baseUrl: "https://fixture.invalid",
+    },
     cases: [],
     run,
   });
@@ -57,7 +66,9 @@ function throughPack(result: AssertionResult, caseId: string) {
       },
       { results: { family: privateFamilyResults(family) }, assessment, exchanges: {} }
     );
-    const publicFiles = readdirSync(join(pack, "public")).map((name) => readFileSync(join(pack, "public", name), "utf8"));
+    const publicFiles = readdirSync(join(pack, "public")).map((name) =>
+      readFileSync(join(pack, "public", name), "utf8")
+    );
     return { privateResults: readFileSync(join(pack, "private", "results.json"), "utf8"), publicFiles };
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -147,4 +158,48 @@ test("an exception that cannot be read or converted is summarised without throwi
     },
   });
   assert.equal(thrownException(getter).message, "(unreadable)");
+});
+
+test("a thrown value whose class cannot be tested still ends as a private suite Error, through both runners", async () => {
+  // A Proxy whose getPrototypeOf trap throws makes every instanceof test on it throw.
+  const unclassifiable = () =>
+    new Proxy(
+      {},
+      {
+        getPrototypeOf() {
+          throw new Error(`prototype refuses (${MARKER})`);
+        },
+      }
+    );
+  const [family] = await runFamilyAssertions(
+    {
+      caseId: "AS-1/fixture-unclassifiable",
+      family: "authorization",
+      requirements: requirementRecords(["AS-1"]),
+      run: () => {
+        throw unclassifiable();
+      },
+    },
+    { families: { authorization: { kind: "authorization", limits: [] } as never } }
+  );
+  assert.equal(family?.outcome, "error");
+  assert.ok(family.outcome === "error");
+  assert.equal(family.reason.code, "suite-error");
+  assert.equal(family.thrown?.name, "Error");
+  assert.equal(family.thrown?.message, "The thrown value could not be classified: testing its class threw.");
+
+  const context = { adapter: { baseUrl: "https://fixture.invalid" }, streams: [], path: (p: string) => p } as never;
+  const legacy = await runCase(
+    {
+      caseId: "AS-1/fixture-legacy-unclassifiable",
+      requirementId: "AS-1",
+      assertion: "A fixture legacy case.",
+      run: () => {
+        throw unclassifiable();
+      },
+    },
+    context
+  );
+  assert.equal(legacy.outcome, "error");
+  assert.equal(legacy.thrown?.message, "The thrown value could not be classified: testing its class threw.");
 });

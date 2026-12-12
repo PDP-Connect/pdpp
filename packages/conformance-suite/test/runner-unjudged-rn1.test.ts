@@ -115,7 +115,10 @@ it("does not copy a thrown response-body value into a reported missing input", a
   };
   const result = await runFamilyCase(testCase, adapter);
   assert.equal(legacyOutcomeName(result.outcome), "not-verified");
-  assert.equal(JSON.stringify(result).includes(credential), false);
+  // The exception itself is kept for the private results only (`thrown`); the public projection drops it
+  // (thrown-exception-private-1212.test.ts). Everything reported outside it must not carry the body value.
+  const { thrown, ...reported } = result as typeof result & { thrown?: unknown };
+  assert.equal(JSON.stringify(reported).includes(credential), false);
 });
 
 const sourced: AssertionOutcome = { outcome: "fail", detail: "Witnessed contradiction", evidence };
