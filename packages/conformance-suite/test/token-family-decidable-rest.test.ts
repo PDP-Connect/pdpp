@@ -19,6 +19,7 @@ import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 const EXPIRY_CASE = "8.15-10/positive-client-context-includes-known-expiry";
 const LOCAL_INPUT = /local[- ]equivalent/iu;
 const TOPOLOGY_INPUT = /applicability\.topology/u;
+const NO_FIXTURE = /could not arrange an isolated lifecycle fixture/iu;
 const EVIDENCE_SOURCE = "Synthetic deployment role manifest";
 const TOPOLOGY = {
   topology: {
@@ -77,7 +78,7 @@ for (const path of ["device-code", "token-redelivery"] as const) {
     assert.equal(run.applicability, undefined);
     const judgment = resultAtRecord(run, "D1a-1");
     assert.equal(judgment.outcome, "not-run");
-    assert.match(lacking(judgment), /could not arrange an isolated lifecycle fixture/iu);
+    assert.match(lacking(judgment), NO_FIXTURE);
   });
 }
 

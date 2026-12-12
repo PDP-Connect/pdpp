@@ -3351,6 +3351,23 @@ const requestErrors = defineCase(
     ]);
     const errorCode = (reply: { readonly status: number; readonly json: unknown }, status: number, code: string) =>
       replyDecision(reply, reply.status === status && object(reply.json).error === code);
+    // Without a failed client authentication to observe, an offence on the malformed half still decides 7-1739-1.
+    const withoutAuthenticationLeg = (): AssertionOutcome =>
+      errorCode(malformed, 400, "invalid_request") === "fail"
+        ? judgement(
+            "Malformed request",
+            "fail",
+            "",
+            "A malformed request did not get 400 invalid_request.",
+            "A decoded error response to a malformed request"
+          )
+        : {
+            outcome: "not-run",
+            reason: reason.fixture(
+              "client-authentication-failure",
+              `A failed client authentication answered as invalid_client; this public-client fixture has no secret to get wrong, and the AS answered HTTP ${wrongSecret.status} to an unknown client id`
+            ),
+          };
     // 7-1739-0 judges every request-level failure this case already provokes, not only the
     // malformed leg: malformed (400 invalid_request), disabled token (401 invalid_token) and,
     // when it applies, failed client authentication (401 invalid_client), each in full
@@ -3375,21 +3392,15 @@ const requestErrors = defineCase(
           "lifecycle"
         ),
         "7-1739-1": capture.attach(
-          !authLegApplies
-            ? {
-                outcome: "not-run",
-                reason: reason.fixture(
-                  "client-authentication-failure",
-                  `A failed client authentication answered as invalid_client; this public-client fixture has no secret to get wrong, and the AS answered HTTP ${wrongSecret.status} to an unknown client id`
-                ),
-              }
-            : judgement(
-            "Malformed request and failed client authentication",
-            decide(errorCode(malformed, 400, "invalid_request"), errorCode(wrongSecret, 401, "invalid_client")),
-            "A malformed request got 400 invalid_request, and failed client authentication got 401 invalid_client.",
-            "A malformed request or failed client authentication got a different status or error code.",
-            "Decoded error responses to a malformed request and a wrong client secret"
-          ),
+          authLegApplies
+            ? judgement(
+                "Malformed request and failed client authentication",
+                decide(errorCode(malformed, 400, "invalid_request"), errorCode(wrongSecret, 401, "invalid_client")),
+                "A malformed request got 400 invalid_request, and failed client authentication got 401 invalid_client.",
+                "A malformed request or failed client authentication got a different status or error code.",
+                "Decoded error responses to a malformed request and a wrong client secret"
+              )
+            : withoutAuthenticationLeg(),
           "lifecycle"
         ),
         "D3-1": capture.attach(

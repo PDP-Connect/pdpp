@@ -35,6 +35,7 @@ realExpiry.lifetimeMs = 3200;
 realExpiry.marginMs = 600;
 
 const CASE_THREW = /Case threw/u;
+const NO_ALLOCATION = /no new grant and instruction ID were measured/u;
 
 // Decided from the product's own introspection answers; the wrapper-fault proof is "AS-8 decides from the introspection answers" below.
 const WRAPPER_PROVEN = ["AS-8/signed-token-status-inactive-after-revocation-before-expiry"] as const;
@@ -771,7 +772,9 @@ it("a multi-grant retry reports completion with a pending grant even when the re
   assert.equal(legacyOutcomeName(multiResult.outcome), "fail", legacyDetail(multiResult));
 });
 
-it("identifier allocation passes on a recorded fail-closed 503 only beside a not-current history read", async () => {
+// 1676476769 (a sealed correction): a refusal shows the server fails closed, not that identifiers stay unique once issuance
+// resumes, so a fail-closed 503 alone no longer passes; the recovery tests below measure the new grant and its handle.
+it("identifier allocation is not verified on a recorded fail-closed 503 alone, beside either history read", async () => {
   const history = (current: boolean) => ({
     readRestoreHistory: async () => ({
       status: 200,
@@ -789,7 +792,8 @@ it("identifier allocation passes on a recorded fail-closed 503 only beside a not
   let calls = 0;
   const closed = withControl(undefined, (fixture) => ({ ...refused(fixture), ...history(false) }));
   const decided = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(closed, []));
-  assert.equal(legacyOutcomeName(decided.outcome), "pass", legacyDetail(decided));
+  assert.equal(legacyOutcomeName(decided.outcome), "not-verified", legacyDetail(decided));
+  assert.match(legacyDetail(decided), NO_ALLOCATION);
   calls = 0;
   const outage = withControl(undefined, (fixture) => ({ ...refused(fixture), ...history(true) }));
   const undecided = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(outage, []));
