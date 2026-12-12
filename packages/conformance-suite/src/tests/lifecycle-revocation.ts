@@ -7,7 +7,7 @@ import { withExchangeLog } from "../harness/case-exchanges.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
-import type { Evidence } from "../report/result.ts";
+import type { CaseVerdictForRecord, Evidence } from "../report/result.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -187,8 +187,8 @@ const CRASH_SEAMS =
 const crashRecords = (
   p47: CaseVerdict,
   retention: CaseVerdict,
-  ordering: CaseVerdict
-): Record<string, CaseVerdict> => ({
+  ordering: CaseVerdict | CaseVerdictForRecord
+): Record<string, CaseVerdict | CaseVerdictForRecord> => ({
   "P4-7": p47,
   "S10-revocation-16": retention,
   "S10-revocation-17": ordering,
@@ -274,7 +274,7 @@ const crashAndRetry = lifecycleCase(
     const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
     return {
       ...verdict,
-      byRecord: crashRecords(verdict, boundToBuild(retention, build), boundToBuild(ordering, build)),
+      byRecord: crashRecords(verdict, boundToBuild(retention, build), orderIsTheImplementersStatement(boundToBuild(ordering, build))),
     };
   }
 );
@@ -346,6 +346,30 @@ function recordedBeforeEnded(beforeRetry: ReturnType<typeof entry>, completed: C
   return completed.outcome === "pass"
     ? pass(completed.evidence)
     : inconclusive("The interrupted request did not complete on retry, so the order of its effects is not decided.");
+}
+
+/**
+ * S10-revocation-17 says the AS records the disposition "before, or atomically with" ending the family. The order of two
+ * writes inside one request is not shown by any route: the interruption lands after the AS has answered, so both effects
+ * are committed when the state is read, and only an interruption between the two writes would show the order. The check
+ * above is therefore a durability observation, not a proof of order: it can fail (a family ended without its
+ * disposition between the interruption and the retry) but a clean read does not pass the record. The observed pass
+ * stays as measured and the order is the implementer's statement: how the two effects are committed (one transaction, or
+ * the disposition first), naming the code that does it.
+ */
+const ORDER_STATEMENT =
+  "The AS's account that it records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it, naming how the two effects are committed (one transaction, or the disposition first). The case observed that after the interruption and restart the family was never found ended without its disposition recorded; the interruption lands after the AS answered, so the state read is the final, post-commit one and shows no order between the two writes.";
+
+function orderIsTheImplementersStatement(verdict: CaseVerdict): CaseVerdict | CaseVerdictForRecord {
+  return verdict.outcome === "pass"
+    ? {
+        outcome: "not-run",
+        reason: reason.input(INPUT.statementList, ORDER_STATEMENT),
+        ...(verdict.evidence && { evidence: verdict.evidence }),
+        ...(verdict.observation && { observation: verdict.observation }),
+        observedPass: true,
+      }
+    : verdict;
 }
 
 /**

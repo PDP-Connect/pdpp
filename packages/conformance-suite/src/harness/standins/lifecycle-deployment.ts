@@ -1485,21 +1485,37 @@ export function createLifecycleDeployment(
                 ? { ...denied, body: { ...denied.body, grant_id: ids.at(-1) } }
                 : denied;
             }
+            const shown = granted.flatMap((row) =>
+              row
+                ? [
+                    {
+                      grantId: row.grantId,
+                      clientId: row.clientId,
+                      sourceId: "https://fixture.invalid/events",
+                      purpose: "https://pdpp.dev/purpose/analytics",
+                      issuedAt: (row.issuedGrant as { issued_at: string }).issued_at,
+                    },
+                  ]
+                : []
+            );
             const review = {
+              // The page as the stand-in's owner reads it: its own field names, as a product would serve them.
+              exchange: {
+                status: 200,
+                body: {
+                  recovery: {
+                    grants: shown.map((row) => ({
+                      grant_id: row.grantId,
+                      client: { client_id: row.clientId },
+                      source_id: row.sourceId,
+                      purpose_code: row.purpose,
+                      issued_at: row.issuedAt,
+                    })),
+                  },
+                },
+              },
               operations: ["query", "report", "erase"],
-              grants: granted.flatMap((row) =>
-                row
-                  ? [
-                      {
-                        grantId: row.grantId,
-                        clientId: row.clientId,
-                        sourceId: "https://fixture.invalid/events",
-                        purpose: "https://pdpp.dev/purpose/analytics",
-                        issuedAt: (row.issuedGrant as { issued_at: string }).issued_at,
-                      },
-                    ]
-                  : []
-              ),
+              grants: shown,
             };
             return {
               status: 200,
