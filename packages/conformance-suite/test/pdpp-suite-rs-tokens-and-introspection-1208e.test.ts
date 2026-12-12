@@ -167,7 +167,7 @@ test("a target without separated controls names the missing input and a known co
     const inapplicable = decisions.filter(({ outcome }) => outcome === "not-applicable");
     assert.deepEqual(
       inapplicable.map(({ caseId }) => caseId.split("@").at(-1)),
-      ["RS-3a", "S10-token-security-1", "S10-token-security-2", "RS-24a"]
+      ["RS-3a", "S10-token-security-1", "S10-token-security-2"]
     );
     assert.ok(
       decisions.some(

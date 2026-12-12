@@ -1123,7 +1123,7 @@ async function peerClientRead(
 
 export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
   // Core 2603: "In a separated deployment, resolves every handle through `pdpp_instance_bindings`."
-  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "RS-24a", "D1a-6"], async (family, context) => {
+  ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "RS-24a", "RS-24b", "D1a-6"], async (family, context) => {
     // Both records are conditional on a separated deployment (Core 2014, 2603). Valid topology evidence that the target is
     // co-located, and no separated fixture to open, observes that condition absent. 8.L2014c has its own case.
     const measured =
@@ -1133,6 +1133,7 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
         byRecord: {
           "8.3-17a": observedConditionAbsent("8.3-17a", measured),
           "RS-24a": observedConditionAbsent("RS-24a", measured),
+          "RS-24b": observedConditionAbsent("RS-24b", measured),
           // Core 2686 limits a cached introspection result; a server that makes no introspection call holds none.
           "D1a-6": observedConditionAbsent("D1a-6", measured),
         },
@@ -1166,6 +1167,13 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
           "RS-24a/separated-reads-need-introspected-bindings",
           "The separated client list refuses a missing binding; only that handle case is sampled."
         ),
+        "RS-24b": {
+          outcome: "not-run",
+          reason: reason.fixture(
+            "separated-binding-faults",
+            "A measurement that the server makes no introspection call, or a separated deployment whose bindings can be left missing or unstored"
+          ),
+        },
         "D1a-6": {
           outcome: "not-run",
           reason: reason.fixture(
