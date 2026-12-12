@@ -438,13 +438,39 @@ export async function oauth(
     changes: Readonly<Record<string, string>> = {},
     built: BuiltRequest["request"] | null = request
   ) => post("pushed_authorization_request_endpoint", fields(details, changes), await named(details, built));
-  const direct = async (
+  const follow = (requestUri: string, built: BuiltRequest["request"] | null = request) =>
+    authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }), built);
+  const directAllowed = metadata.require_pushed_authorization_requests !== true;
+  /**
+   * Sends the request to the authorization endpoint directly, whatever the metadata says. Only a case whose subject is the
+   * direct entry itself uses it: for example a check that a server requiring PAR refuses a direct request (RFC 9126
+   * Section 5), or a family that plays the direct entry on purpose.
+   */
+  const directRaw = async (
     details: readonly unknown[],
     changes: Readonly<Record<string, string>> = {},
     built: BuiltRequest["request"] | null = request
   ) => authorize(fields(details, changes), await named(details, built));
-  const follow = (requestUri: string, built: BuiltRequest["request"] | null = request) =>
-    authorize(new URLSearchParams({ client_id: client.id, request_uri: requestUri }), built);
+  /**
+   * Sends a request and answers with the authorization endpoint's reply that opens its owner interaction. The suite sends
+   * on the entry points the metadata allows (RFC 8414 / RFC 9126 Section 5): the request goes to the authorization
+   * endpoint directly (RFC 6749 Section 3.1), unless the metadata sets `require_pushed_authorization_requests`. Then the
+   * same request is pushed and its request URI is followed (RFC 9126 Section 4). A refused push answers with the push
+   * refusal itself, which is the product's answer to the request.
+   */
+  const direct = async (
+    details: readonly unknown[],
+    changes: Readonly<Record<string, string>> = {},
+    built: BuiltRequest["request"] | null = request
+  ) => {
+    const marked = await named(details, built);
+    if (directAllowed) {
+      return directRaw(details, changes, marked);
+    }
+    const pushed = await post("pushed_authorization_request_endpoint", fields(details, changes), marked);
+    const uri = pushed.status === 201 ? text(record(await pushed.clone().json()).request_uri) : undefined;
+    return uri === undefined ? pushed : follow(uri, marked);
+  };
   /**
    * Starts an ordinary selection on the chosen entry point. Core makes PAR a SHOULD
    * (Section 10, "Grant integrity"), so the selection can travel through the authorization
@@ -475,7 +501,9 @@ export async function oauth(
         registeredRedirectUri,
       };
     }
-    const response = await direct(details, changes, built);
+    // `usePar` false is a direct entry the caller chose (an entry point the metadata offers, or a family that plays
+    // the direct entry), so it is sent as it is and its label stays true.
+    const response = await directRaw(details, changes, built);
     const shaped = pushedShape(response, client);
     const capture = exchanges.get(response);
     if (capture) {
@@ -494,7 +522,7 @@ export async function oauth(
   };
   return {
     pushedRequests: advertisesPar,
-    directRequests: metadata.require_pushed_authorization_requests !== true,
+    directRequests: directAllowed,
     stagesViaPar,
     stage,
     submit: async (details: readonly unknown[], changes: Readonly<Record<string, string>> = {}) =>
@@ -510,6 +538,7 @@ export async function oauth(
       ),
     push,
     direct,
+    directRaw,
     follow,
     redeem: (code: string, proof = verifier) =>
       post(
