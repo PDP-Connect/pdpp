@@ -420,12 +420,23 @@ export async function assessFamiliesObserved(
     await adapter.beginFamilyCase?.(testCase.family);
     family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter) });
   }
+  const familyResults = family.flatMap((unit) => unit.results);
+  const legacy = legacyAssertionResults(plan, options.legacyResults ?? [], {
+    answersInProcess: adapter.answersInProcess === true,
+  });
+  // A worksheet No holds a case back; it does not hide what the run observed for it. A family case that ran for
+  // another record can still judge a held case: that observation is reported, not replaced by the hold.
+  const observedHeld = new Set(
+    [...familyResults, ...legacy]
+      .filter(({ caseId, outcome }) => deselected.has(caseId) && outcome !== "not-run" && outcome !== "not-applicable")
+      .map(({ caseId }) => caseId)
+  );
   const results: AssertionResult[] = [
-    ...family.flatMap((unit) => unit.results).filter(({ caseId }) => planned.has(caseId)),
-    ...legacyAssertionResults(plan, options.legacyResults ?? [], {
-      answersInProcess: adapter.answersInProcess === true,
-    }).filter(({ caseId }) => !deselected.has(caseId)),
-    ...[...deselected].map(([caseId, item]) => ({ caseId, outcome: "not-run" as const, reason: worksheetHold(item) })),
+    ...familyResults.filter(({ caseId }) => planned.has(caseId) || observedHeld.has(caseId)),
+    ...legacy.filter(({ caseId }) => !deselected.has(caseId) || observedHeld.has(caseId)),
+    ...[...deselected]
+      .filter(([caseId]) => !observedHeld.has(caseId))
+      .map(([caseId, item]) => ({ caseId, outcome: "not-run" as const, reason: worksheetHold(item) })),
   ];
   const limits = [
     ...(adapter.limits ?? []),
