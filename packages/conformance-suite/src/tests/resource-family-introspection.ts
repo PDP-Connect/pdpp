@@ -20,7 +20,7 @@ import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision } from "../harness/http.ts";
 import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import type { AssertionOutcome } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { clientAnswer, openPeer, readWithPeer, servedBindings } from "./peer-as-reads.ts";
 import {
@@ -659,6 +659,42 @@ function localRevokedRead(family: ResourcesFamily): Promise<AssertionOutcome> {
   });
 }
 
+const measuredColocation = new WeakMap<object, Promise<readonly [AssertionEvidence, ...AssertionEvidence[]] | undefined>>();
+
+/** A connect to a name server is not a request to an authorization server. */
+const DNS_PORT = 53;
+
+/**
+ * The co-located deployment, measured: the server's outbound connections are traced from outside its process while it
+ * serves an unrevoked grant and refuses a revoked one at once. A server that asked an authorization server about either
+ * bearer would have opened a connection. No connection (other than DNS) is the observation that the server resolves
+ * tokens itself, so the duties that apply only to a separate authorization server's answer do not apply to it. Without
+ * the trace, or with any connection, nothing is selected and the records keep their reason.
+ */
+function measuredCoLocation(family: ResourcesFamily): Promise<readonly [AssertionEvidence, ...AssertionEvidence[]] | undefined> {
+  const key = family as object;
+  const known = measuredColocation.get(key);
+  if (known) return known;
+  const measured = (async () => {
+    const outbound = family.introspection?.outbound;
+    if (!(outbound && resolvesLocally(family))) return undefined;
+    const mark = await outbound.mark();
+    const reads = await localRevokedRead(family);
+    if (reads.outcome !== "pass") return undefined;
+    const connects = (await outbound.since(mark)).filter(({ port }) => port !== DNS_PORT);
+    if (connects.length > 0) return undefined;
+    return [
+      {
+        source: "host trace of the resource server's connect calls (strace -f -e trace=connect, started by the launcher outside the process)",
+        observation:
+          "While the server served an unrevoked client grant and refused a revoked one, its process opened no outbound connection (DNS excepted), so it asked no introspection endpoint.",
+      },
+    ] as const;
+  })().catch(() => undefined);
+  measuredColocation.set(key, measured);
+  return measured;
+}
+
 /**
  * Core 2014 for a co-located server: a client grant over one instance is served, the owner then ends that connection
  * through the product's own owner route, and the same client read names an instance the store no longer holds.
@@ -839,34 +875,13 @@ const GRANT_CONTEXT_RECORDS = [
   "RS-30b",
 ] as const;
 
-/**
- * Records whose Core condition is a separated RS acting on a received introspection response (Core 1990-2006, which also
- * says "A co-located AS and RS MAY resolve the same context through a local equivalent"). Valid co-located topology
- * evidence observes that condition absent.
- */
-const SEPARATED_ONLY: ReadonlySet<string> = new Set(["8.L2006b", "8.3-17b", "8.L2002d", "8.3-7"]);
-
 const grantContext = defineCase(
   "rs-enforces-the-grant-context-from-the-answer",
   GRANT_CONTEXT_RECORDS,
   async (family, context) => {
-    const colocated = topologyEvidence(context, "co-located");
-    if (
-      !(capturesIntrospectionCalls(family) || family.openSeparatedResources) &&
-      family.resourceTopology !== "separated" &&
-      colocated
-    ) {
-      return {
-        byRecord: Object.fromEntries(
-          GRANT_CONTEXT_RECORDS.map((id) => [
-            id,
-            SEPARATED_ONLY.has(id)
-              ? observedConditionAbsent(id, colocated)
-              : ({ outcome: "not-run", reason: reason.fixture("capture", CAPTURE) } as const),
-          ])
-        ),
-      };
-    }
+    // Measured, not declared: the server's outbound connections were traced while it decided client reads.
+    const measured =
+      family.openSeparatedResources || family.resourceTopology === "separated" ? undefined : await measuredCoLocation(family);
     facetOf(family);
     await control(family);
     const { primary } = family.fixture.cast.streams;
@@ -913,10 +928,10 @@ const grantContext = defineCase(
         );
       }
     }
-    // The two records Core states only for a separated RS stay Not applicable on a target whose valid topology evidence is
-    // co-located, whether or not a throwaway facet could change the stored state (the arms below still run for the others).
+    // The records Core states only for a separated RS are Not applicable on a server whose outbound connections were measured
+    // absent (measuredCoLocation); without that measurement they keep the arm's own outcome.
     const condition = (id: "8.L2006b" | "8.3-17b" | "8.L2002d" | "8.3-7", observed: AssertionOutcome) =>
-      colocated && facetOf(family).localEquivalent ? observedConditionAbsent(id, colocated) : observed;
+      measured && facetOf(family).localEquivalent ? observedConditionAbsent(id, measured) : observed;
     return {
       byRecord: {
         "8.L2006b": condition("8.L2006b", refused(streamDropped, "an answer whose grant does not list the requested stream")),
@@ -1109,12 +1124,13 @@ export const SEPARATED_HANDLE_CASE: FamilyCase<"resources"> = {
   ...defineCase("separated-reads-need-introspected-bindings", ["8.3-17a", "RS-24a"], async (family, context) => {
     // Both records are conditional on a separated deployment (Core 2014, 2603). Valid topology evidence that the target is
     // co-located, and no separated fixture to open, observes that condition absent. 8.L2014c has its own case.
-    const colocated = topologyEvidence(context, "co-located");
-    if (colocated && !family.openSeparatedResources && family.resourceTopology !== "separated") {
+    const measured =
+      !family.openSeparatedResources && family.resourceTopology !== "separated" ? await measuredCoLocation(family) : undefined;
+    if (measured) {
       return {
         byRecord: {
-          "8.3-17a": observedConditionAbsent("8.3-17a", colocated),
-          "RS-24a": observedConditionAbsent("RS-24a", colocated),
+          "8.3-17a": observedConditionAbsent("8.3-17a", measured),
+          "RS-24a": observedConditionAbsent("RS-24a", measured),
         },
       };
     }

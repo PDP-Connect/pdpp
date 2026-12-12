@@ -33,7 +33,15 @@ const CONTEXT = "8.L2006b/rs-enforces-the-grant-context-from-the-answer";
 const STORED: ReadonlySet<IntrospectionAnswerChange> = new Set(["kind-unknown", "kind-case", "floor-not-granted", "grant-major", "inactive"]);
 
 /** The stand-in's facet, declared co-located: it records no calls and makes only the stored changes. */
-function colocated(resources: ResourcesFamily, declared = true): ResourcesFamily {
+type Trace = ResourcesFamily["introspection"] extends infer F ? (F extends { outbound?: infer O } ? O : never) : never;
+
+/** A host trace of the server's connect calls: `connects` is what it opened while the case ran. DNS is excepted by the suite. */
+const trace = (connects: readonly { family: string; address: string; port: number }[] = []): NonNullable<Trace> => {
+  let seen = 0;
+  return { mark: async () => (seen += 1), since: async () => connects };
+};
+
+function colocated(resources: ResourcesFamily, declared = true, outbound: Trace | null = trace()): ResourcesFamily {
   const facet = resources.introspection;
   assert.ok(facet);
   return {
@@ -42,6 +50,7 @@ function colocated(resources: ResourcesFamily, declared = true): ResourcesFamily
     introspection: {
       ...facet,
       ...(declared ? { localEquivalent: true as const } : {}),
+      ...(outbound ? { outbound } : {}),
       calls: () => [],
       answer: (token: string, change: IntrospectionAnswerChange, selector?: string) => {
         if (!STORED.has(change)) {
@@ -53,14 +62,14 @@ function colocated(resources: ResourcesFamily, declared = true): ResourcesFamily
   } as unknown as ResourcesFamily;
 }
 
-async function outcomes(caseId: string, fault?: ResourceFault, declared = true) {
+async function outcomes(caseId: string, fault?: ResourceFault, declared = true, outbound: Trace | null = trace()) {
   const probe = RESOURCE_CASES.find((item) => item.caseId === caseId);
   assert.ok(probe, caseId);
   const resources = await startResourceStandIn();
   try {
     resources.fault(fault);
     const rows = await runFamilyAssertions(probe, {
-      families: { resources: colocated(resources, declared) },
+      families: { resources: colocated(resources, declared, outbound) },
       applicability: APPLICABILITY,
     });
     return Object.fromEntries(rows.map((row) => [row.caseId.slice(caseId.length + 1), row.outcome]));
@@ -81,6 +90,17 @@ test("a stored required_fields entry the grant does not list is refused from the
   assert.equal(clean["8.3-7"], "not-applicable");
   assert.equal(clean["8.3-17b"], "not-applicable");
   assert.equal((await outcomes(CONTEXT, "8.3-13"))["8.3-13"], "fail");
+});
+
+test("the separated-only records are not applicable only after the server's connections were measured", async () => {
+  const connected = await outcomes(CONTEXT, undefined, true, trace([{ family: "inet", address: "10.0.0.7", port: 8443 }]));
+  const unmeasured = await outcomes(CONTEXT, undefined, true, null);
+  const dns = await outcomes(CONTEXT, undefined, true, trace([{ family: "inet", address: "127.0.0.53", port: 53 }]));
+  for (const id of ["8.L2002d", "8.3-7", "8.3-17b"]) {
+    assert.notEqual(connected[id], "not-applicable", `${id} with a connection`);
+    assert.notEqual(unmeasured[id], "not-applicable", `${id} unmeasured`);
+    assert.equal(dns[id], "not-applicable", `${id} with only DNS`);
+  }
 });
 
 test("a stored unrecognized or case-differing token kind is refused from the product's answer alone", async () => {
@@ -134,9 +154,14 @@ test("an unsupported-major read needs the facet's co-located declaration", async
   assert.equal(await grantMajor(false, false), "not-verified");
 });
 
-test("a co-located target leaves the separated-only handle records not applicable", async () => {
+test("a measured co-located target leaves the separated-only handle records not applicable; an unmeasured one does not", async () => {
   const resources = await startResourceStandIn();
   try {
+    const unmeasured = await runFamilyAssertions(SEPARATED_HANDLE_CASE, {
+      families: { resources: colocated(resources, true, null) },
+      applicability: APPLICABILITY,
+    });
+    assert.notEqual(unmeasured.find(({ caseId }) => caseId.endsWith("@8.3-17a"))?.outcome, "not-applicable");
     const rows = await runFamilyAssertions(SEPARATED_HANDLE_CASE, {
       families: { resources: colocated(resources) },
       applicability: APPLICABILITY,
