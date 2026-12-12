@@ -270,12 +270,6 @@ const OPTIONAL_LIFECYCLE_FEATURE = {
     condition: "A positive introspection response computed before revocation reaches the RS more than 60 seconds after the RS sent the request",
     gap: "A deciding observation of a late positive introspection response; this deployment's RS sends no introspection request, so the late-delivery variant of the sentence has nothing to judge here.",
   },
-  "signed-blobs": {
-    feature: "a signed blob URL",
-    coreLine: 2686,
-    condition: "A positive introspection response reaching the RS late authorizes neither a read nor a signed blob URL",
-    gap: "A deciding observation of a signed blob URL authorization; this deployment issues no signed blob URL, so that variant of the sentence has nothing to judge here.",
-  },
 } as const;
 
 export function capabilityAbsent(

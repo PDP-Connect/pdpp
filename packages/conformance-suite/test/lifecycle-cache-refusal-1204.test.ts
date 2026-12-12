@@ -236,8 +236,6 @@ it("the clock rollback verdict names a movable clock and how it is moved", async
 for (const [suffix, capability] of [
   ["D1a-late-positive-introspection-cannot-authorize-records", "introspection-cache"],
   ["D1a-late-introspection-past-token-expiry-records", "introspection-cache"],
-  ["D1a-late-positive-introspection-cannot-authorize-signed-blob", "signed-blobs"],
-  ["D1a-late-introspection-past-token-expiry-signed-blob", "signed-blobs"],
 ] as const) {
   it(`${suffix} is Not applicable when the deployment declares ${capability} absent, citing its code`, async () => {
     const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
@@ -346,4 +344,59 @@ it("a declared absence replaces a not-run and nothing else", () => {
   for (const measured of [pass([]) as CaseVerdict, { outcome: "fail", detail: "d" } as unknown as CaseVerdict]) {
     assert.equal(declaredAbsenceOnlyForNotRun(measured, absent), measured);
   }
+});
+
+// The signed-blob arm rests on a measured blob read, not on a declaration the kit supplies: a declared absence alone
+// leaves it Not run.
+for (const suffix of [
+  "D1a-late-positive-introspection-cannot-authorize-signed-blob",
+  "D1a-late-introspection-past-token-expiry-signed-blob",
+]) {
+  it(`${suffix} stays Not run on a signed-blobs declaration with no hold`, async () => {
+    const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+    assert.ok(scenario);
+    const target = targetWith((read) => read);
+    const deployment = target.lifecycleDeployment;
+    assert.ok(deployment);
+    const declared: TargetAdapter = {
+      ...target,
+      lifecycleDeployment: {
+        ...deployment,
+        open: async (time) => {
+          const fixture = await deployment.open(time);
+          if (!fixture?.introspectionProbe) {
+            return fixture;
+          }
+          const { holdNextPositive: _hold, ...probe } = fixture.introspectionProbe;
+          return { ...fixture, introspectionProbe: probe };
+        },
+        capabilities: { "signed-blobs": { supported: false, source: "packages/x/y.ts:1: declared absent" } },
+      },
+    };
+    const result = await runCase(scenario, makeContext(declared, []));
+    assert.equal(result.outcome, "not-run");
+  });
+}
+
+it("D1a-positive-cache-expires-by-sixty-seconds judges an offered lifetime over 60 seconds, whatever is declared", async () => {
+  const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) =>
+    caseId.endsWith("/D1a-positive-cache-expires-by-sixty-seconds")
+  );
+  assert.ok(scenario);
+  const target = targetWith((read) => read);
+  const deployment = target.lifecycleDeployment;
+  assert.ok(deployment);
+  const declared: TargetAdapter = {
+    ...target,
+    lifecycleDeployment: {
+      ...deployment,
+      open: async (time) => {
+        const fixture = await deployment.open(time);
+        return fixture && { ...fixture, lifetimes: { ...fixture.lifetimes, positiveCacheSeconds: 120 } };
+      },
+      capabilities: { "introspection-cache": { supported: false, source: "packages/x/y.ts:1: declared absent" } },
+    },
+  };
+  const result = await runCase(scenario, makeContext(declared, []));
+  assert.notEqual(legacyOutcomeName(result.outcome), "not-applicable", JSON.stringify(result));
 });

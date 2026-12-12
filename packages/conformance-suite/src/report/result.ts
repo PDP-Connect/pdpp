@@ -258,8 +258,8 @@ export interface AssertionPlanItem {
   /** Selected only by a hosted deployment that assesses this part of a Core duty. */
   readonly hostedClientOnly?: true;
   /**
-   * Run and reported as supporting evidence, never as a decider: a record whose only cases are supporting ones is
-   * uncovered, and a supporting case beside a deciding one adds nothing to the record's verdict.
+   * Never a decider: a record whose only cases are supporting ones is uncovered. The plan lists no supporting case, so
+   * an assessed run does not run it; it stays registered for runs of the case by name, where it is evidence only.
    */
   readonly supportingOnly?: true;
   /**

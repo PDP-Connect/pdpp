@@ -197,9 +197,9 @@ const lateIntrospection = (surface: "records" | "signed-blob", tokenExpiresFirst
       if (!probe?.holdNextPositive) {
         // Only where the deployment offers no hold, so nothing was observed: a declared absence, citing its code,
         // replaces the not-run and never a reading.
-        const declared =
-          (surface === "signed-blob" && capabilityAbsent(deployment, "signed-blobs")) ||
-          capabilityAbsent(deployment, "introspection-cache");
+        // The signed-blob surface has no declaration here: its absence rests on a measured blob read (the target's
+        // absence probe, Core 2372), not on a value the kit supplies, so this case stays not-run without it.
+        const declared = surface === "records" ? capabilityAbsent(deployment, "introspection-cache") : undefined;
         return declaredAbsenceOnlyForNotRun(
           notRun(
             reason.control(
@@ -282,12 +282,15 @@ const sixtySeconds = lifecycleCase(
     const cacheSeconds = fixture.lifetimes?.positiveCacheSeconds;
     if (!(usableLifetime(cacheSeconds) && cacheSeconds <= CACHE_LIMIT / 1000)) {
       // Only where the deployment gave no lifetime to measure: a declared absence, citing its code, never replaces a reading.
+      // A declaration speaks only where the deployment offered no lifetime at all; an offered lifetime is judged on its own.
       return declaredAbsenceOnlyForNotRun(
         missingLifetime(
           "positiveCacheSeconds",
           "the positive introspection cache must end within a few seconds, and within the 60 second Core limit."
         ),
-        capabilityAbsent(deployment, "introspection-cache", undefined, NO_POSITIVE_CACHE)
+        cacheSeconds === undefined
+          ? capabilityAbsent(deployment, "introspection-cache", undefined, NO_POSITIVE_CACHE)
+          : undefined
       );
     }
     const tokenSeconds = fixture.lifetimes?.accessTokenSeconds;

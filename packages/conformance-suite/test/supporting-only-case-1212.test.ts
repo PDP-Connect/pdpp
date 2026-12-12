@@ -26,6 +26,7 @@ it("a record whose only case is the moved-clock case is not planned as decided b
   const entry = plan.entries.find(({ record }) => record.id === "7.21-21b");
   assert.ok(entry);
   assert.notEqual(entry.kind, "cases");
-  // It still runs: the registry lists it, so its outcome is reported as supporting evidence.
+  // It stays registered, so a run of the case by name still reads it; the plan never lists it.
+  assert.ok(!plan.cases.some(({ caseId }) => caseId === MOVED));
   assert.ok(registeredFamilyCaseList().some(({ caseId }) => caseId === MOVED));
 });

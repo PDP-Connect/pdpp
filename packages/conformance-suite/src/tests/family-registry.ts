@@ -135,7 +135,7 @@ export function flattenFamilyCases(
 }
 
 /**
- * Cases that run and report but never decide a record. The moved-clock quota case jumps wall time inside the product
+ * Cases registered as evidence only: the plan never lists them, so they decide no record and an assessed run does not run them. The moved-clock quota case jumps wall time inside the product
  * process to skip a retry wait, which is a clock jump on a wait premise and no isolated control; 7.21-21b closes
  * only by the real one-hour wait.
  */
