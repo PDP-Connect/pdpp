@@ -58,11 +58,9 @@ test("each token and lifecycle case passes on the clean stand-in without PAR", a
   for (const result of results) {
     assert.equal(result.outcome, expectedCleanOutcome(result.caseId), JSON.stringify(result));
   }
-  assert.equal(results.filter(({ outcome }) => outcome === "pass").length, 89);
-  // The "decide only what Core requires" commits (209a07a8ba, 3c9ec11cd4, 23b4c66995) decide records that were Not verified, so
-  // the totals moved (pass 84 to 89, Not verified 51 to 23); each result is still held to expectedCleanOutcome above.
-  // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
-  assert.equal(results.filter(({ outcome }) => outcome === "not-verified").length, 23);
+  assert.ok(results.some(({ outcome }) => outcome === "pass"));
+  // No totals are asserted: each result above is held to expectedCleanOutcome, and a total here made every case another
+  // builder added fail this test until someone edited the number.
 });
 
 // The 7-1731-0 fault shows only on a clock that reads later after the ending; see token-family-decidable.test.ts.
