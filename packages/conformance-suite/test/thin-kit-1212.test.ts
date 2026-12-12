@@ -45,7 +45,8 @@ export function stays(): boolean {
 }
 `;
 
-const CALLER = `import { EXPIRY_CLIENT, moveMe } from "./reads.ts";
+const CALLER = `import { EXPIRY_CLIENT } from "./reads.ts";
+import { moveMe } from "./reads.ts";
 import { goes, stays } from "./partial.ts";
 
 export const run = () => [moveMe(fetch), EXPIRY_CLIENT, goes(), stays(), callSite("old")];
@@ -112,6 +113,7 @@ test("a block moves its closure, writes its configuration, rewrites imports, com
     assert.match(caller, /^import kitTargetConfig from "\.\.\/target\.json" with \{ type: "json" \};$/mu);
     assert.match(caller, /^const EXPIRY_CLIENT = kitTargetConfig\.expiryFixture\.clientId;$/mu);
     assert.match(caller, /callSite\("new"\)/u);
+    assert.doesNotMatch(caller, /\n\n\n/u, "an import with nothing left to name leaves no blank line");
     const config = readFileSync(join(kit.kitDir, "target.json"), "utf8");
     assert.deepEqual(JSON.parse(config).expiryFixture, { clientId: "lifecycle_expiry" });
     assert.match(config, /"clients": \{ "primary": "a" \}/u, "the rest of the file keeps its formatting");

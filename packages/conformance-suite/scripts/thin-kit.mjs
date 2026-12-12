@@ -389,7 +389,9 @@ export function rewriteImports(text, file, block, movedSymbols) {
     if (keep.length > 0) {
       lines.unshift(`${keyword} { ${keep.join(", ")} } from "${source}";`);
     }
-    replacements.push({ start: node.start, end: node.end, text: lines.join("\n") });
+    // An import left with nothing to name goes, with its line.
+    const end = lines.length === 0 && text[node.end] === "\n" ? node.end + 1 : node.end;
+    replacements.push({ start: node.start, end, text: lines.join("\n") });
   }
   if (replacements.length === 0) {
     return text;
