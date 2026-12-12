@@ -507,6 +507,23 @@ function readCases(cases: readonly AssertionPlanItem[], assessed: ReadonlyMap<st
   };
 }
 
+/**
+ * The record view of `ClauseEntry.triggerAbsentCaseIds`, as `assessClause` reads it: a Not applicable from a case that
+ * measures the record's own trigger decides the record does not apply, whatever its other cases did, unless one failed.
+ */
+function triggerMeasuredAbsent(record: RequirementRecord, results: readonly AssessedAssertion[]) {
+  const named = clauseById(record.id)?.triggerAbsentCaseIds;
+  if (!named || results.some(({ outcome }) => outcome === "fail")) {
+    return;
+  }
+  for (const result of results) {
+    if (result.outcome === "not-applicable" && !result.absentPath && named.includes(result.legacy?.caseId ?? result.caseId)) {
+      return result;
+    }
+  }
+  return;
+}
+
 /** Section 3.1: the worst verdict of the cases, folded by level. `needs` adds what the record still waits for. */
 function recordFromReading(
   record: RequirementRecord,
@@ -522,6 +539,10 @@ function recordFromReading(
       `Evidence from the deployed Account, observed through an authorizationBroker with no model. This run used the suite's model of Account (${ACCOUNT_MODEL_LABELS[accountModel]}), and a model is not the deployed Account.`
     );
     return selectedRecord(record, caseIds, [{ verdict: "not-run", reason: needed }, ...undecided], { accountModel });
+  }
+  const measuredAbsent = triggerMeasuredAbsent(record, results);
+  if (measuredAbsent) {
+    return capabilityRecord(record, caseIds, measuredAbsent.condition, measuredAbsent.evidence, "observation");
   }
   const [head, ...tail] = contributions;
   if (!head) {
