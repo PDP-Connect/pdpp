@@ -20,6 +20,15 @@ import { stop } from "./stop.ts";
 export const CASE_TIME_LIMIT_MS = 400_000;
 
 const caseSignals = new AsyncLocalStorage<AbortSignal>();
+let timedOutCount = 0;
+
+/**
+ * How many cases of this process ran over their limit. Their abandoned work (a real wait, a timer) can keep the
+ * process alive after the run is complete, so the CLI ends the process itself when this is not zero (cli.ts).
+ */
+export function casesTimedOut(): number {
+  return timedOutCount;
+}
 
 /** The abort signal of the case running in this async context, if any. */
 export function caseAbortSignal(): AbortSignal | undefined {
@@ -54,15 +63,14 @@ export function startCaseTimeLimit(caseId: string, declaredMs?: number): CaseTim
   const limitMs = declaredMs ?? caseTimeLimitMs();
   const controller = new AbortController();
   const seconds = Math.round(limitMs / 100) / 10;
-  const timer = setTimeout(
-    () =>
-      controller.abort(
-        stop.suiteError(
-          `Case ${caseId} timed out after ${seconds} s; the runner stopped it and went on to the next case.`
-        )
-      ),
-    limitMs
-  );
+  const timer = setTimeout(() => {
+    timedOutCount += 1;
+    controller.abort(
+      stop.suiteError(
+        `Case ${caseId} timed out after ${seconds} s; the runner stopped it and went on to the next case.`
+      )
+    );
+  }, limitMs);
   const { signal } = controller;
   return {
     within<T>(run: () => Promise<T>): Promise<T> {
@@ -78,4 +86,17 @@ export function startCaseTimeLimit(caseId: string, declaredMs?: number): CaseTim
       clearTimeout(timer);
     },
   };
+}
+
+/**
+ * End the process once the run is complete if any case timed out: its abandoned work (a real wait, a timer) would
+ * otherwise keep the process open after the reports are written. Keeps `process.exitCode`.
+ */
+export function endAfterAbandonedCases(): void {
+  if (timedOutCount > 0) {
+    process.stderr.write(
+      `${timedOutCount} case(s) timed out; the run ends without waiting for their abandoned work.\n`
+    );
+    process.exit();
+  }
 }
