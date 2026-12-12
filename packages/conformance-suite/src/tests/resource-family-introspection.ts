@@ -7,6 +7,7 @@
 // shape-only, together with what the RS then answered the client. A target that cannot hand back the
 // capture leaves every record here Not verified.
 
+import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, isStop, needed, stop } from "../harness/case-stop.ts";
 import type {
   IntrospectionAnswerChange,
@@ -1219,25 +1220,23 @@ const RESTORE_LEG = reason.fixture(
  */
 async function retainedPositiveAnswer(
   family: ResourcesFamily
-): Promise<{ readonly kept: boolean; readonly outcome: AssertionOutcome; readonly wire: readonly PdppResponse["evidence"][] }> {
+): Promise<{ readonly kept: boolean; readonly outcome: AssertionOutcome }> {
   const seen = new Observation("Client read with one bearer, then the same bearer at once after the product revokes its grant");
-  const wire: PdppResponse["evidence"][] = [];
   let kept = false;
   const outcome = await observeLeg(seen, async () => {
     const facet = facetOf(family);
     const path = `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`;
     const token = await freshGrant(family);
-    const before = await seen.get(family, path, { token, query: { limit: "1" } });
+    // Both reads are the exchanges the outcome rests on; the revocation between them is the product's own route.
+    const before = await decidingRun(() => seen.get(family, path, { token, query: { limit: "1" } }));
     established(
       decodedListReply(before),
       reason.fixture("read-unchanged-grant-rs-serves", `A read under an unchanged grant that the RS serves (it answered ${before.status})`)
     );
-    wire.push(before.evidence);
     seen.expect(true, "The bearer was served before revocation, so a positive answer for it was computed.", "", [before]);
     await facet.answer(token, "inactive");
-    const after = await seen.get(family, path, { token, query: { limit: "1" } });
+    const after = await decidingRun(() => seen.get(family, path, { token, query: { limit: "1" } }));
     if (decodedListReply(after)) {
-      wire.push(after.evidence);
       kept = true;
       seen.expect(true, "The same bearer was served at once after revocation, so an answer computed before it was used.", "", [after]);
       return;
@@ -1246,7 +1245,6 @@ async function retainedPositiveAnswer(
       seen.unresolved("a served read or a 401 for the same bearer after the product revoked its grant");
       return;
     }
-    wire.push(after.evidence);
     seen.expect(
       true,
       "The same bearer was refused with 401 at once after revocation, so no positive answer computed before revocation was kept.",
@@ -1254,7 +1252,7 @@ async function retainedPositiveAnswer(
       [after]
     );
   });
-  return { kept, outcome, wire };
+  return { kept, outcome };
 }
 
 /**
@@ -1279,7 +1277,7 @@ export const CACHED_INTROSPECTION_RESTORE_CASE: FamilyCase<"resources"> = define
     }
     const [observed, ...exchanges] = read.outcome.evidence;
     const trace = (await measuredCoLocation(family)) ?? [];
-    return { ...observedConditionAbsent("D1a-6", [observed, ...exchanges, ...trace]), exchanges: read.wire };
+    return observedConditionAbsent("D1a-6", [observed, ...exchanges, ...trace]);
   }
 );
 
