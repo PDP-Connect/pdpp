@@ -606,11 +606,16 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
       [selection({ streams: undefined, selection_preset: "undeclared" })],
       // Public invalidity in the request's own grammar: an empty field list (Core 1185). No declaration is needed to refuse it.
       [selection({ streams: [{ ...plain, fields: [] }] })],
+      // Core 1222 names the other public invalidities: unknown members (on the detail and on a stream entry) and invalid
+      // value grammar (an access mode outside the closed set). None needs a declaration to refuse.
+      [selection({ fixture_unknown: true })],
+      [selection({ streams: [{ ...plain, fixture_unknown: true }] })],
+      [selection({ access_mode: "fixture-unsupported-mode" })],
     ],
     {
-      // Only the fourth request is public validation. The first three are invalid only through the source declaration,
-      // whose acceptance is private owner state under per-owner acceptance: they are AS-2c's evidence, not AS-2a's.
-      "AS-2a": [0, 1, 2, 3],
+      // Requests 3-6 are public validation. The first three are invalid only through the source declaration, whose
+      // acceptance is private owner state under per-owner acceptance: they are AS-2c's evidence, not AS-2a's.
+      "AS-2a": [0, 1, 2, 3, 4, 5, 6],
       "AS-2c": [0, 1, 2],
       // Core 1218: the AS preserves the binding's error for a public failure before owner authentication. Only the request
       // that is invalid in its own grammar (the empty field list) is a public failure; it is refused as invalid_authorization_details.

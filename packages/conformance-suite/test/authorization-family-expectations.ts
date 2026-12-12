@@ -175,6 +175,9 @@ export const ALSO_OBSERVED_BY: Readonly<Record<string, readonly string[]>> = {
   // The AS-53a fault fails the optional stream that names an ineligible instance; the public-capabilities case reads the same
   // ineligible-stream measurement (measureIneligibleStreams) and sees the same wrong decision.
   "AS-53a": ["AS-2a/authorization-family-public-capabilities"],
+  // The 6.6-6 fault accepts an unknown detail member. The public-capabilities case sends that request as one of AS-2a's
+  // public invalidities (Core 1222), so it sees the wrong decision too.
+  "6.6-6": ["AS-2a/authorization-family-public-capabilities"],
   // The AS-3a fault puts the reviewed claims into the grant, which the 7.2-16 case searches for, and which AS-7c
   // (Core 2520: claims stay out of the resolved grant and RS enforcement) also searches the token response and
   // introspection for.
