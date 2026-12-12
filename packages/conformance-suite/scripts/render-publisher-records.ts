@@ -5,7 +5,8 @@
 //   node --import tsx scripts/render-publisher-records.ts [--check]
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { PUBLISHER_RECORDS } from "../src/publisher/records.ts";
+import type { AssessmentScope } from "../src/publisher/records.ts";
+import { PUBLISHER_RECORDS, UNDECIDED_ON_ASSESSMENT } from "../src/publisher/records.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import type { ExternalClauseActor } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
@@ -41,6 +42,21 @@ const PLAN_MEANING: Readonly<Record<string, string>> = {
   "gap (suite)": "no case yet: a suite gap",
 };
 
+const COVERED_PLANS = new Set(["cases", "statement-slot", "optional"]);
+const TARGETS: readonly { readonly name: string; readonly undecided: ReadonlySet<AssessmentScope> }[] = [
+  { name: "a target without the client role", undecided: new Set(["every target", "a target without the client role"]) },
+  { name: "a client target", undecided: new Set(["every target", "a client target"]) },
+];
+
+/** What the record's check does on an assessment (version 3), for a check that reads a report. */
+function onAssessment(id: string, ending: string, role: string): string {
+  if (ending !== "check" || role !== "conformance-report-publisher") {
+    return "";
+  }
+  const scope = UNDECIDED_ON_ASSESSMENT[id];
+  return scope ? `undecided for ${scope}` : "decides";
+}
+
 export function renderPublisherRecords(): string {
   const byId = new Map(CORE_RECORDS.map((record) => [record.id, record]));
   const planned = plannedKinds();
@@ -55,7 +71,19 @@ export function renderPublisherRecords(): string {
     const plan = planned.get(id) ?? "not planned";
     plans.set(plan, (plans.get(plan) ?? 0) + 1);
     const how = caseId ? `\`${caseId}\`: ${basis}` : basis;
-    return `| ${id} | ${record.role} | ${record.level} | ${ending} | ${cell(how)} | ${plan} | ${cell(record.text)} |`;
+    const v3 = onAssessment(id, ending, record.role);
+    return `| ${id} | ${record.role} | ${record.level} | ${ending} | ${cell(how)} | ${plan} | ${v3} | ${cell(record.text)} |`;
+  });
+  const reportChecks = PUBLISHER_RECORDS.filter(
+    ({ id, ending }) => ending === "check" && byId.get(id)?.role === "conformance-report-publisher"
+  );
+  const covered = PUBLISHER_RECORDS.filter(({ id }) => COVERED_PLANS.has(planned.get(id) ?? ""));
+  const targetRows = TARGETS.map(({ name, undecided }) => {
+    const left = reportChecks.filter(({ id }) => {
+      const scope = UNDECIDED_ON_ASSESSMENT[id];
+      return scope !== undefined && undecided.has(scope);
+    });
+    return `| ${name} | ${reportChecks.length - left.length} of ${reportChecks.length} | ${covered.length - left.length} of ${PUBLISHER_RECORDS.length} | ${left.map(({ id }) => id).join(", ")} |`;
   });
   const total = PUBLISHER_RECORDS.length;
   const planRows = [...plans]
@@ -81,10 +109,20 @@ artefact supplied (\`buildAssessmentPlan\`, src/report/plan.ts):
 |---|---|---|
 ${planRows.join("\n")}
 
+Covered means the plan decides the record: a case, a statement slot, or an optional permission (${covered.length} of
+${PUBLISHER_RECORDS.length}). Of the ${counts.get("check") ?? 0} checks, ${reportChecks.length} read a published conformance report; the rest read
+another artefact. A run writes its report as an assessment (version 3, \`assessment.json\`), which carries no case
+observation and no review procedure rows, so some report checks cannot decide on it. Those records are not covered on
+an assessment:
+
+| Target the assessment is of | Report checks that decide | Covered | Not covered on an assessment |
+|---|---|---|---|
+${targetRows.join("\n")}
+
 How each record was judged where the first build and an independent reading disagreed: PUBLISHER-ENDINGS-JUDGED.tsv.
 
-| Record | Role | Level | Ending | Case and basis | Plan | Suite text |
-|---|---|---|---|---|---|---|
+| Record | Role | Level | Ending | Case and basis | Plan | On an assessment | Suite text |
+|---|---|---|---|---|---|---|---|
 ${lines.join("\n")}
 `;
 }

@@ -8,7 +8,7 @@ import { inspectProfilePublisherEvidence } from "../profile-publisher.ts";
 import { inspectReportClassification } from "../report/classification.ts";
 import type { ExecutableEvidenceProfile, ProcedureInspection } from "./evidence-profile.ts";
 import { inspectEvidenceProfile } from "./evidence-profile.ts";
-import { sha256 } from "./finding.ts";
+import { classificationStatus, rollUp, sha256 } from "./finding.ts";
 import type { ReferenceProcedure } from "./procedure-reference.ts";
 import { evidenceProfileReferences, processingProfileReferences } from "./procedure-reference.ts";
 import type { ExecutableProcessingProfile } from "./processing-profile.ts";
@@ -35,11 +35,8 @@ function reduce(findings: readonly { rule: string; status: string }[], status: s
 
 function classification(bytes: Uint8Array): CheckResult {
   const { checks } = inspectReportClassification(bytes);
-  const findings = checks.map(({ clauseId, status }) => ({
-    rule: clauseId,
-    status: status === "pass" ? "pass" : "fail",
-  }));
-  return reduce(findings, findings.some(({ status }) => status === "fail") ? "fail" : "pass");
+  const findings = checks.map(({ clauseId, status }) => ({ rule: clauseId, status: classificationStatus(status) }));
+  return reduce(findings, rollUp(findings.map((finding) => ({ ...finding, reason: "" }))));
 }
 
 function profile(bytes: Uint8Array): CheckResult {
@@ -54,6 +51,10 @@ const inspectors: Readonly<Record<string, Readonly<Record<string, (bytes: Uint8A
   "runtime-output": { "runtime-record-envelope": (b) => fromInspection(inspectRuntimeRecords(b)) },
   "report-full": { "report-verdicts": (b) => fromInspection(inspectReportVerdicts(b)) },
   "report-shareable": {
+    "report-classification": classification,
+    "report-verdicts": (b) => fromInspection(inspectReportVerdicts(b)),
+  },
+  "report-assessment": {
     "report-classification": classification,
     "report-verdicts": (b) => fromInspection(inspectReportVerdicts(b)),
   },

@@ -13,6 +13,8 @@ import type { ConformanceFamily } from "../family.ts";
  * supplied. None of these come from a deployment's wire: they are the actor's own artefacts.
  */
 export interface PublisherDocumentsFamily extends ConformanceFamily<"publisherDocuments"> {
+  /** A published assessment, version 3: the `assessment.json` a run writes (src/report/record-result.ts). */
+  readonly assessment?: Uint8Array;
   /** A profile publisher's evidence profile: its attester, independent verifier and the types it defines. */
   readonly evidenceProfile?: ExecutableEvidenceProfile;
   /** A processing permission's defining profile: its registration and its credential verifier. */
@@ -38,7 +40,7 @@ export function publisherArtifacts(family: PublisherDocumentsFamily | undefined)
   if (family.runtimeOutput) {
     actors.push("collection-runtime");
   }
-  if (family.report || family.shareableReport) {
+  if (family.report || family.shareableReport || family.assessment) {
     actors.push("conformance-report-publisher");
   }
   if (family.registryEntry) {

@@ -45,9 +45,11 @@ const statement = (...ids: string[]): PublisherRecord[] =>
 
 const EVIDENCE = "evidence-profile-procedure on evidence-profile";
 const PROCESSING = "processing-profile-procedure on processing-profile";
-const REPORT = "report-verdicts on report-full and report-shareable";
+const REPORT = "report-verdicts on report-full, report-shareable and report-assessment";
 const REPORT_FULL =
-  "report-verdicts on report-full (the shareable report omits the deployment, so it reads incomplete)";
+  "report-verdicts on report-full (the shareable report and the assessment omit the deployment, so they read incomplete)";
+const CLIENT_SCENARIO =
+  "report-verdicts on report-full; Not applicable, on its Core condition, when the report claims no client role (the shareable report and the assessment omit the deployment, so a client report reads incomplete there)";
 const TEST_PROCEDURE =
   "States how the test itself runs. A published report does not show it, and Core defines no interface on which a test tool's procedure is observed; a check would ask for one.";
 const NO_PROFILE_FORM =
@@ -112,11 +114,41 @@ export const PUBLISHER_RECORDS: readonly PublisherRecord[] = [
   ...statement("8.6-2", "8.17-22", "S11-auditability-and-transparency-boundary-2"),
   ...permission("8.L2498a"),
   // Conformance report publisher.
-  ...check("publisher/report-classification", "report-classification on report-shareable (Core 9.4-1)", "HD-report-1"),
-  ...check("publisher/report-classification", "report-classification on report-shareable (Core 9.5-1)", "IR-report-1"),
+  ...check(
+    "publisher/report-classification",
+    "report-classification on report-shareable and report-assessment (Core 9.4-1)",
+    "HD-report-1"
+  ),
+  ...check(
+    "publisher/report-classification",
+    "report-classification on report-shareable and report-assessment (Core 9.5-1)",
+    "IR-report-1"
+  ),
   ...check("publisher/report-verdicts", REPORT, "HD-report-2", "IR-report-2"),
   ...check("publisher/report-verdicts", REPORT_FULL, "HD-report-3"),
   ...check("publisher/report-verdicts", REPORT, "HD-test-2", "C7-2", "O9a-1", "HD-test-1"),
-  ...check("publisher/report-verdicts", REPORT_FULL, "C2-2", "C2-3", "C8-4", "C8-5"),
+  ...check("publisher/report-verdicts", CLIENT_SCENARIO, "C2-2", "C2-3", "C8-4", "C8-5"),
   ...maintainers(TEST_PROCEDURE, "C2-7", "C7-1", "C7-5", "HD-test-3"),
 ];
+
+export type AssessmentScope = "every target" | "a client target" | "a target without the client role";
+
+/**
+ * The report checks an assessment (version 3, the `assessment.json` a run writes) cannot decide, and for which targets.
+ * The form carries no case observation (so no deployment and no failure domain) and no review procedure rows. Every
+ * other report check decides on it. test/publisher-reference.test.ts runs the checks on a real self-test assessment and
+ * on the reference assessments, and fails if this list names a rule that decides or misses one that does not.
+ */
+export const UNDECIDED_ON_ASSESSMENT: Readonly<Record<string, AssessmentScope>> = {
+  // Core 2660: failure domains are named in the case observation's deployment, which the form omits.
+  "HD-report-3": "every target",
+  // Scenario C7 has review procedures and no registered case; the form has no procedure rows.
+  "C7-2": "every target",
+  // O9 names only the client, and this record's Core condition is the processing profile, not the role.
+  "O9a-1": "a target without the client role",
+  // Core 2678 and 2683: the adapter's deployment record, which the form omits. Not applicable without a client.
+  "C2-2": "a client target",
+  "C2-3": "a client target",
+  "C8-4": "a client target",
+  "C8-5": "a client target",
+};

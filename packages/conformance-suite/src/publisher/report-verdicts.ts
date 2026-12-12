@@ -4,12 +4,24 @@
 // Core 9 tells a conformance report publisher what a report may call a pass. This check reads one published report
 // and tests each assertion's verdict against the case result the report itself carries. It does not rerun anything.
 // It never says a deployment passed. It says whether the report claims more than its own evidence supports.
+//
+// The suite publishes two report forms and this check reads both. `report.json` (the shareable or full report) lists
+// Section 9 scenarios with one row per assertion; it is read here. `assessment.json` (assessment version 3) lists
+// records and the case outcomes under them; `assessment-verdicts.ts` reads it.
 
 import { caseRole } from "../report/requirements.ts";
 import { SECTION_9_SCENARIOS, section9ScenarioId } from "../report/section9-scenarios.ts";
-import { isCoreRole } from "../requirements/catalog.ts";
+import type { Role } from "../requirements/catalog.ts";
+import { assessmentFindings, isAssessment } from "./assessment-verdicts.ts";
 import type { DocumentInspection, Finding } from "./finding.ts";
 import { inspection, object, parseDocument, rows, text } from "./finding.ts";
+import {
+  DEPLOYMENT_CONTENT,
+  incompleteDeployment,
+  outsideRoleScope,
+  proceduresInScope,
+  reportRoles,
+} from "./report-scope.ts";
 
 export const REPORT_VERDICT_RULES = [
   "HD-report-2",
@@ -25,7 +37,7 @@ export const REPORT_VERDICT_RULES = [
   "HD-test-1",
 ] as const;
 
-const PROCESSING_CONDITIONS = [
+export const PROCESSING_CONDITIONS = [
   "The deployment supports a registered processing profile.",
   "The deployment supports a registered training profile.",
 ];
@@ -67,13 +79,13 @@ function passBreak(row: Row): string | undefined {
   if (caseResult && caseResult.outcome !== "pass") {
     return `pass-over-a-${String(caseResult.outcome)}-case`;
   }
-  const deployment = object(object(assertion.observation).deployment);
-  if (assertion.kind === "adapter-observed" && "deployment" in object(assertion.observation)) {
-    const surfaces = [deployment.operationSurfaces, deployment.storageSurfaces];
-    const unverified = Array.isArray(deployment.unverified) && deployment.unverified.length > 0;
-    if (!text(deployment.adapterId) || surfaces.some((list) => !(Array.isArray(list) && list.length)) || unverified) {
-      return "adapter-observed-pass-without-a-complete-deployment";
-    }
+  const observation = object(assertion.observation);
+  if (
+    assertion.kind === "adapter-observed" &&
+    "deployment" in observation &&
+    incompleteDeployment(object(observation.deployment))
+  ) {
+    return "adapter-observed-pass-without-a-complete-deployment";
   }
   return undefined;
 }
@@ -149,20 +161,26 @@ function processingBreak(row: Row): string | undefined {
   return passBreak(row) ?? notApplicableBreak(row);
 }
 
-const strings = (value: unknown) => Array.isArray(value) && value.length > 0 && value.every(text);
 const deploymentOf = ({ assertion }: Row) => object(object(assertion.observation).deployment);
 const observedPass = ({ assertion }: Row) =>
   assertion.kind === "adapter-observed" &&
   assertion.verdict === "pass" &&
   "deployment" in object(assertion.observation);
 
-/** What an adapter-observed pass in one scenario must record, Core C2 and C8; the shareable report omits it. */
+/**
+ * What an adapter-observed pass in one scenario must record, Core C2 and C8; the shareable report omits it. A report
+ * that claims none of the scenario's roles has nothing for the rule to judge.
+ */
 function observedPassFinding(
-  rule: string,
-  scenario: string,
+  rule: keyof typeof DEPLOYMENT_CONTENT,
   list: readonly Row[],
-  missing: (deployment: Record<string, unknown>) => string | undefined
+  roles: ReadonlySet<Role>
 ): Finding {
+  const [scenario, missing] = DEPLOYMENT_CONTENT[rule];
+  const outside = outsideRoleScope(rule, scenario, roles);
+  if (outside) {
+    return outside;
+  }
   const passes = list.filter((row) => row.scenario === scenario && observedPass(row));
   if (passes.length === 0) {
     return { rule, status: "incomplete", reason: `no-adapter-observed-pass-describes-its-deployment: ${scenario}` };
@@ -176,28 +194,12 @@ function observedPassFinding(
     : { rule, status: "pass", reason: `every-observed-pass-records-what-${scenario}-requires` };
 }
 
-const useSurfacesAndCessation = (deployment: Record<string, unknown>) =>
-  strings(deployment.operationSurfaces) && text(deployment.cessationPoint)
-    ? undefined
-    : "names-no-use-surface-or-cessation-point";
-
-function clockTimes(deployment: Record<string, unknown>) {
-  const clock = object(deployment.testClock);
-  const times = [clock.receivedAt, clock.cancelledAt, clock.completedAt];
-  return text(clock.clock) && times.every((time) => text(time) && Number.isFinite(Date.parse(time as string)))
-    ? undefined
-    : "records-no-receipt-cancellation-and-completion-times-on-a-declared-clock";
-}
-
-function backupPaths(deployment: Record<string, unknown>) {
-  const backups = object(deployment.backups);
-  return [backups.stores, backups.keys, backups.recoveryPaths].every(strings)
-    ? undefined
-    : "enumerates-no-backup-stores-keys-and-recovery-paths";
-}
-
 /** Core C8: an assertion whose adapter left a path unobserved is UNVERIFIED, never passed. */
-function unobservedPathFinding(list: readonly Row[]): Finding {
+function unobservedPathFinding(list: readonly Row[], roles: ReadonlySet<Role>): Finding {
+  const outside = outsideRoleScope("C8-5", "C8", roles);
+  if (outside) {
+    return outside;
+  }
   const described = list.filter(
     ({ scenario, assertion }) => scenario === "C8" && "deployment" in object(assertion.observation)
   );
@@ -222,12 +224,7 @@ function unobservedPathFinding(list: readonly Row[]): Finding {
  * for each subcase it registered and each procedure this suite defines for the claimed roles; a dropped row is a
  * subcase the report does not account for.
  */
-function subcaseFinding(document: Record<string, unknown>): Finding {
-  const roles = new Set(
-    (Array.isArray(object(document.target).roles) ? (object(document.target).roles as unknown[]) : []).filter(
-      isCoreRole
-    )
-  );
+function subcaseFinding(document: Record<string, unknown>, roles: ReadonlySet<Role>): Finding {
   const scenarios = new Map(rows(document.section9Scenarios).map((row) => [String(row.id), row]));
   if (roles.size === 0 || scenarios.size === 0) {
     return { rule: "HD-test-1", status: "incomplete", reason: "report-names-no-core-role-or-scenario" };
@@ -235,20 +232,19 @@ function subcaseFinding(document: Record<string, unknown>): Finding {
   const caseIds = [...rows(document.clauseCases), ...rows(document.requirements).flatMap((r) => rows(r.cases))].map(
     ({ caseId }) => String(caseId)
   );
+  const procedures = proceduresInScope(roles);
   const missing: string[] = [];
   for (const scenario of SECTION_9_SCENARIOS) {
     if (!scenario.roles.some((role) => roles.has(role))) {
       continue;
     }
     const reported = new Set(rows(scenarios.get(scenario.id)?.assertions).map(({ id }) => String(id)));
-    const procedures = scenario.procedures
-      .filter(([, , , scope = scenario.roles]) => scope.some((role) => roles.has(role)))
-      .map(([suffix]) => `${scenario.id}.${suffix}`);
+    const own = procedures.filter((id) => id.startsWith(`${scenario.id}.`));
     const registered = caseIds.filter((caseId) => {
       const role = caseRole(caseId);
       return section9ScenarioId(caseId) === scenario.id && role !== undefined && roles.has(role);
     });
-    missing.push(...[...procedures, ...registered].filter((id) => !reported.has(id)));
+    missing.push(...[...own, ...registered].filter((id) => !reported.has(id)));
   }
   return missing.length
     ? { rule: "HD-test-1", status: "fail", reason: `subcases-without-a-row: ${[...new Set(missing)].join(", ")}` }
@@ -258,6 +254,10 @@ function subcaseFinding(document: Record<string, unknown>): Finding {
 /** Evaluate one published report document. */
 export function inspectReportVerdicts(bytes: Uint8Array): DocumentInspection {
   const document = parseDocument(bytes);
+  if (isAssessment(document)) {
+    return inspection("conformance-report-publisher", "report-verdicts", bytes, assessmentFindings(document));
+  }
+  const roles = reportRoles(document);
   const all = readRows(document);
   const findings: Finding[] = [
     group(
@@ -286,11 +286,11 @@ export function inspectReportVerdicts(bytes: Uint8Array): DocumentInspection {
       all.filter(({ scenario }) => scenario.startsWith("O9")),
       processingBreak
     ),
-    observedPassFinding("C2-2", "C2", all, useSurfacesAndCessation),
-    observedPassFinding("C2-3", "C2", all, clockTimes),
-    observedPassFinding("C8-4", "C8", all, backupPaths),
-    unobservedPathFinding(all),
-    subcaseFinding(document),
+    observedPassFinding("C2-2", all, roles),
+    observedPassFinding("C2-3", all, roles),
+    observedPassFinding("C8-4", all, roles),
+    unobservedPathFinding(all, roles),
+    subcaseFinding(document, roles),
   ];
   return inspection("conformance-report-publisher", "report-verdicts", bytes, findings);
 }

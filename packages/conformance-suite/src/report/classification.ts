@@ -2,11 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { assessmentRoles, inRoleScope } from "../publisher/report-scope.ts";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { ALL_CASES } from "../suite.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import { TALLY_KEYS } from "./legacy-import.ts";
-import { buildSection9ScenarioEvidence } from "./section9-scenarios.ts";
+import { buildSection9ScenarioEvidence, section9ScenarioId } from "./section9-scenarios.ts";
 
 /** The outcome a migrated row must carry for the legacy outcome it was read from. */
 const MIGRATED_AS: Readonly<Record<string, string>> = { pass: "pass", fail: "fail", advisory: "warning" };
@@ -90,11 +91,63 @@ function inspectMigrated(document: Record<string, unknown>, bytes: Uint8Array) {
   };
 }
 
+const OBSERVATION_KINDS = new Set(["protocol-visible", "adapter-observed"]);
+
+/**
+ * An assessment (version 3, `assessment.json`). Each Section 9 case outcome in a claimed role's scenario must carry its
+ * observation kind, and a case this suite registers must carry the kind it registers. The form has no Section 9
+ * scenario rows, so the scenario set itself is not compared; the subcase rule (HD-test-1) judges what is missing.
+ */
+function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array) {
+  if (object(document.spec).sha256 !== SPEC_SOURCE.sha256) {
+    throw new Error("Supply an assessment of this Core revision.");
+  }
+  const roles = assessmentRoles(rows(document.records));
+  const registered = new Map(ALL_CASES.map((entry) => [entry.caseId, entry.observation?.kind ?? "protocol-visible"]));
+  const outcomes = [...rows(document.required), ...rows(document.should), ...rows(document.may)].flatMap((row) => {
+    const caseId = String(row.caseId).split("@")[0] ?? "";
+    const scenario = section9ScenarioId(caseId);
+    return scenario && inRoleScope(scenario, roles) ? [{ caseId, scenario, kind: object(row.observation).kind }] : [];
+  });
+  const checks = REPORT_CLASSIFICATION_CHECK_IDS.map((clauseId) => {
+    const group = outcomes.filter(({ scenario }) => scenario.startsWith("O") === (clauseId === "9.5-1"));
+    const invalid = [
+      ...new Set(
+        group.flatMap(({ caseId, kind }) => {
+          const expected = registered.get(caseId);
+          return typeof kind === "string" && OBSERVATION_KINDS.has(kind) && (expected === undefined || kind === expected)
+            ? []
+            : [caseId];
+        })
+      ),
+    ];
+    let status = group.length ? "pass" : "no-case-outcome-in-scope";
+    if (invalid.length) {
+      status = "fail";
+    }
+    return {
+      clauseId,
+      status,
+      basis: "taxonomy-structure-only",
+      scenariosChecked: new Set(group.map(({ scenario }) => scenario)).size,
+      invalid,
+    };
+  });
+  return {
+    actor: "conformance-report-publisher",
+    reportSha256: createHash("sha256").update(bytes).digest("hex"),
+    checks,
+  };
+}
+
 /** Inspect the public artifact. No assertion about the deployment is made here. */
 export function inspectReportClassification(bytes: Uint8Array) {
   const document = object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   if (document.kind === "migrated-legacy-assessment") {
     return inspectMigrated(document, bytes);
+  }
+  if (document.assessmentVersion === "3" && Array.isArray(document.records)) {
+    return inspectAssessment(document, bytes);
   }
   const { roles } = object(document.target);
   const suite = object(document.suite);

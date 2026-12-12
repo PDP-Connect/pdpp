@@ -14,7 +14,7 @@ import type { ExternalClauseActor } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { EVIDENCE_PROFILE_RULES, inspectEvidenceProfile } from "./evidence-profile.ts";
 import type { Finding } from "./finding.ts";
-import { sha256 } from "./finding.ts";
+import { classificationStatus, sha256 } from "./finding.ts";
 import { inspectProcessingProfile, PROCESSING_PROFILE_RULES } from "./processing-profile.ts";
 import { inspectRegistryEntry, REGISTRY_ENTRY_RULES } from "./registry-entry.ts";
 import { inspectReportVerdicts, REPORT_VERDICT_RULES } from "./report-verdicts.ts";
@@ -36,6 +36,9 @@ function outcomeOf(actor: ExternalClauseActor, source: string, finding: Finding 
   }
   if (finding.status === "fail") {
     return { outcome: "fail", detail: finding.reason, evidence };
+  }
+  if (finding.status === "not-applicable" && finding.condition) {
+    return { outcome: "not-applicable", condition: finding.condition, evidence };
   }
   return {
     outcome: "not-run",
@@ -81,7 +84,7 @@ function publisherCase(
 
 const captured = (what: string, bytes: Uint8Array) => `Captured ${what} (SHA-256 ${sha256(bytes)})`;
 
-type Member = "report" | "registryEntry" | "runtimeOutput" | "shareableReport";
+type Member = "assessment" | "report" | "registryEntry" | "runtimeOutput" | "shareableReport";
 
 /** Read the first supplied member, in order, as a JSON document. */
 type Inspect = (bytes: Uint8Array) => { findings: readonly Finding[] } | Promise<{ findings: readonly Finding[] }>;
@@ -112,16 +115,16 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
     "publisher/report-classification",
     ["HD-report-1", "IR-report-1"],
     "conformance-report-publisher",
-    document("shareable conformance report", ["shareableReport"], async (bytes) => {
+    document("shareable conformance report or assessment", ["shareableReport", "assessment"], async (bytes) => {
       // Loaded only when a report is read, after every module has loaded: the classification check reads the suite's
       // case list, which reads this registry.
       // biome-ignore lint/suspicious/noImportCycles: a dynamic import that runs only after the registry has loaded.
       const { inspectReportClassification } = await import("../report/classification.ts");
       return {
-        findings: inspectReportClassification(bytes).checks.map(({ clauseId, status }) => ({
+        findings: inspectReportClassification(bytes).checks.map(({ clauseId, status, invalid }) => ({
           rule: clauseId,
-          status: status === "pass" ? ("pass" as const) : ("fail" as const),
-          reason: status === "pass" ? "every-assertion-classified" : "an-assertion-misclassified-or-unclassified",
+          status: classificationStatus(status),
+          reason: invalid.length ? `misclassified-or-unclassified: ${invalid.join(", ")}` : status,
         })),
       };
     }),
@@ -131,7 +134,7 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
     "publisher/report-verdicts",
     REPORT_VERDICT_RULES as unknown as Records,
     "conformance-report-publisher",
-    document("conformance report", ["report", "shareableReport"], inspectReportVerdicts)
+    document("conformance report", ["report", "shareableReport", "assessment"], inspectReportVerdicts)
   ),
   publisherCase(
     "publisher/registry-entry-cessation",

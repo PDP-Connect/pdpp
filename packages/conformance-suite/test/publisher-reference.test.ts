@@ -10,12 +10,17 @@ import type { PublisherDocumentsFamily } from "../src/harness/families/publisher
 import { publisherArtifacts } from "../src/harness/families/publisher-documents.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { PUBLISHER_DOCUMENT_CASES } from "../src/publisher/cases.ts";
+import { classificationStatus } from "../src/publisher/finding.ts";
 import { evidenceProfileReferences, processingProfileReferences } from "../src/publisher/procedure-reference.ts";
-import { PUBLISHER_RECORDS } from "../src/publisher/records.ts";
+import { PUBLISHER_RECORDS, UNDECIDED_ON_ASSESSMENT } from "../src/publisher/records.ts";
 import { referenceTargets } from "../src/publisher/reference.ts";
+import { inspectReportVerdicts } from "../src/publisher/report-verdicts.ts";
 import { observeAll, referenceBreaks } from "../src/publisher/run.ts";
+import { inspectReportClassification } from "../src/report/classification.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
-import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/index.ts";
+import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
+import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { registeredFamilyCases } from "../src/tests/family-registry.ts";
 
 const byName = (a: string, b: string) => a.localeCompare(b);
@@ -214,5 +219,106 @@ test("a missing artefact leaves its records Not run, naming the artefact", async
   for (const [id, result] of empty) {
     assert.equal(result.outcome, "not-run", id);
     assert.match(result.outcome === "not-run" ? result.reason.code : "", ARTIFACT_INPUT, id);
+  }
+});
+
+// ---------------------------------------------------------------- the report checks on an assessment
+//
+// A run writes its report as an assessment (version 3, `assessment.json`). The report checks must decide on that form,
+// not only on `report.json`: a check that can only say Incomplete on real output would count as covering a record it
+// never decides. The real assessment here is the self-test target's own, from a small group of Section 9 cases.
+
+const SELF_TEST_GROUP = [
+  "AS-41/P1-owner-withdrawal-requires-each-disposition",
+  "RS-2/O6-fresh-owner-grant-uses-own-recipient",
+];
+
+async function selfTestAssessment(): Promise<Uint8Array> {
+  const group = { legacy: new Set(SELF_TEST_GROUP), family: new Set<string>() };
+  const target = new SelfTestAdapter(undefined, undefined, { families: true });
+  const { assessment } = await runAssessedSuite(target, ALL_CASES, { group }, true);
+  assert.ok(assessment, "a group run writes an assessment");
+  assert.equal(assessment.assessmentVersion, "3");
+  return Buffer.from(JSON.stringify(assessment));
+}
+
+/** Every report-publisher rule's status on one document, by record id. */
+function reportStatuses(bytes: Uint8Array): Readonly<Record<string, string>> {
+  const verdicts = inspectReportVerdicts(bytes).findings.map(({ rule, status }) => [rule, status] as const);
+  const classified = inspectReportClassification(bytes).checks.map(
+    ({ clauseId, status }) =>
+      [clauseId === "9.4-1" ? "HD-report-1" : "IR-report-1", classificationStatus(status)] as const
+  );
+  return Object.fromEntries([...verdicts, ...classified]);
+}
+
+const realAssessment = await selfTestAssessment();
+const DECIDED = new Set(["pass", "fail", "not-applicable"]);
+
+test("the report checks read the self-test target's real assessment and decide every rule the form carries", () => {
+  assert.deepEqual(reportStatuses(realAssessment), {
+    // The form carries no case observation kind (Core 2658, 2694), so classification fails.
+    "HD-report-1": "fail",
+    "IR-report-1": "fail",
+    "HD-report-2": "pass",
+    "IR-report-2": "pass",
+    // No case observation, so no deployment and no failure domain to read.
+    "HD-report-3": "incomplete",
+    // The self-test reports nothing Not applicable.
+    "HD-test-2": "incomplete",
+    // C7 has review procedures only; O9 names only the client.
+    "C7-2": "incomplete",
+    "O9a-1": "incomplete",
+    // The self-test claims no client role (Core 2678, 2683; the scenario role table).
+    "C2-2": "not-applicable",
+    "C2-3": "not-applicable",
+    "C8-4": "not-applicable",
+    "C8-5": "not-applicable",
+    // The form has no review procedure rows (Core 2660).
+    "HD-test-1": "fail",
+  });
+});
+
+test("UNDECIDED_ON_ASSESSMENT names exactly the report checks no assessment decides, for the targets it names", () => {
+  const references = Object.values(defined(referenceTargets()["report-assessment"])).map(({ bytes }) => bytes);
+  assert.ok(references.length > 0);
+  const scopes = {
+    "a target without the client role": [reportStatuses(realAssessment)],
+    "a client target": references.map(reportStatuses),
+  } as const;
+  const rules = Object.keys(reportStatuses(realAssessment));
+  for (const rule of rules) {
+    const decidedIn = Object.entries(scopes)
+      .filter(([, documents]) => documents.some((statuses) => DECIDED.has(statuses[rule] ?? "")))
+      .map(([scope]) => scope);
+    const named = UNDECIDED_ON_ASSESSMENT[rule];
+    if (named === undefined) {
+      assert.ok(decidedIn.length > 0, `${rule} decides on an assessment`);
+    } else if (named === "every target") {
+      assert.deepEqual(decidedIn, [], `${rule} decides on no assessment`);
+    } else {
+      assert.ok(!decidedIn.includes(named), `${rule} is undecided for ${named}`);
+      assert.equal(decidedIn.length, 1, `${rule} decides for the other target`);
+    }
+  }
+  const reportChecks = PUBLISHER_RECORDS.filter(
+    ({ id, ending }) =>
+      ending === "check" && CORE_RECORDS.find((record) => record.id === id)?.role === "conformance-report-publisher"
+  ).map(({ id }) => id);
+  assert.deepEqual([...rules].sort(byName), [...reportChecks].sort(byName));
+});
+
+test("a C2 or C8 rule on a target with no client role is Not applicable on the record's own Core condition", async () => {
+  const results = await outcomes({ kind: "publisherDocuments", limits: [], assessment: realAssessment });
+  for (const id of ["C2-2", "C2-3", "C8-4", "C8-5"]) {
+    const result = results.get(id);
+    const { trigger } = requirementRecord(id);
+    assert.equal(result?.outcome, "not-applicable", id);
+    assert.ok(trigger.kind !== "unconditional", id);
+    assert.deepEqual(
+      result?.outcome === "not-applicable" ? result.condition : undefined,
+      { coreLine: trigger.coreLine, condition: trigger.condition },
+      id
+    );
   }
 });

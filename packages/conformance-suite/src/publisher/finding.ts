@@ -2,11 +2,17 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import type { CoreCondition } from "../requirements/catalog.ts";
 
-/** pass: the document meets the rule. fail: it breaks it. incomplete: the document cannot show either. */
-export type FindingStatus = "pass" | "fail" | "incomplete";
+/**
+ * pass: the document meets the rule. fail: it breaks it. incomplete: the document cannot show either. not-applicable:
+ * the rule's Core condition does not hold for what the document reports, and `condition` names it.
+ */
+export type FindingStatus = "pass" | "fail" | "incomplete" | "not-applicable";
 
 export interface Finding {
+  /** The record's own Core condition, on a Not applicable finding only. */
+  readonly condition?: CoreCondition;
   readonly reason: string;
   readonly rule: string;
   readonly status: FindingStatus;
@@ -17,7 +23,7 @@ export interface DocumentInspection {
   readonly check: string;
   readonly documentSha256: string;
   readonly findings: readonly Finding[];
-  readonly status: FindingStatus;
+  readonly status: Exclude<FindingStatus, "not-applicable">;
 }
 
 export const sha256 = (value: Uint8Array | string): string => createHash("sha256").update(value).digest("hex");
@@ -32,8 +38,11 @@ export function rows(value: unknown): readonly Record<string, unknown>[] {
 
 export const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 
-/** Fail outranks incomplete, and incomplete outranks pass: a document passes only when every rule passed. */
-export function rollUp(findings: readonly Finding[]): FindingStatus {
+/**
+ * Fail outranks incomplete, and incomplete outranks pass: a document passes only when every rule passed or did not
+ * apply.
+ */
+export function rollUp(findings: readonly Finding[]): Exclude<FindingStatus, "not-applicable"> {
   if (findings.some(({ status }) => status === "fail")) {
     return "fail";
   }
@@ -52,3 +61,7 @@ export function inspection(
 export function parseDocument(bytes: Uint8Array): Record<string, unknown> {
   return object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
 }
+
+/** A report-classification status as a finding status: a check that found nothing in scope decides nothing. */
+export const classificationStatus = (status: string): FindingStatus =>
+  status === "pass" || status === "fail" ? status : "incomplete";

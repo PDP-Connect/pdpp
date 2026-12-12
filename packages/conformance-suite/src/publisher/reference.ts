@@ -8,9 +8,11 @@
 
 /** biome-ignore-all lint/suspicious/noExplicitAny: the twins edit synthetic JSON documents in place. */
 
+import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "../report/plan.ts";
 import { caseRole } from "../report/requirements.ts";
 import type { CaseResult } from "../report/result.ts";
 import { buildReport } from "../report/result.ts";
+import { section9ScenarioId } from "../report/section9-scenarios.ts";
 import { shareableReport } from "../report/shareable.ts";
 import { ALL_CASES, SUITE } from "../suite.ts";
 import { sha256 } from "./finding.ts";
@@ -112,8 +114,9 @@ const DEPLOYMENT = {
 };
 const O9 = "CL-31/O9-non-identifiability-confers-no-disclosure";
 
-function referenceReport() {
-  const cases = ALL_CASES.filter((entry) => caseRole(entry.caseId) === "client").map(
+/** The reference client's case results: every client case passes on the reference deployment, and O9 does not apply. */
+function referenceCases(): readonly CaseResult[] {
+  return ALL_CASES.filter((entry) => caseRole(entry.caseId) === "client").map(
     (entry): CaseResult =>
       entry.caseId === O9
         ? ({
@@ -130,8 +133,14 @@ function referenceReport() {
             observation: { kind: entry.observation?.kind ?? "protocol-visible", deployment: DEPLOYMENT },
           } as CaseResult)
   );
+}
+
+const REFERENCE_SUITE = { ...SUITE, revision: "a".repeat(40), dirty: false };
+
+function referenceReport() {
+  const cases = referenceCases();
   return buildReport({
-    suite: { ...SUITE, revision: "a".repeat(40), dirty: false },
+    suite: REFERENCE_SUITE,
     target: {
       id: "reference-client",
       version: "1",
@@ -332,6 +341,98 @@ function reportTargets(): { full: Target; shareable: Target } {
         }),
   });
   return { full: faults(full, true), shareable: faults(shareable, false) };
+}
+
+/**
+ * The same reference cases as the version 3 assessment a run writes (`assessment.json`), built by the suite's own
+ * assessment builder. Its claims are record verdicts over the case outcomes listed under them. The reference results
+ * carry no per-record verdicts, so the builder reports most outcomes as errors; the twins test the publisher's claims
+ * over those outcomes, not the outcomes themselves.
+ */
+function referenceAssessment() {
+  const plan = buildAssessmentPlan({ roles: ["client", "authorization-server"] });
+  return assessPlan({
+    suite: REFERENCE_SUITE,
+    subject: { id: "reference-client", version: "1", limits: [] },
+    plan,
+    results: legacyAssertionResults(plan, referenceCases()),
+  });
+}
+
+interface AssessmentDocument {
+  may: AssessmentDocument["required"];
+  records: { record: { id: string }; state: string; verdict?: string; reasons?: unknown[] }[];
+  required: { caseId: string; outcome: string; requirement: { id: string }; condition?: unknown; evidence?: unknown[] }[];
+  should: AssessmentDocument["required"];
+}
+
+const outcomesOf = (d: AssessmentDocument) => [...d.required, ...d.should, ...d.may];
+const scenarioOf = (caseId: string) => section9ScenarioId(caseId.split("@")[0] ?? "") ?? "";
+
+/** A selected record, not passed, with a Section 9 case outcome under it that did not pass. */
+function unpassedRecord(d: AssessmentDocument, scenario: (id: string) => boolean) {
+  const entry = mustFind(
+    outcomesOf(d).find(({ caseId, outcome, requirement }) => {
+      const record = d.records.find((row) => row.record.id === requirement.id);
+      return (
+        scenario(scenarioOf(caseId)) &&
+        outcome !== "pass" &&
+        outcome !== "not-applicable" &&
+        record?.state === "selected" &&
+        record.verdict !== "pass"
+      );
+    }),
+    "selected record with an unpassed Section 9 case outcome"
+  );
+  return mustFind(
+    d.records.find((row) => row.record.id === entry.requirement.id),
+    `record ${entry.requirement.id}`
+  );
+}
+
+/** Scenarios P (ending paths) and D (durability). */
+const PATH_OR_DURABILITY = /^[PD]/u;
+
+function claimRecordPass(record: AssessmentDocument["records"][number]) {
+  record.verdict = "pass";
+  record.reasons = [];
+}
+
+/**
+ * The assessment as the suite writes it. It carries no case observation kind and no review procedure rows, so it
+ * fails the classification rules and the subcase rule whatever its records say: `asWritten` names those breaks, and
+ * each twin adds the one rule it breaks.
+ */
+function assessmentTarget(): Target {
+  const base = JSON.parse(JSON.stringify(referenceAssessment())) as AssessmentDocument;
+  const asWritten = ["9.4-1", "9.5-1", "HD-test-1"];
+  return {
+    "as-the-suite-writes-it": { breaks: asWritten, bytes: json(base), pinned: false },
+    "unverified-record-reported-as-passed": twin(
+      base,
+      [...asWritten, "HD-report-2"],
+      (d) => claimRecordPass(unpassedRecord(d, (id) => PATH_OR_DURABILITY.test(id))),
+      false
+    ),
+    "unverified-disclosure-record-reported-as-passed": twin(
+      base,
+      [...asWritten, "IR-report-2"],
+      (d) => claimRecordPass(unpassedRecord(d, (id) => id.startsWith("O") && !id.startsWith("O9"))),
+      false
+    ),
+    "not-applicable-without-evidence": twin(
+      base,
+      [...asWritten, "HD-test-2", "O9a-1"],
+      (d) => {
+        const entry = mustFind(
+          outcomesOf(d).find(({ caseId }) => scenarioOf(caseId).startsWith("O9")),
+          "O9 case outcome"
+        );
+        Object.assign(entry, { outcome: "not-applicable", condition: undefined, evidence: [], reason: undefined });
+      },
+      false
+    ),
+  };
 }
 
 // ---------------------------------------------------------------- registry maintainer
@@ -547,6 +648,7 @@ export function referenceTargets(): Readonly<Record<string, Target>> {
     "runtime-output": runtimeTarget(),
     "report-full": full,
     "report-shareable": shareable,
+    "report-assessment": assessmentTarget(),
     "registry-entry": registryTarget(),
     ...profileTargets(),
   };
