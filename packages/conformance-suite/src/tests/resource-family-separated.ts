@@ -41,7 +41,15 @@ import {
 } from "./resource-family-kit.ts";
 import { kindDecision, lifetimeDecision } from "./resource-family-local-validation.ts";
 import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
-import { localEquivalentUse, localOwnerBindings, localTokenKinds, localVersions, takesLocalRoute } from "./separated-local-sepb.ts";
+import type { GrantMajorRecords } from "./separated-local-sepb.ts";
+import {
+  grantMajorRecords,
+  localEquivalentUse,
+  localOwnerBindings,
+  localTokenKinds,
+  localVersions,
+  takesLocalRoute,
+} from "./separated-local-sepb.ts";
 import { whenNoExtensionValue } from "./unknown-extension-absence.ts";
 
 const OPEN =
@@ -525,14 +533,15 @@ const bearer = defineCase("separated-owner-and-client-use-bearer-format", ["8.L2
 
 const versions = defineCase(
   "separated-grant-declaration-and-http-versions-are-independent",
-  ["7-1469-1"],
+  ["7-1469-1", "8.L2417a", "8.L2417c"],
   async (family) => {
     if (takesLocalRoute(family)) {
-      return localVersions(family);
+      return { byRecord: await localVersions(family) };
     }
     const facet = await open(family);
     const seen = phase("Three independent version inputs on a separated resource read");
-    return observeLeg(seen, async () => {
+    let arms: GrantMajorRecords | undefined;
+    const outcome = await observeLeg(seen, async () => {
       const unsupported = needed(
         facet.unsupportedVersions,
         reason.control(
@@ -571,6 +580,7 @@ const versions = defineCase(
           "Introspection captures that change exactly the grant schema version or the declaration revision"
         )
       );
+      arms = grantMajorRecords(seen, grant.response, family);
       check(
         seen,
         family,
@@ -598,6 +608,7 @@ const versions = defineCase(
         "The resource server did not reject the unsupported HTTP contract version."
       );
     });
+    return { byRecord: { "7-1469-1": outcome, ...(arms ?? { "8.L2417a": outcome, "8.L2417c": outcome }) } };
   }
 );
 

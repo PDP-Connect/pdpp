@@ -254,7 +254,7 @@ const faults: readonly {
   { fault: "derive-kind-locally", fails: ["8.L1958a", "RS-4"], sibling: "8.L2028b" },
   { fault: "accept-unknown-kind", fails: ["RS-4"], sibling: "8.L1958a" },
   { fault: "interpret-declaration-version", fails: ["7-1469-1"], sibling: "8.L2028b" },
-  { fault: "ignore-grant-version", fails: ["7-1469-1"], sibling: "8.L2028b" },
+  { fault: "ignore-grant-version", fails: ["7-1469-1", "8.L2417a", "8.L2417c"], sibling: "8.L2028b" },
   { fault: "ignore-http-version", fails: ["7-1469-1"], sibling: "8.L2028b" },
   { fault: "ignore-client-binding", fails: ["RS-24a"], sibling: "RS-24b" },
   { fault: "ignore-owner-binding", fails: ["RS-24a"], sibling: "RS-24c" },

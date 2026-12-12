@@ -276,15 +276,55 @@ export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L195
   })();
 }
 
+/** The records an unsupported stored grant major decides besides 7-1469-1 (Core 2417). */
+export type GrantMajorRecords = Readonly<Record<"8.L2417a" | "8.L2417c", AssertionOutcome>>;
+
+const GRANT_MAJOR_UNDECIDED = "A decoded Core record or refusal for the read under an unsupported stored grant major";
+
+/**
+ * Core 2417 on the read under a grant whose stored schema major no build supports, made while the supported HTTP contract
+ * was named, after the same selection was served under an unchanged grant on the same server.
+ *   - 8.L2417a: the refusal is classified 400 `unsupported_version` for the grant-schema reason alone (the HTTP-contract
+ *     reason is RS-11a's arm).
+ *   - 8.L2417c: the grant is not reinterpreted. A server that read the grant as a supported one would serve the record the
+ *     unchanged grant served; a refusal that carries no record data is the only answer without that reading.
+ */
+export function grantMajorRecords(from: Observation, response: PdppResponse, family: ResourcesFamily): GrantMajorRecords {
+  const classified = phase("Core 2417: a read under an unsupported stored grant major, the supported HTTP contract named");
+  const kept = phase("Core 2417: an unsupported stored grant major is not reinterpreted as a supported grant");
+  const record = decodedRecordReply(response, family.fixture.cast.records.shared);
+  for (const seen of [classified, kept]) {
+    seen.adopt(from, response);
+  }
+  classified.expectDecision(
+    resourceDecision(response, () => refusal(response, 400, "unsupported_version"), GRANT_MAJOR_UNDECIDED, record),
+    "The read under an unsupported grant major was refused 400 unsupported_version while the supported HTTP contract was named.",
+    `The read under an unsupported grant major answered ${response.status} ${String(errorOf(response).code)}, not 400 unsupported_version, while the supported HTTP contract was named.`
+  );
+  kept.expectDecision(
+    resourceDecision(
+      response,
+      () => !record && response.status >= 400 && object(response.json).data === undefined,
+      GRANT_MAJOR_UNDECIDED,
+      record
+    ),
+    "The read under an unsupported grant major was refused with no record data, where the same selection under an unchanged grant was served.",
+    `The read under an unsupported grant major answered ${response.status} with record data: the grant was read as a supported one.`
+  );
+  return { "8.L2417a": classified.outcome(), "8.L2417c": kept.outcome() };
+}
+
 /**
  * Core 1469 (7-1469-1): grant schema major, declaration revision and HTTP contract version are three independent inputs.
  * Each is changed alone on a co-located server: the opaque declaration revision changes nothing the client sees; an
  * unsupported grant major is refused 400 `unsupported_version` under the supported HTTP contract; an unsupported HTTP
- * contract is refused the same way under an ordinary grant.
+ * contract is refused the same way under an ordinary grant. The grant-major read also decides Core 2417's grant-schema
+ * arms (`grantMajorRecords`); a stop before that read leaves them where it leaves 7-1469-1.
  */
-export function localVersions(family: ResourcesFamily): Promise<AssertionOutcome> {
+export async function localVersions(family: ResourcesFamily): Promise<Readonly<Record<string, AssertionOutcome>>> {
   const seen = phase("Three independent version inputs on a co-located read");
-  return observeLeg(seen, async () => {
+  let arms: GrantMajorRecords | undefined;
+  const versions = await observeLeg(seen, async () => {
     const facet = localFacet(family);
     const { cast } = family.fixture;
     const handle = (grant: ResourceGrant) => servedHandle(grant, cast.instances.first);
@@ -304,6 +344,7 @@ export function localVersions(family: ResourcesFamily): Promise<AssertionOutcome
     const major = await grantFor(family, [cast.instances.first]);
     await facet.answer(major.token, "grant-major", UNSUPPORTED);
     const grant = await readLocal(family, facet, seen, major.token, { instance: handle(major) });
+    arms = grantMajorRecords(seen, grant.response, family);
     decide(
       seen,
       declaration,
@@ -329,6 +370,7 @@ export function localVersions(family: ResourcesFamily): Promise<AssertionOutcome
       "The resource server did not reject the unsupported HTTP contract version."
     );
   });
+  return { "7-1469-1": versions, ...(arms ?? { "8.L2417a": versions, "8.L2417c": versions }) };
 }
 
 /**

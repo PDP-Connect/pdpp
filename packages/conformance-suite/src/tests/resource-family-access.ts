@@ -20,7 +20,7 @@ import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import {
   dataOf,
@@ -29,6 +29,7 @@ import {
   decodedStreamListReply,
   defineCase,
   errorOf,
+  fetchUrlOf,
   grantOf,
   idsOf,
   instanceQuery,
@@ -555,6 +556,57 @@ const predicate = defineCase(
   }
 );
 
+/**
+ * Core 2500 ("Every response includes a `Request-Id` header"). The error table above reads each refusal class; this reads
+ * one answer from every Core resource-server route besides: the protected resource metadata document, the stream list,
+ * stream metadata, a record list, a single record, a blob, and the DELETE route (a client DELETE of a record no store
+ * holds, which the product refuses and which removes nothing). A blob delivered by redirect is judged on the redirect,
+ * the resource server's own response.
+ */
+async function routeRequestIds(family: ResourcesFamily, seen: Observation, grant: ResourceGrant): Promise<void> {
+  const { instances, records, streams: names } = family.fixture.cast;
+  const { token } = grant;
+  const carries = (response: PdppResponse, label: string): void => {
+    const decided = response.status === 302 || !isNonDecision(response.status);
+    if (!decided) {
+      seen.unresolved(`A protocol decision for the ${label}`);
+      return;
+    }
+    seen.expect(
+      Boolean(response.headers.get("request-id")?.trim()),
+      `The ${label} carried a Request-Id header.`,
+      `The ${label} (HTTP ${response.status}) carried no Request-Id header value.`,
+      [response]
+    );
+  };
+  const primary = `/streams/${encodeURIComponent(names.primary)}`;
+  const handle = instanceQuery(family, servedHandle(grant, instances.first));
+  carries(await seen.raw(family, protectedResourceMetadataUrl(family.resource)), "protected resource metadata reply");
+  carries(await seen.get(family, "/streams", { token }), "stream list reply");
+  carries(await seen.get(family, primary, { token }), "stream metadata reply");
+  carries(await seen.get(family, `${primary}/records`, { token, query: { limit: "1" } }), "record list reply");
+  carries(
+    await seen.get(family, `${primary}/records/${encodeURIComponent(records.shared)}`, { token, query: handle }),
+    "single record reply"
+  );
+  const unheld = `${primary}/records/${encodeURIComponent(UNHELD_RECORD_PROBE_ID)}`;
+  carries(await seen.get(family, unheld, { token, method: "DELETE", query: handle }), "refused client DELETE reply");
+  const blobGrant = await grantOf(family, [
+    { name: names.primary, fields: ["id", "blob_ref"], instanceIds: [instances.first] },
+  ]);
+  const referencing = await seen.get(family, `${primary}/records/${encodeURIComponent(records.blobbed)}`, {
+    token: blobGrant.token,
+    query: instanceQuery(family, servedHandle(blobGrant, instances.first)),
+  });
+  carries(referencing, "blob-referencing record reply");
+  const url = fetchUrlOf(referencing);
+  if (url === undefined) {
+    seen.unresolved("A referencing record whose blob_ref carries a fetch_url, to read the blob route");
+    return;
+  }
+  carries(await seen.raw(family, url, { token: blobGrant.token }), "blob reply");
+}
+
 // The error table sweep: one refusal per code. Each probe is its own observation so a record it decides fails only
 // when that refusal is wrong; the request-id header is checked on the same reply as its own observation.
 const errors = defineCase(
@@ -618,7 +670,7 @@ const errors = defineCase(
     ];
     const structured = new Map<string, AssertionOutcome>();
     const inactiveCode = new Observation("The inactive-token code under Core 2434", true);
-    const requestIds = new Observation("Request-Id on sampled success and error replies", true);
+    const requestIds = new Observation("Request-Id on every Core resource-server route and each error class", true);
     for (const probe of probes) {
       const seen = new Observation(`Error from the ${probe.label} read`, true);
       // biome-ignore lint/performance/noAwaitInLoops: each probe is one exchange, made in the table's order.
@@ -655,17 +707,7 @@ const errors = defineCase(
         "A protocol decision for the error resource-server reply"
       );
     }
-    const success = await requestIds.get(family, `/streams/${names.primary}/records`, {
-      token,
-      query: { limit: "1" },
-    });
-    requestIds.expectResponse(
-      success,
-      Boolean(success.headers.get("request-id")?.trim()),
-      "The ordinary records reply carried a Request-Id header.",
-      "The ordinary records reply carried no Request-Id header value.",
-      "An ordinary records response for the Request-Id check"
-    );
+    await routeRequestIds(family, requestIds, grant);
     const outcomeOf = (label: string): AssertionOutcome => {
       const outcome = structured.get(label);
       if (outcome === undefined) {
@@ -685,10 +727,7 @@ const errors = defineCase(
         "8.L2434b": inactiveCode.outcome(),
         "8.L2422a": outcomeOf("stream outside the grant"),
         "8.L2429a": outcomeOf("unknown record"),
-        "8.L2500a": requestIds.sampledOutcome(
-          "RS-6/structured-errors",
-          "A granted records read and the sampled malformed, authentication, scope and lookup requests"
-        ),
+        "8.L2500a": requestIds.outcome(),
       },
     };
   }

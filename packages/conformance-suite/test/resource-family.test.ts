@@ -14,6 +14,7 @@ import { requirementRecord } from "../src/requirements/records/index.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { resolveFetchUrl } from "../src/tests/resource-family-kit.ts";
 import { collapsedFamilyCase } from "./family-collapse.ts";
+import type { Exchange } from "./fixtures/edit-proxy.ts";
 import { startEditProxy } from "./fixtures/edit-proxy.ts";
 import {
   ALSO_FAILS,
@@ -458,6 +459,38 @@ test("a transient reply to a malformed request leaves its structured-error row u
     }
   );
 });
+
+// Core 2500 holds for every response, so each Core route the error table does not reach is read once: a server that drops
+// the header on that route alone fails 8.L2500a, and RS-6 is untouched.
+const REQUEST_ID_ROUTES: readonly { readonly route: string; readonly matches: (exchange: Exchange) => boolean }[] = [
+  { route: "protected resource metadata", matches: ({ url }) => url.pathname.startsWith("/.well-known/oauth-protected-resource") },
+  { route: "stream list", matches: ({ method, url }) => method === "GET" && url.pathname === "/v1/streams" },
+  { route: "stream metadata", matches: ({ method, url }) => method === "GET" && /^\/v1\/streams\/[^/]+$/u.test(url.pathname) },
+  { route: "single record", matches: ({ method, url }) => method === "GET" && /\/records\/[^/]+$/u.test(url.pathname) },
+  { route: "DELETE", matches: ({ method }) => method === "DELETE" },
+  { route: "blob", matches: ({ url }) => url.pathname.includes("/blobs/") },
+];
+for (const { route, matches } of REQUEST_ID_ROUTES) {
+  test(`a ${route} reply without a Request-Id fails 8.L2500a and leaves RS-6 alone`, async () => {
+    await behind(
+      {
+        edit: (exchange, answer) => {
+          if (!matches(exchange)) {
+            return answer;
+          }
+          const { "request-id": _omitted, ...headers } = answer.headers;
+          return { ...answer, headers };
+        },
+      },
+      async (family) => {
+        const results = await runLegacyFamilyAssertions(byId("RS-6"), { families: { resources: family } });
+        const requestIds = results.find(({ caseId }) => caseId.endsWith("@8.L2500a"));
+        assert.equal(requestIds?.outcome, "fail", JSON.stringify(requestIds));
+        assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2384a"))?.outcome, "pass");
+      }
+    );
+  });
+}
 
 test("a successful Core resource read needs a Request-Id too", async () => {
   await behind(
