@@ -189,7 +189,7 @@ function observeExchange(
       ...(exchange !== undefined && played ? { playedEntry: played.missing } : {}),
       unavailableEntry,
       decisive:
-        response.status === 302
+        isRedirectStatus(response.status)
           ? (route === "authorization" && facts.includes("non-callback redirect")) ||
             (facts.includes("registered callback") &&
               (facts.includes("callback code present") || facts.includes("callback error present")))
@@ -630,7 +630,7 @@ async function refusedBeforeReview(
     const errorCode = isReportableErrorCode(body?.error) ? (body?.error as string) : undefined;
     return { status: response.status, ...(errorCode && { errorCode }), hasLocation: false };
   }
-  const callbackUrl = response.status === 302 ? registeredCallback(location, client.redirectUri, response) : undefined;
+  const callbackUrl = isRedirectStatus(response.status) ? registeredCallback(location, client.redirectUri, response) : undefined;
   const error = callbackUrl?.searchParams.get("error");
   if (callbackUrl && error !== null && !callbackUrl.searchParams.has("code")) {
     // A direct request is refused with a redirect to the client carrying the error: the same answer, in the shape of 400.
@@ -775,7 +775,7 @@ export function callback(response: Response, client: AuthorizationFamily["client
   const location = response.headers.get("location");
   const url = location && new URL(location, client.redirectUri);
   const expected = new URL(client.redirectUri);
-  return response.status === 302 &&
+  return isRedirectStatus(response.status) &&
     url &&
     url.origin === expected.origin &&
     url.pathname === expected.pathname &&
@@ -838,7 +838,7 @@ export interface RefusalDecisions {
 /** The answer a direct entry gave that is not an authorization response: no redirect to follow and no page for the owner. */
 function malformedEntry(sent: Sent, evidence: Early): string | undefined {
   const first = sent.entry.viaPar ? undefined : evidence.responses[0];
-  if (first?.status === 204 || (first?.status === 302 && !first.headers.has("location"))) {
+  if (first?.status === 204 || (first !== undefined && isRedirectStatus(first.status) && !first.headers.has("location"))) {
     return `the ${sent.entry.name} answered HTTP ${first.status}${first.status === 204 ? "" : " with no Location"}, which is neither a redirect to follow nor the page the owner sees (RFC 6749 §3.1, §4.1.2)`;
   }
   return undefined;
@@ -966,6 +966,15 @@ function issuedBodyArtifact(fields: Detail): IssuedArtifact | undefined {
     return "grant";
   }
   return undefined;
+}
+
+/**
+ * The statuses that redirect a user agent (RFC 9110 §15.4: 301, 302, 303, 307, 308). RFC 6749 §1.7 leaves the redirection
+ * method to the AS ("any other method available via the user-agent ... is allowed"), and Core 1419 makes the actual status
+ * authoritative for redirection, so an authorization answer is a redirect by its status class, not only by 302.
+ */
+function isRedirectStatus(status: number): boolean {
+  return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 
 function wrongForm(detail: string): PublicAnswerForm {
@@ -1105,7 +1114,7 @@ function observedPublicAnswer(family: AuthorizationFamily, sent: Sent, evidence:
   const initialPush = sent.entry.viaPar && evidence.responses.length === 1 && response === sent.response;
   const location = response.headers.get("location");
   const destination = sent.registeredRedirectUri ?? family.client.redirectUri;
-  const matched = response.status === 302 && location ? registeredCallback(location, destination, response) : undefined;
+  const matched = isRedirectStatus(response.status) && location ? registeredCallback(location, destination, response) : undefined;
   if (matched) {
     return Promise.resolve(observedCallbackAnswer(matched.searchParams, sent.state, initialPush));
   }
@@ -1654,7 +1663,7 @@ async function hopOf(response: Response, client: AuthorizationFamily["client"], 
     return "unanswered";
   }
   const location = response.headers.get("location");
-  if (response.status === 302 && location !== null) {
+  if (isRedirectStatus(response.status) && location !== null) {
     const callbackUrl = new URL(client.redirectUri);
     const url = URL.parse(location, callbackUrl);
     if (url === null) {
@@ -1745,7 +1754,7 @@ async function followToOwner(
       const callbackUrl = callbackLocation === null ? undefined : URL.parse(callbackLocation, family.client.redirectUri);
       if (
         result === "other" &&
-        terminal.status === 302 &&
+        isRedirectStatus(terminal.status) &&
         callbackLocation !== null &&
         registeredCallback(callbackLocation, family.client.redirectUri, terminal) &&
         callbackUrl?.searchParams.getAll("error").join() === "access_denied"
