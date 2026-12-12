@@ -20,7 +20,7 @@ const JUDGED: Readonly<Record<string, string>> = {
   // Core 2587: judged by the filter refusals against a withdrawn stream declaration.
   "RS-9a-lookup-order": "RS-9a/filter-rejected-before-declaration",
   "8.L1967a": "RS-5b/client-request-predicates-rejected",
-  // Core 2234: judged from an independently captured lookup trace; without one the case leaves it Not verified, naming it.
+  // Core 2234: judged by the client predicate refusals against a withdrawn stream declaration.
   "8.L2234a": "RS-5b/client-request-predicates-rejected",
   "8.L2110b": "RS-15a/client-stream-metadata-is-a-grant-projection",
   "8.L2110d": "RS-15a/client-stream-metadata-is-a-grant-projection",

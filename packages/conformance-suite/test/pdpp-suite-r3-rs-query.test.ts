@@ -5,8 +5,10 @@
 // judgement covers it, passes on the clean stand-in, and fails on its own seeded stand-in fault.
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import type { ResourceFault } from "../src/harness/families/resources.ts";
+import type { ResourceFault, ResourceStandIn } from "../src/harness/families/resources.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { assertionId, runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
@@ -83,12 +85,71 @@ test("the page-size fault for 8.L2218a leaves the clamp records passing", async 
   assert.equal(faulted.get("8.L2232c")?.outcome, "pass", JSON.stringify(faulted.get("8.L2232c")));
 });
 
-// Core 2234: the wire shows a declaration-first product only by an unknown_field answer. The registry keeps a passing
-// wire read Not run for the target's statement (TARGET_INPUTS), so only the failure is decided here.
-test("8.L2234a shows no violation on the clean stand-in and fails when the declaration answers first", async () => {
+// Core 2234: the client predicate refusal comes before the declaration lookup. The case withdraws the stream's
+// declaration through the family control; each predicate must keep its 400 invalid_request refusal.
+test("8.L2234a passes on the clean stand-in and fails when an undeclared field answers unknown_field", async () => {
   const testCase = caseOf("RS-5b/client-request-predicates-rejected");
   const clean = await perRecord(testCase);
   assert.equal(clean.get("8.L2234a")?.outcome, "pass", JSON.stringify(clean.get("8.L2234a")));
   const faulted = await perRecord(testCase, "RS-9a" as ResourceFault);
   assert.equal(faulted.get("8.L2234a")?.outcome, "fail", JSON.stringify(faulted.get("8.L2234a")));
+});
+
+const TRAILING_SLASH = /\/$/u;
+
+/** The stand-in behind a proxy that, once the declaration is withdrawn, answers a filtered read with its lookup. */
+async function declarationFirst(): Promise<{ family: ResourceStandIn; close: () => Promise<void> }> {
+  const peer = await startResourceStandIn();
+  let withdrawn = false;
+  const target = new URL(peer.queryBase);
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url ?? "/", target.origin);
+    if (withdrawn && [...url.searchParams.keys()].some((name) => name.startsWith("filter["))) {
+      response.writeHead(404, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: { code: "not_found", message: "Stream not found" } }));
+      return;
+    }
+    const headers = Object.fromEntries(
+      Object.entries(request.headers).flatMap(([key, value]) =>
+        key === "host" || value === undefined ? [] : [[key, String(value)]]
+      )
+    );
+    const upstream = await fetch(new URL(url.pathname + url.search, target.origin), {
+      method: request.method ?? "GET",
+      headers,
+    });
+    response.writeHead(upstream.status, Object.fromEntries(upstream.headers));
+    response.end(Buffer.from(await upstream.arrayBuffer()));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  const front = `http://127.0.0.1:${port}${target.pathname}`;
+  const withdraw = peer.withdrawStream?.bind(peer);
+  assert.ok(withdraw, "the stand-in withdraws a stream declaration");
+  const family = Object.assign(Object.create(peer) as ResourceStandIn, {
+    queryBase: front.replace(TRAILING_SLASH, ""),
+    withdrawStream: (stream: string, gone: boolean) => {
+      withdrawn = gone;
+      return withdraw(stream, gone);
+    },
+  });
+  return {
+    family,
+    close: async () => {
+      await new Promise((resolve) => server.close(resolve));
+      await peer.close();
+    },
+  };
+}
+
+test("8.L2234a fails a product that answers the withdrawn declaration before refusing a client predicate", async () => {
+  const testCase = caseOf("RS-5b/client-request-predicates-rejected");
+  const { family, close } = await declarationFirst();
+  try {
+    const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+    const own = results.find(({ caseId }) => caseId === assertionId(testCase, { id: "8.L2234a" } as never));
+    assert.equal(own?.outcome, "fail", JSON.stringify(own));
+  } finally {
+    await close();
+  }
 });

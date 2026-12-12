@@ -3083,7 +3083,7 @@
     "8.L2232a": "uncovered|permission",
     "8.L2232b": "n/a|role:client",
     "8.L2232c": "pass|-",
-    "8.L2234a": "error|suite-error",
+    "8.L2234a": "pass|-",
     "8.L2234b": "pass|-",
     "8.L2235a": "pass|-",
     "8.L2236a": "pass|-",

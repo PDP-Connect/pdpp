@@ -10,7 +10,7 @@
 import type { FamilyAdapters } from "../harness/family.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import { reason } from "../report/verdict.ts";
 
 // Each input names the adapter member that supplies it, and the case that reads that member. Where the suite defines no
 // member yet, the input says so: the target cannot supply it until the suite does.
@@ -22,13 +22,6 @@ const COLLECTION_TIMELINE =
 
 /** Case id → record id → the input the target must expose. Each record is also named in the case's `unjudged`. */
 export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reason<NeedCode>>>>> = {
-  "RS-5b/client-request-predicates-rejected": {
-    "8.L2234a": reason.input(
-      INPUT.statementList,
-      "The resource server's statement of the order in which it refuses a client filter and reads the declaration; the refusals on the wire are the same whether the lookup came first or after, so only an unknown_field answer shows a violation."
-    ),
-  },
-
   "AS-48a/authorization-family-retrieval-policy-audit": {
     "AS-48b": reason.fixture(
       "retrieval-policy-audit",
@@ -70,9 +63,7 @@ export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, s
  * Case id → records whose need above is the implementer's statement and whose case observed the part an exchange can
  * show (the refusals on the wire). The pass stays as measured; the statement covers the lookup order only.
  */
-const STATEMENT_RESIDUE: Readonly<Record<string, readonly string[]>> = {
-  "RS-5b/client-request-predicates-rejected": ["8.L2234a"],
-};
+const STATEMENT_RESIDUE: Readonly<Record<string, readonly string[]>> = {};
 
 /**
  * The case with the inputs the target must expose declared on it as typed needs, each also kept in `unjudged`. A suite

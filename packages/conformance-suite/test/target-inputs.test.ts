@@ -61,15 +61,10 @@ describe("target inputs", () => {
     assert.equal(cause(suite), "suite");
   });
 
-  it("keeps an observed pass for the statement-residue records, with the statement need beside it", () => {
-    // Without observedPass a signed statement could not close the part no exchange shows, and the record stayed open.
-    const residue = new Map(
-      [...cases.values()].map((testCase) => [testCase.caseId, testCase.statementResidue ?? []] as const)
-    );
-    for (const [caseId, recordId] of [["RS-5b/client-request-predicates-rejected", "8.L2234a"]] as const) {
-      assert.deepEqual(residue.get(caseId), [recordId]);
-      assert.equal(cases.get(caseId)?.recordNeeds?.[recordId]?.code, `input:${INPUT.statementList}`);
-    }
+  it("judges RS-5b's 8.L2234a from its exchanges, with no statement need beside it", () => {
+    const testCase = cases.get("RS-5b/client-request-predicates-rejected");
+    assert.equal(testCase?.statementResidue, undefined);
+    assert.equal(testCase?.recordNeeds?.["8.L2234a"], undefined);
   });
 
   it("turns a passing observation of a statement-residue record into Not run with the pass kept, and a failure stands", async () => {

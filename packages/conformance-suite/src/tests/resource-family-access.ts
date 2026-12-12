@@ -507,31 +507,21 @@ const predicate = defineCase(
         "A resource response to the client predicate"
       );
     }
-    // Core 2234: the refusal comes before the declaration is consulted. A filter on a field absent from the declaration
-    // that draws anything but invalid_request (unknown_field) shows the declaration was read first. A matching refusal
-    // proves no order, so the record stays with the target's statement (TARGET_INPUTS) and only a failure is decided here.
-    const beforeDeclaration = new Observation("Client filters on a field absent from the declaration", true);
-    if (matched) {
-      beforeDeclaration.adopt(scope, control);
-    } else {
-      beforeDeclaration.unresolved(
-        "A readable matched unfiltered control under the same grant, with the known fixture record"
-      );
-    }
-    for (const query of [
-      { "filter[pdpp_fixture_missing_field]": "x" },
-      { "filter[pdpp_fixture_missing_field][gte]": "x" },
-    ]) {
-      // biome-ignore lint/performance/noAwaitInLoops: each iteration records its exchange on the shared Observation, so the evidence order must follow the probe order.
-      const response = await beforeDeclaration.get(family, path, { token, query: { limit: "100", ...query } });
-      beforeDeclaration.expectResponse(
-        response,
-        matchesResourceError(response, "invalid_request"),
-        `${Object.keys(query)[0]} was rejected with invalid_request, as for a declared field.`,
-        `${Object.keys(query)[0]} returned HTTP ${response.status} ${errorOf(response).code ?? ""}; Core requires 400 invalid_request before the declaration is consulted.`,
-        "A resource response to the filter on an undeclared field"
-      );
-    }
+    // Core 2234: the refusal comes before the declaration is consulted, for declared fields and for a field the
+    // declaration lacks. The same predicates are asked again with the stream's declaration withdrawn.
+    const order = matched
+      ? await refusedBeforeDeclaration(family, token, {
+          title: "Client predicates against a withdrawn stream declaration",
+          core: "Core 2234",
+          probes: [
+            { "filter[title]": "Alpha" },
+            { "filter[created_at][gte]": "2026-02-01T00:00:00Z" },
+            { "filter[pdpp_fixture_missing_field]": "x" },
+            { "filter[pdpp_fixture_missing_field][gte]": "x" },
+          ].map((query) => ({ path, query: { limit: "100", ...query }, label: Object.keys(query)[0] as string })),
+          controls: [{ path, query: { limit: "100" } }],
+        })
+      : seen.outcome();
     const caseId = "RS-5b/client-request-predicates-rejected";
     const refusal = seen.sampledOutcome(
       caseId,
@@ -545,7 +535,7 @@ const predicate = defineCase(
       byRecord: {
         "RS-5b": combined,
         "8.L1967a": combined,
-        "8.L2234a": beforeDeclaration.outcome(),
+        "8.L2234a": order,
         "8.L2234b": refusal,
         "8.L2221a": refusal,
       },
@@ -868,6 +858,12 @@ const noFilters = {
   verdict: "per-record" as const,
 };
 
+interface PredicateProbe {
+  readonly label: string;
+  readonly path: string;
+  readonly query: Readonly<Record<string, string>>;
+}
+
 /**
  * Core 2587 (RS item 9a): a client-token `filter[...]` request is refused 400 `invalid_request` before current
  * declaration metadata is consulted. The lookup is put in a state where it would change the answer: the primary
@@ -875,44 +871,77 @@ const noFilters = {
  * filter shows the granted read now fails on that lookup. The filtered refusals must then equal the ones given before
  * the withdrawal; a product that consulted the declaration first answers with the lookup's failure instead.
  */
-async function filterBeforeDeclaration(
+function filterBeforeDeclaration(
   family: ResourcesFamily,
   token: string,
   ordinary: PdppResponse
 ): Promise<AssertionOutcome> {
   const stream = family.fixture.cast.streams.primary;
   const listPath = `/streams/${encodeURIComponent(stream)}/records`;
-  const order = new Observation("Client filter requests against a withdrawn stream declaration", true);
   const [first] = dataOf(ordinary);
   const instance = typeof first?.instance_id === "string" ? first.instance_id : undefined;
   if (first === undefined || typeof first.id !== "string" || instance === undefined) {
+    const order = new Observation("Client filter requests against a withdrawn stream declaration", true);
     order.lacks(reason.fixture("populated-list-grant-path-supported", "A populated client list row to read singly"));
-    return order.outcome();
+    return Promise.resolve(order.outcome());
   }
   const detailPath = `${listPath}/${encodeURIComponent(first.id)}`;
-  const probes: readonly {
-    readonly path: string;
-    readonly query: Readonly<Record<string, string>>;
-    readonly label: string;
-  }[] = [
-    { path: listPath, query: { "filter[title]": "x" }, label: "filter[title] on the list" },
-    { path: listPath, query: { "filter[id][gte]": "x" }, label: "filter[id][gte] on the list" },
-    {
-      path: listPath,
-      query: { changes_since: "beginning", "filter[title]": "x" },
-      label: "filter[title] beside changes_since",
-    },
-    {
-      path: detailPath,
-      query: { ...instanceQuery(family, instance), "filter[id][gte]": "x" },
-      label: "filter[id][gte] on a single-record read",
-    },
-  ];
+  const single = instanceQuery(family, instance);
+  return refusedBeforeDeclaration(family, token, {
+    title: "Client filter requests against a withdrawn stream declaration",
+    core: "Core 2587",
+    probes: [
+      { path: listPath, query: { "filter[title]": "x" }, label: "filter[title] on the list" },
+      { path: listPath, query: { "filter[id][gte]": "x" }, label: "filter[id][gte] on the list" },
+      {
+        path: listPath,
+        query: { changes_since: "beginning", "filter[title]": "x" },
+        label: "filter[title] beside changes_since",
+      },
+      {
+        path: detailPath,
+        query: { ...single, "filter[id][gte]": "x" },
+        label: "filter[id][gte] on a single-record read",
+      },
+    ],
+    controls: [
+      { path: listPath, query: {} },
+      { path: detailPath, query: single },
+    ],
+  });
+}
+
+/**
+ * A client-token filter refusal comes before the declaration lookup. Each probe is asked first with the stream
+ * declared, then with the stream's declaration withdrawn through the deployment's ordinary declaration route. The
+ * controls (the same reads without a predicate) must fail once it is withdrawn, so the lookup would change the answer;
+ * each probe must then get the same 400 `invalid_request` it got before. The declaration is restored afterwards.
+ */
+async function refusedBeforeDeclaration(
+  family: ResourcesFamily,
+  token: string,
+  plan: {
+    readonly title: string;
+    readonly core: string;
+    readonly probes: readonly PredicateProbe[];
+    readonly controls: readonly { readonly path: string; readonly query: Readonly<Record<string, string>> }[];
+  }
+): Promise<AssertionOutcome> {
+  const stream = family.fixture.cast.streams.primary;
+  const order = new Observation(plan.title, true);
   const refused = (reply: PdppResponse) => reply.status === 400 && matchesResourceError(reply, "invalid_request");
   const baseline: PdppResponse[] = [];
-  for (const probe of probes) {
+  for (const probe of plan.probes) {
     // biome-ignore lint/performance/noAwaitInLoops: each baseline is compared, in order, with its reply after the withdrawal.
-    baseline.push(await order.get(family, probe.path, { token, query: probe.query }));
+    const before = await order.get(family, probe.path, { token, query: probe.query });
+    baseline.push(before);
+    order.expectResponse(
+      before,
+      refused(before),
+      `${probe.label} was refused 400 invalid_request with the stream declared.`,
+      `${probe.label} answered ${before.status} ${String(errorOf(before).code ?? "")} with the stream declared; ${plan.core} requires 400 invalid_request before the declaration is consulted.`,
+      "A reply to the client filter request with the stream declared"
+    );
   }
   const withdraw = family.withdrawStream;
   if (!withdraw) {
@@ -935,19 +964,22 @@ async function filterBeforeDeclaration(
       );
       return order.outcome();
     }
-    const unreadableList = await order.get(family, listPath, { token });
-    const unreadableSingle = await order.get(family, detailPath, { token, query: instanceQuery(family, instance) });
     const lookedUp = (reply: PdppResponse) => !isNonDecision(reply.status) && reply.status >= 400;
-    if (!(lookedUp(unreadableList) && lookedUp(unreadableSingle))) {
+    const unreadable: PdppResponse[] = [];
+    for (const control of plan.controls) {
+      // biome-ignore lint/performance/noAwaitInLoops: the controls are recorded in order on the shared Observation.
+      unreadable.push(await order.get(family, control.path, { token, query: control.query }));
+    }
+    if (!unreadable.every(lookedUp)) {
       order.lacks(
         reason.fixture(
           "withdrawn-declaration-lookup-control",
-          "A granted list and single-record read that fail once the stream declaration is withdrawn"
+          "Granted reads without a predicate that fail once the stream declaration is withdrawn"
         )
       );
       return order.outcome();
     }
-    for (const [index, probe] of probes.entries()) {
+    for (const [index, probe] of plan.probes.entries()) {
       // biome-ignore lint/performance/noAwaitInLoops: each probe is compared, in order, with its own baseline.
       const reply = await order.get(family, probe.path, { token, query: probe.query });
       const before = baseline[index] as PdppResponse;
@@ -955,7 +987,7 @@ async function filterBeforeDeclaration(
         reply,
         refused(before) && refused(reply) && isDeepStrictEqual(ownerError(reply), ownerError(before)),
         `${probe.label} was refused 400 invalid_request the same way with the stream declaration withdrawn, so no declaration lookup came first.`,
-        `${probe.label} answered ${reply.status} ${String(errorOf(reply).code ?? "")} with the stream declaration withdrawn (before: ${before.status} ${String(errorOf(before).code ?? "")}); Core 2587 requires the 400 invalid_request refusal before consulting current declaration metadata.`,
+        `${probe.label} answered ${reply.status} ${String(errorOf(reply).code ?? "")} with the stream declaration withdrawn (before: ${before.status} ${String(errorOf(before).code ?? "")}); ${plan.core} requires the 400 invalid_request refusal before consulting current declaration metadata.`,
         "A reply to the client filter request with the declaration withdrawn"
       );
     }
@@ -1016,14 +1048,7 @@ export async function expansionBeforeDeclaration(
     "A reply to the client single-record expansion request"
   );
   const withdraw = family.withdrawStream;
-  if (!withdraw) {
-    const need = reason.control(
-      "resources.withdrawStream",
-      "A control that withdraws and restores the primary stream's declaration through the deployment's ordinary declaration route, to show the refusal comes before the declaration lookup."
-    );
-    list.lacks(need);
-    single.lacks(need);
-  } else {
+  if (withdraw) {
     try {
       const retained = await withdraw(stream, true);
       if (retained === null || retained.includes(stream)) {
@@ -1069,6 +1094,13 @@ export async function expansionBeforeDeclaration(
     } finally {
       await withdraw(stream, false).catch(() => undefined);
     }
+  } else {
+    const need = reason.control(
+      "resources.withdrawStream",
+      "A control that withdraws and restores the primary stream's declaration through the deployment's ordinary declaration route, to show the refusal comes before the declaration lookup."
+    );
+    list.lacks(need);
+    single.lacks(need);
   }
   return { list: list.outcome(), single: single.outcome() };
 }
@@ -1090,10 +1122,13 @@ export async function ownerSingleExpansion(family: ResourcesFamily): Promise<Ass
   let metadata = await seen.get(family, `/streams/${encodeURIComponent(stream)}`, { token: owner });
   // A deployment that declares no expandable relation is given one through its ordinary declaration route, so the owner
   // read of a declared relation is observed rather than assumed absent. A refused declaration leaves the leg unarranged.
-  if (metadata.status === 200 && declaredIn(metadata) === undefined && family.declareExpansion) {
-    if (await family.declareExpansion()) {
-      metadata = await seen.get(family, `/streams/${encodeURIComponent(stream)}`, { token: owner });
-    }
+  if (
+    metadata.status === 200 &&
+    declaredIn(metadata) === undefined &&
+    family.declareExpansion &&
+    (await family.declareExpansion())
+  ) {
+    metadata = await seen.get(family, `/streams/${encodeURIComponent(stream)}`, { token: owner });
   }
   const declared = declaredIn(metadata);
   if (metadata.status !== 200 || declared === undefined) {
