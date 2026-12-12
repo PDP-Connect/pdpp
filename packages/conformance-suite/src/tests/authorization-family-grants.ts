@@ -889,6 +889,15 @@ const hasUniqueHandles = (row: Detail) => {
 const hasTopLevelFields = (row: Detail) =>
   fieldsList(row).every((field) => typeof field === "string" && !NAMED_PATH.test(field));
 const hasNoWildcardField = (row: Detail) => !fieldsList(row).includes("*");
+/**
+ * Core 1398: an instance handle is opaque. What an exchange can show is that it does not spell out what the client
+ * already knows about the instance: the stream name or the source id.
+ */
+const hasOpaqueHandles = (row: Detail, grant: Detail) => {
+  const known = [text(row.name), text(record(grant.source).id)].flatMap((value) => (value ? [value] : []));
+  const handles = Array.isArray(row.instance_ids) ? row.instance_ids : [];
+  return handles.every((handle) => typeof handle === "string" && !known.some((value) => handle.includes(value)));
+};
 /** Every stream of the grant passes, and there is at least one stream to pass. */
 const everyStream = (streams: readonly Detail[], check: (row: Detail) => boolean) =>
   streams.length > 0 && streams.every(check);
@@ -1906,6 +1915,113 @@ function isApprovedPermissionSet(value: unknown): boolean {
 }
 
 /**
+ * AS-15a's second-instance parts stay unobserved, not stopping the case, when the owner review of the instance choice
+ * cannot be shown: a missing review input, or the product's 4xx answer to a review step the target cannot complete.
+ */
+const unshownInstanceChoice = (error: unknown) =>
+  (error instanceof CaseStop && error.outcome.outcome === "not-run") ||
+  (error instanceof ProductAnswer && error.status >= 400 && error.status < 500);
+
+/**
+ * 7-1398-4 beyond the ordinary grant's one handle. The target gives the owner a second eligible instance of the fixture
+ * source (setSecondInstance answers the source's instance handles as the owner's own routes list them) and the owner
+ * picks both. An issued grant is judged on that stream's handles. A refusal is kept as measured: when the AS refuses the
+ * two-instance pick but issues a grant for each instance picked alone, no issued stream can list more than one handle,
+ * so uniqueness among several handles does not arise (Core 1398: "Multiple handles authorize fan-in only when
+ * explicitly listed"). The verdict names that part as not applicable and the handle checks as observed. Nothing is
+ * returned (the ordinary grant's outcome stands) when the target cannot arrange two instances.
+ */
+async function multipleInstanceHandles(
+  family: AuthorizationFamily,
+  detail: Detail,
+  ordinary: readonly Detail[],
+  ordinaryGrant: Detail
+): Promise<Record<string, AssertionOutcome>> {
+  const arrange = family.controls?.setSecondInstance;
+  if (!(arrange && ordinary.every(hasUniqueHandles) && ordinary.every((row) => hasOpaqueHandles(row, ordinaryGrant)))) {
+    return {};
+  }
+  const picking = (handles: readonly string[]): AuthorizationOwnerChoice => ({
+    streams: { [FIXTURE.stream]: { instanceIds: [...handles] } },
+  });
+  const streamOf = (grant: Detail) =>
+    (Array.isArray(grant.streams) ? grant.streams : []).map(record).find((entry) => entry.name === FIXTURE.stream);
+  try {
+    const listed = await arrange();
+    const eligible = Array.isArray(listed) ? [...new Set(listed.filter((handle) => typeof handle === "string"))] : [];
+    if (eligible.length < 2) {
+      return {};
+    }
+    const picked = eligible.slice(0, 2);
+    let refusal: ProductAnswer | undefined;
+    let both: Awaited<ReturnType<typeof attempt>> | undefined;
+    try {
+      both = await attempt(family, detail, picking(picked));
+    } catch (error) {
+      if (!(error instanceof ProductAnswer && error.status >= 400 && error.status < 500)) throw error;
+      refusal = error;
+    }
+    if (both?.issued) {
+      const row = streamOf(both.grant);
+      const handles = row?.instance_ids;
+      const count = Array.isArray(handles) ? handles.length : 0;
+      return {
+        "7-1398-4": withExchangeEvidence(
+          observed(
+            `Issued grant for one stream after the owner picked both of the source's ${eligible.length} eligible instances`,
+            count === picked.length && !!row && hasUniqueHandles(row) && hasOpaqueHandles(row, both.grant),
+            `The stream lists ${count} distinct, non-empty instance handles, one for each instance the owner picked, and none spells out the stream name or source id.`,
+            `The stream lists ${shownValue(handles)} for the ${picked.length} instances the owner picked: a handle is repeated, empty, missing or not opaque.`
+          ),
+          await exchangeEvidence(both.response)
+        ),
+      };
+    }
+    // A refusal is the product's 4xx on a review step, or an OAuth error the approval returned instead of a code.
+    const callbackError = both?.query?.get("error") ?? undefined;
+    const refused = refusal
+      ? `${refusal.member} answered HTTP ${refusal.status}${refusal.errorCode ? ` ${refusal.errorCode}` : ""}`
+      : both && !both.query?.get("code") && callbackError
+        ? `the approval returned error=${callbackError} instead of a code`
+        : undefined;
+    if (!refused) {
+      // The pick ended without a grant and without a refusal: not a measured refusal.
+      return {};
+    }
+    // The control: each instance picked alone is issued with exactly that one handle, so the refusal is of the pair.
+    const alone = await Promise.all(picked.map((handle) => attempt(family, detail, picking([handle]))));
+    const singleIssued = alone.every(({ issued, grant }) => {
+      const row = issued ? streamOf(grant) : undefined;
+      return !!row && hasUniqueHandles(row) && hasOpaqueHandles(row, grant) && Array.isArray(row.instance_ids) && row.instance_ids.length === 1;
+    });
+    if (!singleIssued) {
+      return {};
+    }
+    return {
+      "7-1398-4": {
+        outcome: "pass",
+        evidence: [
+          {
+            source: "Issued grants (the ordinary grant and one for each of two instances picked alone)",
+            observation:
+              "Observed: every issued stream lists non-empty instance handles, none repeated, and none spells out the stream name or the source id.",
+          },
+          {
+            source: `Owner review naming both of the source's ${eligible.length} eligible instances for one stream`,
+            observation: `Not applicable, measured: the AS refused the two-instance pick (${refused}) and issued a grant for each instance picked alone, so no issued stream lists more than one handle and uniqueness among several handles was not observed. A target that issues a grant naming several handles is judged on that grant.`,
+          },
+        ],
+      },
+    };
+  } catch (error) {
+    // The ordinary grant's records stand; only this record carries why the two-instance exchange was not observed.
+    const outcome = stopOutcomeOf(error);
+    if (outcome === undefined) throw error;
+    return { "7-1398-4": outcome };
+  }
+}
+
+/**
  * 7-1383-5: the one exchange whose purpose code is outside Appendix A. Such a code is reviewed with a description, and
  * the grant it issues must carry that description. No other exchange sends a code outside Appendix A.
  */
@@ -2042,13 +2158,15 @@ function sectionSevenRows(
       "Every issued stream has a concrete name.",
       "An issued stream name is a wildcard or empty."
     ),
-    "7-1398-4": everyStream(streams, hasUniqueHandles)
-      ? {
-          outcome: "not-run",
-          reason: reason.fixture("independent-multiple-instance-handles",
-            "A reviewed grant with at least two independently verified eligible instances of one stream."),
-        }
-      : shapeRow(false, "", "An issued stream repeats an instance handle or lists an empty one."),
+    "7-1398-4": !everyStream(streams, hasUniqueHandles)
+      ? shapeRow(false, "", "An issued stream repeats an instance handle or lists an empty one.")
+      : !everyStream(streams, (row) => hasOpaqueHandles(row, grant))
+        ? shapeRow(false, "", "An issued instance handle spells out the stream name or the source id.")
+        : {
+            outcome: "not-run",
+            reason: reason.fixture("independent-multiple-instance-handles",
+              "A reviewed grant with at least two independently verified eligible instances of one stream."),
+          },
     "7-1399-6": shapeRow(
       everyStream(streams, hasTopLevelFields),
       "Every issued field is a top-level field name.",
@@ -2680,6 +2798,8 @@ export const AUTHORIZATION_GRANT_CASES = [
             "The issued grant omits a row that the grant definition makes required."
           ),
           ...sectionSevenRows(grant, detail, control.review.shown?.clientDisplay, streams, shapeRow),
+          // Last: the arm may leave the owner with a second instance, which the target's per-case restore removes.
+          ...(await multipleInstanceHandles(family, detail, streams, grant)),
         },
       };
     }
@@ -3272,20 +3392,32 @@ export const AUTHORIZATION_GRANT_CASES = [
       );
       if (restored && secondInstanceControl) {
         await secondInstanceControl();
-        const noChoice = await (await stage(family, detail)).finish();
-        noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
-        chosenKept =
-          instance === undefined
-            ? lacks("Previous review's eligible instance handle")
-            : held(
-                isDeepStrictEqual(
-                  stream(
-                    (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
-                  ).instance_ids,
-                  [instance]
-                ),
-                "the instance the owner chose stayed the only instance in the later grant"
-              );
+        // A target whose review cannot show the owner's instance choice step leaves these two parts unobserved; the
+        // records that rest on the earlier exchanges keep their outcomes.
+        try {
+          const noChoice = await (await stage(family, detail)).finish();
+          noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
+        } catch (error) {
+          if (!unshownInstanceChoice(error)) throw error;
+          noChoiceRefused = lacks("An owner review of the instance choice when two instances are eligible");
+        }
+        try {
+          chosenKept =
+            instance === undefined
+              ? lacks("Previous review's eligible instance handle")
+              : held(
+                  isDeepStrictEqual(
+                    stream(
+                      (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
+                    ).instance_ids,
+                    [instance]
+                  ),
+                  "the instance the owner chose stayed the only instance in the later grant"
+                );
+        } catch (error) {
+          if (!unshownInstanceChoice(error)) throw error;
+          chosenKept = lacks("A grant issued after the owner chose one of two eligible instances");
+        }
       }
     }
     // Facts the shown review decides. With no shown review there is nothing to compare, so each is a missing input.
