@@ -22,7 +22,6 @@ import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
-import { statementResidue } from "./statement-residue.ts";
 import { clientAnswer, openPeer, readWithPeer, servedBindings } from "./peer-as-reads.ts";
 import {
   clientInstanceQuery,
@@ -882,32 +881,6 @@ async function changedArrayFloor(
   }
 }
 
-/**
- * On a co-located server no product route stores a grant without `required_fields`: the AS always writes it (Core AS item
- * 51), so a stored grant without it is a broken store, the premise of Core 2010-2012. 8.3-15 is measured by isolated
- * control: a two-stream grant issued by the current build, then, with the server stopped, the member removed from the
- * requested StreamGrant only. The other StreamGrant keeps its own, so the grant is not the pre-lock shape the persisted-state
- * reader refuses first (Core 1477; 8.L2419a, PRE_LOCK_READER_CASE). RS-30a and RS-30b keep the measured malformed arms and
- * wait for the implementer's statement on the missing-list part.
- */
-function localMissingFloor(
-  reached: readonly (readonly [Leg | { readonly missing: string }, string])[],
-  malformedRefused: AssertionOutcome,
-  outsideRefused: AssertionOutcome,
-  oneAbsent: Leg | { readonly missing: string }
-) {
-  const missingPart =
-    "That a supported-shape grant with a StreamGrant missing required_fields is refused 403 grant_invalid: on a co-located server no product route stores one, and the only grant without the member the operator can store is the pre-lock shape the persisted-state reader refuses first (8.L2419a)";
-  return {
-    "8.3-15": refused(oneAbsent, "a stored grant whose requested StreamGrant has no required_fields member", GRANT_INVALID),
-    "RS-30a": statementResidue(joinOutcomes([malformedRefused, outsideRefused]), missingPart),
-    "RS-30b": statementResidue(
-      refusedExactly("Classification of malformed frozen required fields", reached, GRANT_INVALID),
-      missingPart
-    ),
-  };
-}
-
 const GRANT_CONTEXT_RECORDS = [
   "8.L2006b",
   "8.L2002d",
@@ -935,8 +908,16 @@ const grantContext = defineCase(
     const { primary } = family.fixture.cast.streams;
     const notArray = await changedRead(family, "Read under a malformed required_fields", "floor-not-array");
     const notGranted = await changedRead(family, "Read under a required field the grant omits", "floor-not-granted");
-    const noFloor = await changedRead(family, "Read under no required_fields", "floor-absent");
-    const noFloorDescription = "a stream grant with no required_fields member";
+    // On a co-located server no product route stores a grant without `required_fields` (the AS always writes it, Core AS
+    // item 51), so the missing member is made by isolated control: a two-stream grant from the current build, the member
+    // removed from the requested StreamGrant only while the server is stopped. The other StreamGrant keeps its own, so the
+    // grant is not the pre-lock shape the persisted-state reader refuses first (Core 1477; 8.L2419a, PRE_LOCK_READER_CASE).
+    const noFloor = resolvesLocally(family)
+      ? await changedArrayFloor(family, "absent", false)
+      : await changedRead(family, "Read under no required_fields", "floor-absent");
+    const noFloorDescription = resolvesLocally(family)
+      ? "a stored grant whose requested StreamGrant has no required_fields member"
+      : "a stream grant with no required_fields member";
     const duplicate = await changedArrayFloor(family, "duplicate", true);
     const nonString = await changedArrayFloor(family, "non-string", false);
     const arrayProblems = [
@@ -1023,18 +1004,9 @@ const grantContext = defineCase(
         ),
         "8.3-12": malformedRefused,
         "8.3-13": outsideRefused,
-        ...(resolvesLocally(family)
-          ? localMissingFloor(
-              [...arrayProblems, [notGranted, NOT_GRANTED]],
-              malformedRefused,
-              outsideRefused,
-              await changedArrayFloor(family, "absent", false)
-            )
-          : {
-              "8.3-15": absentRefused(),
-              "RS-30a": joinOutcomes([malformedRefused, outsideRefused, absentRefused()]),
-              "RS-30b": exactFloorRefusals(),
-            }),
+        "8.3-15": absentRefused(),
+        "RS-30a": joinOutcomes([malformedRefused, outsideRefused, absentRefused()]),
+        "RS-30b": exactFloorRefusals(),
       },
     };
   }
