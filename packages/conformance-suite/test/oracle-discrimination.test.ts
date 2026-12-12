@@ -3446,13 +3446,7 @@ describe("ordinary disposable Section 4 operator cases", () => {
         restrictedStream: "restricted",
         openReview: (necessity) =>
           Promise.resolve({
-            disclosure: {
-              listedForRestrictedStream: "Record key, stream name and connection handle",
-              statement:
-                fault === "no-warning"
-                  ? "Some identifiers stay available."
-                  : "The record key is outside the shared fields. Leaving the key field out does not hide its value.",
-            },
+            disclosure: { identifiesRecord: true, explainsIdentifierRemainsWhenFieldWithheld: fault !== "no-warning" },
             decide: (accepted) => {
               if (accepted || fault === `issue-${necessity}`) {
                 return Promise.resolve({ outcome: "issued", grantedStreams: ["control", "restricted"] });
