@@ -256,4 +256,6 @@ export const INPUT = {
   /** A screen judgement (Rule 7). */
   review: (item: string) => `review:${item}`,
   artifact: (role: string) => `artifact:${role}`,
+  /** A required Section 8 record the Section 8 aggregate (Core 1951) waits for. */
+  aggregateMember: (recordId: string) => `aggregate-member:${recordId}`,
 } as const;

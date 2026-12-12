@@ -14,6 +14,7 @@ import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
 import { assessPlan, buildAssessmentPlan } from "./plan.ts";
 import type { NotApplicableRecord, RecordResult } from "./record-result.ts";
 import type { AssertionEvidence, AssessedAssertion, AssessmentReport } from "./result.ts";
+import { isAggregateMember } from "./result.ts";
 import { kindOf } from "./verdict.ts";
 
 export type AdmissionRole = "source-declaration" | "client" | "authorization-server" | "resource-server";
@@ -294,6 +295,27 @@ const decidedByCases = (row: RecordResult): boolean =>
     ? row.verdict === "pass" || isErratumWarning(row)
     : row.state === "not-applicable" && "shownBy" in row.basis && row.basis.shownBy === "observation";
 
+/**
+ * The Section 8 aggregate (Core 1951) stands as its members do: own only when the report did not fail it and every member
+ * is the subject's own, another party's or excluded. A member closed by a reviewed statement is own here, through the
+ * signing step, and nowhere else; an unsigned statement slot leaves the aggregate pending with it.
+ */
+function aggregateStanding(
+  row: RecordResult,
+  members: readonly PlannedRecord[],
+  standings: ReadonlyMap<string, Standing>
+): Standing {
+  const decided = row.state === "selected" && (row.verdict === "pass" || row.verdict === "not-run");
+  const of = members.map(({ record }) => standings.get(record.id) ?? "missing");
+  if (!decided || of.includes("missing")) {
+    return "missing";
+  }
+  if (of.includes("pending-statement")) {
+    return "pending-statement";
+  }
+  return "own";
+}
+
 /** Where one required record stands for admission. */
 function standing(
   entry: PlannedRecord,
@@ -342,7 +364,13 @@ function assessRequired(
     missing: [],
   };
   const excluded: ExcludedRecord[] = [];
-  for (const entry of entries.filter(isRequired)) {
+  const standings = new Map<string, Standing>();
+  const required = entries.filter(isRequired);
+  // The Section 8 aggregate stands on its members' own standings, so it is placed after them.
+  for (const entry of [
+    ...required.filter(({ kind }) => kind !== "aggregate"),
+    ...required.filter(({ kind }) => kind === "aggregate"),
+  ]) {
     const { id } = entry.record;
     const matches = report.records.filter((value) => value.record.id === id);
     const [row] = matches;
@@ -351,7 +379,14 @@ function assessRequired(
       row &&
       isDeepStrictEqual(row.record, entry.record) &&
       !(row.state === "selected" && row.verdict === "fail");
-    const where = sound ? standing(entry, row, byCase, reviewed, report) : "missing";
+    let where: Standing = "missing";
+    if (sound) {
+      where =
+        entry.kind === "aggregate"
+          ? aggregateStanding(row, entries.filter(isAggregateMember), standings)
+          : standing(entry, row, byCase, reviewed, report);
+    }
+    standings.set(id, where);
     grouped[where].push(id);
     if (where === "excluded" && entry.kind === "not-tested") {
       excluded.push({ id, quote: entry.record.text, reason: entry.reason });

@@ -68,7 +68,8 @@ export const NOT_TESTED_DIRECTLY: readonly NotTestedRecord[] = [
     reason:
       "Names the `purpose_code` field of a grant detail. It states no duty of its own; the rules for the purpose value are separate records.",
   },
-  // 8.0-1: not excluded; decided by the Section 8 aggregate test (closes when 8.17-12 and the other Section 8 records close).
+  // 8.0-1: not excluded; the report decides it from the required Section 8 records (result.ts decideAggregates): Pass when
+  // every one passes or is Not applicable, Fail when one fails, otherwise Not run naming each undecided record.
   // Held out by the spec maintainers' list (maintainers-list-1211.md, entry legacy:RS-26; Tim 2026-12-10: comment them
   // out with a link). The test is SKIPPED_RECORD_DISCLOSURE_CASES in tests/record-disclosure.ts.
   {

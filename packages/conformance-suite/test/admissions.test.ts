@@ -834,3 +834,68 @@ test("a record the not-tested list holds out does not block admission, and the o
   assert.equal(blocked.roles[0]?.registered.eligible, false);
   assert.equal(blocked.roles[0]?.excluded.count, 0);
 });
+
+// 8.0-1 (Core 1951) stands for admission as its required Section 8 members do. A member closed by a statement counts only
+// through the signing step: unsigned, the aggregate is pending with it; screened and signed, the aggregate is the subject's.
+test("the Section 8 aggregate counts a statement-closed member only when its statement is screened", () => {
+  const observed = CORE_RECORDS.find(({ id }) => id === "8.L1957a");
+  const aggregate = CORE_RECORDS.find(({ id }) => id === "8.0-1");
+  const member = CORE_RECORDS.find(({ id }) => id === "8.3-15");
+  assert.ok(observed && aggregate && member);
+  const slot = { ...member, evidenceMethod: "signed-statement" as const };
+  const plan = buildAssessmentPlan({
+    roles: ["resource-server"],
+    cases: [{ caseId: "observed", requirement: observed }],
+    records: [aggregate, observed, slot],
+  });
+  const report = assessPlan({
+    subject: { id: "rs", version: "1", limits: [] },
+    plan,
+    results: [{ caseId: "observed", outcome: "pass", evidence: [{ source: "fixture", observation: "exact pass" }] }],
+    suite: { name: "fixture suite", version: "1", dirty: false, revision: "a".repeat(40) },
+  });
+  const row = report.records.find(({ record }) => record.id === "8.0-1");
+  assert.equal(row?.state === "selected" && row.verdict, "not-run");
+  const signer = generateKeyPairSync("ed25519"),
+    reviewer = generateKeyPairSync("ed25519");
+  const pins = { party: { id: "rs" }, artifactSha256: ["b".repeat(64)], configSha256: "c".repeat(64) };
+  const rsIntake = {
+    ...intake,
+    roles: ["resource-server"] as const,
+    reportSubjectId: "rs",
+    reportSubjectSha256: subjectSha256(pins),
+  };
+  const fields = {
+    signer: "rs",
+    reviewer: "committee",
+    kind: "reviewed" as const,
+    statement: "Exact residual duty.",
+    requirementIds: [slot.id],
+    subjectSha256: subjectSha256(pins),
+    issuedAt: "2026-11-01T00:00:00Z",
+    expiresAt: "2026-12-20T00:00:00Z",
+  };
+  const statement: AttestedStatement = {
+    ...fields,
+    signature: sign(null, Buffer.from(statementPayload(fields)), signer.privateKey).toString("base64"),
+    reviewSignature: sign(null, Buffer.from(reviewPayload(fields)), reviewer.privateKey).toString("base64"),
+  };
+  const context = {
+    now: new Date("2026-12-01T00:00:00Z"),
+    revokedStatementSha256: new Set<string>(),
+    subject: pins,
+    verifier: ed25519Verifier(
+      { rs: signer.publicKey.export({ type: "spki", format: "pem" }).toString() },
+      { committee: reviewer.publicKey.export({ type: "spki", format: "pem" }).toString() }
+    ),
+  };
+  const blockersNaming = (decision: ReturnType<typeof assessAdmissions>, id: string) =>
+    decision.roles[0]?.registered.blockers.filter(({ requirementIds }) => requirementIds.includes(id)) ?? [];
+  const unsigned = fixtureAdmissions(report, rsIntake, { plan });
+  const pending = blockersNaming(unsigned, "8.0-1");
+  assert.ok(pending.length > 0, "an unsigned statement slot leaves the aggregate open");
+  assert.ok(pending.every(({ reason }) => reason.startsWith("Pending, not failed")), JSON.stringify(pending));
+  const signed = fixtureAdmissions(report, rsIntake, { plan, statements: [statement], context });
+  assert.deepEqual(blockersNaming(signed, slot.id), []);
+  assert.deepEqual(blockersNaming(signed, "8.0-1"), [], JSON.stringify(signed.roles[0]?.registered.blockers));
+});
