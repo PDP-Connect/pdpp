@@ -36,9 +36,10 @@ test("an AS that keeps honouring a grant whose stored binding fact is gone fails
 });
 
 test("with no missing-binding control, AS-21b is not passed on the fail-closed loads alone", async () => {
-  const { as21a, as21b } = await outcomes((base) => ({
-    controls: { ...base.controls, loadStateMissingBindingFact: undefined },
-  }));
+  const { as21a, as21b } = await outcomes((base) => {
+    const { loadStateMissingBindingFact: _absent, ...controls } = base.controls ?? {};
+    return { controls };
+  });
   assert.equal(as21a, "pass");
   assert.notEqual(as21b, "pass");
 });
