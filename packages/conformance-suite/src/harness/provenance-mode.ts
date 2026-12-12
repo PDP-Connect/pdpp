@@ -6,17 +6,18 @@
 // value as an argument.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { ProvenanceEnforcement } from "../report/evidence-origin.ts";
 import type { AssertionResult } from "../report/result.ts";
 
-const enforced = new AsyncLocalStorage<boolean>();
+const enforced = new AsyncLocalStorage<ProvenanceEnforcement | undefined>();
 const liveFamilyAssertions = new WeakSet<AssertionResult>();
 
-/** True while a run with the provenance flag on is in progress. */
-export const provenanceEnforced = (): boolean => enforced.getStore() === true;
+export const currentProvenance = () => enforced.getStore();
+export const provenanceEnforced = (): boolean => currentProvenance() !== undefined;
 
-/** Run `run` with the provenance flag as given. */
-export function withProvenanceFlag<T>(on: boolean, run: () => T): T {
-  return enforced.run(on, run);
+/** Run cases with the same provenance inputs the assessment receives. */
+export function withProvenanceFlag<T>(on: boolean | ProvenanceEnforcement, run: () => T): T {
+  return enforced.run(on === true ? {} : on || undefined, run);
 }
 
 /** Retain the identity of the final result the live family runner wrote. This authority does not serialize. */

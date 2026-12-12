@@ -168,8 +168,9 @@ Seven call sites use `performControl` at `9d66d51a43`. No observation field is c
 `declare` and `peers` sites the deciding evidence is a later product read. At the four `restart` sites the kit's
 `ready` is the only sign that a restart or restore happened before the deciding reads: restart readiness is
 kit-asserted. With the provenance flag on, each restart site has the suite read the deployment back
-(`readBackRestart`, [src/controls/restart-read-back.ts](src/controls/restart-read-back.ts)): a record or grant created
-before the restart is read before and after it with the same answer, and the discovery document is read after it.
+(`readBackRestart`, [src/controls/restart-read-back.ts](src/controls/restart-read-back.ts)): the suite reads a
+grant created by the case's client journey before and after the restart. Both captured replies identify that grant
+and give the same answer. The suite also captures the discovery document after the restart.
 Without that read-back the case is Not run naming `restart`. No restart case supplies its read yet, so with the flag
 on every restart case is Not run until it does; `restoreFromBackup` and the durability helper take the read as an
 argument, and the two owner-restore sites name it `OWNER_READ_BACK`.
@@ -332,16 +333,16 @@ on product captures with an arm or a sample missing; the provenance rule does no
 
 1. How a client enters, and how the owner's step is completed in the deployed setup, is kit configuration plus the
    on-screen script. It is never kit code.
-2. The kit declares the deployed entry: the authorization endpoint, the PAR endpoint if any, and the owner step (the
-   script task that completes it). Any grant a deciding row uses must come through that entry, with the journey in the
-   case's capture. A grant from a fixture issuer, from setup outside the case, or through a door the deployed setup
-   lacks counts as `kit-supplied`, and 5.1 refuses the outcome. Built behind the same flag: `deployedEntry` on the
-   target, checked by `grantRouteProblem` ([src/report/evidence-origin.ts](src/report/evidence-origin.ts)). A deciding
-   read under a grant is a GET on Core's `/v1/` surface with an `Authorization` header; its grant passes when the case's
-   capture holds an authorization-code redemption at a token endpoint and requests to the declared PAR endpoint (when
-   declared) and authorization endpoint. With no entry declared, every such read is refused. Not built: a grant ledger
-   that ties one redemption's token (by digest) to the read that used it, and a check that the owner step ran.
-3. Vana. On the shipped setup (release v1.54.2, main `21c8b49fd`), the Personal Server's advertised
+2. The suite uses a client entry advertised in captured AS metadata or declared in the kit. A declared path is
+   relative to the product. Use an absolute URL for an entry on a separate origin. The suite's browser observer
+   must capture the initial request and the owner's redirect to the client's registered callback. The redemption
+   request must use the token endpoint the AS advertised. The recorder links these exchanges and the deciding
+   read with capture IDs. Credentials are compared by digest and the grant identity comes from the token reply.
+3. Adapter-supplied script events are kept as kit-supplied diagnostics. The Vana script has no suite-owned browser
+   observer yet, so its owner step remains unverified. A missing link makes the result Not run with an
+   `input:grant-route:…` reason. Restart read-back must cite the same set of grants, with each read bound to the
+   journey that issued its grant.
+4. Vana. On the shipped setup (release v1.54.2, main `21c8b49fd`), the Personal Server's advertised
    `/pdpp/v1/authorize` answers a Core client 404 by GET and 401 by POST without the owner's credential, and no PAR
    endpoint is advertised: the default setup offers a client no working entry. That is a product finding (AS-1,
    Core 2514). The Vana kit obtained grants by the owner's POST at the Personal Server, which is the owner's step, not a

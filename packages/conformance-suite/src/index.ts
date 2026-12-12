@@ -62,7 +62,7 @@ export type { MultiInstanceFixtureWithOwnerScope, MultiInstanceOwnerScope } from
 export type { KeptExchange } from "./harness/case-exchanges.ts";
 export { parseProseReadings, proseDigest } from "./tests/prose-reading.ts";
 export type { ProseReading, ProseReadings, ReadingFinding } from "./tests/prose-reading.ts";
-export { bindExchangeRecorder, decidingRun, recordProductExchange } from "./harness/case-exchanges.ts";
+export { bindExchangeRecorder, decidingRun, recordOwnerScript, recordProductExchange } from "./harness/case-exchanges.ts";
 // ---- Stopping a case, and passing a product's answer through (NORMS v3 Rules 4 and 5) ----------------------------
 export type { AdapterStepOptions, StopOutcome } from "./harness/case-stop.ts";
 export { adapterStep, CaseStop, established, needed, stop } from "./harness/case-stop.ts";

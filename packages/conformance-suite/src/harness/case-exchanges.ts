@@ -21,6 +21,7 @@ import type {
 } from "../report/result.ts";
 import { WIRE_BODY_LIMIT } from "../report/result.ts";
 import { withCaseSignal } from "./case-time-limit.ts";
+import { captureGrantFacts } from "./grant-capture.ts";
 import { capturedExchangeEvidence, keepingRequestUrl } from "./http.ts";
 import type { CapturedExchange } from "./http-evidence-shape.ts";
 import { provenanceEnforced } from "./provenance-mode.ts";
@@ -54,11 +55,22 @@ const keptValues = new AsyncLocalStorage<{ readonly variant: string }>();
 /** Context rows a returned row list lost before it was returned (rows past the in-flight bound). */
 const droppedBefore = new WeakMap<readonly Evidence[], number>();
 
+/** These context rows prove why a later grant use counts. Retain them, without making them verdict citations. */
+function journeyContext({ wire }: Evidence): boolean {
+  const grant = wire?.grant;
+  return Boolean(
+    (grant?.ownerRun?.source === "browser-observer" && (grant.ownerRun.start || grant.returnedCode)) ||
+    grant?.accessToken || grant?.advertised || grant?.pushedRequest
+  );
+}
+
 function push(log: ExchangeLog | undefined, exchange: Evidence): void {
   for (let at = log; at; at = at.parent) {
     at.items.push(exchange);
     if (at.items.length > MAX_ROWS_IN_FLIGHT) {
-      const oldest = at.items.findIndex((row) => !decidingRows.has(row) && !at.pinned.includes(row));
+      const oldest = at.items.findIndex((row) =>
+        !decidingRows.has(row) && !(provenanceEnforced() && journeyContext(row)) && !at.pinned.includes(row)
+      );
       if (oldest >= 0) {
         at.items.splice(oldest, 1);
         at.dropped += 1;
@@ -89,7 +101,7 @@ function capKeepingDeciding(
   if (rows.length <= MAX_EXCHANGES_PER_CASE) {
     return [...rows];
   }
-  const deciding = rows.filter(isDeciding);
+  const deciding = rows.filter((row) => isDeciding(row) || (provenanceEnforced() && journeyContext(row)));
   const keep = new Set<Evidence>(deciding);
   let room = MAX_EXCHANGES_PER_CASE - keep.size;
   // Context rows fill what the deciding ones leave, newest first: the oldest context goes first.
@@ -246,7 +258,8 @@ function recordInto(
   log: ExchangeLog | undefined,
   exchange: ProductExchange,
   variant: string | undefined = keptValues.getStore()?.variant,
-  response?: Response
+  response?: Response,
+  enforce = provenanceEnforced()
 ): KeptExchange | undefined {
   if (!log) {
     return;
@@ -263,9 +276,12 @@ function recordInto(
     const evidence = capturedExchangeEvidence(captured);
     if (evidence) {
       const wire = wireOf(exchange, variant);
+      const grant = response && enforce && !response.redirected ? captureGrantFacts(exchange) : undefined;
       const row: Evidence = {
         ...evidence,
-        wire: response && provenanceEnforced() ? { ...wire, captureId: randomUUID() } : wire,
+        wire: !enforce ? wire : response
+          ? { ...wire, captureId: randomUUID(), ...(grant && { grant }) }
+          : { ...wire, origin: "kit-supplied" },
       };
       if (response && row.wire?.captureId) {
         associateResponseCapture(response, row);
@@ -291,7 +307,35 @@ export function recordProductExchange(exchange: ProductExchange): KeptExchange |
 export function bindExchangeRecorder(): (exchange: ProductExchange) => KeptExchange | undefined {
   const log = logs.getStore();
   const variant = keptValues.getStore()?.variant;
-  return (exchange) => recordInto(log, exchange, variant);
+  const enforce = provenanceEnforced();
+  return (exchange) => recordInto(log, exchange, variant, undefined, enforce);
+}
+
+/** Keep adapter-reported script events for diagnosis. Only the suite's observer can certify a browser exchange. */
+export async function recordOwnerScript<T>(
+  _task: string,
+  run: (record: ReturnType<typeof bindExchangeRecorder>) => Promise<T>
+): Promise<T> {
+  const record = bindExchangeRecorder();
+  let active = true;
+  try {
+    return await run((exchange) => active ? record(exchange) : undefined);
+  } finally {
+    active = false;
+  }
+}
+
+/** Capture a before or after restart read and preserve its exchanges as deciding evidence. */
+export async function recordRestartRead<T>(run: () => Promise<T>) {
+  const recorded = await withExchangeLogKept(run);
+  for (const row of recorded.exchanges) decidingRows.add(row);
+  return recorded;
+}
+
+/** A restart can only confirm a grant obtained earlier inside this case. */
+export function currentCaseExchanges(): readonly Evidence[] {
+  const log = logs.getStore();
+  return log ? rowsOf(log) : [];
 }
 
 /**
@@ -528,7 +572,7 @@ export function withRecordedExchanges(
       return row;
     }
     const [match] = unused.splice(at, 1);
-    return row.wire || !match?.wire ? row : keepingRequestUrl(row, { ...row, wire: match.wire });
+    return (!enforce && row.wire) || !match?.wire ? row : keepingRequestUrl(row, { ...row, wire: match.wire });
   });
   return capKeepingDeciding([
     ...own,

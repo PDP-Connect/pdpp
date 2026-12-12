@@ -7,30 +7,24 @@
 // and the assessment is unchanged. The flag is removed, and the rule is always on, once every product's kit passes with
 // it on.
 
+import type { DeployedEntry, GrantRouteCode, RegisteredClient } from "./grant-journey.ts";
+import { grantRouteRefusal } from "./grant-journey.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "./result.ts";
 
-/**
- * The client entry the deployed product offers, as the kit declares it (kit configuration, never kit code). A grant a
- * deciding row rests on must come through this entry, with the journey in the case's capture.
- */
-export interface DeployedEntry {
-  /** Path (or URL) of the authorization endpoint the deployed product serves for the owner's step. */
-  readonly authorizationEndpoint: string;
-  /** How the owner's step is completed in the deployed setup: the name of the on-screen script that does it. */
-  readonly ownerStep: string;
-  /** Path (or URL) of the pushed authorization request endpoint (RFC 9126), when the deployed entry starts with one. */
-  readonly parEndpoint?: string;
-}
+export type { DeployedEntry } from "./grant-journey.ts";
 
 /** The flag and the kit configuration it reads. Present means on. */
 export interface ProvenanceEnforcement {
   readonly deployedEntry?: DeployedEntry;
+  readonly productOrigins?: readonly string[];
+  readonly registeredClients?: readonly RegisteredClient[];
 }
 
 export type ProvenanceRefusalKind = "grant-route" | "kit-supplied" | "no-capture" | "untagged";
 
 export interface ProvenanceRefusal {
   readonly kind: ProvenanceRefusalKind;
+  readonly grantRouteCode?: GrantRouteCode;
   readonly text: string;
 }
 
@@ -39,7 +33,9 @@ export interface ProvenanceRefusal {
  * marked as appended after the verdict.
  */
 export function decidingCaptures(exchanges: readonly Evidence[] | undefined): readonly Evidence[] {
-  return (exchanges ?? []).filter((exchange) => !exchange.appended && exchange.wire !== undefined);
+  return (exchanges ?? []).filter((exchange) =>
+    !exchange.appended && exchange.wire !== undefined && exchange.wire.origin !== "kit-supplied"
+  );
 }
 
 /**
@@ -64,61 +60,12 @@ export function boundOrigins(
   });
 }
 
-const ABSOLUTE_URL = /^[a-z][a-z0-9+.-]*:\/\//iu;
-
-const pathOf = (target: string): string => {
-  const path = ABSOLUTE_URL.test(target) ? new URL(target).pathname : target;
-  return path.split("?", 1)[0] ?? path;
-};
-
-const hasAuthorization = (exchange: Evidence): boolean =>
-  [exchange.wire?.request.headers ?? {}, exchange.request.headers].some((headers) =>
-    Object.keys(headers).some((name) => name.toLowerCase() === "authorization")
-  );
-
-/** A read of the resource server (Core's `/v1/` surface) made with a bearer credential: a read under a grant. */
-const isGrantRead = (exchange: Evidence): boolean =>
-  exchange.request.method === "GET" &&
-  exchange.wire !== undefined &&
-  pathOf(exchange.wire.request.target).startsWith("/v1/") &&
-  hasAuthorization(exchange);
-
-const isCodeRedemption = (exchange: Evidence): boolean =>
-  exchange.request.method === "POST" &&
-  exchange.wire !== undefined &&
-  pathOf(exchange.wire.request.target).endsWith("/token") &&
-  (exchange.wire.request.body ?? "").includes("authorization_code") &&
-  exchange.response.status === 200;
-
-/**
- * Where the grants a result's deciding reads use came from, judged from the case's own capture: `undefined` when no
- * deciding row reads under a grant or the grant came through the declared entry, otherwise why not.
- */
-export function grantRouteProblem(
+/** Read-only diagnostic for the archived replay. */
+export const grantRouteProblem = (
   deciding: readonly Evidence[],
-  captured: readonly Evidence[],
+  captures: readonly Evidence[],
   entry: DeployedEntry | undefined
-): string | undefined {
-  if (!deciding.some(isGrantRead)) {
-    return;
-  }
-  if (!entry) {
-    return "it reads under a grant, and the kit declares no deployed entry (authorization endpoint, PAR endpoint, owner step) to check the grant's route against";
-  }
-  const paths = captured.flatMap((exchange) => (exchange.wire ? [pathOf(exchange.wire.request.target)] : []));
-  if (!captured.some(isCodeRedemption)) {
-    return "it reads under a grant whose issuance is not in this case's capture (a grant from setup, an earlier case or a fixture issuer)";
-  }
-  const authorize = pathOf(entry.authorizationEndpoint);
-  const par = entry.parEndpoint && pathOf(entry.parEndpoint);
-  const missing = [...(par && !paths.includes(par) ? [par] : []), ...(paths.includes(authorize) ? [] : [authorize])];
-  if (missing.length === 0) {
-    return;
-  }
-  const other = [...new Set(paths.filter((path) => path.endsWith("/authorize") && path !== authorize))];
-  const through = other.length > 0 ? ` (it went through ${other.join(", ")})` : "";
-  return `its grant was not obtained through the deployed entry: the capture has no request to ${missing.join(" or ")}${through}`;
-}
+): string | undefined => grantRouteRefusal(deciding, captures, entry)?.text;
 
 const DECIDED_MUST = new Set(["must", "must-not"]);
 
@@ -173,6 +120,16 @@ export function provenanceRefusal(
       text: `The ${decided}: its deciding evidence was supplied by the kit (${sourcesOf(supplied)}), not captured from the product's response.`,
     };
   }
+  const route = grantRouteRefusal(
+    decidingCaptures(exchanges), exchanges, enforcement.deployedEntry, enforcement.productOrigins, enforcement.registeredClients
+  );
+  if (route) {
+    return {
+      kind: "grant-route",
+      grantRouteCode: route.code,
+      text: `The ${decided}: ${route.text}. Such a grant counts as kit-supplied.`,
+    };
+  }
   const untagged = rows.filter(({ origin }) => origin === undefined);
   if (untagged.length > 0) {
     return {
@@ -183,8 +140,5 @@ export function provenanceRefusal(
   if (!rows.some(({ origin }) => origin === "product-capture")) {
     return { kind: "no-capture", text: `The ${decided}: no deciding row rests on a captured product response.` };
   }
-  const route = grantRouteProblem(decidingCaptures(exchanges), exchanges, enforcement.deployedEntry);
-  return route
-    ? { kind: "grant-route", text: `The ${decided}: ${route}. Such a grant counts as kit-supplied.` }
-    : undefined;
+  return;
 }

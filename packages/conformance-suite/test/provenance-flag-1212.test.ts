@@ -14,7 +14,14 @@ import type { AddressInfo } from "node:net";
 import { after, before, test } from "node:test";
 import Ajv2020 from "ajv/dist/2020.js";
 import { readBackRestart, restartReady } from "../src/controls/restart-read-back.ts";
-import { decidingRun, installExchangeRecorder } from "../src/harness/case-exchanges.ts";
+import {
+  citeProductResponses,
+  decidingRun,
+  familyResultWithCitations,
+  installExchangeRecorder,
+  recordOwnerScript,
+  withExchangeLog,
+} from "../src/harness/case-exchanges.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { request } from "../src/harness/http.ts";
 import { recordLiveFamilyAssertion, withProvenanceFlag } from "../src/harness/provenance-mode.ts";
@@ -23,6 +30,9 @@ import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import type { DeployedEntry, ProvenanceEnforcement } from "../src/report/evidence-origin.ts";
 import { boundOrigins } from "../src/report/evidence-origin.ts";
+import type { GrantCapture } from "../src/report/grant-journey.ts";
+import { grantRouteRefusal, restartGrantProblem } from "../src/report/grant-journey.ts";
+import { captureGrantFacts } from "../src/harness/grant-capture.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import type {
   AssertionEvidence,
@@ -271,46 +281,156 @@ test("with the flag on a MUST fail on a kit row stands and a SHOULD fail is refu
   assert.equal(outcomeOf(assess(should, fail(should), ON))?.outcome, "error");
 });
 
-const entryAtPar: DeployedEntry = {
-  authorizationEndpoint: "/pdpp/authorize",
-  parEndpoint: "/api/pdpp/par",
+const declaredEntry: DeployedEntry = {
+  authorizationEndpoint: "/client-entry",
+  parEndpoint: "/pushed-entry",
   ownerStep: "owner-approves",
 };
-const grantRead = exchange("GET", "/v1/streams/notes/records", 200, {
-  request: { method: "GET", url: "<target-origin>/v1/streams/notes/records", headers: { authorization: "[redacted]" } },
-});
-const redemption = exchange("POST", "/pdpp/v1/token", 200, {
-  appended: true,
-  wire: {
-    request: { target: "/pdpp/v1/token", headers: {}, body: "grant_type=authorization_code&code=[redacted]" },
-    response: { body: "{}", headers: {} },
-  },
+
+const bearer = (secret: string) => ({ headers: { authorization: `Bearer ${secret}` } });
+
+async function issueWithAdapterEvents() {
+  await fetch(baseUrl + "/.well-known/oauth-authorization-server");
+  await recordOwnerScript(declaredEntry.ownerStep, async (record) => {
+    record({ method: "GET", url: baseUrl + "/client-entry", status: 200 });
+    record({
+      method: "POST", url: baseUrl + "/owner-approves", status: 302,
+      headers: { location: CALLBACK + "&code=journey-code" },
+    });
+  });
+  await fetch(baseUrl + "/redeem", {
+    method: "POST",
+    body: new URLSearchParams({
+      grant_type: "authorization_code", code: "journey-code", client_id: CLIENT.id, redirect_uri: CALLBACK,
+    }),
+  });
+}
+
+const AS = "https://as.example.test";
+const CALLBACK = "https://client.example.test/callback?tenant=example";
+const CLIENT = { id: "test-client", redirectUri: CALLBACK };
+
+function grantExchange(method: string, url: string, status: number, facts: Omit<GrantCapture, "sequence" | "endpoint">, sequence: number) {
+  const endpoint = new URL(url);
+  const row = exchange(method, endpoint.pathname + endpoint.search, status);
+  assert.ok(row.wire);
+  const request = facts.bearer ? { ...row.wire.request, headers: { authorization: "[redacted]" } } : row.wire.request;
+  return { ...row, wire: { ...row.wire, request, captureId: String(sequence), grant: { sequence, endpoint: url, ...facts } } };
+}
+
+function recordedGrantFixture(tokenPath = "/redeem", callback = CALLBACK) {
+  const start = { id: "owner-run", task: "owner-approves", start: true, source: "browser-observer" } as const;
+  const redirect = { id: start.id, task: start.task, source: start.source };
+  const capture = (
+    method: string, url: string, status: number, fields: Partial<Parameters<typeof captureGrantFacts>[0]> = {},
+    owner?: typeof start | typeof redirect
+  ) => {
+    const facts = captureGrantFacts({ method, url, status, ...fields });
+    assert.ok(facts);
+    return grantExchange(
+      method, facts.endpoint, status, { ...facts, ...(owner && { ownerRun: owner }) }, facts.sequence
+    );
+  };
+  const discovery = capture("GET", AS + "/.well-known/oauth-authorization-server", 200, {
+    body: JSON.stringify({ issuer: AS, authorization_endpoint: AS + "/client-entry", token_endpoint: AS + "/redeem" }),
+  });
+  const entry = capture("GET", AS + "/client-entry", 200, {}, start);
+  const owner = capture("POST", AS + "/owner-approves", 302, { headers: { location: callback + "&code=code-one" } }, redirect);
+  const issuance = capture("POST", AS + tokenPath, 200, {
+    requestBody: new URLSearchParams({
+      grant_type: "authorization_code", code: "code-one", client_id: CLIENT.id, redirect_uri: CALLBACK,
+    }).toString(),
+    body: JSON.stringify({
+      access_token: "token-one", refresh_token: "refresh-one",
+      authorization_details: ["one", "two"].map((grant_id) => ({ grant: { grant_id } })),
+    }),
+  });
+  return { journey: [discovery, entry, owner, issuance], capture };
+}
+
+test("review regression: same-origin issuance must use the advertised token endpoint", () => {
+  const { journey, capture } = recordedGrantFixture("/wrong-token-route");
+  const read = capture("GET", AS + "/v1/streams/notes/records", 200, { requestHeaders: bearer("token-one").headers });
+  const refusal = grantRouteRefusal([read], [...journey, read], declaredEntry, [AS], [CLIENT]);
+  assert.equal(refusal?.code, "token-endpoint-unverified");
 });
 
-test("with the flag on a grant obtained outside the declared entry counts as kit-supplied", () => {
+test("review regression: the owner's redirect must reach the client's registered callback", () => {
+  const { journey, capture } = recordedGrantFixture("/redeem", "https://other.example.test/callback?tenant=example");
+  const read = capture("GET", AS + "/v1/streams/notes/records", 200, { requestHeaders: bearer("token-one").headers });
+  const refusal = grantRouteRefusal([read], [...journey, read], declaredEntry, [AS], [CLIENT]);
+  assert.equal(refusal?.code, "callback-unverified");
+});
+
+test("review regression: adapter-made browser events cannot certify a grant used in a recorded read", async () => {
+  const provenance = { deployedEntry: declaredEntry, productOrigins: [baseUrl], registeredClients: [CLIENT] };
   const planned = item("RS-5");
-  const read = (journey: readonly Evidence[]) =>
-    ({
-      caseId: planned.caseId,
-      outcome: "pass",
-      evidence: [{ source: "Client read", observation: "HTTP 200; both records.", captureIds: ["/v1/streams/notes/records"] }],
-      exchanges: [...journey, redemption, grantRead],
-    }) as AssertionResult;
-  const direct = read([exchange("POST", "/pdpp/v1/authorize", 302, { appended: true })]);
-  const viaPar = read([
-    exchange("POST", "/api/pdpp/par", 201, { appended: true }),
-    exchange("GET", "/pdpp/authorize", 200, { appended: true }),
-  ]);
-  const refused = outcomeOf(assessLiveFixture(planned, direct, { deployedEntry: entryAtPar }));
-  assert.equal(refused?.outcome, "error");
-  assert.ok(refused && "reason" in refused && refused.reason.text.includes("/pdpp/v1/authorize"));
-  assert.equal(outcomeOf(assessLiveFixture(planned, viaPar, { deployedEntry: entryAtPar }))?.outcome, "pass");
-  assert.equal(outcomeOf(assess(planned, direct))?.outcome, "pass", "flag off: unchanged");
-  const fromSetup = read([]);
-  const setupRow = outcomeOf(
-    assessLiveFixture(planned, { ...fromSetup, exchanges: [grantRead] } as AssertionResult, { deployedEntry: entryAtPar })
+  const live = await withProvenanceFlag(provenance, async () => {
+    const { exchanges, value } = await withExchangeLog(async (): Promise<AssertionResult> => {
+      await issueWithAdapterEvents();
+      const response = await fetch(baseUrl + "/v1/streams/notes/records", bearer("journey-token"));
+      assert.equal(response.status, 200);
+      return {
+        caseId: planned.caseId,
+        outcome: "pass",
+        evidence: [citeProductResponses({ source: "Client read", observation: "The read succeeded." }, [response])],
+      };
+    });
+    const adapterEvents = exchanges.filter(({ wire }) => wire?.request.target === "/client-entry" ||
+      wire?.request.target === "/owner-approves");
+    assert.equal(adapterEvents.length, 2);
+    assert.ok(adapterEvents.every(({ wire }) => wire?.origin === "kit-supplied" && wire.captureId === undefined));
+    assert.ok(!JSON.stringify(exchanges).includes("journey-token"));
+    return recordLiveFamilyAssertion(familyResultWithCitations(value, exchanges));
+  });
+  const result = outcomeOf(assess(planned, live, provenance));
+  assert.ok(result?.outcome === "not-run" && "reason" in result);
+  assert.equal(result.reason.code, "input:grant-route:owner-step-missing");
+  assert.equal(outcomeOf(assess(planned, live))?.outcome, "pass");
+});
+
+test("review regression: a reordered grant set survives restart", () => {
+  const { journey, capture } = recordedGrantFixture();
+  const read = (grantId: string) => capture("GET", AS + "/read", 200, { body: JSON.stringify({ grant_id: grantId }) });
+  const before = [read("one"), read("two")];
+  const after = [read("two"), read("one")];
+  assert.equal(restartGrantProblem(before, after, journey, declaredEntry, [AS], [CLIENT]), undefined);
+  const wrongBearer = capture("GET", AS + "/read", 200, {
+    requestHeaders: bearer("wrong-token").headers, body: '{"grant_id":"one"}',
+  });
+  assert.equal(
+    restartGrantProblem(before, [read("two"), wrongBearer], journey, declaredEntry, [AS], [CLIENT])?.code,
+    "grant-route:grant-mismatch"
   );
-  assert.ok(setupRow && "reason" in setupRow && setupRow.reason.text.includes("not in this case's capture"));
+});
+
+test("grant provenance still binds the credential, grant and declared entry in an observed journey", () => {
+  const { journey, capture } = recordedGrantFixture();
+  const assessRead = (read: Evidence, evidence = journey, config = declaredEntry) =>
+    grantRouteRefusal([read], [...evidence, read], config, [AS], [CLIENT])?.code;
+  const read = (token: string) =>
+    capture("GET", AS + "/v1/streams/notes/records", 200, { requestHeaders: bearer(token).headers });
+  const otherGrant = capture("GET", AS + "/read", 200, {
+    requestHeaders: bearer("token-one").headers, body: '{"grant_id":"other-grant"}',
+  });
+  assert.equal(assessRead(read("token-one")), undefined);
+  assert.equal(assessRead(read("other-token")), "grant-mismatch");
+  assert.equal(assessRead(otherGrant), "grant-mismatch");
+  assert.equal(assessRead(read("token-one"), journey, { ...declaredEntry, ownerStep: "other-task" }), "owner-step-missing");
+
+  const [metadata, start, redirect, issuance] = journey;
+  assert.ok(metadata && start && redirect && issuance);
+  const unrelated = { ...start, wire: { ...start.wire, grant: { ...start.wire.grant, endpoint: AS + "/other-door" } } };
+  assert.equal(assessRead(read("token-one"), [metadata, unrelated, redirect, issuance]), "entry-missing");
+  const lateRead = read("token-one");
+  const lateJourney = recordedGrantFixture().journey;
+  assert.equal(assessRead(lateRead, lateJourney), "issuance-missing");
+
+  const refresh = capture("POST", AS + "/redeem", 200, {
+    requestBody: "grant_type=refresh_token&refresh_token=refresh-one",
+    body: '{"access_token":"rotated-token"}',
+  });
+  assert.equal(assessRead(read("rotated-token"), [...journey, refresh]), undefined);
 });
 
 test("with the flag on the legacy bridge counts only deciding captures and no longer lends a case's exchanges to a record", () => {
@@ -379,28 +499,67 @@ test("with the flag on a restart stands only when the suite reads the deployment
   assert.equal(restarted, 1, "with the flag on and no read-back the restart is not trusted");
 });
 
-test("with the flag on a restart read back by the suite stands, and one whose read changes is stopped", async () => {
-  const restart = () =>
-    Promise.resolve({
-      outcome: "observed",
-      origin: "kit-supplied",
-      source: "case",
-      observation: { state: "ready" },
-    } as const);
-  const bodies = ["grant g1", "grant g1", "grant g1", "no such grant"];
-  const read = () => Promise.resolve({ status: 200, body: bodies.shift() ?? "" });
-  const readBack = { discoveryUrl: `${baseUrl}/.well-known/oauth-authorization-server`, read };
-  const held = await withProvenanceFlag(true, () => readBackRestart(readBack, restart, restartReady));
-  assert.ok("value" in held);
-  const lost = await withProvenanceFlag(true, () => readBackRestart(readBack, restart, restartReady));
-  assert.ok("stop" in lost && lost.stop.text.includes("different body"));
+test("restart read-back requires the journey's grant in both captured product replies", async () => {
+  const restart = () => Promise.resolve(true);
+  const run = (after: string) => withProvenanceFlag({
+    deployedEntry: declaredEntry, productOrigins: [baseUrl], registeredClients: [CLIENT],
+  }, async () => {
+    return (await withExchangeLog(async () => {
+      await issueWithAdapterEvents();
+      let path = "/read-journey-grant";
+      return readBackRestart({
+        discoveryUrl: `${baseUrl}/.well-known/oauth-authorization-server`,
+        read: async () => {
+          const reply = await fetch(baseUrl + path);
+          // The kit projection stays equal, but the recorder independently knows which grant replied.
+          return { status: reply.status, body: "unchanged projection" };
+        },
+      }, async () => {
+        path = after;
+        return restart();
+      }, Boolean);
+    })).value;
+  });
+  const unobservedOwner = await run("/read-journey-grant");
+  assert.ok("stop" in unobservedOwner);
+  assert.equal(unobservedOwner.stop.code, "input:grant-route:owner-step-missing");
+  const replaced = await run("/read-other-grant");
+  assert.ok("stop" in replaced);
+  assert.equal(replaced.stop.code, "input:restart-grant-mismatch");
+  const uncaptured = await withProvenanceFlag(true, () => readBackRestart({
+    discoveryUrl: `${baseUrl}/.well-known/oauth-authorization-server`,
+    read: async () => ({ status: 200, body: '{"grant_id":"different-grant"}' }),
+  }, restart, Boolean));
+  assert.ok("stop" in uncaptured);
+  assert.equal(uncaptured.stop.code, "input:restart-grant-capture-missing");
 });
 
-// A real audited case, driven end to end: AS-3a decides 7-1379-5 on the client the family adapter hands it
-// (target-supplied-21.tsv: family.client). Its requests reach the recorder as a live product's would.
-const server = createServer((_request, response) => {
+// In-process HTTP fixture for recorded fetches and read-back, without a browser observer.
+const server = createServer((request, response) => {
+  const origin = `http://${request.headers.host}`;
+  const path = new URL(request.url ?? "/", origin).pathname;
   response.setHeader("content-type", "application/json");
-  response.end("{}");
+  switch (path) {
+    case "/.well-known/oauth-authorization-server":
+      response.end(JSON.stringify({
+        issuer: origin, authorization_endpoint: origin + "/client-entry", token_endpoint: origin + "/redeem",
+      }));
+      break;
+    case "/redeem":
+      response.end(JSON.stringify({
+        access_token: "journey-token",
+        authorization_details: [{ type: "https://pdpp.dev/data-access", grant: { grant_id: "journey-grant" } }],
+      }));
+      break;
+    case "/read-journey-grant":
+      response.end(JSON.stringify({ grant_id: "journey-grant" }));
+      break;
+    case "/read-other-grant":
+      response.end(JSON.stringify({ grant_id: "other-grant" }));
+      break;
+    default:
+      response.end("{}");
+  }
 });
 let baseUrl = "";
 before(async () => {

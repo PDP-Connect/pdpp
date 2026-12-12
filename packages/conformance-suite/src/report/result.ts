@@ -47,6 +47,7 @@ import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { capabilityConsistencyReport } from "../tests/capability-consistency.ts";
 import type { ProvenanceEnforcement } from "./evidence-origin.ts";
 import { boundOrigins, decidingCaptures, provenanceRefusal } from "./evidence-origin.ts";
+import type { GrantCapture } from "./grant-journey.ts";
 import { privateFailureAssertion, withoutFailureExchanges } from "./failure-exchange.ts";
 import type { GovernanceReview } from "./governance-review.ts";
 import { assessGovernanceReview } from "./governance-review.ts";
@@ -135,6 +136,8 @@ export interface Evidence {
 
 /** One exchange as sent and received, with only credentials removed and bodies cut at `WIRE_BODY_LIMIT`. */
 export interface RecordedWire {
+  readonly origin?: "kit-supplied";
+  readonly grant?: GrantCapture;
   /** Identity assigned by the recorder for an exact response citation in the private results pack. */
   readonly captureId?: string;
   readonly request: {
@@ -1201,16 +1204,22 @@ function vetPlannedOutcome(
       reason: reason.suiteError(problem),
     };
   }
-  const refused =
-    kitSuppliedPassRefusal(item.caseId, reported) ??
-    (enforcement &&
-      provenanceRefusal(
-        item.caseId,
-        reported,
-        item.requirement.level,
-        "exchanges" in reported ? (reported.exchanges ?? []) : [],
-        enforcement
-      )?.text);
+  const provenance = enforcement && provenanceRefusal(
+    item.caseId,
+    reported,
+    item.requirement.level,
+    "exchanges" in reported ? (reported.exchanges ?? []) : [],
+    enforcement
+  );
+  if (provenance?.grantRouteCode) {
+    return {
+      ...observationProvenance(reported),
+      caseId: reported.caseId,
+      outcome: "not-run",
+      reason: reason.input(`grant-route:${provenance.grantRouteCode}`, provenance.text),
+    };
+  }
+  const refused = kitSuppliedPassRefusal(item.caseId, reported) ?? provenance?.text;
   if (refused) {
     return {
       ...observationProvenance(reported),

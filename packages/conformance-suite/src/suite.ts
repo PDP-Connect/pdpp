@@ -347,6 +347,7 @@ type FamilyAssessmentTarget = Pick<
   TargetAdapter,
   | "absenceProbes"
   | "answersInProcess"
+  | "authorizationServerUrl"
   | "beginFamilyCase"
   | "declarations"
   | "deployedEntry"
@@ -355,11 +356,19 @@ type FamilyAssessmentTarget = Pick<
   | "limits"
   | "targetId"
   | "targetVersion"
->;
+> & Partial<Pick<TargetAdapter, "baseUrl">>;
 
 /** The provenance flag as the result builder takes it: absent when the target leaves it off. */
-const provenanceOf = (adapter: Pick<TargetAdapter, "deployedEntry" | "enforceProvenance">) =>
-  adapter.enforceProvenance ? { ...(adapter.deployedEntry && { deployedEntry: adapter.deployedEntry }) } : undefined;
+function provenanceOf(adapter: Pick<FamilyAssessmentTarget, "authorizationServerUrl" | "baseUrl" | "deployedEntry" | "enforceProvenance" | "families">) {
+  if (!adapter.enforceProvenance) return;
+  const productOrigins = [adapter.authorizationServerUrl, adapter.baseUrl].flatMap((url) =>
+    url ? URL.parse(url)?.origin ?? [] : []
+  );
+  const registeredClients = [
+    adapter.families?.authorization?.client, adapter.families?.tokens?.client, adapter.families?.tokens?.expiryClient,
+  ].filter((client) => client !== undefined);
+  return { productOrigins, registeredClients, ...(adapter.deployedEntry && { deployedEntry: adapter.deployedEntry }) };
+}
 
 /** One family case's results, one per record it cites: the unit a rerun replaces. */
 export interface FamilyCaseResults {
@@ -749,7 +758,7 @@ export function runAssessedSuite(
   readonly report: ConformanceReport;
 }> {
   // Cases that change what they require under the provenance flag (a restart read back) read it from here.
-  return withProvenanceFlag(adapter.enforceProvenance === true, () =>
+  return withProvenanceFlag(provenanceOf(adapter) ?? false, () =>
     runFlaggedSuite(adapter, cases, options, withAssessment)
   );
 }
