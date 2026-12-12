@@ -384,6 +384,14 @@ export function openIssuerAppWith(defects: DefectSet, confidentialLifecycle = fa
   const lastIssuerForGrant = new Map<string, string>();
   const lastIssuerForSource = new Map<string, string>();
   let restarted = false;
+  /** A lifecycle form; the seeded defect names a second grant in it, where Core allows exactly one for a write or a public client. */
+  const lifecycleForm = (fields: Record<string, string>) => {
+    const form = new URLSearchParams(fields);
+    if (has("lifecycle-names-two-grants")) {
+      form.append("grant_id", `${fields.grant_id}-other`);
+    }
+    return form;
+  };
   async function queryLifecycle(handle: string) {
     if (has("lifecycle-reports-ok-without-wire")) {
       return { ok: true, status: 200 };
@@ -401,7 +409,7 @@ export function openIssuerAppWith(defects: DefectSet, confidentialLifecycle = fa
     const response = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
       method: "POST",
       ...(confidentialLifecycle ? { headers: lifecycleHeaders() } : {}),
-      body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }),
+      body: lifecycleForm({ grant_id: grant.grantId, token: grant.accessToken }),
     });
     const body = (await response.json()) as { grants?: { held_data?: string }[] };
     return { ok: response.ok && body.grants?.[0]?.held_data === "permitted", status: response.status };
@@ -420,7 +428,7 @@ export function openIssuerAppWith(defects: DefectSet, confidentialLifecycle = fa
         const query = await fetch(metadata.pdpp_grant_lifecycle_endpoint, {
           method: "POST",
           ...(confidentialLifecycle ? { headers: lifecycleHeaders() } : {}),
-          body: new URLSearchParams({ grant_id: grant.grantId, token: grant.accessToken }),
+          body: lifecycleForm({ grant_id: grant.grantId, token: grant.accessToken }),
         });
         const { grants } = (await query.json()) as { grants: { erasure?: { instruction_id: string } }[] };
         const instruction = grants[0]?.erasure;
@@ -445,7 +453,7 @@ export function openIssuerAppWith(defects: DefectSet, confidentialLifecycle = fa
         const response = await fetch(destination, {
           method: "POST",
           ...(confidentialLifecycle && !has("report-with-retired-token") ? { headers: lifecycleHeaders() } : {}),
-          body: new URLSearchParams({
+          body: lifecycleForm({
             grant_id: grant.grantId,
             token: has("report-with-retired-token") ? grant.accessToken : grant.refreshToken,
             instruction_id: instruction.instruction_id,

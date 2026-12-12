@@ -33,7 +33,6 @@ import { TOKEN_LIFECYCLE_MEMORY_LIMIT } from "./families/tokens.ts";
 import { grantSchemaViolations } from "./grant-schema.ts";
 import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { HeldDataPassThrough } from "./held-data-pass-through.ts";
-import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import { closeLoopback, listenLoopback, resetLoopbackConnections } from "./loopback.ts";
 import type { ObserveLegacyTraining } from "./processing-profile.ts";
 import type { DirectReadHistory } from "./standins/owner-direct-history.ts";
@@ -456,8 +455,6 @@ export interface ClientUnderTest {
    * duties from what it serves through its application route and what it asks of the peer.
    */
   readonly heldDataPassThrough?: HeldDataPassThrough;
-  /** Passive, sanitized lifecycle records of this client's own requests. Reading them sends nothing. */
-  readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
   /** Declares and opens a companion binding that supports the fixture's multi-detail result. */
   readonly multiGrantCredentialBinding?: { readonly id: string; readonly openRecordReader: OpenRecordReader };
   readonly observeLegacyTraining?: ObserveLegacyTraining;

@@ -135,6 +135,14 @@ function validateCallback(uri: string | undefined) {
   }
 }
 
+/** The permissions an AS advertises: the fixture's own, unless a case replaces the member for the next discovery. */
+function advertisedPermissions(
+  override: ClientFixtureAuthorizationMetadata,
+  processing: ClientFixtureAuthorizationOptions["processing"]
+): unknown {
+  return override.extra?.pdpp_processing_permissions_supported ?? (processing ? [processing.permission] : []);
+}
+
 /** The fixture's registered authorization-code client and its issued grants. */
 export function createFixtureAuthorization(
   registration?: ClientFixtureRegistration,
@@ -447,7 +455,7 @@ export function createFixtureAuthorization(
         : `${origin}${FIXTURE_AS_PATHS.revocation}`,
       pdpp_grant_lifecycle_endpoint: `${origin}${lifecyclePath}`,
       ...(types === null ? {} : { authorization_details_types_supported: types }),
-      pdpp_processing_permissions_supported: options.processing ? [options.processing.permission] : [],
+      pdpp_processing_permissions_supported: advertisedPermissions(metadataOverride, options.processing),
       response_types_supported: ["code"],
       grant_types_supported: ["authorization_code", "refresh_token"],
       token_endpoint_auth_methods_supported: [client.method],

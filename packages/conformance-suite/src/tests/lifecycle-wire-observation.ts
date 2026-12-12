@@ -7,18 +7,20 @@
 import { isDeepStrictEqual } from "node:util";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import type { ClientUnderTest, CoreClientFixture } from "../harness/client-adapter.ts";
+import type { IssuerFixture } from "../harness/client-issuer.ts";
+import { ISSUER_FIXTURE_CLIENT_ID, SHARED_GRANT_ID, startIssuerFixture } from "../harness/client-issuer.ts";
 import { FIXTURE_AS_PATHS, parseAuthorizationDetails } from "../harness/client-oauth.ts";
 import { DATA_ACCESS, LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleFixture } from "../harness/lifecycle-deployment.ts";
-import type { LifecycleWireTrace, WireEvaluation, WireGroup } from "../harness/lifecycle-wire-trace.ts";
+import type { LifecycleWireTrace, WireEvaluation, WireFinding, WireGroup } from "../harness/lifecycle-wire-trace.ts";
 import { evaluateWire } from "../harness/lifecycle-wire-trace.ts";
+import { peerLifecycleTrace } from "../harness/peer-lifecycle-trace.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { givenSelection } from "./client-observation.ts";
-import { registerHeldDataReadback } from "./held-data-readbacks.ts";
 import { deploymentCase, lifecycleControlGap, lifecycleProvenance, object, recorded } from "./lifecycle-case.ts";
 
 const DPOP_ALGORITHMS = "dpop_signing_alg_values_supported";
@@ -26,7 +28,7 @@ const CLIENT_AUTH_METHODS = "token_endpoint_auth_methods_supported";
 const AUTHORITY_SCOPE = /(?:^| )(?:read|processing)(?: |$)/u;
 const SENTENCE_END = /\.$/u;
 
-export function wireVerdict(evaluation: WireEvaluation) {
+export function wireVerdict(evaluation: WireEvaluation, source = "the operator's records") {
   if (evaluation.problems.length) {
     return notRun(
       reason.fixture("usable-sanitized-lifecycle-captures", `Unusable observation. ${evaluation.problems.join(" ")}`)
@@ -41,7 +43,10 @@ export function wireVerdict(evaluation: WireEvaluation) {
   }
   if (resendAdvice.length) {
     return notRun(
-      reason.fixture("lifecycle-resend-advice", `Recommendation not met: ${resendAdvice.map(({ detail }) => detail).join(" ")}`)
+      reason.fixture(
+        "lifecycle-resend-advice",
+        `Recommendation not met: ${resendAdvice.map(({ detail }) => detail).join(" ")}`
+      )
     );
   }
   const open = evaluation.findings.filter(({ state }) => state === "unobserved");
@@ -49,7 +54,7 @@ export function wireVerdict(evaluation: WireEvaluation) {
     return notRun(
       reason.fixture(
         "required-sanitized-lifecycle-captures",
-        `Conditions not exercised in the operator's records: ${open
+        `Conditions not exercised in ${source}: ${open
           .map(({ facet, detail }) => `${facet} (${detail.replace(SENTENCE_END, "")})`)
           .join("; ")}.`
       )
@@ -355,7 +360,10 @@ async function observeRevocationRetry(fixture: LifecycleFixture, metadata: Disco
   exchanges.push(before.evidence);
   const beforeAnswer = answerOf(before);
   if (before.status >= 500 || isNonDecision(before.status)) {
-    return inconclusive(`The lifecycle query after the revocation gave no decision (HTTP ${before.status}).`, exchanges);
+    return inconclusive(
+      `The lifecycle query after the revocation gave no decision (HTTP ${before.status}).`,
+      exchanges
+    );
   }
   if (beforeAnswer.read_state !== "revoked" || beforeAnswer.held_data !== "permitted") {
     return inconclusive(
@@ -571,59 +579,206 @@ function clientWireObservation(
       ...(captured.origin === "synthetic-fixture"
         ? { wireTraceSource: "seeded" as const }
         : captured.source && { wireTraceSource: captured.source }),
-      deployment: {
-        adapterId: captureId,
-        operationSurfaces: ["lifecycle requests as the client captured them"],
-        storageSurfaces: ["client egress capture", "AS decision record", "credential configuration"],
-        failureDomains: ["the operator's own captured records"],
-      },
+      deployment:
+        captured.origin === "suite-peer-observed"
+          ? {
+              adapterId: captureId,
+              operationSurfaces: ["lifecycle requests as the suite's own authorization server received them"],
+              storageSurfaces: ["the suite peer's request record", "the credential the suite peer issued"],
+              failureDomains: ["the suite's own peer"],
+            }
+          : {
+              adapterId: captureId,
+              operationSurfaces: ["lifecycle requests as the client captured them"],
+              storageSurfaces: ["client egress capture", "AS decision record", "credential configuration"],
+              failureDomains: ["the operator's own captured records"],
+            },
     },
   };
 }
 
 /**
- * Client-role cases judge only what the client's own capture shows it sent.
- * No outbound request is made: the adapter or client hands over records.
+ * One client session against a suite-run issuer: the issuer fixture starts, the client's own application is driven
+ * through its ordinary lifecycle action, and the issuer's request record becomes the trace. A confidential session
+ * registers the client with a secret and drives the report, whose query and write both authenticate; a public session
+ * drives the plain query.
  */
-const clientWireCase = (suffix: string, assertion: string, group: WireGroup): ConformanceCase => ({
-  caseId: `CL-21/${suffix}`,
-  requirementId: "CL-21",
-  assertion,
-  observation: { kind: "adapter-observed" },
-  async run({ adapter, client }) {
-    const read = client?.lifecycleWireTrace ?? adapter.lifecycleWireTrace;
-    if (!read) {
-      if (!(client && group === "client-recovery-request")) {
+async function observeIssuerSession(
+  client: ClientUnderTest,
+  label: string,
+  confidential: boolean
+): Promise<LifecycleWireTrace | undefined> {
+  const { openIssuerBoundClient } = client;
+  if (!openIssuerBoundClient) {
+    return;
+  }
+  const issuer: IssuerFixture = await startIssuerFixture(label, { erasureReportTrial: confidential });
+  try {
+    const app = await openIssuerBoundClient();
+    try {
+      const { handle } = await app.acquire(issuer.url);
+      try {
+        await (confidential ? app.reportLifecycle?.(handle) : app.queryLifecycle?.(handle));
+      } catch {
+        // An application that fails its lifecycle action has still sent what its peer received; judge that record.
+      }
+    } finally {
+      await app.close();
+    }
+    const requests = issuer.requestLog();
+    const issued = requests.find(
+      ({ method, path, responseStatus }) =>
+        method === "POST" && path === FIXTURE_AS_PATHS.token && responseStatus === 200
+    );
+    if (issued?.receivedAtMs === undefined) {
+      return;
+    }
+    return peerLifecycleTrace({
+      clientId: ISSUER_FIXTURE_CLIENT_ID,
+      clientType: confidential ? "confidential" : "public",
+      grantIds: [SHARED_GRANT_ID],
+      issuedAtMs: issued.receivedAtMs,
+      issuer: issuer.url,
+      label,
+      lifecyclePath: issuer.lifecyclePath,
+      requests,
+      ...(confidential ? { registeredAuthMethod: "client_secret_basic" } : {}),
+    });
+  } finally {
+    await issuer.close();
+  }
+}
+
+const STATE_RANK = { violated: 2, verified: 1, unobserved: 0 } as const;
+
+/** One finding per facet across sessions: a violation anywhere stands, then a verification, then no observation. */
+function mergedFindings(evaluations: readonly WireEvaluation[]): readonly WireFinding[] {
+  const byFacet = new Map<string, WireFinding>();
+  for (const { findings } of evaluations) {
+    for (const finding of findings) {
+      const held = byFacet.get(finding.facet);
+      if (!held || STATE_RANK[finding.state] > STATE_RANK[held.state]) {
+        byFacet.set(finding.facet, finding);
+      }
+    }
+  }
+  return [...byFacet.values()];
+}
+
+/**
+ * Client-role cases judge what the client sent to the suite's own authorization server. The suite drives the client
+ * through its ordinary actions and reads its own peer's request record, so the target supplies no observation.
+ */
+const clientWireCase = (suffix: string, assertion: string, group: WireGroup): ConformanceCase => {
+  clientWireGroups.set(`CL-21/${suffix}`, group);
+  return {
+    caseId: `CL-21/${suffix}`,
+    requirementId: "CL-21",
+    assertion,
+    observation: { kind: "adapter-observed" },
+    async run({ client }) {
+      if (!client) {
+        return notRun(reason.control("clientUnderTest", "A client the suite can drive through its lifecycle actions."));
+      }
+      if (group === "client-recovery-request") {
+        const result = await observeRecoveryRequest(client);
+        return result.outcome === "pass"
+          ? { ...result, observation: { kind: "adapter-observed", ...lifecycleProvenance(undefined) } }
+          : result;
+      }
+      if (!ISSUER_SESSION_GROUPS.has(group)) {
+        return notRun(unsupportedSession(group, client));
+      }
+      if (!client.openIssuerBoundClient) {
         return notRun(
-          reason.control("lifecycleWireTrace", "No passive record reader for the client's lifecycle requests.")
+          reason.control(
+            "openIssuerBoundClient",
+            "An application whose ordinary lifecycle requests the suite can drive."
+          )
         );
       }
-      const result = await observeRecoveryRequest(client);
-      return result.outcome === "pass"
-        ? { ...result, observation: { kind: "adapter-observed", ...lifecycleProvenance(undefined) } }
-        : result;
-    }
-    const trace = await read();
-    if (!trace?.configuration) {
-      return notRun(
-        reason.fixture(
-          "lifecycle-client-captures-with-issuer-and-endpoint",
-          "The operator supplied no records with a configured lifecycle endpoint and issuer."
-        )
-      );
-    }
-    const verdict = wireVerdict(
-      evaluateWire(trace, { ...trace.configuration, proofWindowMs: trace.proofWindowMs }, group)
+      const traces: LifecycleWireTrace[] = [];
+      for (const [label, confidential] of [
+        ["public", false],
+        ["confidential", true],
+      ] as const) {
+        // biome-ignore lint/performance/noAwaitInLoops: each session is its own issuer, closed before the next starts.
+        const trace = await observeIssuerSession(client, label, confidential);
+        if (trace) {
+          traces.push(trace);
+        }
+      }
+      return judgeClientWireTraces(group, traces);
+    },
+  };
+};
+
+/** The group each client-role case judges, by case id, so the judgment can be exercised on records of any origin. */
+const clientWireGroups = new Map<string, WireGroup>();
+
+export const clientWireGroupOf = (caseId: string): WireGroup | undefined => clientWireGroups.get(caseId);
+
+/**
+ * What a client-role case decides from the records its peer kept: each trace is evaluated for the group, the findings
+ * are merged across traces, and the result is the case verdict. A violation in any trace fails the case; a facet no
+ * trace observed leaves it Not run.
+ */
+export function judgeClientWireTraces(group: WireGroup, traces: readonly LifecycleWireTrace[]): CaseVerdict {
+  const [first] = traces;
+  if (!first?.configuration) {
+    return notRun(
+      reason.fixture(
+        "lifecycle-client-requests-at-the-suite-peer",
+        "The client sent the suite's authorization server no lifecycle request."
+      )
     );
-    if (group === "client-recovery-request" && verdict.outcome === "pass") {
-      registerHeldDataReadback(
-        "Captured original recovery authorization request",
-        "The request carried exactly one lifecycle recovery detail and asked for no read or processing authority."
-      );
-    }
-    return clientWireObservation(verdict, trace);
-  },
-});
+  }
+  const evaluations = traces.flatMap(({ configuration, proofWindowMs, ...trace }) =>
+    configuration
+      ? [evaluateWire({ ...trace, configuration, proofWindowMs }, { ...configuration, proofWindowMs }, group)]
+      : []
+  );
+  const problems = evaluations.flatMap((evaluation) => evaluation.problems);
+  const verdict = wireVerdict(
+    { problems, findings: mergedFindings(evaluations) },
+    "the requests the client sent the suite's own peer"
+  );
+  return clientWireObservation(verdict, first);
+}
+
+/** Groups judged from the requests a client's application sends its issuer in its ordinary lifecycle actions. */
+const ISSUER_SESSION_GROUPS: ReadonlySet<WireGroup> = new Set([
+  "client-request-shape",
+  "client-authentication",
+  "client-dpop-claims",
+  "client-assertion-audience",
+  "client-assertion-jti",
+]);
+
+/**
+ * Why a group has no peer-observed session yet. A client with no action to drive is a control the target lacks; a client
+ * with the action is a session the suite has not built, which is the suite's gap and says so.
+ */
+function unsupportedSession(group: WireGroup, client: ClientUnderTest) {
+  if (group === "client-revocation-disposition" || group === "client-revocation-time") {
+    return client.disconnectAtApi
+      ? reason.fixture(
+          "peer-revocation-session",
+          "The suite does not yet drive the client's disconnect against its own authorization server and read the revocation request it received."
+        )
+      : reason.control("disconnectAtApi", "The client's public disconnect action, which the suite drives.");
+  }
+  if (group === "client-report-resend") {
+    return reason.fixture(
+      "peer-expired-credential-report-session",
+      "The suite does not yet have its authorization server refuse a report for an expired credential and read whether the client sends it again."
+    );
+  }
+  return reason.fixture(
+    "peer-recovery-session",
+    "The suite does not yet disable the client's token at its own authorization server, approve the client's recovery request and read what the client sent."
+  );
+}
 
 export const LIFECYCLE_WIRE_OBSERVATION_CASES = [
   wireCase(

@@ -86,6 +86,7 @@ export const CLIENT_FAULT_FAMILIES = {
     "add-selection-display",
     "skip-detail-type-check",
     "recovery-adds-detail",
+    "lifecycle-names-two-grants",
   ],
   "token-custody": ["echo-token-to-app", "serve-ungranted-caller"],
   "source-kind": ["assume-source-kind", "fallback-to-known-kind", "normalize-unknown-source-kind"],
@@ -179,7 +180,9 @@ export type ClientFaultFamily = keyof typeof CLIENT_FAULT_FAMILIES;
 export const ALL_CLIENT_FAULTS: readonly string[] = Object.values(CLIENT_FAULT_FAMILIES).flat();
 
 /** `self-test-client-faulty` seeds every family; `self-test-client-faulty:<family>` seeds one. Absent for any other target name. */
-export function clientFaultsFor(target: string): { readonly defects: readonly string[]; readonly label: string } | undefined {
+export function clientFaultsFor(
+  target: string
+): { readonly defects: readonly string[]; readonly label: string } | undefined {
   if (target === "self-test-client-faulty") {
     return { defects: ALL_CLIENT_FAULTS, label: "all-faults" };
   }

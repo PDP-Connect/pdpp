@@ -53,7 +53,9 @@ export function useLiveIssuer(url: string, setup: LiveIssuerSetup): LiveIssuerFi
 
 const LIVE_ACCESS_SECONDS = 120;
 
-const CLIENT_ID = "fixture-client";
+/** The identifier the issuer fixtures register their one client under. */
+export const ISSUER_FIXTURE_CLIENT_ID = "fixture-client";
+const CLIENT_ID = ISSUER_FIXTURE_CLIENT_ID;
 const LIFECYCLE_CLIENT_SECRET = "fixture-lifecycle-secret";
 const STREAM = {
   name: "fixture_stream",

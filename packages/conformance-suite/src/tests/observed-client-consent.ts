@@ -1,14 +1,16 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { ClientRequest, ClientSelection } from "../harness/client-adapter.ts";
 import { DATA_ACCESS } from "../harness/client-selection.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
-import type { ObservedClientSelectionExchange } from "../harness/families/held-data.ts";
+import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome, Evidence } from "../report/result.ts";
 import { recordedExample, sampledPass } from "../report/tested-example.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
+import { givenSelection } from "./client-observation.ts";
 
 const APPENDIX_A = new Set(
   ["personalization", "analytics", "export", "agent_context", "research"].map(
@@ -28,12 +30,16 @@ interface SentDetail {
   readonly receipt: Evidence;
 }
 
-/** Decode the field from the received request, not from separate adapter-supplied descriptions of the terms. */
-function sentDetails(exchange: ObservedClientSelectionExchange): readonly SentDetail[] {
-  const { request } = exchange;
+/** The request fields the peer recorded when it received one authorization request and answered it. */
+export type PeerSelectionRequest = Pick<
+  ClientRequest,
+  "method" | "path" | "queryString" | "rawBody" | "responseStatus"
+>;
+
+/** Decode the field from the request the suite's own peer received, not from any description the target supplies. */
+function sentDetails(request: PeerSelectionRequest): readonly SentDetail[] {
   const { method, path, responseStatus } = request;
   if (
-    exchange.origin !== "synthetic-fixture" ||
     typeof responseStatus !== "number" ||
     !Number.isInteger(responseStatus) ||
     responseStatus < 200 ||
@@ -63,7 +69,7 @@ function sentDetails(exchange: ObservedClientSelectionExchange): readonly SentDe
     }
     const receipt: Evidence = {
       request: { method, url: path, headers: {} },
-      response: { status: responseStatus, headers: {}, body: "<captured synthetic selection; values omitted>" },
+      response: { status: responseStatus, headers: {}, body: "<captured peer selection; values omitted>" },
     };
     return decoded.flatMap((entry) => {
       const detail = object(entry);
@@ -92,7 +98,7 @@ function appendixDescription(detail: Json): Decision {
 }
 
 function trainingDescription(detail: Json): Decision {
-  if (!Array.isArray(detail.processing_permissions) || !detail.processing_permissions.includes(AI_TRAINING)) {
+  if (!(Array.isArray(detail.processing_permissions) && detail.processing_permissions.includes(AI_TRAINING))) {
     return "irrelevant";
   }
   return typeof detail.purpose_description === "string" && detail.purpose_description.trim() ? "observed" : "violated";
@@ -139,9 +145,63 @@ function structuredCommitment(detail: Json): Decision {
   return commitments.length ? "unreadable" : "observed";
 }
 
+/** One authorization the suite asks the client to make, and the processing permission its peer advertises for it. */
+interface SelectionScenario {
+  readonly advertises?: string;
+  readonly selection: ClientSelection;
+}
+
+const APPENDIX_A_PURPOSE = "https://pdpp.dev/purpose/research";
+const OWNER_DESCRIPTION = "Evaluate the study results.";
+const TRAINING_SCENARIO: SelectionScenario = {
+  advertises: AI_TRAINING,
+  selection: {
+    purpose_code: APPENDIX_A_PURPOSE,
+    purpose_description: OWNER_DESCRIPTION,
+    processing_permissions: [AI_TRAINING],
+  },
+};
+
+/**
+ * The authorization requests the client sent to the suite's own peer, in order. The suite hands the client each
+ * selection through its ordinary authorize action and reads the peer's request record: the target supplies no
+ * observation. A request the client withholds (it refuses a permission the peer does not advertise) leaves no record.
+ */
+async function peerSelectionRequests(
+  family: HeldDataFamily,
+  caseId: string,
+  requirementId: string,
+  scenarios: readonly SelectionScenario[]
+): Promise<readonly PeerSelectionRequest[]> {
+  const requests: PeerSelectionRequest[] = [];
+  for (const { selection, advertises } of scenarios) {
+    // biome-ignore lint/performance/noAwaitInLoops: each client is a fresh peer session closed before the next.
+    const client = await family.openClient({ caseId, requirementId });
+    try {
+      if (advertises) {
+        client.fixture.configureAuthorizationServer?.({
+          extra: { pdpp_processing_permissions_supported: [advertises] },
+        });
+      }
+      const start = client.fixture.requestLog().length;
+      await client.authorize({ ...givenSelection(client), ...selection });
+      requests.push(
+        ...client.fixture
+          .requestLog()
+          .slice(start)
+          .filter(({ path }) => path === FIXTURE_AS_PATHS.par || path === FIXTURE_AS_PATHS.authorization)
+      );
+    } finally {
+      await client.fixture.close();
+    }
+  }
+  return requests;
+}
+
 function observedSelectionCase({
   id,
   name,
+  scenarios,
   judge,
   missing,
   passed,
@@ -151,6 +211,7 @@ function observedSelectionCase({
 }: {
   readonly id: string;
   readonly name: string;
+  readonly scenarios: readonly SelectionScenario[];
   readonly judge: (selection: Json) => Decision;
   readonly missing: string;
   readonly passed: string;
@@ -163,9 +224,9 @@ function observedSelectionCase({
     caseId,
     family: "heldData",
     requirements: [requirementRecord(id)],
-    // biome-ignore lint/suspicious/useAwait: judgments consume already captured exchanges and do not use the network.
-    async run({ observedSelectionExchanges }): Promise<AssertionOutcome> {
-      const checks = (observedSelectionExchanges ?? []).flatMap(sentDetails).map(({ detail, receipt }) => ({
+    async run(family: HeldDataFamily): Promise<AssertionOutcome> {
+      const received = await peerSelectionRequests(family, caseId, id, scenarios);
+      const checks = received.flatMap(sentDetails).map(({ detail, receipt }) => ({
         result: judge(detail),
         receipt,
       }));
@@ -175,31 +236,29 @@ function observedSelectionCase({
           outcome: "fail",
           detail: failed,
           evidence: [
-            { source: "Captured synthetic client selection", observation: failed },
-            { source: "Peer receipt", observation: `The synthetic peer recorded HTTP ${bad.receipt.response.status}.` },
+            { source: "Selection the client sent to the suite's peer", observation: failed },
+            { source: "Peer receipt", observation: `The suite's peer recorded HTTP ${bad.receipt.response.status}.` },
           ],
         };
       }
       if (advisory && checks.some(({ result }) => result === "advisory")) {
         return {
           outcome: "not-run",
-          reason: reason.fixture("synthetic-client-selection-advisory", advisory),
+          reason: reason.fixture("peer-recorded-client-selection-advisory", advisory),
         };
       }
       const observed = checks.filter(({ result }) => result === "observed" || result === "permitted");
       if (!observed.length || checks.some(({ result }) => result === "unreadable")) {
         return {
           outcome: "not-run",
-          reason: observedSelectionExchanges
-            ? reason.fixture("synthetic-client-selection", missing)
-            : reason.control("observedSelectionExchanges", missing),
+          reason: reason.fixture("peer-recorded-client-selection", missing),
         };
       }
       const assertion = permitted && observed.some(({ result }) => result === "permitted") ? permitted : passed;
       const example = recordedExample({ caseId, assertion, evidence: observed.map(({ receipt }) => receipt) });
       return {
         outcome: "pass",
-        evidence: [{ source: "Captured synthetic client selection", observation: assertion }],
+        evidence: [{ source: "Selection the client sent to the suite's peer", observation: assertion }],
         ...(example && sampledPass([example])),
       };
     },
@@ -210,8 +269,12 @@ export const OBSERVED_CLIENT_CONSENT_CASES = [
   observedSelectionCase({
     id: "6.L1091-1",
     name: "captured-appendix-a-purpose-has-description",
+    scenarios: [
+      { selection: { purpose_code: APPENDIX_A_PURPOSE, purpose_description: OWNER_DESCRIPTION } },
+      TRAINING_SCENARIO,
+    ],
     judge: appendixDescription,
-    missing: "A completed synthetic client request that actually used an Appendix A purpose code.",
+    missing: "A client request, received by the suite's peer, that actually used an Appendix A purpose code.",
     passed: "The observed Appendix A request included a nonblank purpose_description field.",
     failed: "The captured Appendix A request carried the AI training permission without its mandatory description.",
     permitted:
@@ -220,17 +283,20 @@ export const OBSERVED_CLIENT_CONSENT_CASES = [
   observedSelectionCase({
     id: "6.6-4",
     name: "captured-ai-training-permission-has-description",
+    scenarios: [TRAINING_SCENARIO],
     judge: trainingDescription,
-    missing: "A completed synthetic client request that actually carried the AI training processing permission.",
+    missing:
+      "A client request, received by the suite's peer, that actually carried the AI training processing permission.",
     passed: "The observed AI-training request carried a nonblank purpose description.",
     failed: "The observed AI-training request omitted a nonblank purpose description.",
   }),
   observedSelectionCase({
     id: "6.R1057-2",
     name: "captured-constraint-does-not-duplicate-an-equivalent-commitment",
+    scenarios: [{ selection: { retention: { max_duration: "P30D", on_expiry: "delete" } } }],
     judge: structuredCommitment,
     missing:
-      "Captured synthetic retention or access-mode terms with unambiguous equivalent wording, or no free-text commitment.",
+      "Retention or access-mode terms received by the suite's peer with unambiguous equivalent wording, or no free-text commitment.",
     passed: "A captured structured-constraint request carried no free-text commitment.",
     failed: "The captured request repeated its structured retention or access-mode constraint as equivalent free text.",
     advisory:

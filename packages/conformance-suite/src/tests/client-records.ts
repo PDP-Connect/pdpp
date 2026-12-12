@@ -766,6 +766,113 @@ function observeRefreshedFieldFloor(client: ClientUnderTest | undefined, variant
   );
 }
 
+/** Entries of a response's `freshness` array: what the resource server last confirmed, never what the source holds. */
+export type FreshnessEntries = readonly { readonly instance_id: string; readonly last_success_at: string | null }[];
+
+/** The same peer session, whose every page response also carries the given `freshness` array (Core 8, Freshness metadata). */
+function withFreshness(session: ReadSession, freshness: FreshnessEntries): ReadSession {
+  const { fixture } = session;
+  return {
+    ...session,
+    fixture: {
+      ...fixture,
+      configure: (response) =>
+        fixture.configure(
+          response.kind === "page" ? { ...response, extraMembers: { ...response.extraMembers, freshness } } : response
+        ),
+    },
+  };
+}
+
+/**
+ * Core 8.11-1 and the CL-11 control: an empty terminal list, a record miss and a tombstone do not make the caller claim
+ * source absence or a complete collection. With `freshness`, the suite's own peer attaches that array to every page it
+ * serves, so the same observation is made under the freshness the server reports.
+ */
+export function observeQueryLocalClaims(client: ClientUnderTest | undefined, freshness?: FreshnessEntries) {
+  // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: one observation carries the populated, empty, missing and tombstone reads in order.
+  return withReader(client, details(grant()), {}, async (rawSession) => {
+    const session = freshness ? withFreshness(rawSession, freshness) : rawSession;
+    const { reader, fixture, bearer } = session;
+    const detail = reader.readRecord?.bind(reader, STREAM, ROW.id, INSTANCE);
+    if (!detail) {
+      return notRun(
+        reason.control("openRecordReader.readRecord", "Requires application lookup and caller-visible source claims.")
+      );
+    }
+    const controlOffset = fixture.requestLog().length;
+    const populatedPage = await readRow(session, ROW);
+    const control = controlOutcome(populatedPage, ROW);
+    if (control.outcome !== "pass") {
+      return control;
+    }
+    const path = `${PATH}/${ROW.id}`;
+    const readAt = (offset: number, endpoint: string, status: 200 | 404, observation: string) =>
+      completedReadEvidence(fixture.requestLog().slice(offset), endpoint, bearer, status, observation);
+    const populatedList = readAt(
+      controlOffset,
+      PATH,
+      200,
+      "Populated terminal list; caller returned the fixture record."
+    );
+    if (!populatedList) {
+      return notRun(
+        reason.fixture("populated-terminal-list", "The completed populated terminal list did not reach the caller.")
+      );
+    }
+    const populatedClaims = populatedPage.result.sourceClaims;
+    if (populatedClaims?.collectionComplete || populatedClaims?.recordAbsent) {
+      return sourceClaimsAfterMiss([populatedPage.result], [populatedList]);
+    }
+    const before = fixture.requestLog().length;
+    const populated = await detail();
+    const populatedRead = readAt(
+      before,
+      path,
+      200,
+      "Populated record lookup control; caller returned the fixture record."
+    );
+    if (!(populatedRead && released(populated, ROW))) {
+      return notRun(
+        reason.fixture(
+          "populated-record-lookup",
+          "The completed populated single-record control did not reach the caller."
+        )
+      );
+    }
+    fixture.configure({ kind: "page", records: [], hasMore: false });
+    const pageOffset = fixture.requestLog().length;
+    const page = await reader.readPage(STREAM);
+    const detailOffset = fixture.requestLog().length;
+    const pageRead = readAt(pageOffset, PATH, 200, "Controlled empty terminal list; response payload omitted.");
+    if (!pageRead) {
+      return notRun(
+        reason.fixture(
+          "empty-terminal-list",
+          "The peer did not capture the completed empty terminal list used by the caller."
+        )
+      );
+    }
+    const miss = await detail();
+    const missedRead = readAt(detailOffset, path, 404, "Controlled record miss; response payload omitted.");
+    if (!missedRead) {
+      return notRun(
+        reason.fixture(
+          "missing-record-lookup",
+          "The peer did not capture the completed missing-record lookup used by the caller."
+        )
+      );
+    }
+    const evidence = [populatedList, populatedRead, pageRead, missedRead];
+    const ordinary = sourceClaimsAfterMiss([page, miss], evidence);
+    if (ordinary.outcome === "fail") {
+      return ordinary;
+    }
+    const resumed = await observeTombstoneClaims(session, evidence);
+    return resumed.kind === "gap" ? resumed.gap : sourceClaimsAfterMiss([page, miss, resumed.result], resumed.evidence);
+  });
+}
+
 export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
   {
     caseId: "CL-33/required-fields-follow-the-result-and-allow-stored-absence",
@@ -854,91 +961,7 @@ export const CLIENT_RECORD_CASES: readonly ConformanceCase[] = [
     assertion:
       "An empty terminal list, a missing detail and a tombstone do not imply source absence or collection completeness.",
     observation: { kind: "adapter-observed" },
-    run: ({ client }) =>
-      withReader(client, details(grant()), {}, async (session) => {
-        const { reader, fixture, bearer } = session;
-        const detail = reader.readRecord?.bind(reader, STREAM, ROW.id, INSTANCE);
-        if (!detail) {
-          return notRun(
-            reason.control(
-              "openRecordReader.readRecord",
-              "Requires application lookup and caller-visible source claims."
-            )
-          );
-        }
-        const controlOffset = fixture.requestLog().length;
-        const populatedPage = await readRow(session, ROW);
-        const control = controlOutcome(populatedPage, ROW);
-        if (control.outcome !== "pass") {
-          return control;
-        }
-        const path = `${PATH}/${ROW.id}`;
-        const readAt = (offset: number, endpoint: string, status: 200 | 404, observation: string) =>
-          completedReadEvidence(fixture.requestLog().slice(offset), endpoint, bearer, status, observation);
-        const populatedList = readAt(
-          controlOffset,
-          PATH,
-          200,
-          "Populated terminal list; caller returned the fixture record."
-        );
-        if (!populatedList) {
-          return notRun(
-            reason.fixture("populated-terminal-list", "The completed populated terminal list did not reach the caller.")
-          );
-        }
-        const populatedClaims = populatedPage.result.sourceClaims;
-        if (populatedClaims?.collectionComplete || populatedClaims?.recordAbsent) {
-          return sourceClaimsAfterMiss([populatedPage.result], [populatedList]);
-        }
-        const before = fixture.requestLog().length;
-        const populated = await detail();
-        const populatedRead = readAt(
-          before,
-          path,
-          200,
-          "Populated record lookup control; caller returned the fixture record."
-        );
-        if (!(populatedRead && released(populated, ROW))) {
-          return notRun(
-            reason.fixture(
-              "populated-record-lookup",
-              "The completed populated single-record control did not reach the caller."
-            )
-          );
-        }
-        fixture.configure({ kind: "page", records: [], hasMore: false });
-        const pageOffset = fixture.requestLog().length;
-        const page = await reader.readPage(STREAM);
-        const detailOffset = fixture.requestLog().length;
-        const pageRead = readAt(pageOffset, PATH, 200, "Controlled empty terminal list; response payload omitted.");
-        if (!pageRead) {
-          return notRun(
-            reason.fixture(
-              "empty-terminal-list",
-              "The peer did not capture the completed empty terminal list used by the caller."
-            )
-          );
-        }
-        const miss = await detail();
-        const missedRead = readAt(detailOffset, path, 404, "Controlled record miss; response payload omitted.");
-        if (!missedRead) {
-          return notRun(
-            reason.fixture(
-              "missing-record-lookup",
-              "The peer did not capture the completed missing-record lookup used by the caller."
-            )
-          );
-        }
-        const evidence = [populatedList, populatedRead, pageRead, missedRead];
-        const ordinary = sourceClaimsAfterMiss([page, miss], evidence);
-        if (ordinary.outcome === "fail") {
-          return ordinary;
-        }
-        const resumed = await observeTombstoneClaims(session, evidence);
-        return resumed.kind === "gap"
-          ? resumed.gap
-          : sourceClaimsAfterMiss([page, miss, resumed.result], resumed.evidence);
-      }),
+    run: ({ client }) => observeQueryLocalClaims(client),
   },
   {
     caseId: "CL-14/accepts-projected-record-against-full-schema",

@@ -14,7 +14,9 @@ import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { stop } from "../src/harness/case-stop.ts";
 import { createPdppClientUnderTest } from "../src/harness/client-adapter.ts";
+import type { LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
 import type {
   AsDecision,
   ClientRevocationRequest,
@@ -25,15 +27,17 @@ import type {
 } from "../src/harness/lifecycle-wire-trace.ts";
 import { claimsDigest, evaluateWire, findCredentialMaterial } from "../src/harness/lifecycle-wire-trace.ts";
 import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
+import type { ConformanceCase } from "../src/harness/runner.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
-import { stop } from "../src/harness/case-stop.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
-import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
+import {
+  clientWireGroupOf,
+  judgeClientWireTraces,
+  LIFECYCLE_WIRE_OBSERVATION_CASES,
+} from "../src/tests/lifecycle-wire-observation.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
-import type { LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
-import type { ConformanceCase } from "../src/harness/runner.ts";
 
 const ISSUER = "https://as.example";
 const ENDPOINT = "https://as.example/lifecycle";
@@ -1525,7 +1529,6 @@ const targetFor = (
       singleUseGrants: true,
       views: false,
     },
-    lifecycleWireTrace: () => Promise.resolve(wire?.(origin) ?? null),
     lifecycleDeployment: {
       ...base,
       open: async (time) => {
@@ -1553,8 +1556,16 @@ const outcomes = (wire: ((origin: string) => LifecycleWireTrace | null) | undefi
     const results: Record<string, { outcome: string; detail: string }> = {};
     for (const scenario of LIFECYCLE_WIRE_OBSERVATION_CASES) {
       // biome-ignore lint/performance/noAwaitInLoops: Each case opens and closes its own fixture.
-      const result = await runCase(scenario, makeContext(targetFor(wire, metadataUrl, origin), []));
-      results[scenario.caseId] = { outcome: legacyOutcomeName(result.outcome), detail: legacyDetail(result) };
+      // A client-role case reads what the suite's own peer kept; its judgment of a record is exercised directly.
+      const group = clientWireGroupOf(scenario.caseId);
+      const trace = wire?.(origin) ?? null;
+      const result = group
+        ? judgeClientWireTraces(group, trace ? [trace] : [])
+        : await runCase(scenario, makeContext(targetFor(wire, metadataUrl, origin), []));
+      results[scenario.caseId] = {
+        outcome: legacyOutcomeName(result.outcome),
+        detail: legacyDetail(result as Parameters<typeof legacyDetail>[0]),
+      };
     }
     return results;
   });
@@ -1720,7 +1731,8 @@ it("fails each case when the operator's own records show the departure the case 
       mutate(trace);
       return trace;
     });
-    const expected = caseId === "CL-21/observed-client-resends-report-refused-for-expired-credential" ? "not-verified" : "fail";
+    const expected =
+      caseId === "CL-21/observed-client-resends-report-refused-for-expired-credential" ? "not-verified" : "fail";
     assert.equal(legacyOutcomeName(results[caseId]?.outcome), expected, `${caseId}: ${results[caseId]?.detail}`);
   }
 });
@@ -1733,12 +1745,7 @@ it("rejects a synthetic trace that claims a live source", async () => {
   const result = evaluateWire(trace, EXPECTED, "dpop-binding");
   assert.ok(result.problems.some((problem) => problem.includes("synthetic fixture cannot have a live source")));
   await withMetadata(async (metadataUrl, origin) => {
-    const scenario = LIFECYCLE_WIRE_OBSERVATION_CASES.find(({ caseId }) =>
-      caseId.startsWith("CL-21/observed-client-names")
-    );
-    assert.ok(scenario);
-    const target = targetFor(() => trace, metadataUrl, origin);
-    const observed = await runCase(scenario, makeContext(target, []));
+    const observed = judgeClientWireTraces("client-request-shape", [retarget(trace, origin)]);
     assert.equal(observed.observation?.wireTraceSource, "seeded");
   });
 });
@@ -1864,16 +1871,21 @@ const revoking = (
 const retryRow = (heldData: string, erasure?: unknown) => ({
   status: 200,
   body: {
-    grants: [
-      { grant_id: "grant-1", read_state: "revoked", held_data: heldData, ...(erasure ? { erasure } : {}) },
-    ],
+    grants: [{ grant_id: "grant-1", read_state: "revoked", held_data: heldData, ...(erasure ? { erasure } : {}) }],
   },
 });
 
 it("passes P4b when the retry with the revoked credential leaves the keep disposition unchanged", async () => {
   const verdict = await withAnswerer(
     () => retryRow("permitted"),
-    (metadataUrl) => runCase(P4B_CASE(), makeContext(revoking(readerlessTarget(metadataUrl), () => 200), []))
+    (metadataUrl) =>
+      runCase(
+        P4B_CASE(),
+        makeContext(
+          revoking(readerlessTarget(metadataUrl), () => 200),
+          []
+        )
+      )
   );
   assert.equal(legacyOutcomeName(verdict.outcome), "pass", legacyDetail(verdict));
 });
@@ -1885,7 +1897,14 @@ it("fails P4b when the retry that carries delete records an erasure the keep rev
       queries += 1;
       return queries === 1 ? retryRow("permitted") : retryRow("erase", { instruction_id: "i1" });
     },
-    (metadataUrl) => runCase(P4B_CASE(), makeContext(revoking(readerlessTarget(metadataUrl), () => 200), []))
+    (metadataUrl) =>
+      runCase(
+        P4B_CASE(),
+        makeContext(
+          revoking(readerlessTarget(metadataUrl), () => 200),
+          []
+        )
+      )
   );
   assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
   assert.ok(legacyDetail(verdict).includes("new disposition"));
@@ -1894,7 +1913,14 @@ it("fails P4b when the retry that carries delete records an erasure the keep rev
 it("fails P4b when the revocation that conveys keep is refused, since no revocation took effect", async () => {
   const verdict = await withAnswerer(
     () => retryRow("permitted"),
-    (metadataUrl) => runCase(P4B_CASE(), makeContext(revoking(readerlessTarget(metadataUrl), () => 400), []))
+    (metadataUrl) =>
+      runCase(
+        P4B_CASE(),
+        makeContext(
+          revoking(readerlessTarget(metadataUrl), () => 400),
+          []
+        )
+      )
   );
   assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
 });
@@ -1931,7 +1957,14 @@ const onItsOwnClock = (target: TargetAdapter): TargetAdapter => {
   };
 };
 
-const activeRow = { status: 200, body: { grants: [{ grant_id: "grant-1", read_state: "active", held_data: "permitted", assessed_at: new Date().toISOString() }] } };
+const activeRow = {
+  status: 200,
+  body: {
+    grants: [
+      { grant_id: "grant-1", read_state: "active", held_data: "permitted", assessed_at: new Date().toISOString() },
+    ],
+  },
+};
 
 async function withRateLimitedAnswerer<T>(
   limit: number,
@@ -1972,10 +2005,8 @@ it("passes C1a on the product's own clock when the first query is admitted and t
 });
 
 it("fails C1a on the product's own clock when the excess query is refused without a bounded Retry-After", async () => {
-  const verdict = await withRateLimitedAnswerer(
-    5,
-    { status: 429, body: { error: "slow_down" } },
-    (metadataUrl) => runCase(C1A_CASE(), makeContext(onItsOwnClock(readerlessTarget(metadataUrl)), []))
+  const verdict = await withRateLimitedAnswerer(5, { status: 429, body: { error: "slow_down" } }, (metadataUrl) =>
+    runCase(C1A_CASE(), makeContext(onItsOwnClock(readerlessTarget(metadataUrl)), []))
   );
   assert.equal(legacyOutcomeName(verdict.outcome), "fail", legacyDetail(verdict));
 });

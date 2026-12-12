@@ -57,7 +57,6 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   issueMultiInstanceGrant: "suite fixture",
   issueRefreshableGrant: "suite fixture",
   lifecycleDeployment: "deployment",
-  lifecycleWireTrace: "drop: white-box",
   limits: "deployment",
   multiInstanceOwnerNamespaceDisposable: "deployment",
   offerUrlHostedClientIdentity: "clients",

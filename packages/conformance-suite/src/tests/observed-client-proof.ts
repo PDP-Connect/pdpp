@@ -8,8 +8,7 @@ import type {
   ObservedClientEvidenceCheck,
 } from "../harness/families/held-data.ts";
 import type { FamilyCase } from "../harness/runner.ts";
-import type { AssertionOutcome, Evidence } from "../report/result.ts";
-import { recordedExample, sampledPass } from "../report/tested-example.ts";
+import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { profileEvidenceVerifier } from "./profile-evidence-verifier.ts";
@@ -66,7 +65,7 @@ function isolatedValueChange(control: NonNullable<ReturnType<typeof readback>>, 
 }
 
 /** The independent profile verifier checks the source item offline. This case does not exercise composed mapping. */
-async function capturedProofDecision(capture: ObservedClientEvidenceCheck): Promise<boolean | undefined> {
+export async function capturedProofDecision(capture: ObservedClientEvidenceCheck): Promise<boolean | undefined> {
   const { audience, attesterPublicKey } = capture;
   if (
     capture.origin !== "synthetic-fixture" ||
@@ -96,50 +95,23 @@ async function capturedProofDecision(capture: ObservedClientEvidenceCheck): Prom
   }
 }
 
-function observedStatus(): Evidence {
-  return {
-    request: { method: "GET", url: "/v1/streams/*/records/*", headers: {} },
-    response: { status: 200, headers: {}, body: "<synthetic record and proof omitted>" },
-  };
-}
-
 export const OBSERVED_CLIENT_PROOF_CASES: readonly FamilyCase<"heldData">[] = [
   {
     caseId,
     family: "heldData",
     requirements: [requirementRecord("4.7-35")],
-    async run({ observedEvidenceChecks }): Promise<AssertionOutcome> {
-      const outcomes = await Promise.all((observedEvidenceChecks ?? []).map(capturedProofDecision));
-      const source = "Independent pinned synthetic verifier and captured client outputs";
-      if (outcomes.includes(false)) {
-        const detail =
-          "The client credited an evidence item after a single covered value changed and the pinned verifier rejected its proof.";
-        return { outcome: "fail", detail, evidence: [{ source, observation: detail }] };
-      }
-      if (!outcomes.includes(true)) {
-        const text =
-          "A positive synthetic pinned-profile control accepted by the client and a matched read of the same record changing only its covered value, with client readbacks of both verification decisions.";
-        return {
-          outcome: "not-run",
-          reason: observedEvidenceChecks
-            ? reason.fixture("synthetic-profile-controls", text)
-            : reason.control("observedEvidenceChecks", text),
-        };
-      }
-      const assertion =
-        "The captured client credited the valid control and did not credit the same proof after its covered value changed.";
-      const example = recordedExample({ caseId, assertion, evidence: [observedStatus(), observedStatus()] });
+    // biome-ignore lint/suspicious/useAwait: the case judges nothing until a driver for the client's trust anchor exists.
+    async run(): Promise<AssertionOutcome> {
+      // The judgment (`capturedProofDecision`) needs the client to verify under the suite's pinned attester key and
+      // audience. That key is the client's own configuration, held inside the client, so the suite's peers cannot set
+      // it and a target-supplied observation may not stand in for the read. Until the client role has a way for the
+      // suite to hand a client its trust anchor, this stays Not run; no target-supplied record can decide it.
       return {
-        outcome: "pass",
-        evidence: [
-          { source, observation: assertion },
-          {
-            source: "Scope",
-            observation:
-              "This sample judges reliance on a changed covered value, not the verifier's implementation or every authenticated component.",
-          },
-        ],
-        ...(example && sampledPass([example])),
+        outcome: "not-run",
+        reason: reason.control(
+          "clientEvidenceTrustAnchor",
+          "The client verifying under the suite's pinned attester key and audience, which is configuration inside the client that the suite's peers cannot set or read from outside."
+        ),
       };
     },
   },

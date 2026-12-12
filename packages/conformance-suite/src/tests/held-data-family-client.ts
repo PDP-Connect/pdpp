@@ -7,13 +7,14 @@ import { isDeepStrictEqual } from "node:util";
 import type { ClientRequest, SyncRecord } from "../harness/client-adapter.ts";
 import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { ConformanceCase, FamilyCase } from "../harness/runner.ts";
-import { notRun } from "../harness/runner.ts";
+import { pass } from "../harness/runner.ts";
 import type { AssertionEvidence } from "../report/result.ts";
-import { INPUT, reason } from "../report/verdict.ts";
+import { reason } from "../report/verdict.ts";
 import { CLIENT_CASES } from "./client.ts";
 import { CLIENT_DISCONNECT_FAMILY_CASES, CLIENT_DISCONNECT_OFFER_CASE } from "./client-disconnect.ts";
 import { cursorContext, requestAfter, sameObservedGrant } from "./client-observation.ts";
-import { HOSTED_PROVENANCE_SOURCE } from "./client-records.ts";
+import type { FreshnessEntries } from "./client-records.ts";
+import { HOSTED_PROVENANCE_SOURCE, INSTANCE, observeQueryLocalClaims } from "./client-records.ts";
 import { finishHeldDataScenario } from "./held-data.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
@@ -232,6 +233,16 @@ const ordinaryReadReplaces: FamilyCase<"heldData"> = {
   },
 };
 
+/** Freshness as the server reports it at the hour boundary the response was built in, then long ago, then never. */
+const contrastingFreshness = (): readonly FreshnessEntries[] => [
+  [{ instance_id: INSTANCE, last_success_at: new Date(Math.floor(Date.now() / HOUR_MS) * HOUR_MS).toISOString() }],
+  [
+    { instance_id: INSTANCE, last_success_at: "2020-01-01T00:00:00.000Z" },
+    { instance_id: "instance-never-collected", last_success_at: null },
+  ],
+];
+const HOUR_MS = 3_600_000;
+
 const absenceControl = legacy("CL-11/empty-results-and-record-misses-stay-query-local");
 const sourceAbsenceCase = legacyFamilyCase({
   requirements: heldDataRecords("8.11-1"),
@@ -242,15 +253,21 @@ const sourceAbsenceCase = legacyFamilyCase({
     observation: { kind: "adapter-observed" },
     async run(context) {
       const control = await absenceControl.run(context);
-      return control.outcome === "pass"
-        ? notRun(
-            reason.input(
-              INPUT.capability("contrasting-freshness"),
-              "The caller's claims under contrasting freshness. The decoder covered the populated and empty terminal lists, record miss and tombstone."
-            ),
-            control.evidence
-          )
-        : control;
+      if (control.outcome !== "pass") {
+        return control;
+      }
+      // The suite's own peer serves the same terminal list, miss and tombstone under contrasting freshness: one
+      // instance last confirmed recently, one long ago and one never. The caller's claims must not follow either.
+      const evidence = [...(control.evidence ?? [])];
+      for (const freshness of contrastingFreshness()) {
+        // biome-ignore lint/performance/noAwaitInLoops: each contrast is its own peer session.
+        const observed = await observeQueryLocalClaims(context.client, freshness);
+        if (observed.outcome !== "pass") {
+          return observed;
+        }
+        evidence.push(...(observed.evidence ?? []));
+      }
+      return pass(evidence);
     },
   },
 });

@@ -36,8 +36,8 @@ test("the client self-test claims only the client role and supplies the stand-in
     assert.deepEqual(adapter.roles, ["client"]);
     assert.equal(typeof adapter.clientUnderTest.openRecordReader, "function");
     assert.equal(adapter.clientUnderTest.surfacesPeerOutcome, true);
-    // A hook the stand-in does not implement stays absent, so its cases read not run and name it.
-    assert.equal(adapter.clientUnderTest.lifecycleWireTrace, undefined);
+    // A client action the stand-in does not implement stays absent, so the cases that need it read not run and name it.
+    assert.equal(adapter.clientUnderTest.disconnectAtApi, undefined);
     return Promise.resolve();
   });
 });
@@ -65,15 +65,40 @@ test("a held-data family case runs against the target's stand-in and passes", as
   });
 });
 
-test("a case that needs the lifecycle wire trace stays not run and names it", async () => {
+const lifecycleCase = (suffix: string) => {
+  const testCase = LIFECYCLE_WIRE_OBSERVATION_CASES.find(({ caseId }) => caseId === `CL-21/${suffix}`);
+  assert.ok(testCase, suffix);
+  return testCase;
+};
+
+test("lifecycle duties are judged from the requests the suite's own authorization server received", async () => {
   await withTarget(async (adapter) => {
-    const testCase = LIFECYCLE_WIRE_OBSERVATION_CASES.find(
-      ({ caseId }) => caseId === "CL-21/observed-client-assertion-audience"
-    );
-    assert.ok(testCase);
-    const result = await runCase(testCase, { ...makeContext(adapter, []), client: adapter.clientUnderTest });
-    assert.equal(result.outcome, "not-run");
-    assert.ok(JSON.stringify(result).includes("lifecycleWireTrace"));
+    const context = { ...makeContext(adapter, []), client: adapter.clientUnderTest };
+    const grants = await runCase(lifecycleCase("observed-client-names-grants-as-lifecycle-requires"), context);
+    assert.equal(legacyOutcomeName(grants.outcome), "pass", JSON.stringify(grants));
+    assert.equal(grants.observation?.kind, "adapter-observed");
+    // The stand-in authenticates with HTTP Basic and sends no JWT assertion, so the assertion duties are not exercised.
+    const audience = await runCase(lifecycleCase("observed-client-assertion-audience"), context);
+    assert.equal(audience.outcome, "not-run");
+    assert.ok(JSON.stringify(audience).includes("assertion audience"));
+  });
+});
+
+test("a client that names two grants in one lifecycle request fails the duty from the suite's own record", async () => {
+  await withTarget(async (adapter) => {
+    const context = { ...makeContext(adapter, []), client: adapter.clientUnderTest };
+    const result = await runCase(lifecycleCase("observed-client-names-grants-as-lifecycle-requires"), context);
+    assert.equal(legacyOutcomeName(result.outcome), "fail", JSON.stringify(result));
+  }, "self-test-client-faulty:request-construction");
+});
+
+test("no hook on the target can supply a lifecycle observation for the client role", async () => {
+  await withTarget(async (adapter) => {
+    // A target that hands over a trace is ignored: the case reads what its own peer received.
+    const supplied = { ...adapter.clientUnderTest, lifecycleWireTrace: () => Promise.resolve(null) };
+    const context = { ...makeContext(adapter, []), client: supplied };
+    const result = await runCase(lifecycleCase("observed-client-names-grants-as-lifecycle-requires"), context);
+    assert.equal(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result));
   });
 });
 

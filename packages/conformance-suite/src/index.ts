@@ -134,7 +134,6 @@ export type {
   HeldDataClientOptions,
   HeldDataFamily,
   ObservedClientEvidenceCheck,
-  ObservedClientSelectionExchange,
 } from "./harness/families/held-data.ts";
 export { HELD_DATA_FAULTS, HELD_DATA_STAND_IN_LIMIT } from "./harness/families/held-data.ts";
 export type {

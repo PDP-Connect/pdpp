@@ -11,10 +11,12 @@ import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { registeredFamilyCaseList, registeredFamilyCases } from "../src/tests/family-registry.ts";
+import { capturedProofDecision } from "../src/tests/observed-client-proof.ts";
 import { createProfileAttester } from "../src/tests/profile-evidence-attester.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyRecord } from "./legacy-record-kit.ts";
+import { peerFamilyReceiving } from "./peer-selection-kit.ts";
 
 const LOCAL_EQUIVALENT = /local-equivalent/u;
 const RESOURCES_FAMILY = /The resources family/u;
@@ -54,14 +56,7 @@ function authored(terms: Readonly<Record<string, unknown>>) {
     }).toString(),
     responseStatus: 201,
   };
-  return {
-    kind: "heldData",
-    limits: [],
-    openClient: () => {
-      throw new Error("These observations must never open a client.");
-    },
-    observedSelectionExchanges: [{ origin: "synthetic-fixture", request }],
-  } as const;
+  return peerFamilyReceiving(request);
 }
 
 test("the Appendix A description is decided from the sent authorization detail, not a maker statement", async () => {
@@ -328,40 +323,32 @@ function capturedClientProof(sampleAccepted: boolean, positiveReadback = true, d
     },
   });
   return {
-    ...authored({}),
-    observedEvidenceChecks: [
-      {
-        origin: "synthetic-fixture",
-        profileSha256: EVIDENCE_PROFILE_V1.sha256,
-        audience: AUDIENCE,
-        attesterPublicKey: attester.publicKey,
-        control: capture(original, positiveReadback),
-        sample: capture(changed, sampleAccepted, differentInstance ? "synthetic-other-instance" : AUDIENCE.instance),
-      },
-    ],
+    origin: "synthetic-fixture",
+    profileSha256: EVIDENCE_PROFILE_V1.sha256,
+    audience: AUDIENCE,
+    attesterPublicKey: attester.publicKey,
+    control: capture(original, positiveReadback),
+    sample: capture(changed, sampleAccepted, differentInstance ? "synthetic-other-instance" : AUDIENCE.instance),
   } as const;
 }
 
-const PINNED_CONTROL = /control|positive|fixture|same record/iu;
-
-test("the client evidence requirement fails on observed reliance after a covered value no longer authenticates", async () => {
-  const result = await assessed("4.7-35", { heldData: capturedClientProof(true) });
-  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "fail");
-  assert.equal(result?.state, "selected");
-  assert.ok(!JSON.stringify(result).includes(PROBE_EVIDENCE));
+test("the client evidence oracle fails observed reliance after a covered value no longer authenticates", async () => {
+  assert.equal(await capturedProofDecision(capturedClientProof(true)), false);
 });
 
-test("the client evidence requirement credits a genuine pinned covered-value control, not verification internals", async () => {
-  const result = await assessed("4.7-35", { heldData: capturedClientProof(false) });
-  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "pass");
-  assert.equal(result?.state, "selected");
+test("the client evidence oracle credits a genuine pinned covered-value control, not verification internals", async () => {
+  assert.equal(await capturedProofDecision(capturedClientProof(false)), true);
 });
 
 test("a client ignoring both proof arms or reading another context does not earn verification credit", async () => {
-  const withoutPositive = await assessed("4.7-35", { heldData: capturedClientProof(false, false) });
-  const wrongInstance = await assessed("4.7-35", { heldData: capturedClientProof(false, true, true) });
-  for (const result of [withoutPositive, wrongInstance]) {
-    assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "not-verified");
-    assert.match(legacyRecord(result).missingInputs[0] ?? "", PINNED_CONTROL);
-  }
+  assert.equal(await capturedProofDecision(capturedClientProof(false, false)), undefined);
+  assert.equal(await capturedProofDecision(capturedClientProof(false, true, true)), undefined);
+});
+
+test("the client evidence record stays Not run: the suite cannot hand a client its pinned key, and no supplied capture decides", async () => {
+  // A family that carries captures is ignored; the case drives nothing it can read from outside the client.
+  const supplied = { ...authored({}), observedEvidenceChecks: [capturedClientProof(true)] };
+  const result = await assessed("4.7-35", { heldData: supplied });
+  assert.equal(legacyOutcomeName(legacyRecord(result).outcome), "not-verified");
+  assert.match(JSON.stringify(result), /clientEvidenceTrustAnchor/u);
 });

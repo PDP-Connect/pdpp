@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { DATA_ACCESS } from "../src/harness/client-selection.ts";
 import { FIXTURE_AS_PATHS } from "../src/harness/evidence-routes.ts";
 import { OBSERVED_CLIENT_CONSENT_CASES } from "../src/tests/observed-client-consent.ts";
+import { peerFamilyReceiving } from "./peer-selection-kit.ts";
 
 const appendixPurpose = "https://pdpp.dev/purpose/research";
 const training = "https://pdpp.dev/processing/ai_training";
@@ -13,22 +14,15 @@ const training = "https://pdpp.dev/processing/ai_training";
 async function judge(id: string, detail: Record<string, unknown>, responseStatus = 200) {
   const testCase = OBSERVED_CLIENT_CONSENT_CASES.find(({ caseId }) => caseId.startsWith(`${id}/`));
   assert.ok(testCase);
-  const input = {
-    observedSelectionExchanges: [
-      {
-        origin: "synthetic-fixture",
-        request: {
-          method: "POST",
-          path: FIXTURE_AS_PATHS.par,
-          responseStatus,
-          rawBody: new URLSearchParams({
-            authorization_details: JSON.stringify([{ type: DATA_ACCESS, ...detail }]),
-          }).toString(),
-        },
-      },
-    ],
-  } as unknown as Parameters<typeof testCase.run>[0];
-  const result = await testCase.run(input);
+  const family = peerFamilyReceiving({
+    method: "POST",
+    path: FIXTURE_AS_PATHS.par,
+    responseStatus,
+    rawBody: new URLSearchParams({
+      authorization_details: JSON.stringify([{ type: DATA_ACCESS, ...detail }]),
+    }).toString(),
+  });
+  const result = await testCase.run(family);
   if (!("outcome" in result)) {
     throw new Error(`${id} returned per-record outcomes`);
   }

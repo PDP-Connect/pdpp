@@ -19,9 +19,12 @@ record	cases	fails_on_a_fault	fails_on	unrun_on
 6.15-15	6.15-15/job-sufficiency-depends-on-returned-records	yes	interpretation	
 6.6-1	CL-27/custom-purpose-request-includes-owner-description	yes	request-construction	source-kind
 6.6-1-y	CL-27/custom-purpose-request-includes-owner-description	cannot fail		request-construction;source-kind
+6.6-4	6.6-4/captured-ai-training-permission-has-description	yes	request-construction	
 6.7-4	CL-8/unrecognized-source-kind-is-not-normalised	cannot fail		request-construction;source-kind
 6.8-4	CL-18/unadvertised-permission-not-requested	yes	request-construction	source-kind
+6.L1091-1	6.L1091-1/captured-appendix-a-purpose-has-description	cannot fail		request-construction
 6.L1091-1-m	CL-27/custom-purpose-request-includes-owner-description	yes	request-construction	source-kind
+6.R1057-2	6.R1057-2/captured-constraint-does-not-duplicate-an-equivalent-commitment	cannot fail		
 7-1597-0	CL-20/first-use-requires-a-positive-assessment	yes	reconciliation	
 7-1599-0	CL-21/C1-reconciliation-while-holding	yes	reconciliation	
 7-1608-5	CL-21/C1a-resumed-client-tries-before-ordinary-use	cannot fail		receipts-and-clocks;reconciliation
@@ -40,6 +43,8 @@ record	cases	fails_on_a_fault	fails_on	unrun_on
 7.18-17	CL-23/C9-retention-record-and-report-allowed;CL-23/C9-retention-record-and-report-legally-prohibited;CL-23/C9-retention-record-and-report-no-current-authentication	yes	erasure-and-retention;receipts-and-clocks	
 7.18-18	CL-26/instruction-record-matches-observed-events-and-parties	yes	receipts-and-clocks	disclosure;erasure-and-retention
 7.18-9	CL-22/records-first-authenticated-lifecycle-receipt;CL-22/records-owner-delete-as-first-receipt	yes	receipts-and-clocks	
+7.21-3	CL-21/observed-client-names-grants-as-lifecycle-requires	yes	request-construction	
+7.21-4	CL-21/observed-client-names-grants-as-lifecycle-requires	yes	request-construction	
 7.22-2	CL-21/observed-client-recovery-request-carries-only-the-recovery-detail	cannot fail		request-construction;source-kind
 7.22-2b	CL-21/observed-client-recovery-request-carries-only-the-recovery-detail	cannot fail		request-construction;source-kind
 7.24-5	CL-6/C6-retention-from-first-acquisition	yes	erasure-and-retention	
@@ -47,6 +52,7 @@ record	cases	fails_on_a_fault	fails_on	unrun_on
 7.3-6	CL-13/disclosure-requests-follow-the-issued-result	yes	grant-scope	
 7.3-7	CL-13/authorization-is-not-inferred-from-token-syntax	yes	grant-scope	
 7.3-8	CL-13/uninterpretable-grant-prevents-disclosure-request	yes	grant-scope	
+8.11-1	CL-11/absence-and-completeness-stay-query-local	yes	interpretation	
 8.12-1	CL-3/forwards-cursors-as-opaque-values	yes	sync-state	
 8.12-13	CL-5/full-resync-after-cursor-expired	yes	sync-state	
 8.16-1	CL-7/unknown-error-code-keeps-http-status-authoritative	yes	refusal-handling	
@@ -59,11 +65,11 @@ record	cases	fails_on_a_fault	fails_on	unrun_on
 8.17-3	CL-32/pins-http-version-on-record-read;CL-32/pins-http-version-through-sync-pagination;CL-32/sends-one-version-field-line-and-none-in-a-trailer;CL-32/pins-http-version-on-every-core-read-operation;CL-32/pins-http-version-on-a-retry-after-a-failure	yes	http-version	
 8.17-6	CL-32/pins-http-version-on-record-read;CL-32/pins-http-version-through-sync-pagination;CL-32/pins-http-version-on-every-core-read-operation;CL-32/pins-http-version-on-a-retry-after-a-failure	yes	http-version	
 8.4-2	CL-12/requests-detail-type-only-after-metadata-establishes-support	yes	request-construction	source-kind
-8.5-10	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant	yes	wrong-issuer	
+8.5-10	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant	yes	wrong-issuer	request-construction
 8.5-6	8.5-6/metadata-is-obtained-without-version-negotiation	yes	http-version	
 8.5-7	CL-32/version-looking-query-base-does-not-select-the-http-contract	cannot fail		http-version
 8.6-1	CL-15/ignores-list-and-record-response-extensions	yes	sync-state;unknown-members	
-8.L2054d	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant	yes	wrong-issuer	
+8.L2054d	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant	yes	wrong-issuer	request-construction
 8.L2232b	8.L2232-1/client-branches-on-warning-code-not-message-text	cannot fail		interpretation
 8.L2247c	CL-3/continuation-keeps-the-context-of-its-cursor	yes	sync-state	
 8.L2402a	CL-7/unknown-error-code-keeps-http-status-authoritative;CL-7/status-incompatible-code-does-not-override-status;CL-7/unknown-error-code-preserves-bearer-challenge;CL-7/redirect-status-and-location-stay-authoritative;CL-7/retry-after-stays-authoritative	yes	refusal-handling	
@@ -127,7 +133,7 @@ CL-25a	CL-25/disconnect-offer-states-and-offers-unselected-choices	yes	disconnec
 CL-25b	CL-25/P4-client-deletion-starts-while-as-unreachable	yes	erasure-and-retention;receipts-and-clocks	
 CL-26a	CL-26/C4-instruction-record-holds-times-parties-and-no-data	yes	receipts-and-clocks	disclosure;erasure-and-retention
 CL-27	CL-27/custom-purpose-request-includes-owner-description	yes	request-construction	source-kind
-CL-28	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant	yes	wrong-issuer	
+CL-28	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant	yes	wrong-issuer	request-construction
 CL-29	CL-29/O1-independent-record-blocked;CL-30/O2-independent-summary-blocked;CL-30/O2-independent-score-blocked;CL-30/O2-independent-embedding-blocked;CL-30/O2-independent-shared-link-blocked;CL-30/O2-independent-tool-call-blocked;CL-31/O3-expired-keep-confers-no-disclosure;CL-31/O3-single-use-closed-confers-no-disclosure;CL-31/O3-active-confers-no-disclosure;CL-31/O3-fresh-assessment-confers-no-disclosure;CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure;CL-31/O9-non-identifiability-confers-no-disclosure	cannot fail		disclosure;erasure-and-retention
 CL-30a	CL-30/O2-independent-summary-blocked;CL-30/O2-independent-score-blocked;CL-30/O2-independent-embedding-blocked;CL-30/O2-independent-shared-link-blocked;CL-30/O2-independent-tool-call-blocked	cannot fail		disclosure
 CL-30b	CL-30/O5-independent-reuse-is-not-processor-use	cannot fail		disclosure

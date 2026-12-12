@@ -39,12 +39,6 @@ export interface HeldDataClient extends ClientUnderTest {
 
 export type HeldDataControls = FamilyControls;
 
-/** A previously recorded, synthetic authorization selection. Supply no production owner data or credentials. */
-export interface ObservedClientSelectionExchange {
-  readonly origin: "synthetic-fixture";
-  readonly request: Pick<ClientRequest, "method" | "path" | "queryString" | "rawBody" | "responseStatus">;
-}
-
 /** The synthetic peer's completed read and the client output observed for that same record. */
 export interface CapturedSyntheticClientEvidenceRead {
   readonly disposition: {
@@ -67,10 +61,6 @@ export interface ObservedClientEvidenceCheck {
 }
 
 export interface HeldDataFamily extends ConformanceFamily<"heldData", HeldDataControls> {
-  /** Offline fixture proof observations; do not supply customer, owner or deployment records. */
-  readonly observedEvidenceChecks?: readonly ObservedClientEvidenceCheck[];
-  /** Offline peer receipts; these observations never open the target or send an authorization request. */
-  readonly observedSelectionExchanges?: readonly ObservedClientSelectionExchange[];
   /** A fresh client with its own peer fixture. The caller closes it with `client.fixture.close()`. */
   openClient: (options?: HeldDataClientOptions) => Promise<HeldDataClient>;
 }

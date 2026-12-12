@@ -36,7 +36,6 @@ import type { HeldDataDeployment } from "./held-data-deployment.ts";
 import type { InProcessResponse, PdppResponse } from "./http.ts";
 import type { CapturedRequest } from "./http-evidence-shape.ts";
 import type { LifecycleDeployment } from "./lifecycle-deployment.ts";
-import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { LiveUpstreamScopeEvidence } from "./live-upstream-scope.ts";
 import type { OperatorHttpFixture } from "./operator-http.ts";
 import type { OwnerDeleteTranscript } from "./owner-delete-transcript.ts";
@@ -1625,12 +1624,6 @@ export interface TargetAdapter {
    */
   issueRefreshableGrant?: (request: GrantRequest) => Promise<RefreshableGrant | null>;
   readonly lifecycleDeployment?: LifecycleDeployment;
-  /**
-   * Passive, sanitized lifecycle records of the operator's own client and AS.
-   * Reading them sends nothing. A client-only adapter may supply them on
-   * `ClientUnderTest` instead.
-   */
-  readonly lifecycleWireTrace?: () => Promise<LifecycleWireTrace | null>;
 
   /**
    * Scope limits that hold for the whole subject, whichever cases run, in plain public words. The

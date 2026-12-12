@@ -4,9 +4,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import type { AuthorizationFault } from "../src/harness/families/authorization.ts";
-import type { HeldDataFamily } from "../src/harness/families/held-data.ts";
 import { FIXTURE_AS_PATHS } from "../src/harness/evidence-routes.ts";
+import type { AuthorizationFault } from "../src/harness/families/authorization.ts";
 import { renderReview } from "../src/harness/standins/authorization-review.ts";
 import { requirementRecordProblems } from "../src/requirements/record-check.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
@@ -18,6 +17,7 @@ import {
   requesterNotice,
   unverifiedIndicator,
 } from "../src/tests/requester-presentation-evidence.ts";
+import { peerFamilyReceiving } from "./peer-selection-kit.ts";
 
 const clientId = "synthetic-client";
 const links = {
@@ -27,11 +27,18 @@ const links = {
 
 function render(display?: Readonly<Record<string, string>>, fault?: AuthorizationFault) {
   const input = display ? new URLSearchParams({ client_display: JSON.stringify(display) }) : new URLSearchParams();
-  return renderReview(input, clientId, {
-    streams: [],
-    access_mode: "continuous",
-    purpose_code: "https://pdpp.dev/purpose/personalization",
-  }, {}, { language: "en" }, fault);
+  return renderReview(
+    input,
+    clientId,
+    {
+      streams: [],
+      access_mode: "continuous",
+      purpose_code: "https://pdpp.dev/purpose/personalization",
+    },
+    {},
+    { language: "en" },
+    fault
+  );
 }
 
 const uiCases = {
@@ -39,7 +46,10 @@ const uiCases = {
   "6.1-12": (fault?: AuthorizationFault) => requesterNotice(render(undefined, fault)),
   "6.L1032-1": (fault?: AuthorizationFault) => unverifiedIndicator(render(undefined, fault)),
   "6.L1034-1": (fault?: AuthorizationFault) =>
-    requesterMonograms([[render({ name: "J" }, fault), "J"], [render({ name: "M" }, fault), "M"]]),
+    requesterMonograms([
+      [render({ name: "J" }, fault), "J"],
+      [render({ name: "M" }, fault), "M"],
+    ]),
 } as const;
 
 test("every retyped record still passes the pinned record checker", async () => {
@@ -81,7 +91,10 @@ test("Core 1031 obligation 3 is judged in two halves: the page links are a SHOUL
   // The other direction: a link the page presented must be in the grant. A grant that dropped or changed it fails.
   assert.equal(requesterGrantLinks(withBoth, {}, links).outcome, "fail");
   assert.equal(requesterGrantLinks(withBoth, { policy_uri: links.policy_uri }, links).outcome, "fail");
-  assert.equal(requesterGrantLinks(withBoth, { ...links, policy_uri: `${links.policy_uri}/other` }, links).outcome, "fail");
+  assert.equal(
+    requesterGrantLinks(withBoth, { ...links, policy_uri: `${links.policy_uri}/other` }, links).outcome,
+    "fail"
+  );
   // No issued grant: undecided.
   assert.equal(requesterGrantLinks(withBoth, undefined, links).outcome, "not-run");
 });
@@ -94,28 +107,30 @@ test("missing or uninterpretable captures cannot turn into a Pass or a guessed f
   assert.equal(requesterLinks(noCapture, links).outcome, "not-run");
   assert.equal(requesterNotice(unrecognized).outcome, "not-run");
   assert.equal(unverifiedIndicator(hidden).outcome, "not-run");
-  assert.equal(requesterMonograms([[render({ name: "J" }), "J"], [noCapture, "M"]]).outcome, "not-run");
+  assert.equal(
+    requesterMonograms([
+      [render({ name: "J" }), "J"],
+      [noCapture, "M"],
+    ]).outcome,
+    "not-run"
+  );
 });
 
-const training = OBSERVED_CLIENT_CONSENT_CASES.find(({ caseId }) =>
-  caseId === "6.6-4/captured-ai-training-permission-has-description"
+const training = OBSERVED_CLIENT_CONSENT_CASES.find(
+  ({ caseId }) => caseId === "6.6-4/captured-ai-training-permission-has-description"
 );
 assert.ok(training);
 const trainingCase = training;
 
 function recordedSelection(detail: Readonly<Record<string, unknown>>) {
-  const exchange = {
-    origin: "synthetic-fixture",
-    request: {
-      method: "POST",
-      path: FIXTURE_AS_PATHS.par,
-      rawBody: new URLSearchParams({ authorization_details: JSON.stringify([detail]) }).toString(),
-      responseStatus: 400,
-    },
-  } as const;
+  const request = {
+    method: "POST",
+    path: FIXTURE_AS_PATHS.par,
+    rawBody: new URLSearchParams({ authorization_details: JSON.stringify([detail]) }).toString(),
+    responseStatus: 400,
+  };
   // This is an inert peer receipt, not a feature advertisement, new permission, or an accepted request.
-  const family = { observedSelectionExchanges: [exchange] } as unknown as HeldDataFamily;
-  return trainingCase.run(family);
+  return trainingCase.run(peerFamilyReceiving(request));
 }
 
 test("the client training checker discriminates captured permission, distinct purpose code, and missing description", async () => {
@@ -127,5 +142,8 @@ test("the client training checker discriminates captured permission, distinct pu
     recordedSelection({ ...request, purpose_description: " " }),
     recordedSelection(ordinary),
   ]);
-  assert.deepEqual(results.map((result) => ("outcome" in result ? result.outcome : undefined)), ["pass", "fail", "fail", "not-run"]);
+  assert.deepEqual(
+    results.map((result) => ("outcome" in result ? result.outcome : undefined)),
+    ["pass", "fail", "fail", "not-run"]
+  );
 });
