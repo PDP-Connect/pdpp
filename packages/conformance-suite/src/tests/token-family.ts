@@ -13,7 +13,7 @@ import type {
   TokenOwnerChoice,
   TokenRoute,
 } from "../harness/families/tokens.ts";
-import { type OwnerConnectionListReceipt, TokenFamilyCapture } from "../harness/families/tokens.ts";
+import { TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision, request } from "../harness/http.ts";
@@ -4215,40 +4215,38 @@ export function issuedIntrospectionGrantMatches(
 const OWNER_BINDING_KEYS = ["instance_id", "rs_instance", "source_id"] as const;
 
 /**
- * The connection ids in the product's answer to the owner connection list for `sourceId`, decoded here from the body
- * the product sent. Undefined unless the receipt is that route for that source, answered 200, and its body is a
- * `connections` array of objects each with a string `connection_id`, non-empty and distinct.
+ * The suite's own request for the owner connection list for `sourceId`, made with the owner token, and the connection
+ * ids decoded from the product's answer. Undefined unless the answer is 200 and its body is a `connections` array of
+ * objects each with a string `connection_id`, non-empty and distinct.
  */
-export function ownerListedConnections(receipt: OwnerConnectionListReceipt | undefined, sourceId: string): string[] | undefined {
-  if (!receipt || receipt.status !== 200) {
-    return undefined;
-  }
+export async function ownerListedConnections(
+  capture: TokenFamilyCapture,
+  baseUrl: string,
+  token: string,
+  sourceId: string
+): Promise<string[] | undefined> {
   let url: URL;
   try {
-    url = new URL(receipt.url);
+    url = new URL(`pdpp/connections?${new URLSearchParams({ source_id: sourceId })}`, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
   } catch {
     return undefined;
   }
-  if (!url.pathname.endsWith("/pdpp/connections") || url.searchParams.get("source_id") !== sourceId) {
-    return undefined;
-  }
-  let body: unknown;
-  try {
-    body = JSON.parse(receipt.body);
-  } catch {
-    return undefined;
-  }
+  const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } }).catch(() => undefined);
+  const body: unknown = response ? await response.json().catch(() => undefined) : undefined;
   const connections = typeof body === "object" && body !== null ? (body as Record<string, unknown>).connections : undefined;
-  if (!Array.isArray(connections)) {
-    return undefined;
-  }
-  const ids = connections.map((entry) =>
-    typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>).connection_id : undefined
-  );
-  if (ids.length === 0 || !ids.every((id): id is string => typeof id === "string" && id !== "") || new Set(ids).size !== ids.length) {
-    return undefined;
-  }
-  return ids as string[];
+  const ids = Array.isArray(connections)
+    ? connections.map((entry) =>
+        typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>).connection_id : undefined
+      )
+    : undefined;
+  const valid =
+    response?.status === 200 &&
+    ids !== undefined &&
+    ids.length > 0 &&
+    ids.every((id): id is string => typeof id === "string" && id !== "") &&
+    new Set(ids).size === ids.length;
+  capture.ownerConnectionList(response?.status, valid, ids?.length);
+  return valid ? (ids as string[]) : undefined;
 }
 
 /**
@@ -4256,7 +4254,7 @@ export function ownerListedConnections(receipt: OwnerConnectionListReceipt | und
  * `{ source_id, instance_id, rs_instance }` entry for each instance in the owner's connection scope, named by the
  * owner's own handle. The comparison list comes from an owner route other than introspection.
  */
-async function ownerScopeObservation(family: TokenLifecycleFamily): Promise<{
+async function ownerScopeObservation(family: TokenLifecycleFamily, capture: TokenFamilyCapture): Promise<{
   readonly bindings: AssertionOutcome;
   readonly context: AssertionOutcome;
 }> {
@@ -4279,7 +4277,7 @@ async function ownerScopeObservation(family: TokenLifecycleFamily): Promise<{
     const absent = unresolved(source, "An active, decoded introspection response for the owner token");
     return { bindings: absent, context: absent };
   }
-  const listed = ownerListedConnections(scope.connectionList, scope.sourceId);
+  const listed = await ownerListedConnections(capture, scope.baseUrl, scope.token, scope.sourceId);
   if (listed === undefined) {
     const need: AssertionOutcome = {
       outcome: "not-run",
@@ -4340,7 +4338,7 @@ const introspectionMembers = defineCase(
         ? observed(source, matches, success, failure)
         : unresolved(source, "A decoded introspection response for the issued token");
     const ROUTE = ["Token introspection"] as const;
-    const ownerScope = await ownerScopeObservation(family);
+    const ownerScope = await ownerScopeObservation(family, capture);
     // These two Core records describe the same client-facing duty (lines 2014 and 2534).
     const clientBindings = capture.attach(await bindingsToClient(family, granted), "case", ROUTE);
     return {
