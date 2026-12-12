@@ -25,6 +25,7 @@ import type {
 } from "../harness/selection-fixture.ts";
 import { SELECTION_FIXTURE as FIXTURE } from "../harness/selection-fixture.ts";
 import type { AssertionOutcome } from "../report/result.ts";
+import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import {
   callback,
@@ -2588,6 +2589,59 @@ export const AUTHORIZATION_REVIEW_CASES = [
       },
     };
   }),
+
+  {
+    ...defineAuthorizationCase(["5.4-2", "5.4-3"], "undisplayed-stream-fallback", async (family) => {
+      const fixture = family.undisplayedStreams;
+      const missing = (need: Reason<NeedCode>) => ({
+        outcome: "not-run" as const,
+        reason: need,
+      });
+      if (!fixture) {
+        const absent = missing(reason.fixture("undisplayed-streams", "One declared source with both no-display streams."));
+        return { byRecord: { "5.4-2": absent, "5.4-3": absent } };
+      }
+      const client = await oauth(family);
+      const review = await reviewFrom(
+        family,
+        await client.direct([
+          selection({
+            source: { id: fixture.source },
+            streams: [fixture.described, fixture.bare].map(({ name, fields }) => ({ name, fields: [...fields] })),
+          }),
+        ])
+      );
+      await decidingRun(() => review.finish("decline", review.revision));
+      const need = missing(
+        reason.input(
+          INPUT.review("human-reading-of-undisplayed-stream-fallback"),
+          "Independent readings of the headings and optional schema-generated detail on the captured consent page."
+        )
+      );
+      const page = review.renderedHtml?.trim() ? review.semanticReview : undefined;
+      const heading = page?.undisplayedStreamHeading;
+      const detail = page?.undisplayedStreamDetail;
+      const source = "Independent reading of the captured owner consent page";
+      return {
+        byRecord: {
+          "5.4-2":
+            heading === "description-or-name" || heading === "other"
+              ? observed(
+                  source,
+                  heading === "description-or-name",
+                  "Heading reading: description-or-name for the two streams without display labels.",
+                  "Heading reading: other; at least one stream lacked an appropriate description or name."
+                )
+              : need,
+          "5.4-3":
+            detail === "none-generated" || detail === "generated"
+              ? observed(source, true, `Detail reading: ${detail}; Core permits either option.`, "")
+              : need,
+        },
+      };
+    }),
+    verdict: "per-record" as const,
+  },
 
   {
     ...defineAuthorizationCase(

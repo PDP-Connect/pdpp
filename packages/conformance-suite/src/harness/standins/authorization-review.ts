@@ -343,7 +343,8 @@ export function renderReview(
     names: {},
     trusted: false,
   },
-  declarationText?: string
+  declarationText?: string,
+  undisplayed?: { readonly described: string; readonly bare: string }
 ) {
   const display = inlineDisplay(params);
   const inlineName = typeof display?.name === "string" && display.name.trim() ? display.name : undefined;
@@ -401,9 +402,10 @@ export function renderReview(
   const language = declarationLabel(preference, "en").language as keyof typeof accessModeCopy;
   const accessMode = fault === "6.R1057-1" ? null : shown.accessMode;
   const copy = accessMode === null ? null : accessModeCopy[language][accessMode];
+  const headings = undisplayed && [fault === "5.4-2" ? "A different heading" : undisplayed.described, undisplayed.bare];
   return {
     shown,
-    renderedHtml: renderReviewHtml(shown, links, !resolvedName, fault, logo, copy, language),
+    renderedHtml: renderReviewHtml(shown, links, !resolvedName, fault, logo, copy, language, headings),
     displayedAccessMode: { language: copy === null ? null : language.toLowerCase(), mode: accessMode },
     // The stand-in's own capture: a complete asset trace for the page it rendered, and a semantic reading of it.
     assetTrace: {
@@ -416,6 +418,11 @@ export function renderReview(
       claimRegister: fault === "6.R1069-2" ? ("enforcement" as const) : ("separate" as const),
       policyRegister: "separate" as const,
       declarationText: "name-only" as const,
+      ...(headings && {
+        undisplayedStreamHeading:
+          headings[0] === undisplayed?.described ? ("description-or-name" as const) : ("other" as const),
+        undisplayedStreamDetail: "none-generated" as const,
+      }),
       identityPolicyClaims: "distinct" as const,
       independentRecipient: { preventionPromised: false, restrictionShown: fault !== "AS-56a" },
     },
@@ -438,7 +445,8 @@ function renderReviewHtml(
   fault: AuthorizationFault | undefined,
   logo: string | undefined,
   accessModeText: string | null,
-  accessModeLanguage: string
+  accessModeLanguage: string,
+  streamHeadings?: readonly string[]
 ): string {
   const literal = fault === "5.10-8" ? (value: string) => escapeHtml(escapeHtml(value)) : escapeHtml;
   // Core 6.5-5: each display value and each client-authored value is isolated in its own direction; the fault drops it.
@@ -468,6 +476,7 @@ function renderReviewHtml(
     ...(fault === "S11-data-minimization-2"
       ? []
       : [`<pre data-kind="access">${escapeHtml(JSON.stringify(shown.streams))}</pre>`]),
+    ...(streamHeadings ?? []).map((heading) => `<h2${dir}>${literal(heading)}</h2>`),
     ...(accessModeText === null
       ? []
       : [

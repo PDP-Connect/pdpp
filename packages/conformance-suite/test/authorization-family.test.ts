@@ -171,6 +171,23 @@ for (const pushedRequests of [true, false]) {
   });
 }
 
+test("the undisplayed-stream review only fails the wrong-heading rule, not the optional detail rule", async () => {
+  const testCase = AUTHORIZATION_CASES.find(
+    ({ caseId }) => caseId === "5.4-2/authorization-family-undisplayed-stream-fallback"
+  );
+  assert.ok(testCase);
+  const outcomes = async (fault?: AuthorizationFault) => {
+    const authorization = createAuthorizationStandIn(undefined, {});
+    if (fault) {
+      authorization.fault(fault);
+    }
+    const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
+    return Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
+  };
+  assert.deepEqual(await outcomes(), { "5.4-2": "pass", "5.4-3": "pass" });
+  assert.deepEqual(await outcomes("5.4-2"), { "5.4-2": "fail", "5.4-3": "pass" });
+});
+
 for (const fault of AUTHORIZATION_FAULTS) {
   test(`the ${fault} fault fails exactly the authorization cases that cite it`, async () => {
     const results = await Promise.all(AUTHORIZATION_CASES.map((testCase) => run(testCase, fault)));

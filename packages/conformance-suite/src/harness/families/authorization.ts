@@ -78,6 +78,10 @@ export interface AuthorizationReview {
      * preset or view labels and meanings (Core 2550, AS item 34). `name-only` means the name is the only such value.
      */
     readonly declarationText?: "name-only" | "more-shown" | null;
+    /** How the captured page heads both streams without display labels (Core 815). */
+    readonly undisplayedStreamHeading?: "description-or-name" | "other" | null;
+    /** Whether the reader saw schema-generated detail or none beyond the description (Core 816). */
+    readonly undisplayedStreamDetail?: "none-generated" | "generated" | null;
     /**
      * Whether the page keeps requester identity metadata, the client's structured policy declarations and its claims apart
      * from each other, rather than merging any two into one category (Core 2520, AS item 7).
@@ -276,6 +280,12 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
     readonly id: string;
     readonly redirectUri: string;
   };
+  /** One declared source with two streams with no display metadata, one with a description and one without. */
+  readonly undisplayedStreams?: {
+    readonly source: string;
+    readonly described: { readonly name: string; readonly fields: readonly string[]; readonly description: string };
+    readonly bare: { readonly name: string; readonly fields: readonly string[] };
+  };
   /** Opt-in companion binding; single-detail or publicly refused requests are not a substitute. */
   readonly companionAuthorization?: CompanionAuthorization;
   /**
@@ -467,6 +477,7 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
 export const AUTHORIZATION_FAULTS = [
   "AS-1",
   "5.3-7",
+  "5.4-2",
   "AS-2a",
   "AS-5a",
   "AS-6a",

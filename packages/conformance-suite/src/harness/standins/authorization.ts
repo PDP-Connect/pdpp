@@ -121,6 +121,23 @@ const source: ClientFixtureSource = {
   presets: { basic: [{ name: FIXTURE.stream, view: "summary" }] },
 };
 
+const undisplayedStreams = {
+  source: "https://fixture.conformance.invalid/undisplayed-streams",
+  described: { name: "described_notes", fields: ["id"], description: "Notes from the library" },
+  bare: { name: "bare_notes", fields: ["id"] },
+} as const;
+const undisplayedDeclaration: ClientFixtureSource = {
+  id: undisplayedStreams.source,
+  version: FIXTURE.revision,
+  kind: "connector",
+  streams: [undisplayedStreams.described, undisplayedStreams.bare].map(({ name, fields }) => ({
+    name,
+    fields: [...fields],
+    requiredFields: [...fields],
+    instanceIds: ["instance-a"],
+  })),
+};
+
 /** A stream whose declaration lets a client select only fields, added only when a case asks for it (5.3-7). */
 const FIELDS_ONLY_STREAM = {
   name: "fixture_fields_only_notes",
@@ -704,6 +721,13 @@ export function createAuthorizationStandIn(
   const defersToOwner = (entry: PendingReview["entryPoint"]) =>
     options.declarationAcceptance === "owner" && !faultOn(entry, "leaks-error");
 
+  function declarationFor(params: URLSearchParams): ClientFixtureSource {
+    const entries = parseAuthorizationDetails(params.get("authorization_details") ?? "") ?? [];
+    return object(object(entries[0])?.source)?.id === undisplayedDeclaration.id
+      ? undisplayedDeclaration
+      : currentDeclaration;
+  }
+
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: Binding envelope and selection checks return one public validity decision.
   function prepareDetails(
     params: URLSearchParams,
@@ -865,7 +889,7 @@ export function createAuthorizationStandIn(
     if (params.get("response_type") !== "code") {
       return redirect(params, { error: "unsupported_response_type" });
     }
-    const declaration = pushedRequest?.declaration ?? currentDeclaration;
+    const declaration = pushedRequest?.declaration ?? declarationFor(params);
     const entry = requestUri === null ? "direct" : "pushed";
     const detail = prepareDetails(params, declaration, entry);
     if (!detail) {
@@ -919,14 +943,15 @@ export function createAuthorizationStandIn(
     if (params.get("response_type") !== "code") {
       return json(400, { error: "unsupported_response_type" });
     }
-    const prepared = prepareDetails(params, currentDeclaration, "pushed");
+    const declaration = declarationFor(params);
+    const prepared = prepareDetails(params, declaration, "pushed");
     if (!prepared) {
       return json(400, {
         error: fault === "AS-30e" && requestsMinimum(params) ? "access_denied" : "invalid_authorization_details",
       });
     }
     const handle = `urn:ietf:params:oauth:request_uri:${randomUUID()}`;
-    pushed.set(handle, { params, declaration: currentDeclaration, expiresAt: now + PAR_LIFETIME * 1000 });
+    pushed.set(handle, { params, declaration, expiresAt: now + PAR_LIFETIME * 1000 });
     // The owner's private declaration failure is meant for the owner's review; this fault tells the client why.
     const reason = leakedDeclarationReason(prepared);
     return json(201, {
@@ -1025,15 +1050,19 @@ export function createAuthorizationStandIn(
 
   async function retainedDeclaration(sourceId: string, revision: string) {
     const retained = await declarations.read?.(sourceId, revision);
-    if (retained !== undefined || sourceId !== currentDeclaration.id || revision !== currentDeclaration.version) {
+    const declaration = sourceId === undisplayedDeclaration.id ? undisplayedDeclaration : currentDeclaration;
+    if (retained !== undefined || sourceId !== declaration.id || revision !== declaration.version) {
       return retained;
     }
     // The preinstalled synthetic selection fixture is retained independently of the declaration-admission probes.
     return structuredClone({
-      source: { id: currentDeclaration.id, kind: currentDeclaration.kind },
-      declaration_version: currentDeclaration.version,
-      streams: currentDeclaration.streams.map(({ name, views, fields, requiredFields }) => ({
+      source: { id: declaration.id, kind: declaration.kind },
+      declaration_version: declaration.version,
+      streams: declaration.streams.map(({ name, views, fields, requiredFields }) => ({
         name,
+        ...(sourceId === undisplayedDeclaration.id && name === undisplayedStreams.described.name
+          ? { description: undisplayedStreams.described.description }
+          : {}),
         // The fields a stream declares are the schema's properties: what a wildcard or preset must expand to (b566d55503).
         schema: {
           type: "object",
@@ -1042,7 +1071,7 @@ export function createAuthorizationStandIn(
         },
         views: Object.entries(views ?? {}).map(([id, fields]) => ({ id, fields })),
       })),
-      selection_presets: Object.entries(currentDeclaration.presets ?? {}).map(([id, streams]) => ({ id, streams })),
+      selection_presets: Object.entries(declaration.presets ?? {}).map(([id, streams]) => ({ id, streams })),
     });
   }
 
@@ -1050,6 +1079,7 @@ export function createAuthorizationStandIn(
     companionAuthorization,
     kind: "authorization",
     limits: [AUTHORIZATION_MEMORY_LIMIT],
+    undisplayedStreams,
     client,
     otherClient,
     hostedClients,
@@ -1366,7 +1396,10 @@ export function createAuthorizationStandIn(
           },
           fault,
           identity,
-          declarationLabel
+          declarationLabel,
+          declaration.id === undisplayedDeclaration.id
+            ? { described: undisplayedStreams.described.description, bare: undisplayedStreams.bare.name }
+            : undefined
         );
       const nullableTime = terms?.streams.some(({ name, time_constraint }) =>
         declaration.streams.some(

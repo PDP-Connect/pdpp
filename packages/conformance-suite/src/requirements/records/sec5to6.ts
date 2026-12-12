@@ -149,7 +149,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 815,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "exchange",
     id: "5.4-2",
     level: "should",
     role: "authorization-server",
@@ -158,7 +158,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 816,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "exchange",
     id: "5.4-3",
     level: "may",
     role: "authorization-server",
