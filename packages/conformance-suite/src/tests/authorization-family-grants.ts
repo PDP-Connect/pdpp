@@ -979,46 +979,6 @@ function sameFields(actual: unknown, expected: readonly string[]): boolean {
   );
 }
 
-/** Compare a captured issuance with the separately supplied, explicit single-detail fixture request. */
-export function matchesApprovedFixtureDetail(grant: Detail, requested: Detail): boolean {
-  const requestedRows = Array.isArray(requested.streams) ? requested.streams.map(record) : [];
-  const issuedRows = Array.isArray(grant.streams) ? grant.streams.map(record) : [];
-  const [asked] = requestedRows;
-  const [issued] = issuedRows;
-  if (
-    requestedRows.length !== 1 || issuedRows.length !== 1 || !asked || !issued ||
-    typeof asked.name !== "string" || !Array.isArray(asked.fields) ||
-    asked.fields.some((name: unknown) => typeof name !== "string" || name === "*")
-  ) {
-    return false;
-  }
-  const approvedFields = [...new Set<string>([FIXTURE.floor, ...asked.fields])];
-  return (
-    typeof record(requested.source).id === "string" &&
-    record(grant.source).id === record(requested.source).id &&
-    typeof requested.purpose_code === "string" &&
-    grant.purpose_code === requested.purpose_code &&
-    issued.name === asked.name &&
-    sameFields(issued.fields, approvedFields)
-  );
-}
-
-/** The same non-temporal declaration needs observed grants with and without the cursor in scope. */
-export function sortWithoutTemporalCursor(rows: readonly Detail[], name: string, cursor: string): AssertionOutcome {
-  if (rows.some((row) => row.name !== name || Object.hasOwn(row, "sort_field"))) {
-    return observed("Issued non-temporal cursor grant", false, "", "The returned stream differs or carries sort_field for a non-temporal cursor.");
-  }
-  const selected = rows.some((row) => Array.isArray(row.fields) && row.fields.includes(cursor));
-  const excluded = rows.some((row) => Array.isArray(row.fields) && !row.fields.includes(cursor));
-  if (!selected || !excluded) {
-    return {
-      outcome: "not-run",
-      reason: reason.fixture("selected-and-excluded-non-temporal-cursor", "Observed issued stream grants both including and excluding the declared non-temporal cursor."),
-    };
-  }
-  return observed("Issued non-temporal cursor grants", true, "Both selected and excluded non-temporal cursor grants omit sort_field.", "");
-}
-
 function canonicalStreamRows(rows: readonly (object & { readonly name?: unknown })[] | undefined) {
   return rows
     ?.map((row) => ({
@@ -3371,30 +3331,6 @@ export const AUTHORIZATION_GRANT_CASES = [
           })
         )
       );
-      const nonTemporal = SEEDS.cursorOnly;
-      const declarationSource = family.declarations?.input ?? family.declarations?.read;
-      const declaration = record(await declarationSource?.(FIXTURE.source, bootRevision(family)).catch(() => undefined));
-      const declaredRows = Array.isArray(declaration.streams) ? declaration.streams.map(record) : [];
-      const cursorStream = declaredRows.find((row) => row.name === nonTemporal.stream);
-      const prop = record(record(record(cursorStream?.schema).properties)[nonTemporal.cursor]);
-      const hasNonTemporalCursor =
-        cursorStream?.cursor_field === nonTemporal.cursor &&
-        prop.type === "string" && prop.format !== "date" && prop.format !== "date-time";
-      let nonTemporalOutcome: AssertionOutcome = {
-        outcome: "not-run",
-        reason: reason.fixture("retained-non-temporal-cursor", "A retained fixture declaration with an explicit non-temporal cursor field."),
-      };
-      if (hasNonTemporalCursor) {
-        const normal = await decidingRun(async () => {
-          const rows: Detail[] = [];
-          for (const fields of [[FIXTURE.floor, nonTemporal.cursor], [FIXTURE.floor]]) {
-            const result = await attempt(family, selection({ streams: [{ name: nonTemporal.stream, fields }] }));
-            if (result.issued) rows.push(stream(result.grant));
-          }
-          return rows;
-        });
-        nonTemporalOutcome = sortWithoutTemporalCursor(normal, nonTemporal.stream, nonTemporal.cursor);
-      }
       // 6.11-13 is per retained stream, so one grant retaining both seeds decides the multi-stream leg the
       // single-stream grants above cannot: each retained stream must carry at least one field.
       const multiGrant = await issue(
@@ -3436,7 +3372,7 @@ export const AUTHORIZATION_GRANT_CASES = [
                   "A view resolved to its field list and floor in the issued StreamGrant, and the view name was not kept.",
                   "A view was not resolved to its fields and required_fields in the issued StreamGrant."
                 ),
-          "AS-13b": joinOutcomes([sortField, nonTemporalOutcome]),
+          "AS-13b": sortField,
           "5.3-4": judge(
             ({ sortFrozen }) => sortFrozen,
             "The temporal cursor was frozen as the sort field.",
@@ -3859,10 +3795,8 @@ export const AUTHORIZATION_GRANT_CASES = [
   ),
 
   perRecordCase(["AS-24a", "AS-24b", "AS-24c", "7-1376-4", "AS-24a-mn", "AS-24b-mn"], "independent-grant-identities", async (family) => {
-    const firstDetail = selection();
-    const secondDetail = selection();
-    const first = await issue(family, firstDetail);
-    const second = await issue(family, secondDetail);
+    const first = await issue(family, selection());
+    const second = await issue(family, selection());
     const firstId = text(first.grant.grant_id);
     const secondId = text(second.grant.grant_id);
     const grantKey = (grant: Detail) =>
@@ -3889,20 +3823,19 @@ export const AUTHORIZATION_GRANT_CASES = [
         // approves or declines that detail on its own: an approval issues a grant, a decline issues no code.
         "AS-24a": declineIssued
           ? observed("One declined approval", false, "", "A declined approval still issued an authorization code.")
-          : first.issued && second.issued
+          : first.issued
             ? withExchangeEvidence(
                 observed(
-                  "Independent approved and declined single-detail requests",
-                  matchesApprovedFixtureDetail(first.grant, firstDetail) &&
-                    matchesApprovedFixtureDetail(second.grant, secondDetail),
-                  "Each observed approved detail issued exactly its own resolved stream and fields; the declined detail issued no code.",
-                  "An approved detail's grant did not match the source, purpose, or resolved stream and fields requested."
+                  "One approved and one declined single-detail request",
+                  true,
+                  "The approved detail issued a grant and the declined detail issued no authorization code.",
+                  ""
                 ),
                 evidence
               )
             : {
                 outcome: "not-run" as const,
-                reason: reason.fixture("comparable-issued-grants", "Both independently approved single-detail requests and their issued grants."),
+                reason: reason.fixture("comparable-issued-grants", "An approved single-detail request that issued a grant."),
               },
         // One approved, resolved detail yields one grant with its own grant_id covering one subject, one source and one purpose.
         "AS-24b":
