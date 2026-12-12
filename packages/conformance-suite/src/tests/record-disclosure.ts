@@ -8,6 +8,34 @@ import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts"
 import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 
+const IDENTIFIERS = [/\brecord key\b/iu, /\bstream name\b/iu, /\bconnection handle\b/iu];
+const SUBJECT = /\b(?:record key|key|stream name|connection handle|identifiers?|envelope)\b/iu;
+const STILL_SHOWN = /\bdoes not hide\b|\b(?:remains?|stays?) (?:visible|shown|available)\b|\bis still shown\b/iu;
+const WITHHELD = /\b(?:leav\w+|left|withh\w+|omit\w+|remov\w+|hid\w+) .*\b(?:out|field|data)\b|\b(?:field|data)\b.*\b(?:withheld|omitted|removed|left out)\b/iu;
+// A sentence that carries any negation besides the canonical "does not hide" says something else.
+const NEGATION = /\b(?:no|not|never|none|neither|nor|false|cannot|without|except)\b|n't/iu;
+
+/**
+ * Reads the rendered owner-review text. It binds the wording: every canonical identifier is listed (none negated), and one
+ * sentence says the identifier stays visible when its field is withheld, with no other negation.
+ */
+export function readEnvelopeDisclosure(disclosure: {
+  readonly statement?: string;
+  readonly listedForRestrictedStream?: string;
+}): "observed" | "missing" | "unrecognized" | "uncaptured" {
+  const { statement, listedForRestrictedStream } = disclosure;
+  if (statement === undefined && listedForRestrictedStream === undefined) return "uncaptured";
+  if (!(statement?.trim() && listedForRestrictedStream?.trim())) return "missing";
+  const listed = IDENTIFIERS.every((identifier) => identifier.test(listedForRestrictedStream)) && !NEGATION.test(listedForRestrictedStream);
+  const sentences = statement.split(/(?<=[.!?])\s+/u);
+  const clean = (sentence: string) => !NEGATION.test(sentence.replace(/\bdoes not hide\b/giu, ""));
+  const outside = sentences.some((sentence) => SUBJECT.test(sentence) && /\boutside the shared fields\b/iu.test(sentence) && clean(sentence));
+  const explained = sentences.some(
+    (sentence) => SUBJECT.test(sentence) && STILL_SHOWN.test(sentence) && WITHHELD.test(sentence) && clean(sentence)
+  );
+  return listed && outside && explained ? "observed" : "unrecognized";
+}
+
 export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
   {
     caseId: "RS-23/owner-scope-controls-target-resolution-without-client-grant",
@@ -96,13 +124,16 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
           )
         );
       }
-      if (!transaction.disclosure) {
-        return notRun(reason.fixture("pre-approval-render", "The adapter cannot observe the pre-approval render."));
+      const reading = transaction.disclosure ? readEnvelopeDisclosure(transaction.disclosure) : "uncaptured";
+      if (reading === "uncaptured") {
+        return notRun(reason.fixture("pre-approval-render", "The adapter captured no text of the pre-approval owner review."));
       }
-      const { identifiesRecord, explainsIdentifierRemainsWhenFieldWithheld } = transaction.disclosure;
-      if (!(identifiesRecord && explainsIdentifierRemainsWhenFieldWithheld)) {
+      // A captured review that omits, or words wrongly, the envelope-identifier disclosure is the product's failure.
+      if (reading !== "observed") {
         return fail(
-          "Owner review omitted the fixture record identifier or its availability outside the data projection."
+          reading === "missing"
+            ? "The captured owner review does not show the identifier list or the explanation that envelope identifiers stay visible when their field is withheld."
+            : "The captured owner review does not state, in the canonical identifiers and one unnegated sentence, that envelope identifiers stay visible when their field is withheld."
         );
       }
       const approved = await transaction.decide(true);

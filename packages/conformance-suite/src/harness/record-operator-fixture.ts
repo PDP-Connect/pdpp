@@ -54,8 +54,11 @@ export interface EnvelopeConsentFixture {
   readonly openReview: (necessity: "optional" | "required") => Promise<{
     /** Facts independently observed in the rendered, pre-approval owner review. */
     readonly disclosure: {
-      readonly identifiesRecord: boolean;
-      readonly explainsIdentifierRemainsWhenFieldWithheld: boolean;
+      /** Legacy adapter declarations are not deciding render evidence. */
+      readonly identifiesRecord?: boolean;
+      readonly explainsIdentifierRemainsWhenFieldWithheld?: boolean;
+      readonly statement?: string;
+      readonly listedForRestrictedStream?: string;
     } | null;
     /** Exercise the deployed owner choice about the fixture envelope. Read back the actual client-facing outcome. */
     readonly decide: (
