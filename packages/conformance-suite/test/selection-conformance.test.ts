@@ -518,18 +518,16 @@ function fixture(defect?: string): SelectionFixture {
                 outcome:
                   defect === "unread-issued-grant" ? { status: 200, body: {}, request: TOKEN } : oauthSuccess(result),
                 // The enforcing resource server's own record of which owner instance this grant's client handle
-                // names, so the check does not equate two namespaces by string.
-                instanceBindings: [
-                  {
-                    authority: "rs-enforcement" as const,
-                    clientHandle: INSTANCE,
-                    clientId: CLIENT,
-                    grantId: String(result.grant_id),
-                    ownerInstanceId: INSTANCE,
-                    sourceId: FIXTURE.source,
-                    stream: FIXTURE.stream,
-                  },
-                ],
+                // names on each stream it issued, so the check does not equate two namespaces by string.
+                instanceBindings: (Array.isArray(result.streams) ? (result.streams as Json[]) : []).map(({ name, instance_ids: handles }) => ({
+                  authority: "rs-enforcement" as const,
+                  clientHandle: Array.isArray(handles) && handles.length === 1 ? String(handles[0]) : INSTANCE,
+                  clientId: CLIENT,
+                  grantId: String(result.grant_id),
+                  ownerInstanceId: INSTANCE,
+                  sourceId: FIXTURE.source,
+                  stream: String(name),
+                })),
                 ...(defect !== "unread-retained-evidence" && {
                   retained: {
                     ...terms,
