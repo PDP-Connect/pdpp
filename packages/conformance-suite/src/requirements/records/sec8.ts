@@ -524,7 +524,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "Every entry for one `(source_id, instance_id)` MUST name the same `rs_instance`; the RS MUST reject conflicting entries as `grant_invalid` before serving data.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2006,
+      condition: "The separated RS MUST enforce only from that response",
+    },
   },
   {
     id: "8.3-4",
@@ -560,7 +564,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "resource-server",
     evidenceMethod: "exchange",
     text: "The RS MUST reject such a response with 403 `grant_invalid` before serving data.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2006,
+      condition: "The separated RS MUST enforce only from that response",
+    },
   },
   {
     id: "8.L2006a",
