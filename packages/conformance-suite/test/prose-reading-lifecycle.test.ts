@@ -243,6 +243,51 @@ it("7.23-33: affirmed placement and no claim give pass", async () => {
   assert.equal(result.name, "pass", result.detail);
 });
 
+const devices =
+  (files: readonly { name: string; device: string }[] | undefined) =>
+  (): Partial<LifecycleFixture> =>
+    files === undefined
+      ? ({ historyStorageDevices: undefined } as unknown as Partial<LifecycleFixture>)
+      : { historyStorageDevices: async () => ({ files: files.map((file) => ({ ...file, read: `st_dev of ${file.name}` })) }) };
+const both = (...patches: ((fixture: LifecycleFixture) => Partial<LifecycleFixture>)[]) => (fixture: LifecycleFixture) =>
+  Object.assign({}, ...patches.map((patch) => patch(fixture)));
+
+it("7.23-33: history files on two devices is not applicable (measured), whatever the statement says", async () => {
+  const result = await outcome(
+    target(
+      both(
+        notice(DURABILITY_PROSE),
+        devices([
+          { name: "database", device: "259:1" },
+          { name: "anchor", device: "8:17" },
+        ])
+      ),
+      { [DURABILITY]: reading(DURABILITY_PROSE, DISK) }
+    ),
+    SINGLE_DISK
+  );
+  assert.equal(result.outcome, "not-applicable", result.detail ?? "");
+  assert.match(JSON.stringify(result), /The anchor is on device 8:17/u);
+});
+
+it("7.23-33: with no operator read of the devices the single-disk condition is not established", async () => {
+  const result = await outcome(
+    target(both(notice(DURABILITY_PROSE), devices(undefined)), { [DURABILITY]: reading(DURABILITY_PROSE, DISK) }),
+    SINGLE_DISK
+  );
+  assert.equal(result.outcome, "not-run", result.detail ?? "");
+});
+
+it("7.23-33: one device and an affirmed statement pass", async () => {
+  const result = await outcome(
+    target(both(notice(DURABILITY_PROSE), devices([{ name: "database", device: "259:1" }, { name: "anchor", device: "259:1" }])), {
+      [DURABILITY]: reading(DURABILITY_PROSE, DISK),
+    }),
+    SINGLE_DISK
+  );
+  assert.equal(result.outcome, "pass", result.detail ?? "");
+});
+
 it("7.23-25: with no statement for an unavailable history the case is not run; with one, a reader decides", async () => {
   const none = await word(target(notice(DURABILITY_PROSE), { [PENDING]: reading(PENDING_PROSE, READ) }), PROPAGATION);
   assert.equal(none.name, "not-verified", none.detail);

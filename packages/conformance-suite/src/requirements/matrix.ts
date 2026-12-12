@@ -83,6 +83,12 @@ export interface ClauseEntry {
   /** Atomic signed-statement slots; these are not executable checks or score credit. */
   readonly statementSlotIds?: readonly string[];
   readonly text: string;
+  /**
+   * Cases (each also in `caseIds`) that measure the clause's own trigger condition. A Not applicable from one of them
+   * decides the record "does not apply" even where a `partial` limits what a pass may claim; a pass still meets the
+   * partial, and a failing case still fails the clause.
+   */
+  readonly triggerAbsentCaseIds?: readonly string[];
 }
 
 /** Whether the clause's linked cases cover only part of the duty for this role. */
@@ -9183,7 +9189,9 @@ const SECTION_7: readonly ClauseEntry[] = [
           "Replay exchange: replay a captured read after its cache window and observe whether the original lifetime is extended.",
       },
     },
+    triggerAbsentCaseIds: ["RS-3/D1a-no-positive-cache-authorizes-after-revocation"],
     caseIds: [
+      "RS-3/D1a-no-positive-cache-authorizes-after-revocation",
       "RS-3/D1a-clock-rollback-keeps-original-cache-lifetime",
       "RS-3/D1a-restored-cache-keeps-original-lifetime",
       "RS-3/D1a-restored-cache-honors-original-read-deadline",
@@ -9684,16 +9692,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#lifecycle-durability",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The implementer must state its storage topology (one disk or not) and the durability claim it makes for the record.",
-      },
-    },
     caseIds: ["AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim"],
     gapNote:
-      "A captured one-disk topology does not claim disk-loss survival. The case exercises one structured owner-facing declaration.",
+      "The operator reads the device of each file the history is kept in. On one device a reader judges the served statement and it makes no claim of surviving loss of that disk; on more than one the clause does not apply.",
   },
   {
     clauseId: "7.23-34",
