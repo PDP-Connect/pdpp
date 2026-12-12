@@ -59,6 +59,7 @@ import {
   unverifiedIndicator,
 } from "./requester-presentation-evidence.ts";
 import { retainedViewName } from "./retained-selection-names.ts";
+import { joinOutcomes } from "./resource-family-kit.ts";
 import {
   BOUND_THEN_DELETE,
   BOUND_THEN_OTHER,
@@ -1443,6 +1444,21 @@ export function domainControlVerdicts({
   };
 }
 
+/** 6.R1053-1: the exact claim binding counts only beside the changed-claims revision witness. */
+export function withClaimRevisionEvidence(claim: AssertionOutcome, revision: AssertionOutcome): AssertionOutcome {
+  return joinOutcomes([claim, revision]);
+}
+
+/** 7.2-9: every client display member the review rendered is bound in the artifact, not only the name. */
+export function renderedClientIdentityCoverage(
+  shown: Readonly<Record<string, unknown>> | undefined,
+  artifact: Readonly<Record<string, unknown>> | undefined,
+) {
+  const names = Object.keys(shown ?? {});
+  const covered = artifact && Object.fromEntries(names.filter((name) => Object.hasOwn(artifact, name)).map((name) => [name, artifact[name]]));
+  return equals("identity covers every rendered client display member", covered, shown, names.length > 0 && artifact !== undefined);
+}
+
 /**
  * Core 1053: the exact claims sent are shown, bound into the real approved artifact and preserved in retained
  * evidence, attributed to the client. Perturbing any covered claim or the attribution breaks the binding; a
@@ -2121,23 +2137,26 @@ export const AUTHORIZATION_REVIEW_CASES = [
           ],
           "The exact normalized owner-visible display and claims, their attribution, the real approval artifact, the retained evidence and the changed-claims revision binding all agreed."
         ),
-        "6.R1053-1": exactClaimBindingVerdict({
-          html: review.renderedHtml,
-          approved: !!code,
-          shownClaims: shown?.clientClaims,
-          artifactClaims: artifact?.clientClaims,
-          retainedClaims: retained?.clientClaims,
-          attributionOk: artifactAttribution.ok,
-          retainedAttributionOk: retainedAttribution.ok,
-          sent: claims,
-        }),
+        "6.R1053-1": withClaimRevisionEvidence(
+          exactClaimBindingVerdict({
+            html: review.renderedHtml,
+            approved: !!code,
+            shownClaims: shown?.clientClaims,
+            artifactClaims: artifact?.clientClaims,
+            retainedClaims: retained?.clientClaims,
+            attributionOk: artifactAttribution.ok,
+            retainedAttributionOk: retainedAttribution.ok,
+            sent: claims,
+          }),
+          claimBinding,
+        ),
         "6.R1053-2": judge(
           [retainedClaims, retainedAttribution],
           "The retained record preserved the claims and their client attribution."
         ),
         "7.2-9": judge(
-          [artifactDisplay, retainedClaims],
-          "The artifact bound the display and the retained record kept the claims."
+          [artifactDisplay, retainedClaims, renderedClientIdentityCoverage(shown?.clientDisplay, artifact?.clientDisplay)],
+          "The artifact bound every rendered client display member and the retained record kept the claims."
         ),
         "7-1379-5": judge(
           [approved, ...retainedMetadata],
