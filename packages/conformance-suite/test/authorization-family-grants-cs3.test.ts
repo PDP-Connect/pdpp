@@ -80,15 +80,25 @@ for (const [status, dropToken, id] of [
 }
 
 // P1-2 (AS-51c): a surface that already states a wrong floor fails the record, even when another surface is absent.
+// Since 1835511727 a review-side row that states no floor is unread, so the omission is put on the introspected grant,
+// the product's own answer, and the absent row stays on the review artifact.
 test("AS-51c: one surface omitting required_fields fails even when another surface's row is absent", async () => {
-  const family = reviewing((review) => ({
+  const base = reviewing((review) => ({
     ...review,
-    shown: review.shown && {
-      ...review.shown,
-      streams: review.shown.streams.map(({ required_fields: _floor, ...rest }) => rest as never),
-    },
     artifact: review.artifact && { ...review.artifact, streams: [] },
   }));
+  const { introspect } = base;
+  assert.ok(introspect);
+  const family: AuthorizationFamily = {
+    ...base,
+    introspect: async (token) => {
+      const result = (await introspect(token)) as { authorization_details?: { grant?: { streams?: object[] } }[] };
+      for (const row of result.authorization_details?.[0]?.grant?.streams ?? []) {
+        Reflect.deleteProperty(row, "required_fields");
+      }
+      return result;
+    },
+  };
   assert.equal(await outcome("AS-51c", family), "fail");
 });
 

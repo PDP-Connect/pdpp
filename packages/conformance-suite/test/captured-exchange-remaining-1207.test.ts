@@ -125,11 +125,13 @@ for (const caseId of CASES) {
 // The grant-integrity cases cite the review read, the approval that returned the grant and the token
 // call, each only where the adapter recorded it.
 const STREAM = { name: "notes", fields: ["id", "title", "note"] };
-const GRANT = { grant_id: "fixture-grant", streams: [STREAM] };
+// AS-3 judges name uniqueness only on a grant that holds two or more streams.
+const SECOND_STREAM = { name: "tasks", fields: ["id", "title"] };
 
-function wildcardAdapter(recorded: boolean): TargetAdapter {
+function wildcardAdapter(recorded: boolean, streams: { name: string; fields: string[] }[] = [STREAM]): TargetAdapter {
+  const GRANT = { grant_id: "fixture-grant", streams };
   const adapter: TargetAdapter = new SelfTestAdapter();
-  adapter.reviewedStreams = () => Promise.resolve([STREAM]);
+  adapter.reviewedStreams = () => Promise.resolve(streams);
   if (recorded) {
     adapter.reviewExchange = () => ({
       request: { method: "GET", url: "https://ps.example/pdpp/v1/authorize/s/review", headerNames: ["authorization"] },
@@ -143,7 +145,7 @@ function wildcardAdapter(recorded: boolean): TargetAdapter {
         Promise.resolve({
           accessToken: "fixture-token",
           grantId: "fixture-grant",
-          streams: [STREAM],
+          streams,
           rawGrant: GRANT,
           tokenResponseBody: { authorization_details: [{ type: "https://pdpp.dev/data-access", grant: GRANT }] },
           ...(recorded && {
@@ -173,7 +175,7 @@ for (const [caseId, method] of [
     const found = ALL_CASES.find((candidate) => candidate.caseId === caseId);
     assert.ok(found, caseId);
     for (const recorded of [false, true]) {
-      const adapter = wildcardAdapter(recorded);
+      const adapter = wildcardAdapter(recorded, caseId.startsWith("AS-3/") ? [STREAM, SECOND_STREAM] : [STREAM]);
       const context = makeContext(adapter, [
         {
           ...STREAM,
@@ -255,7 +257,11 @@ for (const caseId of [
   test(`${caseId} cites the observed HTTP exchange while requiring an HTTPS fixture`, async () => {
     const bare = await run(caseId, new SelfTestAdapter());
     assert.equal(legacyOutcomeName(bare.outcome), "not-verified");
-    assert.deepEqual(bare.evidence ?? [], []);
+    // The stand-in fetches the document in process; the run keeps that fetch as an added row, and cites no AS request.
+    assert.deepEqual(
+      (bare.evidence ?? []).filter((row) => !row.appended),
+      []
+    );
     const cited = await run(caseId, new SendingAdapter());
     assert.equal(legacyOutcomeName(cited.outcome), "not-verified");
     assert.ok(cited.evidence?.some(({ request }) => request.method === "POST"));
