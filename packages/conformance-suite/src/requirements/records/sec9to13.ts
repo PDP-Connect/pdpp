@@ -5660,8 +5660,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     coreLine: 2799,
     level: "should",
     role: "client",
-    // Slot: The data a client needs depends on its stated purpose, which no exchange the suite runs carries.
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "exchange",
     trigger: { kind: "unconditional" },
     text: "Clients SHOULD request only the data they need for their stated purpose.",
   },

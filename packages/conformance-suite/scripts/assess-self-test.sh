@@ -11,7 +11,7 @@
 #
 # `--target self-test-client` runs the client duties against the suite's own reference client
 # instead; compare it with targets/self-test-client.expected.json. `--target self-test-client-faulty`
-# runs the same client with every seeded fault on; compare it with targets/self-test-client-faulty.expected.json.
+# runs the same client with all fault families on. Compare it with targets/self-test-client-faulty.expected.json.
 #
 # The command installs the workspace dependencies from the lockfile (network needed
 # on a cold store; a warm store takes seconds), runs the suite from its package

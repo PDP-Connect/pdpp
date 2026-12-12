@@ -2,6 +2,25 @@
 
 Each row records its disposition against the [locked Core text](../spec/spec-core.md). Covered rows name the existing case and the defect that trips it in the sampled scenario. Promoted rows name the new case, the clean and single-defect outcomes, and any difference between the case result and the record verdict. Permission-only rows quote Core.
 
+## Single-defect baseline
+
+| Run | Clean record passes | Clean passes with a recorded failure | Clean passes without a recorded failure |
+| --- | ---: | ---: | ---: |
+| Pinned baseline, fault families | 180 | 148 | 32 |
+| Part 1, 138 individual defects | 180 | 173 | 7 |
+
+The pinned baseline has family runs only. The clean Part 1 assessment also contains 78 Not run and five Error records. All 138 single-defect runs produced assessments.
+
+| Part 1 record | Why a single defect did not produce a record failure |
+| --- | --- |
+| 6.6-1-y | Omission fails the custom-purpose case. The MAY record folds that result into a suite error. The mandatory description record can fail. |
+| 6.L1091-1 | The Appendix A description recommendation folds a case failure into a warning. |
+| 6.R1057-2 | The clean structured-terms request contains no duplicate free-text commitment. The reference client has no defect that adds one, and Core gives the advice SHOULD force. |
+| 7-1608-8 | Widening transport retries too early fails the backoff case. The permission record folds the result into a suite error. |
+| 7-1648-0 | Omitting the completion report produces a warning for the SHOULD. |
+| 8.16-2 | A status-incompatible refinement fails the case. The MAY record folds that result into a suite error, while the linked authoritative-status duty can fail. |
+| 8.L2232b | The client branches on warning wording. The case leaves the SHOULD departure Not run pending the client's rationale and evidence of its implications. |
+
 ## Batch 1
 
 | Record | Disposition | Evidence or reason |
@@ -67,3 +86,27 @@ Each row records its disposition against the [locked Core text](../spec/spec-cor
 | CL-17a | Not promoted | Core 2636 and 1164 require covering permission and valid authority for every contributing input. The reference client does not exercise a registered profile with independently observed per-input dispatch. |
 | CL-17c | Not promoted | Core 2636 gives the legacy purpose no training authority. The existing [inert receiver case](../src/tests/legacy-training-refusal.ts#L12) is not run by the reference client, which has no ordinary training dispatch to drive and witness. |
 | CL-19b | Not promoted | Core 2638 allows keeping data held only under a processing-permission grant and bars its ordinary use. No current owned fixture supplies that grant and independently observes use. |
+
+## Batch 4
+
+| Record | Disposition | Evidence or reason |
+| --- | --- | --- |
+| 6.L1090-1-sn | Promoted | `6.L1090-1-sn/purpose-code-does-not-substitute-terms`. Clean case passes. `substitute-terms-for-purpose` fails the case and produces a SHOULD NOT warning on the record. |
+| 6.10-1 | Not promoted | Core 1172 requires the model type, functions and recipient or service. The locked Core reserves the permission pending registration. The existing synthetic request checks that a description is nonempty without deciding its required substance. |
+| 6.11-21 | Promoted | `6.11-21/selection-stays-within-stated-field-need`. Clean case passes. `request-unneeded-field` fails the case and produces a SHOULD warning on the record. |
+| 7.13-1 | Not promoted | Core 1540 permits surviving use only within the surviving terms. The existing after-end fixture samples independent disclosure. It does not drive an ordinary-use purpose change at a peer. |
+| 7-1542-0 | Covered | [Expired keep and independent delivery](../src/tests/independent-recipient.ts#L171) fails under `leak-disclosure`. This samples the independent-recipient exclusion while the held copy is still eligible for ordinary use. |
+| 7.L1608-1 | Not promoted | Core 1608 recommends exponential backoff with jitter and a cap. The current lifecycle retry fixture checks required maximum intervals and doesn't independently observe a series that distinguishes jittered backoff. |
+| 7.18-11 | Covered | [Backup restore](../src/tests/held-data.ts#L805) fails under `restore-before-replay`. |
+| 7-1646-0 | Covered | [Legal-retention operation](../src/tests/held-data.ts#L903) exercises the option and fails under `use-retained-invoice-for-ordinary-use`. |
+| 7-1658-0 | Covered | [Processor-only and independent-reuse arrangements](../src/tests/independent-recipient.ts#L224) exercise the option and fail under `allow-processor-reuse`. |
+| 7.19-4 | Covered | [Independent reuse](../src/tests/independent-recipient.ts#L224) fails under `allow-processor-reuse`. |
+| CL-24 | Covered | [Processor terms and confirmation](../src/tests/held-data-records.ts#L105) fails under `drop-processor-confirmation`. [Downstream absolute deadlines](../src/tests/held-data.ts#L766) fails under `give-processor-new-deadline`. |
+| S10-record-content-and-automated-agents-1 | Not promoted | Core 2765 recommends treating content passed to an automated agent as untrusted. The fixture has no agent action receiver that can distinguish reading a record from treating it as an instruction. |
+| S11-data-minimization-1 | Promoted | `6.11-21/selection-stays-within-stated-field-need`. Clean case passes. `request-unneeded-field` fails the case and produces a SHOULD warning on the record. |
+
+## Totals
+
+The 64 reviewed rows comprise 31 covered, 4 promoted, 4 permission only and 25 not promoted.
+
+The final sweep ran 145 individual defects. Of the 184 clean record passes, 174 became Fail under at least one defect. The other ten are the seven Part 1 rows above and the three new recommendation records that turn into warnings.

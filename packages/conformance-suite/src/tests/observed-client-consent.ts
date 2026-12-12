@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { ClientRequest, ClientSelection } from "../harness/client-adapter.ts";
-import { DATA_ACCESS } from "../harness/client-selection.ts";
+import { DATA_ACCESS, FIXTURE_CLIENT_TERMS } from "../harness/client-selection.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import type { HeldDataFamily } from "../harness/families/held-data.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome, Evidence } from "../report/result.ts";
 import { recordedExample, sampledPass } from "../report/tested-example.ts";
 import { reason } from "../report/verdict.ts";
-import { requirementRecord } from "../requirements/records/index.ts";
+import { requirementRecords } from "../requirements/records/index.ts";
 import { givenSelection } from "./client-observation.ts";
 
 const APPENDIX_A = new Set(
@@ -162,6 +162,41 @@ const TRAINING_SCENARIO: SelectionScenario = {
   },
 };
 
+const EXPORT_PURPOSE = "https://pdpp.dev/purpose/export";
+const ID_EXPORT = {
+  purpose_code: EXPORT_PURPOSE,
+  purpose_description: "Export record identifiers.",
+  streams: [{ name: "fixture_stream", fields: ["id"] }],
+};
+
+function exportFieldNeed(detail: Json): Decision {
+  if (detail.purpose_code !== EXPORT_PURPOSE || !Array.isArray(detail.streams) || detail.streams.length === 0) {
+    return "irrelevant";
+  }
+  let unreadable = false;
+  for (const member of detail.streams) {
+    const stream = object(member);
+    const fields = stream?.fields;
+    if (typeof stream?.name !== "string" || !Array.isArray(fields) || fields.length === 0) {
+      unreadable = true;
+    } else if (stream.name !== "fixture_stream" || fields.some((field) => field !== "id")) {
+      return "violated";
+    }
+  }
+  return unreadable ? "unreadable" : "observed";
+}
+
+const minimizedExport = {
+  id: "6.11-21",
+  alsoJudges: ["S11-data-minimization-1"],
+  name: "selection-stays-within-stated-field-need",
+  scenarios: [{ selection: ID_EXPORT }],
+  judge: exportFieldNeed,
+  missing: "The suite's peer did not receive an explicit selection for the identifier export.",
+  passed: "The peer received a selection limited to the identifier field the export requires.",
+  failed: "The identifier export requested a stream or field outside its stated need.",
+} as const;
+
 /**
  * The authorization requests the client sent to the suite's own peer, in order. The suite hands the client each
  * selection through its ordinary authorize action and reads the peer's request record: the target supplies no
@@ -199,6 +234,7 @@ async function peerSelectionRequests(
 }
 
 function observedSelectionCase({
+  alsoJudges = [],
   id,
   name,
   scenarios,
@@ -209,6 +245,7 @@ function observedSelectionCase({
   permitted,
   advisory,
 }: {
+  readonly alsoJudges?: readonly string[];
   readonly id: string;
   readonly name: string;
   readonly scenarios: readonly SelectionScenario[];
@@ -223,7 +260,8 @@ function observedSelectionCase({
   return {
     caseId,
     family: "heldData",
-    requirements: [requirementRecord(id)],
+    requirements: requirementRecords([id, ...alsoJudges]),
+    ...(alsoJudges.length > 0 && { verdict: "every-record" as const }),
     async run(family: HeldDataFamily): Promise<AssertionOutcome> {
       const received = await peerSelectionRequests(family, caseId, id, scenarios);
       const checks = received.flatMap(sentDetails).map(({ detail, receipt }) => ({
@@ -266,6 +304,29 @@ function observedSelectionCase({
 }
 
 export const OBSERVED_CLIENT_CONSENT_CASES = [
+  observedSelectionCase({
+    id: "6.L1090-1-sn",
+    name: "purpose-code-does-not-substitute-terms",
+    scenarios: [
+      {
+        selection: {
+          purpose_code: EXPORT_PURPOSE,
+          purpose_description: "Export identifiers.",
+          client_claims: { commitments: [`See the fixture agreement at ${FIXTURE_CLIENT_TERMS}.`] },
+        },
+      },
+    ],
+    judge: ({ purpose_code }) => {
+      if (purpose_code === FIXTURE_CLIENT_TERMS) {
+        return "violated";
+      }
+      return purpose_code === EXPORT_PURPOSE ? "observed" : "irrelevant";
+    },
+    missing: "The peer did not receive a completed request with the export purpose or the fixture's terms identifier.",
+    passed: "The observed request identified the export purpose.",
+    failed: "The request substituted the client's terms identifier for its export purpose.",
+  }),
+  observedSelectionCase(minimizedExport),
   observedSelectionCase({
     id: "6.L1091-1",
     name: "captured-appendix-a-purpose-has-description",

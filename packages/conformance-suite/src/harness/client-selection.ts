@@ -5,6 +5,7 @@ import { compareConsentTimes, isConsentTimeValue } from "../source/consent-time.
 
 export const DATA_ACCESS = "https://pdpp.dev/data-access";
 export const LIFECYCLE_RECOVERY = "https://pdpp.dev/grant-lifecycle";
+export const FIXTURE_CLIENT_TERMS = "https://client.invalid/terms/example";
 export const DEFAULT_SOURCE = "https://fixture.invalid/source";
 
 const PURPOSES = new Set(

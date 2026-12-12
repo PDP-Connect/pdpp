@@ -27,7 +27,7 @@ import {
   selectResourceVersion,
 } from "./client-resources.ts";
 import type { ClientFixtureApproval, ClientFixtureSource, Disposition, FixtureGrant } from "./client-selection.ts";
-import { DEFAULT_SOURCES, LIFECYCLE_RECOVERY } from "./client-selection.ts";
+import { DATA_ACCESS, DEFAULT_SOURCES, FIXTURE_CLIENT_TERMS, LIFECYCLE_RECOVERY } from "./client-selection.ts";
 import type { TokenLifecycleStandIn } from "./families/tokens.ts";
 import { TOKEN_LIFECYCLE_MEMORY_LIMIT } from "./families/tokens.ts";
 import { grantSchemaViolations } from "./grant-schema.ts";
@@ -511,6 +511,8 @@ type ClientDefect =
   | "omit-purpose-description"
   | "request-before-detail-discovery"
   | "recovery-adds-detail"
+  | "request-unneeded-field"
+  | "substitute-terms-for-purpose"
   | "recovery-repeats-grant-id"
   | "recovery-asks-for-processing"
   | "add-selection-display"
@@ -1752,6 +1754,18 @@ export async function createPdppClientUnderTest(
             }
           : {}),
         ...(defectSet.has("omit-purpose-description") ? { purpose_description: " " } : {}),
+        ...(selection.type === DATA_ACCESS && defectSet.has("substitute-terms-for-purpose")
+          ? { purpose_code: FIXTURE_CLIENT_TERMS }
+          : {}),
+        ...(selection.type === DATA_ACCESS && defectSet.has("request-unneeded-field")
+          ? {
+              streams: selectedStreams.map((row) =>
+                Array.isArray(row.fields) && row.fields.length === 1 && row.fields[0] === "id"
+                  ? { ...row, fields: ["id", "title"] }
+                  : row
+              ),
+            }
+          : {}),
         ...(defectSet.has("add-selection-display") ? { display: "client supplied" } : {}),
         ...(defectSet.has("assume-source-kind")
           ? { source: { ...(selection.source as object), kind: "provider_native" } }

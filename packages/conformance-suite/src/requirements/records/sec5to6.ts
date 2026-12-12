@@ -1016,7 +1016,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1090,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "exchange",
     id: "6.L1090-1-sn",
     level: "should-not",
     role: "client",
@@ -1991,7 +1991,7 @@ export const SEC5TO6_RECORDS: readonly RequirementRecord[] = [
   },
   {
     coreLine: 1210,
-    evidenceMethod: "signed-statement",
+    evidenceMethod: "exchange",
     id: "6.11-21",
     level: "should",
     role: "client",

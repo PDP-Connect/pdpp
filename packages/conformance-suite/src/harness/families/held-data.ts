@@ -123,6 +123,8 @@ export const HELD_DATA_CASE_DEFECTS = {
   "4.7-10/delivered-evidence-is-not-verification": ["trust-verified-member"],
   "CL-18/unadvertised-permission-not-requested": ["request-unadvertised-permission"],
   "CL-27/custom-purpose-request-includes-owner-description": ["omit-purpose-description"],
+  "6.L1090-1-sn/purpose-code-does-not-substitute-terms": ["substitute-terms-for-purpose"],
+  "6.11-21/selection-stays-within-stated-field-need": ["request-unneeded-field"],
   "CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant": ["issuer-from-grant-id", "issuer-from-token-claim"],
   "CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant": [
     "lifecycle-issuer-from-source-id",
