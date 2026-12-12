@@ -5,10 +5,14 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { processingArmVerdict } from "./processing-arm.ts";
+import type { WireObject } from "./lifecycle-case.ts";
 import { entry, lifecycleCase, lifecycleControlGap, matches, object, time } from "./lifecycle-case.ts";
+import { labelHistoryLossVerdict } from "./lifecycle-durability.ts";
+import { DAY } from "./held-data.ts";
 import {
   beforeEnding,
   isShortGrant,
@@ -223,4 +227,111 @@ const becomesImmediate = lifecycleCase(
   }
 );
 
-export const LIFECYCLE_ELECTION_CASES = [survivesRestore, becomesImmediate] as const;
+/** Two days: more than the 48-hour stop-use bound, so the set-back clock reads earlier than the grant's own issue. */
+const SET_BACK_MS = 2 * DAY;
+
+/** What the record of an erased grant says about its ending, as compared across answers. */
+const endingFields = (answer: WireObject) => {
+  const erasure = object(answer.erasure);
+  return [answer.ended_at, erasure.instruction_id, erasure.accepted_at, erasure.effective_at, erasure.stop_use_by];
+};
+
+/**
+ * Core 1558: limits are enforced "using conservative time bounds that include clock uncertainty. ... Clock rollback,
+ * restart, restored state ... MUST NOT extend a deadline." The owner erases a grant now; the machine's system clock is
+ * then set back two days from outside the product, so the product's own clock reads a time before the grant was even
+ * issued. The ending, effective time and stop-use deadline the AS recorded must not move, the grant must stay revoked
+ * with erasure due, and the client's reads must stay refused, both at once and after the server restarts on its own
+ * state under the set-back clock. A server that judged the ending against its current clock would answer the grant
+ * live again. Isolated control: a throwaway machine whose clock is moved; never the measured deployment.
+ */
+const holdsWhenClockGoesBack = lifecycleCase(
+  "AS-42",
+  "immediate-erasure-deadlines-hold-when-the-system-clock-goes-back",
+  "An immediate erasure's ending, effective time and stop-use deadline do not move, and use stays ended, when the AS's system clock is set back and the server restarts.",
+  "adapter-observed",
+  async (fixture, query) => {
+    const clock = fixture.systemClock;
+    if (!(clock && fixture.read && fixture.restartFromDurableHistory)) {
+      return lifecycleControlGap(
+        fixture,
+        ["systemClock", "read", "restartFromDurableHistory"],
+        "No system clock the operator can set back from outside the product on a throwaway machine, with an ordinary read and a restart."
+      );
+    }
+    const grant = await fixture.issue({});
+    if (!grant) {
+      return notRun(reason.fixture("ordinary-grant", "No ordinary grant to erase."));
+    }
+    if ((await fixture.read(grant.accessToken)) !== 200) {
+      return inconclusive("The new grant was not readable before the erasure.");
+    }
+    if (!(await fixture.ownerErase(grant.grantId, "now")).acknowledged) {
+      return notRun(reason.fixture("acknowledged-immediate-erasure", "No acknowledged immediate erasure."));
+    }
+    const erasedReply = await query(grant);
+    const erased = entry(erasedReply, grant);
+    const endedAt = time(erased.ended_at);
+    const readAfterErasure = await fixture.read(grant.accessToken);
+    if (!(Number.isFinite(endedAt) && matches(erased, "revoked", "erase", endedAt))) {
+      return inconclusive(`The erased grant had no revoked lifecycle answer (${erasedReply.status}).`);
+    }
+    if (isNonDecision(readAfterErasure) || readAfterErasure === 200) {
+      return inconclusive(`The read right after the erasure was not refused (${readAfterErasure}).`);
+    }
+    const before = await clock.sample();
+    await clock.rewindWallBy(SET_BACK_MS);
+    const rewound = await clock.sample();
+    if (
+      !(
+        before &&
+        rewound &&
+        rewound.wallTimeMs < before.wallTimeMs - SET_BACK_MS / 2 &&
+        rewound.elapsedMs > before.elapsedMs &&
+        rewound.wallTimeMs < endedAt
+      )
+    ) {
+      return notRun(
+        reason.fixture(
+          "system-clock-set-back-witness",
+          "No witness, in the server's own Date header, of its clock going back while elapsed time advanced."
+        )
+      );
+    }
+    const judge = async (when: string): Promise<CaseVerdict | undefined> => {
+      const reply = await decidingRun(() => query(grant));
+      const answer = entry(reply, grant);
+      const read = await fixture.read?.(grant.accessToken);
+      if (reply.status !== 200 || !hasLifecycleAnswer(reply, grant)) {
+        return inconclusive(`The lifecycle query ${when} returned no answer (${reply.status}).`);
+      }
+      if (read === 200) {
+        return fail(`The erased grant's token was served again ${when}: the set-back clock extended use.`);
+      }
+      if (
+        !(
+          matches(answer, "revoked", "erase", endedAt) &&
+          endingFields(answer).every((value, index) => value === endingFields(erased)[index])
+        )
+      ) {
+        return fail(
+          `The AS changed the erased grant's state or recorded ending, effective time or stop-use deadline ${when}.`
+        );
+      }
+      return read === undefined || isNonDecision(read)
+        ? inconclusive(`The read ${when} was not decided (${read}).`)
+        : undefined;
+    };
+    const restart = fixture.restartFromDurableHistory;
+    const verdict =
+      (await judge("after the system clock was set back")) ??
+      (await restart().then(() => judge("after the server restarted under the set-back clock"))) ??
+      pass();
+    return labelHistoryLossVerdict(verdict, SYSTEM_CLOCK_SET_BACK);
+  }
+);
+
+/** The label the record of the clock set-back carries (driver ruling on 7.14-1, 12-12 02:17Z). */
+export const SYSTEM_CLOCK_SET_BACK = "system clock set back from outside the product";
+
+export const LIFECYCLE_ELECTION_CASES = [survivesRestore, becomesImmediate, holdsWhenClockGoesBack] as const;
