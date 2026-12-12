@@ -127,7 +127,7 @@ function ownerAcrossSources(first: IntrospectionExchange, second: IntrospectionE
     return notRun(
       reason.fixture(
         "multi-source-owner-token",
-        "Requires an ordinary owner token with independently observed connections in two sources."
+        `Requires an ordinary owner token with independently observed connections in two sources (the two owner contexts listed ${listed.length} binding(s) under ${sources.size} source(s)).`
       ),
       exchanges
     );
