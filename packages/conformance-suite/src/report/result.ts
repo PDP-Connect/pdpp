@@ -621,12 +621,40 @@ function scopedRecord(entry: Extract<PlannedRecord, { readonly kind: "scoped" }>
 }
 
 /** A declaration fills in an unobserved outcome or identifies the scope of an observed pass. */
+/**
+ * A declaration that the record does not apply, against a recorded reply that showed the record's trigger holding: the
+ * product's own fact is contradicted, so the record fails. Undefined when no assessed case saw the trigger hold.
+ */
+function contradictedDeclaration(
+  entry: Extract<PlannedRecord, { readonly kind: "declared" }>,
+  ctx: AssessContext
+): RecordResult | undefined {
+  const { declaration, record, underlying } = entry;
+  if (declaration.kind !== "not-applicable" || underlying.kind !== "cases") {
+    return;
+  }
+  const caseIds = underlying.cases.map(({ caseId }) => caseId);
+  const held = caseIds.flatMap((caseId) => {
+    const triggerHeld = ctx.assessed.get(caseId)?.triggerHeld;
+    return triggerHeld && samePlannedCondition(triggerHeld, declaration.condition) ? [caseId] : [];
+  });
+  if (held.length === 0) {
+    return;
+  }
+  const detail = `The target declares that ${record.id} does not apply (Core ${declaration.condition.coreLine}: "${declaration.condition.condition}"), but a recorded reply in ${held.join(", ")} showed that condition holding.`;
+  return selectedRecord(record, caseIds, [{ verdict: "fail", reason: reason.violation(detail) }]);
+}
+
 function declaredRecord(
   entry: Extract<PlannedRecord, { readonly kind: "declared" }>,
   ctx: AssessContext
 ): RecordResult {
   const observed = assessEntry(entry.underlying, ctx);
   const { declaration, record, statementMismatch } = entry;
+  const contradicted = contradictedDeclaration(entry, ctx);
+  if (contradicted) {
+    return contradicted;
+  }
   if (observed.state === "not-applicable" || isDecidedAgainst(observed) || isAccountModelRow(observed)) {
     return observed;
   }
@@ -1362,6 +1390,12 @@ interface ObservationProvenance {
   readonly accountModel?: AccountModel;
   readonly configurationDigest?: string;
   readonly provenanceNote?: string;
+  /**
+   * The record's own Core trigger, which a recorded reply showed holding (for example a token reply with no expiry, for
+   * a record that binds tokens with no expiration). It decides nothing alone; it contradicts a declaration that the
+   * record does not apply, and that contradiction fails the record.
+   */
+  readonly triggerHeld?: CoreCondition;
   readonly wireTraceSource?: "live" | "seeded";
 }
 

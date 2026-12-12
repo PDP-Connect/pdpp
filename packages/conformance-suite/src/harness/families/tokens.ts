@@ -7,8 +7,6 @@ import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family
 import type { CapturedOwnerDeleteNotice, DeploymentLifetimes, LifecycleFixture } from "../lifecycle-deployment.ts";
 import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 
-
-
 export type TokenRoute =
   | "GET AS metadata"
   | "POST PAR endpoint"
@@ -172,6 +170,29 @@ export class TokenFamilyCapture {
       };
     }
     const evidence: AssertionEvidence[] = scoped.map(({ route, observation }) => ({ source: route, observation }));
+    return { ...outcome, evidence: [...outcome.evidence, ...evidence] };
+  }
+
+  /**
+   * A Not applicable resting on what recorded replies carry: it cites those replies, each decoded, or it is Not run.
+   * Other outcomes attach as `attach` does.
+   */
+  attachAbsence(outcome: AssertionOutcome, decisiveRoutes: readonly [TokenRoute, ...TokenRoute[]]): AssertionOutcome {
+    if (outcome.outcome !== "not-applicable") {
+      return this.attach(outcome, "case", decisiveRoutes);
+    }
+    const final = new Map(this.exchanges.map((item) => [item.route, item]));
+    const cited = decisiveRoutes.map((route) => final.get(route));
+    if (!cited.every((item) => item?.decoded)) {
+      return {
+        outcome: "not-run",
+        reason: reason.fixture(
+          "decoded-token-family-reply",
+          "A captured, decoded token-family reply for this assertion."
+        ),
+      };
+    }
+    const evidence = cited.flatMap((item) => (item ? [{ source: item.route, observation: item.observation }] : []));
     return { ...outcome, evidence: [...outcome.evidence, ...evidence] };
   }
 
@@ -415,7 +436,9 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    * its own configuration, the case waits on the real clock, and nothing moves. A deployment that cannot start with it
    * ignores the request, and the case then waits on its ordinary lifetime.
    */
-  readonly openOwnerLifecycle?: (options?: { readonly lifetimes?: DeploymentLifetimes }) => Promise<OwnerLifecycleFixture>;
+  readonly openOwnerLifecycle?: (options?: {
+    readonly lifetimes?: DeploymentLifetimes;
+  }) => Promise<OwnerLifecycleFixture>;
   /**
    * The same owner lifecycle fixture on a throwaway server whose clock is moved forward inside its own process (for example
    * by a libfaketime preload), so `advanceTo` moves the server's clock with no restart instead of waiting. Offered only

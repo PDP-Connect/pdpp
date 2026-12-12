@@ -78,6 +78,9 @@ async function runCaseResult(
   return result;
 }
 
+const DECODED_REPLY = /Decoded object reply/u;
+const SAMPLE_STATED = /Sample: the one access token/u;
+
 test("an authentication refusal on both revocation requests leaves disposition validation unobserved", async (t) => {
   const peer = await startClientFixture();
   const nativeFetch = globalThis.fetch;
@@ -152,11 +155,19 @@ test("each token and lifecycle case passes clean and contributes to a complete s
     const expected = result.caseId.startsWith("AS-9/") ? "pass" : expectedCleanOutcome(result.caseId);
     assert.equal(result.outcome, expected, JSON.stringify(result));
   }
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 3);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 4);
+  // A Not applicable from the token's own expiry cites the recorded reply it rests on and states its sample.
+  for (const result of cleanTyped.filter(({ caseId }) => caseId.startsWith("AS-35/"))) {
+    if (result.outcome === "not-applicable") {
+      const cited = JSON.stringify(result.evidence);
+      assert.match(cited, DECODED_REPLY, result.caseId);
+      assert.match(cited, SAMPLE_STATED, result.caseId);
+    }
+  }
   assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 92);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
   // 7.L1483-1 (the first single-use token's expiration SHOULD be short) left AS-10 for a signed statement: Core gives no bound.
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 10);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 9);
   for (const result of clean) {
     // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
     if (result.outcome === "pass") {
@@ -551,7 +562,10 @@ test("without a controlled clock a lost erasure instruction still fails 7.23-35"
       const body = object(await response.json());
       const grants = Array.isArray(body.grants) ? [...body.grants] : [];
       const { erasure: _lost, ...rest } = object(grants[0]);
-      return new Response(JSON.stringify({ ...body, grants: [rest] }), { status: response.status, headers: response.headers });
+      return new Response(JSON.stringify({ ...body, grants: [rest] }), {
+        status: response.status,
+        headers: response.headers,
+      });
     },
     withoutClock,
     true

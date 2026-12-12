@@ -69,12 +69,10 @@ export const OPEN_UNDER_FAULT = [
   "AS-10/token-family-first-single-use-window@7.8-4",
 ] as const;
 /** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
-export const UNJUDGED_BY_DESIGN = [
-  "AS-35/token-family-continuous-token-finite-expiration@8.L2000b",
-  "8.L1995a/token-family-introspection-response-members@AS-18a",
-];
+export const UNJUDGED_BY_DESIGN = ["8.L1995a/token-family-introspection-response-members@AS-18a"];
 /** Assertions whose Core condition is absent on a clean run: the token has an expiration, so the no-expiration duty is not triggered. */
 export const NOT_APPLICABLE_IN_CLEAN_RUN = [
+  "AS-35/token-family-continuous-token-finite-expiration@8.L2000b",
   "AS-35/token-family-continuous-token-finite-expiration@S10-token-security-8",
   "AS-35/token-family-continuous-token-finite-expiration@S10-token-security-9",
   "8.L1995a/token-family-introspection-response-members@S10-token-security-3",
@@ -300,7 +298,8 @@ export function isAllowedFaultOutcome(result: LegacyAssertionResult, fault: stri
       result.outcome === "not-verified") ||
     // Without a boolean active member, every case that starts from an active token is not verified, with its missing input named.
     (fault === "8.L1995a" && result.outcome === "not-verified") ||
-    (OPEN_UNDER_FAULT.includes(result.caseId as (typeof OPEN_UNDER_FAULT)[number]) && result.outcome === "not-verified") ||
+    (OPEN_UNDER_FAULT.includes(result.caseId as (typeof OPEN_UNDER_FAULT)[number]) &&
+      result.outcome === "not-verified") ||
     (UNJUDGED_BY_DESIGN.includes(result.caseId) && result.outcome === "not-verified") ||
     (result.outcome === "not-verified" &&
       (LEFT_OPEN[fault as TokenLifecycleFault] ?? []).some((prefix) => result.caseId.startsWith(prefix))) ||

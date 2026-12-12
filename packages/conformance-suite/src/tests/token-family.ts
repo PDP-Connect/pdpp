@@ -23,6 +23,7 @@ import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import type { TestedExample } from "../report/tested-example.ts";
 import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
 import { INPUT, isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
+import type { CoreCondition } from "../requirements/catalog.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
 import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
@@ -1024,9 +1025,15 @@ async function singleUseConsumption(
   if (!(Number.isFinite(lifetime) && Date.now() - started < lifetime)) {
     return missing(scope, "A repeated redemption sent before the first token's window ended");
   }
-  const refused = again.status === 400 && object(again.json).error === "invalid_grant" && !("access_token" in object(again.json));
+  const refused =
+    again.status === 400 && object(again.json).error === "invalid_grant" && !("access_token" in object(again.json));
   if (again.status === 200 && text(object(again.json).access_token) !== undefined) {
-    const fault = observed(scope, false, "", "A second access token was issued against the consumed single-use grant inside its window.");
+    const fault = observed(
+      scope,
+      false,
+      "",
+      "A second access token was issued against the consumed single-use grant inside its window."
+    );
     return { atomic: fault, replay: fault };
   }
   if (!refused) {
@@ -1296,7 +1303,12 @@ type RaceRound =
   | { readonly kind: "undecided"; readonly needs: string }
   | { readonly kind: "refused"; readonly refreshStatus: number; readonly revocationStatus: number }
   | { readonly kind: "ended"; readonly refreshStatus: number; readonly revocationStatus: number }
-  | { readonly kind: "usable"; readonly refreshStatus: number; readonly revocationStatus: number; readonly what: string };
+  | {
+      readonly kind: "usable";
+      readonly refreshStatus: number;
+      readonly revocationStatus: number;
+      readonly what: string;
+    };
 
 const undecidedRound = (needs: string): RaceRound => ({ kind: "undecided", needs });
 
@@ -2021,6 +2033,54 @@ export function finiteWireDeadline(seconds: unknown, offsetMs: number, afterMs: 
 /** Two seconds covers the whole-second rounding of expires_in and exp plus the time between the two replies. */
 const EXPIRY_TOLERANCE_MS = 2000;
 const EXPIRY_CONDITION = { coreLine: 2736, condition: "when the access token has no expiration" } as const;
+/** Core 2000: the introspection `exp` member is omitted when the token has no expiration. */
+const INTROSPECTION_EXPIRY_CONDITION = { coreLine: 2000, condition: "when the token has no expiration" } as const;
+/** What a Not applicable from these replies covers: Core names no place a server advertises non-expiring tokens. */
+const EXPIRY_SAMPLE =
+  "Sample: the one access token the token endpoint issued to the suite's client by authorization code in this run. Observed for the sample; by declared deployment beyond it.";
+
+/**
+ * A recorded reply showed the sampled access token with no expiry: the token response without expires_in, or an active
+ * introspection without exp. Core 2736 lets a token have no expiration and then requires both omissions, so this alone
+ * fails nothing; it is the no-expiration condition holding, which contradicts a declaration that it never does.
+ */
+function noExpiryShown(
+  response: Readonly<Record<string, unknown>>,
+  introspection: ReturnType<typeof tokenObservation>
+): boolean {
+  return !("expires_in" in response) || (introspection.active === true && !("exp" in introspection.body));
+}
+
+/** The outcome, marked with the record trigger the recorded reply showed holding. */
+function heldWhen(outcome: AssertionOutcome, held: boolean, condition: CoreCondition): AssertionOutcome {
+  return held ? { ...outcome, triggerHeld: condition } : outcome;
+}
+
+/** 8.L2000b: introspection omits exp only for a token with no expiration. Its condition is the token's own expiry. */
+function introspectionExpiry(
+  response: Readonly<Record<string, unknown>>,
+  introspection: ReturnType<typeof tokenObservation>
+): AssertionOutcome {
+  const source = "Introspection exp for a token with no expiration";
+  if (introspection.active !== true) {
+    return unresolved(source, "A decoded active introspection response for the token");
+  }
+  if ("exp" in introspection.body) {
+    return {
+      outcome: "not-applicable",
+      condition: INTROSPECTION_EXPIRY_CONDITION,
+      evidence: [
+        {
+          source: "Token introspection",
+          observation: `The introspection response carried exp, so the token has an expiration. ${EXPIRY_SAMPLE}`,
+        },
+      ],
+    };
+  }
+  return "expires_in" in response
+    ? unresolved(source, "A token with no expiration: the token response gave a lifetime but introspection no exp")
+    : observed(source, true, "The introspection response omitted exp for the token with no expiration.", "");
+}
 
 /** A token-specific issuance observation: a measured issuer event, RFC 7662 iat, or the fresh response's Date. */
 async function observedIssuanceTime(
@@ -2090,7 +2150,7 @@ function noExpiryOmitsExpiresIn(
       evidence: [
         {
           source: "Token introspection",
-          observation: "The introspection response carried exp, so the access token has an expiration.",
+          observation: `The introspection response carried exp, so the access token has an expiration. ${EXPIRY_SAMPLE}`,
         },
       ],
     };
@@ -2116,7 +2176,7 @@ function noExpiresInOmitsExp(
       evidence: [
         {
           source: "POST token endpoint (authorization code)",
-          observation: "The token response carried expires_in, so the access token has an expiration.",
+          observation: `The token response carried expires_in, so the access token has an expiration. ${EXPIRY_SAMPLE}`,
         },
       ],
     };
@@ -2238,12 +2298,17 @@ export function continuousRenewalWitness(
   successor: AssertionOutcome | undefined
 ): AssertionOutcome {
   const decided = [expiry, renewal, successor].filter((value) => value !== undefined);
-  return decided.find(({ outcome }) => outcome === "fail") ??
+  return (
+    decided.find(({ outcome }) => outcome === "fail") ??
     decided.find(({ outcome }) => outcome !== "pass") ??
-    (successor ?? {
+    successor ?? {
       outcome: "not-run",
-      reason: reason.fixture("renewal-expiry-witness", "Independently observed finite expiry of the renewed access token."),
-    });
+      reason: reason.fixture(
+        "renewal-expiry-witness",
+        "Independently observed finite expiry of the renewed access token."
+      ),
+    }
+  );
 }
 
 const finiteExpiration = defineCase(
@@ -2261,14 +2326,28 @@ const finiteExpiration = defineCase(
       "case",
       finitePositive(first.body.expires_in) ? ["POST token endpoint (authorization code)"] : INITIAL_EXPIRY_ROUTES
     );
+    const noExpiry = noExpiryShown(first.body, status);
     const expiryFields = {
       "S10-token-security-7": capture.attach(
         expiresInAgreesWithExp(first.body, status, at),
         "case",
         INITIAL_EXPIRY_ROUTES
       ),
-      "S10-token-security-8": capture.attach(noExpiryOmitsExpiresIn(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
-      "S10-token-security-9": capture.attach(noExpiresInOmitsExp(first.body, status), "case", INITIAL_EXPIRY_ROUTES),
+      "S10-token-security-8": heldWhen(
+        capture.attachAbsence(noExpiryOmitsExpiresIn(first.body, status), INITIAL_EXPIRY_ROUTES),
+        noExpiry,
+        EXPIRY_CONDITION
+      ),
+      "S10-token-security-9": heldWhen(
+        capture.attachAbsence(noExpiresInOmitsExp(first.body, status), INITIAL_EXPIRY_ROUTES),
+        noExpiry,
+        EXPIRY_CONDITION
+      ),
+      "8.L2000b": heldWhen(
+        capture.attachAbsence(introspectionExpiry(first.body, status), INITIAL_EXPIRY_ROUTES),
+        noExpiry,
+        INTROSPECTION_EXPIRY_CONDITION
+      ),
     };
     const { renewal, successorExpiry, successorStatedLifetime } = await continuousRenewal(family, as, first);
     // Evidence that the initial token expires cannot settle the lifetime of a token issued on renewal.
@@ -2457,10 +2536,7 @@ const historicalQuery = defineCase(
       );
     };
     if (writeDecision === "fail") {
-      return finish(
-        writeRecord,
-        unresolved("Held-data readback", "Not observed after a contradictory write decision")
-      );
+      return finish(writeRecord, unresolved("Held-data readback", "Not observed after a contradictory write decision"));
     }
     const heldResponse = await as
       .lifecycle(
@@ -3346,7 +3422,8 @@ const requestErrors = defineCase(
     const wrongSecret = await as.lifecycleForm([["grant_id", granted.id]], {
       Authorization: `Basic ${Buffer.from(`${encodeURIComponent(probeClientId)}:${encodeURIComponent("synthetic wrong secret")}`).toString("base64")}`,
     });
-    const authLegApplies = confidential || (wrongSecret.status === 401 && object(wrongSecret.json).error === "invalid_client");
+    const authLegApplies =
+      confidential || (wrongSecret.status === 401 && object(wrongSecret.json).error === "invalid_client");
     await disable(granted.token);
     const disabled = await as.lifecycleForm([
       ["grant_id", granted.id],
@@ -3378,9 +3455,7 @@ const requestErrors = defineCase(
     const errorShape = decide(
       replyDecision(malformed, rfc6749ErrorMatches(malformed, 400, "invalid_request")),
       replyDecision(disabled, rfc6749ErrorMatches(disabled, 401, "invalid_token")),
-      ...(authLegApplies
-        ? [replyDecision(wrongSecret, rfc6749ErrorMatches(wrongSecret, 401, "invalid_client"))]
-        : [])
+      ...(authLegApplies ? [replyDecision(wrongSecret, rfc6749ErrorMatches(wrongSecret, 401, "invalid_client"))] : [])
     );
     return {
       byRecord: {
@@ -3424,35 +3499,39 @@ const requestErrors = defineCase(
 );
 
 /** Core 1709: the lifecycle endpoint answers each malformed shape with HTTP 400 invalid_request. */
-const malformedLifecycleRequests = defineCase("7.21-5", "lifecycle-malformed-requests-get-invalid-request", async (family) => {
-  const as = await oauth(family);
-  const { capture } = family;
-  const granted = await issue(family, as);
-  const missingGrant = await as.lifecycleForm([]);
-  const unknownValue = await as.lifecycle(granted.id, granted.token, { report: "not-a-report-kind" });
-  const bothWrites = await as.lifecycle(granted.id, granted.token, {
-    report: "received",
-    instruction_id: "conformance-no-such-instruction",
-    reported_at: "2000-01-01T00:00:00Z",
-    pdpp_disposition: "delete",
-  });
-  const refused = (reply: { readonly status: number; readonly json: unknown }) =>
-    replyDecision(reply, reply.status === 400 && object(reply.json).error === "invalid_request");
-  return {
-    byRecord: {
-      "7.21-5": capture.attach(
-        judgement(
-          "Malformed lifecycle requests",
-          decide(refused(missingGrant), refused(unknownValue), refused(bothWrites)),
-          "A request without grant_id, one with an unknown report value, and one carrying both report and pdpp_disposition each got 400 invalid_request.",
-          "A malformed lifecycle request did not get HTTP 400 invalid_request.",
-          "Decoded answers to the malformed lifecycle requests"
+const malformedLifecycleRequests = defineCase(
+  "7.21-5",
+  "lifecycle-malformed-requests-get-invalid-request",
+  async (family) => {
+    const as = await oauth(family);
+    const { capture } = family;
+    const granted = await issue(family, as);
+    const missingGrant = await as.lifecycleForm([]);
+    const unknownValue = await as.lifecycle(granted.id, granted.token, { report: "not-a-report-kind" });
+    const bothWrites = await as.lifecycle(granted.id, granted.token, {
+      report: "received",
+      instruction_id: "conformance-no-such-instruction",
+      reported_at: "2000-01-01T00:00:00Z",
+      pdpp_disposition: "delete",
+    });
+    const refused = (reply: { readonly status: number; readonly json: unknown }) =>
+      replyDecision(reply, reply.status === 400 && object(reply.json).error === "invalid_request");
+    return {
+      byRecord: {
+        "7.21-5": capture.attach(
+          judgement(
+            "Malformed lifecycle requests",
+            decide(refused(missingGrant), refused(unknownValue), refused(bothWrites)),
+            "A request without grant_id, one with an unknown report value, and one carrying both report and pdpp_disposition each got 400 invalid_request.",
+            "A malformed lifecycle request did not get HTTP 400 invalid_request.",
+            "Decoded answers to the malformed lifecycle requests"
+          ),
+          "lifecycle"
         ),
-        "lifecycle"
-      ),
-    },
-  };
-});
+      },
+    };
+  }
+);
 
 /**
  * Core 1716 (7.21-15, 7.21-16): a token disabled before it was ever presented to the lifecycle operation is refused
@@ -3478,7 +3557,9 @@ const disabledNeverPresented = defineCase(
         "Lifecycle query with a token disabled before first use",
         "A decoded lifecycle answer for a second, undisabled token of another grant"
       );
-      return { byRecord: { "7.21-15": capture.attach(record, "lifecycle"), "7.21-16": capture.attach(record, "lifecycle") } };
+      return {
+        byRecord: { "7.21-15": capture.attach(record, "lifecycle"), "7.21-16": capture.attach(record, "lifecycle") },
+      };
     }
     const decision = replyDecision(refused, refused.status === 401 && object(refused.json).error === "invalid_token");
     const outcome = () =>
@@ -3923,7 +4004,9 @@ const lifecycleAnswerAndFirstEnding = defineCase(
           ),
           "lifecycle"
         );
-    return { byRecord: { "7-1720-0": shape, "7-1720-1": order, ...(await observeLaterEnding(family, as, first, second)) } };
+    return {
+      byRecord: { "7-1720-0": shape, "7-1720-1": order, ...(await observeLaterEnding(family, as, first, second)) },
+    };
   },
   ["7-1720-1", "7-1731-0", "7-1731-3", "7-1748-6"],
   "per-record"
@@ -4147,7 +4230,12 @@ async function bindingsToClient(
   if (readText === undefined) {
     return unresolved(source, "A decoded records response to the client's own token");
   }
-  const clientOutputs = [JSON.stringify(granted.body), JSON.stringify(answer.body), readText, [...read.headers].join("\n")];
+  const clientOutputs = [
+    JSON.stringify(granted.body),
+    JSON.stringify(answer.body),
+    readText,
+    [...read.headers].join("\n"),
+  ];
   return observed(
     source,
     clientOutputs.every((output) => !output.includes("pdpp_instance_bindings")),
@@ -4187,7 +4275,12 @@ function clientBindingEntries(
   }
   const bindings = body.pdpp_instance_bindings;
   if (!Array.isArray(bindings)) {
-    return observed(source, false, "", "The resource server's introspection response carried no pdpp_instance_bindings.");
+    return observed(
+      source,
+      false,
+      "",
+      "The resource server's introspection response carried no pdpp_instance_bindings."
+    );
   }
   const entries = bindings.map(object);
   const shaped = entries.every(
@@ -4216,8 +4309,9 @@ export function issuedIntrospectionGrantMatches(
 ): boolean | undefined {
   if (!text(issued.grant_id)) return undefined;
   const detail = object(details[0]);
-  return details.length === 1 && detail.type === "https://pdpp.dev/data-access" &&
-    isDeepStrictEqual(detail.grant, issued);
+  return (
+    details.length === 1 && detail.type === "https://pdpp.dev/data-access" && isDeepStrictEqual(detail.grant, issued)
+  );
 }
 
 const OWNER_BINDING_KEYS = ["instance_id", "rs_instance", "source_id"] as const;
@@ -4235,13 +4329,17 @@ export async function ownerListedConnections(
 ): Promise<string[] | undefined> {
   let url: URL;
   try {
-    url = new URL(`pdpp/connections?${new URLSearchParams({ source_id: sourceId })}`, baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`);
+    url = new URL(
+      `pdpp/connections?${new URLSearchParams({ source_id: sourceId })}`,
+      baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`
+    );
   } catch {
     return undefined;
   }
   const response = await fetch(url, { headers: { authorization: `Bearer ${token}` } }).catch(() => undefined);
   const body: unknown = response ? await response.json().catch(() => undefined) : undefined;
-  const connections = typeof body === "object" && body !== null ? (body as Record<string, unknown>).connections : undefined;
+  const connections =
+    typeof body === "object" && body !== null ? (body as Record<string, unknown>).connections : undefined;
   const ids = Array.isArray(connections)
     ? connections.map((entry) =>
         typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>).connection_id : undefined
@@ -4262,7 +4360,10 @@ export async function ownerListedConnections(
  * `{ source_id, instance_id, rs_instance }` entry for each instance in the owner's connection scope, named by the
  * owner's own handle. The comparison list comes from an owner route other than introspection.
  */
-async function ownerScopeObservation(family: TokenLifecycleFamily, capture: TokenFamilyCapture): Promise<{
+async function ownerScopeObservation(
+  family: TokenLifecycleFamily,
+  capture: TokenFamilyCapture
+): Promise<{
   readonly bindings: AssertionOutcome;
   readonly context: AssertionOutcome;
 }> {
@@ -4307,7 +4408,9 @@ async function ownerScopeObservation(family: TokenLifecycleFamily, capture: Toke
   const exact =
     entries !== undefined &&
     entries.length === listed.length &&
-    listed.every((id) => entries.filter((entry) => entry.instance_id === id && entry.source_id === scope.sourceId).length === 1);
+    listed.every(
+      (id) => entries.filter((entry) => entry.instance_id === id && entry.source_id === scope.sourceId).length === 1
+    );
   const bindings = observed(
     source,
     body.pdpp_token_kind === "owner" && shaped && exact,
@@ -4393,7 +4496,10 @@ const introspectionMembers = defineCase(
           issuedIntrospectionGrantMatches(granted.grant, details) === undefined
             ? {
                 outcome: "not-run",
-                reason: reason.fixture("issued-client-grant-identity", "The issued Core grant to compare with its introspection detail."),
+                reason: reason.fixture(
+                  "issued-client-grant-identity",
+                  "The issued Core grant to compare with its introspection detail."
+                ),
               }
             : member(
                 issuedIntrospectionGrantMatches(granted.grant, details) === true &&
@@ -4417,21 +4523,29 @@ const introspectionMembers = defineCase(
         "8.L2002b": capture.attach(ownerScope.bindings, "case", OWNER_LIST_ROUTE),
         // The context the RS enforces a request from: expiry, subject, the grant's constraints and the instance
         // bindings, each judged against what the AS issued (the grant and handles it froze) or the owner's own list.
-        "8.L2006a": capture.attach(allOutcomes("Token introspection context", "The introspection responses for a client token and an owner token each carried the context the resource server enforces a request from.", [
-          member(
-            Number.isSafeInteger(body.exp) && Number(body.exp) > 0 && text(body.subject_id) !== undefined,
-            "The client token's introspection carried its expiry and its subject.",
-            "The client token's introspection lacked its expiry or its subject."
+        "8.L2006a": capture.attach(
+          allOutcomes(
+            "Token introspection context",
+            "The introspection responses for a client token and an owner token each carried the context the resource server enforces a request from.",
+            [
+              member(
+                Number.isSafeInteger(body.exp) && Number(body.exp) > 0 && text(body.subject_id) !== undefined,
+                "The client token's introspection carried its expiry and its subject.",
+                "The client token's introspection lacked its expiry or its subject."
+              ),
+              ...[
+                issuedIntrospectionGrantMatches(granted.grant, details) === true &&
+                grantSchemaViolations(object(details[0]).grant).length === 0
+                  ? observed(source, true, "The authorization detail carried the exact issued grant.", "")
+                  : observed(source, false, "", "The authorization detail did not carry the exact issued grant."),
+              ],
+              clientBindingEntries(source, decoded, body, granted.grant),
+              ownerScope.context,
+            ]
           ),
-          ...[
-            issuedIntrospectionGrantMatches(granted.grant, details) === true &&
-              grantSchemaViolations(object(details[0]).grant).length === 0
-              ? observed(source, true, "The authorization detail carried the exact issued grant.", "")
-              : observed(source, false, "", "The authorization detail did not carry the exact issued grant."),
-          ],
-          clientBindingEntries(source, decoded, body, granted.grant),
-          ownerScope.context,
-        ]), "case", OWNER_LIST_ROUTE),
+          "case",
+          OWNER_LIST_ROUTE
+        ),
         "AS-18b": clientBindings,
         "8.3-18": clientBindings,
         "S10-token-security-3": capture.attach(await selfContainedRevocation(family, granted), "case", ROUTE),
