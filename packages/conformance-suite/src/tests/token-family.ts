@@ -2284,6 +2284,9 @@ const finiteExpiration = defineCase(
       observedExpiry.outcome === "pass" && successorStatedLifetime?.outcome === "fail"
         ? unresolved("Renewed continuous token expiry", "A successor with a lifetime consistent with its stated expiry")
         : observedExpiry;
+    // AS-35 and 7-1484-4 are the expiry half of that sentence: the observed initial expiry decides them when
+    // renewal supplies no successor (HTTP 410, 429 or 503 decides nothing), and a successor with no expiry
+    // fails them through `expiry` above. Renewal itself is judged only by the sentence records below.
     const renewed = capture.attach(renewal, "case", ["POST token endpoint (refresh)"]);
     // Core 1484 and 2551 give the finite expiration and the refresh-family renewal in one sentence: a token with no
     // expiration fails both halves, and an unobserved renewal leaves the sentence Not verified, never Passed.
@@ -2296,7 +2299,7 @@ const finiteExpiration = defineCase(
     return {
       byRecord: {
         "AS-35": expiry,
-        "7-1484-4": continuousRenewalWitness(expiry, renewed, successorExpiry),
+        "7-1484-4": expiry,
         "AS-35b": sentence,
         "7-1484-4b": sentence,
         ...expiryFields,
