@@ -9,6 +9,7 @@ import { describeResourceExchange } from "../harness/families/resources.ts";
 import type { PdppResponse, RequestOptions } from "../harness/http.ts";
 import { isNonDecision, request, requestCore, resolveResponseLink } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
+import { suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { decodeWireDecision, recordDecodedFailure } from "../harness/verdict-policy.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
@@ -90,7 +91,11 @@ export class Observation {
     for (const response of replies) {
       const captured = this.captured.get(response);
       if (captured !== undefined) {
-        this.deciding.set(response, { source: this.source, observation: captured, origin: "product-capture" });
+        this.deciding.set(response, {
+          source: this.source,
+          observation: captured,
+          ...(suiteBuildsResourceFamily() && { origin: "product-capture" }),
+        });
       }
     }
     if (matches) {

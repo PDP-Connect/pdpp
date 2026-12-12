@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { CapturedLocalTokenValidation } from "../harness/families/resources.ts";
+import { suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 
@@ -16,7 +17,13 @@ const unresolved = (need: string): AssertionOutcome => ({
 });
 
 function observed(holds: boolean, observation: string): AssertionOutcome {
-  const evidence = [{ source: EVIDENCE_SOURCE, observation, origin: "kit-supplied" }] as const;
+  const evidence = [
+    {
+      source: EVIDENCE_SOURCE,
+      observation,
+      ...(suiteBuildsResourceFamily() && { origin: "kit-supplied" as const }),
+    },
+  ] as const;
   return holds ? { outcome: "pass", evidence } : { outcome: "fail", detail: observation, evidence };
 }
 

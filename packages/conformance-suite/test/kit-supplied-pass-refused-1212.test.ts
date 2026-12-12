@@ -8,10 +8,12 @@
 // with an arm or a sample missing; this rule does not refuse them, PROMOTION-CHECKS.md P2 and P3 do.
 
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { type TestContext, test } from "node:test";
+import type { CapturedLocalTokenValidation, ResourcesFamily } from "../src/harness/families/resources.ts";
 import type { AssertionEvidence, AssertionPlanItem, AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport, kitSuppliedPassRefusal } from "../src/report/result.ts";
-import { lifetimeDecision } from "../src/tests/resource-family-local-validation.ts";
+import { Observation } from "../src/tests/resource-family-kit.ts";
+import { kindDecision, lifetimeDecision } from "../src/tests/resource-family-local-validation.ts";
 
 /** Rule, case and the kit member each audited pass decided on (lead/target-supplied-21.tsv, 29 rows on 12-12). */
 const AUDITED_KIT_SUPPLIED_PASSES: readonly (readonly [string, string, string])[] = [
@@ -94,19 +96,100 @@ const captured: AssertionEvidence = {
   origin: "product-capture",
 };
 
-test("the resource lifetime case cannot pass on the kit's local validation projection", () => {
-  const item = planItem("S10-token-security-5", "S10-token-security-5/separated-delayed-answers-expire-before-use");
-  const projected = lifetimeDecision({
-    independentlyCorrelated: true,
-    validationStartedAt: 1000,
-    decisionAt: 61_001,
-    expiresAt: null,
-    withinWindowControl: true,
-    use: "refused-expired-result",
-    status: 403,
+const lifetimeItem = planItem("S10-token-security-5", "S10-token-security-5/separated-delayed-answers-expire-before-use");
+const lifetimeSample: NonNullable<CapturedLocalTokenValidation["lifetime"]> = {
+  independentlyCorrelated: true,
+  validationStartedAt: 1000,
+  decisionAt: 61_001,
+  expiresAt: null,
+  withinWindowControl: true,
+  use: "refused-expired-result",
+  status: 403,
+};
+
+function setResourcesMode(t: TestContext, mode: "suite" | undefined): void {
+  const previous = process.env.PDPP_CONFORMANCE_SUITE_RESOURCES;
+  const set = (value: string | undefined) => {
+    if (value === undefined) delete process.env.PDPP_CONFORMANCE_SUITE_RESOURCES;
+    else process.env.PDPP_CONFORMANCE_SUITE_RESOURCES = value;
+  };
+  t.after(() => set(previous));
+  set(mode);
+}
+
+// The verdict and evidence fixtures for these same inputs come from 583135499d, before B11.
+test("with the resources move off, local validation keeps its pre-B11 verdicts and evidence", (t) => {
+  setResourcesMode(t, undefined);
+  const kindItem = planItem("8.L1958a", "RS-4/separated-introspection-selects-token-kind");
+  const kinds = kindDecision(
+    (["client", "owner"] as const).map((kind) => ({
+      independentlyCorrelated: true,
+      source: "local-validation",
+      status: 200,
+      returnedKind: kind,
+      dispatchedAs: kind,
+    }))
+  );
+  const lifetime = lifetimeDecision(lifetimeSample);
+  const source = "Independently correlated, redacted local resource-server validation";
+  const expectedKinds = passOn(kindItem.caseId, [
+    { source, observation: "Both client and owner requests used the kind established by local validation." },
+  ]);
+  const expectedLifetime = passOn(lifetimeItem.caseId, [
+    { source, observation: "The working local validation result was no longer used when its permitted lifetime ended." },
+  ]);
+  const kindResult = { caseId: kindItem.caseId, ...kinds };
+  const lifetimeResult = { caseId: lifetimeItem.caseId, ...lifetime };
+  assert.deepEqual(
+    [assess(kindItem, kindResult).required, assess(lifetimeItem, lifetimeResult).required],
+    [
+      [{ ...expectedKinds, requirement: kindItem.requirement }],
+      [{ ...expectedLifetime, requirement: lifetimeItem.requirement }],
+    ]
+  );
+  assert.deepEqual([kindResult, lifetimeResult], [expectedKinds, expectedLifetime]);
+});
+
+test("with the resources move off, a kit resource read keeps its pre-B11 verdict and evidence", async (t) => {
+  setResourcesMode(t, undefined);
+  t.mock.method(globalThis, "fetch", () => Promise.resolve(Response.json({ object: "list", data: [] })));
+  const queryBase = "https://resource.example/v1";
+  const family: ResourcesFamily = {
+    kind: "resources",
+    limits: [],
+    queryBase,
+    resource: "https://resource.example",
+    protectedUrl: `${queryBase}/streams`,
+    get fixture(): never {
+      throw new Error("The stream list probe does not use a fixture.");
+    },
+    grant: () => Promise.reject(new Error("The stream list probe does not use a grant.")),
+  };
+  const source = "Stream list";
+  const observation = "The resource returned HTTP 200.";
+  const seen = new Observation(source, true);
+  const reply = await seen.get(family, "/streams");
+  seen.expectResponse(reply, reply.status === 200, observation, "Wrong status.", "The stream list");
+  assert.deepEqual(seen.outcome(), {
+    outcome: "pass",
+    evidence: [
+      { source, observation },
+      {
+        source,
+        observation:
+          "GET /(query-base)/streams → HTTP 200; authorization present: false; redirect location present: false; " +
+          "instance selector present: false; explicit fields present: false; cursor present: false; " +
+          "sync token parameter present: false; next cursor present: false; next sync token present: false",
+      },
+    ],
   });
+});
+
+test("the resource lifetime case cannot pass on the kit's local validation projection with the move on", (t) => {
+  setResourcesMode(t, "suite");
+  const projected = lifetimeDecision(lifetimeSample);
   assert.equal(projected.outcome, "pass");
-  const report = assess(item, passOn(item.caseId, [...projected.evidence, captured]));
+  const report = assess(lifetimeItem, passOn(lifetimeItem.caseId, [...projected.evidence, captured]));
   const [assertion] = report.required;
   assert.equal(assertion?.outcome, "error");
   assert.ok(assertion && "reason" in assertion);
