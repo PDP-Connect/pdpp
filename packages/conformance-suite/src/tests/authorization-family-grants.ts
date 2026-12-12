@@ -917,7 +917,10 @@ function stream(grant: Detail): Detail {
 /** The request names one field; the declaration's required floor is added by resolution. The request
  * narrows no record or time range, so a resolved stream carries neither. Instance IDs and the source
  * kind are opaque here (AS-22 reads the kind against the declaration independently). */
-function resolvesRequestedSelection(grant: Detail): boolean {
+/** The revision that holds the fixture source's boot content now: the boot revision unless the target names another. */
+const bootRevision = (family: AuthorizationFamily) => family.declarationRevision?.() ?? FIXTURE.revision;
+
+function resolvesRequestedSelection(grant: Detail, revision: string): boolean {
   const row = stream(grant);
   const fields = Array.isArray(row.fields) ? row.fields : [];
   const expected = new Set([FIXTURE.floor, FIXTURE.minimum]);
@@ -927,7 +930,7 @@ function resolvesRequestedSelection(grant: Detail): boolean {
     isDeepStrictEqual(row.required_fields, [FIXTURE.floor]) &&
     row.resources === undefined &&
     row.time_constraint === undefined &&
-    record(grant.source_declaration).version === FIXTURE.revision
+    record(grant.source_declaration).version === revision
   );
 }
 
@@ -2054,7 +2057,8 @@ async function outsidePurposeRecord(family: AuthorizationFamily): Promise<Assert
 function conditionalGrantRows(
   grant: Detail,
   shapeRow: (matches: boolean, success: string, failure: string) => AssertionOutcome,
-  evidence: Awaited<ReturnType<typeof exchangeEvidence>>
+  evidence: Awaited<ReturnType<typeof exchangeEvidence>>,
+  revision: string
 ): Record<string, AssertionOutcome> {
   const aiTraining = Array.isArray(grant.processing_permissions) && grant.processing_permissions.includes(AI_TRAINING);
   return {
@@ -2069,7 +2073,7 @@ function conditionalGrantRows(
       grant.extensions === undefined
         ? notApplicableOn("7-1391-6", "The issued grant carries no extensions member.", evidence)
         : shapeRow(
-            !carriesAuthorityKey(grant.extensions) && resolvesRequestedSelection(grant),
+            !carriesAuthorityKey(grant.extensions) && resolvesRequestedSelection(grant, revision),
             "The extensions name no stream, field, resource, time bound, access mode or processing permission, so they widen nothing the Core rows authorize.",
             "An extension names an authority member of the grant, which could widen what the Core rows authorize."
           ),
@@ -2687,7 +2691,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         ),
         "the grant names the requesting client": record(grant.client).client_id === family.client.id,
         "the grant names the requested source": isDeepStrictEqual(record(grant.source).id, record(detail.source).id),
-        "the grant resolves the requested selection": resolvesRequestedSelection(grant),
+        "the grant resolves the requested selection": resolvesRequestedSelection(grant, bootRevision(family)),
         "the grant's purpose code equals the requested purpose code": grant.purpose_code === detail.purpose_code,
         [`the grant's access mode equals the requested mode (${shownValue(grant.access_mode)} against ${shownValue(detail.access_mode)})`]:
           grant.access_mode === detail.access_mode,
@@ -2749,7 +2753,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             "The owner approved no processing permission, so the set is absent; any listed permission is a unique absolute URI.",
             "The issued processing permissions are not a non-empty list of unique absolute URIs."
           ),
-          ...conditionalGrantRows(grant, shapeRow, issuedEvidence),
+          ...conditionalGrantRows(grant, shapeRow, issuedEvidence, bootRevision(family)),
           "7.2-2": observed(
             issuedGrant,
             onlyRow((row) => Array.isArray(row.required_fields)),
@@ -3362,8 +3366,13 @@ export const AUTHORIZATION_GRANT_CASES = [
     // approval call answers (a JSON body, no callback) stays there; a callback to the client would end the interaction.
     // A callback is not judged here: whether it is the interaction's conclusion is a reading the suite does not make.
     let eligibilityInReview: Part = lacks("Isolated owner eligibility control");
-    let noChoiceRefused: Part = lacks("Second eligible instance control");
-    let chosenKept: Part = lacks("Second eligible instance control");
+    // Each is undefined when the target cannot show its step; the record is then judged without it, as with no
+    // second-instance control.
+    let noChoiceRefused: Part | undefined = lacks("Second eligible instance control");
+    let chosenKept: Part | undefined = lacks("Second eligible instance control");
+    // The second instance stays registered for the rest of the case, so its probes run after every probe that issues
+    // a grant without an instance choice.
+    let secondInstanceReady = false;
     if (eligibilityControl) {
       const removed = await stage(family, detail);
       await eligibilityControl("no-instance");
@@ -3390,35 +3399,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         () => true,
         () => false
       );
-      if (restored && secondInstanceControl) {
-        await secondInstanceControl();
-        // A target whose review cannot show the owner's instance choice step leaves these two parts unobserved; the
-        // records that rest on the earlier exchanges keep their outcomes.
-        try {
-          const noChoice = await (await stage(family, detail)).finish();
-          noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
-        } catch (error) {
-          if (!unshownInstanceChoice(error)) throw error;
-          noChoiceRefused = lacks("An owner review of the instance choice when two instances are eligible");
-        }
-        try {
-          chosenKept =
-            instance === undefined
-              ? lacks("Previous review's eligible instance handle")
-              : held(
-                  isDeepStrictEqual(
-                    stream(
-                      (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
-                    ).instance_ids,
-                    [instance]
-                  ),
-                  "the instance the owner chose stayed the only instance in the later grant"
-                );
-        } catch (error) {
-          if (!unshownInstanceChoice(error)) throw error;
-          chosenKept = lacks("A grant issued after the owner chose one of two eligible instances");
-        }
-      }
+      secondInstanceReady = restored;
     }
     // Facts the shown review decides. With no shown review there is nothing to compare, so each is a missing input.
     const fromShown = (name: string, check: (terms: NonNullable<typeof output>) => boolean): Part =>
@@ -3477,6 +3458,34 @@ export const AUTHORIZATION_GRANT_CASES = [
             )
           : lacks("A successful read under the client's handle and a successful owner read of the reviewed connection");
     }
+    if (secondInstanceReady && secondInstanceControl) {
+      await secondInstanceControl();
+      // A step the target's review cannot show leaves its part out.
+      try {
+        const noChoice = await (await stage(family, detail)).finish();
+        noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
+      } catch (error) {
+        if (!unshownInstanceChoice(error)) throw error;
+        noChoiceRefused = undefined;
+      }
+      try {
+        chosenKept =
+          instance === undefined
+            ? lacks("Previous review's eligible instance handle")
+            : held(
+                isDeepStrictEqual(
+                  stream(
+                    (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
+                  ).instance_ids,
+                  [instance]
+                ),
+                "the instance the owner chose stayed the only instance in the later grant"
+              );
+      } catch (error) {
+        if (!unshownInstanceChoice(error)) throw error;
+        chosenKept = undefined;
+      }
+    }
     const exactlyBound = [
       fromShown("the final review names the requesting client", (terms) => terms.clientId === family.client.id),
       fromArtifact(
@@ -3503,8 +3512,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       // eligible instance the AS resolves it, which the facts above judge; Core asks for one branch or the other.
       ...(secondInstanceControl
         ? [
-            namedPart(noChoiceRefused, "approval without an eligible choice was refused"),
-            namedPart(chosenKept, "the chosen instance was kept"),
+            ...(noChoiceRefused ? [namedPart(noChoiceRefused, "approval without an eligible choice was refused")] : []),
+            ...(chosenKept ? [namedPart(chosenKept, "the chosen instance was kept")] : []),
           ]
         : []),
     ];
@@ -5267,6 +5276,8 @@ async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
   // request show the later revision (a test ordering defect, not a product fault).
   const pending = await staged.open();
   const oldReview = await reviewFrom(family, pending);
+  // Read before the publish: the target names the restored revision only until a later one is published.
+  const requestRevision = bootRevision(family);
   const next = await publish();
   // Core 2532: the request keeps its one snapshot through consent display, so the owner reading the same pending request
   // again after the later declaration still sees the terms of the first review.
@@ -5293,10 +5304,10 @@ async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
   requireDecision(exchanged(refreshResponse, refreshBody), "Successful refresh token exchange");
   const refreshed = grantFrom(refreshBody);
   const currentFields = stream(newGrant).fields;
-  const retainedRevision = record(oldGrant.source_declaration).version === FIXTURE.revision;
+  const retainedRevision = record(oldGrant.source_declaration).version === requestRevision;
   const issuedRevision = record(newGrant.source_declaration).version === next.version;
   const checks = {
-    [`the old grant names the request-time revision (it names ${shownValue(record(oldGrant.source_declaration).version)}, expected ${shownValue(FIXTURE.revision)})`]:
+    [`the old grant names the request-time revision (it names ${shownValue(record(oldGrant.source_declaration).version)}, expected ${shownValue(requestRevision)})`]:
       retainedRevision,
     [`the later grant names the later revision (it names ${shownValue(record(newGrant.source_declaration).version)}, expected ${shownValue(next.version)})`]:
       issuedRevision,
@@ -5342,7 +5353,7 @@ async function retainedDeclarationThroughIssuance(family: AuthorizationFamily) {
         "Source declaration revision in the old and the later grant",
         retainedRevision && issuedRevision,
         "The old grant names the request-time revision and the later grant names the later revision.",
-        `A grant named a declaration revision other than the snapshot it was consented and issued under (old grant ${shownValue(record(oldGrant.source_declaration).version)}, expected ${shownValue(FIXTURE.revision)}; later grant ${shownValue(record(newGrant.source_declaration).version)}, expected ${shownValue(next.version)}).`
+        `A grant named a declaration revision other than the snapshot it was consented and issued under (old grant ${shownValue(record(oldGrant.source_declaration).version)}, expected ${shownValue(requestRevision)}; later grant ${shownValue(record(newGrant.source_declaration).version)}, expected ${shownValue(next.version)}).`
       ),
     },
   };
