@@ -171,7 +171,7 @@ The `lifecycle-wire-observation` cases read only records the operator already ho
 
 ## Check a published report
 
-Run `node --import tsx src/cli.ts --check-classification report.json` from the suite package. The check reads the shareable file offline and compares its held-data and independent-recipient assertions to the complete plan for its declared roles. Keep the resulting artifact digest and the separate publisher findings for Core clauses `9.4-1` and `9.5-1`. A passing classification establishes how the report labels its evidence. Registered admission requires passing role results and the Appendix A checks. Verified status also requires committee review and identity evidence.
+Run `node --import tsx src/cli.ts --check-classification assessment.json` from the suite package. The check reads a version 3 assessment offline and compares the classifications on supplied held-data and independent-recipient case outcomes and observed review procedures with the suite’s registered kinds. Other report shapes return incomplete. Keep the resulting artifact digest and the separate publisher findings for Core clauses `9.4-1` and `9.5-1`. A passing classification establishes how the report labels its evidence. Registered admission requires passing role results and the Appendix A checks. Verified status also requires committee review and identity evidence.
 
 For AS-38, the AS operator can submit its reviewed training-use inventory under clause `6.9-6`. A passing AS finding appears under reviewed numbered MUSTs. The case outcome stays `not-tested`. The report evaluates the RS separately.
 

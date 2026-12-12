@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
-import { inspectReportClassification } from "../src/report/classification.ts";
+import { inspectShareableReportStructure } from "../src/report/classification.ts";
 import { buildReport } from "../src/report/result.ts";
 import { digest, shareableReport } from "../src/report/shareable.ts";
 import { assessFamilies, runSuite, SUITE } from "../src/suite.ts";
@@ -71,12 +71,12 @@ test("a report from a tree with uncommitted suite changes cannot be published as
   assert.throws(() => shareableReport(unknown), UNCOMMITTED);
 });
 
-test("the publisher check refuses a shareable report that names a dirty or unknown tree", () => {
+test("the shareable taxonomy diagnostic refuses a shareable report that names a dirty or unknown tree", () => {
   const clean = shareableReport(
     buildReport({ suite: { ...SUITE, revision: "a".repeat(40), dirty: false }, target, run, cases: [] })
   );
   const inspect = (suite: object) =>
-    inspectReportClassification(Buffer.from(JSON.stringify({ ...clean, suite: { ...clean.suite, ...suite } })));
+    inspectShareableReportStructure(Buffer.from(JSON.stringify({ ...clean, suite: { ...clean.suite, ...suite } })));
   assert.doesNotThrow(() => inspect({}));
   for (const suite of [{ dirty: true }, { dirty: null }, { revision: null }, { dirty: undefined }]) {
     assert.throws(() => inspect(suite), SHAREABLE_REPORT, JSON.stringify(suite));

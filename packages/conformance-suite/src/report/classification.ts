@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
-import { assessmentRoles, inRoleScope } from "../publisher/report-scope.ts";
+import { assessmentRoles, inRoleScope, isAssessment, UNSUPPORTED_REPORT_SHAPE } from "../publisher/report-scope.ts";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { ALL_CASES } from "../suite.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
@@ -144,6 +144,7 @@ function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array)
       clauseId,
       status,
       basis: "taxonomy-structure-only",
+      reason: invalid.length ? `misclassified-or-unclassified: ${invalid.join(", ")}` : status,
       scenariosChecked: new Set(group.map(({ scenario }) => scenario)).size,
       invalid,
     };
@@ -155,15 +156,35 @@ function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array)
   };
 }
 
-/** Inspect the public artifact. No assertion about the deployment is made here. */
+/** Inspect the classification required of a version 3 report publisher. */
 export function inspectReportClassification(bytes: Uint8Array) {
   const document = object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
-  if (document.kind === "migrated-legacy-assessment") {
-    return inspectMigrated(document, bytes);
-  }
-  if (document.assessmentVersion === "3" && Array.isArray(document.records)) {
+  if (isAssessment(document)) {
     return inspectAssessment(document, bytes);
   }
+  return {
+    actor: "conformance-report-publisher",
+    reportSha256: createHash("sha256").update(bytes).digest("hex"),
+    checks: REPORT_CLASSIFICATION_CHECK_IDS.map((clauseId) => ({
+      clauseId,
+      status: "incomplete",
+      basis: "taxonomy-structure-only",
+      reason: UNSUPPORTED_REPORT_SHAPE,
+      scenariosChecked: 0,
+      invalid: [],
+    })),
+  };
+}
+
+/** Check a migration's structure independently of the report publisher's classification. */
+export function inspectMigratedReportStructure(bytes: Uint8Array) {
+  const document = object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+  return inspectMigrated(document, bytes);
+}
+
+/** Diagnose the legacy shareable projection's taxonomy. It cannot decide publisher checks. */
+export function inspectShareableReportStructure(bytes: Uint8Array) {
+  const document = object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   const { roles } = object(document.target);
   const suite = object(document.suite);
   if (suite.dirty !== false || typeof suite.revision !== "string" || !COMMIT.test(suite.revision)) {
@@ -194,8 +215,8 @@ export function inspectReportClassification(bytes: Uint8Array) {
   const scenarios = indexed(document.section9Scenarios);
   const known = new Set(expected.map(({ id }) => id));
   const scopeMatches = scenarios && [...scenarios.keys()].every((key) => typeof key === "string" && known.has(key));
-  const checks = REPORT_CLASSIFICATION_CHECK_IDS.map((clauseId) => {
-    const group = expected.filter(({ id }) => id.startsWith("O") === (clauseId === "9.5-1"));
+  const checks = ["ending-paths-and-durability", "independent-recipients"].map((groupId) => {
+    const group = expected.filter(({ id }) => id.startsWith("O") === (groupId === "independent-recipients"));
     const invalid = group.flatMap((entry) => {
       const assertions = indexed(scenarios?.get(entry.id)?.assertions);
       if (!assertions || assertions.size !== entry.assertions.length) {
@@ -217,7 +238,7 @@ export function inspectReportClassification(bytes: Uint8Array) {
     if (!scopeMatches || invalid.length) {
       status = "fail";
     }
-    return { clauseId, status, basis: "taxonomy-structure-only", scenariosChecked: group.length, invalid };
+    return { groupId, status, basis: "taxonomy-structure-only", scenariosChecked: group.length, invalid };
   });
   return {
     actor: "conformance-report-publisher",

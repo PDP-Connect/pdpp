@@ -115,26 +115,30 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
     "publisher/report-classification",
     ["HD-report-1", "IR-report-1"],
     "conformance-report-publisher",
-    document("shareable conformance report or assessment", ["shareableReport", "assessment"], async (bytes) => {
-      // Loaded only when a report is read, after every module has loaded: the classification check reads the suite's
-      // case list, which reads this registry.
-      // biome-ignore lint/suspicious/noImportCycles: a dynamic import that runs only after the registry has loaded.
-      const { inspectReportClassification } = await import("../report/classification.ts");
-      return {
-        findings: inspectReportClassification(bytes).checks.map(({ clauseId, status, invalid }) => ({
-          rule: clauseId,
-          status: classificationStatus(status),
-          reason: invalid.length ? `misclassified-or-unclassified: ${invalid.join(", ")}` : status,
-        })),
-      };
-    }),
+    document(
+      "shareable conformance report or assessment",
+      ["assessment", "shareableReport", "report"],
+      async (bytes) => {
+        // Loaded only when a report is read, after every module has loaded: the classification check reads the suite's
+        // case list, which reads this registry.
+        // biome-ignore lint/suspicious/noImportCycles: a dynamic import that runs only after the registry has loaded.
+        const { inspectReportClassification } = await import("../report/classification.ts");
+        return {
+          findings: inspectReportClassification(bytes).checks.map(({ clauseId, status, reason: findingReason }) => ({
+            rule: clauseId,
+            status: classificationStatus(status),
+            reason: findingReason,
+          })),
+        };
+      }
+    ),
     (record) => REPORT_CLASSIFICATION[record] ?? record
   ),
   publisherCase(
     "publisher/report-verdicts",
     REPORT_VERDICT_RULES as unknown as Records,
     "conformance-report-publisher",
-    document("conformance report", ["report", "shareableReport", "assessment"], inspectReportVerdicts)
+    document("conformance report", ["assessment", "report", "shareableReport"], inspectReportVerdicts)
   ),
   publisherCase(
     "publisher/registry-entry-cessation",

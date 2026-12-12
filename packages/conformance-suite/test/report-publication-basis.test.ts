@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inspectReportClassification } from "../src/report/classification.ts";
+import { inspectShareableReportStructure } from "../src/report/classification.ts";
 import type { CaseResult } from "../src/report/result.ts";
 import { buildReport } from "../src/report/result.ts";
 import { shareableReport } from "../src/report/shareable.ts";
@@ -24,11 +24,13 @@ test("a report from a modified or unidentified suite checkout cannot be publishe
   }
 });
 
-test("the publisher check rejects a published report that names a modified suite checkout", () => {
+test("the shareable taxonomy diagnostic rejects a published report that names a modified suite checkout", () => {
   const revision = "a".repeat(40);
   const published = JSON.parse(JSON.stringify(shareableReport(withSuite({ revision, dirty: false }))));
   const inspect = (suite: object) =>
-    inspectReportClassification(Buffer.from(JSON.stringify({ ...published, suite: { ...published.suite, ...suite } })));
+    inspectShareableReportStructure(
+      Buffer.from(JSON.stringify({ ...published, suite: { ...published.suite, ...suite } }))
+    );
   const { checks } = inspect({});
   assert.equal(checks.length, 2, "the clean report is inspected");
   assert.ok(checks.every(({ basis }) => basis === "taxonomy-structure-only"));

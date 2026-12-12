@@ -619,9 +619,22 @@ describe("the command line migrates a legacy assessment and exits incomplete", (
       assert.ok(!(text.includes(LEAK) || text.includes("https://")), path);
     }
     assert.equal(JSON.parse(readFileSync(json, "utf8")).rows.length, 135);
-    const check = await run(process.execPath, ["--import", "tsx", cli, "--check-classification", json], {
-      cwd: join(here, ".."),
-    });
-    assert.equal(JSON.parse(check.stdout).checks[0].status, "pass");
+    await assert.rejects(
+      run(process.execPath, ["--import", "tsx", cli, "--check-classification", json], { cwd: join(here, "..") }),
+      (error: { code: number; stdout: string }) => {
+        assert.equal(error.code, 2);
+        assert.deepEqual(
+          JSON.parse(error.stdout).checks.map(({ status, reason }: { status: string; reason: string }) => [
+            status,
+            reason,
+          ]),
+          [
+            ["incomplete", "unsupported report shape"],
+            ["incomplete", "unsupported report shape"],
+          ]
+        );
+        return true;
+      }
+    );
   });
 });

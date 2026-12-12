@@ -45,11 +45,10 @@ const statement = (...ids: string[]): PublisherRecord[] =>
 
 const EVIDENCE = "evidence-profile-procedure on evidence-profile";
 const PROCESSING = "processing-profile-procedure on processing-profile";
-const REPORT = "report-verdicts on report-full, report-shareable and report-assessment";
-const DEPLOYMENT_REPORT =
-  "report-verdicts on report-full and report-assessment when the run supplies deployment observations";
+const REPORT = "report-verdicts on report-assessment";
+const DEPLOYMENT_REPORT = "report-verdicts on report-assessment when the run supplies deployment observations";
 const CLIENT_SCENARIO =
-  "report-verdicts on report-full and report-assessment when the run supplies deployment observations; Not applicable, on its Core condition, when the report claims no client role";
+  "report-verdicts on report-assessment when the run supplies deployment observations; Not applicable, on its Core condition, when the report claims no client role";
 const TEST_PROCEDURE =
   "States how the test itself runs. A published report does not show it, and Core defines no interface on which a test tool's procedure is observed; a check would ask for one.";
 const NO_PROFILE_FORM =
@@ -114,16 +113,8 @@ export const PUBLISHER_RECORDS: readonly PublisherRecord[] = [
   ...statement("8.6-2", "8.17-22", "S11-auditability-and-transparency-boundary-2"),
   ...permission("8.L2498a"),
   // Conformance report publisher.
-  ...check(
-    "publisher/report-classification",
-    "report-classification on report-shareable and report-assessment (Core 9.4-1)",
-    "HD-report-1"
-  ),
-  ...check(
-    "publisher/report-classification",
-    "report-classification on report-shareable and report-assessment (Core 9.5-1)",
-    "IR-report-1"
-  ),
+  ...check("publisher/report-classification", "report-classification on report-assessment (Core 9.4-1)", "HD-report-1"),
+  ...check("publisher/report-classification", "report-classification on report-assessment (Core 9.5-1)", "IR-report-1"),
   ...check("publisher/report-verdicts", REPORT, "HD-report-2", "IR-report-2"),
   ...check("publisher/report-verdicts", DEPLOYMENT_REPORT, "HD-report-3"),
   ...check("publisher/report-verdicts", REPORT, "HD-test-2", "C7-2", "O9a-1", "HD-test-1"),
@@ -133,15 +124,8 @@ export const PUBLISHER_RECORDS: readonly PublisherRecord[] = [
 
 export type AssessmentScope = "every target" | "a client target" | "a target without the client role";
 
-/**
- * Rules the reference assessments leave open. The deployment checks need client observations; a report outside the
- * client role decides those checks on the Core condition. The reference assessments carry no completed review.
- */
+/** Rules the reference assessments leave open for the targets listed in the contract. */
 export const UNDECIDED_ON_ASSESSMENT: Readonly<Record<string, AssessmentScope>> = {
-  "C7-2": "every target",
-  "HD-test-1": "every target",
-  "C2-2": "a client target",
-  "C2-3": "a client target",
-  "C8-4": "a client target",
-  "C8-5": "a client target",
+  "C7-2": "a target without the client role",
+  "HD-test-1": "a target without the client role",
 };

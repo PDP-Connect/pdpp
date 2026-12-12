@@ -12900,7 +12900,7 @@ const SECTION_9: readonly ClauseEntry[] = [
       },
     },
     gapNote:
-      "Partial. Run --check-classification on the shareable report. It compares the kind and roles of each held-data assertion (scenarios P, C and D) with the pinned plan. It does not check the onward-disclosure assertions (O scenarios), which 9.5-1 covers.",
+      "Partial. Run --check-classification on the version 3 assessment. This finding checks the classifications of supplied held-data assertions in scenarios P, C and D.",
   },
   {
     clauseId: "9.5-1",
@@ -12921,7 +12921,7 @@ const SECTION_9: readonly ClauseEntry[] = [
       },
     },
     gapNote:
-      "Partial. Run --check-classification on the shareable report. It compares the kind and roles of each onward-disclosure assertion (O scenarios) with the pinned plan. It does not check the held-data assertions (P, C and D scenarios), which 9.4-1 covers.",
+      "Partial. Run --check-classification on the version 3 assessment. This finding checks the classifications of supplied independent-recipient assertions in O scenarios.",
   },
 ];
 

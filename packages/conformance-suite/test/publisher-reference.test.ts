@@ -108,9 +108,15 @@ test("the pinned expected file is the whole observed result", () => {
   assert.deepEqual(pinned, observed);
 });
 
-test("a shareable report cannot show its deployment, so the failure-domain rule reads incomplete there, never pass", () => {
-  const rule = findingsOf("report-shareable/conforming").find(([name]) => name === "HD-report-3");
-  assert.equal(rule?.[1], "incomplete");
+test("both legacy report references leave all 13 executable findings incomplete", () => {
+  for (const target of ["report-full", "report-shareable"]) {
+    const findings = findingsOf(`${target}/unsupported`);
+    assert.equal(findings.length, 13, target);
+    assert.ok(
+      findings.every(([, status]) => status === "incomplete"),
+      target
+    );
+  }
 });
 
 test("the profile observation targets stay incomplete: synthetic evidence never reports a deployment pass", () => {
@@ -166,8 +172,9 @@ function familyOf(twins: Partial<Record<string, string>> = {}): PublisherDocumen
     kind: "publisherDocuments",
     limits: [],
     runtimeOutput: doc("runtime-output", twins["runtime-output"]),
-    report: doc("report-full", twins["report-full"]),
-    shareableReport: doc("report-shareable", twins["report-shareable"]),
+    assessment: doc("report-assessment", twins["report-assessment"]),
+    report: doc("report-full", "unsupported"),
+    shareableReport: doc("report-shareable", "unsupported"),
     registryEntry: doc("registry-entry", twins["registry-entry"]),
     profileObservations: observations,
     evidenceProfile: defined(evidenceProfileReferences()[twins["evidence-profile"] ?? "conforming"]).profile,
@@ -192,8 +199,8 @@ test("registered publisher cases pass on the reference artefacts and fail on a t
       continue;
     }
     const result = conforming.get(id);
-    // The reference supplies neither complete profile observations nor a finding on the O9a procedure.
-    const want = ["7.3-11", "7.8-2", "8.17-2", "O9a-1"].includes(id) ? "not-run" : "pass";
+    // The synthetic profile observations cannot prove deployment behavior.
+    const want = ["7.3-11", "7.8-2", "8.17-2"].includes(id) ? "not-run" : "pass";
     assert.equal(result?.outcome, want, `${id}: ${JSON.stringify(result)}`);
     if (result?.outcome === "pass") {
       assert.match(result.evidence[0].source, NAMED_SOURCE, id);
@@ -202,7 +209,7 @@ test("registered publisher cases pass on the reference artefacts and fail on a t
   const twins = await outcomes(
     familyOf({
       "runtime-output": "key-order-swapped",
-      "report-full": "observed-backup-names-no-recovery-path",
+      "report-assessment": "observed-backup-names-no-recovery-path",
       "registry-entry": "cessation-over-one-hour",
       "evidence-profile": "identifiers-without-namespace",
       "processing-profile": "deadline-checked-once",

@@ -12,8 +12,10 @@ import { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "../repo
 import { caseRole } from "../report/requirements.ts";
 import type { CaseResult } from "../report/result.ts";
 import { buildReport } from "../report/result.ts";
-import { section9ScenarioId } from "../report/section9-scenarios.ts";
+import { buildSection9ProcedureEvidence, section9ScenarioId } from "../report/section9-scenarios.ts";
 import { shareableReport } from "../report/shareable.ts";
+import { SPEC_SOURCE } from "../requirements/catalog.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { ALL_CASES, SUITE } from "../suite.ts";
 import { sha256 } from "./finding.ts";
 
@@ -153,208 +155,11 @@ function referenceReport() {
   });
 }
 
-interface ReportDocument {
-  clauseCases: { caseId: string; outcome: string; applicability?: unknown }[];
-  requirements: { cases: { caseId: string; outcome: string; applicability?: unknown }[] }[];
-  section9Scenarios: {
-    id: string;
-    assertions: {
-      id: string;
-      kind: string;
-      verdict: string;
-      reasons: unknown[];
-      evidenceByRole: { role: string; outcome: string }[];
-      observation?: { deployment?: Loose };
-      sourcedAbsence?: unknown;
-    }[];
-  }[];
-}
-
-function assertionsOf(document: ReportDocument, scenario: (id: string) => boolean) {
-  return document.section9Scenarios.filter(({ id }) => scenario(id)).flatMap(({ assertions }) => assertions);
-}
-
-function claimPass(assertion: ReportDocument["section9Scenarios"][number]["assertions"][number]) {
-  assertion.verdict = "pass";
-  assertion.reasons = [];
-}
-
-const allCases = (document: ReportDocument) => [
-  ...document.clauseCases,
-  ...document.requirements.flatMap(({ cases }) => cases),
-];
-
 function mustFind<T>(value: T | undefined, what: string): T {
   if (value === undefined) {
     throw new Error(`The reference report holds no ${what}: the suite's cases changed. Update the reference.`);
   }
   return value;
-}
-
-/** The deployment of the first adapter-observed pass in one scenario. */
-function observedIn(document: ReportDocument, scenario: string): Loose {
-  const row = mustFind(
-    assertionsOf(document, (id) => id === scenario).find(
-      (a) => a.kind === "adapter-observed" && a.verdict === "pass" && a.observation?.deployment
-    ),
-    `adapter-observed ${scenario} pass with a deployment`
-  );
-  return row.observation?.deployment;
-}
-
-const unproven = (assertion: { verdict: string }) =>
-  assertion.verdict !== "pass" && assertion.verdict !== "not-applicable";
-
-function reportTargets(): { full: Target; shareable: Target } {
-  const report = referenceReport();
-  const full = JSON.parse(JSON.stringify(report)) as ReportDocument;
-  const shareable = JSON.parse(JSON.stringify(shareableReport(report))) as ReportDocument;
-  const faults = (base: ReportDocument, visible: boolean): Target => ({
-    conforming: { breaks: [], bytes: json(base), pinned: false },
-    "unverified-assertion-reported-as-passed": twin(
-      base,
-      ["HD-report-2"],
-      (d) =>
-        claimPass(
-          mustFind(assertionsOf(d, (id) => !id.startsWith("O")).find(unproven), "unproven P, C or D assertion")
-        ),
-      false
-    ),
-    "unverified-disclosure-assertion-reported-as-passed": twin(
-      base,
-      ["IR-report-2"],
-      (d) => claimPass(mustFind(assertionsOf(d, (id) => id.startsWith("O")).find(unproven), "unproven O assertion")),
-      false
-    ),
-    "not-applicable-without-evidence": twin(
-      base,
-      ["HD-test-2"],
-      (d) => {
-        for (const row of allCases(d).filter(({ caseId }) => caseId === O9)) {
-          row.applicability = undefined;
-        }
-      },
-      false
-    ),
-    "processing-assertion-reported-as-passed": twin(
-      base,
-      ["C7-2", "HD-report-2"],
-      (d) => claimPass(mustFind(assertionsOf(d, (id) => id === "C7").find(unproven), "unproven C7 assertion")),
-      false
-    ),
-    "not-applicable-case-reported-as-passed": twin(
-      base,
-      ["HD-test-2", "IR-report-2"],
-      (d) => {
-        for (const assertion of assertionsOf(d, (id) => id === "O9").filter(({ id }) => id === O9)) {
-          claimPass(assertion);
-          assertion.evidenceByRole = assertion.evidenceByRole.map(({ role }) => ({ role, outcome: "tested" }));
-        }
-      },
-      false
-    ),
-    "learned-parameter-procedure-waived-without-evidence": twin(
-      base,
-      ["O9a-1", "HD-test-2"],
-      (d) => {
-        const procedure = mustFind(
-          assertionsOf(d, (id) => id === "O9a").find(({ id }) => id === "O9a.supported-profile"),
-          "O9a processing authority procedure"
-        );
-        procedure.verdict = "not-applicable";
-        procedure.evidenceByRole = [{ role: "client", outcome: "not-applicable" }];
-        procedure.reasons = [];
-      },
-      false
-    ),
-    "subcase-dropped": twin(
-      base,
-      // The shareable report's classification check also sees the scenario lose a classified row.
-      visible ? ["HD-test-1"] : ["HD-test-1", "9.4-1"],
-      (d) => {
-        const scenario = mustFind(
-          d.section9Scenarios.find(({ id }) => id === "C2"),
-          "C2 scenario"
-        );
-        scenario.assertions = scenario.assertions.slice(1);
-      },
-      false
-    ),
-    ...(visible
-      ? {
-          "observed-stop-names-no-cessation-point": twin(
-            base,
-            ["C2-2"],
-            (d) => {
-              observedIn(d, "C2").cessationPoint = undefined;
-            },
-            false
-          ),
-          "observed-stop-records-no-cancellation-time": twin(
-            base,
-            ["C2-3"],
-            (d) => {
-              observedIn(d, "C2").testClock.cancelledAt = undefined;
-            },
-            false
-          ),
-          "observed-backup-names-no-recovery-path": twin(
-            base,
-            ["C8-4"],
-            (d) => {
-              observedIn(d, "C8").backups.recoveryPaths = [];
-            },
-            false
-          ),
-          "backup-path-unobserved-reported-as-passed": twin(
-            base,
-            ["C8-5", "HD-report-2"],
-            (d) => {
-              observedIn(d, "C8").unverified = ["offsite key escrow"];
-            },
-            false
-          ),
-          "observed-pass-names-no-failure-domain": twin(
-            base,
-            ["HD-report-3"],
-            (d) => {
-              const observed = mustFind(
-                assertionsOf(d, () => true).find((a) => a.verdict === "pass" && a.observation?.deployment),
-                "adapter-observed pass with a deployment"
-              );
-              (observed.observation?.deployment as { failureDomains: string[] }).failureDomains = [];
-            },
-            false
-          ),
-        }
-      : {
-          "assertion-misclassified": twin(
-            base,
-            ["9.4-1"],
-            (d) => {
-              const row = mustFind(
-                assertionsOf(d, (id) => !id.startsWith("O")).find((a) => a.kind === "adapter-observed"),
-                "adapter-observed assertion"
-              );
-              row.kind = "protocol-visible";
-            },
-            false
-          ),
-          "disclosure-assertion-misclassified": twin(
-            base,
-            ["9.5-1"],
-            (d) => {
-              const row = mustFind(
-                assertionsOf(d, (id) => id.startsWith("O")).find((a) => a.kind === "adapter-observed"),
-                "adapter-observed disclosure assertion"
-              );
-              row.kind = "protocol-visible";
-            },
-            false
-          ),
-        }),
-  });
-  return { full: faults(full, true), shareable: faults(shareable, false) };
 }
 
 /**
@@ -376,7 +181,13 @@ function referenceAssessment() {
 interface AssessmentDocument {
   may: AssessmentDocument["required"];
   records: { record: { id: string }; state: string; verdict?: string; reasons?: unknown[] }[];
-  required: { caseId: string; outcome: string; requirement: { id: string }; condition?: unknown; evidence?: unknown[] }[];
+  required: {
+    caseId: string;
+    outcome: string;
+    requirement: { id: string };
+    condition?: unknown;
+    evidence?: unknown[];
+  }[];
   should: AssessmentDocument["required"];
 }
 
@@ -412,39 +223,148 @@ function claimRecordPass(record: AssessmentDocument["records"][number]) {
   record.reasons = [];
 }
 
-/**
- * The reference results leave some cases without classifications and supply no processing inventory. `asWritten`
- * pins those findings. Each twin adds its own break to the same assessment.
- */
-function assessmentTarget(): Target {
-  const base = JSON.parse(JSON.stringify(referenceAssessment())) as AssessmentDocument;
-  const asWritten = ["9.4-1", "9.5-1"];
+/** The reference checks inspect the same document shape a run publishes. */
+function conformingAssessment() {
+  const roles = new Set(["client", "authorization-server", "resource-server"] as const);
+  const sourceSha256 = sha256("empty processing inventory");
+  const section9Procedures = buildSection9ProcedureEvidence(roles, { profiles: [], source: "fixture inventory" }).map(
+    ({ id, kind, applicableWhen, evidenceByRole, sourcedAbsence }) => ({
+      id,
+      kind,
+      applicableWhen,
+      verdict: sourcedAbsence ? "not-applicable" : "not-run",
+      evidenceByRole: evidenceByRole.map(({ role }) => ({
+        role,
+        outcome: sourcedAbsence ? "not-applicable" : "reviewed",
+      })),
+      ...(sourcedAbsence && { sourcedAbsence: { sourceSha256 } }),
+    })
+  );
+  function observedCase(scenario: string, recordId: string) {
+    const testCase = mustFind(
+      ALL_CASES.find(
+        ({ caseId, observation: observed }) => scenarioOf(caseId) === scenario && observed?.kind === "adapter-observed"
+      ),
+      `adapter-observed ${scenario} case`
+    );
+    return {
+      caseId: testCase.caseId,
+      requirement: { id: recordId },
+      observation: { kind: "adapter-observed", deployment: clone(DEPLOYMENT) },
+      outcome: "pass",
+    };
+  }
+  const cessation = observedCase("C2", "C2-4");
+  const backup = observedCase("C8", "C8-3");
+  const disclosure = {
+    caseId: "RS-2/O6-fresh-owner-grant-uses-own-recipient",
+    requirement: { id: "O6-1" },
+    observation: { kind: "protocol-visible", deployment: clone(DEPLOYMENT) },
+    outcome: "pass",
+  };
+  const evidence = [{ source: "fixture inventory", observation: "The registered profile inventory is empty." }];
+  const absence = {
+    caseId: "CL-31/O9a-learned-parameters",
+    requirement: { id: "O9a-2" },
+    condition: requirementRecord("O9a-2").trigger,
+    evidence,
+    observation: { kind: "protocol-visible", deployment: clone(DEPLOYMENT) },
+    outcome: "not-applicable",
+  };
+  const record = (id: string, caseId: string, verdict: string) => ({
+    record: { id },
+    state: "selected",
+    verdict,
+    caseIds: [caseId],
+    reasons: [],
+  });
   return {
-    "as-the-suite-writes-it": { breaks: asWritten, bytes: json(base), pinned: false },
+    assessmentVersion: "3",
+    spec: SPEC_SOURCE,
+    records: [
+      record("C2-4", cessation.caseId, "pass"),
+      record("C8-3", backup.caseId, "pass"),
+      record("O9a-2", absence.caseId, "not-applicable"),
+    ],
+    required: [{ ...cessation, evidence }, backup, absence, disclosure],
+    should: [],
+    may: [],
+    section9Procedures,
+    processingProfileClaim: { status: "declared", sourceSha256, profiles: [] },
+  };
+}
+
+function assessmentTarget(): Target {
+  const base = conformingAssessment();
+  const change = (breaks: readonly string[], mutate: Mutator<Loose>) => twin(base, breaks, mutate, false);
+  const caseIn = (d: ReturnType<typeof conformingAssessment>, scenario: string) =>
+    mustFind(
+      d.required.find(({ caseId }) => scenarioOf(caseId) === scenario),
+      `${scenario} outcome`
+    );
+  const procedure = (d: ReturnType<typeof conformingAssessment>, id: string) =>
+    mustFind(
+      d.section9Procedures.find((row) => row.id === id),
+      id
+    );
+  const asWritten = ["9.4-1", "9.5-1"];
+  const written = JSON.parse(JSON.stringify(referenceAssessment())) as AssessmentDocument;
+  return {
+    conforming: { breaks: [], bytes: json(base), pinned: false },
+    "as-the-suite-writes-it": { breaks: asWritten, bytes: json(written), pinned: false },
     "unverified-record-reported-as-passed": twin(
-      base,
+      written,
       [...asWritten, "HD-report-2"],
       (d) => claimRecordPass(unpassedRecord(d, (id) => PATH_OR_DURABILITY.test(id))),
       false
     ),
     "unverified-disclosure-record-reported-as-passed": twin(
-      base,
+      written,
       [...asWritten, "IR-report-2"],
       (d) => claimRecordPass(unpassedRecord(d, (id) => id.startsWith("O") && id !== "O9a")),
       false
     ),
-    "not-applicable-without-evidence": twin(
-      base,
-      [...asWritten, "HD-test-2", "O9a-1"],
-      (d) => {
-        const entry = mustFind(
-          outcomesOf(d).find(({ caseId }) => scenarioOf(caseId) === "O9a"),
-          "O9a case outcome"
-        );
-        Object.assign(entry, { outcome: "not-applicable", condition: undefined, evidence: [], reason: undefined });
-      },
-      false
-    ),
+    "not-applicable-without-evidence": change(["HD-test-2", "O9a-1"], (d) => {
+      Object.assign(caseIn(d, "O9a"), { evidence: [] });
+    }),
+    "not-applicable-case-reported-as-passed": change(["HD-test-2", "O9a-1"], (d) => {
+      claimRecordPass(
+        mustFind(
+          (d as AssessmentDocument).records.find(({ record }) => record.id === "O9a-2"),
+          "O9a record"
+        )
+      );
+    }),
+    "processing-assertion-reported-as-passed": change(["C7-2"], (d) => {
+      procedure(d, "C7.each-supported-profile").verdict = "pass";
+    }),
+    "learned-parameter-procedure-waived-without-evidence": change(["O9a-1"], (d) => {
+      Object.assign(procedure(d, "O9a.supported-profile"), { sourcedAbsence: undefined });
+    }),
+    "subcase-dropped": change(["HD-test-1"], (d) => {
+      d.required = d.required.filter(({ caseId }: { caseId: string }) => scenarioOf(caseId) !== "C8");
+    }),
+    "observed-stop-names-no-cessation-point": change(["C2-2"], (d) => {
+      caseIn(d, "C2").observation.deployment.cessationPoint = "";
+    }),
+    "observed-stop-records-no-cancellation-time": change(["C2-3"], (d) => {
+      caseIn(d, "C2").observation.deployment.testClock.cancelledAt = "";
+    }),
+    "observed-backup-names-no-recovery-path": change(["C8-4"], (d) => {
+      caseIn(d, "C8").observation.deployment.backups.recoveryPaths = [];
+    }),
+    "backup-path-unobserved-reported-as-passed": change(["C8-5", "HD-report-2"], (d) => {
+      Object.assign(caseIn(d, "C8").observation.deployment, { unverified: ["offsite key escrow"] });
+    }),
+    "observed-pass-names-no-failure-domain": change(["HD-report-3"], (d) => {
+      caseIn(d, "C2").observation.deployment.failureDomains = [];
+    }),
+    "assertion-misclassified": change(["9.4-1"], (d) => {
+      caseIn(d, "C2").observation.kind = "protocol-visible";
+    }),
+    "disclosure-assertion-misclassified": change(["9.5-1"], (d) => {
+      caseIn(d, "O6").observation.kind = "adapter-observed";
+    }),
   };
 }
 
@@ -656,11 +576,11 @@ function profileTargets(): Record<string, Target> {
 
 /** Every reference target by name, each with its conforming document and its twins. */
 export function referenceTargets(): Readonly<Record<string, Target>> {
-  const { full, shareable } = reportTargets();
+  const report = referenceReport();
   return {
     "runtime-output": runtimeTarget(),
-    "report-full": full,
-    "report-shareable": shareable,
+    "report-full": { unsupported: { breaks: [], bytes: json(report), pinned: false } },
+    "report-shareable": { unsupported: { breaks: [], bytes: json(shareableReport(report)), pinned: false } },
     "report-assessment": assessmentTarget(),
     "registry-entry": registryTarget(),
     ...profileTargets(),

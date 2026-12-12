@@ -91,8 +91,9 @@ Options:
                      Migrate a legacy assessment without dropping a case. Every row is kept;
                      the result is never complete. Subject file: {"id","version","limits"}.
                      Use --json and --markdown for output. Exit 1 on a failure, else 2.
-  --check-classification <report.json>
-                     Check the publisher's §9.4 and §9.5 assertion classifications offline.
+  --check-classification <assessment.json>
+                     Check §9.4 and §9.5 assertion classifications in a version 3 assessment offline.
+                     Exit 1 on a failure, 2 on incomplete, or 0 when both checks pass.
   init [--answers FILE]
                      Create the capability and deployment worksheets and preview the plan offline.
   --plan <role>      Print the case and obligation inventory without opening a target.
@@ -358,7 +359,10 @@ function checkPublishedReport(path: string, options: readonly string[]): number 
   }
   const receipt = inspectReportClassification(readFileSync(path));
   process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);
-  return receipt.checks.some((row) => row.status === "fail") ? 1 : 0;
+  if (receipt.checks.some((row) => row.status === "fail")) {
+    return 1;
+  }
+  return receipt.checks.every((row) => row.status === "pass") ? 0 : 2;
 }
 
 function importLegacy(values: ReturnType<typeof parseCli>["values"]): number {

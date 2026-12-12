@@ -1,15 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// What both published report forms share when a report-publisher check reads them: which Core roles the report
-// claims, which Section 9 scenarios those roles bring in, and what an adapter-observed deployment must record. The
-// shareable or full report (`report.json`) and the assessment (`assessment.json`, version 3) state these facts in
-// different places; the checks read each fact from where the form puts it and judge it here, once.
-
 import { SECTION_9_SCENARIOS } from "../report/section9-scenarios.ts";
 import type { Role } from "../requirements/catalog.ts";
 import { CORE_ROLES, isCoreRole } from "../requirements/catalog.ts";
-import { requirementRecord } from "../requirements/records/index.ts";
+import { CORE_RECORDS, requirementRecord } from "../requirements/records/index.ts";
 import type { Finding } from "./finding.ts";
 import { object, text } from "./finding.ts";
 
@@ -21,43 +16,62 @@ export function scenarioRoles(id: string): readonly Role[] {
 export const inRoleScope = (scenario: string, roles: ReadonlySet<Role>): boolean =>
   scenarioRoles(scenario).some((role) => roles.has(role));
 
-/** The roles a `report.json` names in `target.roles`. */
-export function reportRoles(document: Record<string, unknown>): ReadonlySet<Role> {
-  const { roles } = object(document.target);
-  return new Set(Array.isArray(roles) ? roles.filter(isCoreRole) : []);
-}
+export const UNSUPPORTED_REPORT_SHAPE = "unsupported report shape";
+
+export const isAssessment = (document: Record<string, unknown>): boolean =>
+  document.assessmentVersion === "3" && Array.isArray(document.records);
 
 /**
  * The roles a version 3 assessment claims. It lists every catalogue record; a role the subject does not claim shows as
  * Not applicable `role:<role>` on its records, so the claimed roles are the Core roles it never marks that way.
  */
+const catalogRoles = new Map(CORE_RECORDS.map(({ id, role }) => [id, role]));
+
+export function excludedAssessmentRoles(records: readonly Record<string, unknown>[]): ReadonlyMap<Role, string> {
+  const excluded = new Map<Role, string>();
+  const claimed = new Set<Role>();
+  for (const { record, state, basis } of records) {
+    const id = String(object(record).id);
+    const role = catalogRoles.get(id);
+    if (!isCoreRole(role)) {
+      continue;
+    }
+    const exclusion = object(basis);
+    if (state === "not-applicable" && exclusion.code === `role:${role}` && exclusion.role === role) {
+      excluded.set(role, id);
+    } else {
+      claimed.add(role);
+    }
+  }
+  return new Map([...excluded].filter(([role]) => !claimed.has(role)));
+}
+
 export function assessmentRoles(records: readonly Record<string, unknown>[]): ReadonlySet<Role> {
-  const unclaimed = new Set(
-    records.flatMap(({ state, basis }) => {
-      const { code, role } = object(basis);
-      return state === "not-applicable" && code === `role:${String(role)}` ? [role] : [];
-    })
-  );
-  return new Set(CORE_ROLES.filter((role) => !unclaimed.has(role)));
+  const excluded = excludedAssessmentRoles(records);
+  return new Set(CORE_ROLES.filter((role) => !excluded.has(role)));
 }
 
 /**
  * A scenario rule whose scenario names none of the claimed roles does not apply: the record's own Core condition
  * (the scenario's setup, which names the party it tests) cannot hold for a target without that party.
  */
-export function outsideRoleScope(rule: string, scenario: string, roles: ReadonlySet<Role>): Finding | undefined {
-  if (inRoleScope(scenario, roles)) {
+export function outsideRoleScope(
+  rule: string,
+  scenario: string,
+  excluded: ReadonlyMap<Role, string>
+): Finding | undefined {
+  const roles = scenarioRoles(scenario);
+  if (roles.length === 0 || !roles.every((role) => excluded.has(role))) {
     return undefined;
   }
   const { trigger } = requirementRecord(rule);
   if (trigger.kind === "unconditional") {
     throw new Error(`${rule} has no Core condition to report Not applicable against.`);
   }
-  const claimed = [...roles].join(", ") || "no Core role";
   return {
     rule,
     status: "not-applicable",
-    reason: `scenario ${scenario} names ${scenarioRoles(scenario).join(", ")}; the report claims ${claimed}`,
+    reason: `scenario ${scenario} roles are excluded by assessment records: ${roles.map((role) => `${role} (${excluded.get(role)})`).join(", ")}`,
     condition: { coreLine: trigger.coreLine, condition: trigger.condition },
   };
 }
@@ -66,7 +80,10 @@ const strings = (value: unknown) => Array.isArray(value) && value.length > 0 && 
 
 /** What an adapter-observed pass in C2 or C8 must record, Core 2678 and 2683, keyed by the record it decides. */
 export const DEPLOYMENT_CONTENT: Readonly<
-  Record<"C2-2" | "C2-3" | "C8-4", readonly [scenario: string, missing: (deployment: Record<string, unknown>) => string | undefined]>
+  Record<
+    "C2-2" | "C2-3" | "C8-4",
+    readonly [scenario: string, missing: (deployment: Record<string, unknown>) => string | undefined]
+  >
 > = {
   "C2-2": [
     "C2",
@@ -113,4 +130,3 @@ export function proceduresInScope(roles: ReadonlySet<Role>): readonly string[] {
       : []
   );
 }
-

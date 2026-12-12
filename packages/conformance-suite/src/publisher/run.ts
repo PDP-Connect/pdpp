@@ -49,7 +49,10 @@ function profile(bytes: Uint8Array): CheckResult {
 
 const inspectors: Readonly<Record<string, Readonly<Record<string, (bytes: Uint8Array) => CheckResult>>>> = {
   "runtime-output": { "runtime-record-envelope": (b) => fromInspection(inspectRuntimeRecords(b)) },
-  "report-full": { "report-verdicts": (b) => fromInspection(inspectReportVerdicts(b)) },
+  "report-full": {
+    "report-classification": classification,
+    "report-verdicts": (b) => fromInspection(inspectReportVerdicts(b)),
+  },
   "report-shareable": {
     "report-classification": classification,
     "report-verdicts": (b) => fromInspection(inspectReportVerdicts(b)),

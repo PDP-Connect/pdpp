@@ -32,6 +32,8 @@ const ALL = ["authorization-server", "client", "resource-server"] as const;
 const AS_RS = ["authorization-server", "resource-server"] as const;
 const PROCESSING = "The deployment supports a registered processing profile.";
 const TRAINING = "The deployment supports a registered training profile.";
+export const isProcessingProfileCondition = (condition: unknown): boolean =>
+  condition === PROCESSING || condition === TRAINING;
 const P = "protocol-visible";
 const A = "adapter-observed";
 
@@ -320,7 +322,7 @@ function passReading(result: CaseResult, kind: Kind): ScenarioReading {
  * A nonempty inventory alone does not identify which profiles permit training, so a training
  * condition stays "unclassified": a review label cannot waive it. */
 function processingApplicability(condition: string | undefined, processing?: ProcessingSupportEvidence) {
-  if (!processing?.source.trim() || (condition !== PROCESSING && condition !== TRAINING)) {
+  if (!(processing?.source.trim() && isProcessingProfileCondition(condition))) {
     return;
   }
   if (processing.profiles.length === 0) {

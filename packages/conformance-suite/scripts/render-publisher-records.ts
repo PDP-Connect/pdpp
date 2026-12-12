@@ -44,7 +44,10 @@ const PLAN_MEANING: Readonly<Record<string, string>> = {
 
 const COVERED_PLANS = new Set(["cases", "statement-slot", "optional"]);
 const TARGETS: readonly { readonly name: string; readonly undecided: ReadonlySet<AssessmentScope> }[] = [
-  { name: "a target without the client role", undecided: new Set(["every target", "a target without the client role"]) },
+  {
+    name: "a target without the client role",
+    undecided: new Set(["every target", "a target without the client role"]),
+  },
   { name: "a client target", undecided: new Set(["every target", "a client target"]) },
 ];
 
@@ -111,8 +114,16 @@ ${planRows.join("\n")}
 
 Covered means the plan decides the record: a case, a statement slot, or an optional permission (${covered.length} of
 ${PUBLISHER_RECORDS.length}). Of the ${counts.get("check") ?? 0} checks, ${reportChecks.length} read a published conformance report; the rest read
-another artefact. A run writes its report as an assessment (version 3, \`assessment.json\`). An assessment can carry case
-observations and review procedures. In the reference assessments, some checks still need a case-specific deployment observation:
+another artefact. Four additional report-publisher records are on the maintainers' list.
+The executable report checks read only assessment version 3 (\`assessment.json\`). Every finding on another report
+shape is incomplete with reason \`unsupported report shape\`.
+
+HD-report-2 and IR-report-2 check consistency between the supplied record claims and case rows, including the
+deployment fields on adapter-observed passes. These checks cannot rule out missing or kit-supplied evidence.
+HD-test-2 matches each case or capability absence to its own catalog trigger and checks its source and observation
+against observations carried elsewhere in the assessment.
+
+The reference assessments give the following coverage:
 
 | Target the assessment is of | Report checks that decide | Covered | Not covered on an assessment |
 |---|---|---|---|

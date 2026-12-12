@@ -10,7 +10,7 @@ import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { shareableReport } from "../src/index.ts";
 import { inspectReportVerdicts } from "../src/publisher/report-verdicts.ts";
-import { inspectReportClassification } from "../src/report/classification.ts";
+import { inspectMigratedReportStructure, inspectShareableReportStructure } from "../src/report/classification.ts";
 import { assessGovernanceReview } from "../src/report/governance-review.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
@@ -464,11 +464,11 @@ test("review can complete the synthetic scenario dossier while uncovered executa
   assert.equal(partial.governanceReview.status, "incomplete");
 });
 
-test("the publisher check rejects a missing, misclassified or misattributed assertion in the published artifact", (t) => {
+test("the shareable taxonomy diagnostic rejects a missing, misclassified or misattributed assertion in the published artifact", (t) => {
   const { build } = fixture(t, [as, client]);
   const report = shareableReport(build([]));
   const inspect = (scenarios: unknown) =>
-    inspectReportClassification(
+    inspectShareableReportStructure(
       Buffer.from(
         JSON.stringify({
           ...report,
@@ -495,17 +495,18 @@ test("the publisher check rejects a missing, misclassified or misattributed asse
   }
 });
 
-test("both matrix publisher links classify their own scope and detect a misclassified assertion", (t) => {
+test("the matrix links both publisher checks and the shareable diagnostic detects misclassification by scope", (t) => {
   const { build } = fixture(t, [as, client]);
   const report = shareableReport(build([]));
   const inspect = (section9Scenarios = report.section9Scenarios) =>
-    inspectReportClassification(Buffer.from(JSON.stringify({ ...report, section9Scenarios })));
+    inspectShareableReportStructure(Buffer.from(JSON.stringify({ ...report, section9Scenarios })));
   const control = inspect().checks;
   for (const id of ["9.4-1", "9.5-1"] as const) {
     const clause = CLAUSE_MATRIX.find(({ clauseId }) => clauseId === id);
     assert.deepEqual(clause?.publisherCheckIds, [id]);
     assert.ok(clause?.partial);
-    assert.equal(control.find(({ clauseId }) => clauseId === id)?.status, "pass");
+    const groupId = id === "9.5-1" ? "independent-recipients" : "ending-paths-and-durability";
+    assert.equal(control.find((row) => row.groupId === groupId)?.status, "pass");
     const scenario = report.section9Scenarios.find(
       ({ id: label, assertions }) => label.startsWith("O") === (id === "9.5-1") && assertions.length > 0
     );
@@ -527,12 +528,12 @@ test("both matrix publisher links classify their own scope and detect a misclass
         : before
     );
     const result = inspect(changed).checks;
-    assert.equal(result.find(({ clauseId }) => clauseId === id)?.status, "fail");
-    assert.equal(result.find(({ clauseId }) => clauseId !== id)?.status, "pass");
+    assert.equal(result.find((row) => row.groupId === groupId)?.status, "fail");
+    assert.equal(result.find((row) => row.groupId !== groupId)?.status, "pass");
   }
 });
 
-test("the publisher check rejects a migrated legacy row whose outcome contradicts its legacy outcome", () => {
+test("the structural diagnostic rejects a migrated legacy row whose outcome contradicts its legacy outcome", () => {
   const row = (legacyOutcome: string, outcome: string) => ({
     caseId: "AS-1/a",
     legacyOutcome,
@@ -546,7 +547,7 @@ test("the publisher check rejects a migrated legacy row whose outcome contradict
     for (const { legacyOutcome } of rows as { legacyOutcome: string }[]) {
       tallies[legacyOutcome] = (tallies[legacyOutcome] ?? 0) + 1;
     }
-    return inspectReportClassification(
+    return inspectMigratedReportStructure(
       Buffer.from(
         JSON.stringify({
           kind: "migrated-legacy-assessment",
@@ -695,13 +696,13 @@ test("a reviewed finding never turns a required observation into a pass", (t) =>
   assert.equal(exitCodeFor(report), 2);
 });
 
-test("the publisher check rejects a migrated legacy document with fabricated rows, tallies or exit code", () => {
+test("the structural diagnostic rejects a migrated legacy document with fabricated rows, tallies or exit code", () => {
   const [registered] = ALL_CASES;
   assert.ok(registered);
   const row = { caseId: registered.caseId, legacyOutcome: "pass", outcome: "pass" };
   const tallies = { pass: 1, fail: 0, advisory: 0, skip: 0, unsupported: 0, "not-tested": 0 };
   const inspect = (document: Record<string, unknown>) =>
-    inspectReportClassification(
+    inspectMigratedReportStructure(
       Buffer.from(
         JSON.stringify({
           kind: "migrated-legacy-assessment",

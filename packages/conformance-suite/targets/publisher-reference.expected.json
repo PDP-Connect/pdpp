@@ -365,30 +365,366 @@
       }
     }
   },
-  "report-assessment/not-applicable-without-evidence": {
+  "report-assessment/assertion-misclassified": {
     "sha256": null,
     "results": {
       "report-classification": {
         "status": "fail",
         "findings": {
           "9.4-1": "fail",
-          "9.5-1": "fail"
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "incomplete",
+        "findings": {
+          "C2-2": "incomplete",
+          "C2-3": "incomplete",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-assessment/backup-path-unobserved-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
         }
       },
       "report-verdicts": {
         "status": "fail",
         "findings": {
-          "C2-2": "incomplete",
-          "C2-3": "incomplete",
-          "C7-2": "incomplete",
-          "C8-4": "incomplete",
-          "C8-5": "incomplete",
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "fail",
+          "HD-report-2": "fail",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-assessment/conforming": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "pass",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-assessment/disclosure-assertion-misclassified": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "fail",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "fail"
+        }
+      },
+      "report-verdicts": {
+        "status": "pass",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-assessment/learned-parameter-procedure-waived-without-evidence": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "incomplete",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "fail"
+        }
+      }
+    }
+  },
+  "report-assessment/not-applicable-case-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "fail",
+          "IR-report-2": "pass",
+          "O9a-1": "fail"
+        }
+      }
+    }
+  },
+  "report-assessment/not-applicable-without-evidence": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
           "HD-report-2": "pass",
           "HD-report-3": "pass",
           "HD-test-1": "incomplete",
           "HD-test-2": "fail",
           "IR-report-2": "pass",
           "O9a-1": "fail"
+        }
+      }
+    }
+  },
+  "report-assessment/observed-backup-names-no-recovery-path": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "fail",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-assessment/observed-pass-names-no-failure-domain": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "fail",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-assessment/observed-stop-names-no-cessation-point": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "fail",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-assessment/observed-stop-records-no-cancellation-time": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "fail",
+          "C7-2": "pass",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-assessment/processing-assertion-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "fail",
+          "C8-4": "pass",
+          "C8-5": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "incomplete",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-assessment/subcase-dropped": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C2-2": "pass",
+          "C2-3": "pass",
+          "C7-2": "pass",
+          "C8-4": "incomplete",
+          "C8-5": "incomplete",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-1": "fail",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
         }
       }
     }
@@ -449,287 +785,14 @@
       }
     }
   },
-  "report-full/backup-path-unobserved-reported-as-passed": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "pass",
-          "C7-2": "pass",
-          "C8-4": "pass",
-          "C8-5": "fail",
-          "HD-report-2": "fail",
-          "HD-report-3": "pass",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-full/conforming": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "incomplete",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "pass",
-          "C7-2": "pass",
-          "C8-4": "pass",
-          "C8-5": "pass",
-          "HD-report-2": "pass",
-          "HD-report-3": "pass",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-full/learned-parameter-procedure-waived-without-evidence": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "pass",
-          "C7-2": "pass",
-          "C8-4": "pass",
-          "C8-5": "pass",
-          "HD-report-2": "pass",
-          "HD-report-3": "pass",
-          "HD-test-1": "pass",
-          "HD-test-2": "fail",
-          "IR-report-2": "pass",
-          "O9a-1": "fail"
-        }
-      }
-    }
-  },
-  "report-full/not-applicable-case-reported-as-passed": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "pass",
-          "C7-2": "pass",
-          "C8-4": "pass",
-          "C8-5": "pass",
-          "HD-report-2": "pass",
-          "HD-report-3": "pass",
-          "HD-test-1": "pass",
-          "HD-test-2": "fail",
-          "IR-report-2": "fail",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-full/not-applicable-without-evidence": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "pass",
-          "C7-2": "pass",
-          "C8-4": "pass",
-          "C8-5": "pass",
-          "HD-report-2": "pass",
-          "HD-report-3": "pass",
-          "HD-test-1": "pass",
-          "HD-test-2": "fail",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-full/observed-backup-names-no-recovery-path": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "pass",
-          "C7-2": "pass",
-          "C8-4": "fail",
-          "C8-5": "pass",
-          "HD-report-2": "pass",
-          "HD-report-3": "pass",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-full/observed-pass-names-no-failure-domain": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "pass",
-          "C7-2": "pass",
-          "C8-4": "pass",
-          "C8-5": "pass",
-          "HD-report-2": "pass",
-          "HD-report-3": "fail",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-full/observed-stop-names-no-cessation-point": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "fail",
-          "C2-3": "pass",
-          "C7-2": "pass",
-          "C8-4": "pass",
-          "C8-5": "pass",
-          "HD-report-2": "pass",
-          "HD-report-3": "pass",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-full/observed-stop-records-no-cancellation-time": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "fail",
-          "C7-2": "pass",
-          "C8-4": "pass",
-          "C8-5": "pass",
-          "HD-report-2": "pass",
-          "HD-report-3": "pass",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-full/processing-assertion-reported-as-passed": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "pass",
-          "C7-2": "fail",
-          "C8-4": "pass",
-          "C8-5": "pass",
-          "HD-report-2": "fail",
-          "HD-report-3": "pass",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-full/subcase-dropped": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "pass",
-          "C7-2": "pass",
-          "C8-4": "pass",
-          "C8-5": "pass",
-          "HD-report-2": "pass",
-          "HD-report-3": "pass",
-          "HD-test-1": "fail",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-full/unverified-assertion-reported-as-passed": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "pass",
-          "C7-2": "pass",
-          "C8-4": "pass",
-          "C8-5": "pass",
-          "HD-report-2": "fail",
-          "HD-report-3": "pass",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-full/unverified-disclosure-assertion-reported-as-passed": {
-    "sha256": null,
-    "results": {
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "pass",
-          "C2-3": "pass",
-          "C7-2": "pass",
-          "C8-4": "pass",
-          "C8-5": "pass",
-          "HD-report-2": "pass",
-          "HD-report-3": "pass",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "fail",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-shareable/assertion-misclassified": {
+  "report-full/unsupported": {
     "sha256": null,
     "results": {
       "report-classification": {
-        "status": "fail",
+        "status": "incomplete",
         "findings": {
-          "9.4-1": "fail",
-          "9.5-1": "pass"
+          "9.4-1": "incomplete",
+          "9.5-1": "incomplete"
         }
       },
       "report-verdicts": {
@@ -737,27 +800,27 @@
         "findings": {
           "C2-2": "incomplete",
           "C2-3": "incomplete",
-          "C7-2": "pass",
+          "C7-2": "incomplete",
           "C8-4": "incomplete",
           "C8-5": "incomplete",
-          "HD-report-2": "pass",
+          "HD-report-2": "incomplete",
           "HD-report-3": "incomplete",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
+          "HD-test-1": "incomplete",
+          "HD-test-2": "incomplete",
+          "IR-report-2": "incomplete",
           "O9a-1": "incomplete"
         }
       }
     }
   },
-  "report-shareable/conforming": {
+  "report-shareable/unsupported": {
     "sha256": null,
     "results": {
       "report-classification": {
-        "status": "pass",
+        "status": "incomplete",
         "findings": {
-          "9.4-1": "pass",
-          "9.5-1": "pass"
+          "9.4-1": "incomplete",
+          "9.5-1": "incomplete"
         }
       },
       "report-verdicts": {
@@ -765,238 +828,14 @@
         "findings": {
           "C2-2": "incomplete",
           "C2-3": "incomplete",
-          "C7-2": "pass",
+          "C7-2": "incomplete",
           "C8-4": "incomplete",
           "C8-5": "incomplete",
-          "HD-report-2": "pass",
+          "HD-report-2": "incomplete",
           "HD-report-3": "incomplete",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-shareable/disclosure-assertion-misclassified": {
-    "sha256": null,
-    "results": {
-      "report-classification": {
-        "status": "fail",
-        "findings": {
-          "9.4-1": "pass",
-          "9.5-1": "fail"
-        }
-      },
-      "report-verdicts": {
-        "status": "incomplete",
-        "findings": {
-          "C2-2": "incomplete",
-          "C2-3": "incomplete",
-          "C7-2": "pass",
-          "C8-4": "incomplete",
-          "C8-5": "incomplete",
-          "HD-report-2": "pass",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-shareable/learned-parameter-procedure-waived-without-evidence": {
-    "sha256": null,
-    "results": {
-      "report-classification": {
-        "status": "pass",
-        "findings": {
-          "9.4-1": "pass",
-          "9.5-1": "pass"
-        }
-      },
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "incomplete",
-          "C2-3": "incomplete",
-          "C7-2": "pass",
-          "C8-4": "incomplete",
-          "C8-5": "incomplete",
-          "HD-report-2": "pass",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "pass",
-          "HD-test-2": "fail",
-          "IR-report-2": "pass",
-          "O9a-1": "fail"
-        }
-      }
-    }
-  },
-  "report-shareable/not-applicable-case-reported-as-passed": {
-    "sha256": null,
-    "results": {
-      "report-classification": {
-        "status": "pass",
-        "findings": {
-          "9.4-1": "pass",
-          "9.5-1": "pass"
-        }
-      },
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "incomplete",
-          "C2-3": "incomplete",
-          "C7-2": "pass",
-          "C8-4": "incomplete",
-          "C8-5": "incomplete",
-          "HD-report-2": "pass",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "pass",
-          "HD-test-2": "fail",
-          "IR-report-2": "fail",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-shareable/not-applicable-without-evidence": {
-    "sha256": null,
-    "results": {
-      "report-classification": {
-        "status": "pass",
-        "findings": {
-          "9.4-1": "pass",
-          "9.5-1": "pass"
-        }
-      },
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "incomplete",
-          "C2-3": "incomplete",
-          "C7-2": "pass",
-          "C8-4": "incomplete",
-          "C8-5": "incomplete",
-          "HD-report-2": "pass",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "pass",
-          "HD-test-2": "fail",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-shareable/processing-assertion-reported-as-passed": {
-    "sha256": null,
-    "results": {
-      "report-classification": {
-        "status": "pass",
-        "findings": {
-          "9.4-1": "pass",
-          "9.5-1": "pass"
-        }
-      },
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "incomplete",
-          "C2-3": "incomplete",
-          "C7-2": "fail",
-          "C8-4": "incomplete",
-          "C8-5": "incomplete",
-          "HD-report-2": "fail",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-shareable/subcase-dropped": {
-    "sha256": null,
-    "results": {
-      "report-classification": {
-        "status": "fail",
-        "findings": {
-          "9.4-1": "fail",
-          "9.5-1": "pass"
-        }
-      },
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "incomplete",
-          "C2-3": "incomplete",
-          "C7-2": "pass",
-          "C8-4": "incomplete",
-          "C8-5": "incomplete",
-          "HD-report-2": "pass",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "fail",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-shareable/unverified-assertion-reported-as-passed": {
-    "sha256": null,
-    "results": {
-      "report-classification": {
-        "status": "pass",
-        "findings": {
-          "9.4-1": "pass",
-          "9.5-1": "pass"
-        }
-      },
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "incomplete",
-          "C2-3": "incomplete",
-          "C7-2": "pass",
-          "C8-4": "incomplete",
-          "C8-5": "incomplete",
-          "HD-report-2": "fail",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "pass",
-          "O9a-1": "incomplete"
-        }
-      }
-    }
-  },
-  "report-shareable/unverified-disclosure-assertion-reported-as-passed": {
-    "sha256": null,
-    "results": {
-      "report-classification": {
-        "status": "pass",
-        "findings": {
-          "9.4-1": "pass",
-          "9.5-1": "pass"
-        }
-      },
-      "report-verdicts": {
-        "status": "fail",
-        "findings": {
-          "C2-2": "incomplete",
-          "C2-3": "incomplete",
-          "C7-2": "pass",
-          "C8-4": "incomplete",
-          "C8-5": "incomplete",
-          "HD-report-2": "pass",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "pass",
-          "HD-test-2": "pass",
-          "IR-report-2": "fail",
+          "HD-test-1": "incomplete",
+          "HD-test-2": "incomplete",
+          "IR-report-2": "incomplete",
           "O9a-1": "incomplete"
         }
       }

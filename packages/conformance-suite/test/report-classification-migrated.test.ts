@@ -3,12 +3,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { inspectReportClassification } from "../src/report/classification.ts";
+import { inspectMigratedReportStructure } from "../src/report/classification.ts";
 import { ALL_CASES } from "../src/suite.ts";
 
 const [registered, other] = ALL_CASES;
 const migratedStatus = (document: object) =>
-  inspectReportClassification(Buffer.from(JSON.stringify({ kind: "migrated-legacy-assessment", ...document })))
+  inspectMigratedReportStructure(Buffer.from(JSON.stringify({ kind: "migrated-legacy-assessment", ...document })))
     .checks[0]?.status;
 const passRow = (caseId: string) => ({ caseId, legacyOutcome: "pass", outcome: "pass" });
 
