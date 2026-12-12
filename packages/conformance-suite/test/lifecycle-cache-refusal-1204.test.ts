@@ -249,9 +249,11 @@ for (const [suffix, capability] of [
         // The Vana deployment offers no hold on the resource-to-authorization path.
         open: async (time) => {
           const fixture = await deployment.open(time);
-          return fixture?.introspectionProbe
-            ? { ...fixture, introspectionProbe: { ...fixture.introspectionProbe, holdNextPositive: undefined } }
-            : fixture;
+          if (!fixture?.introspectionProbe) {
+            return fixture;
+          }
+          const { holdNextPositive: _hold, ...probe } = fixture.introspectionProbe;
+          return { ...fixture, introspectionProbe: probe };
         },
         capabilities: {
           [capability]: { supported: false, source: "packages/server/src/pdpp/replica-authorization.ts:175: no introspection hop" },
