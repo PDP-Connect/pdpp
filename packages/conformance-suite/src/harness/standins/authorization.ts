@@ -572,6 +572,11 @@ export interface AuthorizationStandInOptions {
    * the closed-permission case for AS-14a assumes an AS whose advertised inventory is empty.
    */
   readonly supportsProcessingPermission?: boolean;
+  /**
+   * `setSecondInstance` answers the fixture client's two eligible instance handles of the fixture stream, as a target's
+   * owner routes list them. Off by default: the control then answers nothing, and 7-1398-4 keeps the ordinary grant.
+   */
+  readonly listsSecondInstance?: boolean;
 }
 
 export function createAuthorizationStandIn(
@@ -1733,6 +1738,11 @@ export function createAuthorizationStandIn(
       },
       async setSecondInstance() {
         secondInstance = true;
+        if (options.listsSecondInstance) {
+          const [accepted] = eligibleDeclaration(currentDeclaration, client.id);
+          return accepted?.streams.find(({ name }) => name === FIXTURE.stream)?.instanceIds ?? [];
+        }
+        return undefined;
       },
       async setEligibility(value) {
         eligibility = value;
