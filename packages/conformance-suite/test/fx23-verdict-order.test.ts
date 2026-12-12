@@ -21,11 +21,15 @@ test("Core duties that need separate observations have separate triggers", () =>
   assert.ok(requirementRecord("RS-15c").trigger.kind === "core-condition");
 });
 
-test("dependency-history failure is decided before the fresh control", () => {
+// Since 2376c47d39 the reference-history case has no fresh control: it ends Not run when no whole-store backup exists.
+// A redelivery failure it already observed must still be decided before that Not run.
+test("reference-history redelivery failure is decided before the missing history-loss control", () => {
   const code = source("../src/tests/record-sync.ts");
-  const invalidAcceptance = code.indexOf('expired.status !== 410 || errorBody(expired)?.code !== "cursor_expired"');
-  const controlUnavailable = code.indexOf("undecidedResume(control)", invalidAcceptance);
-  assert.ok(invalidAcceptance >= 0 && controlUnavailable > invalidAcceptance);
+  const redeliveryFailure = code.indexOf(
+    '"The next session did not redeliver the resolved row that its previous page served with a redaction."'
+  );
+  const controlUnavailable = code.indexOf("return notRun(historyLossControl);", redeliveryFailure);
+  assert.ok(redeliveryFailure >= 0 && controlUnavailable > redeliveryFailure);
 });
 
 test("an unavailable resource list cannot supply the URL of a fixture blob", async () => {

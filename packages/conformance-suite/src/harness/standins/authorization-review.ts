@@ -195,7 +195,8 @@ function timeDisclosure(
         range.field === FIXTURE.instantField
           ? "The instant the source recorded the event."
           : `The source's ${range.field} value.`;
-      const meaning = name === SEEDS.period.stream ? SEEDS.period.meaning : fieldMeaning;
+      // Core 5.R879-1: the declared meaning is shown in the time field's own context, so it names the field.
+      const meaning = name === SEEDS.period.stream ? `${range.field}: ${SEEDS.period.meaning}` : fieldMeaning;
       return [
         meaning,
         ...(range.since
