@@ -9,6 +9,7 @@ import { SOURCE_ARTIFACT_CASES } from "../source/family.ts";
 import { HOSTED_CLIENT_PROTOCOL_CASES } from "./hosted-client-protocol.ts";
 import { OBSERVED_CLIENT_CONSENT_CASES } from "./observed-client-consent.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflict.ts";
+import { AUTHENTICATED_SCOPE_CASES } from "./resource-family-authenticated-scope.ts";
 import { DECLARATION_REVISION_CASE } from "./resource-family-declaration-revision.ts";
 import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
 import { FAILURE_PROBE_CASES } from "./resource-family-failure-probes.ts";
@@ -21,6 +22,11 @@ import {
 import { OWNER_FILTER_CASE } from "./resource-family-owner-filter.ts";
 import { PRODUCER_CASES } from "./resource-family-producer.ts";
 import { RECORD_READ_CASES } from "./resource-family-record-reads.ts";
+import {
+  HELD_REVOCATION_RESPONSE_CASE,
+  RESOURCE_GRANT_METADATA_CASES,
+  SEPARATED_RESOURCE_CASES,
+} from "./resource-family-separated.ts";
 import { STORAGE_DECISION_CASES } from "./resource-family-storage-decisions.ts";
 import { withTargetInputs } from "./target-inputs.ts";
 import { NOTEST_N2_05_CASES } from "./resource-canonical-clamp-warning.ts";
@@ -47,6 +53,10 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     CACHED_INTROSPECTION_RESTORE_CASE,
     OWNER_BINDING_LIST_CASE,
     PRE_LOCK_READER_CASE,
+    ...SEPARATED_RESOURCE_CASES,
+    ...AUTHENTICATED_SCOPE_CASES,
+    HELD_REVOCATION_RESPONSE_CASE,
+    ...RESOURCE_GRANT_METADATA_CASES,
     ...FAILURE_PROBE_CASES,
     ...STORAGE_DECISION_CASES,
     ...NOTEST_N2_05_CASES,
