@@ -74,7 +74,9 @@ test("AS-26 gives both P2 records the case's Not applicable verdict when the dep
   });
   const verdict = withWithdrawalRecordOutcomes(absent);
   assert.equal(verdict.outcome, "not-applicable");
-  assert.equal(verdict.byRecord, undefined);
+  // The runner takes a record's verdict from `byRecord` for a case that decides per record, so each record carries it.
+  assert.equal(verdict.byRecord?.["P2-1"]?.outcome, "not-applicable");
+  assert.equal(verdict.byRecord?.["P2-2"]?.outcome, "not-applicable");
 });
 
 test("a recorded selection request survives without inventing one for older adapters", () => {

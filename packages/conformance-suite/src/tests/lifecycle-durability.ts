@@ -1631,7 +1631,7 @@ export function withWithdrawalRecordOutcomes(verdict: CaseVerdict): CaseVerdict 
   // Both records are package scenarios (Core 2656 to 2668): a deployment with no packages (declared and unadvertised)
   // makes the case Not applicable, and each record takes that verdict rather than a Not run for an unseen child.
   if (verdict.outcome === "not-applicable") {
-    return verdict;
+    return { ...verdict, byRecord: { ...verdict.byRecord, "P2-1": verdict, "P2-2": verdict } };
   }
   return withUnobservedRecordOutcomes(
     verdict,
