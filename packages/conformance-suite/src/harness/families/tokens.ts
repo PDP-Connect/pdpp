@@ -94,8 +94,8 @@ export class TokenFamilyCapture {
       route: "Owner connection list",
       decoded,
       observation:
-        `${request} with the owner bearer: ${status === undefined ? "no HTTP answer" : `HTTP ${status}`}; ` +
-        `connection list decoded=${String(decoded)}; connection_ids=${listed === undefined ? "none" : JSON.stringify(listed)}.`,
+        `${request}, sent with the owner's token, answered ${status === undefined ? "nothing" : `status ${status}`}; ` +
+        `connection list ${decoded ? "read" : "not readable"}; connection_ids ${listed === undefined ? "none" : JSON.stringify(listed)}.`,
     });
   }
 

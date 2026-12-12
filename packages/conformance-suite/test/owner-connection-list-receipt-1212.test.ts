@@ -64,7 +64,7 @@ test("both owner records carry the suite's own connection-list exchange as evide
       const row = rows.find(({ caseId }) => caseId.endsWith(`@${id}`));
       const shown = JSON.stringify(row);
       assert.match(shown, /Owner connection list/u, id);
-      assert.match(shown, /GET \/pdpp\/connections\?source_id=stand-in-owner-source with the owner bearer: HTTP 200/u, id);
+      assert.match(shown, /GET \/pdpp\/connections\?source_id=stand-in-owner-source, sent with the owner's token, answered status 200; connection list read/u, id);
     }
   } finally {
     await peer.close();
