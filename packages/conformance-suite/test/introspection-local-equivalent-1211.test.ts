@@ -34,6 +34,10 @@ const STORED: ReadonlySet<IntrospectionAnswerChange> = new Set([
   "kind-unknown",
   "kind-case",
   "floor-not-granted",
+  "floor-not-array",
+  "floor-absent",
+  "floor-non-string",
+  "floor-duplicate",
   "grant-major",
   "inactive",
   "declaration-revision",
@@ -49,7 +53,12 @@ const trace = (connects: readonly { family: string; address: string; port: numbe
   return { mark: async () => (seen += 1), since: async () => connects };
 };
 
-function colocated(resources: ResourcesFamily, declared = true, outbound: Trace | null = trace()): ResourcesFamily {
+function colocated(
+  resources: ResourcesFamily,
+  declared = true,
+  outbound: Trace | null = trace(),
+  stored: ReadonlySet<IntrospectionAnswerChange> = STORED
+): ResourcesFamily {
   const facet = resources.introspection;
   assert.ok(facet);
   return {
@@ -61,7 +70,7 @@ function colocated(resources: ResourcesFamily, declared = true, outbound: Trace 
       ...(outbound ? { outbound } : {}),
       calls: () => [],
       answer: (token: string, change: IntrospectionAnswerChange, selector?: string) => {
-        if (!STORED.has(change)) {
+        if (!stored.has(change)) {
           throw stop.control(`resources.introspection.answer.${change}`, "A cooperating authorization server control");
         }
         return facet.answer(token, change, selector);
@@ -70,14 +79,20 @@ function colocated(resources: ResourcesFamily, declared = true, outbound: Trace 
   } as unknown as ResourcesFamily;
 }
 
-async function outcomes(caseId: string, fault?: ResourceFault, declared = true, outbound: Trace | null = trace()) {
+async function outcomes(
+  caseId: string,
+  fault?: ResourceFault,
+  declared = true,
+  outbound: Trace | null = trace(),
+  stored: ReadonlySet<IntrospectionAnswerChange> = STORED
+) {
   const probe = RESOURCE_CASES.find((item) => item.caseId === caseId);
   assert.ok(probe, caseId);
   const resources = await startResourceStandIn();
   try {
     resources.fault(fault);
     const rows = await runFamilyAssertions(probe, {
-      families: { resources: colocated(resources, declared, outbound) },
+      families: { resources: colocated(resources, declared, outbound, stored) },
       applicability: APPLICABILITY,
     });
     return Object.fromEntries(rows.map((row) => [row.caseId.slice(caseId.length + 1), row.outcome]));
@@ -88,16 +103,30 @@ async function outcomes(caseId: string, fault?: ResourceFault, declared = true, 
 
 test("a stored required_fields entry the grant does not list is refused from the product's answer alone", async () => {
   const clean = await outcomes(CONTEXT);
-  assert.equal(clean["8.3-13"], "pass");
-  // The arms a stored change cannot make stay not run, and the two separated-only records stay not applicable.
-  for (const id of ["8.3-12", "8.3-14", "8.3-15", "8.L2426a", "RS-30a", "RS-30b", "8.L2014b"]) {
-    assert.equal(clean[id], "not-run", id);
+  // The malformed and absent floors are stored changes too (isolated control): each record is decided by the read's answer.
+  for (const id of ["8.3-12", "8.3-13", "8.3-14", "8.3-15", "8.L2426a", "RS-30a", "RS-30b"]) {
+    assert.equal(clean[id], "pass", id);
   }
   assert.equal(clean["8.L2006b"], "not-applicable");
   assert.equal(clean["8.L2002d"], "not-applicable");
   assert.equal(clean["8.3-7"], "not-applicable");
   assert.equal(clean["8.3-17b"], "not-applicable");
   assert.equal((await outcomes(CONTEXT, "8.3-13"))["8.3-13"], "fail");
+  for (const fault of ["8.3-12", "8.3-14", "8.3-15"] as const) {
+    const seeded = await outcomes(CONTEXT, fault);
+    assert.equal(seeded[fault], "fail", fault);
+    assert.equal(seeded["RS-30b"], "fail", `RS-30b under ${fault}`);
+  }
+});
+
+test("without the stored floor changes the malformed-floor records stay not run", async () => {
+  const narrow = new Set(STORED);
+  for (const change of ["floor-not-array", "floor-absent", "floor-non-string", "floor-duplicate"] as const) narrow.delete(change);
+  const rows = await outcomes(CONTEXT, undefined, true, trace(), narrow);
+  for (const id of ["8.3-12", "8.3-14", "8.3-15", "8.L2426a", "RS-30a", "RS-30b"]) {
+    assert.equal(rows[id], "not-run", id);
+  }
+  assert.equal(rows["8.3-13"], "pass");
 });
 
 test("the separated-only records are not applicable only after the server's connections were measured", async () => {
