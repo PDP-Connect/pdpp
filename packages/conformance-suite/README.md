@@ -513,6 +513,17 @@ node --import tsx scripts/check-expectations.ts /absolute/path/outside/checkout/
 node --import tsx scripts/check-expectations.ts /absolute/path/outside/checkout/self-test-run targets/self-test.expected.json --update
 ```
 
+### Reference publishers
+
+The publisher and collection-runtime roles have no server to run against, so the suite ships synthetic reference documents for them: a runtime's emitted records, a conformance report, a registry entry and a profile publisher's observation files. Each has a conforming document and twins that each break one rule. [PUBLISHER-RECORDS.md](PUBLISHER-RECORDS.md) lists the 72 records of these roles and how each ends (a check, a statement the publisher signs, a permission, or a maintainers' row). The checks read a document offline and never say that a product conforms; a pass against a reference document shows only that the check works.
+
+```sh
+cd packages/conformance-suite
+pnpm conformance:publisher-references          # every document against targets/publisher-reference.expected.json
+node --import tsx scripts/check-publisher-references.ts --write <dir>   # write the documents to hand to a runner
+node --import tsx scripts/check-publisher-references.ts --inspect <target> <file>   # run a check on your own document
+```
+
 PDPP has no reference implementation. A product's own conformance target lives in the product's repository and runs a pinned commit of this suite against the product ([docs/targets/README.md](docs/targets/README.md)). It can compare its runs with its own expected file through the same `scripts/check-expectations.ts`.
 
 ## Revising an assertion

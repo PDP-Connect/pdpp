@@ -1,0 +1,478 @@
+{
+  "profile-7.3-11/child-dispatched-under-the-other-grant": {
+    "sha256": "89db5442ad3164ac3ee7fa9c556abafd2de7cf481aca6b3a279a21bb0d6ae2c4",
+    "results": {
+      "profile-publisher-observations": {
+        "status": "fail",
+        "findings": {
+          "child-dispatch-1": "pass",
+          "child-dispatch-2": "fail"
+        }
+      }
+    }
+  },
+  "profile-7.3-11/conforming": {
+    "sha256": "12fd7786e9818274465f5720cd9841a110032600ddd819a32c61d3a7c935c7a4",
+    "results": {
+      "profile-publisher-observations": {
+        "status": "incomplete",
+        "findings": {
+          "child-dispatch-1": "pass",
+          "child-dispatch-2": "pass"
+        }
+      }
+    }
+  },
+  "profile-7.8-2/conforming": {
+    "sha256": "b257d17f5e222e9d82cbd9911f99510ad12a45fad5101a209e6f55bf7937e90e",
+    "results": {
+      "profile-publisher-observations": {
+        "status": "incomplete",
+        "findings": {
+          "cached-read": "pass",
+          "live-read": "pass",
+          "signed-url": "pass"
+        }
+      }
+    }
+  },
+  "profile-7.8-2/signed-url-still-allowed-at-the-deadline": {
+    "sha256": "c71d3331e5c38a9dd7c0e21e4b503b579f75535cb8d6ddf89938f5de486cbc69",
+    "results": {
+      "profile-publisher-observations": {
+        "status": "fail",
+        "findings": {
+          "cached-read": "pass",
+          "live-read": "pass",
+          "signed-url": "fail"
+        }
+      }
+    }
+  },
+  "profile-8.17-2/companion-discloses-outside-the-grant": {
+    "sha256": "a32f2191a20f68b356dd2b01fa797240a449726ae5ffa957367131922912a691",
+    "results": {
+      "profile-publisher-observations": {
+        "status": "fail",
+        "findings": {
+          "in-scope-projection": "pass",
+          "outside-grant-denial": "fail"
+        }
+      }
+    }
+  },
+  "profile-8.17-2/conforming": {
+    "sha256": "19cd6b088d7c2e6505f53be044cb59a26b03c5ef942ec26b7c4c6aa3703fb79b",
+    "results": {
+      "profile-publisher-observations": {
+        "status": "incomplete",
+        "findings": {
+          "in-scope-projection": "pass",
+          "outside-grant-denial": "pass"
+        }
+      }
+    }
+  },
+  "registry-entry/cessation-over-one-hour": {
+    "sha256": "bb89b7ba01aafcf3efc36b0cd05b3a1b54df493513074e75cef2e0d9a58e9aa4",
+    "results": {
+      "registry-entry-cessation": {
+        "status": "fail",
+        "findings": {
+          "C7-6": "fail"
+        }
+      }
+    }
+  },
+  "registry-entry/conforming": {
+    "sha256": "e26041fbaa6ae8b9d0fe3df7e3acf24454d5234b84128a98e59c60153a9315f6",
+    "results": {
+      "registry-entry-cessation": {
+        "status": "pass",
+        "findings": {
+          "C7-6": "pass"
+        }
+      }
+    }
+  },
+  "report-full/conforming": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "pass",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-full/not-applicable-case-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-2": "fail",
+          "IR-report-2": "fail",
+          "O9a-1": "fail"
+        }
+      }
+    }
+  },
+  "report-full/not-applicable-without-evidence": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-2": "fail",
+          "IR-report-2": "pass",
+          "O9a-1": "fail"
+        }
+      }
+    }
+  },
+  "report-full/observed-pass-names-no-failure-domain": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "fail",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-full/processing-assertion-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C7-2": "fail",
+          "HD-report-2": "fail",
+          "HD-report-3": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-full/unverified-assertion-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "fail",
+          "HD-report-3": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-full/unverified-disclosure-assertion-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "pass",
+          "HD-test-2": "pass",
+          "IR-report-2": "fail",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-shareable/assertion-misclassified": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "fail",
+        "findings": {
+          "9.4-1": "fail",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "incomplete",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "incomplete",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-shareable/conforming": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "incomplete",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "incomplete",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-shareable/disclosure-assertion-misclassified": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "fail",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "fail"
+        }
+      },
+      "report-verdicts": {
+        "status": "incomplete",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "incomplete",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-shareable/not-applicable-case-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "incomplete",
+          "HD-test-2": "fail",
+          "IR-report-2": "fail",
+          "O9a-1": "fail"
+        }
+      }
+    }
+  },
+  "report-shareable/not-applicable-without-evidence": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "incomplete",
+          "HD-test-2": "fail",
+          "IR-report-2": "pass",
+          "O9a-1": "fail"
+        }
+      }
+    }
+  },
+  "report-shareable/processing-assertion-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C7-2": "fail",
+          "HD-report-2": "fail",
+          "HD-report-3": "incomplete",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-shareable/unverified-assertion-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "fail",
+          "HD-report-3": "incomplete",
+          "HD-test-2": "pass",
+          "IR-report-2": "pass",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "report-shareable/unverified-disclosure-assertion-reported-as-passed": {
+    "sha256": null,
+    "results": {
+      "report-classification": {
+        "status": "pass",
+        "findings": {
+          "9.4-1": "pass",
+          "9.5-1": "pass"
+        }
+      },
+      "report-verdicts": {
+        "status": "fail",
+        "findings": {
+          "C7-2": "pass",
+          "HD-report-2": "pass",
+          "HD-report-3": "incomplete",
+          "HD-test-2": "pass",
+          "IR-report-2": "fail",
+          "O9a-1": "pass"
+        }
+      }
+    }
+  },
+  "runtime-output/conforming": {
+    "sha256": "cbe51a73a2228df3ba759c9269bb7a857f3ac942fb85dc55fc6aac9fe1d57b43",
+    "results": {
+      "runtime-record-envelope": {
+        "status": "pass",
+        "findings": {
+          "4.6-1a": "pass",
+          "4.6-2": "pass",
+          "4.6-5a": "pass",
+          "4.6-9a": "pass"
+        }
+      }
+    }
+  },
+  "runtime-output/delete-without-key-field": {
+    "sha256": "ec6df4fc0f6e1a3b780285e2fe8eb223994622348ea2bbfb0fabf378e149fc90",
+    "results": {
+      "runtime-record-envelope": {
+        "status": "fail",
+        "findings": {
+          "4.6-1a": "fail",
+          "4.6-2": "pass",
+          "4.6-5a": "pass",
+          "4.6-9a": "fail"
+        }
+      }
+    }
+  },
+  "runtime-output/empty-key": {
+    "sha256": "bea420dbc069cd5524313cfaa12400569ecbe9385465972ff482de66dfefa1bd",
+    "results": {
+      "runtime-record-envelope": {
+        "status": "fail",
+        "findings": {
+          "4.6-1a": "pass",
+          "4.6-2": "pass",
+          "4.6-5a": "fail",
+          "4.6-9a": "pass"
+        }
+      }
+    }
+  },
+  "runtime-output/key-component-not-a-string": {
+    "sha256": "3324ecf6159f2089311ebea90674fcbd786595495a43c1c7707f1810f7ba7e80",
+    "results": {
+      "runtime-record-envelope": {
+        "status": "fail",
+        "findings": {
+          "4.6-1a": "pass",
+          "4.6-2": "fail",
+          "4.6-5a": "fail",
+          "4.6-9a": "fail"
+        }
+      }
+    }
+  },
+  "runtime-output/key-normalized": {
+    "sha256": "5eafbac11fb3d3dbc1596476cee2d3bd1e148edf7490ba09d8f892b29911c5aa",
+    "results": {
+      "runtime-record-envelope": {
+        "status": "fail",
+        "findings": {
+          "4.6-1a": "pass",
+          "4.6-2": "pass",
+          "4.6-5a": "fail",
+          "4.6-9a": "fail"
+        }
+      }
+    }
+  },
+  "runtime-output/key-order-swapped": {
+    "sha256": "fdab46fd910d38c8c582aa61330c710579e98e4b188a1141f8f49b12c162bd83",
+    "results": {
+      "runtime-record-envelope": {
+        "status": "fail",
+        "findings": {
+          "4.6-1a": "pass",
+          "4.6-2": "pass",
+          "4.6-5a": "pass",
+          "4.6-9a": "fail"
+        }
+      }
+    }
+  }
+}
