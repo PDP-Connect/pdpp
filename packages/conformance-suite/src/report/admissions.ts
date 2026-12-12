@@ -367,6 +367,31 @@ function aggregateStanding(
   return "own";
 }
 
+/**
+ * Where a record its own cases decided stands: a Pass, or a Not applicable they observed (decidedByCases). A
+ * declaration never decides an observed verdict (declared-outcomes.ts), so a declared record whose own cases observed
+ * it Not applicable is judged on that observation, as an undeclared record is. Undefined when no case decided it.
+ */
+function decidedByCasesStanding(
+  entry: PlannedRecord,
+  row: RecordResult,
+  byCase: ReturnType<typeof indexedAssertions>
+): Standing | undefined {
+  const { id } = entry.record;
+  if (!decidedByCases(row)) {
+    return;
+  }
+  if (entry.kind === "cases") {
+    const absent = row.state === "not-applicable" && triggerMeasuredAbsent(id, entry.cases, byCase);
+    return absent || casesPass(id, entry.cases, byCase) ? "own" : "missing";
+  }
+  const cases =
+    entry.kind === "declared" && entry.underlying.kind === "cases" && row.state === "not-applicable"
+      ? entry.underlying.cases
+      : undefined;
+  return cases && (triggerMeasuredAbsent(id, cases, byCase) || casesPass(id, cases, byCase) ? "own" : "missing");
+}
+
 /** Where one required record stands for admission. */
 function standing(
   entry: PlannedRecord,
@@ -388,9 +413,9 @@ function standing(
   if (entry.kind === "statement-slot" && isStatementSlotRow(row)) {
     return reviewed.has(id) ? "own" : "pending-statement";
   }
-  if (entry.kind === "cases" && decidedByCases(row)) {
-    const absent = row.state === "not-applicable" && triggerMeasuredAbsent(id, entry.cases, byCase);
-    return absent || casesPass(id, entry.cases, byCase) ? "own" : "missing";
+  const decided = decidedByCasesStanding(entry, row, byCase);
+  if (decided) {
+    return decided;
   }
   return row.state === "selected" && row.verdict === "pass" ? observedPart(entry, byCase) : "missing";
 }
