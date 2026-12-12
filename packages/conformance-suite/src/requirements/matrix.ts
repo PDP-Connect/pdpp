@@ -4357,20 +4357,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The order of grant writes and credential issuance relative to the checks is internal; the AS must state its write and issuance order.",
-      },
-    },
     caseIds: [
       "AS-53/declining-required-stream-issues-nothing",
       "AS-53/unmet-required-field-minimum-issues-nothing",
       "AS-53/unmet-required-time-minimum-issues-nothing",
     ],
-    gapNote:
-      "Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority.",
   },
   {
     clauseId: "6.12-15",
@@ -5646,20 +5637,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The order of checks relative to credential issuance is internal; the AS must state its write and issuance order.",
-      },
-    },
     caseIds: [
       "AS-53/declining-required-stream-issues-nothing",
       "AS-53/unmet-required-field-minimum-issues-nothing",
       "AS-53/unmet-required-time-minimum-issues-nothing",
     ],
-    gapNote:
-      "Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority.",
   },
   {
     clauseId: "6.16-20",
