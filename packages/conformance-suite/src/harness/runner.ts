@@ -77,6 +77,12 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
    * `unjudged` is one this suite could still observe and has not: that is a suite error.
    */
   readonly recordNeeds?: Readonly<Record<string, Reason<NeedCode>>>;
+  /**
+   * Records in `recordNeeds` whose need is the implementer's statement (`input:statement-list`) and whose case
+   * observed and passed the part it can see. That pass is kept as measured, marked `observedPass`, so a statement
+   * covers only the part no exchange shows. A failure still stands as the failure it was.
+   */
+  readonly statementResidue?: readonly string[];
   readonly requirements: CaseRecords;
   run: (family: FamilyAdapters[Kind], context?: FamilyRunContext) => Promise<AssertionOutcome | PerRecordOutcomes>;
   /** Bound the credit a successful oracle earns for an individual record. */
@@ -339,7 +345,8 @@ async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(
         caseId,
         outcome.byRecord[record.id],
         leftUnobserved(testCase, record.id),
-        testCase.caseId
+        testCase.caseId,
+        testCase.statementResidue?.includes(record.id) === true
       );
     }
     const unobserved = leftUnobserved(testCase, record.id);
@@ -389,7 +396,8 @@ function perRecordAssertion(
   caseId: string,
   own: AssertionOutcome | undefined,
   unobserved: StopOutcome | undefined,
-  familyCaseId: string
+  familyCaseId: string,
+  statementResidue = false
 ): AssertionResult {
   if (own && isSourcedFailure(own)) {
     return recordOutcome(record, caseId, own);
@@ -399,6 +407,16 @@ function perRecordAssertion(
     return recordOutcome(record, caseId, own);
   }
   if (unobserved !== undefined) {
+    // The case saw and passed the part it can; the rest is the implementer's statement. Keep the pass as measured.
+    if (
+      statementResidue &&
+      own?.outcome === "pass" &&
+      unobserved.outcome === "not-run" &&
+      unobserved.reason.code === `input:${INPUT.statementList}` &&
+      hasNamedObservation(own)
+    ) {
+      return { caseId, ...unobserved, evidence: own.evidence, observedPass: true };
+    }
     return { caseId, ...unobserved };
   }
   if (own === undefined) {

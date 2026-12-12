@@ -89,6 +89,15 @@ export const SUITE_INPUT_GAPS: Readonly<Record<string, Readonly<Record<string, s
 };
 
 /**
+ * Case id → records whose need above is the implementer's statement and whose case observed the part an exchange can
+ * show (the refusals on the wire). The pass stays as measured; the statement covers the lookup order only.
+ */
+const STATEMENT_RESIDUE: Readonly<Record<string, readonly string[]>> = {
+  "RS-5b/client-request-predicates-rejected": ["8.L2234a"],
+  "RS-9a/filter-rejected-before-declaration": ["RS-9a-lookup-order"],
+};
+
+/**
  * The case with the inputs the target must expose declared on it as typed needs, each also kept in `unjudged`. A suite
  * input gap is kept in `unjudged` only, so it stays the suite's error.
  */
@@ -101,6 +110,7 @@ export function withTargetInputs<Kind extends keyof FamilyAdapters>(testCase: Fa
   return {
     ...testCase,
     ...(inputs === undefined ? {} : { recordNeeds: inputs }),
+    ...(STATEMENT_RESIDUE[testCase.caseId] && { statementResidue: STATEMENT_RESIDUE[testCase.caseId] }),
     unjudged: {
       ...testCase.unjudged,
       ...gaps,
