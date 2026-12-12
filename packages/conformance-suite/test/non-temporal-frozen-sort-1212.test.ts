@@ -3,6 +3,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { approveDetail, DATA_ACCESS, DEFAULT_SOURCE, DEFAULT_SOURCES } from "../src/harness/client-selection.ts";
+import { revisedResourceSource } from "../src/harness/resource-declaration-fixture.ts";
 import { sortWithoutTemporalCursor } from "../src/tests/authorization-family-grants.ts";
 
 const withCursor = ["id", "marker"];
@@ -26,6 +28,24 @@ test("each issued grant is read against its own request", () => {
   ];
   assert.equal(sortWithoutTemporalCursor(swapped, "fixture", "marker").outcome, "fail");
   // An extra retained stream after the first one.
-  const extra = { ...excluded, grant: grant({ name: "fixture", fields: withoutCursor }, { name: "other", fields: ["id"] }) };
+  const extra = {
+    ...excluded,
+    grant: grant({ name: "fixture", fields: withoutCursor }, { name: "other", fields: ["id"] }),
+  };
   assert.equal(sortWithoutTemporalCursor([selected, extra], "fixture", "marker").outcome, "fail");
+});
+
+test("the default fixture and a revised declaration freeze their date-time cursor", () => {
+  const ask = (name: string, fields: string[]) => ({
+    type: DATA_ACCESS,
+    source: { id: DEFAULT_SOURCE, kind: "connector" },
+    streams: [{ name, fields }],
+  });
+  const fixture = approveDetail(ask("fixture_stream", ["id", "created_at"]), DEFAULT_SOURCES, {});
+  assert.equal(fixture?.streams[0]?.sort_field, "created_at");
+  const [source] = DEFAULT_SOURCES;
+  assert.ok(source);
+  const revised = revisedResourceSource(source, "fixture_stream", { field: "title", version: "2" });
+  const issued = approveDetail(ask("fixture_stream", ["id", "title"]), [revised], {});
+  assert.equal(issued?.streams[0]?.sort_field, "title");
 });

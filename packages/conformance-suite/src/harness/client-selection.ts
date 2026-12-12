@@ -93,6 +93,7 @@ export const DEFAULT_SOURCES: readonly ClientFixtureSource[] = [
         instanceIds: ["instance-a"],
         consentTime: { field: "created_at", type: "date-time" },
         cursorField: "created_at",
+        cursorFormat: "date-time",
         defaultViewFields: ["id", "title"],
       },
     ],

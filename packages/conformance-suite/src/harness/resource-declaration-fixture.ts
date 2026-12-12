@@ -22,6 +22,7 @@ export function revisedResourceSource(
         ? {
             ...stream,
             cursorField: field,
+            cursorFormat: "date-time",
             consentTime: { field, type: "date-time" },
           }
         : stream
