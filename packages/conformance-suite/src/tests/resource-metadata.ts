@@ -14,6 +14,10 @@ import { matchesFreshnessMembership } from "./freshness-membership.ts";
 import { advertisedGranularity, wholeUnixSecond } from "./freshness-time.ts";
 import { object, rows } from "./record-wire.ts";
 
+export function matchesConfiguredIssuerInventory(expected: readonly string[], actual: unknown): boolean {
+  return Array.isArray(actual) && actual.length === expected.length && expected.every((issuer) => actual.includes(issuer));
+}
+
 const VERSION_HEADER = "PDPP-Version";
 const CORE_VERSION = "0.1";
 const TRAILING_SLASH = /\/$/u;
@@ -405,18 +409,24 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
           : pass(evidence);
         return { ...verdict, byRecord: { "8.L2054b": verdict } };
       }
-      const actual = metadata.authorization_servers;
-      const verdict =
-        Array.isArray(actual) &&
-        actual.length === expected.length &&
-        expected.every((issuer) => actual.includes(issuer))
-          ? pass(evidence)
-          : fail(
-              "The published authorization_servers did not contain exactly the configured issuer identifiers.",
+      const verdict = matchesConfiguredIssuerInventory(expected, metadata.authorization_servers)
+        ? pass(evidence)
+        : fail(
+            "The published authorization_servers did not contain exactly the configured issuer identifiers.",
+            evidence
+          );
+      // The configured inventory settles applicability only when the resource's own metadata agrees with it.
+      if (verdict.outcome !== "pass") {
+        return {
+          ...verdict,
+          byRecord: {
+            "8.L2054b": notRun(
+              reason.fixture("corroborated-issuer-inventory", "Matching issuer metadata from the assessed resource."),
               evidence
-            );
-      // Core 2054 (8.L2054b) binds a resource whose issuer set is not enumerable. The adapter's configured inventory
-      // lists this resource's issuers, so the set is enumerable and the omission duty does not arise.
+            ),
+          },
+        };
+      }
       return {
         ...verdict,
         byRecord: {
