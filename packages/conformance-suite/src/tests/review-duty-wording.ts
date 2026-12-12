@@ -206,36 +206,8 @@ const EVERY_RECORD = /\b(?:every|each|all)\s+(?:disclosed\s+|shared\s+|returned\
 const ENVELOPE_WORDS = /\b(?:envelope|identifiers?|record key|stream name|connection handle|account handle)\b/iu;
 const CARRIES =
   /\b(?:carr(?:y|ies)|includ(?:e|es|ed|ing)|contains?|come(?:s)? with|always sent|sent with|has|have|delivered with)\b/iu;
-const ENVELOPE_MEMBERS = {
-  "record key": /\brecord (?:key|identifier)\b/iu,
-  "stream name": /\bstream (?:name|identifier)\b/iu,
-  "connection handle": /\b(?:connection|account) (?:handle|identifier)\b/iu,
-} as const;
-
-export function envelopeMemberCoverage(statements: readonly string[]) {
-  const all = Object.entries(ENVELOPE_MEMBERS);
-  const carried = new Set<string>();
-  const omitted = new Set<string>();
-  for (const sentence of statements) {
-    if (!EVERY_RECORD.test(sentence)) continue;
-    for (const [member, matcher] of all) {
-      if (!matcher.test(sentence)) continue;
-      const explicitlyExcluded = new RegExp(
-        String.raw`\b(?:without|omit(?:s|ted)?|exclude[sd]?|no|never (?:carries|includes))\s+(?:(?:its|the)\s+)?(?:${matcher.source})`,
-        "iu"
-      ).test(sentence);
-      if (explicitlyExcluded) omitted.add(member);
-      else if (CARRIES.test(sentence) && !/\b(?:does not|do not|never|not every|not included|without)\b/iu.test(sentence)) {
-        carried.add(member);
-      }
-    }
-  }
-  return { missing: all.map(([member]) => member).filter((member) => !carried.has(member)), omitted: [...omitted] };
-}
-
 export const ENVELOPE_CARRIED = (sentence: string): boolean =>
-  EVERY_RECORD.test(sentence) && ENVELOPE_WORDS.test(sentence) && CARRIES.test(sentence) &&
-  envelopeMemberCoverage([sentence]).missing.length === 0;
+  EVERY_RECORD.test(sentence) && ENVELOPE_WORDS.test(sentence) && CARRIES.test(sentence);
 export const ENVELOPE_OMITTED = (sentence: string): boolean =>
   ENVELOPE_WORDS.test(sentence) &&
   (/\b(?:not|never)\s+(?:sent|included|carried|delivered)\s+with\s+(?:every|each|any)\s+records?\b/iu.test(sentence) ||

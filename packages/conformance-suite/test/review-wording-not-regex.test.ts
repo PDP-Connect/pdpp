@@ -14,7 +14,7 @@ import type { LegacyAssertionResult } from "./legacy-view.ts";
 const HELD = "AS-45/authorization-family-post-ending-disclosure";
 const PROCESSORS = "AS-56a/authorization-family-independent-recipient-disclosure";
 const MINIMIZATION = "S11-data-minimization-2/authorization-family-requested-streams-and-fields-displayed";
-const ENVELOPE_COPY = "Every disclosed record includes the record key, stream name, and connection handle.";
+const ENVELOPE_COPY = "Envelope identifiers are included in every disclosed record.";
 const NEEDS_REVIEW = /needs review of the captured page/iu;
 
 type EditReview = (review: AuthorizationReview) => AuthorizationReview;

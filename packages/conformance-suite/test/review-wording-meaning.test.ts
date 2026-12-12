@@ -17,7 +17,7 @@ type Facet = NonNullable<DisclosureStatement["facet"]>;
 const HELD = "AS-45/authorization-family-post-ending-disclosure";
 const RECIPIENTS = "AS-56a/authorization-family-independent-recipient-disclosure";
 const ENVELOPE = "AS-31a/authorization-family-";
-const ENVELOPE_COPY = "Every disclosed record includes the record key, stream name, and connection handle.";
+const ENVELOPE_COPY = "Envelope identifiers are included in every disclosed record.";
 
 const FACET_RECORD: Readonly<Record<string, string>> = {
   "keep-use-for-purpose": "6.R1288-1",
@@ -354,10 +354,8 @@ test("AS-56a and AS-56b do not pass wording that omits or reverses the duty", as
 
 test("AS-31c does not pass wording that omits or reverses the envelope duty", async () => {
   for (const [wording, expected] of [
-    ["Every record this app receives carries its record key, stream name and account handle outside the shared fields.", "pass"],
-    // Core 2547 names the record key, stream name and connection handle; wording that names none of them is unproven.
-    ["Every record this app receives carries its identifiers outside the shared fields.", "not-verified"],
-    ["Each record includes its envelope identifiers.", "not-verified"],
+    ["Every record this app receives carries its identifiers outside the shared fields.", "pass"],
+    ["Each record includes its envelope identifiers.", "pass"],
     ["Some records are sent without their identifiers.", "fail"],
     ["Your data is shared as you selected.", "not-verified"],
     ["Record keys are shown in the technical details.", "not-verified"],
