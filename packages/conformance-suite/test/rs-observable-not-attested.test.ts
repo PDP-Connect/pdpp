@@ -10,16 +10,17 @@ import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
-import { legacyRecord, selectedRow } from "./legacy-record-kit.ts";
+import { reason as typedReason } from "../src/report/verdict.ts";
+import { selectedRow } from "./legacy-record-kit.ts";
 
 const HTTP_FORBIDDEN = /HTTP 403/u;
 const HTTP_OK = /HTTP 200/u;
-const INTROSPECTION_RECORD = /8\.L1957a/u;
 const CURSOR_EXPIRED = /410 cursor_expired/u;
 
 const DATA_ONLY = "8.2-1";
 const REVISION = "8.L2110g";
 const AGGREGATE = "8.0-1";
+const FAILED_MEMBER = /8\.3-15/u;
 
 test("data-only provider permission is decided by a disposable ordinary exchange", async () => {
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
@@ -82,66 +83,78 @@ for (const shift of [false, true]) {
   );
 }
 
-// 8.0-1 is decided by the Section 8 aggregate in the shipped plan, never by a case of its own and never left without one:
-// it reads Uncovered with the aggregate's gap while no required Section 8 record fails, and Fail once one does (01:34Z
-// Vana view: contradicted by 8.3-15; 01:45Z: 8.3-15 not run, so back to the aggregate's gap).
-test("the shipped resource-server plan always decides 8.0-1 by the Section 8 aggregate", () => {
-  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
-  const entry = plan.entries.find(({ record }) => record.id === AGGREGATE);
-  assert.equal(entry?.kind, "aggregate");
-  assert.ok(!plan.cases.some(({ requirement }) => requirement.id === AGGREGATE), "no case asserts 8.0-1 itself");
-  const member = plan.entries.find(({ record }) => record.id === "8.3-15");
-  assert.equal(member?.kind, "cases");
-  const caseId = member.kind === "cases" ? member.cases[0]?.caseId : undefined;
-  assert.ok(caseId);
-  const evidence = [{ source: "Synthetic RS fixture", observation: "HTTP 401 where 403 grant_invalid is required" }] as const;
-  const aggregateOf = (results: Parameters<typeof buildAssessmentReport>[0]["results"]) =>
-    buildAssessmentReport({
-      subject: { id: "synthetic-rs", version: "1", limits: [] },
-      plan: plan.cases,
-      inventory: plan,
-      results,
-    }).records.find(({ record }) => record.id === AGGREGATE);
-  const resting = aggregateOf([]);
-  assert.equal(resting?.state, "uncovered");
-  assert.equal(legacyRecord(resting).outcome, "not-verified");
-  const contradicted = aggregateOf([{ caseId, outcome: "fail", evidence, detail: "8.3-15 failed" }]);
-  assert.equal(legacyRecord(contradicted).outcome, "fail");
-  assert.match(selectedRow(contradicted).reasons[0]?.text ?? "", /8\.3-15/u);
-});
+// 8.0-1 (Core 1951) is the conjunction of the required Section 8 resource-server records, decided in the same report:
+// Pass when each passes or is Not applicable, Fail when one fails, otherwise Not run naming each undecided record.
+const MEMBERS = ["8.L1957a", "8.3-15", "8.L2195a"] as const;
+const ABSENT_FRESHNESS = {
+  outcome: "not-applicable",
+  condition: { coreLine: 2195, condition: "In a client-token response" },
+  evidence: [{ source: "Synthetic RS fixture", observation: "Decoded client responses omitted freshness." }],
+} as const;
 
-test("the cross-deployment aggregate can be contradicted but a sample cannot pass it", () => {
-  const record = requirementRecord("8.L1957a");
-  const caseId = "8.L1957a/synthetic-atomic-observation";
+function aggregateReport(
+  outcomes: Readonly<Record<(typeof MEMBERS)[number], "pass" | "fail" | "not-run" | "not-applicable">>
+) {
+  const records = MEMBERS.map((id) => requirementRecord(id));
   const plan = buildAssessmentPlan({
     roles: ["resource-server"],
-    records: [requirementRecord(AGGREGATE), record],
-    cases: [{ caseId, requirement: record }],
+    records: [requirementRecord(AGGREGATE), ...records],
+    cases: records.map((requirement) => ({ caseId: `${requirement.id}/synthetic`, requirement })),
   });
-  const entry = plan.entries.find(({ record: candidate }) => candidate.id === AGGREGATE);
-  assert.equal(entry?.kind, "aggregate");
-  const evidence = [
-    { source: "Synthetic RS fixture", observation: "An ordinary authorization decision was observed" },
-  ] as const;
-  for (const outcome of ["pass", "fail"] as const) {
-    const report = buildAssessmentReport({
-      subject: { id: "synthetic-rs", version: "1", limits: [] },
-      plan: plan.cases,
-      inventory: plan,
-      results: [
-        outcome === "pass"
-          ? { caseId, outcome, evidence }
-          : { caseId, outcome, evidence, detail: "The required authorization decision failed" },
-      ],
-    });
-    const aggregate = report.records.find(({ record: candidate }) => candidate.id === AGGREGATE);
-    // A sample cannot pass the aggregate, so it stays Uncovered; an observed failure contradicts it, so it Fails.
-    assert.equal(aggregate?.state, outcome === "pass" ? "uncovered" : "selected");
-    assert.equal(legacyRecord(aggregate).outcome, outcome === "pass" ? "not-verified" : "fail");
-    if (outcome === "fail") {
-      assert.match(selectedRow(aggregate).reasons[0]?.text ?? "", INTROSPECTION_RECORD);
+  const evidence = [{ source: "Synthetic RS fixture", observation: "HTTP 200 for the measured read" }] as const;
+  const results = MEMBERS.map((id) => {
+    const caseId = `${id}/synthetic`;
+    const outcome = outcomes[id];
+    if (outcome === "not-applicable") {
+      return { caseId, ...ABSENT_FRESHNESS };
     }
-  }
+    if (outcome === "not-run") {
+      return { caseId, outcome, reason: typedReason.fixture("synthetic-input", "A synthetic input this run lacked") };
+    }
+    return outcome === "fail" ? { caseId, outcome, evidence, detail: `${id} failed` } : { caseId, outcome, evidence };
+  });
+  const report = buildAssessmentReport({
+    subject: { id: "synthetic-rs", version: "1", limits: [] },
+    plan: plan.cases,
+    inventory: plan,
+    results: results as never,
+  });
+  return { plan, report, aggregate: report.records.find(({ record }) => record.id === AGGREGATE) };
+}
+
+test("the shipped resource-server plan always decides 8.0-1 by the Section 8 aggregate", () => {
+  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
+  assert.equal(plan.entries.find(({ record }) => record.id === AGGREGATE)?.kind, "aggregate");
+  assert.ok(!plan.cases.some(({ requirement }) => requirement.id === AGGREGATE), "no case asserts 8.0-1 itself");
+});
+
+test("8.0-1 passes when every required Section 8 record passes", () => {
+  const { aggregate } = aggregateReport({ "8.L1957a": "pass", "8.3-15": "pass", "8.L2195a": "pass" });
+  assert.equal(aggregate?.state, "selected");
+  assert.equal(selectedRow(aggregate).verdict, "pass");
+});
+
+test("8.0-1 passes when a member is Not applicable and the rest pass", () => {
+  const { report, aggregate } = aggregateReport({ "8.L1957a": "pass", "8.3-15": "pass", "8.L2195a": "not-applicable" });
+  assert.equal(report.records.find(({ record }) => record.id === "8.L2195a")?.state, "not-applicable");
+  assert.equal(selectedRow(aggregate).verdict, "pass");
+});
+
+test("8.0-1 fails and names the record when a required Section 8 record fails", () => {
+  const { aggregate } = aggregateReport({ "8.L1957a": "pass", "8.3-15": "fail", "8.L2195a": "not-run" });
+  assert.equal(selectedRow(aggregate).verdict, "fail");
+  assert.match(selectedRow(aggregate).reasons[0]?.text ?? "", FAILED_MEMBER);
+});
+
+test("8.0-1 is Not run, never Uncovered, and names each undecided member", () => {
+  const { aggregate } = aggregateReport({ "8.L1957a": "not-run", "8.3-15": "pass", "8.L2195a": "not-run" });
+  assert.equal(aggregate?.state, "selected");
+  assert.equal(selectedRow(aggregate).verdict, "not-run");
+  const codes = selectedRow(aggregate).reasons.map(({ code }) => code);
+  assert.deepEqual([...codes].sort((a, b) => a.localeCompare(b)), [
+    "input:aggregate-member:8.L1957a",
+    "input:aggregate-member:8.L2195a",
+  ]);
 });
 
 test("an expired old page does not prevent observing newly visible data from the prior checkpoint", async (t) => {
