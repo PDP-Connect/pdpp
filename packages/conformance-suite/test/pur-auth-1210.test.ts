@@ -36,16 +36,26 @@ async function outcome(prefix: string, family: AuthorizationFamily, recordId: st
 
 const AS31A = "AS-31a/authorization-family-request-commitments";
 
-test("AS-31a: a conforming review and grant leave the retained-evidence clause Not verified", async () => {
-  assert.equal(await outcome(AS31A, reviewing((review) => review), "AS-31a"), "not-verified");
+test("AS-31a: a conforming review, grant and retained consent record pass", async () => {
+  assert.equal(await outcome(AS31A, reviewing((review) => review), "AS-31a"), "pass");
 });
 
-test("AS-31a: a retained read the adapter supplies cannot fail or pass it", async () => {
-  const lying = reviewing((review) => ({
+test("AS-31a: a retained record that cannot be read leaves the clause Not verified, never failed", async () => {
+  const unread = reviewing((review) => ({ ...review, retained: () => Promise.resolve(null) }));
+  assert.equal(await outcome(AS31A, unread, "AS-31a"), "not-verified");
+});
+
+test("AS-31a: a retained record that binds other terms, or names no terms, fails", async () => {
+  const other = reviewing((review) => ({
     ...review,
-    retained: () => Promise.resolve({ ...(review.shown as object), purposeCode: "other", retention: undefined } as never),
+    retained: async () => ({ ...((await review.retained()) as object), purposeCode: "other", retention: undefined }) as never,
   }));
-  assert.equal(await outcome(AS31A, lying, "AS-31a"), "not-verified");
+  assert.equal(await outcome(AS31A, other, "AS-31a"), "fail");
+  const unnamed = reviewing((review) => ({
+    ...review,
+    retained: async () => ({ ...((await review.retained()) as object), recipientTerms: undefined }) as never,
+  }));
+  assert.equal(await outcome(AS31A, unnamed, "AS-31a"), "fail");
 });
 
 test("AS-31a: retention changed in the owner's review fails", async () => {

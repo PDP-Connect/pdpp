@@ -520,7 +520,7 @@ test("8.15-3 fails when the record read injects a fetch_url without instance_id,
   assert.equal(outcome(intact["8.15-3"]), "pass", missing(intact["8.15-3"]));
 });
 
-const WHOLE_CONTRACT = /contract served under PDPP-Version 0\.1.*\(suite\)/u;
+const WHOLE_CONTRACT = /whole HTTP contract the server serves under PDPP-Version 0\.1/u;
 const PATTERN_9 = /returns the in-projection change, against which the unchanged record's absence is read/u;
 
 test("an unchanged record's absence decides nothing in a resumed session that also dropped a required change", async () => {
@@ -598,7 +598,7 @@ test("the purpose display records need the rendered review; the review terms alo
   }
 });
 
-test("8.L2498c is not decided by the alias probes that decide 8.L2482e", async () => {
+test("8.L2498c keeps the alias probes' pass and leaves the whole-contract part to a statement", async () => {
   const results = await resourceResults("RS-11a/version-selection-and-rejection", { edit: (_e, answer) => answer });
   assert.equal(outcome(results["8.L2482e"]), "pass", missing(results["8.L2482e"]));
   assert.equal(outcome(results["8.L2498c"]), "not-verified", missing(results["8.L2498c"]));

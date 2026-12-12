@@ -6,10 +6,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import type { Answer, Edit } from "./fixtures/edit-proxy.ts";
+import { startEditProxy } from "./fixtures/edit-proxy.ts";
 import { behind, json, parsed, rowsOf } from "./fixtures/resource-front.ts";
 
 const INSTANCE_CASE = "RS-23a/instance-handles-on-records-and-reads";
@@ -181,4 +184,46 @@ test("8.L2428a fails when an unknown blob_id is refused with a code other than b
   assert.equal(outcomes.get("8.L2364b"), "fail");
   assert.equal(outcomes.get("8.L2358a"), "pass");
   assert.equal(outcomes.get("8.L2360a"), "pass");
+});
+
+// ---- 8.L2336d when the server refuses a client grant over two instances (Core 1398): the owner's scope is the context.
+
+/** The instance case run against a product that refuses a grant over two instances of one stream. */
+async function refusingFanIn(edit: Edit = {}) {
+  const testCase = caseOf(INSTANCE_CASE);
+  const peer = await startResourceStandIn();
+  let results: readonly { readonly outcome: string }[] = [];
+  try {
+    const grant: typeof peer.grant = (selections) =>
+      selections.some(({ instanceIds }) => instanceIds.length > 1)
+        ? Promise.reject(
+            new ProductAnswer("authorization.review", { status: 400, body: { error: "unsupported_instance_fan_in" } })
+          )
+        : peer.grant(selections);
+    const refusing = new Proxy(peer, { get: (target, name) => (name === "grant" ? grant : Reflect.get(target, name)) });
+    const front = await startEditProxy(peer.queryBase, edit);
+    try {
+      const family = { ...refusing, queryBase: `${front.origin}/v1`, resource: front.origin };
+      results = await runFamilyAssertions(testCase, { families: { resources: family } });
+    } finally {
+      await front.close();
+    }
+  } finally {
+    await peer.close();
+  }
+  return new Map(testCase.requirements.map((record, index) => [record.id, results[index]?.outcome]));
+}
+
+test("8.L2336d: a server that refuses fan-in grants is judged on the owner's two-instance scope and passes", async () => {
+  assert.equal((await refusingFanIn()).get("8.L2336d"), "pass");
+});
+
+test("8.L2336d: the owner's two-instance scope fails when a read without instance_id is served", async () => {
+  const outcomes = await refusingFanIn({
+    edit: (exchange, answer) =>
+      RECORD_PATH.test(exchange.url.pathname) && !exchange.url.searchParams.has("instance_id") && answer.status === 400
+        ? { ...answer, status: 200 }
+        : answer,
+  });
+  assert.equal(outcomes.get("8.L2336d"), "fail");
 });

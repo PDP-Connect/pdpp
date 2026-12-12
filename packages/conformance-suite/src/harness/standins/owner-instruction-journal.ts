@@ -24,8 +24,10 @@ export function journalEntries(bytes: string): readonly JournalRecord[] {
 }
 
 /** A flushed journal keeps owner acknowledgements and reload probes on the same storage boundary. */
-export function ownerInstructionJournal(path: string) {
+export function ownerInstructionJournal(path: string, writeBehind = false) {
   let failNext = false;
+  // Seeded fault: the stand-in acknowledges an instruction and appends it to the journal only at a graceful stop.
+  let held: JournalRecord[] = [];
   const bytes = () => readFileSync(path, "utf8");
   const entries = () => journalEntries(bytes());
   return {
@@ -34,8 +36,23 @@ export function ownerInstructionJournal(path: string) {
         failNext = false;
         return false;
       }
+      if (writeBehind && record.instruction) {
+        held.push(record);
+        return true;
+      }
       appendFileSync(path, `${JSON.stringify(record)}\n`, { flush: true, mode: 0o600 });
       return true;
+    },
+    /** A graceful stop writes what was held. */
+    flush() {
+      for (const record of held) {
+        appendFileSync(path, `${JSON.stringify(record)}\n`, { flush: true, mode: 0o600 });
+      }
+      held = [];
+    },
+    /** A kill loses what was held. */
+    drop() {
+      held = [];
     },
     bytes,
     entries,

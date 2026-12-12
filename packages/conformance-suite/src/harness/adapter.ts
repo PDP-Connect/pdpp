@@ -19,6 +19,7 @@
 // parameters rather than assumptions.
 
 import type { ControlBindingV1 } from "../controls/v1.ts";
+import type { AbsenceProbeRow } from "./absence-probes.ts";
 import type { Evidence } from "../report/result.ts";
 import type { ProcessingSupportEvidence } from "../report/section9-scenarios.ts";
 import type { ProductionRelease, SubjectPins } from "../report/subject.ts";
@@ -1691,6 +1692,14 @@ export interface TargetAdapter {
 
   /** An owner token for the seeded subject, when the target issues them. */
   ownerToken: () => Promise<string | null>;
+
+  /**
+   * Absence probes: for each optional feature the target declares not offered, the ordinary request that would use it,
+   * its answer and the checks that judge it, or the reason no request can show it. The target sends each request once
+   * in setup; the suite judges the answers (see `harness/absence-probes.ts`) and lists them beside the records the
+   * declarations excuse. A probe adds evidence to a declaration and never replaces it.
+   */
+  absenceProbes?: () => readonly AbsenceProbeRow[] | undefined;
 
   /**
    * Sanitized records the operator already holds. Reading them sends no request

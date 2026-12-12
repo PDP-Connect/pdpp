@@ -158,13 +158,27 @@ interface RequiredAssessment {
   readonly missing: string[];
   /** Duties another party holds, from a declaration in the maintainer-bound plan. Outside the subject's verdict. */
   readonly otherParty: string[];
+  /**
+   * Records the plan lists as stating no duty (requirements/not-tested.ts, the one list), including those the spec
+   * maintainers' list holds out. They neither block nor count toward the pass. Each is printed with its exact Core
+   * text and its reason, so the exclusion is never hidden.
+   */
+  readonly excluded: ExcludedRecord[];
   /** Required records the subject itself passed. A role whose every duty is another party's has none. */
   readonly own: number;
   /** Signed-statement slots with no screened statement yet. The level waits on the signer, not on the suite. */
   readonly pendingStatements: string[];
 }
 
-type Standing = "own" | "other-party" | "pending-statement" | "missing";
+type Standing = "own" | "other-party" | "pending-statement" | "excluded" | "missing";
+
+interface ExcludedRecord {
+  readonly id: string;
+  /** The Core sentence, verbatim. */
+  readonly quote: string;
+  /** Why it states no duty, or the link to the maintainers' list that holds it out. */
+  readonly reason: string;
+}
 
 function casesPass(
   id: string,
@@ -289,6 +303,9 @@ function standing(
   report: AssessmentReport
 ): Standing {
   const { id } = entry.record;
+  if (entry.kind === "not-tested" && row.state === "uncovered" && row.why === "no-duty") {
+    return "excluded";
+  }
   if (row.state === "not-applicable") {
     const settled = notApplicableStanding(entry, row, byCase, report);
     if (settled) {
@@ -317,7 +334,14 @@ function assessRequired(
   report: AssessmentReport,
   reviewed: ReadonlySet<string>
 ): RequiredAssessment {
-  const grouped: Record<Standing, string[]> = { own: [], "other-party": [], "pending-statement": [], missing: [] };
+  const grouped: Record<Standing, string[]> = {
+    own: [],
+    "other-party": [],
+    "pending-statement": [],
+    excluded: [],
+    missing: [],
+  };
+  const excluded: ExcludedRecord[] = [];
   for (const entry of entries.filter(isRequired)) {
     const { id } = entry.record;
     const matches = report.records.filter((value) => value.record.id === id);
@@ -327,9 +351,14 @@ function assessRequired(
       row &&
       isDeepStrictEqual(row.record, entry.record) &&
       !(row.state === "selected" && row.verdict === "fail");
-    grouped[sound ? standing(entry, row, byCase, reviewed, report) : "missing"].push(id);
+    const where = sound ? standing(entry, row, byCase, reviewed, report) : "missing";
+    grouped[where].push(id);
+    if (where === "excluded" && entry.kind === "not-tested") {
+      excluded.push({ id, quote: entry.record.text, reason: entry.reason });
+    }
   }
   return {
+    excluded,
     missing: grouped.missing,
     otherParty: grouped["other-party"],
     pendingStatements: grouped["pending-statement"],
@@ -649,6 +678,16 @@ export function assessAdmissions(
   if (!screened.exactSet) {
     common.push(blocker("6a", "Attached statements are not exactly the independently screened statement set."));
   }
+  const offered = (report.absenceProbes?.findings ?? []).filter(({ state }) => state === "failed");
+  if (offered.length > 0) {
+    common.push(
+      blocker(
+        "6a",
+        "An absence probe shows the product offers a feature its declaration says is not offered.",
+        offered.flatMap(({ rules }) => rules)
+      )
+    );
+  }
   if (!verifyReportSummary(report, plan)) {
     common.push(blocker("6a", "Record outcomes, counts, or exit code do not match the trusted plan and assertions."));
   }
@@ -705,6 +744,7 @@ export function assessAdmissions(
       return {
         role,
         otherPartyRecords: required.otherParty,
+        excluded: { count: required.excluded.length, records: required.excluded },
         ...(role === "source-declaration" && pendingStatements.length > 0 && { pendingStatements }),
         registered: { eligible: registered.length === 0, blockers: registered },
         verified: {

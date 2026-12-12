@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderAssessmentText } from "../src/report/assessment-text.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
+import { suiteOwnedGaps } from "../src/report/release-gate.ts";
 import { NOT_TESTED_DIRECTLY, REQUIREMENT_WORD, statesRequirement } from "../src/requirements/not-tested.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 import { legacyCounts, legacyRecord } from "./legacy-record-kit.ts";
@@ -26,7 +27,10 @@ const recordById = (id: string) => {
 
 test("every listed record is a Core statement with no requirement word", () => {
   assert.ok(NOT_TESTED_DIRECTLY.length > 0);
-  for (const { id, reason, negated } of NOT_TESTED_DIRECTLY) {
+  for (const { id, reason, negated, maintainers } of NOT_TESTED_DIRECTLY) {
+    if (maintainers === true) {
+      continue;
+    }
     const record = recordById(id);
     assert.equal(record.level, "normative-statement", `${id} carries a requirement level`);
     assert.equal(statesRequirement(record.text, negated === true), false, `${id} states a requirement: ${record.text}`);
@@ -93,4 +97,33 @@ test("a negated requirement word passes only for a stated absence, and any other
   assert.equal(statesRequirement("While no held data remains, no attempt is required.", false), true);
   assert.equal(statesRequirement("No attempt is required, but the client MUST report.", true), true);
   assert.equal(statesRequirement("An attempt is required.", true), true);
+});
+
+const HELD_BY_MAINTAINERS = ["4.3-7", "4.3-8", "8.L2427a", "RS-26b"] as const;
+
+test("a record the maintainers' list holds out is uncovered with the list as its reason, and is not a suite gap", () => {
+  const plan = buildAssessmentPlan({ roles: [RS] });
+  const report = assessPlan({ subject, plan, results: [] });
+  for (const id of HELD_BY_MAINTAINERS) {
+    const entry = plan.entries.find(({ record }) => record.id === id);
+    assert.ok(entry && entry.kind === "not-tested", `${id} is planned as held out`);
+    assert.match(entry.reason, /maintainers-list-1211\.md/u);
+    assert.ok(NOT_TESTED_DIRECTLY.some((listed) => listed.id === id && listed.maintainers === true));
+    const row = report.records.find(({ record }) => record.id === id);
+    assert.ok(row?.state === "uncovered" && row.why === "no-duty", id);
+    assert.match(row.text, /maintainers-list-1211\.md/u);
+  }
+  const gaps = suiteOwnedGaps(report, { selfTest: false }).map(({ recordId }) => recordId);
+  for (const id of HELD_BY_MAINTAINERS) {
+    assert.ok(!gaps.includes(id), `${id} counts as a missing rule`);
+  }
+});
+
+test("the plan refuses a maintainers' record that a case asserts or that does not point at the list", () => {
+  const item = { caseId: "synthetic-case", requirement: recordById("4.3-7") };
+  assert.throws(() => buildAssessmentPlan({ roles: [RS], cases: [item] }), ASSERTED_BY_CASE);
+  assert.throws(
+    () => buildAssessmentPlan({ roles: [RS], notTested: [{ id: "4.3-7", maintainers: true, reason: "Waiting." }] }),
+    /point at the maintainers' list/u
+  );
 });

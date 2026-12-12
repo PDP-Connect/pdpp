@@ -608,8 +608,11 @@ export function createAuthorizationStandIn(
     return `${contents}.${sign(null, Buffer.from(contents), fixtureOidcKey).toString("base64url")}`;
   }
   const subject = "fixture-internal-owner";
+  // The AS-29b fault derives each client's subject identifier by encoding the internal one, which a client can undo.
   const pairwise = (kind: string, id: string, clientId: string) =>
-    createHmac("sha256", identifierKey)
+    fault === "AS-29b" && kind === "subject"
+      ? Buffer.from(`${id}:${clientId}`).toString("base64url")
+      : createHmac("sha256", identifierKey)
       .update(JSON.stringify([kind, clientId, id]))
       .digest("base64url");
   const interactionVariants = new Map<string, Set<(typeof privateVariants)[number]>>();
@@ -1261,7 +1264,7 @@ export function createAuthorizationStandIn(
       const representatives =
         sessions &&
         prepareRepresentatives(sessions, policyAllowsRepresentatives, (session) =>
-          pairwise("grantor", session, fault === "7.4-1" ? client.id : clientId)
+          pairwise("grantor", session, fault === "7.4-1" || fault === "7-1390-10" ? client.id : clientId)
         );
       const authorized = representatives?.authorized ?? true;
       const grantors = representatives?.grantors;
@@ -1538,6 +1541,11 @@ export function createAuthorizationStandIn(
               earlierDeclarationLabels: fault === "7.2-13" ? [] : earlierSteps.map(({ label }) => label),
               // Core 6.R1053-2: retained consent evidence keeps the bound client claims (the fault keeps none).
               ...(fault === "6.R1053-2" && artifact.clientClaims?.length ? { clientClaims: [] } : {}),
+              // The record keeps who the claims are attributed to, and the identity and version of the terms it resolved from.
+              ...(artifact.clientClaims?.length && artifact.claimPresentation?.attributedTo
+                ? { claimAttribution: artifact.claimPresentation.attributedTo }
+                : {}),
+              recipientTerms: { id: "urn:conformance:recipient-terms:selection-request", version: currentDeclaration.version },
               // Core 7-1379-5: a retained client_display is the metadata presented during consent; the fault retains none.
               ...(fault === "7-1379-5" ? { clientDisplay: {} } : {}),
               // Core 7-1379-7: a displayed policy_uri is retained as its exact URI; the fault retains another target.

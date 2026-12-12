@@ -120,11 +120,20 @@ function advertisedInterval(reply: PdppResponse, now: number): number {
 const QUOTA_PROBE_LIMIT = 500;
 
 /**
+ * The access-token lifetime the deployment is started with for the quota case. The case waits out one retry interval
+ * (an hour at the Personal Server) and then queries the same grants with the same tokens, so the tokens must outlive
+ * the wait; the kit's cap on a real wait follows this lifetime (conformance/src/vana-ps-lifecycle.ts, maxWaitMs).
+ */
+const QUOTA_TOKEN_SECONDS = 2 * 60 * 60 + 600;
+
+/**
  * Core 1739 lets the AS rate-limit with HTTP 429 but requires one query per grant per retry interval from each client.
  * A target that offers no control for its quota has its own, so the first grant is queried until the AS answers 429
  * (at most QUOTA_PROBE_LIMIT times), and the other grants of both clients are then queried inside the same interval.
- * Each grant has then been admitted in the interval the 429 opened. The interval after it is not waited for and no
- * clock is moved, so the case does not observe the next interval.
+ * Each grant has then been admitted in the interval the 429 opened. The case then waits, in real time (no clock is
+ * moved), until every grant's window has run out, and queries each grant of both clients again: the next interval must
+ * admit each of them. The product's own interval is long (an hour for the Personal Server), so the case asks the
+ * deployment for an access token that lives past the wait (QUOTA_TOKEN_SECONDS) and is the longest wait of the suite.
  */
 async function quotaWithoutControl(input: {
   readonly fixture: OwnerHistoryFixture;
@@ -135,8 +144,10 @@ async function quotaWithoutControl(input: {
   readonly anotherB: LifecycleGrantFixture;
   readonly issuance: readonly PdppResponse[];
   readonly otherIssues: readonly { readonly reply: PdppResponse }[];
+  /** The fixture's time before any of the four grants was first queried. */
+  readonly began: number;
 }) {
-  const { fixture, query, a, b, anotherA, anotherB, issuance, otherIssues } = input;
+  const { fixture, query, a, b, anotherA, anotherB, issuance, otherIssues, began } = input;
   const start = fixture.now();
   const aAdmitted: PdppResponse[] = [];
   let aLimited: PdppResponse | undefined;
@@ -149,6 +160,7 @@ async function quotaWithoutControl(input: {
       aAdmitted.push(reply);
     }
   }
+  const limitedAt = fixture.now();
   const interval = aLimited ? advertisedInterval(aLimited, start) : Number.NaN;
   needOwnerEvidence(
     aLimited && Number.isFinite(interval) && interval >= 1000,
@@ -188,19 +200,34 @@ async function quotaWithoutControl(input: {
     ],
     shown.every(([reply]) => decodedAnswer(reply))
   );
-  return {
-    "7.21-21b":
-      thisInterval.outcome === "pass"
-        ? {
-            outcome: "not-run" as const,
-            reason: reason.fixture(
-              "successive-lifecycle-retry-interval",
-              "The observed interval admitted each client grant, but admission in the next interval was not observed."
-            ),
-            evidence: thisInterval.evidence,
-          }
-        : thisInterval,
-  };
+  if (thisInterval.outcome !== "pass") {
+    return { "7.21-21b": thisInterval };
+  }
+  // Every window opened at or before `start` and runs at most the interval the 429 advertised plus the time that passed
+  // between the first query and that 429 (the advertised wait counts down from the window's opening). The margin covers
+  // the clock's rounding of the advertised seconds.
+  const nextAt = start + interval + (limitedAt - began) + 5000;
+  await fixture.advanceTo(nextAt);
+  const next = [
+    [await decidingRun(() => query(a)), a],
+    [await decidingRun(() => query(anotherA)), anotherA],
+    [await decidingRun(() => query(b)), b],
+    [await decidingRun(() => query(anotherB)), anotherB],
+  ] as const;
+  const successive = observed(
+    next.every(([reply, grant]) => status(reply, grant.grantId, "active", "permitted")),
+    `After an observed HTTP 429 declaring a retry interval of ${interval / 1000} seconds, each of two clients' two grants was admitted once in that interval and admitted again in the interval after it, after a real wait with no clock moved`,
+    [
+      ...issuance,
+      ...otherIssues.map(({ reply }) => reply),
+      ...(aLimited ? [aLimited] : []),
+      ...(bLimited ? [bLimited] : []),
+      ...shown.map(([reply]) => reply),
+      ...next.map(([reply]) => reply),
+    ],
+    next.every(([reply]) => reply.status === 429 || decodedAnswer(reply))
+  );
+  return { "7.21-21b": successive };
 }
 
 const queryQuota = ownerCase(
@@ -209,6 +236,7 @@ const queryQuota = ownerCase(
   async (fixture, query) => {
     // A target with no control for its quota keeps one of its own. It is judged as it stands, without moving a clock.
     const enable = fixture.ownerHistory.enableQueryLimit;
+    const began = fixture.now();
     const { a, b, issuance } = await registeredClientGrants(fixture);
     const anotherA = await issue(fixture, { client: a.clientId });
     const anotherB = await issue(fixture, { client: b.clientId });
@@ -252,7 +280,7 @@ const queryQuota = ownerCase(
       )
     );
     if (!enable) {
-      return await quotaWithoutControl({ fixture, query, a, b, anotherA, anotherB, issuance, otherIssues });
+      return await quotaWithoutControl({ fixture, query, a, b, anotherA, anotherB, issuance, otherIssues, began });
     }
     await enable();
     const start = fixture.now();
@@ -307,7 +335,8 @@ const queryQuota = ownerCase(
         admitted.every(([reply]) => reply.status === 429 || decodedAnswer(reply))
       ),
     };
-  }
+  },
+  { accessTokenSeconds: QUOTA_TOKEN_SECONDS }
 );
 
 const recoveryRead = ownerCase("inactive-recovery-credential-cannot-read", ["7.22-9b"], async (fixture) => {

@@ -53,9 +53,12 @@ it("a refused two-handle selection with no new grant is not applicable under Cor
   const condition = (result as { applicability?: { condition: { coreLine: number } } }).applicability?.condition;
   assert.equal(condition?.coreLine, 2336);
   // The report takes a not-applicable verdict only when the condition is the record's own trigger, word for word.
-  const { trigger } = requirementRecord("8.13-2");
-  assert.ok(trigger.kind !== "unconditional");
-  assert.deepEqual(condition, { coreLine: trigger.coreLine, condition: trigger.condition });
+  // The same case cites 8.13-3, whose trigger is the same sentence.
+  for (const id of ["8.13-2", "8.13-3"]) {
+    const { trigger } = requirementRecord(id);
+    assert.ok(trigger.kind !== "unconditional");
+    assert.deepEqual(condition, { coreLine: trigger.coreLine, condition: trigger.condition }, id);
+  }
   assert.equal(result.evidence?.length, 3);
 });
 

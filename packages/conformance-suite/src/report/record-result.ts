@@ -11,6 +11,7 @@
 // `assessment.json`, through `summarizeRecord`, so a reader of any one of the three files sees the same verdict, the same
 // reasons and the same basis for a record.
 
+import type { AbsenceProbeReport } from "../harness/absence-probes.ts";
 import type { CoreCondition, RequirementRecord, SPEC_SOURCE } from "../requirements/catalog.ts";
 import type { ImplementationStatement } from "../requirements/declared-outcomes.ts";
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
@@ -111,6 +112,8 @@ export interface AssessmentCounts {
 }
 
 export interface AssessmentReport {
+  /** What the target's absence probes showed beside the declared Not applicable records. See `report/absence-probes.ts`. */
+  readonly absenceProbes?: AbsenceProbeReport;
   readonly assessmentVersion: "3";
   readonly attestationScreenedAt?: string;
   readonly counts: AssessmentCounts;

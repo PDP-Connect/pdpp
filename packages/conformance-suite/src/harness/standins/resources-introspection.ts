@@ -313,6 +313,8 @@ export function applyChange(answer: Json, { change, stream }: Change, now: numbe
       );
     case "floor-absent":
       return withStreams(answer, (streams) => streams.map((entry) => withoutMember(entry, "required_fields")));
+    case "floor-emptied":
+      return withStreams(answer, (streams) => streams.map((entry) => ({ ...entry, required_fields: [] })));
     case "floor-non-string":
     case "floor-duplicate":
       return withStreams(answer, (streams) =>

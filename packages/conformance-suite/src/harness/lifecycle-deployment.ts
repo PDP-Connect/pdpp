@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { OwnerNoticeReading } from "../tests/owner-notice-observation.ts";
 import type { ProseReadings } from "../tests/prose-reading.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { ControlBindingV1, RestorePath } from "../controls/v1.ts";
@@ -121,12 +122,15 @@ export interface LifecycleErasureEvidence {
     readonly statements: readonly string[];
   } | null>;
   /**
-   * Independent review of the exact words the owner's delete surface showed for one grant, which the case's own
-   * check could not match to Core 1652's statements. Return true when the words state what Core 1652 requires for
-   * `delete` and contradict none of it, false for an observed omission or contradiction, and null when no review of
-   * exactly these words exists. The target's claim of conformance does not stand in for the review.
+   * A recorded independent reading of the exact words the owner's delete surface showed for one grant, which the
+   * case's own check could not match to Core 1652's statements. The reading carries the verdict (true when the words
+   * state what Core 1652 requires for `delete` and contradict none of it, false for an observed omission or
+   * contradiction), the sha256 of the exact text read, and the reader, who is never the kit author. Return null when
+   * no reading of exactly these words exists. A bare boolean, a reading keyed to other words and a reading with no
+   * independent reader are not readings: the suite leaves the record Not run. The target's claim of conformance does
+   * not stand in for the reading.
    */
-  reviewOwnerDeleteNotice?: (grantId: string, renderedText: string) => Promise<boolean | null>;
+  reviewOwnerDeleteNotice?: (grantId: string, renderedText: string) => Promise<OwnerNoticeReading | null>;
   ownerNotice?: (grantId: string) => Promise<{
     readonly grantId: string;
     readonly coveredFields: readonly string[];
@@ -200,6 +204,11 @@ export interface LifecyclePackageFixture {
 }
 
 export interface RecoveryReview {
+  /**
+   * The owner's own read of the review page, with its request. A verdict about what the page shows cites it, so the
+   * exchange it rests on is the page read and not the request that opened the review.
+   */
+  readonly exchange?: CapturedExchange;
   readonly grants: readonly {
     readonly grantId: string;
     readonly clientId: string;
@@ -491,6 +500,11 @@ export interface LifecycleFixture {
   /** Exact redirect URI registered for the ordinary authorization control, including its query. */
   readonly registeredRedirectUri?: string;
   restartAfterRevocationCrash?: () => Promise<void>;
+  /**
+   * Kill the disposable service the way a crash does (no chance to finish a write or flush), then start it again on the
+   * same durable state. A case calls it right after an answer, so what the answer disclosed must already be stored.
+   */
+  restartAfterCrash?: () => Promise<void>;
   /** Stop the disposable service, discard volatile state, and reopen the latest durable history. */
   restartFromDurableHistory?: () => Promise<void>;
   /** Re-establish ordered history through the declared recovery mechanism. */

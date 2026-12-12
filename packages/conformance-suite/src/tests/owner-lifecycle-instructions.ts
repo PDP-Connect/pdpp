@@ -284,6 +284,64 @@ async function acknowledgementSurvivesRestart(
     : outcome;
 }
 
+/**
+ * AS-42a by the order of the two events: the owner's erasure request is acknowledged, and the throwaway server's process
+ * is killed from outside at once (SIGKILL: nothing unflushed survives) and started again on the same state. A server that
+ * acknowledged before it durably recorded the instruction has nothing to return; one that recorded first returns the
+ * instruction it acknowledged. The client's lifecycle query and the owner's grant list are then read and must agree on
+ * the instruction id, its acceptance time and its effective time (which an immediate request sets equal to acceptance,
+ * Core 1746). Nothing is read between the acknowledgement and the kill. Label: isolated control (process stopped).
+ */
+async function acknowledgementSurvivesKill(
+  fixture: Parameters<Parameters<typeof ownerCase>[2]>[0],
+  query: Parameters<Parameters<typeof ownerCase>[2]>[1],
+  kill: () => Promise<void>
+): Promise<AssertionOutcome> {
+  const grant = await issue(fixture);
+  const acknowledged = await decidingRun(() => fixture.ownerErase(grant.grantId, "now"));
+  if (!(acknowledged.acknowledged && acknowledged.instruction)) {
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "acknowledged-erasure-instruction",
+        "An acknowledged erasure request whose owner reply names the instruction and its acceptance time."
+      ),
+    };
+  }
+  const told = acknowledged.instruction;
+  await kill();
+  const after = await decidingRun(() => query(grant));
+  const view = await decidingRun(() => fixture.ownerHistory.view("erasure"));
+  const stored = await decidingRun(() => storedInstruction(fixture, grant.grantId));
+  const returned = instruction(after, grant.grantId);
+  // The owner's history is the stored ledger when the target serves one, else the owner's grant list.
+  const ownerHas = stored
+    ? stored.status === 200 && sameInstruction(object(body(stored).instruction), returned)
+    : ownerShows(view, grant.grantId, returned);
+  const sameAsTold =
+    returned.instruction_id === told.id &&
+    when(returned.accepted_at) === told.acceptedAt &&
+    when(returned.effective_at) === told.acceptedAt;
+  const outcome = observed(
+    status(after, grant.grantId, "revoked", "erase") && sameAsTold && ownerHas,
+    "Isolated control: an erasure request acknowledged to the owner is returned, with the same instruction id, acceptance time and effective time, to the client's lifecycle query and to the owner's grant list after the server process was killed at once and started again",
+    [after, view, ...(stored ? [stored] : [])],
+    decodedAnswer(after) && decodedOwner(view) && (!stored || available(stored))
+  );
+  return outcome.outcome === "pass" || outcome.outcome === "fail"
+    ? {
+        ...outcome,
+        evidence: [
+          ...outcome.evidence,
+          {
+            source: "Isolated control",
+            observation: `The owner's acknowledgement named instruction ${told.id}, accepted at ${new Date(told.acceptedAt).toISOString()}; the server process was killed with no read between that acknowledgement and the kill.`,
+          },
+        ],
+      }
+    : outcome;
+}
+
 const durability = ownerCase(
   "owner-erasure-acknowledgement-follows-durable-record",
   ["AS-42a"],
@@ -291,6 +349,9 @@ const durability = ownerCase(
     const { failNextInstructionWrite: failNext, reopenInstructions: reopen } = fixture.ownerHistory;
     const domains = fixture.ownerHistory.captures?.instructionFailureDomains;
     if (!(failNext && reopen && domains?.length)) {
+      if (fixture.restartAfterCrash) {
+        return { "AS-42a": await acknowledgementSurvivesKill(fixture, query, fixture.restartAfterCrash) };
+      }
       const persistence = await acknowledgementSurvivesRestart(fixture, query);
       return {
         "AS-42a":

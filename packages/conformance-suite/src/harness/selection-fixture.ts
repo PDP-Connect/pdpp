@@ -85,6 +85,28 @@ export interface DeclarationLabel {
 /** Passive observations recorded by the AS while it retrieved one synthetic declaration pointer. */
 export type DeclarationFetchScenario = "accepted-pointer" | "redirect-outside-policy" | "remote-schema-reference";
 
+/**
+ * What a target that retrieves no declaration measured when each request named a declaration by URL at an address the run
+ * listens on: the request the target refused or ignored, and whether the listener heard a connection.
+ */
+export interface DeclarationPointerProbe {
+  /** Connections the listener registered from one control connection of the run's own; 0 means the listener cannot hear. */
+  readonly controlHits: number;
+  /** Connections the listener heard that were not the run's control: the product fetching the pointer. */
+  readonly fetches: number;
+  readonly requests: readonly {
+    /** Where the pointer was put, in words: "declaration submission body", "authorization request parameter". */
+    readonly carrier: string;
+    readonly method: string;
+    readonly path: string;
+    readonly status: number;
+    /** The start of the product's answer, as the product wrote it. */
+    readonly answer: string;
+  }[];
+  /** The address the pointer named. */
+  readonly url: string;
+}
+
 export interface DeclarationFetchAttempt {
   /** Connection actually opened for this hop. Absent when the hop was refused before connecting. */
   readonly connection?: { readonly address: string; readonly at: number };
@@ -296,6 +318,12 @@ export interface SelectionReviewTerms {
     readonly purposeTreatment: string;
     readonly declarationTreatment: string;
   };
+  /**
+   * Who a surface that records the client claims attributes them to (Core 1053: attributed claims are retained with their
+   * client attribution). Omit when the surface keeps no attribution; a surface that keeps one reads it from its own record,
+   * not from the review.
+   */
+  readonly claimAttribution?: string;
   /** Exact requester metadata displayed or bound on this surface. Missing hook is undefined. */
   readonly clientDisplay?: Readonly<Record<string, unknown>>;
   readonly clientId?: string;

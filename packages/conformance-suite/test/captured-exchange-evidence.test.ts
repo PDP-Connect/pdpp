@@ -65,3 +65,17 @@ test("capturedExchanges keeps the recorded exchanges in order and drops the rest
     ]
   );
 });
+
+test("a request already redacted by request() on a disposable server's origin is kept as the recorded exchange", () => {
+  const sent = { method: "GET", url: "<target-origin>/%3Credacted%3E/%3Credacted%3E/%3Credacted%3E/%3Credacted%3E/%3Credacted%3E" };
+  const evidence = capturedExchangeEvidence({ status: 200, request: sent, body: { review: "shown" } });
+  assert.ok(evidence);
+  assert.equal(evidence.request.url, sent.url);
+  assert.equal(evidence.response.status, 200);
+  assert.equal(capturedExchanges({ status: 401, request: sent }).length, 1);
+});
+
+test("a label that merely resembles the redacted origin is still not an exchange", () => {
+  assert.equal(capturedExchangeEvidence({ status: 200, request: { method: "GET", url: "<target-origin>" } }), undefined);
+  assert.equal(capturedExchangeEvidence({ status: 200, request: { method: "GET", url: "target-origin/x" } }), undefined);
+});

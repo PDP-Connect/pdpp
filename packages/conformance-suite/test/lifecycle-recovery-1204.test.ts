@@ -216,3 +216,44 @@ it("matching bindings on a failed approval are not a failure of the bindings", a
   const result = await outcome(BINDING, targetWith(approvedAs((approval) => ({ ...approval, status: 503 }))));
   assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
 });
+
+it("a passing review-facts verdict cites the owner's read of the review page when the adapter supplies it", async () => {
+  const page = "https://fixture.invalid/pdpp/v1/authorize/lrs_fixture/review";
+  const result = await outcome(
+    "recovery-review-shows-each-grants-facts",
+    targetWith((fixture) => {
+      const probe = fixture.recoveryProbe;
+      return probe
+        ? {
+            recoveryProbe: {
+              ...probe,
+              stage: async (...args) => {
+                const staged = await probe.stage(...args);
+                return staged.review
+                  ? {
+                      ...staged,
+                      review: {
+                        ...staged.review,
+                        exchange: { request: { method: "GET", url: page }, status: 200, body: { recovery: {} } },
+                      },
+                    }
+                  : staged;
+              },
+            },
+          }
+        : {};
+    })
+  );
+  assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+  const rows = "evidence" in result && Array.isArray(result.evidence) ? result.evidence : [];
+  // The adapter's page read is the only unmarked GET here; the request that opened the review is a POST.
+  const pageReads = rows.filter(
+    (row) =>
+      typeof row === "object" &&
+      row !== null &&
+      "request" in row &&
+      !("appended" in row) &&
+      (row as { request: { method: string } }).request.method === "GET"
+  );
+  assert.equal(pageReads.length, 1, "the page read is cited as the exchange the verdict rests on");
+});

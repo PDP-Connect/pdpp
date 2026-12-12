@@ -67,7 +67,7 @@ function assertStatementResidue(own: Awaited<ReturnType<typeof result>>, label: 
   );
 }
 
-const CLOSED_BY_CASE = ["7.4-2b", "7-1398-5", "7-1390-4", "7-1390-10"] as const;
+const CLOSED_BY_CASE = ["7.4-2b", "7-1398-5", "7-1390-4"] as const;
 const SLOTS = ["7.4-3", "7-1378-5", "7-1390-9"] as const;
 
 test("the plan cites each group record in the pairwise case, or names it a statement slot", () => {
@@ -86,10 +86,31 @@ test("the plan cites each group record in the pairwise case, or names it a state
   }
 });
 
+test("7-1390-10 has a case of its own, so the representative-approval declaration can close it", () => {
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const planned = plan.entries.find((entry) => entry.record.id === "7-1390-10");
+  assert.equal(planned?.kind, "cases");
+  assert.deepEqual(
+    planned.cases.map(({ caseId }) => caseId),
+    ["7-1390-10/authorization-family-representative-grantor-ids-are-pairwise"]
+  );
+  const registered = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("7-1390-10/"));
+  assert.deepEqual(
+    registered?.requirements.map(({ id }) => id),
+    ["7-1390-10"]
+  );
+});
+
 test("the honest stand-in passes the representative grantor records", async () => {
-  for (const record of ["7-1390-4", "7-1390-10"]) {
-    assert.equal(await outcome("AS-29a", standIn(), record), "pass", record);
-  }
+  assert.equal(await outcome("AS-29a", standIn(), "7-1390-4"), "pass");
+  assert.equal(await outcome("7-1390-10", standIn()), "pass");
+});
+
+test("7-1390-10 is Not run, naming the control, where the target has no representative sessions", async () => {
+  const { representativeSessions: _sessions, ...without } = standIn();
+  const own = await result("7-1390-10", without as AuthorizationFamily);
+  assert.equal(own.outcome, "not-run");
+  assert.equal(own.reason.code, "control:representativeSessions");
 });
 
 test("7.4-2b and 7-1398-5: one subject on one issuer cannot pass them; the measured client arm is kept beside a statement slot", async () => {
@@ -252,5 +273,5 @@ test("7-1390-10: a grantor identifier shared by both clients fails the record", 
       }
     });
   });
-  assert.equal(await outcome("AS-29a", family, "7-1390-10"), "fail");
+  assert.equal(await outcome("7-1390-10", family), "fail");
 });
