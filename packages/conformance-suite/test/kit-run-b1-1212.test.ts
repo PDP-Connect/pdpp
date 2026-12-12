@@ -98,7 +98,10 @@ test("a fake launcher and a fixture target.json run one group end to end with no
   const results = JSON.parse(readFileSync(join(out, "evidence", "private", "results.json"), "utf8"));
   assert.deepEqual(results.group, ["legacy:RS-1/list-streams-envelope"]);
   assert.ok([0, 1, 2].includes(r.status ?? -1), `exit ${r.status}: ${r.stderr}`);
-  assert.equal(JSON.parse(readFileSync(join(out, "provenance.json"), "utf8")).launcher.servingInstance.value.commit, "abc");
+  assert.equal(
+    JSON.parse(readFileSync(join(out, "provenance.json"), "utf8")).launcher.servingInstance.value.commit,
+    "abc"
+  );
 });
 
 test("a launcher that cannot start is Not run, still runs nothing, and ends in setup failure", () => {
