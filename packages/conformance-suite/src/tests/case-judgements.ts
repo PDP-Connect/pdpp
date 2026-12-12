@@ -68,7 +68,9 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
 
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
 export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly string[]; sample?: string }>> = {
-  ...Object.fromEntries(Object.entries(REPRESENTATIVE_APPROVAL_CASE_RECORDS).map(([caseId, id]) => [id, { caseIds: [caseId] }])),
+  ...Object.fromEntries(
+    Object.entries(REPRESENTATIVE_APPROVAL_CASE_RECORDS).map(([caseId, id]) => [id, { caseIds: [caseId] }])
+  ),
   "4.7-23": {
     caseIds: [
       "RS-21/client-page-cursor-binds-grant-stream-fields-and-order",
@@ -187,7 +189,13 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   // Core 2670 (P4 variant) and 2783: only this case reads the lifecycle deployment's crashAfterRetainingRevocation and
   // restartAfterRevocationCrash seams, so it states each record's own outcome.
   "P4-7": { caseIds: ["AS-44/P4-revocation-completes-after-durable-request-crash"] },
-  "S10-revocation-16": { caseIds: ["AS-44/P4-revocation-completes-after-durable-request-crash"] },
+  // The scope arm "consumed" needs short single-use windows, which the crash case cannot take; its own case decides it.
+  "S10-revocation-16": {
+    caseIds: [
+      "AS-44/P4-revocation-completes-after-durable-request-crash",
+      "AS-44/P4-consumed-grant-delete-survives-in-request-kill",
+    ],
+  },
   "S10-revocation-17": { caseIds: ["AS-44/P4-revocation-completes-after-durable-request-crash"] },
 };
 

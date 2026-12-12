@@ -97,6 +97,9 @@ const WAITS_IN_REAL_TIME = [
 // This case decides only whether its record applies: Not applicable on a refused package request, Not run where packages
 // are granted. It never passes, so test/d1a-2-package-request-1212.test.ts proves each of its outcomes instead.
 const NEVER_PASSES = ["/D1a-package-request-refused-so-no-fan-out"];
+// This case decides only through kills on a server that reports the run's declared build, which this fixture has not: its
+// own test is "the consumed-grant case decides S10-revocation-16 ..." below.
+const BUILD_BOUND = ["/P4-consumed-grant-delete-survives-in-request-kill"];
 for (const scenario of [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
@@ -109,7 +112,9 @@ for (const scenario of [
   ...LIFECYCLE_ORDERING_CASES,
   ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
   ...LIFECYCLE_RECORDED_EVENT_CASES,
-].filter(({ caseId }) => ![...WAITS_IN_REAL_TIME, ...NEVER_PASSES].some((suffix) => caseId.endsWith(suffix)))) {
+].filter(
+  ({ caseId }) => ![...WAITS_IN_REAL_TIME, ...NEVER_PASSES, ...BUILD_BOUND].some((suffix) => caseId.endsWith(suffix))
+)) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
     if ((WRAPPER_PROVEN as readonly string[]).includes(scenario.caseId)) {
       const normal = await runCase(scenario, makeContext(createTarget(), []));
@@ -517,6 +522,26 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
     assert.ok(result?.outcome === "not-verified" && result.cause === "target", JSON.stringify(result));
     assert.match(result.missingInput, CRASH_SEAMS, id);
   }
+});
+
+it("the consumed-grant case decides S10-revocation-16 by in-request kills on a server reporting the declared build", async () => {
+  const caseId = "AS-44/P4-consumed-grant-delete-survives-in-request-kill";
+  const scenario = LIFECYCLE_REVOCATION_CASES.find((item) => item.caseId === caseId);
+  assert.ok(scenario);
+  const run = (adapter: TargetAdapter) => runCase(scenario, makeContext(adapter, []));
+  // No declared build: the kills describe a fixture, so the case is not run.
+  const clean = await run(createTarget());
+  assert.equal(legacyOutcomeName(clean.outcome), "not-verified", legacyDetail(clean));
+  assert.match(JSON.stringify(clean), /declares no build/u);
+  const equal = await withBuild(createTarget(), SAME, run);
+  assert.equal(legacyOutcomeName(equal.outcome), "pass", legacyDetail(equal));
+  assert.match(JSON.stringify(equal), /Isolated control: a throwaway server killed/u);
+  // The consumed grant ends before its delete is recorded: a kill finds it ended with no disposition, so the case fails.
+  const early = await withBuild(createTarget("revoke-family-before-recording-disposition"), SAME, run);
+  assert.equal(legacyOutcomeName(early.outcome), "fail", legacyDetail(early));
+  // A product that ends the consumed grant but ignores the confidential client's delete fails too.
+  const ignored = await withBuild(createTarget("confidential-superseded-ignores-delete"), SAME, run);
+  assert.equal(legacyOutcomeName(ignored.outcome), "fail", legacyDetail(ignored));
 });
 
 for (const scenario of LIFECYCLE_RECORDED_EVENT_CASES) {
@@ -1107,6 +1132,26 @@ it("S10-revocation-16 and -17 on the in-request kills: kills on both sides of th
   const other = [...straddled, killAt(10, false, "ended-with-other-values")];
   assert.equal(judgeInRequestRetention(other).outcome, "fail");
   assert.equal(judgeInRequestOrdering(other).outcome, "pass");
+});
+
+it("S10-revocation-16 on a split kill: retries with other values decide whether the disposition was retained", () => {
+  const straddled = [killAt(0, false, "untouched"), killAt(5, false, "complete")];
+  const split = (retry: "retained" | "lost" | "undecided") => [
+    ...straddled,
+    { ...killAt(2, false, "ended-without-disposition"), retry },
+  ];
+  // The retry ended the grant with the request's own delete and receipt time: retained before the ending. -17 still fails.
+  assert.equal(judgeInRequestRetention(split("retained")).outcome, "pass");
+  assert.equal(judgeInRequestOrdering(split("retained")).outcome, "fail");
+  // The retry's other values won, or nothing was kept: not retained before that effect (Core 2783).
+  assert.equal(judgeInRequestRetention(split("lost")).outcome, "fail");
+  // No retry ended the grant: not decided, and never a pass.
+  assert.equal(judgeInRequestRetention(split("undecided")).outcome, "inconclusive");
+  // A reply the suite could not decode is an error on every record, not a skipped kill.
+  const undecoded = [...straddled, killAt(10, false, "undecoded")];
+  assert.equal(judgeInRequestRetention(undecoded).outcome, "inconclusive");
+  assert.equal(judgeInRequestOrdering(undecoded).outcome, "inconclusive");
+  assert.equal(judgeInRequestEndedScope(undecoded).outcome, "inconclusive");
 });
 
 it("S10-revocation-16 scope arm: an unanswered kill that found the delete on the already-ended grant decides", () => {
