@@ -1419,13 +1419,13 @@ async function packagesAbsent(
   if ("stopped" in absent) {
     return absent.stopped;
   }
-  const verdict = notApplicable("Core line 1987: this deployment declares no grant packages and advertises none.", {
+  const verdict = notApplicable("Core line 1987: this AS advertises no package disconnect endpoint (measured); that it issues or refreshes no package is declared, not observable.", {
     condition: {
       coreLine: 1987,
       condition: "The optional extended access profile defines owner-selected authorization, grant packages, and bounded presentation reads",
     },
     evidence: [
-      { source: `lifecycleDeployment ${deployment.adapterId} capabilities.packages: ${absent.declared}`, observation: "The deployment declares grant packages absent and cites the product code." },
+      { source: `lifecycleDeployment ${deployment.adapterId} capabilities.packages: ${absent.declared}`, observation: "The deployment declares grant packages absent and cites the product code (declared, not observable: package issuance and refresh; no verdict rests on it)." },
       absent.path.discovery,
     ],
     recordEvidenceGap:

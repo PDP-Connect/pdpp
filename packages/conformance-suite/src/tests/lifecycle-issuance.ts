@@ -280,7 +280,11 @@ const restoredWrite = lifecycleCase(
   { restores: "database-only" }
 );
 
-/** The no-package reading of the fan-out duty: a grant read directly with its own token, revoked, then restored as live. */
+/**
+ * The ordinary-grant reading of the fan-out duty: a grant read directly with its own token, revoked, then restored as live.
+ * It decides only what it measures, an ordinary grant's direct read; it asserts nothing about whether the deployment issues
+ * or refreshes a package, and no verdict rests on that.
+ */
 async function directReadAfterRestore(
   fixture: LifecycleFixture,
   deployment: Parameters<typeof restoreFromBackup>[2],
@@ -323,11 +327,12 @@ async function directReadAfterRestore(
 const restoredPackageFanout = lifecycleCase(
   "AS-44",
   "D1a-package-fanout-cannot-revive-revoked-child",
-  "D1a. Direct package fan-out fails for a revoked child restored as live in the main store; with no packages, an ordinary grant's direct read fails the same way.",
+  "D1a. Direct package fan-out fails for a revoked child restored as live in the main store; where the AS advertises no package disconnect endpoint, an ordinary grant's direct read fails the same way (package issuance and refresh are not exercised).",
   "protocol-visible",
   async (fixture, _query, deployment, _metadata, adapter) => {
-    // A deployment with no grant packages has no fan-out to revive. The duty (a restore must not reopen reads under a
-    // grant whose revocation was acknowledged) is then read on an ordinary grant's own direct read.
+    // Where the AS advertises no package disconnect endpoint (measured) this case reads the duty (a restore must not reopen
+    // reads under a grant whose revocation was acknowledged) on an ordinary grant's own direct read. Whether packages are
+    // issued or refreshed is declared, not observable, and the verdict does not rest on it.
     const absent = await packagesAbsentPath(fixture, deployment);
     if (absent) {
       return "stopped" in absent

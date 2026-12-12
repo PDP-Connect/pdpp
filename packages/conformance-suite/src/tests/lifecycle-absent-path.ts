@@ -170,8 +170,9 @@ export async function replicaAbsent(
  * Grant packages declared absent, checked against the AS's own metadata. Core 1987 makes the extended access profile
  * optional and the profile says an AS signals package support by advertising `pdpp_package_disconnect_endpoint` (section
  * 5). Returns `undefined` when no absence is declared, a Not run verdict when the declaration cannot be checked or the
- * metadata advertises the endpoint, and otherwise the declared absent path: discovery is measured, and no ordinary request
- * can show that no package exists, so the refusal half says "declared, not observable" and names the product code.
+ * metadata advertises the endpoint, and otherwise the declared absent path. Only the discovery is measured, and it shows
+ * only that no package disconnect endpoint is advertised. That no package is issued or refreshed is "declared, not
+ * observable" (no ordinary request can show it) and names the product code; no verdict may rest on that part.
  */
 export async function packagesAbsentPath(
   fixture: LifecycleFixture,
@@ -211,16 +212,16 @@ export async function packagesAbsentPath(
     declared,
     metadataUrl: fixture.metadataUrl,
     path: {
-      path: "grant packages",
+      path: "package disconnect endpoint",
       discovery: {
         source: fixture.metadataUrl,
         observation:
-          "The AS metadata advertises no pdpp_package_disconnect_endpoint, the signal an AS gives for package support (extended access profile, section 5).",
+          "Measured: the AS metadata advertises no pdpp_package_disconnect_endpoint, the signal an AS gives for package support (extended access profile, section 5). This shows only that no package disconnect endpoint is offered.",
       },
       refusal: {
         source: declared,
         observation:
-          "Declared, not observable: no ordinary request can show that no package exists. The deployment declares it keeps none and cites the product code above.",
+          "Declared, not observable: that no package is issued or refreshed. No ordinary request can show it, and a refusal would show only the endpoint above. The deployment declares it and cites the product code; no verdict rests on this part.",
       },
     },
   };

@@ -55,5 +55,6 @@ it("no packages: the package scenario's Not applicable carries a declared absent
   assert.equal(result.outcome, "not-applicable", result.detail ?? "");
   const text = JSON.stringify(result);
   assert.match(text, /declaredAbsentPath/u);
-  assert.match(text, /Declared, not observable/u);
+  assert.match(text, /Declared, not observable: that no package is issued or refreshed/u);
+  assert.match(text, /Measured: the AS metadata advertises no pdpp_package_disconnect_endpoint/u);
 });
