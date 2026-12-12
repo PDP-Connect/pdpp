@@ -12,6 +12,9 @@ import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflic
 import { DECLARATION_REVISION_CASE } from "./resource-family-declaration-revision.ts";
 import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
 import { FAILURE_PROBE_CASES } from "./resource-family-failure-probes.ts";
+import { OWNER_FILTER_CASE } from "./resource-family-owner-filter.ts";
+import { PRODUCER_CASES } from "./resource-family-producer.ts";
+import { STORAGE_DECISION_CASES } from "./resource-family-storage-decisions.ts";
 import { withTargetInputs } from "./target-inputs.ts";
 import { NOTEST_N2_05_CASES } from "./resource-canonical-clamp-warning.ts";
 
@@ -27,10 +30,13 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...OBSERVED_CLIENT_CONSENT_CASES,
   ],
   resources: [
+    OWNER_FILTER_CASE,
+    ...PRODUCER_CASES,
     DECLARATION_REVISION_CASE,
     EVIDENCE_PROFILE_SHAPE_CASE,
     APPEND_ONLY_CONFLICT_CASE,
     ...FAILURE_PROBE_CASES,
+    ...STORAGE_DECISION_CASES,
     ...NOTEST_N2_05_CASES,
   ],
   sourceArtifacts: [
