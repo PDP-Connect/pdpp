@@ -1,9 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// `run --compare A B`: the per-rule difference between two runs. Two views, both compared when both runs carry them:
-//   cases   results.json receipts: caseId -> outcome, with the first reason code (measure.sh's outcomes and reasons)
-//   rules   assessment.json records: record id -> state, verdict, reason codes
+// `run --compare A B`: compare case receipts and assessment records, and flag a missing view.
 // Any difference at all is a difference: the exit code is 1.
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: a port of the shell runners; the style rule is not about behaviour.
 // biome-ignore-all lint/complexity/noForEach: a port of the shell runners; the style rule is not about behaviour.
@@ -24,6 +22,14 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import type {
+  AssessmentReport,
+  NotApplicableRecord,
+  RecordResult,
+  SelectedRecord,
+  UncoveredRecord,
+} from "../report/record-result.ts";
 
 export interface RuleDifference {
   readonly after: string;
@@ -98,33 +104,58 @@ export function caseView(results: any): Map<string, string> {
   return view;
 }
 
-/** Rule view: one line per record with everything the verdict rests on except raw evidence, plus every assertion. */
-export function ruleView(assessment: any): Map<string, string> {
-  const view = new Map<string, string>();
-  for (const row of assessment?.records ?? []) {
+// Earlier reports can carry a flat id, and the three record states have different fields.
+type AssessmentRow = Partial<
+  Pick<RecordResult, "state" | "caseIds" | "declaredAnswer"> &
+    Pick<SelectedRecord, "verdict" | "reasons" | "evidenceMode" | "scope" | "violations"> &
+    Pick<NotApplicableRecord, "basis"> &
+    Pick<UncoveredRecord, "why" | "text">
+> & { readonly id?: string; readonly record?: { readonly id: string } };
+
+type AssessmentAssertion = Pick<AssessmentReport["required"][number], "caseId" | "outcome"> & {
+  readonly reason?: { readonly code: string };
+  readonly condition?: unknown;
+  readonly recordId?: string;
+};
+type AssessmentInput = Partial<Record<"required" | "should" | "may", readonly AssessmentAssertion[]>> & {
+  readonly records: readonly AssessmentRow[];
+};
+
+function recordProjection(row: AssessmentRow) {
+  return {
+    state: row.state,
+    verdict: row.verdict,
+    reasons: codes(row.reasons).sort(),
+    basis: row.basis,
+    why: row.why,
+    text: row.text,
+    evidenceMode: row.evidenceMode,
+    caseIds: row.caseIds,
+    scope: row.scope,
+    violations: row.violations?.map(({ evidence: _evidence, ...violation }) => violation),
+    declaredAnswer: row.declaredAnswer,
+  };
+}
+
+/** Rule view: one structured projection per record, plus the assertion summaries. */
+export function ruleView(
+  assessment: AssessmentInput,
+  path?: string
+): Map<string, ReturnType<typeof recordProjection> | string> {
+  const view = new Map<string, ReturnType<typeof recordProjection> | string>();
+  for (const row of assessment.records) {
     const id = row?.record?.id ?? row?.id;
     if (typeof id !== "string") {
       continue;
     }
-    view.set(
-      `record ${id}`,
-      stable({
-        state: row.state,
-        verdict: row.verdict,
-        reasons: codes(row.reasons),
-        basis: row.basis,
-        why: row.why,
-        text: row.text,
-        evidenceMode: row.evidenceMode,
-        caseIds: row.caseIds,
-        scope: row.scope,
-        violations: row.violations?.map((x: any) => x?.code ?? x),
-        declaredAnswer: row.declaredAnswer?.status ?? row.declaredAnswer,
-      })
-    );
+    const key = `record ${id}`;
+    if (view.has(key)) {
+      throw new CompareError(`Duplicate assessment record ID ${id}${path ? ` in ${path}` : ""}.`);
+    }
+    view.set(key, recordProjection(row));
   }
   for (const list of ["required", "should", "may"] as const) {
-    for (const a of assessment?.[list] ?? []) {
+    for (const a of assessment[list] ?? []) {
       const key = `${list} ${a?.caseId ?? ""}`;
       const value = stable({
         outcome: a?.outcome,
@@ -138,13 +169,18 @@ export function ruleView(assessment: any): Map<string, string> {
   return view;
 }
 
-function diffViews(view: "case" | "rule", a: Map<string, string>, b: Map<string, string>): RuleDifference[] {
+function diffViews(
+  view: "case" | "rule",
+  a: ReadonlyMap<string, unknown>,
+  b: ReadonlyMap<string, unknown>
+): RuleDifference[] {
   const out: RuleDifference[] = [];
+  const render = (value: unknown) => (typeof value === "string" ? value : stable(value));
   for (const id of [...new Set([...a.keys(), ...b.keys()])].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0))) {
     const before = a.get(id) ?? "missing";
     const after = b.get(id) ?? "missing";
-    if (before !== after) {
-      out.push({ view, id, before, after });
+    if (!isDeepStrictEqual(before, after)) {
+      out.push({ view, id, before: render(before), after: render(after) });
     }
   }
   return out;
@@ -165,15 +201,17 @@ export function compareRuns(
   const side = (
     name: "cases" | "rules",
     view: "case" | "rule",
-    a?: string,
-    b?: string,
-    build?: (v: any) => Map<string, string>
+    a: string | undefined,
+    b: string | undefined,
+    build: (value: any, path: string) => ReadonlyMap<string, unknown>
   ) => {
     if (!(a || b)) {
       return;
     }
     compared.push(name);
-    if (!(a && b)) {
+    const before = a ? build(readJson(a), a) : undefined;
+    const after = b ? build(readJson(b), b) : undefined;
+    if (!(before && after)) {
       // A view one run has and the other lacks is itself a difference: missing evidence is never "no change".
       differences.push({
         view,
@@ -183,7 +221,7 @@ export function compareRuns(
       });
       return;
     }
-    differences.push(...diffViews(view, (build as any)(readJson(a)), (build as any)(readJson(b))));
+    differences.push(...diffViews(view, before, after));
   };
   side("cases", "case", resultsA, resultsB, caseView);
   side("rules", "rule", assessA, assessB, ruleView);

@@ -3,6 +3,11 @@
 set -euo pipefail
 verb=${1:?}
 shift
+if [[ "$verb" == up ]]; then
+  printf '%s\n%s\n' "${FAKE_LOG:?}" "${FAKE_DOWN_FAILS:-}" > "$2/fixture-down"
+elif [[ "$verb" == down ]]; then
+  { read -r FAKE_LOG; read -r FAKE_DOWN_FAILS; } < "$2/fixture-down"
+fi
 printf '%s slot=%s %s\n' "$verb" "${PDPP_CONFORMANCE_SLOT:--}" "$*" >> "${FAKE_LOG:?}"
 case "$verb" in
   up) [[ -z "${FAKE_UP_FAILS:-}" ]] || { echo "boot failed" >&2; exit 3; }

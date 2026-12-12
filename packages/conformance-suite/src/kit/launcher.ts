@@ -39,7 +39,7 @@ export interface LauncherCall {
   readonly env?: NodeJS.ProcessEnv;
   readonly flags?: readonly string[];
   readonly launcher: string;
-  /** Aborting kills the verb's process (SIGTERM, then SIGKILL after 5 s) and rejects. */
+  /** Aborting terminates the verb's process group and waits for the child to close. */
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
   readonly verb: LauncherVerb;
@@ -47,36 +47,55 @@ export interface LauncherCall {
 
 const TAIL = 600;
 const DEFAULT_TIMEOUT_MS = 30 * 60 * 1000;
+const TERMINATION_GRACE_MS = 5000;
 
 /** Run one verb; resolves with the validated JSON object the launcher printed. */
 export function runLauncher(call: LauncherCall): Promise<Record<string, unknown>> {
   const { launcher, verb } = call;
   return new Promise((resolve, reject) => {
     const child = spawn(launcher, [verb, ...(call.flags ?? [])], {
+      detached: true,
       env: call.env ?? process.env,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let stdout = "";
     let stderr = "";
-    let settled = false;
-    const done = (fn: () => void) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        fn();
+    let failure: string | undefined;
+    let escalation: ReturnType<typeof setTimeout> | undefined;
+    let groupEscalated: Promise<void> | undefined;
+    const signalGroup = (signal: NodeJS.Signals | 0): boolean => {
+      if (child.pid === undefined) {
+        return false;
+      }
+      try {
+        // A verb may spawn a worker that closes or redirects both output pipes.
+        process.kill(-child.pid, signal);
+        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+          failure ??= error instanceof Error ? error.message : String(error);
+        }
+        return false;
       }
     };
-    const timer = setTimeout(() => {
-      child.kill("SIGKILL");
-      done(() =>
-        reject(new LauncherError(verb, launcher, `no answer within ${call.timeoutMs ?? DEFAULT_TIMEOUT_MS} ms`))
-      );
-    }, call.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-    const onAbort = () => {
-      child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), 5000).unref();
-      done(() => reject(new LauncherError(verb, launcher, "interrupted by a signal")));
+    const terminate = (reason: string) => {
+      if (failure !== undefined) {
+        return;
+      }
+      failure = reason;
+      signalGroup("SIGTERM");
+      groupEscalated = new Promise<void>((done) => {
+        escalation = setTimeout(() => {
+          signalGroup("SIGKILL");
+          done();
+        }, TERMINATION_GRACE_MS);
+      });
     };
+    const timeoutMs = call.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    const timer = setTimeout(() => {
+      terminate(`no answer within ${timeoutMs} ms`);
+    }, timeoutMs);
+    const onAbort = () => terminate("interrupted by a signal");
     if (call.signal?.aborted) {
       onAbort();
     } else {
@@ -88,28 +107,38 @@ export function runLauncher(call: LauncherCall): Promise<Record<string, unknown>
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8");
     });
-    child.on("error", (error) => done(() => reject(new LauncherError(verb, launcher, error.message))));
-    child.on("close", (code) =>
-      done(() => {
-        if (code !== 0) {
-          reject(new LauncherError(verb, launcher, `exit ${code}. ${stderr.trim().slice(-TAIL)}`));
-          return;
-        }
-        let value: unknown;
-        try {
-          value = JSON.parse(stdout);
-        } catch {
-          reject(new LauncherError(verb, launcher, `stdout is not one JSON object: ${stdout.trim().slice(0, TAIL)}`));
-          return;
-        }
-        try {
-          validateLauncherOutput(verb, launcher, value);
-        } catch (error) {
-          reject(new LauncherError(verb, launcher, error instanceof Error ? error.message : String(error)));
-          return;
-        }
-        resolve(value as Record<string, unknown>);
-      })
-    );
+    child.on("error", (error) => {
+      failure ??= error.message;
+    });
+    child.on("close", async (code) => {
+      clearTimeout(timer);
+      call.signal?.removeEventListener("abort", onAbort);
+      if (groupEscalated && signalGroup(0)) {
+        await groupEscalated;
+      }
+      clearTimeout(escalation);
+      if (failure !== undefined) {
+        reject(new LauncherError(verb, launcher, failure));
+        return;
+      }
+      if (code !== 0) {
+        reject(new LauncherError(verb, launcher, `exit ${code}. ${stderr.trim().slice(-TAIL)}`));
+        return;
+      }
+      let value: unknown;
+      try {
+        value = JSON.parse(stdout);
+      } catch {
+        reject(new LauncherError(verb, launcher, `stdout is not one JSON object: ${stdout.trim().slice(0, TAIL)}`));
+        return;
+      }
+      try {
+        validateLauncherOutput(verb, launcher, value);
+      } catch (error) {
+        reject(new LauncherError(verb, launcher, error instanceof Error ? error.message : String(error)));
+        return;
+      }
+      resolve(value as Record<string, unknown>);
+    });
   });
 }

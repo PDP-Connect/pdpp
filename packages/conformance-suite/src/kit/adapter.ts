@@ -21,7 +21,8 @@
 // biome-ignore-all lint/suspicious/useArraySortCompare: a port of the shell runners; the style rule is not about behaviour.
 // biome-ignore-all lint/suspicious/useIterableCallbackReturn: a port of the shell runners; the style rule is not about behaviour.
 
-import { dirname, resolve, sep } from "node:path";
+import { realpathSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { TargetAdapter, TargetCapabilities } from "../harness/adapter.ts";
 import type { Role } from "../requirements/catalog.ts";
@@ -37,6 +38,8 @@ export function isKitTarget(value: unknown): boolean {
 
 /** Set by `run --legacy-adapter-module`: the only way a kit's own TypeScript adapter is loaded. */
 export const ALLOW_ADAPTER_MODULE_ENV = "PDPP_CONFORMANCE_ALLOW_ADAPTER_MODULE";
+/** Set by `run` when it allows a legacy module, for the child to check the same kit boundary. */
+export const KIT_DIR_ENV = "PDPP_CONFORMANCE_KIT_DIR";
 /** Set by `run`: the kit's answers.json, from which the generic adapter reads the capability answers. */
 export const ANSWERS_FILE_ENV = "PDPP_CONFORMANCE_ANSWERS";
 
@@ -79,6 +82,15 @@ function readCapabilities(env: NodeJS.ProcessEnv): TargetCapabilities {
   return flags as unknown as TargetCapabilities;
 }
 
+export function legacyAdapterPath(path: string, adapterModule: string, kitDir = dirname(resolve(path))): string {
+  const modulePath = realpathSync(resolve(dirname(path), adapterModule));
+  const inside = relative(realpathSync(kitDir), modulePath);
+  if (!inside || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+    throw new Error("target.json adapterModule must be inside the kit directory.");
+  }
+  return modulePath;
+}
+
 export async function loadKitAdapter(path: string, env: NodeJS.ProcessEnv = process.env): Promise<TargetAdapter> {
   const target = resolveEnvRefs(loadKitTarget(path), env);
   if (target.adapterModule) {
@@ -87,11 +99,7 @@ export async function loadKitAdapter(path: string, env: NodeJS.ProcessEnv = proc
         "target.json names an adapterModule, which is kit code that would produce observations. Run with --legacy-adapter-module to allow it during migration."
       );
     }
-    const kitDir = dirname(resolve(path));
-    const modulePath = resolve(kitDir, target.adapterModule);
-    if (!modulePath.startsWith(`${kitDir}${sep}`)) {
-      throw new Error("target.json adapterModule must be inside the kit directory.");
-    }
+    const modulePath = legacyAdapterPath(path, target.adapterModule, env[KIT_DIR_ENV]);
     const module = (await import(pathToFileURL(modulePath).href)) as {
       default?: () => TargetAdapter | Promise<TargetAdapter>;
     };

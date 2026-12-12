@@ -22,7 +22,17 @@
 
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -94,7 +104,7 @@ test("a fake launcher and a fixture target.json run one group end to end with no
   assert.match(calls.at(-1) ?? "", /^down slot=- --state /u);
   assert.equal(calls.length, 2);
   // The suite ran against the launcher's environment and wrote its reports; the group was one test.
-  assert.ok(existsSync(join(out, "assessment.json")), r.stderr);
+  assert.ok(existsSync(join(out, "assessment.json")), readFileSync(join(out, "suite.stderr"), "utf8") || r.stderr);
   const results = JSON.parse(readFileSync(join(out, "evidence", "private", "results.json"), "utf8"));
   assert.deepEqual(results.group, ["legacy:RS-1/list-streams-envelope"]);
   assert.ok([0, 1, 2].includes(r.status ?? -1), `exit ${r.status}: ${r.stderr}`);
@@ -302,6 +312,102 @@ function waitForLog(log: string, pattern: RegExp): Promise<void> {
   });
 }
 
+function executable(path: string, source: string): string {
+  writeFileSync(path, source, { mode: 0o755 });
+  return path;
+}
+
+test("down waits for interrupted up and its grandchild to stop", { timeout: 20_000 }, async () => {
+  const dir = scratch();
+  const log = join(dir, "calls.log");
+  const worker = join(dir, "worker.cjs");
+  writeFileSync(
+    worker,
+    `
+    const fs = require("node:fs");
+    const log = ${JSON.stringify(log)};
+    process.on("SIGTERM", () => {
+      fs.appendFileSync(log, "grandchild stopped\\n");
+      process.exit(0);
+    });
+    fs.appendFileSync(log, "ready " + process.pid + "\\n");
+    setTimeout(() => process.exit(0), 8000);
+  `
+  );
+  const launcher = executable(
+    join(dir, "launch"),
+    `#!/usr/bin/env node
+    const fs = require("node:fs");
+    const log = ${JSON.stringify(log)};
+    if (process.argv[2] === "down") {
+      fs.appendFileSync(log, "down\\n");
+      console.log('{"state":"stopped"}');
+    } else {
+      require("node:child_process").spawn(process.execPath, [${JSON.stringify(worker)}], { stdio: "ignore" });
+      // Keep starting up briefly after SIGTERM. The child must get its own SIGTERM.
+      process.on("SIGTERM", () => setTimeout(() => {
+        fs.appendFileSync(log, "up stopped\\n");
+        process.exit(0);
+      }, 200));
+      setTimeout(() => process.exit(0), 8000);
+    }
+  `
+  );
+  const out = join(dir, "out");
+  const args = launcherArgs(out, ["--lock", join(dir, "lock")]);
+  args[2] = launcher;
+  const child = spawn(process.execPath, [...process.execArgv, cli, ...args], { stdio: "ignore" });
+  const closed = once(child, "close");
+  await waitForLog(log, /^ready /mu);
+  child.kill("SIGTERM");
+  assert.deepEqual(await closed, [143, null]);
+  const lines = readFileSync(log, "utf8").trim().split("\n");
+  try {
+    assert.deepEqual(lines.slice(1), ["grandchild stopped", "up stopped", "down"]);
+  } finally {
+    if (!lines.includes("grandchild stopped")) {
+      process.kill(Number(lines[0]?.split(" ")[1]), "SIGTERM");
+    }
+  }
+});
+
+test("the run exits 75 and tears down when the lock holder dies", { timeout: 20_000 }, async () => {
+  const dir = scratch();
+  const log = join(dir, "calls.log");
+  const pidFile = join(dir, "holder.pid");
+  executable(
+    join(dir, "flock"),
+    `#!/usr/bin/env bash
+    printf '%s\\n' "$$" > "${pidFile}"
+    printf 'held\\n'
+    exec cat >/dev/null
+  `
+  );
+  const child = spawn(
+    process.execPath,
+    [...process.execArgv, cli, ...launcherArgs(join(dir, "out"), ["--lock", join(dir, "lock")])],
+    {
+      env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, FAKE_LOG: log, FAKE_UP_SLEEP: "2" },
+      stdio: ["ignore", "ignore", "pipe"],
+    }
+  );
+  let stderr = "";
+  child.stderr.on("data", (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
+  const closed = once(child, "close");
+  await waitForLog(log, /^up /mu);
+  process.kill(Number(readFileSync(pidFile, "utf8")), "SIGKILL");
+  const timer = setTimeout(() => child.kill("SIGKILL"), 5000);
+  try {
+    assert.deepEqual(await closed, [75, null], stderr);
+    assert.match(stderr, /lost.*lock/iu);
+    assert.match(readFileSync(log, "utf8"), /^down /mu);
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 test("P1-3: a signal during `up` stops the run and still runs `down`; provenance is written", async () => {
   for (const [signal, code] of [
     ["SIGTERM", 143],
@@ -377,6 +483,8 @@ test("P1-2: --dry-run starts nothing on every path", () => {
     }
   );
   assert.equal(slotted.status, 0, slotted.stderr);
+  assert.match(slotted.stdout, /legacy:RS-1\/list-streams-envelope/u);
+  assert.equal(existsSync(join(dir, "o2")), false);
   assert.equal(existsSync(log), false, "the launcher was never called");
 });
 
@@ -392,6 +500,7 @@ test("P1-2: flag combinations that can never work are refused up front with exit
     [["--before", pack], /needs --slots/u],
     [["--allow-missing-answers"], /allow-missing-answers/u],
     [["--slots", "2", "--full"], /needs --before/u],
+    [["--stagger-ms", "0"], /needs --slots/u],
   ];
   for (const [extra, message] of cases) {
     const r = cliRun(launcherArgs(join(dir, `o-${extra.length}-${extra[0]?.length}`), extra), { FAKE_LOG: log });
@@ -399,6 +508,51 @@ test("P1-2: flag combinations that can never work are refused up front with exit
     assert.match(r.stderr, message);
   }
   assert.equal(existsSync(log), false, "the launcher was never called");
+  const a = join(dir, "a.json");
+  writeFileSync(a, '{"receipts":[]}');
+  for (const extra of [["--dry-run"], ["--slots", "2"], ["--launcher", "irrelevant"]]) {
+    const r = cliRun(["run", "--compare", a, a, ...extra]);
+    assert.equal(r.status, 64, extra.join(" "));
+    assert.match(r.stderr, /--compare/u);
+  }
+});
+
+test("compare detects changes to violation details and declared answers, and ignores reason-code order", () => {
+  const dir = scratch();
+  const a = join(dir, "a.json");
+  const b = join(dir, "b.json");
+  const rows = [
+    { record: { id: "violation" }, violations: [{ code: "same", detail: "before" }] },
+    { record: { id: "answer" }, declaredAnswer: { status: "meets", reason: "before" } },
+    { record: { id: "order" }, reasons: [{ code: "a" }, { code: "b" }] },
+  ];
+  writeFileSync(a, JSON.stringify({ records: rows }));
+  writeFileSync(
+    b,
+    JSON.stringify({
+      records: [
+        { ...rows[0], violations: [{ code: "same", detail: "after" }] },
+        { ...rows[1], declaredAnswer: { reason: "after", status: "meets" } },
+        { ...rows[2], reasons: [{ code: "b" }, { code: "a" }] },
+      ],
+    })
+  );
+  assert.deepEqual(
+    compareRuns(a, b).differences.map((d) => d.id),
+    ["record answer", "record violation"]
+  );
+});
+
+test("compare rejects a duplicate record ID even when only one side has an assessment", () => {
+  const dir = scratch();
+  const a = join(dir, "a.json");
+  const b = join(dir, "b.json");
+  const row = { record: { id: "R1" }, state: "selected", verdict: "pass" };
+  writeFileSync(a, JSON.stringify({ records: [row, row] }));
+  writeFileSync(b, '{"receipts":[]}');
+  const result = cliRun(["run", "--compare", a, b]);
+  assert.equal(result.status, 64);
+  assert.match(result.stderr, /duplicate.*R1/iu);
 });
 
 test("P1-4: the lock is a real kernel lock: a second holder is refused, release frees it, nothing is leaked", async () => {
@@ -408,9 +562,19 @@ test("P1-4: the lock is a real kernel lock: a second holder is refused, release 
     acquireLock(path, "second"),
     (e: unknown) => e instanceof LockBusyError && /group=first/u.test(e.holder)
   );
+  await Promise.all([first.release(), first.release()]);
+  assert.equal(first.signal.aborted, false);
   await first.release();
   const again = await acquireLock(path, "third");
   await again.release();
+});
+
+test("a lock description that cannot be written fails acquisition", async () => {
+  // flock can hold a directory, but the holder cannot open it for writing.
+  const path = scratch();
+  await assert.rejects(acquireLock(path, "invalid lock file"), /could not write its description/u);
+  const contender = spawnSync("flock", ["-n", path, "true"]);
+  assert.equal(contender.status, 0, contender.stderr.toString());
 });
 
 test("P1-4: a held lock stops a run with exit 75 before the launcher starts; --lock is honoured with --slots", async () => {
@@ -533,6 +697,80 @@ test("P1-5: kit code and kit environment cannot reach the run unasked", () => {
   );
   assert.equal(refused.status, 64);
   assert.match(refused.stderr, /--legacy-adapter-module/u);
+});
+
+test("suite and down inherit only allowed environment names, and down gets no rejected output", () => {
+  const dir = scratch();
+  const target = join(dir, "target.json");
+  writeFileSync(
+    target,
+    JSON.stringify({
+      id: "x",
+      version: "1",
+      discoveryUrl: { resourceServer: { env: "FIXTURE_URL" } },
+      adapterModule: "./adapter.cjs",
+    })
+  );
+  const names = ["FIXTURE_URL", "FIXTURE_UNREFERENCED", "FIXTURE_PARENT_PRIVATE", "NODE_OPTIONS", "LANG"];
+  const adapterLog = join(dir, "suite-env");
+  const downLog = join(dir, "down-env");
+  const snapshot = `JSON.stringify(${JSON.stringify(names)}.map((key) => process.env[key] ?? null))`;
+  writeFileSync(
+    join(dir, "adapter.cjs"),
+    `
+    module.exports = () => {
+      require("node:fs").writeFileSync(${JSON.stringify(adapterLog)}, ${snapshot});
+      throw new Error("fixture recorded the suite environment");
+    };
+  `
+  );
+  const launcher = executable(
+    join(dir, "launch"),
+    `#!/usr/bin/env node
+    if (process.argv[2] === "up") {
+      const env = { FIXTURE_URL: "http://127.0.0.1:9", FIXTURE_UNREFERENCED: "ignored" };
+      if (process.env.FIXTURE_REJECT) env.NODE_OPTIONS = "--trace-warnings";
+      console.log(JSON.stringify({env}));
+    } else {
+      require("node:fs").writeFileSync(${JSON.stringify(downLog)}, ${snapshot});
+      console.log('{"state":"stopped"}');
+    }
+  `
+  );
+  const args = ["run", "--launcher", launcher, "--target", target, "--legacy-adapter-module", "--out"];
+  const env = { FIXTURE_PARENT_PRIVATE: "fixture-private-value", LANG: "C" };
+  const out = join(dir, "valid");
+  cliRun([...args, out], env);
+  const validDown = JSON.parse(readFileSync(downLog, "utf8"));
+  const rejected = cliRun([...args, join(dir, "rejected")], { ...env, FIXTURE_REJECT: "1" });
+  assert.equal(rejected.status, 70);
+  assert.deepEqual(JSON.parse(readFileSync(downLog, "utf8")), [null, null, null, null, "C"]);
+  assert.deepEqual(JSON.parse(readFileSync(adapterLog, "utf8")), ["http://127.0.0.1:9", null, null, null, "C"]);
+  assert.deepEqual(validDown, ["http://127.0.0.1:9", null, null, null, "C"]);
+  const provenance = readFileSync(join(out, "provenance.json"), "utf8");
+  assert.ok(JSON.parse(provenance).kit.droppedParentEnv.includes("FIXTURE_PARENT_PRIVATE"));
+  assert.doesNotMatch(provenance, /fixture-private-value/u);
+});
+
+test("a legacy adapter symlink cannot leave the kit directory", async () => {
+  const dir = scratch();
+  const target = join(dir, "target.json");
+  const outside = join(scratch(), "adapter.cjs");
+  writeFileSync(outside, "module.exports = () => ({ id: 'outside' });\n");
+  symlinkSync(outside, join(dir, "adapter.cjs"));
+  writeFileSync(
+    target,
+    JSON.stringify({
+      id: "x",
+      version: "1",
+      discoveryUrl: { resourceServer: "http://127.0.0.1:9" },
+      adapterModule: "./adapter.cjs",
+    })
+  );
+  await assert.rejects(
+    loadKitAdapter(target, { PDPP_CONFORMANCE_ALLOW_ADAPTER_MODULE: "1" }),
+    /inside the kit directory/u
+  );
 });
 
 test("P1-6: validated kit files the suite does not read yet are refused, not silently dropped", () => {

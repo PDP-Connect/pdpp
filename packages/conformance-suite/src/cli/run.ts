@@ -34,18 +34,23 @@
 // biome-ignore-all lint/suspicious/useArraySortCompare: a port of the shell runners; the style rule is not about behaviour.
 // biome-ignore-all lint/suspicious/useIterableCallbackReturn: a port of the shell runners; the style rule is not about behaviour.
 
-import type { ChildProcess } from "node:child_process";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, openSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { ALLOW_ADAPTER_MODULE_ENV, ANSWERS_FILE_ENV, CAPABILITY_ANSWER_KEYS } from "../kit/adapter.ts";
+import {
+  ALLOW_ADAPTER_MODULE_ENV,
+  ANSWERS_FILE_ENV,
+  CAPABILITY_ANSWER_KEYS,
+  KIT_DIR_ENV,
+  legacyAdapterPath,
+} from "../kit/adapter.ts";
 import { CompareError, caseView, compareRuns } from "../kit/compare.ts";
 import { LauncherError, runLauncher } from "../kit/launcher.ts";
 import type { Lock } from "../kit/lock.ts";
-import { acquireLock, LockBusyError } from "../kit/lock.ts";
+import { acquireLock, LockBusyError, LockLostError } from "../kit/lock.ts";
 import { fetchSuite, movePin, PinError } from "../kit/pin.ts";
 import { KitFileError } from "../kit/schemas.ts";
 import type { PriorResults } from "../kit/shard.ts";
@@ -166,21 +171,22 @@ interface PartOptions {
 }
 
 interface PartResult {
+  readonly lockLost?: boolean;
   readonly rc: number;
   readonly void: boolean;
   readonly wallSeconds: number;
 }
 
-const live = new Set<ChildProcess>();
 let abortCtl = new AbortController();
 /** The exit code of the first signal received, once one has been. */
 let interrupted: number | undefined;
 const SIGNAL_CODES = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
 const KILL_GRACE_MS = 10_000;
 
-/** Names a launcher may never set for the suite process: they would run code or redirect what the suite reads. */
-const DENIED_LAUNCHER_ENV =
-  /^(NODE_|LD_|DYLD_|PDPP_CONFORMANCE_|NPM_|BASH_|PATH$|HOME$|SHELL$|IFS$|PWD$|TMPDIR$|ENV$)/u;
+const PARENT_CHILD_ENV = /^(PATH|HOME|TMPDIR|LANG|LANGUAGE|LC_[A-Z_]+)$/u;
+/** Names a launcher may never set for the suite or teardown. */
+const DENIED_LAUNCHER_ENV = /^(NODE_|LD_|DYLD_|PDPP_CONFORMANCE_|NPM_|BASH_|SHELL$|IFS$|PWD$|ENV$)/u;
+const ENV_NAME = /^[A-Za-z_][A-Za-z_0-9]*$/u;
 
 const sha256File = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
 
@@ -224,7 +230,15 @@ async function runPart(o: PartOptions): Promise<PartResult> {
   const slotEnv: NodeJS.ProcessEnv = o.slot
     ? { PDPP_CONFORMANCE_SLOT: String(o.slot.index), PDPP_CONFORMANCE_SLOTS: String(o.slot.count) }
     : {};
-  let launcherEnv: NodeJS.ProcessEnv = { ...o.env, ...slotEnv };
+  const parentEntries = Object.entries(o.env);
+  const droppedParentEnv = parentEntries
+    .map(([name]) => name)
+    .filter((name) => !PARENT_CHILD_ENV.test(name))
+    .sort();
+  let childEnv: NodeJS.ProcessEnv = {
+    ...Object.fromEntries(parentEntries.filter(([name]) => PARENT_CHILD_ENV.test(name))),
+    ...slotEnv,
+  };
   let lock: Lock | undefined;
   let up: Record<string, unknown> | undefined;
   let launchStarted = false;
@@ -237,6 +251,7 @@ async function runPart(o: PartOptions): Promise<PartResult> {
   let adapterModule: { path: string; sha256: string } | undefined;
   try {
     lock = o.lock ? await acquireLock(o.lock, o.cases ?? "full") : undefined;
+    const signal = lock ? AbortSignal.any([abortCtl.signal, lock.signal]) : abortCtl.signal;
     mkdirSync(state, { recursive: true });
     const { answers, target } = checkKit(o.targetPath, o.kitDir);
     unused = unusedKitParts(o.kitDir, target, answers);
@@ -251,16 +266,25 @@ async function runPart(o: PartOptions): Promise<PartResult> {
           "target.json names an adapterModule (kit code that would produce observations). Pass --legacy-adapter-module to allow it during migration."
         );
       }
-      const modulePath = resolve(dirname(o.targetPath), target.adapterModule);
-      adapterModule = { path: modulePath, sha256: existsSync(modulePath) ? sha256File(modulePath) : "missing" };
+      try {
+        const modulePath = legacyAdapterPath(o.targetPath, target.adapterModule, o.kitDir);
+        adapterModule = { path: modulePath, sha256: sha256File(modulePath) };
+      } catch (error) {
+        throw new UsageError(errorText(error));
+      }
     }
+    childEnv = {
+      ...childEnv,
+      ...(o.legacyAdapterModule ? { [ALLOW_ADAPTER_MODULE_ENV]: "1", [KIT_DIR_ENV]: o.kitDir } : {}),
+      ...(answers ? { [ANSWERS_FILE_ENV]: join(o.kitDir, "answers.json") } : {}),
+    };
     const upFlags = ["--state", state];
     if (answers && "lifetimes" in answers) {
       const file = join(o.out, "lifetimes.json");
       writeFileSync(file, `${JSON.stringify(answers.lifetimes)}\n`);
       upFlags.push("--lifetimes", file);
     }
-    if (abortCtl.signal.aborted) {
+    if (signal.aborted) {
       throw new SetupError("Interrupted before the launcher started.", interrupted ?? 130);
     }
     launchStarted = true;
@@ -269,8 +293,8 @@ async function runPart(o: PartOptions): Promise<PartResult> {
         launcher: o.launcher,
         verb: "up",
         flags: upFlags,
-        env: launcherEnv,
-        signal: abortCtl.signal,
+        env: { ...o.env, ...slotEnv },
+        signal,
       });
     } catch (error) {
       // Not run, naming the missing operation: no case ran because the launch ended before the deployment was ready.
@@ -279,21 +303,26 @@ async function runPart(o: PartOptions): Promise<PartResult> {
       throw new SetupError(message, interrupted ?? 70);
     }
     const upEnv = (up.env ?? {}) as Record<string, string>;
-    launcherEnv = { ...launcherEnv, ...upEnv };
-    const denied = Object.keys(upEnv).filter((n) => DENIED_LAUNCHER_ENV.test(n));
+    const denied = Object.keys(upEnv).filter(
+      (name) =>
+        !ENV_NAME.test(name) ||
+        PARENT_CHILD_ENV.test(name) ||
+        DENIED_LAUNCHER_ENV.test(name) ||
+        upEnv[name]?.includes("\0")
+    );
     if (denied.length > 0) {
       throw new SetupError(`The launcher's \`up\` set ${denied.join(", ")}, which a launcher may not set.`);
     }
-    const referenced = new Set(envNamesOf(loadKitTarget(o.targetPath)));
-    const missing = [...referenced].filter((n) => !{ ...process.env, ...upEnv }[n]);
+    const referenced = new Set(envNamesOf(target));
+    const passed = Object.entries(upEnv).filter(([name]) => referenced.has(name));
+    ignoredLauncherEnv = Object.keys(upEnv).filter((name) => !referenced.has(name));
+    childEnv = { ...childEnv, ...Object.fromEntries(passed) };
+    const missing = [...referenced].filter((name) => !(Object.hasOwn(childEnv, name) && childEnv[name]));
     if (missing.length > 0) {
       throw new SetupError(
-        `target.json needs ${missing.join(", ")}; neither the environment nor the launcher's \`up\` has them.`
+        `target.json needs ${missing.join(", ")} in the allowed environment or the launcher's \`up\` output.`
       );
     }
-    // Only what target.json refers to reaches the suite, unless the kit still carries a legacy adapter module.
-    const passed = Object.entries(upEnv).filter(([n]) => o.legacyAdapterModule || referenced.has(n));
-    ignoredLauncherEnv = Object.keys(upEnv).filter((n) => !passed.some(([p]) => p === n));
     const serving = (up.servingInstance ?? null) as { commit?: unknown } | null;
     if (o.expectCommit && serving?.commit !== o.expectCommit) {
       // The launcher's own statement of what it built: a guard against a stale build, never a result.
@@ -302,14 +331,6 @@ async function runPart(o: PartOptions): Promise<PartResult> {
         `VOID: launcher reports ${String(serving?.commit ?? "nothing")}, expected ${o.expectCommit}\n`
       );
     }
-    const answersFile = join(o.kitDir, "answers.json");
-    const env: NodeJS.ProcessEnv = {
-      ...o.env,
-      ...slotEnv,
-      ...Object.fromEntries(passed),
-      ...(o.legacyAdapterModule ? { [ALLOW_ADAPTER_MODULE_ENV]: "1" } : {}),
-      ...(existsSync(answersFile) ? { [ANSWERS_FILE_ENV]: answersFile } : {}),
-    };
     const args = [
       ...process.execArgv,
       SUITE_CLI,
@@ -340,23 +361,29 @@ async function runPart(o: PartOptions): Promise<PartResult> {
           ]
         : []),
     ];
-    if (abortCtl.signal.aborted) {
+    if (signal.aborted) {
       rc = interrupted ?? 130;
     } else if (!isVoid) {
-      rc = await runSuiteChild(args, env, o.out);
+      rc = await runSuiteChild(args, childEnv, o.out, signal);
     }
   } catch (error) {
     failure = error;
   } finally {
     if (launchStarted) {
       try {
-        await runLauncher({ launcher: o.launcher, verb: "down", flags: ["--state", state], env: launcherEnv });
+        await runLauncher({ launcher: o.launcher, verb: "down", flags: ["--state", state], env: childEnv });
       } catch (error) {
         downError = errorText(error);
         process.stderr.write(`${downError}\n`);
       }
     }
     await lock?.release();
+  }
+  if (lock?.signal.aborted) {
+    failure = lock.signal.reason;
+  }
+  if (failure !== undefined) {
+    rc = exitCodeFor(failure);
   }
   if (downError && rc === 0) {
     rc = 70;
@@ -379,6 +406,7 @@ async function runPart(o: PartOptions): Promise<PartResult> {
         kit: {
           unusedParts: unused,
           ignoredLauncherEnv,
+          droppedParentEnv,
           adapterModule: adapterModule ?? null,
           statementsSubjectSha256:
             o.statementsDir && existsSync(join(o.statementsDir, "subject.json"))
@@ -401,25 +429,31 @@ async function runPart(o: PartOptions): Promise<PartResult> {
 }
 
 /** The suite's own CLI as a child, in the suite's directory so no stray pics.yaml or pixit.yaml in the caller's is read. */
-function runSuiteChild(args: readonly string[], env: NodeJS.ProcessEnv, out: string): Promise<number> {
+function runSuiteChild(
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+  out: string,
+  abortSignal: AbortSignal
+): Promise<number> {
   return new Promise<number>((done) => {
     const child = spawn(process.execPath, [...args], {
       cwd: SUITE_ROOT,
       env,
       stdio: ["ignore", openLog(join(out, "suite.stdout")), openLog(join(out, "suite.stderr"))],
     });
-    live.add(child);
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
     const stopChild = () => {
       child.kill("SIGTERM");
-      setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS).unref();
+      killTimer = setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
     };
-    if (abortCtl.signal.aborted) {
+    if (abortSignal.aborted) {
       stopChild();
     } else {
-      abortCtl.signal.addEventListener("abort", stopChild, { once: true });
+      abortSignal.addEventListener("abort", stopChild, { once: true });
     }
     child.on("close", (code, signal) => {
-      live.delete(child);
+      clearTimeout(killTimer);
+      abortSignal.removeEventListener("abort", stopChild);
       done(code ?? (signal ? 128 : 1));
     });
     child.on("error", () => done(70));
@@ -504,6 +538,9 @@ function checkRunFlags(
   if (slots !== undefined && v.full && !v.before) {
     throw new UsageError("--full --slots needs --before: the case ids come from its run.");
   }
+  if (v["stagger-ms"] !== undefined && slots === undefined) {
+    throw new UsageError("--stagger-ms needs --slots.");
+  }
   if (v["stagger-ms"] !== undefined && !(Number.isInteger(Number(v["stagger-ms"])) && Number(v["stagger-ms"]) >= 0)) {
     throw new UsageError("--stagger-ms must be a whole number of milliseconds, 0 or more.");
   }
@@ -530,6 +567,12 @@ async function runCommand(argv: readonly string[]): Promise<number> {
     return 0;
   }
   if (v.compare) {
+    const mixed = Object.entries(v)
+      .filter(([name, value]) => name !== "compare" && value !== undefined && value !== false)
+      .map(([name]) => `--${name}`);
+    if (mixed.length) {
+      throw new UsageError(`--compare cannot be used with ${mixed.join(", ")}.`);
+    }
     return compareCommand(positionals);
   }
   if (positionals.length > 0) {
@@ -586,19 +629,24 @@ async function runCommand(argv: readonly string[]): Promise<number> {
     return result.void ? 65 : result.rc;
   }
 
-  const out = emptyDir(v.out);
   const ids = v.full ? fullGroupFrom(before?.value) : parseGroupText(readFileSync(group as string, "utf8"));
   const { parts, loadMs } = splitGroup(ids, slots, before?.value);
+  parts.forEach((part, j) => {
+    process.stdout.write(`slot-${j}: ${part.length} cases, expected ${Math.round((loadMs[j] ?? 0) / 1000)} s\n`);
+    if (v["dry-run"] && part.length > 0) {
+      process.stdout.write(`${part.join("\n")}\n`);
+    }
+  });
+  if (v["dry-run"]) {
+    process.stdout.write("Dry run: nothing started.\n");
+    return 0;
+  }
+  const out = emptyDir(v.out);
   mkdirSync(join(out, "groups"), { recursive: true });
   mkdirSync(join(out, "logs"), { recursive: true });
   parts.forEach((part, j) => {
     writeFileSync(join(out, "groups", `slot-${j}.txt`), `${part.join("\n")}\n`);
-    process.stdout.write(`slot-${j}: ${part.length} cases, expected ${Math.round((loadMs[j] ?? 0) / 1000)} s\n`);
   });
-  if (v["dry-run"]) {
-    process.stdout.write(`Dry run: nothing started; split in ${out}/groups.\n`);
-    return 0;
-  }
   const stagger = v["stagger-ms"] === undefined ? 3000 : Number(v["stagger-ms"]);
   const started = Date.now();
   const running: Promise<PartResult>[] = [];
@@ -616,6 +664,10 @@ async function runCommand(argv: readonly string[]): Promise<number> {
         slot: { index: j, count: slots },
       }).catch((error: unknown): PartResult => {
         writeFileSync(join(out, "logs", `slot-${j}.log`), `${errorText(error)}\n`);
+        if (error instanceof LockLostError) {
+          process.stderr.write(`${error.message}\n`);
+          return { rc: 75, void: false, wallSeconds: 0, lockLost: true };
+        }
         return { rc: exitCodeFor(error), void: false, wallSeconds: 0 };
       })
     );
@@ -627,7 +679,7 @@ async function runCommand(argv: readonly string[]): Promise<number> {
   const results = await Promise.all(running);
   const wall = Math.round((Date.now() - started) / 1000);
   const joined = joinSlots(out, parts, results, wall, before?.value, slots);
-  return interrupted ?? joined;
+  return interrupted ?? (results.some((result) => result.lockLost) ? 75 : joined);
 }
 
 function sleepUnlessAborted(ms: number): Promise<void> {
@@ -649,7 +701,7 @@ function exitCodeFor(error: unknown): number {
   if (error instanceof SetupError) {
     return error.code;
   }
-  if (error instanceof LockBusyError) {
+  if (error instanceof LockBusyError || error instanceof LockLostError) {
     return 75;
   }
   if (error instanceof LauncherError) {
