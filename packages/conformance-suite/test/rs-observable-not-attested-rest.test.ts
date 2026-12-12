@@ -155,7 +155,10 @@ test("an explicitly separated record remains Not applicable under independently 
     caseId.endsWith("/separated-sparse-read-follows-frozen-introspected-floor")
   );
   assert.ok(probe);
-  const result = await runCase(probe, makeContext(coLocated(), []));
+  // Since 1bd3341d8e the co-located route measures 8.3-16 itself; 8.3-10, the separated-only record, keeps its own
+  // Not applicable.
+  const result = (await runCase(probe, makeContext(coLocated(), []))).byRecord?.["8.3-10"];
+  assert.ok(result, "8.3-10 takes its own verdict");
   assert.equal(legacyOutcomeName(result.outcome), "not-applicable");
   assert.equal(result.applicability?.condition?.coreLine, 1991);
 });
