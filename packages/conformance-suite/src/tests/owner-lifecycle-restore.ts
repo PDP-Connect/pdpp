@@ -346,15 +346,23 @@ async function fourthVariant(
       : outcome.outcome === "fail"
         ? { ...outcome, detail: `Isolated control: ${labelled}. ${outcome.detail}` }
         : outcome;
+  // D4-10 claims the history read said current: that is the product's own answer (current=true), not merely the absence of
+  // current=false. The path counts as undeclared only where the product's own durability statement names it undetected
+  // (the D4-9 reading, which requires the whole-directory wording), not on the deployment's list alone.
   const undeclared: AssertionOutcome = !declared
     ? notRun("detected-restore-paths", "The restore paths the deployment declares its mechanism detects")
     : declared.includes("backup")
       ? notRun("whole-directory-restore-declared-detected", "The deployment declares the whole-directory restore detected, and the product's history read did not show it.")
-      : pass(
-          `The deployment does not declare the whole-directory restore detected (declared: ${declared.join(", ")}); after it the product's history read said the history is current.`,
-          observation
-        );
-  return { "D4-9": attach(reading), "D4-10": undeclared };
+      : !history.current
+        ? notRun(
+            "whole-directory-restore-history-current",
+            `After the whole data directory was restored the product's history read did not answer current=true (HTTP ${history.status}).`
+          )
+        : pass(
+            `The deployment does not declare the whole-directory restore detected (declared: ${declared.join(", ")}); after it the product's history read answered current=true.`,
+            observation
+          );
+  return { "D4-9": attach(reading), "D4-10": worst(undeclared, reading) };
 }
 
 const restoredHistory = open(
@@ -378,9 +386,11 @@ const restoredHistory = open(
     const erasedClosed = closedFor(restored.afterErased, true);
     const current = historyNotCurrent(restored);
     return {
-      "AS-44a": worst(keptClosed, erasedClosed, current),
-      // Core 2560 carves out the restore or rollback paths the AS discloses as undetected. The path restored here is one it declares detected.
-      "AS-44d": worst(keptClosed, erasedClosed, current),
+      // AS-44a also states that terminal events are recorded before they are acknowledged: the D4-7 observation decides that leg.
+      "AS-44a": worst(keptClosed, erasedClosed, current, evidence),
+      // Core 2560 carves out the restore or rollback paths the AS discloses as undetected. The path restored here is one it
+      // declares detected; the disclosure that bounds the exception is the product's own statement, read for D4-9.
+      "AS-44d": worst(keptClosed, erasedClosed, current, fourth["D4-9"] ?? notRun("durability-statement", "The product's disclosure of its undetected restore paths")),
       "AS-44e": worst(keptClosed, current),
       "D4-1": current,
       "D4-3": worst(keptClosed, erasedClosed),

@@ -139,7 +139,8 @@ test("expires_in uses access-token issuance, not the older grant's timestamp", a
 test("a finite initial expiry survives a missing refresh proof, but renewal is not verified", async (t) => {
   rewriteInitialToken(t, ({ refresh_token: _outsideScope, ...body }) => body);
   const result = await verdicts("AS-35");
-  assert.equal(result["AS-35"]?.outcome, "pass");
+  // AS-35 states the whole Core 2551 sentence, so with no renewal observed it is not verified either.
+  assert.equal(legacyOutcomeName(result["AS-35"]?.outcome), "not-verified");
   // 7-1484-4 also states the refresh-family renewal, and 978fe1917e made continuousRenewalWitness leave it Not verified
   // until a renewed token is observed, so a finite initial expiry alone no longer passes it.
   assert.equal(legacyOutcomeName(result["7-1484-4"]?.outcome), "not-verified");
