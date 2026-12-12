@@ -1213,10 +1213,19 @@ const RESTORE_LEG = reason.fixture(
 );
 
 /**
- * Core 2686 (D1a-6) binds only while "the RS retains a positive introspection result computed before revocation". One bearer
- * is read and served, so a positive answer for it is computed; the product revokes its grant through its own route; the same
- * bearer is read at once. A 401 shows no positive answer computed before revocation was kept, so the condition is absent and
- * the record rests on that refusal. A served read shows one was kept: the restore leg is still needed.
+ * "At once" for D1a-6: half the 60 seconds Core 2018 lets a server keep an introspection answer. A refusal later than this
+ * could come from a kept answer that had already aged out, so it decides nothing.
+ */
+const AT_ONCE_MS = 30_000;
+
+/**
+ * Core 2686 (D1a-6) binds only while "the RS retains a positive introspection result computed before revocation". It is
+ * decided here only for a server that resolves bearers from its own stored state (`localEquivalent`, Core 1957), where the
+ * facet's `inactive` answer is the product's own revocation, confirmed against the product's state before it returns. One
+ * bearer is read and served, so a positive answer for it is computed; its grant is revoked; the same bearer is read within
+ * AT_ONCE_MS and refused as an invalid token; a second, unrevoked bearer is then still served. The pair shows that read
+ * was decided on the grant's current state rather than on an answer computed before revocation, so the condition is
+ * absent. A served read shows an earlier answer was used: the restore leg is still needed.
  */
 async function retainedPositiveAnswer(
   family: ResourcesFamily
@@ -1227,29 +1236,44 @@ async function retainedPositiveAnswer(
     const facet = facetOf(family);
     const path = `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`;
     const token = await freshGrant(family);
-    // Both reads are the exchanges the outcome rests on; the revocation between them is the product's own route.
+    // The reads are the exchanges the outcome rests on. The revocation between them is the facet's, so it is cited, not kept.
     const before = await decidingRun(() => seen.get(family, path, { token, query: { limit: "1" } }));
+    const servedAt = Date.now();
     established(
       decodedListReply(before),
       reason.fixture("read-unchanged-grant-rs-serves", `A read under an unchanged grant that the RS serves (it answered ${before.status})`)
     );
     seen.expect(true, "The bearer was served before revocation, so a positive answer for it was computed.", "", [before]);
     await facet.answer(token, "inactive");
+    seen.cite(
+      "The grant was revoked by the target's local-equivalent answer(token, \"inactive\"), which must confirm the changed stored state before it returns (harness/families/resources.ts, localEquivalent); its own requests are the target's, not this case's."
+    );
     const after = await decidingRun(() => seen.get(family, path, { token, query: { limit: "1" } }));
+    const elapsed = Date.now() - servedAt;
     if (decodedListReply(after)) {
       kept = true;
-      seen.expect(true, "The same bearer was served at once after revocation, so an answer computed before it was used.", "", [after]);
+      seen.expect(true, "The same bearer was served after revocation, so an answer computed before it was used.", "", [after]);
       return;
     }
-    if (after.status !== 401) {
-      seen.unresolved("a served read or a 401 for the same bearer after the product revoked its grant");
+    if (elapsed > AT_ONCE_MS) {
+      seen.unresolved(`a refusal within ${AT_ONCE_MS / 1000} s of the served read (it came after ${Math.round(elapsed / 1000)} s)`);
+      return;
+    }
+    if (!(after.status === 401 && challengesInvalidToken(after) && matchesResourceError(after, "authentication_error"))) {
+      seen.unresolved("a served read, or a 401 authentication_error with a Bearer invalid_token challenge, for the revoked bearer");
+      return;
+    }
+    const unrevoked = await freshGrant(family);
+    const stillServed = await decidingRun(() => seen.get(family, path, { token: unrevoked, query: { limit: "1" } }));
+    if (!decodedListReply(stillServed)) {
+      seen.unresolved(`a served read under an unrevoked grant after the revocation (it answered ${stillServed.status})`);
       return;
     }
     seen.expect(
       true,
-      "The same bearer was refused with 401 at once after revocation, so no positive answer computed before revocation was kept.",
+      `The revoked bearer was refused as an invalid token ${Math.round(elapsed / 1000)} s after it was served, while an unrevoked bearer was still served, so that read was decided on the grant's current state, not on an answer computed before revocation.`,
       "",
-      [after]
+      [after, stillServed]
     );
   });
   return { kept, outcome };
@@ -1265,7 +1289,7 @@ export const CACHED_INTROSPECTION_RESTORE_CASE: FamilyCase<"resources"> = define
   "restore-keeps-cached-introspection-limits",
   ["D1a-6"],
   async (family) => {
-    if (family.openSeparatedResources || family.resourceTopology === "separated") {
+    if (family.openSeparatedResources || family.resourceTopology === "separated" || !resolvesLocally(family)) {
       return { outcome: "not-run", reason: RESTORE_LEG };
     }
     const read = await retainedPositiveAnswer(family);

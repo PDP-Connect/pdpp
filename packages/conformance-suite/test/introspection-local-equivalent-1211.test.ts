@@ -260,7 +260,7 @@ test("a measured co-located target leaves the separated-only handle records not 
 });
 
 // D1a-6 has its own case since it is an authorization-server record (Core 2686: the restore is the AS's).
-test("D1a-6 rests on the same bearer refused at once after revocation, and stays open where an earlier answer serves it", async () => {
+test("D1a-6 rests on the revoked bearer refused at once beside a served unrevoked one, and stays open where an earlier answer serves it or nothing local revokes", async () => {
   const uncached = await startResourceStandIn(undefined, undefined, { positiveCacheSeconds: 0 });
   const caching = await startResourceStandIn();
   try {
@@ -270,7 +270,7 @@ test("D1a-6 rests on the same bearer refused at once after revocation, and stays
         applicability: APPLICABILITY,
       });
       assert.equal(row?.outcome, "not-applicable");
-      assert.equal(row?.outcome === "not-applicable" ? row.exchanges?.length : undefined, 2);
+      assert.equal(row?.outcome === "not-applicable" ? row.exchanges?.length : undefined, 3);
       const sources = row?.outcome === "not-applicable" ? row.evidence.map(({ source }) => source) : [];
       assert.equal(sources.some((source) => source.startsWith("host trace")), outbound !== null);
     }
@@ -279,6 +279,12 @@ test("D1a-6 rests on the same bearer refused at once after revocation, and stays
       applicability: APPLICABILITY,
     });
     assert.equal(kept?.outcome, "not-run");
+    // Without a local equivalent, answer() is a cooperating AS changing later answers, not the product's revocation.
+    const [remote] = await runFamilyAssertions(CACHED_INTROSPECTION_RESTORE_CASE, {
+      families: { resources: colocated(uncached, false) },
+      applicability: APPLICABILITY,
+    });
+    assert.equal(remote?.outcome, "not-run");
   } finally {
     await uncached.close();
     await caching.close();
