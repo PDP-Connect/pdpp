@@ -31,6 +31,7 @@ import {
   decideSentRefusals,
   defineAuthorizationCase,
   discovery,
+  entryArms,
   entryPointsOf,
   exchangeEvidence,
   oauth,
@@ -2717,7 +2718,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const matchDetail = viewlessMatchingDetail();
     const client = await oauth(family);
     // Core 6.12 binds every supported entry point; PAR is one only when the target offers it.
-    const entries = client.pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
+    const entries = entryArms(client);
     const metadata = await discovery(family);
     const declaresNoninteractive =
       Array.isArray(metadata.prompt_values_supported) && metadata.prompt_values_supported.includes("none");
@@ -2851,11 +2852,13 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // Equivalent transcripts have no view in their duty, so neither arm names a suggested view (Core 916: views are
     // advisory and the review may decline one). Both arms select the same fields directly.
     const matchDetail = viewlessMatchingDetail();
-    const { first: decline, mask } = await decidingRun(() => controlPair(family, "direct", matchDetail));
+    // The first entry the metadata offers: direct unless the target requires PAR, so the arm's label is the entry used.
+    const [entry = "pushed"] = entryArms(await oauth(family));
+    const { first: decline, mask } = await decidingRun(() => controlPair(family, entry, matchDetail));
     // The no-instance arm's review answer is the product's answer to that owner state (its sibling arm reviews the same
     // request on the same source), so a review that answers an error is compared, not set aside as unattributable.
     const ineligible = await decidingRun(() =>
-      comparison(family, "no-instance", "direct", matchDetail, false, undefined, true)
+      comparison(family, "no-instance", entry, matchDetail, false, undefined, true)
     );
     return pairVerdict(
       observed(
@@ -2878,7 +2881,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // consent_time_field: a failure that only the declaration decides (Core 1200), which Core 1214 defers to the owner's
     // review whenever the owner's acceptance of the declaration is private. It is matched with a time_range the declaration
     // supports, declined by the owner. What the client sees must not differ.
-    const entries = (await oauth(family)).pushedRequests ? (["direct", "pushed"] as const) : (["direct"] as const);
+    const entries = entryArms(await oauth(family));
     let matches = true;
     let unproven = false;
     let refusedAtReview: number | undefined;
@@ -2997,9 +3000,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       let acceptancePrivate: number | undefined;
       const trials: MatchedStatusTrials[] = [];
       const inventory = family.privacyStatusChannels;
-      const entryPoints = (await oauth(family)).pushedRequests
-        ? (["direct", "pushed"] as const)
-        : (["direct"] as const);
+      const entryPoints = entryArms(await oauth(family));
       for (const entryPoint of entryPoints) {
         // biome-ignore lint/performance/noAwaitInLoops: Record the control before changing the same owner fixture.
         const { first: decline, mask } = await decidingRun(() =>
