@@ -1490,9 +1490,10 @@ const pendingRecordFailure = lifecycleCase(
 async function packagesAbsent(
   fixture: LifecycleFixture,
   deployment: LifecycleDeployment,
-  perRecord: Readonly<Record<string, CaseVerdict>>
+  perRecord: Readonly<Record<string, CaseVerdict>>,
+  options: { readonly packageReply?: boolean } = {}
 ): Promise<CaseVerdict | undefined> {
-  const absent = await packagesAbsentPath(fixture, deployment);
+  const absent = await packagesAbsentPath(fixture, deployment, options);
   if (!absent) {
     return undefined;
   }
@@ -1507,6 +1508,7 @@ async function packagesAbsent(
     evidence: [
       { source: `lifecycleDeployment ${deployment.adapterId} capabilities.packages: ${absent.declared}`, observation: "The deployment declares grant packages absent and cites the product code (declared, not observable: package issuance and refresh; no verdict rests on it)." },
       absent.path.discovery,
+      ...(absent.packageReply ? [absent.packageReply] : []),
     ],
     recordEvidenceGap:
       "A deciding observation of the same duty without a package: the records this scenario shares are decided by their other cases or stay Not run where none exists.",
@@ -1520,10 +1522,11 @@ const packageCase = (
   suffix: string,
   assertion: string,
   run: LifecycleScenario,
-  perRecord: Readonly<Record<string, CaseVerdict>> = {}
+  perRecord: Readonly<Record<string, CaseVerdict>> = {},
+  options: { readonly packageReply?: boolean } = {}
 ) =>
   lifecycleCase(requirementId, suffix, assertion, "protocol-visible", async (...inputs) => {
-    const absent = await packagesAbsent(inputs[0], inputs[2], perRecord);
+    const absent = await packagesAbsent(inputs[0], inputs[2], perRecord, options);
     return absent ?? run(...inputs);
   });
 
@@ -1691,6 +1694,19 @@ const packageDisconnectWithEndedChild = (partial: boolean) =>
 
 /** A failed prerequisite does not judge either child, and one child's result cannot decide the other. */
 export function withWithdrawalRecordOutcomes(verdict: CaseVerdict): CaseVerdict {
+  // P2-1 and P2-2 are the two records of this case (case-judgements.ts), and each carries its own trigger: "subcases for
+  // each supported capability" (Core line 2660, capability packages). A record is Not applicable only when the AS's own
+  // captured answer to a package request is among the evidence; a declaration and the metadata alone leave both unobserved.
+  if (verdict.outcome === "not-applicable") {
+    const evidence = verdict.applicability?.evidence;
+    if (evidence?.some(({ observation }) => observation.startsWith("Measured: the AS answered a request for a package"))) {
+      const absent = notApplicable("Core line 2660: the AS answered a package request with a refusal, so it supports no grant packages and no package subcase applies.", {
+        condition: { coreLine: 2660, condition: "subcases for each supported capability" },
+        evidence,
+      });
+      return { ...verdict, byRecord: { ...verdict.byRecord, "P2-1": absent, "P2-2": absent } };
+    }
+  }
   return withUnobservedRecordOutcomes(
     verdict,
     ["P2-1", "P2-2"],
@@ -1773,7 +1789,9 @@ const observeWithdrawPackageChild = packageCase(
       },
       openAfterWithdrawal
     );
-  }
+  },
+  {},
+  { packageReply: true }
 );
 
 const withdrawPackageChild = {
