@@ -110,7 +110,6 @@ fixtures and Core's routes, these calls are wrong. Line numbers are in the kit f
 | 38 | 4 | `vana-ps-inapplicable.ts`, `vana-fan-f32.ts` | white-box | Not white-box: declared not-applicable rows with source citations are signed statements (kit). |
 | 39 | 4 | `vana-ps-selection.ts` 24-204 | product-supply | The cast is imported from the suite (`SELECTION_FIXTURE`, L15-20) and written in Core's declaration shape; nothing product-specific. |
 | 40 | 4 | `vana-ctlchan.ts` | product-supply | It maps capture/restore members to the `restart` control; with launcher verbs that mapping is the suite's. |
-| 41 | 4 (draft) | (mapping note) | "`app-driver` is named in the mapping but not defined in v1.ts" | Wrong: `app-driver` is defined in `src/controls/v1.ts`. |
 
 Wider finding: `adapter-mapping-v1.ts` maps only `TargetAdapter`'s top-level members, so every nested member is
 mapped to `deployment` through `lifecycleDeployment` or `families`. `LifecycleFixture` alone has 67 members; the
