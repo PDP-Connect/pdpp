@@ -10,7 +10,8 @@
 #   bash packages/conformance-suite/scripts/assess-self-test.sh --out <absolute dir outside the checkout> [--target self-test|self-test-client]
 #
 # `--target self-test-client` runs the client duties against the suite's own reference client
-# instead; compare it with targets/self-test-client.expected.json.
+# instead; compare it with targets/self-test-client.expected.json. `--target self-test-client-faulty`
+# runs the same client with every seeded fault on; compare it with targets/self-test-client-faulty.expected.json.
 #
 # The command installs the workspace dependencies from the lockfile (network needed
 # on a cold store; a warm store takes seconds), runs the suite from its package
@@ -42,7 +43,7 @@ while [ $# -gt 0 ]; do
       ;;
     --target)
       [ $# -ge 2 ] || die "--target needs self-test or self-test-client"
-      case "$2" in self-test | self-test-client) target="$2" ;; *) die "--target must be self-test or self-test-client" ;; esac
+      case "$2" in self-test | self-test-client | self-test-client-faulty | self-test-client-faulty:*) target="$2" ;; *) die "--target must be self-test, self-test-client or self-test-client-faulty[:family]" ;; esac
       shift 2
       ;;
     -h | --help)

@@ -9,13 +9,20 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { makeContext, runCase, runFamilyCase } from "../src/harness/runner.ts";
 import { SelfTestClientAdapter } from "../src/targets/self-test-client.ts";
+import { clientFaultsFor } from "../src/targets/self-test-client-faults.ts";
+import { CLIENT_AUTHORIZATION_RESULT_CASES } from "../src/tests/client-authorization-results.ts";
 import { CLIENT_CUSTODY_CASES } from "../src/tests/client-custody.ts";
+import { CLIENT_DISCOVERY_CASES } from "../src/tests/client-discovery.ts";
 import { HELD_DATA_CLIENT_CASES } from "../src/tests/held-data-family-client.ts";
 import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
-async function withTarget<T>(run: (adapter: SelfTestClientAdapter) => Promise<T>): Promise<T> {
-  const adapter = new SelfTestClientAdapter();
+async function withTarget<T>(
+  run: (adapter: SelfTestClientAdapter) => Promise<T>,
+  target = "self-test-client"
+): Promise<T> {
+  const faults = clientFaultsFor(target);
+  const adapter = faults ? new SelfTestClientAdapter(faults.defects, faults.label) : new SelfTestClientAdapter();
   await adapter.setup();
   try {
     return await run(adapter);
@@ -68,4 +75,37 @@ test("a case that needs the lifecycle wire trace stays not run and names it", as
     assert.equal(result.outcome, "not-run");
     assert.ok(JSON.stringify(result).includes("lifecycleWireTrace"));
   });
+});
+
+const REPORT_CASE = "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant";
+const MULTI_GRANT_CASE = "CL-13/multi-grant-disclosure-requires-an-interpretable-grant";
+
+async function outcomeOf(adapter: SelfTestClientAdapter, cases: typeof CLIENT_DISCOVERY_CASES, caseId: string) {
+  const testCase = cases.find((candidate) => candidate.caseId === caseId);
+  assert.ok(testCase, caseId);
+  const result = await runCase(testCase, { ...makeContext(adapter, []), client: adapter.clientUnderTest });
+  return legacyOutcomeName(result.outcome);
+}
+
+test("the plain client passes the confidential-report and multi-grant cases that need a case-specific reader", async () => {
+  await withTarget(async (adapter) => {
+    assert.equal(await outcomeOf(adapter, CLIENT_DISCOVERY_CASES, REPORT_CASE), "pass");
+    assert.equal(await outcomeOf(adapter, CLIENT_AUTHORIZATION_RESULT_CASES, MULTI_GRANT_CASE), "pass");
+  });
+});
+
+test("the seeded-fault twin fails the duty each fault breaks, and the conforming client does not", async () => {
+  await withTarget(async (adapter) => {
+    assert.equal(await outcomeOf(adapter, CLIENT_DISCOVERY_CASES, REPORT_CASE), "fail");
+  }, "self-test-client-faulty:wrong-issuer");
+  await withTarget(async (adapter) => {
+    assert.equal(await outcomeOf(adapter, CLIENT_AUTHORIZATION_RESULT_CASES, MULTI_GRANT_CASE), "fail");
+  }, "self-test-client-faulty:grant-scope");
+});
+
+test("a faulty target name selects a known family, or none", () => {
+  assert.ok(clientFaultsFor("self-test-client-faulty:wrong-issuer")?.defects.length);
+  assert.ok(clientFaultsFor("self-test-client-faulty")?.defects.length);
+  assert.equal(clientFaultsFor("self-test-client-faulty:no-such-family"), undefined);
+  assert.equal(clientFaultsFor("self-test-client"), undefined);
 });

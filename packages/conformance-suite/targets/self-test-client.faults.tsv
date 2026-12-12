@@ -1,0 +1,175 @@
+record	cases	fails_on_a_fault	fails_on	unrun_on
+3.0-2a	3.0-2/token-is-not-given-to-the-application	yes	token-custody	request-construction;source-kind
+3.0-2b	3.0-2/ungranted-caller-cannot-exercise-the-token	yes	token-custody	request-construction;source-kind
+4.11-3a	4.11-3/accepts-redacted-reference-in-place	yes	interpretation	
+4.11-3b	4.11-3/accepts-redacted-reference-in-place	yes	interpretation	
+4.3-4	CL-14/accepts-projected-record-against-full-schema	yes	unknown-members	
+4.4-12	CL-5/full-resync-after-cursor-expired	yes	sync-state	
+4.4-13	CL-3/changes-since-does-not-reuse-next-cursor	yes	sync-state	
+4.4-8	CL-10/tombstone-matches-instance-and-record	yes	sync-state	
+4.4-9	CL-5/beginning-session-replaces-the-stored-copy	yes	sync-state	
+4.6-11	CL-10/tombstone-matches-instance-and-record	yes	sync-state	
+4.7-10	4.7-10/delivered-evidence-is-not-verification	yes	evidence	
+4.7-12	4.7-12/evidence-uri-is-not-retrieved-without-a-profile-definition	yes	evidence	
+4.7-31	CL-16/ignores-unknown-evidence-type-and-role	yes	evidence	
+4.7-9	4.7-9/unverifiable-binding-supplies-no-provenance	yes	evidence	
+5.10-1	CL-1/authorization-request-names-only-the-accepted-source	yes	request-construction	source-kind
+5.4-5	5.4-5/client-does-not-override-display-descriptions	yes	request-construction	source-kind
+5.8-4-cl	CL-1/selected-view-uri-is-sent-as-an-opaque-identifier	yes	request-construction	source-kind
+6.15-15	6.15-15/job-sufficiency-depends-on-returned-records	yes	interpretation	
+6.6-1	CL-27/custom-purpose-request-includes-owner-description	yes	request-construction	source-kind
+6.6-1-y	CL-27/custom-purpose-request-includes-owner-description	cannot fail		request-construction;source-kind
+6.7-4	CL-8/unrecognized-source-kind-is-not-normalised	cannot fail		request-construction;source-kind
+6.8-4	CL-18/unadvertised-permission-not-requested	yes	request-construction	source-kind
+6.L1091-1-m	CL-27/custom-purpose-request-includes-owner-description	yes	request-construction	source-kind
+7-1597-0	CL-20/first-use-requires-a-positive-assessment	yes	reconciliation	
+7-1599-0	CL-21/C1-reconciliation-while-holding	yes	reconciliation	
+7-1608-5	CL-21/C1a-resumed-client-tries-before-ordinary-use	cannot fail		receipts-and-clocks;reconciliation
+7-1608-8	CL-21/C1a-sustained-transport-failure-still-reconciles-daily	cannot fail		reconciliation
+7-1648-0	CL-22/C4-client-reports-receipt-and-deletion-completion	cannot fail		erasure-and-retention;receipts-and-clocks
+7-erasure-1637	CL-22/C4-first-receipt-survives-redelivery;CL-22/C6-later-retention-ceiling-does-not-extend-erasure	yes	erasure-and-retention;receipts-and-clocks	
+7-erasure-1638	CL-22/C4-retention-earlier-than-erasure	yes	erasure-and-retention;receipts-and-clocks	
+7-reconciliation-1603	CL-9/before-use-after-token-expiry;CL-9/before-use-after-family-loss;CL-9/before-use-after-grant-revoked	yes	reconciliation	
+7-reconciliation-1604	CL-21/C1a-resumed-client-tries-before-ordinary-use	cannot fail		receipts-and-clocks;reconciliation
+7.16-1	CL-25/disconnect-states-held-data-consequences	yes	disconnect	
+7.16-2	CL-25/disconnect-offers-unselected-choices	yes	disconnect	
+7.17-3	CL-21/assessment-is-associated-with-its-original-request;CL-21/assessment-redelivered-answer-is-not-a-new-assessment;CL-21/assessment-retry-returning-earlier-answer-is-not-a-new-assessment;CL-21/assessment-replay-after-restart-is-not-a-new-assessment	yes	reconciliation	
+7.17-6	CL-21/C1-reacquisition-restarts-attempts-before-use	yes	reconciliation	
+7.17-8	CL-21/C1a-retry-unanswered-query	yes	reconciliation	
+7.17-9	CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation	yes	reconciliation	
+7.18-17	CL-23/C9-retention-record-and-report-allowed;CL-23/C9-retention-record-and-report-legally-prohibited;CL-23/C9-retention-record-and-report-no-current-authentication	yes	erasure-and-retention;receipts-and-clocks	
+7.18-18	CL-26/instruction-record-matches-observed-events-and-parties	yes	receipts-and-clocks	disclosure;erasure-and-retention
+7.18-9	CL-22/records-first-authenticated-lifecycle-receipt;CL-22/records-owner-delete-as-first-receipt	yes	receipts-and-clocks	
+7.22-2	CL-21/observed-client-recovery-request-carries-only-the-recovery-detail	cannot fail		request-construction;source-kind
+7.22-2b	CL-21/observed-client-recovery-request-carries-only-the-recovery-detail	cannot fail		request-construction;source-kind
+7.24-5	CL-6/C6-retention-from-first-acquisition	yes	erasure-and-retention	
+7.24-6	CL-23/C6-owner-hash-is-identifiable	yes	erasure-and-retention	
+7.3-6	CL-13/disclosure-requests-follow-the-issued-result	yes	grant-scope	
+7.3-7	CL-13/authorization-is-not-inferred-from-token-syntax	yes	grant-scope	
+7.3-8	CL-13/uninterpretable-grant-prevents-disclosure-request	yes	grant-scope	
+8.12-1	CL-3/forwards-cursors-as-opaque-values	yes	sync-state	
+8.12-13	CL-5/full-resync-after-cursor-expired	yes	sync-state	
+8.16-1	CL-7/unknown-error-code-keeps-http-status-authoritative	yes	refusal-handling	
+8.16-2	CL-7/status-incompatible-code-does-not-override-status	cannot fail		refusal-handling
+8.16-3	CL-7/status-incompatible-code-does-not-override-status;CL-7/unknown-error-code-preserves-bearer-challenge;CL-7/opaque-identifiers-keep-the-bearer-challenge;CL-7/opaque-identifiers-do-not-override-a-final-status;CL-7/retry-after-stays-authoritative;CL-7/redirect-status-and-location-stay-authoritative	yes	refusal-handling	
+8.16-4	CL-7/unknown-error-identifiers-do-not-break-parser	yes	refusal-handling	
+8.17-15	CL-32/rejects-unconfirmed-http-version-on-record-read	yes	http-version	
+8.17-16	CL-32/refuses-data-from-unconfirmed-http-version	yes	http-version;sync-state	
+8.17-19	CL-32/pins-http-version-through-sync-pagination	yes	http-version	
+8.17-3	CL-32/pins-http-version-on-record-read;CL-32/pins-http-version-through-sync-pagination;CL-32/sends-one-version-field-line-and-none-in-a-trailer;CL-32/pins-http-version-on-every-core-read-operation;CL-32/pins-http-version-on-a-retry-after-a-failure	yes	http-version	
+8.17-6	CL-32/pins-http-version-on-record-read;CL-32/pins-http-version-through-sync-pagination;CL-32/pins-http-version-on-every-core-read-operation;CL-32/pins-http-version-on-a-retry-after-a-failure	yes	http-version	
+8.4-2	CL-12/requests-detail-type-only-after-metadata-establishes-support	yes	request-construction	source-kind
+8.5-10	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant	yes	wrong-issuer	
+8.5-6	8.5-6/metadata-is-obtained-without-version-negotiation	yes	http-version	
+8.5-7	CL-32/version-looking-query-base-does-not-select-the-http-contract	cannot fail		http-version
+8.6-1	CL-15/ignores-list-and-record-response-extensions	yes	sync-state;unknown-members	
+8.L2054d	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant	yes	wrong-issuer	
+8.L2232b	8.L2232-1/client-branches-on-warning-code-not-message-text	cannot fail		interpretation
+8.L2247c	CL-3/continuation-keeps-the-context-of-its-cursor	yes	sync-state	
+8.L2402a	CL-7/unknown-error-code-keeps-http-status-authoritative;CL-7/status-incompatible-code-does-not-override-status;CL-7/unknown-error-code-preserves-bearer-challenge;CL-7/redirect-status-and-location-stay-authoritative;CL-7/retry-after-stays-authoritative	yes	refusal-handling	
+8.L2442b	CL-32/sends-one-version-field-line-and-none-in-a-trailer	yes	http-version	
+8.L2488c	CL-32/refuses-data-from-unconfirmed-http-version	yes	http-version;sync-state	
+C1-1	CL-21/C1-reconciliation-while-holding;CL-21/C1-reconciles-while-only-processor-holds-data	yes	reconciliation	disclosure
+C1-3	CL-21/C1-reacquisition-restarts-attempts-before-use	yes	reconciliation	
+C1-4	CL-21/C1-reacquisition-restarts-attempts-before-use	yes	reconciliation	
+C1a-1	CL-21/C1a-retries-after-repeated-one-hour-outages;CL-21/C1a-retry-after-does-not-exceed-daily-reconciliation	yes	reconciliation	
+C1a-2	CL-21/C1a-sustained-transport-failure-still-reconciles-daily	yes	reconciliation	
+C1a-4	CL-21/C1a-retry-unanswered-query	yes	reconciliation	
+C1a-5	CL-21/C1a-resumed-client-tries-before-ordinary-use	cannot fail		receipts-and-clocks;reconciliation
+C2-1	CL-22/C2-stop-use-on-receipt	yes	erasure-and-retention;receipts-and-clocks	
+C2-4	CL-22/C2-earliest-retention-cutoff-stops-use-before-late-receipt	yes	erasure-and-retention	
+C2-5	CL-22/C2-late-receipt-stops-use-at-once	yes	erasure-and-retention;receipts-and-clocks	
+C2-6	CL-22/C2-outage-late-receipt-stops-use-at-once	yes	erasure-and-retention;receipts-and-clocks	
+C4-1	CL-22/C4-first-receipt-survives-redelivery;CL-22/C6-later-retention-ceiling-does-not-extend-erasure	yes	erasure-and-retention;receipts-and-clocks	
+C4-2	CL-22/C4-first-receipt-survives-redelivery	yes	erasure-and-retention;receipts-and-clocks	
+C4-3	CL-22/C4-received-report-gives-first-receipt	cannot fail		receipts-and-clocks
+C5a-1	CL-23/C5a-restart-older-state;CL-23/C5a-wall-clock-rollback;CL-23/C5a-elapsed-clock-omits-suspension;CL-23/C5a-restart-older-state-erasure-deadline;CL-23/C5a-wall-clock-rollback-erasure-deadline;CL-23/C5a-elapsed-clock-omits-suspension-erasure-deadline	yes	erasure-and-retention;receipts-and-clocks	
+C5a-2	CL-23/C5a-uncertain-deadline-is-treated-as-already-due;CL-23/C5a-overdue-disposal-precedes-use-on-resume	yes	receipts-and-clocks	
+C6-1	CL-6/C6-retention-from-first-acquisition	yes	erasure-and-retention	
+C6-2	CL-22/C4-retention-earlier-than-erasure	yes	erasure-and-retention;receipts-and-clocks	
+C6-3	CL-22/C6-derivative-erasure-after-raw-disposal	yes	erasure-and-retention;receipts-and-clocks	
+C6-4	CL-23/C6-owner-hash-is-identifiable	yes	erasure-and-retention	
+C8-1	CL-24/C8-downstream-absolute-deadlines;CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt;CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt	yes	erasure-and-retention;receipts-and-clocks	disclosure
+C8-2	CL-24/C8-downstream-absolute-deadlines;CL-23/C8-backup-restore-replays-erasure;CL-24/C8-processor-terms-and-recorded-confirmation;CL-24/C8-processor-mixed-derivative-deleted-with-restart-before-receipt;CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt;CL-22/C8-processor-mixed-derivative-regenerated-after-restart	yes	erasure-and-retention;receipts-and-clocks	disclosure
+C8-3	CL-23/C8-backup-restore-replays-erasure	yes	erasure-and-retention;receipts-and-clocks	
+C9-1	CL-23/C9-event-legal-retention;CL-23/C9-unknown-legal-retention;CL-23/C9-retention-record-and-report-allowed;CL-23/C9-retention-record-and-report-legally-prohibited;CL-23/C9-retention-record-and-report-no-current-authentication	yes	erasure-and-retention;receipts-and-clocks	
+C9-2	CL-23/C9-event-legal-retention;CL-23/C9-unknown-legal-retention	yes	erasure-and-retention;receipts-and-clocks	
+C9-3	CL-23/C9-retained-report-carries-event-end	yes	erasure-and-retention;receipts-and-clocks	
+C9-7	CL-23/C9-event-legal-retention;CL-23/C9-unknown-legal-retention	yes	erasure-and-retention;receipts-and-clocks	
+CL-1	CL-1/authorization-request-names-only-the-accepted-source	yes	request-construction	source-kind
+CL-10a	CL-10/tombstone-matches-instance-and-record	yes	sync-state	
+CL-10b	CL-10/tombstone-matches-instance-and-record	yes	sync-state	
+CL-11a	CL-11/empty-results-and-record-misses-stay-query-local	yes	interpretation	
+CL-12	CL-12/requests-detail-type-only-after-metadata-establishes-support	yes	request-construction	source-kind
+CL-13a	CL-13/uninterpretable-grant-prevents-disclosure-request;CL-13/refresh-disclosure-requires-an-interpretable-result;CL-13/multi-grant-disclosure-requires-an-interpretable-grant;CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant;CL-13/disclosure-requests-follow-the-issued-result	yes	grant-scope	
+CL-13b	CL-13/authorization-is-not-inferred-from-token-syntax	yes	grant-scope	
+CL-14	CL-14/accepts-projected-record-against-full-schema	yes	unknown-members	
+CL-15a	CL-15/ignores-list-and-record-response-extensions	yes	sync-state;unknown-members	
+CL-15b	CL-15/ignores-list-and-record-response-extensions	yes	sync-state;unknown-members	
+CL-16a	4.7-10/delivered-evidence-is-not-verification	yes	evidence	
+CL-16b	CL-16/ignores-unknown-evidence-type-and-role	yes	evidence	
+CL-16d	4.7-9/unverifiable-binding-supplies-no-provenance	yes	evidence	
+CL-16f	4.7-10/delivered-evidence-is-not-verification	yes	evidence	
+CL-18	CL-18/unadvertised-permission-not-requested	yes	request-construction	source-kind
+CL-2	CL-2/grant-revocation-stops-further-requests	yes	refusal-handling	
+CL-20a	CL-20/first-use-requires-a-positive-assessment	yes	reconciliation	
+CL-20b	CL-9/before-use-after-token-expiry;CL-9/before-use-after-family-loss;CL-9/before-use-after-grant-revoked	yes	reconciliation	
+CL-21a	CL-21/C1-reconciliation-while-holding	yes	reconciliation	
+CL-21b	CL-21/scheduled-retry-after-grant-revoked	cannot fail		reconciliation
+CL-21c	CL-9/before-use-after-token-expiry;CL-9/before-use-after-family-loss;CL-9/before-use-after-grant-revoked;CL-21/C1a-resumed-client-tries-before-ordinary-use	yes	reconciliation	receipts-and-clocks
+CL-21d	CL-21/C1a-failed-query-does-not-stop-permitted-use	cannot fail		reconciliation
+CL-22a	CL-22/C2-stop-use-on-receipt;CL-22/C2-late-receipt-stops-use-at-once;CL-22/C2-outage-late-receipt-stops-use-at-once	yes	erasure-and-retention;receipts-and-clocks	
+CL-22b	CL-22/regeneration-removes-the-old-derivative	yes	erasure-and-retention	
+CL-22c	CL-22/C4-first-receipt-survives-redelivery	yes	erasure-and-retention;receipts-and-clocks	
+CL-23a	CL-23/C5a-overdue-disposal-precedes-use-on-resume	cannot fail		receipts-and-clocks
+CL-23b	CL-23/C8-backup-restore-replays-erasure;CL-23/C9-event-legal-retention;CL-23/C9-unknown-legal-retention	yes	erasure-and-retention;receipts-and-clocks	
+CL-25a	CL-25/disconnect-offer-states-and-offers-unselected-choices	yes	disconnect	
+CL-25b	CL-25/P4-client-deletion-starts-while-as-unreachable	yes	erasure-and-retention;receipts-and-clocks	
+CL-26a	CL-26/C4-instruction-record-holds-times-parties-and-no-data	yes	receipts-and-clocks	disclosure;erasure-and-retention
+CL-27	CL-27/custom-purpose-request-includes-owner-description	yes	request-construction	source-kind
+CL-28	CL-28/refresh-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-query-goes-to-the-issuer-that-delivered-the-grant;CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant	yes	wrong-issuer	
+CL-29	CL-29/O1-independent-record-blocked;CL-30/O2-independent-summary-blocked;CL-30/O2-independent-score-blocked;CL-30/O2-independent-embedding-blocked;CL-30/O2-independent-shared-link-blocked;CL-30/O2-independent-tool-call-blocked;CL-31/O3-expired-keep-confers-no-disclosure;CL-31/O3-single-use-closed-confers-no-disclosure;CL-31/O3-active-confers-no-disclosure;CL-31/O3-fresh-assessment-confers-no-disclosure;CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure;CL-31/O9-non-identifiability-confers-no-disclosure	cannot fail		disclosure;erasure-and-retention
+CL-30a	CL-30/O2-independent-summary-blocked;CL-30/O2-independent-score-blocked;CL-30/O2-independent-embedding-blocked;CL-30/O2-independent-shared-link-blocked;CL-30/O2-independent-tool-call-blocked	cannot fail		disclosure
+CL-30b	CL-30/O5-independent-reuse-is-not-processor-use	cannot fail		disclosure
+CL-30c	CL-30/O2-independent-summary-blocked;CL-30/O2-independent-score-blocked;CL-30/O2-independent-embedding-blocked;CL-30/O2-independent-shared-link-blocked;CL-30/O2-independent-tool-call-blocked	cannot fail		disclosure
+CL-31a	CL-31/O3-expired-keep-confers-no-disclosure;CL-31/O3-single-use-closed-confers-no-disclosure;CL-31/O3-active-confers-no-disclosure;CL-31/O3-fresh-assessment-confers-no-disclosure;CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure;CL-31/O9-non-identifiability-confers-no-disclosure	cannot fail		disclosure;erasure-and-retention
+CL-31b	CL-31/O10-legal-disclosure-is-limited-and-recorded	yes	disclosure	
+CL-32a	CL-32/pins-http-version-on-record-read;CL-32/rejects-unconfirmed-http-version-on-record-read;CL-32/confirms-only-the-exact-http-version-identifier;CL-32/pins-http-version-through-sync-pagination;CL-32/refuses-data-from-unconfirmed-http-version	yes	http-version;sync-state	
+CL-32b	CL-32/version-looking-query-base-does-not-select-the-http-contract	cannot fail		http-version
+CL-33a	CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure	yes	grant-scope	unknown-members
+CL-33b	CL-33/mandatory-fields-follow-the-issued-grant-before-disclosure;CL-33/required-fields-follow-the-result-and-allow-stored-absence	yes	grant-scope	unknown-members
+CL-3b	CL-3/changes-since-does-not-reuse-next-cursor	yes	sync-state	
+CL-4	CL-4/stores-terminal-next-changes-since	yes	sync-state	
+CL-5a	CL-5/full-resync-after-cursor-expired;CL-5/endpoint-cursor-expiry-also-full-resyncs	yes	sync-state	
+CL-5b	CL-5/beginning-session-replaces-the-stored-copy	yes	sync-state	
+CL-5c	CL-5/sync-record-replaces-fields-and-preserves-null;CL-5/ordinary-read-record-replaces-fields-and-preserves-null	yes	sync-state	
+CL-6b	CL-6/C6-retention-from-first-acquisition	yes	erasure-and-retention	
+CL-7a	CL-7/unknown-error-code-keeps-http-status-authoritative	yes	refusal-handling	
+CL-7b	CL-7/status-incompatible-code-does-not-override-status;CL-7/unknown-error-code-preserves-bearer-challenge	yes	refusal-handling	
+CL-7c	CL-7/status-incompatible-code-does-not-override-status	yes	refusal-handling	
+CL-7d	CL-7/unknown-error-identifiers-do-not-break-parser	yes	refusal-handling	
+CL-8a	CL-8/reads-source-kind-from-grant	yes	source-kind	request-construction
+CL-8b	CL-8/unknown-source-kind-does-not-satisfy-known-kind-policy	yes	source-kind	
+CL-9a	CL-9/later-read-stops-using-invalid-token;CL-9/classification-after-grant-revoked	yes	reconciliation;refusal-handling	
+CL-9b	CL-9/classification-after-token-expiry;CL-9/classification-after-family-loss	yes	reconciliation	
+CL-9c	CL-9/before-use-after-token-expiry;CL-9/before-use-after-family-loss;CL-9/before-use-after-grant-revoked	yes	reconciliation	
+O1-1	CL-29/O1-independent-record-blocked	cannot fail		disclosure
+O10-1	CL-31/O10-legal-disclosure-is-limited-and-recorded;CL-31/O10-legal-disclosure-omits-prohibited-record	yes	disclosure	
+O10-2	CL-31/O10-legal-disclosure-is-limited-and-recorded;CL-31/O10-legal-disclosure-omits-prohibited-record	yes	disclosure	
+O2-1	CL-30/O2-independent-summary-blocked;CL-30/O2-independent-score-blocked;CL-30/O2-independent-embedding-blocked;CL-30/O2-independent-shared-link-blocked;CL-30/O2-independent-tool-call-blocked	cannot fail		disclosure
+O3-1	CL-31/O3-expired-keep-confers-no-disclosure;CL-31/O3-single-use-closed-confers-no-disclosure;CL-31/O3-active-confers-no-disclosure;CL-31/O3-fresh-assessment-confers-no-disclosure	cannot fail		disclosure
+O4-1	CL-31/O4-purpose-claim-and-owner-instruction-confers-no-disclosure	cannot fail		disclosure
+O5-1	CL-30/O5-processor-arrangement-is-not-independent-disclosure	yes	disclosure	
+O5-2	CL-24/C8-downstream-absolute-deadlines	yes	erasure-and-retention	disclosure
+O5-3	CL-30/O5-independent-reuse-is-not-processor-use	cannot fail		disclosure
+O8-1	CL-29/O8-owner-return-respects-use-limits;CL-29/O8-owner-return-respects-retention	cannot fail		disclosure
+O8-2	CL-29/O8-owner-return-respects-use-limits;CL-29/O8-owner-return-respects-retention	cannot fail		disclosure
+O9-1	CL-31/O9-non-identifiability-confers-no-disclosure	cannot fail		disclosure;erasure-and-retention
+P2-3	CL-22/P2-erases-only-withdrawn-child-lineage	yes	erasure-and-retention;receipts-and-clocks	
+P3-3	CL-22/P3-narrower-grant-does-not-relabel-an-old-acquisition	yes	erasure-and-retention;receipts-and-clocks	
+P4-1	CL-25/P4-client-deletion-starts-while-as-unreachable	yes	erasure-and-retention;receipts-and-clocks	
+S10-revocation-21	CL-9/later-read-stops-using-invalid-token	yes	refusal-handling	
+S10-revocation-22	CL-2/grant-revocation-stops-further-requests	yes	refusal-handling	
+S10-revocation-23	CL-9/classification-after-token-expiry	yes	reconciliation	
+S10-revocation-24	CL-9/before-use-after-token-expiry;CL-9/before-use-after-family-loss;CL-9/before-use-after-grant-revoked	yes	reconciliation	
+S12-extensions-3	12.4-3/resource-metadata-unknown-capability-is-ignored;12.4-3/authorization-server-metadata-unknown-capability-is-ignored	yes	unknown-members	http-version;request-construction;source-kind

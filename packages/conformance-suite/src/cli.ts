@@ -83,6 +83,7 @@ import type { HttpTargetConfig } from "./targets/http-target.ts";
 import { httpTargetFromConfig } from "./targets/http-target.ts";
 import { SelfTestAdapter } from "./targets/self-test-adapter.ts";
 import { SelfTestClientAdapter } from "./targets/self-test-client.ts";
+import { clientFaultsFor } from "./targets/self-test-client-faults.ts";
 import { registeredFamilyCaseList } from "./tests/family-registry.ts";
 
 const USAGE = `pdpp-conformance --target <self-test|self-test-client|config.json|module-path> [options]
@@ -118,6 +119,7 @@ Options:
   --target <t>       One of:
                        "self-test"  the suite's bundled in-process stand-ins (former name "reference")
                        "self-test-client"  the suite's own reference client, for the client role
+                       "self-test-client-faulty[:<family>]"  the same client with seeded faults, which the client cases must catch
                        a .json path  an HTTP target config (see README)
                        a module path whose default export returns a TargetAdapter
   --json <path>      Write the machine-readable report to this path.
@@ -219,6 +221,10 @@ async function loadAdapter(target: string): Promise<TargetAdapter> {
   }
   if (target === "self-test-client") {
     return new SelfTestClientAdapter();
+  }
+  const faults = clientFaultsFor(target);
+  if (faults) {
+    return new SelfTestClientAdapter(faults.defects, faults.label);
   }
   // A JSON config describes a real server over HTTP, so pointing the suite at a
   // deployment is a config change rather than a code change.
@@ -620,6 +626,9 @@ function targetConfiguration(target: string): unknown {
   }
   if (target === "self-test-client") {
     return { kind: "self-test-client" };
+  }
+  if (clientFaultsFor(target)) {
+    return { kind: "self-test-client-faulty", target };
   }
   if (target.endsWith(".json")) {
     return { kind: "config", config: readJsonFile(target, "Target configuration") };
