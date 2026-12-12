@@ -17,6 +17,7 @@ import {
 } from "../src/report/page-join.ts";
 import type { AssessmentReport, RecordResult } from "../src/report/record-result.ts";
 import { countRecords } from "../src/report/result.ts";
+import { reason } from "../src/report/verdict.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/index.ts";
 
@@ -79,22 +80,40 @@ test("each report-publisher record takes the suite's own finding on the same pag
   const after = withReportPublisherRecords(before);
   const byId = new Map(after.records.map((row) => [row.record.id, row]));
 
-  for (const { id, ending } of REPORT_PUBLISHER_RECORDS) {
+  for (const { id, ending, caseId, basis } of REPORT_PUBLISHER_RECORDS) {
     const row = byId.get(id);
     assert.ok(row, id);
     if (ending === "maintainers") {
-      assert.equal(row.state, "uncovered", id);
+      assert.deepEqual(
+        row,
+        { record: requirementRecord(id), caseIds: [], state: "uncovered", why: "no-case", text: basis },
+        id
+      );
       continue;
     }
     const finding = findings.get(id);
     assert.ok(finding, `the suite returned no finding for ${id}`);
     assert.equal(shownAs(row), finding.status, id);
-    if (row.state === "selected" && row.verdict !== "pass") {
+    if (row.state === "selected") {
+      // The programme's check over the report decided it, not an observation of the product; the row cites that check.
+      assert.equal(row.evidenceMode, "judged:programme", id);
+      assert.deepEqual(row.caseIds, [caseId], id);
       assert.deepEqual(
-        row.reasons.map(({ text }) => text),
-        [finding.reason],
+        row.reasons,
+        row.verdict === "pass"
+          ? []
+          : [
+              row.verdict === "fail"
+                ? reason.violation(finding.reason)
+                : reason.input("report-evidence", finding.reason),
+            ],
         id
       );
+    } else {
+      // Not applicable because the rule's scenario names only the client role, which this target does not claim.
+      assert.equal(row.state, "not-applicable", id);
+      assert.deepEqual(row.basis, { code: "role:client", role: "client", condition: finding.condition }, id);
+      assert.ok(finding.condition, `${id}: the suite's finding names the Core condition`);
     }
   }
   // The verdict rule's own findings, read independently of the page join's map.
@@ -102,6 +121,8 @@ test("each report-publisher record takes the suite's own finding on the same pag
     assert.equal(findings.get(finding.rule)?.status, finding.status, finding.rule);
   }
   assert.deepEqual(byId.get("RS-14"), product);
+  const clientRow = before.records.find((row) => row.record.id === clientRecord?.id);
+  assert.deepEqual(byId.get(clientRecord?.id ?? ""), clientRow, "the product's own not-applicable row is untouched");
   assert.deepEqual(after.counts, countRecords(after.records));
   assert.deepEqual(withReportPublisherRecords(after).records, after.records, "a second join changes nothing");
 });
@@ -134,4 +155,55 @@ test("a failed report check makes the page's exit code 1 by the suite's own exit
   assert.ok(hdTest1?.state === "selected" && hdTest1.verdict === "fail", JSON.stringify(hdTest1));
   assert.equal(after.exitCode, 1);
   assert.match(pageJoinLines(after).at(-1) ?? "", TOTALS_WITH_ONE_FAIL);
+});
+
+test("a decided row keeps the statement answer it carried", () => {
+  const declaredAnswer = { recordId: "HD-report-2", status: "not-applicable", reason: "example" } as const;
+  const before = olderPage();
+  const records = before.records.map((entry) =>
+    entry.record.id === "HD-report-2" ? { ...entry, declaredAnswer } : entry
+  );
+  const row = withReportPublisherRecords(page(records)).records.find(({ record }) => record.id === "HD-report-2");
+  assert.ok(row?.state === "selected", JSON.stringify(row));
+  assert.deepEqual(row.declaredAnswer, declaredAnswer);
+});
+
+// Every publisher record already decided as a pass (a page the join has nothing left to decide on), beside one product
+// pass: the exit code is then the suite's rule on the statement mismatch alone.
+const settledPage = (statementMismatch: boolean) =>
+  page(
+    [
+      product,
+      ...REPORT_PUBLISHER_RECORDS.map(
+        ({ id }): RecordResult => ({
+          record: requirementRecord(id),
+          caseIds: [],
+          state: "selected",
+          verdict: "pass",
+          reasons: [],
+          evidenceMode: "judged:programme",
+        })
+      ),
+    ],
+    statementMismatch ? { statementMismatch: { assessedRevision: "a", reviewedRevision: "b" } } : {}
+  );
+
+test("the exit code follows the suite's rule: a statement mismatch keeps a passing page at 2", () => {
+  assert.equal(withReportPublisherRecords(settledPage(false)).exitCode, 0);
+  assert.equal(withReportPublisherRecords(settledPage(true)).exitCode, 2);
+  // A failed report check is still 1 with a mismatch: the mismatch never hides a fail.
+  assert.equal(
+    withReportPublisherRecords(
+      page(olderPage().records, { statementMismatch: { assessedRevision: "a", reviewedRevision: "b" } })
+    ).exitCode,
+    1
+  );
+});
+
+test("a publisher record the page cannot decide holds the exit code at 2", () => {
+  // Product rows alone would exit 0, but the page claims the publisher role and decides none of its records.
+  assert.equal(withReportPublisherRecords(page([product])).exitCode, 2);
+  assert.ok(
+    pageJoinLines(page([product])).every((line, k, all) => k === all.length - 1 || line.includes("\tnot-decided\t"))
+  );
 });

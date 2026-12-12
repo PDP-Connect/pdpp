@@ -80,6 +80,8 @@ export interface CapabilityBasis {
 export interface RoleBasis {
   /** `role:data-holder` for a duty on the app, `role:<core role>` for a role the subject does not claim. */
   readonly code: `role:${string}`;
+  /** The record's own Core condition, when a check found that the rule's scenario names no claimed role. */
+  readonly condition?: CoreCondition;
   readonly duty?: OtherPartyDuty;
   readonly role: string;
 }

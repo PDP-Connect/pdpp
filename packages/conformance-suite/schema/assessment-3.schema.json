@@ -575,6 +575,18 @@
           "type": "string",
           "minLength": 1
         },
+        "condition": {
+          "type": "object",
+          "required": ["coreLine", "condition"],
+          "properties": {
+            "coreLine": {
+              "type": "integer"
+            },
+            "condition": {
+              "type": "string"
+            }
+          }
+        },
         "duty": {
           "type": "object",
           "required": [

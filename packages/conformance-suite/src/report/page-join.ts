@@ -6,6 +6,8 @@
 // that role, so the page join decides those records with the suite's own report checks, run over the joined assessment
 // itself. Nothing here judges a report: each verdict is a finding of `inspectReportClassification` or
 // `inspectReportVerdicts`, unchanged. A record the suite has no check for (the maintainers' list) stays uncovered.
+// A decided row takes the finding's status as its verdict without the level fold (`foldLevel`): every report-publisher
+// record is `must` or a normative statement, so the fold would not change one; a `should` or `may` record would need it.
 
 import type { Finding, FindingStatus } from "../publisher/finding.ts";
 import { classificationStatus } from "../publisher/finding.ts";
@@ -45,18 +47,26 @@ export function reportPublisherFindings(report: AssessmentReport): ReadonlyMap<s
   return findings;
 }
 
-function decided(row: RecordResult, finding: Finding, claimed: ReadonlySet<string>): RecordResult {
-  const base = { record: row.record, caseIds: row.caseIds };
+/**
+ * The row as the suite's finding decides it. The verdict is the programme's own check over the report, not an
+ * observation of the product, so its mode is `judged:programme` and it cites the deciding check as its case.
+ */
+function decided(row: RecordResult, finding: Finding, claimed: ReadonlySet<string>, check: string): RecordResult {
+  const base = {
+    record: row.record,
+    caseIds: [check],
+    ...(row.declaredAnswer && { declaredAnswer: row.declaredAnswer }),
+  };
   switch (finding.status) {
     case "pass":
-      return { ...base, state: "selected", verdict: "pass", reasons: [], evidenceMode: "observed" };
+      return { ...base, state: "selected", verdict: "pass", reasons: [], evidenceMode: "judged:programme" };
     case "fail":
       return {
         ...base,
         state: "selected",
         verdict: "fail",
         reasons: [reason.violation(finding.reason)],
-        evidenceMode: "observed",
+        evidenceMode: "judged:programme",
       };
     case "incomplete":
       return {
@@ -64,7 +74,7 @@ function decided(row: RecordResult, finding: Finding, claimed: ReadonlySet<strin
         state: "selected",
         verdict: "not-run",
         reasons: [reason.input("report-evidence", finding.reason)],
-        evidenceMode: "observed",
+        evidenceMode: "judged:programme",
       };
     case "not-applicable": {
       // The check finds the rule's scenario names no claimed role; the basis is that role, as for any unclaimed role.
@@ -74,7 +84,13 @@ function decided(row: RecordResult, finding: Finding, claimed: ReadonlySet<strin
           `${finding.rule}: the suite found it not applicable, but its scenario names no unclaimed role.`
         );
       }
-      return { ...base, state: "not-applicable", basis: { code: `role:${role}`, role } };
+      const condition = finding.condition && { condition: finding.condition };
+      return {
+        ...base,
+        caseIds: row.caseIds,
+        state: "not-applicable",
+        basis: { code: `role:${role}`, role, ...condition },
+      };
     }
     default:
       throw new Error(`${finding.rule}: unknown finding status ${String(finding.status satisfies never)}.`);
@@ -97,17 +113,25 @@ export function withReportPublisherRecords(report: AssessmentReport): Assessment
       return row;
     }
     if (entry.ending === "maintainers") {
-      return { record: row.record, caseIds: row.caseIds, state: "uncovered", why: "no-case", text: entry.basis };
+      return {
+        record: row.record,
+        caseIds: row.caseIds,
+        ...(row.declaredAnswer && { declaredAnswer: row.declaredAnswer }),
+        state: "uncovered",
+        why: "no-case",
+        text: entry.basis,
+      };
     }
     const finding = findings.get(row.record.id);
-    return finding ? decided(row, finding, claimed) : row;
+    return finding && entry.caseId ? decided(row, finding, claimed, entry.caseId) : row;
   });
-  return {
-    ...report,
-    records,
-    counts: countRecords(records),
-    exitCode: assessmentExitCode(report.subject, records, report.statementMismatch),
-  };
+  const exitCode = assessmentExitCode(report.subject, records, report.statementMismatch);
+  // The page claims the report-publisher role, so a publisher record it could not decide keeps the page incomplete.
+  const undecided = REPORT_PUBLISHER_RECORDS.some(({ id }) => {
+    const row = records.find((candidate) => candidate.record.id === id);
+    return outcomeOf(row) === "not-decided";
+  });
+  return { ...report, records, counts: countRecords(records), exitCode: exitCode === 0 && undecided ? 2 : exitCode };
 }
 
 type PageOutcome = FindingStatus | "maintainers" | "not-decided";
