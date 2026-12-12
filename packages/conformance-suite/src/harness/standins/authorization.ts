@@ -1261,7 +1261,7 @@ export function createAuthorizationStandIn(
       const representatives =
         sessions &&
         prepareRepresentatives(sessions, policyAllowsRepresentatives, (session) =>
-          pairwise("grantor", session, fault === "7.4-1" ? client.id : clientId)
+          pairwise("grantor", session, fault === "7.4-1" || fault === "7-1390-10" ? client.id : clientId)
         );
       const authorized = representatives?.authorized ?? true;
       const grantors = representatives?.grantors;

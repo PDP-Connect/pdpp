@@ -19,6 +19,7 @@ import { requirementRecord, requirementRecords } from "../requirements/records/i
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
 import { CLIENT_VIEW_CASE } from "./authorization-family-client-view.ts";
 import { AUTHORIZATION_GRANT_CASES, issue, measureIneligibleStreams } from "./authorization-family-grants.ts";
+import { AUTHORIZATION_REPRESENTATIVE_GRANTOR_CASES } from "./authorization-family-representative-grantors.ts";
 import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import type { Sent } from "./authorization-family-support.ts";
@@ -1289,6 +1290,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   ...AUTHORIZATION_PUSHED_REQUEST_CASES,
   ...AUTHORIZATION_GRANT_CASES,
   ...AUTHORIZATION_ADMISSION_CASES,
+  ...AUTHORIZATION_REPRESENTATIVE_GRANTOR_CASES,
   CLIENT_VIEW_CASE,
 ].map((testCase) => {
   const attributed = judged(testCase);
