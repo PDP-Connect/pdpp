@@ -285,6 +285,14 @@ const afterLoss =
         await fixture.loseHistory?.();
         lost = true;
       },
+      // Since f2c51a972e a deployment with a backup and a restore loses the newest history by restoring an older
+      // backup (loseNewestHistory, lifecycle-durability.ts), so the restore is the loss there.
+      ...(fixture.restoreMain && {
+        restoreMain: async (snapshot: string) => {
+          await fixture.restoreMain?.(snapshot);
+          lost = true;
+        },
+      }),
       ...(refresh && {
         exchangeRefresh: (token: string) =>
           lost ? Promise.resolve(refresh) : (fixture.exchangeRefresh?.(token) as never),
