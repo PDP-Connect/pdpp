@@ -75,6 +75,7 @@ export const LIFECYCLE_PROOFS = [
   ["recovery-does-not-create-or-reopen-data-grant", "recovery-creates-data-grant"],
   ["advance-election-survives-declared-restore-until-original-ending", "lose-advance-election-on-restore"],
   ["immediate-erasure-preserves-advance-election-and-cannot-be-postponed", "reaccept-advance-election"],
+  ["immediate-erasure-deadlines-hold-when-the-system-clock-goes-back", "clock-setback-reopens-erased-grant"],
   ["assessment-computation-uses-latest-acknowledged-event", "decide-from-arrival-state"],
   ["pending-lifecycle-write-rechecks-ordered-authority", "decide-from-arrival-state"],
   ["D1-stale-replica-never-promotes-obsolete-advance-election", "stale-replica-promotes-election"],

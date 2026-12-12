@@ -6892,11 +6892,6 @@ const SECTION_7: readonly ClauseEntry[] = [
     applicability: "always",
     observable: "client-capture",
     partial: {
-      "authorization-server": {
-        scope: "distinct",
-        reason:
-          "Client retry and reconciliation timing in client captures, checked against the client's stated limits.",
-      },
       client: {
         scope: "distinct",
         reason: "Client reconciliation and retry requests timed against the conservative deadline.",
@@ -6905,10 +6900,11 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "CL-23/C5a-uncertain-deadline-is-treated-as-already-due",
       "AS-42/immediate-erasure-preserves-advance-election-and-cannot-be-postponed",
+      "AS-42/immediate-erasure-deadlines-hold-when-the-system-clock-goes-back",
       "AS-43/D5-deletion-date-only-after-authenticated-receipt",
     ],
     gapNote:
-      "The client probe covers a retention deadline that overlaps a conservative time bound. The AS cases read the stop-use deadline as the effective time plus 48 elapsed hours and show a deletion date only from a reported receipt. The AS's own clock uncertainty (skew, rollback, restored state) and the reconciliation and retry limits remain unverified, as do other client limits.",
+      "The client probe covers a retention deadline that overlaps a conservative time bound. The AS cases read the stop-use deadline as the effective time plus 48 elapsed hours, show a deletion date only from a reported receipt, and (isolated control on a throwaway machine) show that setting the AS's system clock back two days, and restarting under it, moves no recorded ending or deadline and does not let the erased grant be read again. Client reconciliation and retry limits remain unverified, as do other client limits.",
   },
   {
     clauseId: "7.14-2",

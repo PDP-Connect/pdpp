@@ -58,7 +58,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
-| authorization-server | 374 | 111 | 238 | 25 |
+| authorization-server | 374 | 112 | 237 | 25 |
 | resource-server | 201 | 27 | 165 | 9 |
 | client | 132 | 44 | 86 | 2 |
 
@@ -2039,7 +2039,7 @@ reports.
 | `7.10-3` | 1512 | SHOULD | review-only | — | The obligation concerns internal state or ordering that a black-box request sequence cannot distinguish from a non-conforming implementation. | — |
 | `7.12-1` | 1528 | SHOULD | review-only | — | — | — |
 | `7.13-1` | 1540 | MAY | review-only | — | The obligation binds how a party holds, uses or disposes of data after delivery, or its internal handling of lifecycle state, which neither the target adapter nor the client fixture observes. | — |
-| `7.14-1` | 1558 | MUST | client-capture | `CL-23/C5a-uncertain-deadline-is-treated-as-already-due`<br>`AS-42/immediate-erasure-preserves-advance-election-and-cannot-be-postponed`<br>`AS-43/D5-deletion-date-only-after-authenticated-receipt` | authorization-server · distinct. Client retry and reconciliation timing in client captures, checked against the client's stated limits.<br>client · distinct. Client reconciliation and retry requests timed against the conservative deadline.<br>The client probe covers a retention deadline that overlaps a conservative time bound. The AS cases read the stop-use deadline as the effective time plus 48 elapsed hours and show a deletion date only from a reported receipt. The AS's own clock uncertainty (skew, rollback, restored state) and the reconciliation and retry limits remain unverified, as do other client limits. | [held-data-clock-bounds](#held-data-clock-bounds) |
+| `7.14-1` | 1558 | MUST | client-capture | `CL-23/C5a-uncertain-deadline-is-treated-as-already-due`<br>`AS-42/immediate-erasure-preserves-advance-election-and-cannot-be-postponed`<br>`AS-42/immediate-erasure-deadlines-hold-when-the-system-clock-goes-back`<br>`AS-43/D5-deletion-date-only-after-authenticated-receipt` | client · distinct. Client reconciliation and retry requests timed against the conservative deadline.<br>The client probe covers a retention deadline that overlaps a conservative time bound. The AS cases read the stop-use deadline as the effective time plus 48 elapsed hours, show a deletion date only from a reported receipt, and (isolated control on a throwaway machine) show that setting the AS's system clock back two days, and restarting under it, moves no recorded ending or deadline and does not let the erased grant be read again. Client reconciliation and retry limits remain unverified, as do other client limits. | [held-data-clock-bounds](#held-data-clock-bounds) |
 | `7.14-4` | 1558 | MUST | client-capture | `CL-23/C5a-uncertain-deadline-is-treated-as-already-due` | — | — |
 | `7.14-5` | 1558 | MUST | adapter-observed | `CL-23/C5a-overdue-disposal-precedes-use-on-resume` | — | — |
 | `7.14-6` | 1558 | MUST | adapter-observed | `CL-23/C5a-uncertain-deadline-is-treated-as-already-due` | — | — |
@@ -3678,7 +3678,7 @@ own evidence record and leaves the automated result unchanged.
 
 **Applicability evidence.** Record clock sources and uncertainty, deadline derivation and which actor enforces each clock bound.
 
-- [`7.14-1` (line 1558)](../../packages/conformance-suite/spec/spec-core.md#held-data-limits) — authorization-server, client
+- [`7.14-1` (line 1558)](../../packages/conformance-suite/spec/spec-core.md#held-data-limits) — client
 - [`7.14-2` (line 1558)](../../packages/conformance-suite/spec/spec-core.md#held-data-limits) — client
 - [`7.14-3` (line 1558)](../../packages/conformance-suite/spec/spec-core.md#held-data-limits) — client
 

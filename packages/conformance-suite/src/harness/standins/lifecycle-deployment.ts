@@ -73,6 +73,7 @@ export type LifecycleDefect =
   | "restore-extends-original-cache"
   | "restore-ignores-read-deadline"
   | "clock-rollback-extends-cache"
+  | "clock-setback-reopens-erased-grant"
   | "honor-late-positive-introspection"
   | "serve-cache-past-sixty-seconds"
   | "cache-ignores-token-exp"
@@ -313,6 +314,8 @@ export function createLifecycleDeployment(
       };
       let rsWallOffsetMs = 0;
       const rsWallTime = () => now + rsWallOffsetMs;
+      // The machine's system clock, as the operator sets it from outside; only the seeded defect reads it.
+      let systemWallOffsetMs = 0;
       const elapsedTime = () => now - started;
       let persistedReader: ReturnType<typeof persistedReaderFixture> | undefined;
       const legacy = {
@@ -404,7 +407,10 @@ export function createLifecycleDeployment(
         );
       const readState = (grant: Grant) => {
         if (grant.ended !== undefined) {
-          return "revoked";
+          // Seeded defect: the ending is judged against the current system clock, so a clock set back reopens the grant.
+          return defect === "clock-setback-reopens-erased-grant" && now + systemWallOffsetMs < grant.ended
+            ? "active"
+            : "revoked";
         }
         if (grant.expiresAt <= now) {
           return "expired";
@@ -811,6 +817,14 @@ export function createLifecycleDeployment(
             return;
           }
           now = time;
+        },
+        systemClock: {
+          async rewindWallBy(milliseconds) {
+            systemWallOffsetMs -= milliseconds;
+          },
+          async sample() {
+            return { wallTimeMs: now + systemWallOffsetMs, elapsedMs: performance.now() };
+          },
         },
         rsClock: {
           async rewindWallBy(milliseconds) {

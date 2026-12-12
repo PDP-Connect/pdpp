@@ -569,6 +569,12 @@ export interface LifecycleFixture {
     options?: RevocationOptions
   ) => Promise<number | null>;
   readonly rsClock?: LifecycleRsClock;
+  /**
+   * The system clock of the whole machine the disposable service runs on, set from outside the product (the operating
+   * system's own clock, as an operator or a faulty time source would set it), never a timer inside the product process.
+   * Same shape as rsClock; `elapsedMs` is a monotonic clock the step does not move. Offered only on a throwaway machine.
+   */
+  readonly systemClock?: LifecycleRsClock;
   securityRevoke?: (grantId: string, reason: string) => Promise<void>;
   /** Independently observe the serving process generation or open store session. */
   servingInstance?: () => Promise<string | null>;
