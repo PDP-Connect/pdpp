@@ -537,6 +537,20 @@ it("the consumed-grant case decides S10-revocation-16 by in-request kills on a s
   const equal = await withBuild(createTarget(), SAME, run);
   assert.equal(legacyOutcomeName(equal.outcome), "pass", legacyDetail(equal));
   assert.match(JSON.stringify(equal), /Isolated control: a throwaway server killed/u);
+  // S10-revocation-16 rolls up this case with the crash-and-retry case: both decide it, so both pass it.
+  const crash = LIFECYCLE_REVOCATION_CASES.find((item) =>
+    item.caseId.endsWith("/P4-revocation-completes-after-durable-request-crash")
+  );
+  assert.ok(crash);
+  const crashed = await withBuild(createTarget(), SAME, (adapter) => runCase(crash, makeContext(adapter, [])));
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const retention = legacyAssertionResults(plan, [crashed, equal])
+    .map(legacyOutcome)
+    .filter((item) => item.caseId.endsWith("@S10-revocation-16"));
+  assert.equal(retention.length, 2);
+  for (const item of retention) {
+    assert.equal(legacyOutcomeName(item.outcome), "pass", JSON.stringify(item));
+  }
   // The consumed grant ends before its delete is recorded: a kill finds it ended with no disposition, so the case fails.
   const early = await withBuild(createTarget("revoke-family-before-recording-disposition"), SAME, run);
   assert.equal(legacyOutcomeName(early.outcome), "fail", legacyDetail(early));

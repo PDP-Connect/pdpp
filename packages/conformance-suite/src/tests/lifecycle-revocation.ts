@@ -793,92 +793,100 @@ const consumedScopeInRequest = lifecycleCase(
   "P4-consumed-grant-delete-survives-in-request-kill",
   "P4. A delete revocation of a consumed grant's token, killed inside the request, leaves the grant untouched or with the request's delete, instruction and receipt time.",
   "adapter-observed",
-  async (fixture, query, deployment) => {
-    const { crashDuringRevocation, restartAfterRevocationCrash, revokeToken } = fixture;
-    if (!(crashDuringRevocation && restartAfterRevocationCrash && revokeToken && fixture.ownerReview)) {
-      return notRun(reason.control("lifecycleDeployment.open.crashDuringRevocation", IN_REQUEST_SEAM));
-    }
-    // Every grant is issued first, so one real wait closes every window.
-    const grants: LifecycleGrantFixture[] = [];
-    for (let issued = 0; issued < CONSUMED_GRANTS; issued += 1) {
-      const grant = await fixture.issue({ accessMode: "single_use", clientAuthentication: "confidential" });
-      if (!grant?.lifecycleAuthentication) {
-        return notRun(
-          reason.fixture(
-            "confidential-single-use-grant-for-consumed-sweep",
-            "A single-use grant of a confidential client with ordinary lifecycle authentication, for each kill point"
-          )
-        );
-      }
-      grants.push(grant);
-    }
-    const closesAt = Math.max(...grants.map(({ tokenExpiresAt }) => tokenExpiresAt));
-    if (closesAt - Date.now() > longestCaseWaitMs()) {
-      return missingLifetime(
-        "accessTokenSeconds",
-        `the single-use access tokens last until ${new Date(closesAt).toISOString()}, longer than the real wait this case may take`
-      );
-    }
-    await fixture.advanceTo(closesAt + 1000);
-    const choseAt = Date.now();
-    const request = {
-      disposition: "delete" as const,
-      reportedAt: choseAt,
-      clientAuthentication: "confidential" as const,
-    };
-    const samples: InRequestSample[] = [];
-    const recorded: Evidence[] = [];
-    const points: number[] = [...IN_REQUEST_KILL_MS];
-    for (let index = 0; index < grants.length; index += 1) {
-      if (index === points.length) {
-        // The coarse points are spent: add points where the commit lies, if no unanswered kill found the delete yet.
-        points.push(...refineKillPoints(samples, grants.length - index));
-        if (index === points.length) break;
-      }
-      const afterMs = points[index] as number;
-      const grant = grants[index] as LifecycleGrantFixture;
-      const consumed = entry(await query(grant), grant);
-      if (!matches(consumed, "window_closed", "permitted")) {
-        return isolatedControl(
-          shortSweep(
-            samples,
-            recorded,
-            judgeInRequestEndedScope,
-            notRun(
+  async (fixture, query, deployment) =>
+    asRetentionRecord(
+      await (async () => {
+        const { crashDuringRevocation, restartAfterRevocationCrash, revokeToken } = fixture;
+        if (!(crashDuringRevocation && restartAfterRevocationCrash && revokeToken && fixture.ownerReview)) {
+          return notRun(reason.control("lifecycleDeployment.open.crashDuringRevocation", IN_REQUEST_SEAM));
+        }
+        // Every grant is issued first, so one real wait closes every window.
+        const grants: LifecycleGrantFixture[] = [];
+        for (let issued = 0; issued < CONSUMED_GRANTS; issued += 1) {
+          const grant = await fixture.issue({ accessMode: "single_use", clientAuthentication: "confidential" });
+          if (!grant?.lifecycleAuthentication) {
+            return notRun(
               reason.fixture(
-                "consumed-single-use-grant",
-                "The single-use grant did not demonstrate consumption and read-window closure."
+                "confidential-single-use-grant-for-consumed-sweep",
+                "A single-use grant of a confidential client with ordinary lifecycle authentication, for each kill point"
               )
-            )
-          )
-        );
-      }
-      await crashDuringRevocation(afterMs);
-      const status = await revokeToken(grant.accessToken, "access_token", request);
-      await restartAfterRevocationCrash();
-      const { value: read, exchanges } = await withExchangeLog(() => query(grant));
-      recorded.push(...exchanges);
-      const found = entry(read, grant);
-      const detail = `read_state ${String(found.read_state)}, held_data ${String(found.held_data)}, ended_at ${String(found.ended_at)} (answer ${status === null ? "cut" : `HTTP ${status}`})`;
-      let state: InRequestSample["state"];
-      if (!decodedLifecycle(found)) {
-        state = "undecoded";
-      } else if (matches(found, "window_closed", "permitted")) {
-        state = "untouched";
-      } else {
-        // Ending the consumed grant is the revocation's own effect (Core 2777), so it may read revoked or still closed.
-        const endedOrClosed =
-          matches(found, "window_closed", "erase") || matches(found, "revoked", "erase", time(found.ended_at));
-        state =
-          endedOrClosed && (await receiptMatches(fixture, grant, choseAt)) ? "complete" : "ended-with-other-values";
-      }
-      samples.push({ afterMs, answered: status !== null, state, detail });
-    }
-    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
-    return isolatedControl(boundToBuild(onRecordedReplies(judgeInRequestEndedScope(samples), recorded), build));
-  },
+            );
+          }
+          grants.push(grant);
+        }
+        const closesAt = Math.max(...grants.map(({ tokenExpiresAt }) => tokenExpiresAt));
+        if (closesAt - Date.now() > longestCaseWaitMs()) {
+          return missingLifetime(
+            "accessTokenSeconds",
+            `the single-use access tokens last until ${new Date(closesAt).toISOString()}, longer than the real wait this case may take`
+          );
+        }
+        await fixture.advanceTo(closesAt + 1000);
+        const choseAt = Date.now();
+        const request = {
+          disposition: "delete" as const,
+          reportedAt: choseAt,
+          clientAuthentication: "confidential" as const,
+        };
+        const samples: InRequestSample[] = [];
+        const recorded: Evidence[] = [];
+        const points: number[] = [...IN_REQUEST_KILL_MS];
+        for (let index = 0; index < grants.length; index += 1) {
+          if (index === points.length) {
+            // The coarse points are spent: add points where the commit lies, if no unanswered kill found the delete yet.
+            points.push(...refineKillPoints(samples, grants.length - index));
+            if (index === points.length) break;
+          }
+          const afterMs = points[index] as number;
+          const grant = grants[index] as LifecycleGrantFixture;
+          const consumed = entry(await query(grant), grant);
+          if (!matches(consumed, "window_closed", "permitted")) {
+            return isolatedControl(
+              shortSweep(
+                samples,
+                recorded,
+                judgeInRequestEndedScope,
+                notRun(
+                  reason.fixture(
+                    "consumed-single-use-grant",
+                    "The single-use grant did not demonstrate consumption and read-window closure."
+                  )
+                )
+              )
+            );
+          }
+          await crashDuringRevocation(afterMs);
+          const status = await revokeToken(grant.accessToken, "access_token", request);
+          await restartAfterRevocationCrash();
+          const { value: read, exchanges } = await withExchangeLog(() => query(grant));
+          recorded.push(...exchanges);
+          const found = entry(read, grant);
+          const detail = `read_state ${String(found.read_state)}, held_data ${String(found.held_data)}, ended_at ${String(found.ended_at)} (answer ${status === null ? "cut" : `HTTP ${status}`})`;
+          let state: InRequestSample["state"];
+          if (!decodedLifecycle(found)) {
+            state = "undecoded";
+          } else if (matches(found, "window_closed", "permitted")) {
+            state = "untouched";
+          } else {
+            // Ending the consumed grant is the revocation's own effect (Core 2777), so it may read revoked or still closed.
+            const endedOrClosed =
+              matches(found, "window_closed", "erase") || matches(found, "revoked", "erase", time(found.ended_at));
+            state =
+              endedOrClosed && (await receiptMatches(fixture, grant, choseAt)) ? "complete" : "ended-with-other-values";
+          }
+          samples.push({ afterMs, answered: status !== null, state, detail });
+        }
+        const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+        return isolatedControl(boundToBuild(onRecordedReplies(judgeInRequestEndedScope(samples), recorded), build));
+      })()
+    ),
   { lifetimes: { accessTokenSeconds: CONSUMED_TOKEN_SECONDS } }
 );
+
+/** The consumed-grant case decides only S10-revocation-16, so its verdict is that record's, as crashRecords names it. */
+function asRetentionRecord(verdict: CaseVerdict): CaseVerdict {
+  return { ...verdict, byRecord: { "S10-revocation-16": verdict } };
+}
 
 /** Fail first, then any verdict short of pass, else one pass carrying both evidences. */
 function both(first: CaseVerdict, second: CaseVerdict): CaseVerdict {
