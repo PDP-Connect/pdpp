@@ -456,6 +456,11 @@ export {
   SOURCE_SIGNED_STATEMENT_DUTIES,
 } from "./source/family-statements.ts";
 /** The authorization-family case helpers a target's own tests drive its family with. */
+export {
+  oauth as authorizationFamilyClient,
+  reviewFrom as authorizationFamilyReview,
+  selection as authorizationFamilySelection,
+} from "./tests/authorization-family-support.ts";
 export type { CapabilityObservations } from "./tests/capability-consistency.ts";
 export { CLIENT_CASES } from "./tests/client.ts";
 /** The client fixture's stream names, as a target's test catalog must name them. */
@@ -466,6 +471,7 @@ export {
   STREAM as CLIENT_FIXTURE_STREAM,
   TARGET_STREAM as CLIENT_FIXTURE_TARGET_STREAM,
 } from "./tests/client-records.ts";
+export { hasDecision } from "./tests/declaration-admission.ts";
 export { FAMILY_CASES } from "./tests/family-registry.ts";
 export { GRANT_LIFECYCLE_CASES } from "./tests/grant-lifecycle.ts";
 export { HELD_DATA_CASES } from "./tests/held-data.ts";
