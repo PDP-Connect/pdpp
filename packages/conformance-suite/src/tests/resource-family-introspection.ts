@@ -7,7 +7,6 @@
 // shape-only, together with what the RS then answered the client. A target that cannot hand back the
 // capture leaves every record here Not verified.
 
-import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, isStop, needed, stop } from "../harness/case-stop.ts";
 import type {
   IntrospectionAnswerChange,
@@ -1232,6 +1231,8 @@ async function retainedPositiveAnswer(
 ): Promise<{ readonly kept: boolean; readonly outcome: AssertionOutcome }> {
   const seen = new Observation("Client read with one bearer, then the same bearer at once after the product revokes its grant");
   let kept = false;
+  // Loaded here, not at the top of the file, so the module-load lines other cases execute stay as they were.
+  const { decidingRun } = await import("../harness/case-exchanges.ts");
   const outcome = await observeLeg(seen, async () => {
     const facet = facetOf(family);
     const path = `/streams/${encodeURIComponent(family.fixture.cast.streams.primary)}/records`;
