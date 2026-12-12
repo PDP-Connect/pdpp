@@ -22,6 +22,7 @@
 // biome-ignore-all lint/suspicious/useIterableCallbackReturn: a port of the shell runners; the style rule is not about behaviour.
 
 import { spawn } from "node:child_process";
+import { stopProcessGroup } from "./process-group.ts";
 import type { LauncherVerb } from "./schemas.ts";
 import { validateLauncherOutput } from "./schemas.ts";
 
@@ -39,7 +40,7 @@ export interface LauncherCall {
   readonly env?: NodeJS.ProcessEnv;
   readonly flags?: readonly string[];
   readonly launcher: string;
-  /** Aborting terminates the verb's process group and waits for the child to close. */
+  /** Aborting terminates the verb's process group and waits for it to be empty. */
   readonly signal?: AbortSignal;
   readonly timeoutMs?: number;
   readonly verb: LauncherVerb;
@@ -61,41 +62,31 @@ export function runLauncher(call: LauncherCall): Promise<Record<string, unknown>
     let stdout = "";
     let stderr = "";
     let failure: string | undefined;
-    let escalation: ReturnType<typeof setTimeout> | undefined;
-    let groupEscalated: Promise<void> | undefined;
-    const signalGroup = (signal: NodeJS.Signals | 0): boolean => {
-      if (child.pid === undefined) {
-        return false;
-      }
-      try {
-        // A verb may spawn a worker that closes or redirects both output pipes.
-        process.kill(-child.pid, signal);
-        return true;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
-          failure ??= error instanceof Error ? error.message : String(error);
-        }
-        return false;
-      }
-    };
+    let stopping = false;
     const terminate = (reason: string) => {
-      if (failure !== undefined) {
+      if (stopping) {
         return;
       }
-      failure = reason;
-      signalGroup("SIGTERM");
-      groupEscalated = new Promise<void>((done) => {
-        escalation = setTimeout(() => {
-          signalGroup("SIGKILL");
-          done();
-        }, TERMINATION_GRACE_MS);
-      });
+      stopping = true;
+      stopWatching();
+      stopProcessGroup(child.pid, TERMINATION_GRACE_MS)
+        .finally(() => {
+          // A worker can keep the pipes open past the cleanup deadline.
+          child.stdout.destroy();
+          child.stderr.destroy();
+          child.unref();
+        })
+        .then(() => reject(new LauncherError(verb, launcher, reason)), reject);
     };
     const timeoutMs = call.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const timer = setTimeout(() => {
       terminate(`no answer within ${timeoutMs} ms`);
     }, timeoutMs);
     const onAbort = () => terminate("interrupted by a signal");
+    const stopWatching = () => {
+      clearTimeout(timer);
+      call.signal?.removeEventListener("abort", onAbort);
+    };
     if (call.signal?.aborted) {
       onAbort();
     } else {
@@ -110,13 +101,11 @@ export function runLauncher(call: LauncherCall): Promise<Record<string, unknown>
     child.on("error", (error) => {
       failure ??= error.message;
     });
-    child.on("close", async (code) => {
-      clearTimeout(timer);
-      call.signal?.removeEventListener("abort", onAbort);
-      if (groupEscalated && signalGroup(0)) {
-        await groupEscalated;
+    child.on("close", (code) => {
+      stopWatching();
+      if (stopping) {
+        return;
       }
-      clearTimeout(escalation);
       if (failure !== undefined) {
         reject(new LauncherError(verb, launcher, failure));
         return;

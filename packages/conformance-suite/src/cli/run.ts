@@ -16,7 +16,7 @@
 // the suite's own CLI against the target with the launcher's environment; always `down` the launcher, also on a
 // signal; write provenance. Exit codes: for one part the suite's (0 complete, 1 a failure, 2 incomplete evidence); with
 // --slots measure-par.sh's join (0 every part measured, 65 void, 70 a part failed); 64 usage or a malformed kit file,
-// 66 test hook in the source, 70 setup failure or a failed `down`, 75 lock held, 129/130/143 a signal.
+// 66 test hook in the source, 70 setup failure, failed down or incomplete cleanup, 75 lock held, 129/130/143 a signal.
 // biome-ignore-all lint/complexity/noExcessiveCognitiveComplexity: a port of the shell runners; the style rule is not about behaviour.
 // biome-ignore-all lint/complexity/noForEach: a port of the shell runners; the style rule is not about behaviour.
 // biome-ignore-all lint/performance/noAwaitInLoops: a port of the shell runners; the style rule is not about behaviour.
@@ -52,6 +52,7 @@ import { LauncherError, runLauncher } from "../kit/launcher.ts";
 import type { Lock } from "../kit/lock.ts";
 import { acquireLock, LockBusyError, LockLostError } from "../kit/lock.ts";
 import { fetchSuite, movePin, PinError } from "../kit/pin.ts";
+import { IncompleteCleanupError, stopProcessGroup } from "../kit/process-group.ts";
 import { KitFileError } from "../kit/schemas.ts";
 import type { PriorResults } from "../kit/shard.ts";
 import { fullGroupFrom, MAX_SLOTS, parseGroupText, splitGroup } from "../kit/shard.ts";
@@ -171,6 +172,7 @@ interface PartOptions {
 }
 
 interface PartResult {
+  readonly incompleteCleanup?: boolean;
   readonly lockLost?: boolean;
   readonly rc: number;
   readonly void: boolean;
@@ -246,6 +248,7 @@ async function runPart(o: PartOptions): Promise<PartResult> {
   let isVoid = false;
   let failure: unknown;
   let downError: string | undefined;
+  const incompleteCleanup: { stage: "up" | "suite" | "down"; error: string }[] = [];
   let unused: string[] = [];
   let ignoredLauncherEnv: string[] = [];
   let adapterModule: { path: string; sha256: string } | undefined;
@@ -297,6 +300,9 @@ async function runPart(o: PartOptions): Promise<PartResult> {
         signal,
       });
     } catch (error) {
+      if (error instanceof IncompleteCleanupError) {
+        incompleteCleanup.push({ stage: "up", error: error.message });
+      }
       // Not run, naming the missing operation: no case ran because the launch ended before the deployment was ready.
       const message = `Not run: no case could run because the launcher's \`up\` did not complete. ${errorText(error)}`;
       writeFileSync(join(o.out, "launch-failed.txt"), `${message}\n`);
@@ -368,16 +374,24 @@ async function runPart(o: PartOptions): Promise<PartResult> {
     }
   } catch (error) {
     failure = error;
+    if (error instanceof IncompleteCleanupError) {
+      incompleteCleanup.push({ stage: "suite", error: error.message });
+    }
   } finally {
     if (launchStarted) {
       try {
         await runLauncher({ launcher: o.launcher, verb: "down", flags: ["--state", state], env: childEnv });
       } catch (error) {
+        if (error instanceof IncompleteCleanupError) {
+          incompleteCleanup.push({ stage: "down", error: error.message });
+        }
         downError = errorText(error);
         process.stderr.write(`${downError}\n`);
       }
     }
-    await lock?.release();
+    if (incompleteCleanup.length === 0) {
+      await lock?.release();
+    }
   }
   if (lock?.signal.aborted) {
     failure = lock.signal.reason;
@@ -391,41 +405,55 @@ async function runPart(o: PartOptions): Promise<PartResult> {
   if (interrupted !== undefined) {
     rc = interrupted;
   }
-  const suiteHead = spawnSync("git", ["-C", dirname(SUITE_CLI), "rev-parse", "HEAD"], { encoding: "utf8" });
-  writeFileSync(
-    join(o.out, "provenance.json"),
-    `${JSON.stringify(
-      {
-        suite: { commit: suiteHead.status === 0 ? suiteHead.stdout.trim() : null },
-        launcher: {
-          path: o.launcher,
-          // What the launcher said about itself. Context, never evidence.
-          servingInstance: { origin: "kit-supplied", value: up?.servingInstance ?? null },
-          down: downError ? { ok: false, error: downError } : { ok: launchStarted ? true : null },
-        },
-        kit: {
-          unusedParts: unused,
-          ignoredLauncherEnv,
-          droppedParentEnv,
-          adapterModule: adapterModule ?? null,
-          statementsSubjectSha256:
-            o.statementsDir && existsSync(join(o.statementsDir, "subject.json"))
-              ? sha256File(join(o.statementsDir, "subject.json"))
-              : null,
-        },
-        interruptedBySignalCode: interrupted ?? null,
-        failure: failure === undefined ? null : errorText(failure),
-        node: process.version,
-        exitCode: rc,
-      },
-      null,
-      2
-    )}\n`
-  );
-  if (failure !== undefined) {
-    throw failure;
+  const cleanupFailed = incompleteCleanup.length > 0;
+  if (cleanupFailed) {
+    rc = 70;
   }
-  return { rc, void: isVoid, wallSeconds: Math.round((Date.now() - started) / 1000) };
+  try {
+    const suiteHead = spawnSync("git", ["-C", dirname(SUITE_CLI), "rev-parse", "HEAD"], { encoding: "utf8" });
+    writeFileSync(
+      join(o.out, "provenance.json"),
+      `${JSON.stringify(
+        {
+          suite: { commit: suiteHead.status === 0 ? suiteHead.stdout.trim() : null },
+          launcher: {
+            path: o.launcher,
+            // What the launcher said about itself. Context, never evidence.
+            servingInstance: { origin: "kit-supplied", value: up?.servingInstance ?? null },
+            down: downError ? { ok: false, error: downError } : { ok: launchStarted ? true : null },
+          },
+          kit: {
+            unusedParts: unused,
+            ignoredLauncherEnv,
+            droppedParentEnv,
+            adapterModule: adapterModule ?? null,
+            statementsSubjectSha256:
+              o.statementsDir && existsSync(join(o.statementsDir, "subject.json"))
+                ? sha256File(join(o.statementsDir, "subject.json"))
+                : null,
+          },
+          interruptedBySignalCode: interrupted ?? null,
+          failure: failure === undefined ? null : errorText(failure),
+          ...(cleanupFailed ? { incompleteCleanup } : {}),
+          node: process.version,
+          exitCode: rc,
+        },
+        null,
+        2
+      )}\n`
+    );
+  } finally {
+    if (cleanupFailed) {
+      await lock?.release();
+    }
+  }
+  if (failure !== undefined) {
+    if (!cleanupFailed) {
+      throw failure;
+    }
+    process.stderr.write(`${errorText(failure)}\n`);
+  }
+  return { incompleteCleanup: cleanupFailed, rc, void: isVoid, wallSeconds: Math.round((Date.now() - started) / 1000) };
 }
 
 /** The suite's own CLI as a child, in the suite's directory so no stray pics.yaml or pixit.yaml in the caller's is read. */
@@ -435,16 +463,23 @@ function runSuiteChild(
   out: string,
   abortSignal: AbortSignal
 ): Promise<number> {
-  return new Promise<number>((done) => {
+  return new Promise<number>((done, reject) => {
     const child = spawn(process.execPath, [...args], {
       cwd: SUITE_ROOT,
+      detached: true,
       env,
       stdio: ["ignore", openLog(join(out, "suite.stdout")), openLog(join(out, "suite.stderr"))],
     });
-    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    let stopping = false;
     const stopChild = () => {
-      child.kill("SIGTERM");
-      killTimer = setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
+      stopping = true;
+      stopProcessGroup(child.pid, KILL_GRACE_MS).then(
+        () => done(128),
+        (error: unknown) => {
+          child.unref();
+          reject(error);
+        }
+      );
     };
     if (abortSignal.aborted) {
       stopChild();
@@ -452,11 +487,16 @@ function runSuiteChild(
       abortSignal.addEventListener("abort", stopChild, { once: true });
     }
     child.on("close", (code, signal) => {
-      clearTimeout(killTimer);
       abortSignal.removeEventListener("abort", stopChild);
-      done(code ?? (signal ? 128 : 1));
+      if (!stopping) {
+        done(code ?? (signal ? 128 : 1));
+      }
     });
-    child.on("error", () => done(70));
+    child.on("error", () => {
+      if (!stopping) {
+        done(70);
+      }
+    });
   });
 }
 
@@ -626,7 +666,10 @@ async function runCommand(argv: readonly string[]): Promise<number> {
       ...(group ? { cases: group } : {}),
     });
     process.stderr.write(`Reports in ${out} (exit ${result.rc})\n`);
-    return result.void ? 65 : result.rc;
+    if (result.incompleteCleanup) {
+      return 70;
+    }
+    return interrupted ?? (result.void ? 65 : result.rc);
   }
 
   const ids = v.full ? fullGroupFrom(before?.value) : parseGroupText(readFileSync(group as string, "utf8"));
@@ -679,6 +722,9 @@ async function runCommand(argv: readonly string[]): Promise<number> {
   const results = await Promise.all(running);
   const wall = Math.round((Date.now() - started) / 1000);
   const joined = joinSlots(out, parts, results, wall, before?.value, slots);
+  if (results.some((result) => result.incompleteCleanup)) {
+    return 70;
+  }
   return interrupted ?? (results.some((result) => result.lockLost) ? 75 : joined);
 }
 
@@ -831,8 +877,7 @@ export async function runKitCommand(argv: readonly string[]): Promise<number> {
     if (name === "pin") {
       return pinCommand(rest);
     }
-    const code = await runCommand(rest);
-    return interrupted ?? code;
+    return await runCommand(rest);
   } catch (error) {
     if (interrupted !== undefined && !(error instanceof UsageError)) {
       process.stderr.write(`${errorText(error)}\n`);

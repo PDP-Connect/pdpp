@@ -371,6 +371,108 @@ test("down waits for interrupted up and its grandchild to stop", { timeout: 20_0
   }
 });
 
+async function interruptWithGroupProbe(groupEmpties: boolean) {
+  const dir = scratch();
+  const log = join(dir, "calls.log");
+  const lock = join(dir, "lock");
+  const out = join(dir, "out");
+  const probe = join(dir, "probe.cjs");
+  // This models a surviving group member after SIGKILL without relying on kernel exit timing.
+  // Only the outer CLI uses the preload. The launcher's actual signals still go to the OS.
+  writeFileSync(
+    probe,
+    `
+    const { appendFileSync } = require("node:fs");
+    const { spawnSync } = require("node:child_process");
+    const kill = process.kill;
+    let group;
+    let killed = false;
+    let checked = false;
+    process.kill = (pid, signal) => {
+      if (pid < 0 && signal === "SIGTERM" && group === undefined) group = pid;
+      if (pid === group && signal === "SIGKILL") {
+        killed = true;
+        appendFileSync(${JSON.stringify(log)}, "SIGKILL\\n");
+        try {
+          return kill(pid, signal);
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+          return true;
+        }
+      }
+      if (pid === group && signal === 0) {
+        if (!killed) return true;
+        if (checked && ${groupEmpties}) {
+          appendFileSync(${JSON.stringify(log)}, "empty\\n");
+          throw Object.assign(new Error("no such process group"), { code: "ESRCH" });
+        }
+        if (!checked) {
+          const status = spawnSync("flock", ["-n", ${JSON.stringify(lock)}, "true"]).status;
+          appendFileSync(${JSON.stringify(log)}, "populated, lock contender exit " + status + "\\n");
+          checked = true;
+        }
+        return true;
+      }
+      return kill(pid, signal);
+    };
+    `
+  );
+  const launcher = executable(
+    join(dir, "launch"),
+    `#!/usr/bin/env node
+    const { appendFileSync } = require("node:fs");
+    const { spawnSync } = require("node:child_process");
+    const log = ${JSON.stringify(log)};
+    if (process.argv[2] === "down") {
+      const status = spawnSync("flock", ["-n", ${JSON.stringify(lock)}, "true"]).status;
+      appendFileSync(log, "down, lock contender exit " + status + "\\n");
+      console.log('{"state":"stopped"}');
+    } else {
+      appendFileSync(log, "up\\n");
+      setTimeout(() => process.exit(0), 8000);
+    }
+    `
+  );
+  const args = launcherArgs(out, ["--lock", lock]);
+  args[2] = launcher;
+  const child = spawn(process.execPath, [...process.execArgv, "--require", probe, cli, ...args], { stdio: "ignore" });
+  const closed = once(child, "close");
+  await waitForLog(log, /^up$/mu);
+  child.kill("SIGTERM");
+  const exit = await closed;
+  const lines = readFileSync(log, "utf8").trim().split("\n");
+  const provenance = JSON.parse(readFileSync(join(out, "provenance.json"), "utf8"));
+  assert.equal(spawnSync("flock", ["-n", lock, "true"]).status, 0);
+  return { exit, lines, provenance };
+}
+
+test("down and lock release wait for the interrupted up group to empty after SIGKILL", {
+  timeout: 25_000,
+}, async () => {
+  const { exit, lines } = await interruptWithGroupProbe(true);
+  assert.deepEqual(exit, [143, null]);
+  assert.deepEqual(lines, [
+    "up",
+    "SIGKILL",
+    "populated, lock contender exit 1",
+    "empty",
+    "down, lock contender exit 1",
+  ]);
+});
+
+test("a group still populated at the cleanup deadline records incomplete cleanup and exits 70", {
+  timeout: 25_000,
+}, async () => {
+  const { exit, lines, provenance } = await interruptWithGroupProbe(false);
+  assert.deepEqual(exit, [70, null]);
+  assert.deepEqual(lines, ["up", "SIGKILL", "populated, lock contender exit 1", "down, lock contender exit 1"]);
+  assert.equal(provenance.exitCode, 70);
+  assert.equal(provenance.interruptedBySignalCode, 143);
+  assert.equal(provenance.launcher.down.ok, true);
+  assert.equal(provenance.incompleteCleanup[0].stage, "up");
+  assert.match(provenance.incompleteCleanup[0].error, /still be populated.*10000 ms/u);
+});
+
 test("the run exits 75 and tears down when the lock holder dies", { timeout: 20_000 }, async () => {
   const dir = scratch();
   const log = join(dir, "calls.log");
