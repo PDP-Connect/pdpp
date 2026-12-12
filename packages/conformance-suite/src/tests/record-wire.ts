@@ -281,7 +281,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
     caseId: "RS-23/client-resource-ref-resolves-or-redacts-in-place",
     requirementId: "RS-23",
     assertion:
-      "A stored same-source resource_ref resolves with the target instance only when the same client grant can disclose the target.",
+      "A stored same-source resource_ref resolves with the target instance only when the same client grant can disclose the target. Restricted grants are measured on the instance, resources, time and key axes; key access is measured by a grant without the target stream (Core 402, 1188, 589).",
     async run({ adapter, path }) {
       const fixture = await adapter.resourceReferenceFixture?.();
       if (!fixture?.restricted.length) {
@@ -364,7 +364,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
         return notRun(
           reason.fixture(
             "restricted-target-axes",
-            `Measured: ${TARGET_CONSTRAINT_AXES.filter((axis) => measured.has(axis)).join(", ") || "none"}. Supply a restricted grant for each of: ${missing.join(", ")}.`
+            `Measured: ${TARGET_CONSTRAINT_AXES.filter((axis) => measured.has(axis)).join(", ") || "none"}. Supply a restricted grant for each of: ${missing.join(", ")}. Key access is measured by a grant without the target stream (Core 402, 1188, 589).`
           ),
           evidence
         );

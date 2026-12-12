@@ -2110,6 +2110,7 @@ describe("Core record evidence, references and freshness wire controls", () => {
     );
     assert.equal(legacyOutcomeName(partial.outcome), "not-verified", legacyDetail(partial));
     assert.match(legacyDetail(partial), /Measured: time\. Supply a restricted grant for each of: instance, resources, key\./);
+    assert.match(legacyDetail(partial), /Key access is measured by a grant without the target stream \(Core 402, 1188, 589\)\./);
     // Core 402 and 1188: a grant without access to the target's key is a grant without the target stream.
     const byStream = {
       ...fixture,
