@@ -133,7 +133,12 @@ test("a legacy member named by the mapping performs the operation when no bindin
     { action: "end", subject: "grant-1", disposition: "keep" },
     { adapter, legacy }
   );
-  assert.deepEqual(outcome, { outcome: "observed", source: "legacy", observation: { changed: true } });
+  assert.deepEqual(outcome, {
+    outcome: "observed",
+    origin: "kit-supplied",
+    source: "legacy",
+    observation: { changed: true },
+  });
   assert.deepEqual(revoked, ["grant-1"]);
 });
 
@@ -225,7 +230,12 @@ test("the migrated clock advance reaches the binding with the absolute instant a
     { action: "advance", untilMs: 50_000 },
     { adapter: noAdapter, bindings, legacy: [] }
   );
-  assert.deepEqual(outcome, { outcome: "observed", source: "binding", observation: { effectiveTime: "50000" } });
+  assert.deepEqual(outcome, {
+    outcome: "observed",
+    origin: "kit-supplied",
+    source: "binding",
+    observation: { effectiveTime: "50000" },
+  });
   assert.deepEqual(requested, [50_000]);
 });
 

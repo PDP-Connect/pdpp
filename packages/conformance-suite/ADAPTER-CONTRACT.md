@@ -145,6 +145,44 @@ Removed from v1: `ControlBindingV1` `kind: "binding"` for deciding observations,
 (`src/controls/perform.ts`). During migration both stay, and every value they return is tagged `kit-supplied`
 (section 5.2). Added: no new operation.
 
+### 3.4 Controls v1 today: which observations could decide, and what each becomes
+
+`performControl` returns whatever the binding's code returned (`src/controls/perform.ts`, the `declared` and case
+binding branches): no product response has to be captured. From this change every `observed` outcome carries
+`origin: "kit-supplied"` (code, same file), and any evidence row built from it must carry that tag, which the result
+builder refuses as deciding evidence. The rule at this point: a binding may make the product act (start, restart,
+restore, seed through the producer path, drive the app); a value that decides a result comes from an exchange the
+suite captured with the product; a binding's returned observation is a go signal at most.
+
+Seven call sites use `performControl` at `9d66d51a43`, and each uses the observation only as a go signal; the deciding
+evidence is a later product read:
+
+| Call site | Operation | What the observation gates | What decides |
+| --- | --- | --- | --- |
+| `src/tests/lifecycle-case.ts:157` | `restart` | `state === "ready"`; the case's own fallback binding returns `{ state: "ready", persistedState: true }` after `restoreMain` | later history reads through `LifecycleFixture` members (kit-supplied today; section 5.3, B11) |
+| `src/tests/owner-lifecycle-durability.ts:79`, `owner-lifecycle-restore.ts:169`, `:495` | `restart` | `state === "ready"` | same |
+| `src/tests/field-refusal.ts:381` | `declare` revise | the binding returned | the product's stream metadata, read by the case (`readCurrentSchema`) |
+| `src/tests/authorization-family-admission.ts:1085` | `declare` set-owner-eligibility | the binding returned | the product's answers to the requests the case sent |
+| `src/tests/peer-as-reads.ts:40` | `peers` bind | `bound` | requests arriving at the suite's peer and the RS answers |
+
+The other operations are reached today through legacy `TargetAdapter` and fixture members, not through
+`performControl`. Their v1 observation fields are shaped like deciding evidence, and in v2 the suite produces each from
+its own capture; the kit's value is never read for it:
+
+| v1 observation field | Could decide today if a case read it | v2: produced by the suite from |
+| --- | --- | --- |
+| `deployment` `identity`, `roles`, `topology`, `components` | role and topology conditions | the product's discovery documents (RFC 8414, RFC 9728) and the role manifest; launcher output is context only |
+| `deployment` `state`, `restart` `state`, `persistedState` | "back in service", "state kept" | a suite read of discovery and of a record or grant created before the restart |
+| `clients` `registered`, `method` | client registration duties | the captured registration response or the AS's answer to the client's first request |
+| `identities` `assignedSubject` | subject and pairwise duties | the captured token or introspection response |
+| `declare` `observedDeclaration`, `eligibility` | declaration and eligibility duties | the captured `declarationRead` response or Core stream metadata; eligibility from the product's answer to a request |
+| `seed` `state`, `receipt` | record presence, collection receipts | the captured ingest or completion response and a Core read-back |
+| `owner-review` `html`, `image`, `receipt` | every owner-facing wording duty | the suite's page driver capture of the page (HTML, image, requests) |
+| `lifecycle` `changed`, `endingView`, `receipt` | ending, erasure and receipt duties | the captured route response or page; then a Core read-back of the token or grant |
+| `clock` `effectiveTime`, `lifetimes` | timing duties | nothing: lifetimes are answers and real time is measured by the suite (P7) |
+| `peers` `bound` | peer reachability | requests the suite's peer received |
+| `app-driver` `displayed`, `stored` | client display and custody duties | the suite's browser capture of the app and the client's requests to the suite's fixture AS and RS |
+
 ## 4. What the suite owns
 
 Everything not in section 2: the request builders (OAuth, PKCE, PAR, introspection, revocation), the Core route reads,
@@ -191,7 +229,10 @@ A fail is not refused: a kit gains nothing by making its own product fail, and a
 that owns the kit. An untagged row is not refused by the builder (every row is untagged until 5.2 lands); promotion
 check P1 refuses a promoted test with an untagged deciding row.
 
-### 5.2 Who sets the tag (specification; not in this change)
+### 5.2 Who sets the tag
+
+Done in this change: `performControl` tags every `observed` outcome `kit-supplied` (section 3.4), and the result
+builder refuses a pass with a `kit-supplied` deciding row (5.1). The rest is specification.
 
 The tag must be set where a value crosses the boundary, never by the case author. Two constructors in the harness,
 and no other way to build a row:
@@ -203,8 +244,8 @@ and no other way to build a row:
    member call (name, arguments digest, returned value digest) in the control-call trail
    (`src/harness/control-calls.ts`) and any evidence row built from a returned value is `kit-supplied`.
 
-This touches the recorder, `perform.ts`, `control-calls.ts`, `plan.ts` (`capturedEvidence`) and every family's
-evidence builder, so it is written here as a specification, not done in the result-builder change.
+The remaining work touches the recorder, `control-calls.ts`, `plan.ts` (`capturedEvidence`) and every family's
+evidence builder, so it is written here as a specification, not done in this change.
 
 ### 5.3 The audited cases
 
@@ -255,34 +296,89 @@ overturned; P2 or P3 refuses them.
 3. Promotion refuses a test whose deciding rows are untagged or lack a product capture (P1), so an untagged legacy path
    cannot be promoted.
 
-## 6. A product with no throwaway instance
+## 6. A product with no throwaway instance (hosted products)
 
-Some products can be assessed only as a running deployment: a hosted service, a staging environment the team cannot
-reset, or an instance with real owners. Then the launcher verbs `reset`, `restart`, `backup`, `restore` and clock
-lifetimes at boot are unavailable.
+This contract adopts `HOSTED-PRODUCT-PATH.md` (branch `after/hosted-path-1212`, `f0834681`) as the path for a product
+that cannot give the suite a throwaway instance: its two instance kinds (`staging`, `production-test-tenant`), its
+no-real-data rule and synthetic-namespace statement, its per-control routes, its proposed marks and its tiers. Where
+that document and this section disagree, this section governs; the five amendments below fix the P1 findings of its
+review (`after-vana/results/av-review-hosted-muse-1212.md`). One contract then governs both paths: the kit's six
+categories and the provenance rule are the same, and only the launcher verbs a product can offer differ.
 
-What the leaders do:
+What the leaders do. OpenID tests a running deployment: it has no reset, restart or clock control, the implementer
+registers clients by hand and uses a unique alias per plan, and pages the script cannot drive are queued for the tester
+(the "blue box" instructions). Kubernetes tests the real cluster: disruptive tests are skipped outside
+`certified-conformance` mode, and a certified run may not skip any test. Inferno has the tester act by hand (revoke a
+token) and then checks the result automatically, behind a wait modal with a 300 s default.
 
-- OpenID tests a running deployment. It has no reset, restart or clock control. The implementer registers clients by
-  hand and gives each test plan a unique alias so runs do not interfere. Pages the browser script cannot drive are
-  queued for the tester, and screenshots the tester uploads give a REVIEW result, which certification accepts.
-- Kubernetes tests the real cluster. Disruptive tests are skipped outside `certified-conformance` mode, and a
-  certified run may not skip any test. There is no statement path: a cluster that cannot run a test cannot certify.
+### 6.1 Amendments to HOSTED-PRODUCT-PATH.md
 
-PDPP copies both, in this order:
+**H1. A binding is not observed evidence** (replaces its section 4 "Binding ... is observed evidence. It works
+today"). A binding's return is `kit-supplied` (section 3.4, code). A binding or a tester step may make the hosted
+product act; the pass rests on what the suite then captures. "Works today" is true only for `restart`, `declare` and
+`peers`, the three operations wired through `performControl` (section 3.4); every other row works today, if at all,
+through legacy `TargetAdapter` members, which are `kit-supplied` too.
 
-1. Ordinary cases run unchanged: they need only config, routes and the browser script. The suite uses fresh
-   synthetic owners, clients and sources per case (OpenID alias rule) and never touches another owner's data.
-2. `restart` and `restore` become tester steps: the suite prints the step ("restart the deployment, keeping its
-   state"), the operator does it, and the suite resumes by re-reading discovery and the product's own state through
-   routes. What the suite captures after the step is a product capture; the step itself is a statement row.
-3. `reset` is replaced by fresh fixtures per case; a duty that needs a clean store is Not run naming `reset`.
-4. Clock: only real waiting with declared short lifetimes. A lifetime longer than the run's time limit leaves the case
-   Not run naming `lifetimes` (P7: never a moved clock).
-5. Fault and internal-state duties are signed statements bound to their rule ids (P4, P5). Such a rule is a
-   statement row, not a pass, and the report says so.
-6. A no-throwaway report cannot be a full claim while any rule is Not run for a missing verb (Kubernetes: no skips in
-   a certified run). It can be published as a partial report listing those rules.
+**H2. Every control has a mandatory suite read-back** (fixes the rows where a pass could rest on applicant-supplied
+material). After the binding or the awaited tester step, the suite reads the product itself, and only that read can
+decide:
+
+| Control | Mandatory read-back by the suite | Without it |
+| --- | --- | --- |
+| `deployment` | discovery documents (RFC 8414, RFC 9728) of the named endpoint, captured raw; the role manifest is reviewed, not trusted | role and topology conditions Not run |
+| `clients` | the AS's answer to the client's first authorization request | Not run naming `clients` |
+| `identities` | the token or introspection response naming the subject | Not run naming `identities` |
+| `declare` | `declarationRead` route or Core stream metadata | Not run naming `declare` |
+| `seed` | Core record read of the seeded ids | Not run naming `seed` |
+| `owner-review` | the suite's own page capture (page driver or the tester's browser proxied through the suite's recording proxy); a screenshot the applicant uploads is a review row (P6), never a pass | Not run naming `owner-review` |
+| `lifecycle` | the captured route response, then a Core read of the token or grant | Not run naming `lifecycle` |
+| `restart` | discovery, then a read of a record or grant created before the restart | Not run naming `restart` |
+| `clock` | none: real time measured by the suite | see H3 |
+| `peers` | requests arriving at the suite's peer | Not run naming `peers` |
+| `app-driver` | the client's requests to the suite's fixture AS and RS, and the suite's capture of the app | Not run naming `app-driver` |
+
+**H3. A lifetime too long to wait for is Not run, not attested** (replaces its clock row). A statement "never covers a
+required executable observation" (`src/report/attestation.ts`, lines 5-8), and a real-lifetime case returns Not run
+when the lifetime is not short enough. Such a record is Not run naming `lifetimes.<name>` (`src/tests/real-lifetime.ts`, line 48), and blocks Registered (admissions
+item 6a), unless the catalogue already gives that rule a statement slot.
+
+**H4. Environment marks are enforced, so Tier 1 is not "no change"** (replaces its section 5 Tier 1 claim). The
+environment kind, tenant id and build are required report fields, and admissions checks them: present; consistent with
+the captured discovery documents (the endpoint tested is the endpoint named); `staging` never registered under a
+production label. This is a report and admissions change even if the Governance text is untouched; it is not built.
+The per-control mode (`binding`, `awaited-tester-step`, `not-run`) needs tester steps logged in the control-call trail,
+which they are not today (`src/harness/control-calls.ts` logs bindings only).
+
+**H5. Awaited tester step, specified** (fixes the underspecified step the review flagged with H2). The suite pauses
+with the step's text, a single-use go signal bound to case id and pending request id, and a timeout (Inferno's
+300 s default); on the signal it performs H2's read-back. A timeout is Not run naming the operation. The person's
+confirmation is never evidence.
+
+Also adopted from the review: the departures D1, D2, D4, D5 and D7 of that document follow a leader and depart only
+from a current PDPP rule, and are relabelled so; D3 (restart in an applicant-run suite) stays a departure, with
+Kubernetes' disruptive tests as the nearest leader. Its pre-run tenant check must cover grants, clients and
+declarations as well as records.
+
+### 6.2 What changes for the kit
+
+1. Answers, config, script, statements and expected results are the same files. The launcher offers fewer verbs; each
+   missing verb is a tester step under H5 or Not run.
+2. `reset` is a fresh tenant per run where the product can create one; otherwise every case that needs a clean store
+   is Not run naming `reset`.
+3. Fault and internal-state duties are signed statements bound to their rule ids (P4, P5), shown as attested.
+4. A hosted report with any required record Not run gets no register status (admissions item 6a; Kubernetes: no skips
+   in a certified run). It can be published as a report with those records Not run.
+
+### 6.3 Open item: reproduction of a hosted run
+
+Not solved here. Admissions checks that a submission is consistent, not that a run happened:
+`reproducedReportSha256` is digest equality of submitted bytes and `reproductionVerified` an intake flag
+(`src/report/admissions.ts`, lines 549-557), and subject pins are supplied values compared with other supplied values
+(`src/report/subject.ts`, lines 141-168), so `matches-supplied-production` can be produced by supplying the same digests
+twice, and a fabricated evidence pack from a conformance-only build passes every named check. Candidate mitigations,
+none decided: a maintainer-issued run nonce bound into the evidence; the suite capturing the endpoint's discovery and
+version responses raw, binding endpoint and build to the run; a freshness window and re-registration on material
+change. Until one lands, Registered for a hosted run rests on the applicant's honesty, and the register should say so.
 
 ## 7. Versioning
 
