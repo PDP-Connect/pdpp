@@ -137,6 +137,32 @@ async function readHistory(fixture: OwnerLifecycleFixture) {
 const holds = (pending: readonly PendingAction[], grantId: string, kind: string) =>
   pending.find((action) => action.kind === kind && action.grants.includes(grantId));
 
+/**
+ * D4-4, "shows pending": the owner's review (the adapter's reading) and the product's own history listing, read raw
+ * after the review, must both hold each accepted request as pending. A review stage the listing does not back is the
+ * adapter's word only; the listing is the product's.
+ */
+export function judgeShownPending(
+  stages: readonly (string | undefined)[],
+  listed: { readonly status: number; readonly current: unknown; readonly pending: readonly PendingAction[] },
+  requests: readonly { readonly grantId: string; readonly kind: string }[]
+): AssertionOutcome {
+  if (!stages.every((stage) => stage === "pending")) {
+    return fail(`The owner's review did not show each request as pending (stages: ${stages.map(String).join(", ")}).`);
+  }
+  if (listed.status !== 200) {
+    return undecided(`The owner's history route answered HTTP ${listed.status} when read after the review.`);
+  }
+  const missing = requests.filter(({ grantId, kind }) => !holds(listed.pending, grantId, kind));
+  return missing.length > 0
+    ? fail(
+        `The owner's review showed each request as pending, but the owner's history route did not list ${missing.length} of them as pending actions.`
+      )
+    : pass(
+        `The owner's review showed each of the ${requests.length} requests as pending, and the owner's history route, read after the review, listed each as a pending action.`
+      );
+}
+
 /** The first answer for a grant once the owner has re-established the history; a 503 is no answer yet. */
 async function firstAnswer(query: Query, grant: OwnerLifecycleGrant) {
   const deadline = Date.now() + 30_000;
@@ -209,15 +235,25 @@ const unavailableHistory = ownerFixtureCase(
             )
           : undecided("The owner's history route did not list each accepted request as a pending action.");
 
-    // Shown to the owner as recorded and pending, and the lifecycle answer meanwhile is the fail-closed 503.
+    // Shown to the owner as recorded and pending (the review and the product's own listing), and the lifecycle answer
+    // meanwhile is the fail-closed 503.
     const review = await ownerReview("erasure", grants.map(({ grantId }) => grantId));
     const stages = grants.map((grant) => review.grants.find((row) => row.grantId === grant.grantId)?.stage);
+    const listed = await readHistory(fixture);
+    const listing = judgeShownPending(stages, listed, [
+      { grantId: ending.grantId, kind: "end" },
+      { grantId: deleting.grantId, kind: "end" },
+      { grantId: erasing.grantId, kind: "erasure" },
+    ]);
     const meanwhile = await Promise.all(grants.map((grant) => decidingRun(() => query(grant))));
-    const shown: AssertionOutcome = !stages.every((stage) => stage === "pending")
-      ? fail(`The owner's review did not show each request as pending (stages: ${stages.map(String).join(", ")}).`)
-      : meanwhile.some((reply) => !unavailableAnswer(reply))
-        ? fail("A lifecycle query for a grant with a pending request did not answer 503 temporarily_unavailable with Retry-After.")
-        : pass("The owner's review showed each of the three requests as pending, and each grant's lifecycle query answered 503 temporarily_unavailable with Retry-After.");
+    const shown: AssertionOutcome =
+      listing.outcome !== "pass"
+        ? listing
+        : meanwhile.some((reply) => !unavailableAnswer(reply))
+          ? fail("A lifecycle query for a grant with a pending request did not answer 503 temporarily_unavailable with Retry-After.")
+          : pass(
+              "The owner's review showed each of the three requests as pending, the owner's history route listed each as a pending action, and each grant's lifecycle query answered 503 temporarily_unavailable with Retry-After."
+            );
 
     // Durable before acknowledged: the process is killed after the acknowledgements and started again.
     await crash();
@@ -269,7 +305,7 @@ const unavailableHistory = ownerFixtureCase(
 
     return {
       "7.23-22b": accepted,
-      "D4-4": worst(shown, applied),
+      "D4-4": worst(accepted, shown, applied),
       "7.23-23b": worst(durable, applied),
       "AS-44g": worst(accepted, shown, durable, applied),
     };

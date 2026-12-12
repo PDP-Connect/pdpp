@@ -8,6 +8,7 @@ import { judgeDeleteProse } from "../src/tests/owner-delete-prose.ts";
 const outage = (tail: string) =>
   `If your server never answers again before the app receives this request, the app may keep using the data for the approved purpose ${tail}`;
 const surface = (tail: string, extra: readonly string[] = []) => [
+  "The request covers all data the app received under this grant, and copies held for it.",
   "The app must stop using covered data as soon as practicable after it receives this request.",
   "It must delete covered data within 30 days, or earlier when a record reaches its retention limit.",
   "The app learns of this request only when it gets an answer from your server. While the app runs, it tries daily, but a try is not a received request, and there is no maximum delivery delay.",
@@ -36,4 +37,29 @@ test("a statement that denies a required duty fails; a missing statement is repo
     "missing"
   );
   assert.equal(judgeDeleteProse([], { retentionCeiling: true }).kind, "contrary");
+});
+
+test("daily named for something else, or a scope that never says what it covers, is missing, not satisfied by a stray word", () => {
+  const stray = surface(CEILING).map((line) =>
+    line.startsWith("The app learns")
+      ? "The app learns of this request only when it gets an answer from your server. Reports are built daily, a try is not a received request, and there is no maximum delivery delay."
+      : line
+  );
+  const verdict = judgeDeleteProse(stray, { retentionCeiling: true });
+  assert.equal(verdict.kind, "missing");
+  assert.match(verdict.kind === "missing" ? verdict.detail : "", /daily attempts/u);
+  const noScope = judgeDeleteProse(
+    surface(CEILING).filter((line) => !line.startsWith("The request covers")),
+    { retentionCeiling: true }
+  );
+  assert.equal(noScope.kind, "missing");
+  assert.match(noScope.kind === "missing" ? noScope.detail : "", /scope/u);
+});
+
+test("the product's own delete sentences satisfy the attempt and answer clauses", () => {
+  const product = [
+    "The app learns of this request only when it gets an answer from your server. While the app runs, it tries daily to check with your server, but a try is not a received request, and there is no maximum delivery delay.",
+  ];
+  const rest = surface(CEILING).filter((line) => !line.startsWith("The app learns"));
+  assert.equal(judgeDeleteProse([...product, ...rest], { retentionCeiling: true }).kind, "ok");
 });
