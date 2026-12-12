@@ -9,9 +9,11 @@ import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { test } from "node:test";
 import { shareableReport } from "../src/index.ts";
+import { inspectReportVerdicts } from "../src/publisher/report-verdicts.ts";
 import { inspectReportClassification } from "../src/report/classification.ts";
 import { assessGovernanceReview } from "../src/report/governance-review.ts";
 import { renderMarkdown } from "../src/report/markdown.ts";
+import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { caseRole } from "../src/report/requirements.ts";
 import type { CaseResult } from "../src/report/result.ts";
 import { buildReport, exitCodeFor } from "../src/report/result.ts";
@@ -174,6 +176,21 @@ test("C7 permits separate N/A findings for a source-pinned empty processing inve
   const complete = build([...wire, display], [], inventory);
   assert.deepEqual(assertion(complete, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "not-applicable" }]);
   assert.equal(assertion(complete, c7OwnerDisplay).verdict, "not-applicable");
+
+  const plan = buildAssessmentPlan({ roles: [as, client] });
+  const check = (reviewed: ReturnType<typeof build>) => {
+    const assessment = assessPlan({
+      subject: { id: "fixture", version: "revision", limits: [] },
+      plan,
+      results: [],
+      processingSupport: inventory,
+      reviewEvidence: reviewed.reviewEvidence,
+    });
+    const bytes = Buffer.from(JSON.stringify(assessment));
+    return inspectReportVerdicts(bytes).findings.find(({ rule }) => rule === "C7-2")?.status;
+  };
+  assert.equal(check(missingDisplay), "fail");
+  assert.equal(check(complete), "pass");
 
   const conflicts = build([...wire, display], [], { ...inventory, profiles: ["example-profile"] });
   assert.deepEqual(assertion(conflicts, c7OwnerDisplay).evidenceByRole, [{ role: as, outcome: "pending" }]);

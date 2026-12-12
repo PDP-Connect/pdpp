@@ -38,7 +38,9 @@ import type {
   SignedStatement,
 } from "./result.ts";
 import { buildAssessmentReport, observationProvenance } from "./result.ts";
+import type { ReviewEvidence } from "./review-evidence.ts";
 import { isUndecidedRollUp } from "./roll-up.ts";
+import type { ProcessingSupportEvidence } from "./section9-scenarios.ts";
 import { recordedExample, sampledPass } from "./tested-example.ts";
 import type { BlockedByCode, NeedCode, Reason } from "./verdict.ts";
 import { INPUT, keyOf, kindOf, ownerOf, reason } from "./verdict.ts";
@@ -379,7 +381,11 @@ function legacyOutcome(item: AssertionPlanItem, result: AssertionResult): Assert
     };
   }
   if (legacy.partial && legacy.partial.scope !== "sample" && result.outcome === "pass") {
-    const base = { ...observationProvenance(result), caseId: result.caseId };
+    const base = {
+      ...observationProvenance(result),
+      ...(result.observation && { observation: result.observation }),
+      caseId: result.caseId,
+    };
     const text = legacy.gapNote ?? legacy.partial.reason;
     // A statement is supplied by its author; a distinct observation needs another suite case.
     return legacy.partial.scope === "statement"
@@ -555,46 +561,13 @@ export function legacyAssertionResults(
             evidence,
           },
         ];
-      case "not-applicable": {
-        const { condition, recordEvidenceGap, declaredAbsentPath } = result.applicability ?? {};
-        const [first, ...rest] = result.applicability?.evidence ?? [];
-        const { trigger } = item.requirement;
-        const applies =
-          condition &&
-          first &&
-          trigger.kind !== "unconditional" &&
-          condition.coreLine === trigger.coreLine &&
-          condition.condition === trigger.condition;
-        // A narrower case that measured its own path absent (discovery does not offer it, a request on it was
-        // refused) stands outside this record's trigger: it decides nothing here, and the record's other cases do.
-        if (!applies && condition && first && recordEvidenceGap && declaredAbsentPath) {
-          return [
-            {
-              caseId: item.caseId,
-              outcome: "not-applicable",
-              condition,
-              evidence: [first, ...rest],
-              absentPath: { ...declaredAbsentPath, gap: recordEvidenceGap },
-            },
-          ];
-        }
-        return applies
-          ? [{ caseId: item.caseId, outcome: "not-applicable", condition, evidence: [first, ...rest] }]
-          : [
-              {
-                caseId: item.caseId,
-                outcome: "error",
-                reason: reason.suiteError(
-                  (condition && first && recordEvidenceGap) ||
-                    `Evidence for the planned Core condition of ${item.requirement.id}; ${legacy.caseId} reported not applicable without it`
-                ),
-              },
-            ];
-      }
+      case "not-applicable":
+        return [{ ...legacyAbsence(item, result), ...provenance }];
       case "warning":
         return [
           {
             caseId: item.caseId,
+            ...provenance,
             outcome: "error",
             reason: reason.suiteError(
               `A pass/fail verdict for ${item.requirement.id}; ${legacy.caseId} reported only a warning`
@@ -607,15 +580,57 @@ export function legacyAssertionResults(
   });
 }
 
+/** An observed absence may decide the record's trigger or only a narrower path under that record. */
+function legacyAbsence(
+  { caseId, requirement }: AssertionPlanItem,
+  result: CaseVerdictForRecord & Pick<CaseResult, "caseId">
+): AssertionResult {
+  const { condition, recordEvidenceGap, declaredAbsentPath } = result.applicability ?? {};
+  const [first, ...rest] = result.applicability?.evidence ?? [];
+  if (condition && first) {
+    const evidence: readonly [AssertionEvidence, ...AssertionEvidence[]] = [first, ...rest];
+    const { trigger } = requirement;
+    if (
+      trigger.kind !== "unconditional" &&
+      condition.coreLine === trigger.coreLine &&
+      condition.condition === trigger.condition
+    ) {
+      return { caseId, outcome: "not-applicable", condition, evidence };
+    }
+    if (recordEvidenceGap && declaredAbsentPath) {
+      return {
+        caseId,
+        outcome: "not-applicable",
+        condition,
+        evidence,
+        absentPath: { ...declaredAbsentPath, gap: recordEvidenceGap },
+      };
+    }
+  }
+  return {
+    caseId,
+    outcome: "error",
+    reason: reason.suiteError(
+      (condition && first && recordEvidenceGap) ||
+        `Evidence for the planned Core condition of ${requirement.id}; ${result.caseId} reported not applicable without it`
+    ),
+  };
+}
+
 /** A per-record verdict that states its own provenance keeps it; the others take the case's. */
 function recordProvenance(result: CaseVerdictForRecord, aggregate: CaseResult | undefined) {
-  return observationProvenance(result.observation ?? aggregate?.observation);
+  const provenance = result.observation ?? aggregate?.observation;
+  const { kind, deployment } = result.observation?.kind ? result.observation : (aggregate?.observation ?? {});
+  return {
+    ...observationProvenance(provenance),
+    ...(kind && { observation: { kind, ...(deployment && { deployment }) } }),
+  };
 }
 
 /** Carry the case's own typed stop and its actual blocking evidence into the record. */
 function undecidedOutcome(
   caseId: string,
-  provenance: ReturnType<typeof observationProvenance>,
+  provenance: ReturnType<typeof recordProvenance>,
   legacyCaseId: string,
   result: CaseVerdictForRecord,
   observed: readonly [AssertionEvidence, ...AssertionEvidence[]]
@@ -705,14 +720,18 @@ function notTestedReasons(
 export function assessPlan({
   subject,
   plan,
+  processingSupport,
   results,
+  reviewEvidence,
   signedStatements,
   suite,
 }: {
   readonly suite?: AssessmentSuite;
   readonly subject: AssessmentSubject;
   readonly plan: AssessmentPlan;
+  readonly processingSupport?: ProcessingSupportEvidence;
   readonly results: readonly AssertionResult[];
+  readonly reviewEvidence?: readonly ReviewEvidence[];
   readonly signedStatements?: readonly SignedStatement[];
 }): AssessmentReport {
   const byCaseId = new Map(plan.cases.map((item) => [item.caseId, item]));
@@ -724,6 +743,8 @@ export function assessPlan({
       return item ? legacyOutcome(item, result) : result;
     }),
     inventory: plan,
+    ...(processingSupport && { processingSupport }),
+    ...(reviewEvidence && { reviewEvidence }),
     ...(suite && { suite }),
     ...(signedStatements && { signedStatements }),
   });

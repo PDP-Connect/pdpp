@@ -75,7 +75,11 @@ import type {
   ProcessingSupportEvidence,
   Section9ScenarioEvidence,
 } from "./section9-scenarios.ts";
-import { buildSection9ScenarioEvidence, section9ScenarioId } from "./section9-scenarios.ts";
+import {
+  buildSection9ProcedureEvidence,
+  buildSection9ScenarioEvidence,
+  section9ScenarioId,
+} from "./section9-scenarios.ts";
 import type { ProductionRelease, SubjectPins } from "./subject.ts";
 import type { SampledPass, TestedExample } from "./tested-example.ts";
 import { sampledPass } from "./tested-example.ts";
@@ -185,8 +189,7 @@ export interface BlockingViolation {
 }
 
 /** The outcomes a case reaches when it decides: it passed, failed, or its duty does not apply. */
-export type DecidedAssertionOutcome = ObservationProvenance &
-  (
+export type DecidedAssertionOutcome = ObservationProvenance & { readonly observation?: CaseObservation } & (
     | ({
         readonly outcome: "pass";
         readonly evidence: EvidenceOfCondition;
@@ -216,8 +219,7 @@ export type DecidedAssertionOutcome = ObservationProvenance &
   );
 
 /** The outcomes a case reaches when it stops without a verdict on the product. Each carries a typed reason. */
-export type StopAssertionOutcome = ObservationProvenance &
-  (
+export type StopAssertionOutcome = ObservationProvenance & { readonly observation?: CaseObservation } & (
     | {
         readonly outcome: "inconclusive";
         readonly reason: Reason<RerunCode>;
@@ -1126,6 +1128,7 @@ function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): 
   if (problem) {
     return {
       ...observationProvenance(reported),
+      ...(reported.observation && { observation: reported.observation }),
       caseId: reported.caseId,
       outcome: "error",
       reason: reason.suiteError(problem),
@@ -1153,6 +1156,7 @@ function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): 
   const missing = result.outcome === "not-applicable" ? "that the condition does not hold" : "of the observation";
   return {
     caseId: result.caseId,
+    ...(result.observation && { observation: result.observation }),
     outcome: "error",
     reason: reason.suiteError(`Sourced evidence ${missing} for ${item.caseId}`),
   };
@@ -1265,12 +1269,16 @@ export function buildAssessmentReport({
   results,
   signedStatements = [],
   inventory,
+  processingSupport,
+  reviewEvidence,
   suite,
 }: {
   readonly suite?: AssessmentSuite;
   readonly subject: AssessmentSubject;
   readonly plan: readonly AssertionPlanItem[];
   readonly results: readonly AssertionResult[];
+  readonly processingSupport?: ProcessingSupportEvidence;
+  readonly reviewEvidence?: readonly ReviewEvidence[];
   readonly signedStatements?: readonly SignedStatement[];
   /** The record-level plan. Without it, each distinct requirement in `plan` is one record. */
   readonly inventory?: Pick<AssessmentPlan, "entries" | "outOfScope" | "implementationStatement" | "statementMismatch">;
@@ -1301,6 +1309,22 @@ export function buildAssessmentReport({
   const decided = assessRecords(entries, assessed, signedStatements, unclaimed);
   const records = catalogueOrder([...decided, ...unclaimed]);
   const reportAssertions = publishedAssertions(entries, decided);
+  const roles = new Set(entries.map(({ record }) => record.role).filter(isCoreRole));
+  const processingProfileClaim = processingSupport && profileClaimReceipt(processingSupport);
+  const section9Procedures = buildSection9ProcedureEvidence(roles, processingSupport, reviewEvidence).map(
+    ({ id, kind, verdict, reasons, evidenceByRole, applicableWhen, sourcedAbsence }) => ({
+      id,
+      kind,
+      verdict,
+      reasons,
+      evidenceByRole,
+      ...(applicableWhen && { applicableWhen }),
+      ...(sourcedAbsence &&
+        processingProfileClaim?.status === "declared" && {
+          sourcedAbsence: { sourceSha256: processingProfileClaim.sourceSha256 },
+        }),
+    })
+  );
   return {
     assessmentVersion: "3",
     subject,
@@ -1313,6 +1337,8 @@ export function buildAssessmentReport({
     may: reportAssertions(may),
     signedStatements,
     records,
+    section9Procedures,
+    ...(processingProfileClaim && { processingProfileClaim }),
     counts: countRecords(records),
     exitCode: assessmentExitCode(subject, records, inventory?.statementMismatch),
   };
@@ -1413,7 +1439,7 @@ export interface CaseVerdictForRecord {
   readonly detail?: string;
   readonly evidence?: readonly Evidence[];
   /** The record's own provenance, when it differs from the case's (a pass bound to the build that answered). */
-  readonly observation?: ObservationProvenance;
+  readonly observation?: Partial<CaseObservation>;
   readonly observedPass?: true;
   readonly outcome: Outcome;
   /** The typed reason of a Warning, Inconclusive, Not run or Error outcome. Absent for the others. */

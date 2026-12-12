@@ -111,9 +111,8 @@ ${planRows.join("\n")}
 
 Covered means the plan decides the record: a case, a statement slot, or an optional permission (${covered.length} of
 ${PUBLISHER_RECORDS.length}). Of the ${counts.get("check") ?? 0} checks, ${reportChecks.length} read a published conformance report; the rest read
-another artefact. A run writes its report as an assessment (version 3, \`assessment.json\`), which carries no case
-observation and no review procedure rows, so some report checks cannot decide on it. Those records are not covered on
-an assessment:
+another artefact. A run writes its report as an assessment (version 3, \`assessment.json\`). An assessment can carry case
+observations and review procedures. In the reference assessments, some checks still need a case-specific deployment observation:
 
 | Target the assessment is of | Report checks that decide | Covered | Not covered on an assessment |
 |---|---|---|---|

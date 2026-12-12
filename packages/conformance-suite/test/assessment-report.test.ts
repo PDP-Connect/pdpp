@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AssertionPlanItem, AssertionResult } from "../src/report/result.ts";
+import { legacyAssertionResults } from "../src/report/plan.ts";
+import type { AssertionPlanItem, AssertionResult, CaseObservation, CaseResult } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import type { CoreCondition } from "../src/requirements/catalog.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -96,6 +97,49 @@ const judged = (outcome: "pass" | "fail", evidence: Evidence): AssertionResult =
     : { caseId: ordinary.caseId, outcome, detail: "The AS did not.", evidence };
 const assessOrdinary = (result: AssertionResult) =>
   buildAssessmentReport({ subject: { id: "as", version: "1", limits: [] }, plan: [ordinary], results: [result] });
+
+function assessLegacyObservation(observation?: CaseObservation) {
+  const item = { ...ordinary, legacy: { caseId: "AS-9/par-always" } };
+  const cases = [item];
+  const legacy: CaseResult = {
+    caseId: item.legacy.caseId,
+    clauseId: "6.1-1",
+    assertion: "The fixture returned an error.",
+    outcome: "fail",
+    ...(observation && { observation }),
+  };
+  return buildAssessmentReport({
+    subject: { id: "as", version: "1", limits: [] },
+    plan: cases,
+    results: legacyAssertionResults({ cases, entries: [], outOfScope: [] }, [legacy]),
+  });
+}
+
+test("assessment carries supplied assertion kinds and leaves unsupplied kinds absent", () => {
+  for (const kind of ["adapter-observed", "protocol-visible"] as const) {
+    assert.equal(assessLegacyObservation({ kind }).required[0]?.observation?.kind, kind);
+  }
+  assert.equal(assessLegacyObservation().required[0]?.observation, undefined);
+});
+
+test("assessment lists in-scope review procedures with their pending verdicts", () => {
+  const report = assessLegacyObservation();
+  assert.equal(report.section9Procedures?.find(({ id }) => id === "C7.each-supported-profile")?.verdict, "not-run");
+  assert.ok(!report.section9Procedures?.some(({ id }) => id.startsWith("C8.")));
+});
+
+test("assessment carries the deployment supplied for an assertion", () => {
+  const deployment = {
+    adapterId: "fixture",
+    operationSurfaces: ["withdrawal"],
+    storageSurfaces: ["grant store"],
+    failureDomains: ["process", "disk"],
+  };
+  assert.deepEqual(
+    assessLegacyObservation({ kind: "adapter-observed", deployment }).required[0]?.observation?.deployment,
+    deployment
+  );
+});
 
 test("a blank pass stays unverified and detail-backed failure stays visible", () => {
   for (const outcome of ["pass", "fail"] as const) {

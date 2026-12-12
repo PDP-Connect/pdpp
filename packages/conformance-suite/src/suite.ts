@@ -24,7 +24,7 @@ import type {
   ConformanceReport,
 } from "./report/result.ts";
 import { assertCaseScope, buildReport, validateTargetRoles, withAssessedRecords } from "./report/result.ts";
-import type { ReviewEvidenceInput } from "./report/review-evidence.ts";
+import type { ReviewEvidence, ReviewEvidenceInput } from "./report/review-evidence.ts";
 import { readTargetReviewIdentity } from "./report/review-evidence.ts";
 import { shareableAssessmentSubject } from "./report/shareable.ts";
 import { byCode } from "./report/subject.ts";
@@ -345,7 +345,15 @@ export async function assessFamilies(
 
 type FamilyAssessmentTarget = Pick<
   TargetAdapter,
-  "absenceProbes" | "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
+  | "absenceProbes"
+  | "answersInProcess"
+  | "beginFamilyCase"
+  | "declarations"
+  | "families"
+  | "limits"
+  | "processingSupport"
+  | "targetId"
+  | "targetVersion"
 >;
 
 /** One family case's results, one per record it cites: the unit a rerun replaces. */
@@ -374,6 +382,7 @@ export async function assessFamiliesObserved(
     readonly legacyResults?: readonly CaseResult[];
     readonly capabilityAnswers?: GuidedCapabilityAnswers | undefined;
     readonly capabilityResourceRead?: CapabilityObservations["resourceRead"];
+    readonly reviewEvidence?: readonly ReviewEvidence[];
     /** Without `previous` (a group run), a case outside `caseIds` is skipped, not carried. */
     readonly rerun?: { readonly caseIds: ReadonlySet<string>; readonly previous?: readonly FamilyCaseResults[] };
     /** A group run judges only these tests; see `restrictToGroup`. */
@@ -460,6 +469,8 @@ export async function assessFamiliesObserved(
     }),
     // Existing report folding preserves an observed Fail, Warning, Pass, or Not applicable.
     plan: effectiveDeclarations === adapter.declarations ? plan : makePlan(effectiveDeclarations),
+    ...(adapter.processingSupport && { processingSupport: adapter.processingSupport }),
+    ...(options.reviewEvidence && { reviewEvidence: options.reviewEvidence }),
     results,
   });
   return { assessment: withAbsenceProbes(assessed, probeRows(adapter)), family };
@@ -682,6 +693,7 @@ async function assembleRun({
         legacyResults: legacy,
         capabilityAnswers: options.capabilityAnswers,
         capabilityResourceRead,
+        reviewEvidence: report.reviewEvidence,
         ...(rerun && { rerun: { caseIds: rerun.caseIds.family, previous: rerun.previous.family } }),
         ...(options.group && {
           rerun: { caseIds: options.group.family },

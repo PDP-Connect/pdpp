@@ -257,25 +257,22 @@ const DECIDED = new Set(["pass", "fail", "not-applicable"]);
 
 test("the report checks read the self-test target's real assessment and decide every rule the form carries", () => {
   assert.deepEqual(reportStatuses(realAssessment), {
-    // The form carries no case observation kind (Core 2658, 2694), so classification fails.
-    "HD-report-1": "fail",
-    "IR-report-1": "fail",
+    "HD-report-1": "pass",
+    "IR-report-1": "pass",
     "HD-report-2": "pass",
     "IR-report-2": "pass",
-    // No case observation, so no deployment and no failure domain to read.
-    "HD-report-3": "incomplete",
+    "HD-report-3": "pass",
     // The self-test reports nothing Not applicable.
     "HD-test-2": "incomplete",
-    // C7 has review procedures only; O9 names only the client.
-    "C7-2": "incomplete",
-    "O9a-1": "incomplete",
+    // C7's records show pending review without an inventory. O9a is a client scenario.
+    "C7-2": "fail",
+    "O9a-1": "not-applicable",
     // The self-test claims no client role (Core 2678, 2683; the scenario role table).
     "C2-2": "not-applicable",
     "C2-3": "not-applicable",
     "C8-4": "not-applicable",
     "C8-5": "not-applicable",
-    // The form has no review procedure rows (Core 2660).
-    "HD-test-1": "fail",
+    "HD-test-1": "pass",
   });
 });
 
@@ -308,9 +305,9 @@ test("UNDECIDED_ON_ASSESSMENT names exactly the report checks no assessment deci
   assert.deepEqual([...rules].sort(byName), [...reportChecks].sort(byName));
 });
 
-test("a C2 or C8 rule on a target with no client role is Not applicable on the record's own Core condition", async () => {
+test("client scenario rules on a target with no client role use the record's Core condition", async () => {
   const results = await outcomes({ kind: "publisherDocuments", limits: [], assessment: realAssessment });
-  for (const id of ["C2-2", "C2-3", "C8-4", "C8-5"]) {
+  for (const id of ["C2-2", "C2-3", "C8-4", "C8-5", "O9a-1"]) {
     const result = results.get(id);
     const { trigger } = requirementRecord(id);
     assert.equal(result?.outcome, "not-applicable", id);

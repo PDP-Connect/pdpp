@@ -17,9 +17,9 @@ import type { ImplementationStatement } from "../requirements/declared-outcomes.
 import type { OtherPartyDuty } from "../requirements/other-party.ts";
 import type { StatementAnswer, StatementAnswerStatus } from "../requirements/statements.ts";
 import type { RefusedStatement, SlotAttestation } from "./attestation.ts";
+import type { profileClaimReceipt } from "./profile-scope.ts";
 import type {
   AccountModel,
-  AssertionEvidence,
   AssessedAssertion,
   AssessmentSubject,
   AssessmentSuite,
@@ -27,6 +27,7 @@ import type {
   ImplementationStatementMismatch,
   SignedStatement,
 } from "./result.ts";
+import type { Section9ProcedureEvidence } from "./section9-scenarios.ts";
 import type { SampledPass } from "./tested-example.ts";
 import type { EvidenceMode, Reason, Verdict } from "./verdict.ts";
 
@@ -120,10 +121,13 @@ export interface AssessmentReport {
   readonly exitCode: 0 | 1 | 2;
   readonly implementationStatement?: ImplementationStatement;
   readonly may: readonly AssessedAssertion[];
+  readonly processingProfileClaim?: ReturnType<typeof profileClaimReceipt>;
   /** One entry per record of the catalogue. A role the subject does not claim is Not applicable `role:<role>`. */
   readonly records: readonly RecordResult[];
   readonly refused?: readonly RefusedStatement[];
   readonly required: readonly AssessedAssertion[];
+  /** Review procedures and their evidence in the claimed roles. Older version 3 files can omit these. */
+  readonly section9Procedures?: readonly Section9ProcedureEvidence[];
   readonly should: readonly AssessedAssertion[];
   readonly signedStatements: readonly SignedStatement[];
   readonly slots?: readonly SlotAttestation[];

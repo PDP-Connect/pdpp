@@ -7,7 +7,7 @@ import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { ALL_CASES } from "../suite.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import { TALLY_KEYS } from "./legacy-import.ts";
-import { buildSection9ScenarioEvidence, section9ScenarioId } from "./section9-scenarios.ts";
+import { buildSection9ScenarioEvidence, section9ProcedureById, section9ScenarioId } from "./section9-scenarios.ts";
 
 /** The outcome a migrated row must carry for the legacy outcome it was read from. */
 const MIGRATED_AS: Readonly<Record<string, string>> = { pass: "pass", fail: "fail", advisory: "warning" };
@@ -95,8 +95,8 @@ const OBSERVATION_KINDS = new Set(["protocol-visible", "adapter-observed"]);
 
 /**
  * An assessment (version 3, `assessment.json`). Each Section 9 case outcome in a claimed role's scenario must carry its
- * observation kind, and a case this suite registers must carry the kind it registers. The form has no Section 9
- * scenario rows, so the scenario set itself is not compared; the subcase rule (HD-test-1) judges what is missing.
+ * observation kind, and cases and review procedures must agree with their registered kinds. HD-test-1 checks for
+ * missing procedure rows.
  */
 function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array) {
   if (object(document.spec).sha256 !== SPEC_SOURCE.sha256) {
@@ -107,18 +107,26 @@ function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array)
   const outcomes = [...rows(document.required), ...rows(document.should), ...rows(document.may)].flatMap((row) => {
     const caseId = String(row.caseId).split("@")[0] ?? "";
     const scenario = section9ScenarioId(caseId);
-    return scenario && inRoleScope(scenario, roles) ? [{ caseId, scenario, kind: object(row.observation).kind }] : [];
+    return scenario && inRoleScope(scenario, roles)
+      ? [{ caseId, scenario, kind: object(row.observation).kind, expected: registered.get(caseId) }]
+      : [];
   });
+  for (const row of rows(document.section9Procedures)) {
+    const caseId = String(row.id);
+    const scenario = caseId.split(".")[0] ?? "";
+    if (inRoleScope(scenario, roles)) {
+      outcomes.push({ caseId, scenario, kind: row.kind, expected: section9ProcedureById(caseId)?.kind });
+    }
+  }
   const checks = REPORT_CLASSIFICATION_CHECK_IDS.map((clauseId) => {
     const group = outcomes.filter(({ scenario }) => scenario.startsWith("O") === (clauseId === "9.5-1"));
     const invalid = [
       ...new Set(
-        group.flatMap(({ caseId, kind }) => {
-          const expected = registered.get(caseId);
-          return typeof kind === "string" && OBSERVATION_KINDS.has(kind) && (expected === undefined || kind === expected)
+        group.flatMap(({ caseId, kind, expected }) =>
+          typeof kind === "string" && OBSERVATION_KINDS.has(kind) && (expected === undefined || kind === expected)
             ? []
-            : [caseId];
-        })
+            : [caseId]
+        )
       ),
     ];
     let status = group.length ? "pass" : "no-case-outcome-in-scope";

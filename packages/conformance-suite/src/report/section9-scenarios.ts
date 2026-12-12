@@ -192,8 +192,8 @@ export const SECTION_9_SCENARIOS = [
 const proceduresById = new Map(
   SECTION_9_SCENARIOS.flatMap((scenario) =>
     scenario.procedures.map(
-      ([suffix, , steps, roles = scenario.roles, condition]) =>
-        [`${scenario.id}.${suffix}` as string, { steps, roles, condition }] as const
+      ([suffix, kind, steps, roles = scenario.roles, condition]) =>
+        [`${scenario.id}.${suffix}` as string, { kind, steps, roles, condition }] as const
     )
   )
 );
@@ -225,6 +225,8 @@ export interface Section9ScenarioEvidence {
   readonly id: string;
   readonly title: string;
 }
+
+export type Section9ProcedureEvidence = Omit<AssertionEvidence, "observation">;
 
 export interface PlannedSection9Assertion {
   readonly caseId: string;
@@ -399,8 +401,8 @@ function procedureAssertions(
   roles: ReadonlySet<Role>,
   reviews: ReadonlyMap<string, ReviewEvidence["outcome"]>,
   processing?: ProcessingSupportEvidence
-): AssertionEvidence[] {
-  const assertions: AssertionEvidence[] = [];
+): Section9ProcedureEvidence[] {
+  const assertions: Section9ProcedureEvidence[] = [];
   for (const [suffix, kind, steps, scope = scenario.roles, condition] of scenario.procedures) {
     const applicableRoles = scope.filter((role) => roles.has(role));
     if (applicableRoles.length === 0) {
@@ -430,6 +432,23 @@ function procedureAssertions(
   return assertions;
 }
 
+function reviewsByProcedure(reviews: readonly ReviewEvidence[]) {
+  return new Map(
+    reviews
+      .filter((review) => review.procedureId !== undefined)
+      .map((review) => [`${review.procedureId}/${review.role}`, review.outcome])
+  );
+}
+
+export function buildSection9ProcedureEvidence(
+  roles: ReadonlySet<Role>,
+  processing?: ProcessingSupportEvidence,
+  reviews: readonly ReviewEvidence[] = []
+): readonly Section9ProcedureEvidence[] {
+  const byProcedure = reviewsByProcedure(reviews);
+  return SECTION_9_SCENARIOS.flatMap((scenario) => procedureAssertions(scenario, roles, byProcedure, processing));
+}
+
 export function buildSection9ScenarioEvidence(
   results: readonly CaseResult[],
   roles: ReadonlySet<Role>,
@@ -443,11 +462,7 @@ export function buildSection9ScenarioEvidence(
   for (const { caseId, kind } of planned) {
     caseKinds.set(caseId, kind);
   }
-  const procedureReviews = new Map(
-    reviews
-      .filter((review) => review.procedureId !== undefined)
-      .map((review) => [`${review.procedureId}/${review.role}`, review.outcome])
-  );
+  const procedureReviews = reviewsByProcedure(reviews);
   return SECTION_9_SCENARIOS.filter((entry) => applies(entry.roles)).map((scenario) => {
     const { id, title } = scenario;
     const assertions: AssertionEvidence[] = [];

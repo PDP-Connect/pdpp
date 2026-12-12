@@ -280,12 +280,13 @@ export function inspectReportVerdicts(bytes: Uint8Array): DocumentInspection {
       all.filter(({ scenario }) => scenario === "C7"),
       processingBreak
     ),
-    group(
-      "scenario O9",
-      "O9a-1",
-      all.filter(({ scenario }) => scenario.startsWith("O9")),
-      processingBreak
-    ),
+    outsideRoleScope("O9a-1", "O9a", roles) ??
+      group(
+        "scenario O9",
+        "O9a-1",
+        all.filter(({ scenario }) => scenario.startsWith("O9")),
+        processingBreak
+      ),
     observedPassFinding("C2-2", all, roles),
     observedPassFinding("C2-3", all, roles),
     observedPassFinding("C8-4", all, roles),

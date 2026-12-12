@@ -352,12 +352,12 @@
         "findings": {
           "C2-2": "incomplete",
           "C2-3": "incomplete",
-          "C7-2": "incomplete",
+          "C7-2": "fail",
           "C8-4": "incomplete",
           "C8-5": "incomplete",
           "HD-report-2": "pass",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "fail",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
           "HD-test-2": "incomplete",
           "IR-report-2": "pass",
           "O9a-1": "pass"
@@ -380,12 +380,12 @@
         "findings": {
           "C2-2": "incomplete",
           "C2-3": "incomplete",
-          "C7-2": "incomplete",
+          "C7-2": "fail",
           "C8-4": "incomplete",
           "C8-5": "incomplete",
           "HD-report-2": "pass",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "fail",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
           "HD-test-2": "fail",
           "IR-report-2": "pass",
           "O9a-1": "fail"
@@ -408,12 +408,12 @@
         "findings": {
           "C2-2": "incomplete",
           "C2-3": "incomplete",
-          "C7-2": "incomplete",
+          "C7-2": "fail",
           "C8-4": "incomplete",
           "C8-5": "incomplete",
           "HD-report-2": "pass",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "fail",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
           "HD-test-2": "incomplete",
           "IR-report-2": "fail",
           "O9a-1": "pass"
@@ -436,12 +436,12 @@
         "findings": {
           "C2-2": "incomplete",
           "C2-3": "incomplete",
-          "C7-2": "incomplete",
+          "C7-2": "fail",
           "C8-4": "incomplete",
           "C8-5": "incomplete",
           "HD-report-2": "fail",
-          "HD-report-3": "incomplete",
-          "HD-test-1": "fail",
+          "HD-report-3": "pass",
+          "HD-test-1": "pass",
           "HD-test-2": "incomplete",
           "IR-report-2": "pass",
           "O9a-1": "pass"

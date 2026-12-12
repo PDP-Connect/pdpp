@@ -399,13 +399,12 @@ function claimRecordPass(record: AssessmentDocument["records"][number]) {
 }
 
 /**
- * The assessment as the suite writes it. It carries no case observation kind and no review procedure rows, so it
- * fails the classification rules and the subcase rule whatever its records say: `asWritten` names those breaks, and
- * each twin adds the one rule it breaks.
+ * The reference results leave some cases without classifications and supply no processing inventory. `asWritten`
+ * pins those findings. Each twin adds its own break to the same assessment.
  */
 function assessmentTarget(): Target {
   const base = JSON.parse(JSON.stringify(referenceAssessment())) as AssessmentDocument;
-  const asWritten = ["9.4-1", "9.5-1", "HD-test-1"];
+  const asWritten = ["9.4-1", "9.5-1", "C7-2"];
   return {
     "as-the-suite-writes-it": { breaks: asWritten, bytes: json(base), pinned: false },
     "unverified-record-reported-as-passed": twin(

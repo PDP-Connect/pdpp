@@ -83,6 +83,43 @@
     "may": {
       "$ref": "#/$defs/assessedAssertions"
     },
+    "section9Procedures": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "verdict", "evidenceByRole", "reasons"],
+        "properties": {
+          "id": { "type": "string" },
+          "kind": { "$ref": "#/$defs/observationKind" },
+          "verdict": { "enum": ["not-run", "not-applicable", "fail"] },
+          "evidenceByRole": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["role", "outcome"],
+              "properties": {
+                "role": { "type": "string" },
+                "outcome": {
+                  "enum": ["reviewed", "not-applicable", "pending", "failed"]
+                }
+              }
+            }
+          },
+          "reasons": { "type": "array", "items": { "$ref": "#/$defs/reason" } },
+          "applicableWhen": { "type": "string" },
+          "sourcedAbsence": {
+            "type": "object",
+            "required": ["sourceSha256"],
+            "properties": {
+              "sourceSha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        }
+      }
+    },
+    "processingProfileClaim": {
+      "type": "object"
+    },
     "signedStatements": {
       "type": "array",
       "items": {
@@ -165,6 +202,24 @@
     }
   },
   "$defs": {
+    "observationKind": {
+      "enum": ["protocol-visible", "adapter-observed"]
+    },
+    "deploymentObservation": {
+      "type": "object",
+      "required": [
+        "adapterId",
+        "failureDomains",
+        "operationSurfaces",
+        "storageSurfaces"
+      ],
+      "properties": {
+        "adapterId": { "type": "string" },
+        "failureDomains": { "type": "array", "items": { "type": "string" } },
+        "operationSurfaces": { "type": "array", "items": { "type": "string" } },
+        "storageSurfaces": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "verdict": {
       "enum": ["pass", "warning", "fail", "inconclusive", "not-run", "error"]
     },
@@ -278,6 +333,14 @@
               "not-run",
               "error"
             ]
+          },
+          "observation": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": { "$ref": "#/$defs/observationKind" },
+              "deployment": { "$ref": "#/$defs/deploymentObservation" }
+            }
           },
           "reason": {
             "$ref": "#/$defs/reason"

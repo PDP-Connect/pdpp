@@ -6,8 +6,7 @@
 // outcomes listed under `required`, `should` and `may`, one per case and record (`<caseId>@<record>`). A Section 9 case
 // is one whose id names its scenario (`section9ScenarioId`).
 //
-// The form carries no Section 9 review procedure rows and no case observation kind or deployment; a rule that needs
-// them reads Fail where Core makes the report show them, and Incomplete where only an adapter's observation would.
+// Older version 3 documents can omit observations and review procedure rows.
 
 import { section9ScenarioId } from "../report/section9-scenarios.ts";
 import type { Role } from "../requirements/catalog.ts";
@@ -59,6 +58,8 @@ const observedPass = (entry: Entry) =>
 
 interface Reading {
   readonly entries: readonly Entry[];
+  readonly procedures: readonly Record<string, unknown>[];
+  readonly processingProfileClaim: Record<string, unknown>;
   readonly records: ReadonlyMap<string, Record<string, unknown>>;
   readonly roles: ReadonlySet<Role>;
   /** Section 9 case outcomes whose scenario names a claimed role. */
@@ -71,6 +72,8 @@ function read(document: Record<string, unknown>): Reading {
   const entries = entriesOf(document);
   return {
     entries,
+    procedures: rows(document.section9Procedures),
+    processingProfileClaim: object(document.processingProfileClaim),
     roles,
     records: new Map(recordRows.map((row) => [String(object(row.record).id), row])),
     section9: entries.filter(({ scenario }) => scenario !== undefined && inRoleScope(scenario, roles)),
@@ -163,6 +166,38 @@ function processingFinding(reading: Reading, rule: string, name: string, scope: 
   ]);
 }
 
+function cessationFinding(reading: Reading): Finding {
+  const rule = "C7-2";
+  const procedures = reading.procedures.filter(({ id }) => String(id).startsWith("C7."));
+  const cases = reading.section9.filter(({ scenario }) => scenario === "C7");
+  if (procedures.length === 0) {
+    return processingFinding(reading, rule, "scenario C7", cases);
+  }
+  const claim = reading.processingProfileClaim;
+  const sourcedInventory =
+    claim.status === "declared" && text(claim.sourceSha256) && Array.isArray(claim.profiles)
+      ? claim.profiles
+      : undefined;
+  const breaks = procedures.flatMap(({ id, verdict, sourcedAbsence }) => {
+    if (verdict === "not-applicable") {
+      return sourcedInventory?.length === 0 && object(sourcedAbsence).sourceSha256 === claim.sourceSha256
+        ? []
+        : [`${String(id)} reports Not applicable without a sourced empty profile inventory`];
+    }
+    if (sourcedInventory?.length && (verdict === "not-run" || verdict === "fail")) {
+      return [];
+    }
+    return [`${String(id)} does not show support for a profile or report Not applicable on evidence`];
+  });
+  const caseCheck = processingFinding(reading, rule, "scenario C7", cases);
+  if (caseCheck.status === "fail") {
+    breaks.push(caseCheck.reason);
+  }
+  return breaks.length
+    ? { rule, status: "fail", reason: breaks.join("; ") }
+    : { rule, status: "pass", reason: "the-processing-procedures-hold-to-the-profile-inventory-and-case-outcomes" };
+}
+
 /** Core 2660: the report identifies the exercised storage failure domains of each observed pass. */
 function failureDomainFinding({ section9 }: Reading): Finding {
   const seen = section9.filter(observedPass);
@@ -217,8 +252,7 @@ function unobservedPathFinding(reading: Reading): Finding {
 
 /**
  * Core 2660: tests run mandatory subcases. Each review procedure the suite defines for the claimed roles, and each
- * Section 9 case a record lists, has an outcome row. This form has no procedure rows, so a report on roles that have
- * procedures cannot show them run.
+ * Section 9 case a record lists, has an outcome row.
  */
 function subcaseFinding(reading: Reading): Finding {
   if (reading.roles.size === 0) {
@@ -232,7 +266,12 @@ function subcaseFinding(reading: Reading): Finding {
     const scenario = section9ScenarioId(id);
     return scenario !== undefined && inRoleScope(scenario, reading.roles) && !present.has(id);
   });
-  const missing = [...new Set([...proceduresInScope(reading.roles), ...cases])];
+  const procedureIds = new Set(
+    reading.procedures
+      .filter(({ verdict }) => verdict === "not-run" || verdict === "not-applicable" || verdict === "fail")
+      .map(({ id }) => id)
+  );
+  const missing = [...new Set([...proceduresInScope(reading.roles).filter((id) => !procedureIds.has(id)), ...cases])];
   return missing.length
     ? { rule: "HD-test-1", status: "fail", reason: `subcases-without-a-row: ${missing.join(", ")}` }
     : { rule: "HD-test-1", status: "pass", reason: "every-listed-subcase-and-defined-procedure-has-a-row" };
@@ -248,8 +287,14 @@ export function assessmentFindings(document: Record<string, unknown>): readonly 
     claimFinding(reading, "IR-report-2", "independent-recipient scenarios O", section9.filter(disclosure)),
     failureDomainFinding(reading),
     capabilityFinding(reading),
-    processingFinding(reading, "C7-2", "scenario C7", section9.filter((e) => e.scenario === "C7")),
-    processingFinding(reading, "O9a-1", "scenario O9", section9.filter((e) => e.scenario?.startsWith("O9") === true)),
+    cessationFinding(reading),
+    outsideRoleScope("O9a-1", "O9a", reading.roles) ??
+      processingFinding(
+        reading,
+        "O9a-1",
+        "scenario O9",
+        section9.filter((e) => e.scenario?.startsWith("O9") === true)
+      ),
     deploymentFinding(reading, "C2-2"),
     deploymentFinding(reading, "C2-3"),
     deploymentFinding(reading, "C8-4"),
