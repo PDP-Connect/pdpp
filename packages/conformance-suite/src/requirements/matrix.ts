@@ -9336,17 +9336,18 @@ const SECTION_7: readonly ClauseEntry[] = [
       "authorization-server": {
         scope: "sample",
         reason:
-          "Code redemption, refresh supersession, grant and pairwise identifier allocation are each judged after one restore; other durable facts and restore paths are more instances.",
+          "Grant issuance, code redemption, single-use consumption, refresh supersession, grant, instruction and pairwise identifiers are each judged after one crash of the process right after the response, and after one restore; other durable facts and failure paths are more instances.",
       },
     },
     caseIds: [
+      "AS-44b/token-family-events-recorded-before-disclosure",
       "AS-44/D1a-no-second-code-redemption-or-single-use-window",
       "AS-44/D1a-superseded-refresh-token-cannot-redeem-after-restore",
       "AS-44/D1-ids-are-not-reused-after-restore",
       "AS-44/D1-pairwise-identifier-survives-restore",
     ],
     gapNote:
-      "Each case restores a snapshot taken before the fact and reads the product afterwards: a redeemed code and its single-use window, a rotated refresh token, a grant and instruction identifier and a pairwise identifier. Other durable facts and other restore paths remain unverified.",
+      "Isolated control: the process is killed (SIGKILL) right after each response and started again on the same state, and the new process must still hold what the response disclosed: the issued grant, the rotated refresh token, the erasure instruction, the pairwise identifier and the consumed single-use code. The restore cases restore a snapshot taken before the fact and read the product afterwards. A host or disk loss after the response, and other durable facts, remain unverified.",
   },
   {
     clauseId: "7.23-18",

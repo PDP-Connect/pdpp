@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-import { judgeShownPending } from "../src/tests/owner-lifecycle-durability.ts";
+import { judgePairwiseAfterCrash, judgeShownPending } from "../src/tests/owner-lifecycle-durability.ts";
 import { judgeEvidenceRefusal } from "../src/tests/owner-lifecycle-restore.ts";
 
 const action = (id: string, kind: string, grant: string) => ({
@@ -106,4 +106,13 @@ test("D4-7: when the same request with no fault armed is not acknowledged either
   );
   assert.equal(verdict.outcome, "inconclusive");
   assert.equal(judgeEvidenceRefusal({ acknowledged: true }, { acknowledged: false, reply: served(503, { result: { complete: false } }, "5") }).outcome, "inconclusive");
+});
+
+test("7.23-17: the pair keeps the pairwise identifier disclosed before the kill; a new one fails; an unshown one decides nothing", () => {
+  assert.equal(judgePairwiseAfterCrash("pw-1", "pw-1").outcome, "pass");
+  const changed = judgePairwiseAfterCrash("pw-1", "pw-2");
+  assert.equal(changed.outcome, "fail");
+  assert.match(changed.outcome === "fail" ? changed.detail : "", /received pairwise identifier pw-2 .* not the pw-1/u);
+  assert.equal(judgePairwiseAfterCrash(undefined, "pw-1").outcome, "not-run");
+  assert.equal(judgePairwiseAfterCrash("pw-1", undefined).outcome, "not-run");
 });
