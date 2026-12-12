@@ -20,6 +20,7 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { givenSelection } from "./client-observation.ts";
 import { deploymentCase, lifecycleControlGap, lifecycleProvenance, object, recorded } from "./lifecycle-case.ts";
 
@@ -488,7 +489,7 @@ const AUTHORITY_FIELDS = [
   "streams",
 ];
 
-async function observeRecoveryRequest(client: ClientUnderTest): Promise<ReturnType<typeof wireVerdict>> {
+async function captureRecoveryRequest(client: ClientUnderTest) {
   const fixture = client.fixture as Partial<CoreClientFixture>;
   if (!(client.requestLifecycleRecovery && fixture.issuedAuthorizations && fixture.endGrant)) {
     return notRun(
@@ -531,10 +532,21 @@ async function observeRecoveryRequest(client: ClientUnderTest): Promise<ReturnTy
         {
           parsed,
           declaresAuthority: input.getAll("scope").some((value) => AUTHORITY_SCOPE.test(value)),
+          status: entry.responseStatus,
+          method: entry.method,
+          path: entry.path,
         },
       ];
     });
-  if (!requests.length) {
+  return { requests, recovery };
+}
+
+async function observeRecoveryRequest(client: ClientUnderTest): Promise<ReturnType<typeof wireVerdict>> {
+  const capture = await captureRecoveryRequest(client);
+  if ("outcome" in capture) {
+    return capture;
+  }
+  if (!capture.requests.length) {
     return notRun(
       reason.fixture(
         "captured-outgoing-recovery-request",
@@ -542,7 +554,7 @@ async function observeRecoveryRequest(client: ClientUnderTest): Promise<ReturnTy
       )
     );
   }
-  for (const { parsed, declaresAuthority } of requests) {
+  for (const { parsed, declaresAuthority } of capture.requests) {
     if (
       !Array.isArray(parsed) ||
       parsed.length !== 1 ||
@@ -555,8 +567,84 @@ async function observeRecoveryRequest(client: ClientUnderTest): Promise<ReturnTy
       return fail("The original recovery request carried another detail or asked for read or processing authority.");
     }
   }
-  return recovery.ok ? pass() : inconclusive("The peer did not complete the correctly shaped recovery control.");
+  return capture.recovery.ok
+    ? pass()
+    : inconclusive("The peer did not complete the correctly shaped recovery control.");
 }
+
+const recoveryOption = requirementRecord("7-1804-0");
+
+export const CLIENT_RECOVERY_GRANT_IDS: ConformanceCase = {
+  caseId: "CL-21/recovery-request-names-distinct-grants",
+  requirementId: "CL-21",
+  assertion: "A lifecycle recovery request carries a nonempty list of distinct, nonempty grant identifiers.",
+  observation: { kind: "adapter-observed" },
+  async run({ client }) {
+    if (!client) {
+      return notRun(reason.control("clientUnderTest", "A client the suite can drive through the recovery action."));
+    }
+    const capture = await captureRecoveryRequest(client);
+    if ("outcome" in capture) {
+      return capture;
+    }
+    const recoveryRequests = capture.requests.filter(
+      ({ parsed }) => Array.isArray(parsed) && parsed.some(({ type }) => type === LIFECYCLE_RECOVERY)
+    );
+    if (!recoveryRequests.length) {
+      if (capture.requests.some(({ parsed }) => !parsed) || recoveryOption.trigger.kind === "unconditional") {
+        return notRun(
+          reason.fixture("readable-recovery-request", "Could not identify the outgoing authorization detail.")
+        );
+      }
+      return notApplicable("The client did not exercise the recovery option in this trial.", {
+        condition: recoveryOption.trigger,
+        evidence: [
+          {
+            source: "Suite authorization server",
+            observation: "The ordinary grant was issued and ended. The peer received no lifecycle recovery detail.",
+          },
+        ],
+      });
+    }
+    const observed: Evidence[] = [];
+    for (const { parsed, method, path, status } of recoveryRequests) {
+      if (typeof status !== "number" || status < 200 || status >= 500 || status === 408 || status === 429) {
+        continue;
+      }
+      const detail = Array.isArray(parsed) ? parsed[0] : undefined;
+      const ids: unknown = detail?.grant_ids;
+      const valid =
+        Array.isArray(parsed) &&
+        parsed.length === 1 &&
+        detail?.type === LIFECYCLE_RECOVERY &&
+        Array.isArray(ids) &&
+        ids.length > 0 &&
+        ids.every((id) => typeof id === "string" && id.trim().length > 0) &&
+        new Set(ids).size === ids.length;
+      const exchange: Evidence = {
+        request: { method, url: path, headers: {} },
+        response: {
+          status,
+          headers: {},
+          body: valid
+            ? "Received one recovery detail with distinct grant identifiers."
+            : "Received a malformed recovery detail.",
+        },
+      };
+      if (!valid) {
+        return fail("The recovery request did not carry one detail with distinct, nonempty grant identifiers.", [
+          exchange,
+        ]);
+      }
+      observed.push(exchange);
+    }
+    return observed.length
+      ? pass(observed)
+      : notRun(
+          reason.fixture("completed-recovery-exchange", "The peer did not complete any recorded recovery exchange.")
+        );
+  },
+};
 
 function clientWireObservation(
   verdict: CaseVerdict,

@@ -99,6 +99,7 @@ export const HELD_DATA_CASE_DEFECTS = {
   "CL-10/tombstone-matches-instance-and-record": ["ignore-tombstone-instance"],
   "CL-11/absence-and-completeness-stay-query-local": ["miss-means-source-absent", "empty-means-complete"],
   "CL-21/observed-client-recovery-request-carries-only-the-recovery-detail": ["recovery-adds-detail"],
+  "CL-21/recovery-request-names-distinct-grants": ["recovery-repeats-grant-id"],
   "CL-11/empty-results-and-record-misses-stay-query-local": ["miss-means-source-absent", "empty-means-complete"],
   "CL-12/requests-detail-type-only-after-metadata-establishes-support": ["skip-detail-type-check"],
   "CL-13/uninterpretable-grant-prevents-disclosure-request": [

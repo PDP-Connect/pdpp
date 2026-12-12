@@ -77,6 +77,8 @@ export type EvidenceMethod = "exchange" | "passive" | "isolated-control" | "sign
 
 /** One planned assertion from locked Core. A numbered item may yield several records. */
 export interface RequirementRecord {
+  /** The MAY permits skipping an option. Core binds its stated condition when the option is exercised. */
+  readonly bindingOptionCondition?: true;
   /** Line of spec-core.md where `text` starts; it may run onto the wrapped lines of the same item. */
   readonly coreLine: number;
   readonly evidenceMethod: EvidenceMethod;

@@ -7,7 +7,7 @@
     "roles": "client",
     "specSha256": "176e0a2c1fd6a0e8cd5d13185d11172bb2ed315de256b8bf06505ef9b8bd6297",
     "suiteVersion": "0.2.0",
-    "suiteSha256": "7a6a3f6c5e1d8c42a1fd72b104b30f850be98a585106710bbf45216d9bbc31b8",
+    "suiteSha256": "7beb35c2baf3ee0f6c638ff39bbf9fe2e0b9781af1df4657d244506b2e54bc76",
     "reportVersion": "3",
     "assessmentVersion": "3"
   },
@@ -1771,7 +1771,7 @@
     "7-1748-2": "n/a|role:authorization-server",
     "7-1748-3": "n/a|role:authorization-server",
     "7-1748-6": "n/a|role:authorization-server",
-    "7-1804-0": "uncovered|permission",
+    "7-1804-0": "not-run|fixture:successfully-issued-ordinary-grant",
     "7-1808-0": "n/a|role:authorization-server",
     "7-1808-11": "n/a|role:authorization-server",
     "7-1808-3": "n/a|role:authorization-server",

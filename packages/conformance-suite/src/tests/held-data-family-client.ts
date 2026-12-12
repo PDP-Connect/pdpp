@@ -19,7 +19,7 @@ import { finishHeldDataScenario } from "./held-data.ts";
 import { legacyFamilyCase, PEER_LOG } from "./held-data-family-legacy.ts";
 import type { HeldDataLabel } from "./held-data-family-records.ts";
 import { heldDataRecords } from "./held-data-family-records.ts";
-import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "./lifecycle-wire-observation.ts";
+import { CLIENT_RECOVERY_GRANT_IDS, LIFECYCLE_WIRE_OBSERVATION_CASES } from "./lifecycle-wire-observation.ts";
 
 const STREAM = "fixture_stream";
 const MATRIX_SCOPED_CASES = new Set([
@@ -291,6 +291,7 @@ export const HELD_DATA_CLIENT_CASES: readonly FamilyCase<"heldData">[] = [
   ),
   sourceAbsenceCase,
   legacyFamilyCase({ legacy: recoveryConstruction, requirements: heldDataRecords("7.22-2+7.22-2b") }),
+  legacyFamilyCase({ legacy: CLIENT_RECOVERY_GRANT_IDS, requirements: heldDataRecords("7-1804-0") }),
   ...CLIENT_DISCONNECT_FAMILY_CASES,
   CLIENT_DISCONNECT_OFFER_CASE,
   ordinaryReadReplaces,

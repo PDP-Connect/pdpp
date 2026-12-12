@@ -15,7 +15,10 @@ import { CLIENT_CUSTODY_CASES } from "../src/tests/client-custody.ts";
 import { CLIENT_DISCOVERY_CASES } from "../src/tests/client-discovery.ts";
 import { CLIENT_RECORD_CASES } from "../src/tests/client-records.ts";
 import { HELD_DATA_CLIENT_CASES } from "../src/tests/held-data-family-client.ts";
-import { LIFECYCLE_WIRE_OBSERVATION_CASES } from "../src/tests/lifecycle-wire-observation.ts";
+import {
+  CLIENT_RECOVERY_GRANT_IDS,
+  LIFECYCLE_WIRE_OBSERVATION_CASES,
+} from "../src/tests/lifecycle-wire-observation.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 async function withTarget<T>(
@@ -104,6 +107,27 @@ test("no hook on the target can supply a lifecycle observation for the client ro
 });
 
 const REPORT_CASE = "CL-28/lifecycle-report-goes-to-the-issuer-that-delivered-the-grant";
+
+test("the optional recovery case judges the peer's received grant identifiers only when recovery is exercised", async () => {
+  await withTarget(async (adapter) => {
+    const testCase = HELD_DATA_CLIENT_CASES.find(({ caseId }) => caseId === CLIENT_RECOVERY_GRANT_IDS.caseId);
+    assert.ok(testCase);
+    await adapter.beginFamilyCase("heldData");
+    assert.equal((await runFamilyCase(testCase, adapter)).outcome, "pass");
+    const client = {
+      ...adapter.clientUnderTest,
+      requestLifecycleRecovery: () => Promise.resolve({ ok: false, status: 0 }),
+    };
+    const skipped = await runCase(CLIENT_RECOVERY_GRANT_IDS, { ...makeContext(adapter, []), client });
+    assert.equal(skipped.outcome, "not-applicable");
+  });
+  await withTarget(async (adapter) => {
+    const testCase = HELD_DATA_CLIENT_CASES.find(({ caseId }) => caseId === CLIENT_RECOVERY_GRANT_IDS.caseId);
+    assert.ok(testCase);
+    await adapter.beginFamilyCase("heldData");
+    assert.equal((await runFamilyCase(testCase, adapter)).outcome, "fail");
+  }, "self-test-client-faulty:recovery-repeats-grant-id");
+});
 const MULTI_GRANT_CASE = "CL-13/multi-grant-disclosure-requires-an-interpretable-grant";
 const MULTI_GRANT_REFRESH_CASE = "CL-13/multi-grant-refresh-disclosure-requires-an-interpretable-grant";
 const FIELD_FLOOR_CASE = "CL-33/required-fields-follow-the-result-and-allow-stored-absence";

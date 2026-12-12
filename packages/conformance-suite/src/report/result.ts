@@ -380,8 +380,8 @@ const governingMust = ({ leadInLine }: RequirementRecord): string | undefined =>
 
 /**
  * The level fold, in one place. A SHOULD departure and a pending erratum are Warnings and never block the claim. A MAY
- * record cannot Fail: the observed behaviour is the suite's to re-file under the governing MUST. A MUST or a normative
- * statement keeps its Fail.
+ * permission cannot Fail. A binding condition on an exercised option keeps its Fail, as do a MUST and a normative
+ * statement.
  */
 function foldLevel(
   record: RequirementRecord,
@@ -399,7 +399,8 @@ function foldLevel(
   if (erratum) {
     return { verdict: "warning", reasons: [reason.pendingErrata(erratum.issue, violation)] };
   }
-  const folded = foldFailForLevel(record.level, violation, governingMust(record));
+  const failedLevel = record.level === "may" && record.bindingOptionCondition ? "must" : record.level;
+  const folded = foldFailForLevel(failedLevel, violation, governingMust(record));
   return folded.verdict === "fail" ? { verdict, reasons } : { verdict: folded.verdict, reasons: [folded.reason] };
 }
 

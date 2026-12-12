@@ -2809,13 +2809,19 @@ export const SEC7_RECORDS: readonly RequirementRecord[] = [
     trigger: { kind: "core-condition", coreLine: 1748, condition: "Each `retained` report" },
   },
   {
+    bindingOptionCondition: true,
     id: "7-1804-0",
     coreLine: 1804,
     level: "may",
     role: "client",
     evidenceMethod: "exchange",
     text: "An authorization request MAY carry one `authorization_details` element of type `https://pdpp.dev/grant-lifecycle`, with `grant_ids` containing a non-empty array of distinct, non-empty grant identifier strings.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 1804,
+      condition:
+        "An authorization request MAY carry one `authorization_details` element of type `https://pdpp.dev/grant-lifecycle`",
+    },
   },
   {
     id: "7.22-1",

@@ -511,6 +511,7 @@ type ClientDefect =
   | "omit-purpose-description"
   | "request-before-detail-discovery"
   | "recovery-adds-detail"
+  | "recovery-repeats-grant-id"
   | "recovery-asks-for-processing"
   | "add-selection-display"
   | "assume-source-kind"
@@ -1965,7 +1966,7 @@ export async function createPdppClientUnderTest(
     requestLifecycleRecovery: (grantId) =>
       underTest.authorize({
         type: LIFECYCLE_RECOVERY,
-        grant_ids: [grantId],
+        grant_ids: defectSet.has("recovery-repeats-grant-id") ? [grantId, grantId] : [grantId],
         ...(defectSet.has("recovery-asks-for-processing")
           ? { processing_permissions: [{ permission: "urn:fixture:processing" }] }
           : {}),
