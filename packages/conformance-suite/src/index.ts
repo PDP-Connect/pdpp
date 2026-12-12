@@ -485,6 +485,7 @@ export { LIFECYCLE_DURABILITY_CASES } from "./tests/lifecycle-durability.ts";
 export { LIFECYCLE_WIRE_OBSERVATION_CASES } from "./tests/lifecycle-wire-observation.ts";
 export { OWNER_ENDING_CASES } from "./tests/owner-lifecycle-ending.ts";
 export { QUERY_SURFACE_CASES } from "./tests/query-surface.ts";
+export { RESOURCE_CASES } from "./tests/resource-family.ts";
 export { SELECTION_RESOLUTION_CASES } from "./tests/selection-resolution.ts";
 export { TOKEN_LIFECYCLE_CASES, TOKEN_LIFECYCLE_EVIDENCE_GAPS } from "./tests/token-family.ts";
 export type { DisposableTarget } from "./harness/adapter.ts";

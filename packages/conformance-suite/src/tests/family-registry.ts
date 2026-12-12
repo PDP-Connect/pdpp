@@ -20,6 +20,7 @@ import { OWNER_PACKAGE_CASES } from "./owner-lifecycle-package.ts";
 import { OWNER_RESTORE_CASES } from "./owner-lifecycle-restore.ts";
 import { OWNER_REPORT_CASES } from "./owner-lifecycle-reports.ts";
 import { OWNER_PROCESSING_CASES } from "./owner-processing-lifecycle.ts";
+import { RESOURCE_CASES } from "./resource-family.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflict.ts";
 import { AUTHENTICATED_SCOPE_CASES } from "./resource-family-authenticated-scope.ts";
 import { DECLARATION_REVISION_CASE } from "./resource-family-declaration-revision.ts";
@@ -67,6 +68,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...OBSERVED_CLIENT_PROOF_CASES,
   ],
   resources: [
+    ...RESOURCE_CASES,
     ...RECORD_READ_CASES,
     ...OWNER_QUERY_CASES,
     OWNER_FILTER_CASE,
