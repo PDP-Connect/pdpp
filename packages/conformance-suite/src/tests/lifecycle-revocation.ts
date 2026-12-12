@@ -1,6 +1,8 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { MeasuredBuild } from "../harness/answering-build.ts";
+import { comparisonNote, measureAnsweringBuild } from "../harness/answering-build.ts";
 import { withExchangeLog } from "../harness/case-exchanges.ts";
 import { isNonDecision } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
@@ -17,7 +19,6 @@ import {
   firstUnbound,
   lifecycleCase,
   lifecycleControlGap,
-  lifecycleProvenance,
   matches,
   object,
   observedTakeover,
@@ -201,15 +202,12 @@ function crashUnverified(detail: string, need: Reason<NeedCode>): CaseVerdict {
   };
 }
 
-const CRASH_CASE = "AS-44/P4-revocation-completes-after-durable-request-crash";
-
 const crashAndRetry = lifecycleCase(
   "AS-44",
   "P4-revocation-completes-after-durable-request-crash",
   "P4. An authenticated delete request interrupted after durable retention completes on retry with the same credential and receipt time.",
   "adapter-observed",
   async (fixture, query, deployment) => {
-    const product = lifecycleProvenance(deployment.observationFor?.(CRASH_CASE)?.configurationDigest).configurationDigest;
     if (
       !(
         fixture.revokeToken &&
@@ -270,39 +268,26 @@ const crashAndRetry = lifecycleCase(
       !(await receiptMatches(fixture, grant, choseAt))
         ? fail("Restart lost the authenticated request or retry reset its original receipt clock.", [after.evidence])
         : pass([after.evidence]);
-    const ordering = onRecordedReplies(
-      recordedBeforeEnded(beforeRetry, verdict),
-      product,
-      beforeExchanges,
-      beforeResponse.evidence
-    );
-    const retention = await retainedNotReplaced(fixture, query, clock, request, choseAt, product);
-    return { ...verdict, byRecord: crashRecords(verdict, retention, ordering) };
+    const ordering = onRecordedReplies(recordedBeforeEnded(beforeRetry, verdict), beforeExchanges, beforeResponse.evidence);
+    const retention = await retainedNotReplaced(fixture, query, clock, request, choseAt);
+    // Once, after the last deciding reply: the build the answering server reports, against the run's declared build.
+    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+    return {
+      ...verdict,
+      byRecord: crashRecords(verdict, boundToBuild(retention, build), boundToBuild(ordering, build)),
+    };
   }
 );
 
 /**
- * S10-revocation-16 and -17 pass only on product provenance for the replies that decide them: the target names the
- * build or configuration digest it ran (observationFor), and the suite holds its own record of those replies (the HTTP
- * exchanges it captured while the case ran). A fixture or records without a digest leave the record not run; they can
- * still show a defect. The deciding replies are kept as the pass's evidence.
+ * S10-revocation-16 and -17 pass only on product provenance for the replies that decide them: the suite holds its own
+ * record of those replies (the HTTP exchanges it captured while the case ran), and the server that gave them reports
+ * the build the run declares (`boundToBuild`). Records without either stay not run; they can still show a defect. The
+ * deciding replies are kept as the pass's evidence.
  */
-function onRecordedReplies(
-  verdict: CaseVerdict,
-  product: string | undefined,
-  recorded: readonly Evidence[],
-  read?: Evidence
-): CaseVerdict {
+function onRecordedReplies(verdict: CaseVerdict, recorded: readonly Evidence[], read?: Evidence): CaseVerdict {
   if (verdict.outcome !== "pass") {
     return verdict;
-  }
-  if (!product) {
-    return notRun(
-      reason.control(
-        "lifecycleDeployment.observationFor.configurationDigest",
-        "The build or configuration digest of the product that answered the crash case; without it the replies describe a fixture"
-      )
-    );
   }
   if (recorded.length === 0) {
     return notRun(
@@ -312,13 +297,35 @@ function onRecordedReplies(
       )
     );
   }
-  // A digest the target names is not yet tied to the server that gave these replies: nothing compares it to the run's
-  // pinned build or to the answering process. Until that binding is measured the records stay not run.
+  return pass([...(verdict.evidence ?? []), ...recorded, ...(read ? [read] : [])]);
+}
+
+/**
+ * The binding of a pass to the product: the build the answering server reports equals the run's declared build. Equal
+ * keeps the pass and records the comparison on it; different, absent or only declared by the launcher leaves the record
+ * not run with the comparison as the reason. A failure stands whatever the build: the binding only withholds a pass.
+ */
+function boundToBuild(verdict: CaseVerdict, build: MeasuredBuild): CaseVerdict {
+  if (verdict.outcome !== "pass") {
+    return verdict;
+  }
+  const note = comparisonNote(build.comparison);
+  const health = build.evidence ? [build.evidence] : [];
+  if (build.comparison.kind === "equal") {
+    return {
+      outcome: "pass",
+      evidence: [...(verdict.evidence ?? []), ...health],
+      observation: { kind: "adapter-observed", provenanceNote: note },
+    };
+  }
   return notRun(
     reason.control(
-      "lifecycleDeployment.observationFor.answeringBuild",
-      "A build identity measured from the server that gave the deciding replies and matched to the run's pinned build; a digest the target names is not enough"
-    )
+      build.comparison.kind === "absent" && !build.comparison.declared
+        ? "lifecycleDeployment.declaredBuild"
+        : "lifecycleDeployment.observationFor.answeringBuild",
+      `A build identity reported by the server that gave the deciding replies and equal to the run's declared build. ${note}`
+    ),
+    health
   );
 }
 
@@ -351,8 +358,7 @@ async function retainedNotReplaced(
   query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
   clock: Awaited<ReturnType<typeof lifecycleClock>>,
   request: { readonly disposition: "delete"; readonly reportedAt: number },
-  choseAt: number,
-  product: string | undefined
+  choseAt: number
 ): Promise<CaseVerdict> {
   if (!(fixture.revokeToken && fixture.crashAfterRetainingRevocation && fixture.restartAfterRevocationCrash)) {
     return notRun(reason.control("lifecycleDeployment.open.crashAfterRetainingRevocation", CRASH_SEAMS));
@@ -393,7 +399,7 @@ async function retainedNotReplaced(
         "A retry carrying another disposition and reported_at replaced what the AS had durably retained: the grant did not end with the retained delete and the retained receipt time.",
         [...deciding, after.evidence]
       )
-    : onRecordedReplies(pass([after.evidence]), product, deciding);
+    : onRecordedReplies(pass([after.evidence]), deciding);
 }
 
 function objectInstruction(entryResult: Readonly<Record<string, unknown>>): boolean {
