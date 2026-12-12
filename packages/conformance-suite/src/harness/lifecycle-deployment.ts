@@ -479,6 +479,11 @@ export interface LifecycleFixture {
   /** Exact redirect URI registered for the ordinary authorization control, including its query. */
   readonly registeredRedirectUri?: string;
   restartAfterRevocationCrash?: () => Promise<void>;
+  /**
+   * Kill the disposable service the way a crash does (no chance to finish a write or flush), then start it again on the
+   * same durable state. A case calls it right after an answer, so what the answer disclosed must already be stored.
+   */
+  restartAfterCrash?: () => Promise<void>;
   /** Stop the disposable service, discard volatile state, and reopen the latest durable history. */
   restartFromDurableHistory?: () => Promise<void>;
   /** Re-establish ordered history through the declared recovery mechanism. */
