@@ -1740,6 +1740,14 @@ export function requiredFieldsAreSchemaFloor(
   return rows.every((row) => isDeepStrictEqual(row.required_fields, [...floor]));
 }
 
+/** The issued field floor cannot certify its derivation from unstaged record-state variants. */
+export function requiredFieldsWithRecordDerivationStatement(observedFloor: AssertionOutcome): AssertionOutcome {
+  return withStatementPart(
+    observedFloor,
+    "Whether required_fields was derived independently of current record contents; this fixture does not vary the retained records while holding the declaration fixed."
+  );
+}
+
 /** Core 5.R879-1: the declared meaning counts only in the time field's own context (its name or a bound in the same
  * rendered sentence), not as a fixture phrase anywhere on the page. */
 export function consentTimeMeaningInContext(text: string, meaning: string, context: readonly string[]): boolean {
@@ -4491,7 +4499,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             // from current records or a later declaration revision is not varied here and needs an adapter input
             // that seeds records / publishes a revision without disturbing later cases.
             "6.11-9": onRetained(
-              decideMinima(
+              requiredFieldsWithRecordDerivationStatement(decideMinima(
                 "required_fields on every stream of the approved, declined-optional and time-narrowed grants",
                 "required_fields is the schema floor on each stream, not a value derived from minimum.fields or necessity.",
                 "An issued required_fields differs from the schema floor, or no valid grant was issued.",
@@ -4501,7 +4509,7 @@ export const AUTHORIZATION_GRANT_CASES = [
                       [FIXTURE.floor]
                     )
                   : undefined
-              )
+              ))
             ),
             "6.14-5": observed(
               "Approved grant after the owner kept the required stream",
