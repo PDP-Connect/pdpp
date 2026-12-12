@@ -247,6 +247,10 @@ const OVERLAPS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "D3-3": ["AS-47", "7-1808-0"], // Data-access detail violates both lifecycle-only response duties.
   "S10-revocation-12b": ["7-1746-3"], // A repeated request replaces the effective instruction.
   "7-1748-6": ["7-1746-3"], // A pre-write reply omits the instruction that must be returned.
+  // 7-1739-0 judges every request-level failure the case provokes (23b4c66995): malformed, failed client authentication
+  // and the disabled token. Each of these faults breaks one of those answers, so it is also a violation of 7-1739-0.
+  "7-1739-1": ["7-1739-0"],
+  "D3-1": ["7-1739-0"],
 };
 
 /** The case ids a seeded fault must fail: its own records, the records it is named for, and its asserted overlaps. */
