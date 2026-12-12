@@ -71,7 +71,6 @@ export const OPEN_UNDER_FAULT = [
 /** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
 export const UNJUDGED_BY_DESIGN = [
   "AS-35/token-family-continuous-token-finite-expiration@8.L2000b",
-  "AS-10/token-family-first-single-use-window@7.L1483-1",
   "8.L1995a/token-family-introspection-response-members@AS-18a",
 ];
 /** Assertions whose Core condition is absent on a clean run: the token has an expiration, so the no-expiration duty is not triggered. */

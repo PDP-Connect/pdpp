@@ -1079,7 +1079,7 @@ const singleUseWindow = defineCase(
       },
     };
   },
-  ["8.L2000a", "7.L1483-1", "7.8-4"],
+  ["8.L2000a", "7.8-4"],
   "per-record"
 );
 const NO_STORE_REPLY = /\bno-store\b/iu;

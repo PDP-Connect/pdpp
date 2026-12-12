@@ -17,7 +17,6 @@ const CLOSED_AUTHORIZATION_SERVER_RECORDS = [
   "AS-19a",
   "AS-19b",
   "AS-35b",
-  "7.L1483-1",
   "7-1484-4",
   "7-1484-4b",
   "8.L1995a",
