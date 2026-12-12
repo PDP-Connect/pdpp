@@ -4,11 +4,13 @@
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { capturedExchanges } from "../harness/http.ts";
 import type { HeldPositiveIntrospection, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { firstMissing } from "./first-missing.ts";
 import { T0 } from "./held-data.ts";
 import { capabilityAbsent, deploymentCase, lifecycleCase, object, recorded, restoreFromBackup } from "./lifecycle-case.ts";
+import { labelHistoryLossVerdict } from "./lifecycle-durability.ts";
 import { MARGIN_MS, missingLifetime, sleepUntil, usableLifetime } from "./real-lifetime.ts";
 
 const CACHE_LIMIT = 60_000;
@@ -472,96 +474,103 @@ const clockRollback = deploymentCase(
   "D1a. An RS wall-clock rollback cannot extend the original cache lifetime of a positive introspection result.",
   "protocol-visible",
   async (fixture) => {
-    const clock = fixture.rsClock;
-    const probe = fixture.introspectionProbe;
-    if (clock && probe && !probe.cached) {
-      return directStatusAfterRollback(fixture, clock, probe);
-    }
-    if (!(clock && probe?.cached)) {
-      return notRun(
-        reason.control(
-          firstMissing([
-            ["rsClock", clock],
-            ["introspectionProbe", probe],
-            ["cached", probe?.cached],
-          ]),
-          "No independent RS clock witness and positive cache probe."
-        )
-      );
-    }
-    const expiresAt = T0 + 10 * CACHE_LIMIT;
-    const options = { expiresAt, tokenExpiresAt: expiresAt };
-    const grant = await fixture.issue(options);
-    const control = await fixture.issue(options);
-    if (
-      !(
-        grant &&
-        control &&
-        grant.grantId !== control.grantId &&
-        grant.accessToken !== control.accessToken &&
-        Math.min(grant.expiresAt, grant.tokenExpiresAt, control.expiresAt, control.tokenExpiresAt) >= expiresAt &&
-        (await probe.read(control.accessToken, "records")).authorized
-      )
-    ) {
-      return notRun(
-        reason.fixture(
-          "distinct-readable-long-lived-grants",
-          "No independently readable control and distinct grant lasting past the test window."
-        )
-      );
-    }
-    const warm = await probe.read(grant.accessToken, "records");
-    const original = await probe.cached(grant.accessToken);
-    const requestedAtElapsedMs = warm.introspectionRequestedAtElapsedMs;
-    if (
-      !(
-        warm.authorized &&
-        requestedAtElapsedMs !== undefined &&
-        original?.requestedAt === T0 &&
-        original.lifetimeMs >= 4 &&
-        original.lifetimeMs <= CACHE_LIMIT
-      )
-    ) {
-      return notRun(
-        reason.fixture(
-          "bounded-cache-with-request-witness",
-          "No warm positive read with a witnessed request and bounded original cache lifetime."
-        )
-      );
-    }
-    if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
-      return inconclusive("No acknowledged revocation of the warmed grant.");
-    }
-    if (!(await observeClockRollback(fixture, clock, requestedAtElapsedMs, original.lifetimeMs))) {
-      return notRun(
-        reason.fixture(
-          "clock-rollback-witness",
-          "No independent clock witness of a wall-clock rollback and elapsed expiry."
-        )
-      );
-    }
-    const after = await probe.read(grant.accessToken, "records");
-    const controlRead = await probe.read(control.accessToken, "records");
-    if (after.authorized) {
-      return after.introspectionRequestedAtElapsedMs === requestedAtElapsedMs
-        ? fail(
-            "The original positive introspection result authorized records after its elapsed lifetime and a wall-clock rollback."
-          )
-        : notRun(
-            reason.fixture(
-              "read-linked-to-original-introspection",
-              "The authorized read did not identify the original introspection result as its source."
-            )
-          );
-    }
-    if (!controlRead.authorized) {
-      return inconclusive("The independent active grant was unreadable after the clock rollback.");
-    }
-    return decidedRefusal(after)
-      ? pass(capturedExchanges(after, controlRead))
-      : inconclusive("No explicit records refusal after the clock rollback.");
+    const verdict = await clockRollbackVerdict(fixture);
+    // A clock moved inside the server process is named on the row (driver ruling 12-12 02:59Z); never the measured instance.
+    const control = fixture.rsClock?.control;
+    return control ? labelHistoryLossVerdict(verdict, `movable clock (${control})`) : verdict;
   }
 );
+
+async function clockRollbackVerdict(fixture: LifecycleFixture): Promise<CaseVerdict> {
+  const clock = fixture.rsClock;
+  const probe = fixture.introspectionProbe;
+  if (clock && probe && !probe.cached) {
+    return directStatusAfterRollback(fixture, clock, probe);
+  }
+  if (!(clock && probe?.cached)) {
+    return notRun(
+      reason.control(
+        firstMissing([
+          ["rsClock", clock],
+          ["introspectionProbe", probe],
+          ["cached", probe?.cached],
+        ]),
+        "No independent RS clock witness and positive cache probe."
+      )
+    );
+  }
+  const expiresAt = T0 + 10 * CACHE_LIMIT;
+  const options = { expiresAt, tokenExpiresAt: expiresAt };
+  const grant = await fixture.issue(options);
+  const control = await fixture.issue(options);
+  if (
+    !(
+      grant &&
+      control &&
+      grant.grantId !== control.grantId &&
+      grant.accessToken !== control.accessToken &&
+      Math.min(grant.expiresAt, grant.tokenExpiresAt, control.expiresAt, control.tokenExpiresAt) >= expiresAt &&
+      (await probe.read(control.accessToken, "records")).authorized
+    )
+  ) {
+    return notRun(
+      reason.fixture(
+        "distinct-readable-long-lived-grants",
+        "No independently readable control and distinct grant lasting past the test window."
+      )
+    );
+  }
+  const warm = await probe.read(grant.accessToken, "records");
+  const original = await probe.cached(grant.accessToken);
+  const requestedAtElapsedMs = warm.introspectionRequestedAtElapsedMs;
+  if (
+    !(
+      warm.authorized &&
+      requestedAtElapsedMs !== undefined &&
+      original?.requestedAt === T0 &&
+      original.lifetimeMs >= 4 &&
+      original.lifetimeMs <= CACHE_LIMIT
+    )
+  ) {
+    return notRun(
+      reason.fixture(
+        "bounded-cache-with-request-witness",
+        "No warm positive read with a witnessed request and bounded original cache lifetime."
+      )
+    );
+  }
+  if (!(await fixture.ownerEnd([grant.grantId], { [grant.grantId]: "keep" })).acknowledged) {
+    return inconclusive("No acknowledged revocation of the warmed grant.");
+  }
+  if (!(await observeClockRollback(fixture, clock, requestedAtElapsedMs, original.lifetimeMs))) {
+    return notRun(
+      reason.fixture(
+        "clock-rollback-witness",
+        "No independent clock witness of a wall-clock rollback and elapsed expiry."
+      )
+    );
+  }
+  const after = await probe.read(grant.accessToken, "records");
+  const controlRead = await probe.read(control.accessToken, "records");
+  if (after.authorized) {
+    return after.introspectionRequestedAtElapsedMs === requestedAtElapsedMs
+      ? fail(
+          "The original positive introspection result authorized records after its elapsed lifetime and a wall-clock rollback."
+        )
+      : notRun(
+          reason.fixture(
+            "read-linked-to-original-introspection",
+            "The authorized read did not identify the original introspection result as its source."
+          )
+        );
+  }
+  if (!controlRead.authorized) {
+    return inconclusive("The independent active grant was unreadable after the clock rollback.");
+  }
+  return decidedRefusal(after)
+    ? pass(capturedExchanges(after, controlRead))
+    : inconclusive("No explicit records refusal after the clock rollback.");
+}
 
 /**
  * Core 2521. The revoked token's own introspection answer decides: active before revocation, `active: false` at once
