@@ -80,10 +80,28 @@ async function pairwiseRun(caseId: string, granted: boolean) {
     headers.delete("content-length");
     return new Response(body, { status: response.status, headers });
   };
-  const grant: ResourcesFamily["grant"] = async (selections) => ({
-    ...(await peer.grant(selections)),
-    ...(granted ? { handles: { [first]: PAIRWISE } } : {}),
-  });
+  const grant: ResourcesFamily["grant"] = async (selections) => {
+    const issued = await peer.grant(selections);
+    if (!granted) {
+      return issued;
+    }
+    // A pairwise server's issued grant lists the handle it serves this client (Core 439, 2183, 2602), and the
+    // case judges record handles against that grant (599f6aa70), so the fixture's grant must name PAIRWISE too.
+    const issuedGrant = issued.issuedGrant as { streams?: readonly Record<string, unknown>[] };
+    return {
+      ...issued,
+      handles: { [first]: PAIRWISE },
+      issuedGrant: {
+        ...issuedGrant,
+        streams: issuedGrant.streams?.map((stream) => ({
+          ...stream,
+          instance_ids: Array.isArray(stream.instance_ids)
+            ? stream.instance_ids.map((handle) => (handle === first ? PAIRWISE : handle))
+            : stream.instance_ids,
+        })),
+      },
+    };
+  };
   const family = new Proxy(peer, {
     get: (target, key) => (key === "grant" ? grant : Reflect.get(target, key)),
   });

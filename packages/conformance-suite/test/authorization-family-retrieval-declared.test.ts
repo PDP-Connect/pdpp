@@ -22,9 +22,32 @@ const declared = (ids: readonly string[]): TargetDeclarations => ({
 
 const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId === CASE_ID);
 
+// Since d5d90bb1 the sourced declaration stands only beside a measured refusal: requests naming a declaration by
+// URL were refused and the listener, which heard its own control, heard nothing from the product.
+const measuredRefusal = {
+  declarations: {
+    pointerProbe: async () => ({
+      url: "https://declaration-pointer.conformance.invalid/declaration.json",
+      requests: [
+        {
+          carrier: "declaration submission body",
+          method: "POST",
+          path: "/declarations",
+          status: 400,
+          answer: "invalid_request",
+        },
+      ],
+      fetches: 0,
+      controlHits: 1,
+    }),
+  },
+};
+
 test("a target that declares no declaration retrieval is Not applicable on every retrieval record", async () => {
   assert.ok(testCase);
-  const result = await testCase.run({} as never, { declarations: declared(IDS) } as never);
+  // The declaration alone, with no measurement, does not excuse the audit.
+  await assert.rejects(testCase.run({} as never, { declarations: declared(IDS) } as never));
+  const result = await testCase.run(measuredRefusal as never, { declarations: declared(IDS) } as never);
   assert.ok("byRecord" in result);
   assert.deepEqual(Object.keys(result.byRecord).sort(), [...IDS].sort());
   for (const outcome of Object.values(result.byRecord)) {
