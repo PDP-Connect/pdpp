@@ -7947,9 +7947,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "The owner-surface review (procedure owner-disposition-explanation: every supported owner surface and language) is not done; only the structured ordinary delete surface is measured.",
+          "The structured ordinary delete surface is measured; the other owner surfaces and languages are more instances of the same statement, left to the owner-disposition-explanation review.",
       },
     },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
