@@ -208,12 +208,22 @@ async function snapshotOutcome(family: AuthorizationFamily): Promise<AssertionOu
  * ends in the same `access_denied` an ordinary refusal does. The stream is made ineligible from the request side, as AS-53 does.
  */
 async function ineligibleStreamOutcome(family: AuthorizationFamily): Promise<AssertionOutcome> {
-  const { armsEvidence, primary } = await measureIneligibleStreams(family);
+  const { armsEvidence, ordinaryShape, primary } = await measureIneligibleStreams(family);
+  const source = `Owner reviews of requests whose optional, then required, stream has no eligible instance ${armsEvidence}`;
+  if (!(primary?.omitted === true && primary.denied === true))
+    return observed(
+      source,
+      false,
+      "",
+      "Inside the owner's review the optional stream was not left out, or the required stream's refusal was not access_denied."
+    );
+  // Indistinguishable and without private diagnostics: the refusal callback carries the same parameters and error text as
+  // the owner's ordinary deny of an eligible request.
   return observed(
-    `Owner reviews of requests whose optional, then required, stream has no eligible instance ${armsEvidence}`,
-    primary?.omitted === true && primary.denied === true,
-    "The optional stream was left out of the issued grant, and the required stream's refusal ended as access_denied.",
-    "Inside the owner's review the optional stream was not left out, or the required stream's refusal was not access_denied."
+    source,
+    primary.sameAsOrdinaryRefusal,
+    `The optional stream was left out of the issued grant, and the required stream's refusal ended as access_denied with the same callback parameters as an ordinary deny (${ordinaryShape}).`,
+    `The required stream's refusal was access_denied but its callback differed from an ordinary deny: ineligible ${primary.refusedShape ?? "no callback"}, ordinary ${ordinaryShape ?? "no callback"}.`
   );
 }
 

@@ -1514,6 +1514,26 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
     );
   const callbackError = (answer: { readonly concluded?: Response | undefined }) =>
     answer.concluded ? callback(answer.concluded, family.client)?.get("error") : undefined;
+  // Core 2515 item 2: the required stream's refusal is the same access_denied an ordinary refusal is, with no private
+  // diagnostics the client can see. The ordinary refusal is the owner's decline of the eligible request, and the callback
+  // it lands on is what the ineligible refusal is compared with: the same parameters, and the same error text.
+  const ordinaryDeny = await decidingRun(async () => {
+    const { review } = await stage(family, selection({ streams: [required] }));
+    return callback(await review.finish("decline", review.revision), family.client);
+  });
+  const callbackQuery = (
+    answer: { readonly value: { readonly query?: URLSearchParams | undefined } } | { readonly concluded?: Response | undefined }
+  ) => ("value" in answer ? answer.value.query : answer.concluded ? callback(answer.concluded, family.client) : undefined);
+  // `state` and `code` differ per transaction by design; every other parameter is compared by name and value.
+  const refusalShape = (query: URLSearchParams | undefined) =>
+    query === undefined
+      ? undefined
+      : JSON.stringify(
+          [...new Set(query.keys())]
+            .sort()
+            .map((key) => [key, key === "state" || key === "code" ? "<per transaction>" : query.getAll(key)])
+        );
+  const ordinaryShape = refusalShape(ordinaryDeny);
   const armResults = [];
   for (const arm of arms) {
     const ineligible = { instance_ids: [arm.handle] };
@@ -1537,10 +1557,13 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
       "value" in refused
         ? refused.value.query?.get("error") === "access_denied" && !refused.value.code
         : callbackError(refused) === "access_denied";
+    const refusedShape = refusalShape(callbackQuery(refused));
     armResults.push({
       arm,
       omitted,
       denied,
+      refusedShape,
+      sameAsOrdinaryRefusal: ordinaryShape !== undefined && refusedShape === ordinaryShape,
       omittedStatus: "status" in retained ? retained.status : undefined,
       deniedStatus: "status" in refused ? refused.status : undefined,
       omittedDenyCallback: "status" in retained ? (callbackError(retained) ?? "none") : undefined,
@@ -1565,7 +1588,7 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
       primary.omittedStatus !== ghost.omittedStatus ||
       primary.deniedStatus !== ghost.deniedStatus);
   const armsEvidence = `${armsNote}${armsDiffer ? " The two arms were answered differently: an AS-54 equivalence finding." : ""}${otherInstance ? "" : " The real-instance arm was not available (no controls.otherSourceInstance), so the ghost handle alone decides."}`;
-  return { armsEvidence, primary, sendEach, sentControl };
+  return { armsEvidence, ordinaryShape, primary, sendEach, sentControl };
 }
 
 export async function stage(
