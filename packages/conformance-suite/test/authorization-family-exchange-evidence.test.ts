@@ -74,13 +74,16 @@ test("a played client entry leaves AS-1 Not verified and labels its exchanges as
 });
 
 test("a public validation decision does not prove the retained declaration snapshot", async () => {
-  const authorization = createAuthorizationStandIn();
+  // AS-2b is decided by a read of the retained snapshot (5a47141abf); without that read, a passing AS-2a proves nothing about it.
+  const { declarationSnapshots: _read, ...authorization } = createAuthorizationStandIn();
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-public-capabilities"));
   assert.ok(testCase);
   const evidence = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
+  assert.equal(evidence[0]?.caseId.endsWith("@AS-2a"), true, evidence[0]?.caseId);
   assert.equal(evidence[0]?.outcome, "pass");
+  assert.equal(evidence[1]?.caseId.endsWith("@AS-2b"), true, evidence[1]?.caseId);
   assert.equal(evidence[1]?.outcome, "not-verified");
-  assert.ok(evidence[1].missingInput.includes("retained SourceDeclaration snapshot"));
+  assert.ok(evidence[1].missingInput.includes("retained declaration snapshot"), evidence[1].missingInput);
 });
 
 test("an unavailable OAuth entry point blocks selection verdicts and retains independent discovery failures", async () => {
