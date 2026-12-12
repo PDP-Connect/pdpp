@@ -211,6 +211,8 @@ export const HELD_DATA_CASE_DEFECTS = {
   "CL-20/first-use-requires-a-positive-assessment": ["use-before-positive-assessment"],
   "CL-22/regeneration-removes-the-old-derivative": ["keep-old-derivative-on-regeneration"],
   "CL-23/C9-retention-record-and-report-legally-prohibited": ["invent-legal-retention-date"],
+  "CL-24/C8-processor-terms-and-recorded-confirmation": ["drop-processor-confirmation"],
+  "CL-24/C8-processor-mixed-derivative-deleted-with-restart-after-receipt": ["lose-pending-processor-relay-on-restart"],
   "CL-22/records-first-authenticated-lifecycle-receipt": ["record-receipt-before-delivery"],
   "CL-22/records-owner-delete-as-first-receipt": ["record-receipt-before-delivery"],
   "CL-22/receipt-events-do-not-restart-deletion-deadline": ["reset-receipt"],
@@ -364,6 +366,7 @@ export const HELD_DATA_CASE_ALTERNATIVES: Readonly<Record<string, string>> = {
 
 export const HELD_DATA_FAULTS = [
   "8.11-1",
+  "7-1804-0",
   "7.22-2",
   "7.18-9",
   "7.18-10",

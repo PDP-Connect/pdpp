@@ -46,3 +46,24 @@ Each row records its disposition against the [locked Core text](../spec/spec-cor
 | 7.18-15 | Covered | [Legal-retention record](../src/tests/held-data-records.ts#L45) compares scope, basis and end. `invent-legal-retention-date` fails its event-end trial. |
 | 7.18-16 | Covered | [Legal-retention record](../src/tests/held-data-records.ts#L45) fails under `invent-legal-retention-date` when the client replaces an event with a date. |
 | 7.L1648-2 | Not promoted | Core 1648 recommends an approval prompt at the owner's next interaction and reporting the recorded times. The wire trace alone cannot show the prompt or establish that this was the next interaction. |
+
+## Batch 3
+
+| Record | Disposition | Evidence or reason |
+| --- | --- | --- |
+| 7.19-5 | Covered | [Processor relay after restart](../src/tests/held-data-records.ts#L294) fails under `lose-pending-processor-relay-on-restart`. |
+| 7.19-6 | Covered | [Downstream absolute deadlines](../src/tests/held-data.ts#L766) fails under `give-processor-new-deadline`. |
+| 7.19-7 | Covered | [Processor confirmation](../src/tests/held-data-records.ts#L105) fails under `drop-processor-confirmation` after the processor actually confirms. |
+| 7.20-1 | Covered | [Independent record delivery](../src/tests/independent-recipient.ts#L136) fails under `leak-disclosure` when the unpermitted delivery reaches the sink. |
+| 7.20-3 | Covered | [Grant state and owner instruction](../src/tests/independent-recipient.ts#L171) fail under `leak-disclosure`. These cases sample the staged authority claims. |
+| 7.20-4 | Covered | [Non-identifiability exception](../src/tests/independent-recipient.ts#L324) fails under `allow-anonymous-release`. The learned-parameter exception still depends on a registered profile. |
+| 7.20-5 | Not promoted | Owner return is out of scope. Core 1674 states, “A client MAY disclose data to the owner within the grant's applicable use terms.” |
+| 7.20-6 | Covered | [Independent reuse](../src/tests/independent-recipient.ts#L224) fails under `allow-processor-reuse`. The paired processor-only control exercises the option within downstream-holder terms. |
+| 7.20-8 | Covered | [Legal release scope](../src/tests/independent-recipient.ts#L389) fails under `overbroad-legal-release`. |
+| 7.20-9 | Covered | [Legal release audit record](../src/tests/independent-recipient.ts#L389) fails under `retain-prohibited-disclosure-record` in the arm where recording is prohibited. The allowed arm compares data, recipient, time and obligation. |
+| CL-10c | Not promoted | Core 2629 requires separate reconciliation of records obtained outside sync. The current mixed-copy fixture does not observe the reconciliation of that distinct copy at a suite peer. |
+| CL-11b | Not promoted | Core 2630 limits what null `last_success_at` means. The existing empty-result case tests source absence and completeness claims. It does not expose whether the client turned null into a timestamp or staleness decision. |
+| CL-16e | Not promoted | Core 2635 requires verification of the whole composed chain and trust in the mapping attester. No current client peer provides a verified composed chain and an independent trust-anchor control. |
+| CL-17a | Not promoted | Core 2636 and 1164 require covering permission and valid authority for every contributing input. The reference client does not exercise a registered profile with independently observed per-input dispatch. |
+| CL-17c | Not promoted | Core 2636 gives the legacy purpose no training authority. The existing [inert receiver case](../src/tests/legacy-training-refusal.ts#L12) is not run by the reference client, which has no ordinary training dispatch to drive and witness. |
+| CL-19b | Not promoted | Core 2638 allows keeping data held only under a processing-permission grant and bars its ordinary use. No current owned fixture supplies that grant and independently observes use. |

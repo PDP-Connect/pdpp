@@ -27,7 +27,6 @@ const PARTIAL_CASE_GAPS: Readonly<Record<string, string>> = {
   "CL-23/invalid-retention-duration-is-already-due@CL-6a": "A valid retention ceiling",
   "CL-23/invalid-retention-duration-is-already-due@7.24-4": "A recorded exchange from the tested example",
   "CL-22/receipt-events-do-not-restart-deletion-deadline": "acknowledgement, forwarding and AS record changes",
-  "CL-11/absence-and-completeness-stay-query-local": "under contrasting freshness",
 };
 const calibrated = HELD_DATA_FAMILY_CASES.filter(({ requirements }) => !CONDITIONAL_ONLY.has(requirements[0].id));
 /** A cited cell of a narrowed row has its own fault; the first cell of any other case keys the case's fault. */
