@@ -4363,20 +4363,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The order of grant writes and credential issuance relative to the checks is internal; the AS must state its write and issuance order.",
-      },
-    },
     caseIds: [
       "AS-53/declining-required-stream-refuses-detail",
       "AS-53/unmet-required-field-minimum-denies",
       "AS-53/unmet-required-time-minimum-denies",
     ],
-    gapNote:
-      "Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority.",
   },
   {
     clauseId: "6.12-15",
@@ -4387,19 +4378,10 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#authorization-privacy",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "Whether any authorization permits disclosing an eligibility explanation is policy; the AS must state any such authorization.",
-      },
-    },
     caseIds: [
       "AS-52/private-review-finishes-before-client-denial",
       "AS-54/private-ineligibility-looks-like-owner-decline",
     ],
-    gapNote:
-      "Covers the observed owner-only diagnostic and matched interactive refusal. Repeat for every supported cause and examine optional authorization to disclose.",
   },
   {
     clauseId: "6.12-16",
@@ -5661,20 +5643,11 @@ const SECTION_6: readonly ClauseEntry[] = [
     specAnchor: "#recipient-commitments",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "authorization-server": {
-        scope: "statement",
-        reason:
-          "The order of checks relative to credential issuance is internal; the AS must state its write and issuance order.",
-      },
-    },
     caseIds: [
       "AS-53/declining-required-stream-refuses-detail",
       "AS-53/unmet-required-field-minimum-denies",
       "AS-53/unmet-required-time-minimum-denies",
     ],
-    gapNote:
-      "Covers client issuance with selected required-stream and minimum failures. Correlate persisted grant writes and credential issuance to the recorded checks to verify ordering and absence of temporary authority.",
   },
   {
     clauseId: "6.16-20",
