@@ -4,7 +4,8 @@
 // Durability of the events the token family states (Core 1810-1828, 2560, 2689), read through ordinary routes only.
 //
 //   AS-44b  The AS records the events Core lists before a response discloses or relies on them: the grant and its
-//           identifiers, a refresh supersession, an erasure instruction, a consumed single-use window, a redeemed code.
+//           identifiers, a refresh supersession, an erasure instruction, the pairwise identifier, a consumed single-use
+//           window, a redeemed code. The same verdict judges 7.23-17, the clause of AS-44 that states this order.
 //           Observation: the response that disclosed each one is received, then the operator's process is killed
 //           (SIGKILL, so nothing unflushed survives) and started again on the same state. The new process is asked on
 //           ordinary routes. What the response disclosed must be there, unchanged, and no identifier may come back.
@@ -65,6 +66,22 @@ const worst = (...parts: readonly AssertionOutcome[]): AssertionOutcome =>
       ...string[],
     ])
   );
+
+/** Whether the same owner and client pair kept the pairwise identifier disclosed before the kills. */
+export function judgePairwiseAfterCrash(before: string | undefined, after: string | undefined): AssertionOutcome {
+  if (before === undefined || after === undefined) {
+    return notRun("pairwise-identifier", "The issued grants did not show their pairwise identifier.");
+  }
+  return before === after
+    ? pass(`The pairwise identifier ${before} disclosed before the process was killed was given to the same owner and client again after it started.`)
+    : fail(`The same owner and client received pairwise identifier ${after} after the process was killed and started again, not the ${before} disclosed before.`);
+}
+
+/** The pairwise identifier the issuance disclosed for the owner and client pair. */
+const subjectId = (grant: { readonly issuedGrant?: unknown }): string | undefined => {
+  const { id } = object(object(grant.issuedGrant).subject);
+  return typeof id === "string" && id !== "" ? id : undefined;
+};
 
 const served = (status: number) => status >= 200 && status < 300;
 
@@ -323,7 +340,7 @@ interface Leg {
 
 const recordedBeforeDisclosure = ownerFixtureCase(
   "token-family-events-recorded-before-disclosure",
-  ["AS-44b"],
+  ["AS-44b", "7.23-17"],
   async (fixture, query): Promise<Outcomes> => {
     const crash = needed(fixture.restartAfterCrash, control("restartAfterCrash", "A crash of the process and its restart"));
     const introspect = needed(fixture.introspect, control("introspect", "Token introspection"));
@@ -403,11 +420,15 @@ const recordedBeforeDisclosure = ownerFixtureCase(
             : pass(`After two kills and restarts a new grant (${later.grantId}) and a new instruction (${laterInstruction}) repeated none of the identifiers disclosed before.`),
     });
 
-    // 5. A consumed single-use window and a redeemed code (the one authorization code is spent when the window opens).
+    // 5. The pairwise identifier: the issuance disclosed the owner and client pair's identifier, so a grant for the same
+    // pair issued after the kills carries the same one (Core 1824, "on a declared path, it MUST NOT reassign").
+    legs.push({ name: "pairwise identifier", outcome: judgePairwiseAfterCrash(subjectId(first), subjectId(later)) });
+
+    // 6. A consumed single-use window and a redeemed code (the one authorization code is spent when the window opens).
     legs.push({ name: "single-use window", outcome: await singleUseSurvivesCrash(fixture, crash) });
 
     const verdict = worst(...legs.map((leg) => leg.outcome));
-    return { "AS-44b": verdict };
+    return { "AS-44b": verdict, "7.23-17": verdict };
   }
 );
 
