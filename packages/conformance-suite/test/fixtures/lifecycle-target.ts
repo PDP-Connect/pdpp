@@ -6,6 +6,7 @@
 
 import assert from "node:assert/strict";
 import type { TargetAdapter } from "../../src/harness/adapter.ts";
+import { recordProductExchange } from "../../src/harness/case-exchanges.ts";
 import type { LifecycleFixture } from "../../src/harness/lifecycle-deployment.ts";
 import type { ConformanceCase } from "../../src/harness/runner.ts";
 import { makeContext, runCase } from "../../src/harness/runner.ts";
@@ -46,6 +47,30 @@ export const lifecycleTarget = (
     setup: () => Promise.resolve({ streams: [] }),
     teardown: () => Promise.resolve(),
   };
+};
+
+/**
+ * The stand-in answers its owner review in process, so the suite's recording `fetch` never sees it. A deployed target's
+ * owner review goes through that `fetch` (the kit reads the owner routes over HTTP); this records each review the same
+ * way, so cases that require a recorded owner reply can pass here.
+ */
+export const recordedOwnerReview = (fixture: LifecycleFixture): Partial<LifecycleFixture> => {
+  const { ownerReview } = fixture;
+  return ownerReview
+    ? {
+        async ownerReview(action, grantIds) {
+          const review = await ownerReview(action, grantIds);
+          recordProductExchange({
+            method: "GET",
+            url: `https://fixture.invalid/owner/review?action=${action}`,
+            status: 200,
+            headers: {},
+            body: JSON.stringify(review),
+          });
+          return review;
+        },
+      }
+    : {};
 };
 
 export interface WireRequest {

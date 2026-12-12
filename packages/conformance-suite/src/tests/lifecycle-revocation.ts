@@ -50,8 +50,19 @@ async function observeReceipt(
   return row.receipt === expected && deadlineMatches ? "match" : "conflict";
 }
 
-async function receiptMatches(fixture: LifecycleFixture, grant: LifecycleGrantFixture, expected?: number) {
-  return (await observeReceipt(fixture, grant, expected)) === "match";
+/**
+ * The owner's receipt as the suite recorded it: the owner review replies join `log`, and a receipt with no recorded
+ * product reply behind it is "missing", never a match or a conflict.
+ */
+async function recordedReceipt(
+  fixture: LifecycleFixture,
+  grant: LifecycleGrantFixture,
+  expected: number,
+  log: Evidence[]
+): Promise<"match" | "conflict" | "missing"> {
+  const { value, exchanges } = await withExchangeLog(() => observeReceipt(fixture, grant, expected));
+  log.push(...exchanges);
+  return exchanges.length === 0 ? "missing" : value;
 }
 
 const decodedLifecycle = (answer: ReturnType<typeof entry>) =>
@@ -264,21 +275,36 @@ const crashAndRetry = lifecycleCase(
     // The suite keeps its own record of that reply; S10-revocation-17 is decided on it.
     const { value: beforeResponse, exchanges: beforeExchanges } = await withExchangeLog(() => query(grant));
     const beforeRetry = entry(beforeResponse, grant);
-    const retry = await fixture.revokeToken(grant.refreshToken, "refresh_token", request);
-    const after = await query(grant);
+    const { revokeToken } = fixture;
+    const { refreshToken } = grant;
+    // The retry, the read after it and the owner's receipt decide P4-7; the suite keeps its own record of each reply.
+    const { value: retried, exchanges: retryExchanges } = await withExchangeLog(async () => ({
+      retry: await revokeToken(refreshToken, "refresh_token", request),
+      after: await query(grant),
+    }));
+    const { retry, after } = retried;
     const entryAfter = entry(after, grant);
-    const verdict =
+    const afterExchanges = [...retryExchanges];
+    const receipt = await recordedReceipt(fixture, grant, choseAt, afterExchanges);
+    const unfinished =
       retry !== 200 ||
       entryAfter.read_state !== "revoked" ||
       entryAfter.held_data !== "erase" ||
       !objectInstruction(entryAfter) ||
-      !(await receiptMatches(fixture, grant, choseAt))
-        ? fail("Restart lost the authenticated request or retry reset its original receipt clock.", [after.evidence])
-        : pass([after.evidence]);
+      receipt === "conflict";
+    let completed = pass([after.evidence]);
+    if (unfinished) {
+      completed = fail("Restart lost the authenticated request or retry reset its original receipt clock.", [
+        after.evidence,
+      ]);
+    } else if (receipt === "missing") {
+      completed = inconclusive("The owner review recorded no receipt for the grant after the retry.", [after.evidence]);
+    }
+    const verdict = onRecordedReplies(completed, [afterExchanges]);
     const ordering = onRecordedReplies(
       recordedBeforeEnded(beforeRetry, verdict),
-      beforeExchanges,
-      beforeResponse.evidence
+      [beforeExchanges],
+      [beforeResponse.evidence]
     );
     const retained = await retainedNotReplaced(fixture, query, clock, request, choseAt);
     // The kills above land after the product answered, so they cannot show the order inside the request; the sweep can.
@@ -316,7 +342,7 @@ const crashAndRetry = lifecycleCase(
       byRecord: crashRecords(
         // P4-7 (Core 2670 variant): retention durable before effects is what the in-request kills read; the final reply
         // and receipt alone cannot show it.
-        isolatedControl(both(verdict, boundToBuild(sweep.retention, build))),
+        isolatedControl(boundToBuild(both(verdict, sweep.retention), build)),
         isolatedControl(boundToBuild(retention, build)),
         // The independent log can still fail the order; a pass rests on the kills inside the request.
         dispositionOrder.outcome === "fail"
@@ -330,22 +356,34 @@ const crashAndRetry = lifecycleCase(
 /**
  * S10-revocation-16 and -17 pass only on product provenance for the replies that decide them: the suite holds its own
  * record of those replies (the HTTP exchanges it captured while the case ran), and the server that gave them reports
- * the build the run declares (`boundToBuild`). Records without either stay not run; they can still show a defect. The
- * deciding replies are kept as the pass's evidence.
+ * the build the run declares (`boundToBuild`). `deciding` holds one group per deciding observation (each kill point's
+ * read after the restart, with the owner review that read its receipt); a pass needs every group recorded, so one
+ * recorded reply cannot stand for a sample that has none. Records without them stay not run; they can still show a
+ * defect, and a failure carries the same replies as its evidence. `context` replies (the revocation requests) are kept
+ * beside them but decide nothing.
  */
-function onRecordedReplies(verdict: CaseVerdict, recorded: readonly Evidence[], read?: Evidence): CaseVerdict {
+function onRecordedReplies(
+  verdict: CaseVerdict,
+  deciding: readonly (readonly Evidence[])[],
+  context: readonly Evidence[] = []
+): CaseVerdict {
+  const replies = [...deciding.flat(), ...context];
+  if (verdict.outcome === "fail") {
+    const held = verdict.evidence ?? [];
+    return { ...verdict, evidence: [...held, ...replies.filter((reply) => !held.includes(reply))] };
+  }
   if (verdict.outcome !== "pass") {
     return verdict;
   }
-  if (recorded.length === 0) {
+  if (deciding.length === 0 || deciding.some((group) => group.length === 0)) {
     return notRun(
       reason.fixture(
         "recorded-deciding-replies",
-        "The suite's own record of the product replies that decide this record"
+        "The suite's own record of the product replies that decide this record, for every deciding observation"
       )
     );
   }
-  return pass([...(verdict.evidence ?? []), ...recorded, ...(read ? [read] : [])]);
+  return pass([...(verdict.evidence ?? []), ...replies]);
 }
 
 /**
@@ -453,25 +491,31 @@ async function retainedNotReplaced(
   const revokeToken = fixture.revokeToken;
   const refreshToken = grant.refreshToken;
   // The two retries and the read after them decide the record; the suite keeps its own record of each reply.
-  const { value: decided, exchanges: deciding } = await withExchangeLog(async () => {
+  const { value: decided, exchanges } = await withExchangeLog(async () => {
     const different = await revokeToken(refreshToken, "refresh_token", other);
     const matching = await revokeToken(refreshToken, "refresh_token", request);
     return { different, matching, after: await query(grant) };
   });
+  const deciding = [...exchanges];
   const { different, matching, after } = decided;
   const entryAfter = entry(after, grant);
   if (entryAfter.read_state !== "revoked" && (matching !== 200 || supersededRevocationUndecided(different))) {
     return inconclusive("Neither the retry with other values nor the matching retry finished the interrupted request.");
   }
-  return entryAfter.read_state !== "revoked" ||
-    entryAfter.held_data !== "erase" ||
-    !objectInstruction(entryAfter) ||
-    !(await receiptMatches(fixture, grant, choseAt))
-    ? fail(
-        "A retry carrying another disposition and reported_at replaced what the AS had durably retained: the grant did not end with the retained delete and the retained receipt time.",
-        [...deciding, after.evidence]
-      )
-    : onRecordedReplies(pass([after.evidence]), deciding);
+  const kept = entryAfter.read_state === "revoked" && entryAfter.held_data === "erase" && objectInstruction(entryAfter);
+  const receipt = kept ? await recordedReceipt(fixture, grant, choseAt, deciding) : "conflict";
+  if (receipt === "missing") {
+    return inconclusive("The owner review recorded no receipt for the grant after the retries.", [after.evidence]);
+  }
+  return onRecordedReplies(
+    receipt === "conflict"
+      ? fail(
+          "A retry carrying another disposition and reported_at replaced what the AS had durably retained: the grant did not end with the retained delete and the retained receipt time.",
+          [after.evidence]
+        )
+      : pass([after.evidence]),
+    [deciding]
+  );
 }
 
 /**
@@ -524,15 +568,29 @@ export function judgeInRequestOrdering(samples: readonly InRequestSample[]): Cas
   if (undecoded) {
     return undecoded;
   }
+  // Ended with values other than the request's: the ending is seen but not whether a disposition was recorded first.
+  const other = samples.find((sample) => sample.state === "ended-with-other-values");
+  if (other) {
+    return inconclusive(
+      `A kill ${other.afterMs} ms into the revocation request left the family ended with values other than the request's, so whether a disposition was recorded before the ending is not shown: ${other.detail}.`
+    );
+  }
   const inside = samples.filter((sample) => !sample.answered);
-  const before = inside.filter((sample) => sample.state === "untouched").length;
-  const after = inside.filter((sample) => sample.state === "complete").length;
-  if (before === 0 || after === 0) {
+  const before = inside.filter((sample) => sample.state === "untouched").map((sample) => sample.afterMs);
+  const after = inside.filter((sample) => sample.state === "complete").map((sample) => sample.afterMs);
+  if (before.length === 0 || after.length === 0) {
     return notRun(
       reason.fixture(
         "in-request-kills-straddle-commit",
-        `Kills inside the revocation request on both sides of its commit. Of ${samples.length} kills, ${before} unanswered left the family untouched and ${after} unanswered found it ended with its disposition.`
+        `Kills inside the revocation request on both sides of its commit. Of ${samples.length} kills, ${before.length} unanswered left the family untouched and ${after.length} unanswered found it ended with its disposition.`
       )
+    );
+  }
+  // A later kill that still found the family untouched than one that found it complete: the kills do not order the
+  // request's writes, so they do not show which side of the commit each landed on.
+  if (Math.max(...before) > Math.min(...after)) {
+    return inconclusive(
+      `An unanswered kill at ${Math.max(...before)} ms found the family untouched after one at ${Math.min(...after)} ms found it complete, so the kills do not order the request's writes.`
     );
   }
   // The deciding replies (the lifecycle reads after each restart) are attached as evidence by onRecordedReplies.
@@ -596,7 +654,8 @@ async function inRequestSweep(
     return { ordering: missing, retention: missing };
   }
   const samples: InRequestSample[] = [];
-  const recorded: Evidence[] = [];
+  const deciding: Evidence[][] = [];
+  const sent: Evidence[] = [];
   let short = false;
   for (const afterMs of IN_REQUEST_KILL_MS) {
     const grant = await fixture.issue({ refresh: true });
@@ -606,10 +665,14 @@ async function inRequestSweep(
       break;
     }
     await crashDuringRevocation(afterMs);
-    const status = await revokeToken(grant.refreshToken, "refresh_token", request);
+    const { refreshToken } = grant;
+    const { value: status, exchanges: revoking } = await withExchangeLog(() =>
+      revokeToken(refreshToken, "refresh_token", request)
+    );
+    sent.push(...revoking);
     await restartAfterRevocationCrash();
     const { value: read, exchanges } = await withExchangeLog(() => query(grant));
-    recorded.push(...exchanges);
+    const group = sampleGroup(exchanges, deciding);
     const found = entry(read, grant);
     const detail = `read_state ${String(found.read_state)}, held_data ${String(found.held_data)}, ended_at ${String(found.ended_at)} (answer ${status === null ? "cut" : `HTTP ${status}`})`;
     const endedAt = time(found.ended_at);
@@ -619,7 +682,7 @@ async function inRequestSweep(
       samples.push({ afterMs, answered: status !== null, state: "untouched", detail });
     } else if (matches(found, "revoked", "permitted", endedAt)) {
       const retry = await retryAfterSplit(fixture, query, grant, request, choseAt);
-      recorded.push(...retry.exchanges);
+      group.push(...retry.exchanges);
       samples.push({
         afterMs,
         answered: status !== null,
@@ -628,11 +691,11 @@ async function inRequestSweep(
         retry: retry.outcome,
       });
     } else {
-      const complete = matches(found, "revoked", "erase", endedAt) && (await receiptMatches(fixture, grant, choseAt));
+      const erased = matches(found, "revoked", "erase", endedAt);
       samples.push({
         afterMs,
         answered: status !== null,
-        state: complete ? "complete" : "ended-with-other-values",
+        state: erased ? endedState(await recordedReceipt(fixture, grant, choseAt, group)) : "ended-with-other-values",
         detail,
       });
     }
@@ -647,9 +710,27 @@ async function inRequestSweep(
         )
       : verdict;
   return {
-    ordering: allPoints(onRecordedReplies(judgeInRequestOrdering(samples), recorded)),
-    retention: allPoints(onRecordedReplies(judgeInRequestRetention(samples), recorded)),
+    ordering: allPoints(onRecordedReplies(judgeInRequestOrdering(samples), deciding, sent)),
+    retention: allPoints(onRecordedReplies(judgeInRequestRetention(samples), deciding, sent)),
   };
+}
+
+/**
+ * One kill point's deciding replies, started with its lifecycle read and added to `deciding`. A read the suite did not
+ * record leaves the group empty (later replies join a detached copy), so that sample cannot carry a pass.
+ */
+function sampleGroup(read: readonly Evidence[], deciding: Evidence[][]): Evidence[] {
+  const group = [...read];
+  deciding.push(read.length > 0 ? group : []);
+  return group;
+}
+
+/** An ended grant with the request's delete, by its owner receipt: a receipt the suite recorded no reply for is undecoded. */
+function endedState(receipt: "match" | "conflict" | "missing"): InRequestSample["state"] {
+  if (receipt === "missing") {
+    return "undecoded";
+  }
+  return receipt === "match" ? "complete" : "ended-with-other-values";
 }
 
 /**
@@ -675,20 +756,22 @@ async function retryAfterSplit(
     const matching = await revokeToken(refreshToken, "refresh_token", request);
     return { different, matching, after: await query(grant) };
   });
+  const log = [...exchanges];
   const found = entry(decided.after, grant);
-  if (!decodedLifecycle(found)) {
-    return { outcome: "undecided", exchanges };
+  if (exchanges.length === 0 || !decodedLifecycle(found)) {
+    return { outcome: "undecided", exchanges: log };
   }
-  if (matches(found, "revoked", "erase", time(found.ended_at)) && (await receiptMatches(fixture, grant, choseAt))) {
-    return { outcome: "retained", exchanges };
+  const erased = matches(found, "revoked", "erase", time(found.ended_at));
+  const receipt = erased ? await recordedReceipt(fixture, grant, choseAt, log) : "conflict";
+  if (receipt === "missing") {
+    return { outcome: "undecided", exchanges: log };
   }
-  if (
-    matches(found, "revoked", "permitted", time(found.ended_at)) &&
-    (decided.matching !== 200 || supersededRevocationUndecided(decided.different))
-  ) {
-    return { outcome: "undecided", exchanges };
+  if (receipt === "match") {
+    return { outcome: "retained", exchanges: log };
   }
-  return { outcome: "lost", exchanges };
+  // Other values are a loss only once the AS accepted a retry: a refused or unanswered retry finished nothing, so what
+  // the grant reads after it does not show what was retained.
+  return { outcome: decided.different === 200 || decided.matching === 200 ? "lost" : "undecided", exchanges: log };
 }
 
 /**
@@ -730,14 +813,15 @@ export function judgeInRequestEndedScope(samples: readonly InRequestSample[]): C
  */
 function shortSweep(
   samples: readonly InRequestSample[],
-  recorded: readonly Evidence[],
+  deciding: readonly (readonly Evidence[])[],
+  sent: readonly Evidence[],
   judge: (taken: readonly InRequestSample[]) => CaseVerdict,
   missing: CaseVerdict
 ): CaseVerdict {
   if (samples.length === 0) {
     return missing;
   }
-  const verdict = onRecordedReplies(judge(samples), recorded);
+  const verdict = onRecordedReplies(judge(samples), deciding, sent);
   return verdict.outcome === "pass" ? missing : verdict;
 }
 
@@ -753,13 +837,15 @@ async function inRequestEndedSweep(
   }
   const confidential = { ...request, clientAuthentication: "confidential" as const };
   const samples: InRequestSample[] = [];
-  const recorded: Evidence[] = [];
+  const deciding: Evidence[][] = [];
+  const sent: Evidence[] = [];
   for (const afterMs of IN_REQUEST_KILL_MS) {
     const grant = await fixture.issue({ refresh: true, clientAuthentication: "confidential" });
     if (!(grant?.refreshToken && grant.lifecycleAuthentication)) {
       return shortSweep(
         samples,
-        recorded,
+        deciding,
+        sent,
         judgeInRequestEndedScope,
         notRun(
           reason.fixture(
@@ -775,7 +861,8 @@ async function inRequestEndedSweep(
     if (!(ending.acknowledged && Number.isFinite(endedAt) && matches(ended, "revoked", "permitted", endedAt))) {
       return shortSweep(
         samples,
-        recorded,
+        deciding,
+        sent,
         judgeInRequestEndedScope,
         notRun(
           reason.fixture(
@@ -786,10 +873,14 @@ async function inRequestEndedSweep(
       );
     }
     await crashDuringRevocation(afterMs);
-    const status = await revokeToken(grant.refreshToken, "refresh_token", confidential);
+    const { refreshToken } = grant;
+    const { value: status, exchanges: revoking } = await withExchangeLog(() =>
+      revokeToken(refreshToken, "refresh_token", confidential)
+    );
+    sent.push(...revoking);
     await restartAfterRevocationCrash();
     const { value: read, exchanges } = await withExchangeLog(() => query(grant));
-    recorded.push(...exchanges);
+    const group = sampleGroup(exchanges, deciding);
     const found = entry(read, grant);
     const detail = `read_state ${String(found.read_state)}, held_data ${String(found.held_data)}, ended_at ${String(found.ended_at)} against the owner's ending ${new Date(endedAt).toISOString()} (answer ${status === null ? "cut" : `HTTP ${status}`})`;
     let state: InRequestSample["state"];
@@ -798,14 +889,13 @@ async function inRequestEndedSweep(
     } else if (matches(found, "revoked", "permitted", endedAt)) {
       state = "untouched";
     } else {
-      state =
-        matches(found, "revoked", "erase", endedAt) && (await receiptMatches(fixture, grant, choseAt))
-          ? "complete"
-          : "ended-with-other-values";
+      state = matches(found, "revoked", "erase", endedAt)
+        ? endedState(await recordedReceipt(fixture, grant, choseAt, group))
+        : "ended-with-other-values";
     }
     samples.push({ afterMs, answered: status !== null, state, detail });
   }
-  return onRecordedReplies(judgeInRequestEndedScope(samples), recorded);
+  return onRecordedReplies(judgeInRequestEndedScope(samples), deciding, sent);
 }
 
 /** The access-token lifetime the consumed-grant sweep asks for: its single-use windows close within a real wait. */
@@ -880,7 +970,8 @@ const consumedScopeInRequest = lifecycleCase(
           clientAuthentication: "confidential" as const,
         };
         const samples: InRequestSample[] = [];
-        const recorded: Evidence[] = [];
+        const deciding: Evidence[][] = [];
+        const sent: Evidence[] = [];
         const points: number[] = [...IN_REQUEST_KILL_MS];
         for (let index = 0; index < grants.length; index += 1) {
           if (index === points.length) {
@@ -895,7 +986,8 @@ const consumedScopeInRequest = lifecycleCase(
             return isolatedControl(
               shortSweep(
                 samples,
-                recorded,
+                deciding,
+                sent,
                 judgeInRequestEndedScope,
                 notRun(
                   reason.fixture(
@@ -907,10 +999,13 @@ const consumedScopeInRequest = lifecycleCase(
             );
           }
           await crashDuringRevocation(afterMs);
-          const status = await revokeToken(grant.accessToken, "access_token", request);
+          const { value: status, exchanges: revoking } = await withExchangeLog(() =>
+            revokeToken(grant.accessToken, "access_token", request)
+          );
+          sent.push(...revoking);
           await restartAfterRevocationCrash();
           const { value: read, exchanges } = await withExchangeLog(() => query(grant));
-          recorded.push(...exchanges);
+          const group = sampleGroup(exchanges, deciding);
           const found = entry(read, grant);
           const detail = `read_state ${String(found.read_state)}, held_data ${String(found.held_data)}, ended_at ${String(found.ended_at)} (answer ${status === null ? "cut" : `HTTP ${status}`})`;
           let state: InRequestSample["state"];
@@ -922,13 +1017,16 @@ const consumedScopeInRequest = lifecycleCase(
             // Ending the consumed grant is the revocation's own effect (Core 2777), so it may read revoked or still closed.
             const endedOrClosed =
               matches(found, "window_closed", "erase") || matches(found, "revoked", "erase", time(found.ended_at));
-            state =
-              endedOrClosed && (await receiptMatches(fixture, grant, choseAt)) ? "complete" : "ended-with-other-values";
+            state = endedOrClosed
+              ? endedState(await recordedReceipt(fixture, grant, choseAt, group))
+              : "ended-with-other-values";
           }
           samples.push({ afterMs, answered: status !== null, state, detail });
         }
         const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
-        return isolatedControl(boundToBuild(onRecordedReplies(judgeInRequestEndedScope(samples), recorded), build));
+        return isolatedControl(
+          boundToBuild(onRecordedReplies(judgeInRequestEndedScope(samples), deciding, sent), build)
+        );
       })()
     ),
   { lifetimes: { accessTokenSeconds: CONSUMED_TOKEN_SECONDS } }

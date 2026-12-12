@@ -9,7 +9,6 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
-import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import {
@@ -35,7 +34,7 @@ import {
 } from "../src/tests/lifecycle-revocation.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
-import { json, lifecycleTarget, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
+import { json, lifecycleTarget, recordedOwnerReview, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyOutcome } from "./legacy-view.ts";
 
@@ -60,28 +59,7 @@ const READING_PROVEN = [
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
 const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
 
-const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
-  baseUrl: "https://fixture.invalid",
-  targetId: "lifecycle-proof",
-  targetVersion: "1",
-  roles: ["authorization-server"],
-  capabilities: {
-    blobs: false,
-    incrementalSync: false,
-    ownerTokens: false,
-    refreshTokens: true,
-    selfExport: false,
-    separatedDeployment: false,
-    singleUseGrants: true,
-    views: false,
-  },
-  lifecycleDeployment: createLifecycleDeployment(defect),
-  issueGrant: () => Promise.resolve(null),
-  ownerToken: () => Promise.resolve(null),
-  revokeGrant: () => Promise.resolve(),
-  setup: () => Promise.resolve({ streams: [] }),
-  teardown: () => Promise.resolve(),
-});
+const createTarget = (defect?: LifecycleDefect): TargetAdapter => lifecycleTarget(recordedOwnerReview, defect);
 
 // Retiring a token, restoring acknowledged history, and returning a lifecycle
 // result are distinct boundaries. The fixture returns actual protocol replies
@@ -459,6 +437,12 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
     await withBuild(createTarget(), reports({ ...DECLARED, dirty: true, source: "embedded" }), outcomes),
     /\(dirty\)/u
   );
+  // The owner review the receipt is read from, with no recorded product reply behind it: no record passes on it, even on
+  // the declared build.
+  const unrecorded = await withBuild(lifecycleTarget(undefined), SAME, outcomes);
+  for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
+    assert.notEqual(legacyOutcomeName(unrecorded[id]?.outcome), "pass", `${id}: ${JSON.stringify(unrecorded[id])}`);
+  }
   // Absent: the answering server reports no build, or the target names no health route.
   notRunOn(await withBuild(createTarget(), reports(undefined), outcomes), /reported no build/u);
   const target = createTarget();
@@ -1146,7 +1130,11 @@ it("S10-revocation-16 and -17 on the in-request kills: kills on both sides of th
   // Ended with a disposition but not the request's reported_at or instruction: what was retained was not the request.
   const other = [...straddled, killAt(10, false, "ended-with-other-values")];
   assert.equal(judgeInRequestRetention(other).outcome, "fail");
-  assert.equal(judgeInRequestOrdering(other).outcome, "pass");
+  // The ending is seen but not whether a disposition was recorded before it, so the order is not decided.
+  assert.equal(judgeInRequestOrdering(other).outcome, "inconclusive");
+  // A kill that found the family complete before a later one found it untouched: the kills do not order the writes.
+  const unordered = [killAt(0, false, "complete"), killAt(160, false, "untouched")];
+  assert.equal(judgeInRequestOrdering(unordered).outcome, "inconclusive");
 });
 
 it("the consumed-grant sweep adds kills between the last untouched kill and the first answered one", () => {
