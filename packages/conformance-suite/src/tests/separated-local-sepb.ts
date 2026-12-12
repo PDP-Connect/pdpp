@@ -272,7 +272,7 @@ export function localTokenKinds(family: ResourcesFamily): Promise<Record<"8.L195
         );
       }
     });
-    return { "8.L1958a": first, "RS-4": joinOutcomes([first, second]) };
+    return { "8.L1958a": joinOutcomes([first, second]), "RS-4": joinOutcomes([first, second]) };
   })();
 }
 
