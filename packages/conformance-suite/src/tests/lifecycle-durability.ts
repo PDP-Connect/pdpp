@@ -990,6 +990,85 @@ const unknownRelease = lifecycleCase(
   }
 );
 
+/** Core 2660 and 1987: grant packages (the extended access profile) are optional, so a fan-out duty applies only where an AS issues them. */
+const PACKAGES_CONDITION = { coreLine: 2660, condition: "subcases for each supported capability" } as const;
+
+/**
+ * D1a-2 applies only to an AS that issues packages. Whether it does is measured, not declared: two ordinary details the
+ * AS grants one at a time are sent together as one package request through the same route. A refusal of that request as
+ * invalid_authorization_details shows no package of them is issued, so no package fan-out sub-call exists to restore.
+ * The two details differ only in their field selection, so the refusal is not a refusal of a duplicate entry.
+ */
+const packageRequestRefused = lifecycleCase(
+  "AS-44",
+  "D1a-package-request-refused-so-no-fan-out",
+  "D1a. A package request of two details the AS grants singly is refused, so no package fan-out sub-call exists to restore.",
+  "protocol-visible",
+  forRecord("D1a-2", async (fixture) => {
+    if (!(fixture.authorizeDetails && fixture.ordinaryDetail)) {
+      return lifecycleControlGap(
+        fixture,
+        ["authorizeDetails", "ordinaryDetail"],
+        "No normal authorization request and consent fixture."
+      );
+    }
+    const { authorizeDetails, ordinaryDetail } = fixture;
+    const narrower = narrowerDetail(ordinaryDetail);
+    if (!narrower) {
+      return notRun(
+        reason.fixture(
+          "ordinary-detail-with-two-fields",
+          "An ordinary detail whose first stream selects at least two fields, so a second, narrower detail differs from it."
+        )
+      );
+    }
+    const wide = await decidingRun(() => authorizeDetails([ordinaryDetail]));
+    const narrow = await decidingRun(() => authorizeDetails([narrower]));
+    if (!(grantDecision(wide) && grantDecision(narrow))) {
+      return inconclusive("Each detail sent alone did not return a decoded grant decision, so a refusal of both together cannot be attributed to the package.");
+    }
+    const together = await decidingRun(() => authorizeDetails([ordinaryDetail, narrower]));
+    const body = object(together.body);
+    if (grantDecision(together)) {
+      return notRun(
+        reason.control(
+          "lifecycleDeployment.open.issuePackage",
+          "The AS granted the two details as one package, so packages are offered: a package fan-out restore control decides this duty."
+        )
+      );
+    }
+    if (!(refusedByStatus(together.status) && body.error === "invalid_authorization_details")) {
+      return inconclusive(
+        `The package request got neither a grant decision nor a refusal as invalid_authorization_details (HTTP ${together.status}).`
+      );
+    }
+    return notApplicable(
+      "Core line 2660: the AS refused a package of two details it grants singly, so it issues no package and no package fan-out sub-call exists.",
+      {
+        condition: PACKAGES_CONDITION,
+        evidence: [
+          {
+            source: "Ordinary authorization request",
+            observation: `Each detail sent alone got a grant decision (HTTP ${wide.status}, ${narrow.status}); the same two sent as one package request were refused as invalid_authorization_details (HTTP ${together.status}).`,
+          },
+        ],
+      },
+      capturedExchanges(wide, narrow, together)
+    );
+  })
+);
+
+/** The ordinary detail with its first stream narrowed to its first field, or undefined when there is nothing to narrow. */
+function narrowerDetail(detail: Readonly<Record<string, unknown>>): Readonly<Record<string, unknown>> | undefined {
+  const streams = Array.isArray(detail.streams) ? detail.streams : [];
+  const [first, ...rest] = streams;
+  const fields = object(first).fields;
+  if (!(Array.isArray(fields) && fields.length >= 2)) {
+    return undefined;
+  }
+  return { ...detail, streams: [{ ...object(first), fields: [fields[0]] }, ...rest] };
+}
+
 const staleElection = lifecycleCase(
   "AS-44",
   "D1-stale-advance-election-never-establishes-erasure",
@@ -2190,6 +2269,7 @@ export const LIFECYCLE_DURABILITY_CASES = [
   decommission,
   decommissionStages,
   unknownRelease,
+  packageRequestRefused,
   staleElection,
   conveyDelete(true),
   conveyDelete(false),

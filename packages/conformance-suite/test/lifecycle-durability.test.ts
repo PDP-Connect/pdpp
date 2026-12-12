@@ -76,6 +76,9 @@ const WAITS_IN_REAL_TIME = [
   // Reads for 55 s of real time; its own test is test/lifecycle-no-positive-cache-1212.test.ts.
   "/D1a-no-positive-cache-authorizes-after-revocation",
 ];
+// This case decides only whether its record applies: Not applicable on a refused package request, Not run where packages
+// are granted. It never passes, so test/d1a-2-package-request-1212.test.ts proves each of its outcomes instead.
+const NEVER_PASSES = ["/D1a-package-request-refused-so-no-fan-out"];
 for (const scenario of [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
@@ -88,7 +91,7 @@ for (const scenario of [
   ...LIFECYCLE_ORDERING_CASES,
   ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
   ...LIFECYCLE_RECORDED_EVENT_CASES,
-].filter(({ caseId }) => !WAITS_IN_REAL_TIME.some((suffix) => caseId.endsWith(suffix)))) {
+].filter(({ caseId }) => ![...WAITS_IN_REAL_TIME, ...NEVER_PASSES].some((suffix) => caseId.endsWith(suffix)))) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
     if ((WRAPPER_PROVEN as readonly string[]).includes(scenario.caseId)) {
       const normal = await runCase(scenario, makeContext(createTarget(), []));

@@ -108,6 +108,9 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     ],
   },
   "AS-46d": { caseIds: ["AS-42/P1-keep-then-owner-erasure"] },
+  // Core 2686's package fan-out duty binds an AS that issues packages (Core 2660, 1987). Whether it does is measured: a
+  // refused package request of two details the AS grants singly makes the record Not applicable on its own condition.
+  "D1a-2": { caseIds: ["AS-44/D1a-package-request-refused-so-no-fan-out"] },
   "8.L2424a": {
     caseIds: ["RS-19/expired-grant-refused"],
     sample: "Authentication error for a record list with an expired-grant bearer.",
