@@ -1912,6 +1912,26 @@ const withdrawPackageChild = {
   },
 };
 
+/**
+ * Core 2669 (case P3): "G answers `erase`, and the client deletes its G copy." The answer is the AS's and the case reads
+ * it raw above. That the separate client actually deleted every copy is shown by no product route: Core 2862 defines no
+ * proof of deletion, and the lifecycle operation carries erasure to the client by pull only. The observed answer stays
+ * as measured; the deletion is the client's statement, or independent client evidence.
+ */
+const CLIENT_COPY_STATEMENT =
+  "Independent client evidence, or the client's own statement, that every copy of grant G's data the client held was deleted after the instruction. The case observed only the authorization server's answer: the previous grant answered `erase` after the owner narrowed with delete. Core 2862 defines no proof of deletion, and no route of the authorization server shows what the client holds.";
+
+function clientCopyIsTheClientsStatement(verdict: CaseVerdict): CaseVerdict {
+  return verdict.outcome === "pass"
+    ? {
+        outcome: "not-run",
+        reason: reason.input(INPUT.statementList, CLIENT_COPY_STATEMENT),
+        ...(verdict.evidence && { evidence: verdict.evidence }),
+        observedPass: true,
+      }
+    : verdict;
+}
+
 const narrowing = lifecycleCase(
   "AS-46",
   "P3-narrowing-erases-old-grant-and-binds-new-fields",
@@ -1956,7 +1976,7 @@ const narrowing = lifecycleCase(
       "P3-2": isNonDecision(endedReply.status)
         ? inconclusive(`The previous grant's lifecycle query returned non-decision status ${endedReply.status}.`)
         : erased
-          ? pass(endedRows)
+          ? clientCopyIsTheClientsStatement(pass(endedRows))
           : fail("The previous grant did not answer erase after the owner narrowed it.", endedRows),
     };
     if (next.grantId === old.grantId || !matches(entry(await query(next), next), "active", "permitted") || !erased) {

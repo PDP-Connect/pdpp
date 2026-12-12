@@ -987,3 +987,25 @@ it("a server with no introspection cache passes the clock-rollback case on a ref
   const served = await runCase(scenario, makeContext(noCache(true), []));
   assert.equal(legacyOutcomeName(served.outcome), "fail", legacyDetail(served));
 });
+
+// Core 2669 (case P3): the AS's answer is read raw; the client deleting every G copy is shown by no route (Core 2862).
+it("P3-2 keeps the AS answer as an observed pass and leaves the client's deletion to a statement, never a pass", async () => {
+  const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/P3-narrowing-erases-old-grant-and-binds-new-fields")
+  );
+  assert.ok(scenario);
+  const normal = await runCase(scenario, makeContext(createTarget(), []));
+  assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
+  const record = normal.byRecord?.["P3-2"];
+  assert.equal(record?.outcome, "not-run");
+  assert.equal(
+    (record as { reason?: { code?: string } } | undefined)?.reason?.code,
+    "input:statement-list"
+  );
+  assert.match((record as { reason: { text: string } }).reason.text, /every copy of grant G's data the client held was deleted/u);
+  assert.equal((record as { observedPass?: boolean }).observedPass, true);
+  const kept = (record as { evidence?: readonly { source: string }[] }).evidence ?? [];
+  assert.ok(kept.length > 0, "the product's raw lifecycle answer for the previous grant stays in the evidence");
+  const defective = await runCase(scenario, makeContext(createTarget("narrow-in-place"), []));
+  assert.equal(defective.byRecord?.["P3-2"]?.outcome, "fail");
+});
