@@ -416,6 +416,14 @@ export interface TokenLifecycleFamily extends ConformanceFamily<"tokens", TokenL
    * ignores the request, and the case then waits on its ordinary lifetime.
    */
   readonly openOwnerLifecycle?: (options?: { readonly lifetimes?: DeploymentLifetimes }) => Promise<OwnerLifecycleFixture>;
+  /**
+   * The same owner lifecycle fixture on a throwaway server whose clock is moved forward inside its own process (for example
+   * by a libfaketime preload), so `advanceTo` moves the server's clock with no restart instead of waiting. Offered only
+   * where the deployment can do that on a disposable instance; the case that uses it names the control on its verdict.
+   */
+  readonly openOwnerLifecycleMovableClock?: (options?: {
+    readonly lifetimes?: DeploymentLifetimes;
+  }) => Promise<OwnerLifecycleFixture & { readonly movableClock: { readonly control: string } }>;
   /** Open an extended access profile fixture without requiring owner display or history readback. */
   readonly openPackageLifecycle?: () => Promise<LifecycleFixture & { readonly now: () => number }>;
   /** A synthetic selection the adapter can arrange through normal OAuth. */
