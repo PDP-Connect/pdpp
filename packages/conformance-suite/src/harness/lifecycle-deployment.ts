@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { DeclaredBuild } from "./answering-build.ts";
 import type { OwnerNoticeReading } from "../tests/owner-notice-observation.ts";
 import type { ProseReadings } from "../tests/prose-reading.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
@@ -541,6 +542,11 @@ export interface LifecycleFixture {
    * answered it at the step it ended on. It issues what the server issues; nothing is forged.
    */
   issueAttempt?: () => Promise<CapturedExchange>;
+  /**
+   * The health route of the server this fixture runs (GET, no credential). The suite reads the build that server reports
+   * there and compares it to the deployment's `declaredBuild`.
+   */
+  readonly healthUrl?: string;
   /** Independently configured ordinary RFC 7009 URL in this disposable namespace. */
   readonly revocationUrl?: string;
   /** Use the ordinary revocation endpoint. null means the process or transport was interrupted before a response. */
@@ -608,6 +614,12 @@ export interface LifecycleDeployment extends DeploymentObservation {
   readonly proseReadings?: ProseReadings;
   /** Narrow the declared probe labels to the surfaces and failure domains of one assertion. */
   observationFor?: (caseId: string) => Omit<DeploymentObservation, "adapterId">;
+  /**
+   * The build the run declares it measured for this server (its subject pin: commit and dirty flag), computed by the run
+   * from the tree it booted, not from the server. A pass that must describe the product compares it to the build the
+   * answering server reports (`LifecycleFixture.healthUrl`).
+   */
+  readonly declaredBuild?: DeclaredBuild;
   /**
    * Open a disposable fixture. `lifetimes` asks the deployment to start its own server with those short lifetimes (see
    * {@link DeploymentLifetimes}); a case asks for it only when the product runs on its real clock and the case waits a
