@@ -318,11 +318,37 @@ export function withExchangeEvidence(
 
 export const record = (value: unknown): Detail => object(value) ?? {};
 
-/** A client's authorization request reached the owner's interaction: a redirect with a Location, or an HTML page. */
-function reachesInteraction(response: Response): boolean {
+/**
+ * Whether the advertised endpoint's raw answer took this client request to the owner's interaction: a redirect to a page
+ * other than the client's callback, or the owner's HTML page for THIS request. A page counts only when its raw body is bound
+ * to the request: it carries the request's request_uri or state, or names its client together with a stream it asks for.
+ * Any other page (a dead end such as "this link is missing its request", an error page) is not the owner's interaction.
+ */
+async function reachesInteraction(response: Response, requestUrl: URL, client: AuthorizationFamily["client"]) {
+  const location = response.headers.get("location");
+  if (response.status >= 300 && response.status < 400 && location !== null) {
+    return !registeredCallback(location, client.redirectUri, response);
+  }
+  if (response.status !== 200 || !(response.headers.get("content-type") ?? "").includes("text/html")) {
+    return false;
+  }
+  const page = await response.clone().text();
+  const query = requestUrl.searchParams;
+  const shown = (value: string | null) => value !== null && value.length > 0 && page.includes(value);
+  const streams = (() => {
+    try {
+      const details = JSON.parse(query.get("authorization_details") ?? "[]") as unknown;
+      return (Array.isArray(details) ? details : [])
+        .flatMap((detail) => record(detail).streams ?? [])
+        .flatMap((stream: unknown) => text(record(stream).name) ?? []);
+    } catch {
+      return [];
+    }
+  })();
   return (
-    (response.status >= 300 && response.status < 400 && response.headers.has("location")) ||
-    (response.status === 200 && (response.headers.get("content-type") ?? "").includes("text/html"))
+    shown(query.get("request_uri")) ||
+    shown(query.get("state")) ||
+    (shown(query.get("client_id")) && streams.some((name: string) => page.includes(name)))
   );
 }
 
@@ -343,10 +369,24 @@ async function judgedAtAdvertisedEntry(
   const advertised = responses
     .map((response) => advertisedAnswers.get(response))
     .find((answer) => answer !== undefined);
-  if (advertised === undefined || nonDecision(advertised.response) || reachesInteraction(advertised.response)) {
+  if (advertised === undefined || nonDecision(advertised.response)) {
     return verdict;
   }
   const url = new URL(advertised.url);
+  if (await reachesInteraction(advertised.response, url, family.client)) {
+    // The advertised endpoint itself took the client's request to the owner's interaction for it, so the entry exists; the
+    // played step showed the valid request accepted (withExchangeEvidence downgrades only a pass for a played step).
+    return {
+      outcome: "pass",
+      evidence: [
+        {
+          source: "Advertised authorization_endpoint (GET), as a client sends it",
+          observation: `HTTP ${advertised.response.status}; the owner's interaction for this request`,
+        },
+        { source: "Matched authorization request decisions", observation: "The valid controls were accepted." },
+      ],
+    };
+  }
   const endpoint = `${url.origin}${url.pathname}`;
   const posted = await family.request(
     new Request(endpoint, { method: "POST", body: url.searchParams, redirect: "manual" })
@@ -360,7 +400,7 @@ async function judgedAtAdvertisedEntry(
     ].join("; "),
   });
   const evidence = [await line("GET", advertised.response), await line("POST", posted)] as const;
-  const detail = `The authorization_endpoint the AS advertises does not take a client's valid authorization request to the owner's interaction: GET answered HTTP ${advertised.response.status}, a form POST answered HTTP ${posted.status}.`;
+  const detail = `The authorization_endpoint the AS advertises does not take a client's valid authorization request to the owner's interaction for that request: GET answered HTTP ${advertised.response.status}, a form POST answered HTTP ${posted.status}.`;
   return { outcome: "fail", detail, evidence };
 }
 

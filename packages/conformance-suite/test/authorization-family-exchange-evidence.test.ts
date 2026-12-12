@@ -121,6 +121,60 @@ test("a played client entry fails AS-1 from the advertised endpoint's own answer
   assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.4-3"))?.outcome, "pass");
 });
 
+/** A stand-in whose client entry is played, with `answer` as the advertised endpoint's own raw answer to the client's GET. */
+function playedWithAnswer(answer: (request: URL) => Response): AuthorizationFamily {
+  const standIn = createAuthorizationStandIn(undefined, { pushedRequests: false });
+  const played = new WeakSet<Response>();
+  const answers = new WeakMap<Response, Response>();
+  return {
+    ...standIn,
+    request: async (request: Request) => {
+      if (request.method === "POST" && new URL(request.url).pathname === "/authorize") {
+        return Response.json({ error: "unauthorized" }, { status: 401 });
+      }
+      const response = await standIn.request(request);
+      if (request.method === "GET" && request.url !== standIn.metadataUrl) {
+        played.add(response);
+        answers.set(response, answer(new URL(request.url)));
+      }
+      return response;
+    },
+    playedEntry: {
+      exchangeOf: (response) => (played.has(response) ? "Owner-session route, played for the client entry" : undefined),
+      missing: "A client-reachable authorization entry in the assessed deployment",
+      clientAnswer: (response) => answers.get(response),
+    },
+  };
+}
+
+const html = (body: string) =>
+  new Response(body, { status: 200, headers: { "content-type": "text/html; charset=utf-8" } });
+
+async function entryOutcome(authorization: AuthorizationFamily) {
+  const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-rar-envelope"));
+  assert.ok(testCase);
+  const results = await runLegacyFamilyAssertions(testCase, { families: { authorization } });
+  return results.find(({ caseId }) => caseId.endsWith("@AS-1"));
+}
+
+test("a dead-end page at the advertised endpoint fails AS-1: an HTML 200 not bound to the request is no owner interaction", async () => {
+  const entry = await entryOutcome(
+    playedWithAnswer(() => html("<html><body><h1>This link is missing its request</h1></body></html>"))
+  );
+  assert.equal(entry?.outcome, "fail", JSON.stringify(entry));
+});
+
+test("the owner's page for this request at the advertised endpoint passes AS-1", async () => {
+  const entry = await entryOutcome(
+    playedWithAnswer((request) =>
+      html(
+        `<html><body><form><input type="hidden" name="state" value="${request.searchParams.get("state")}">Approve</form></body></html>`
+      )
+    )
+  );
+  assert.equal(entry?.outcome, "pass", JSON.stringify(entry));
+});
+
 test("a public validation decision does not prove the retained declaration snapshot", async () => {
   // AS-2b is decided by a read of the retained snapshot (5a47141abf); without that read, a passing AS-2a proves nothing about it.
   const { declarationSnapshots: _read, ...authorization } = createAuthorizationStandIn();
