@@ -20,13 +20,13 @@ import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { arrange } from "../harness/runner.ts";
-import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import type { TestedExample } from "../report/tested-example.ts";
 import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
 import { INPUT, isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
-import { judgeDeletionDate } from "./owner-deletion-date.ts";
+import { erasureBlockText, judgeDeletionDate } from "./owner-deletion-date.ts";
 import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
 
 const BEARER_CHALLENGE = /^\s*Bearer\b/iu;
@@ -488,6 +488,12 @@ function combines(decisions: readonly Decision[]): Decision {
   return "pass";
 }
 
+const OWNER_DATE_PAGES: readonly TokenRoute[] = [
+  "Owner deletion date page before-receipt",
+  "Owner deletion date page after-receipt",
+  "Owner deletion date page after-repeat",
+];
+
 // Required reply routes are tied to the duty, not to whichever setup endpoint replied first.
 const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   "P4-5": ["POST revocation endpoint", "POST lifecycle endpoint"],
@@ -495,8 +501,8 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   "S10-revocation-13": ["POST revocation endpoint"],
   "S10-revocation-19": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "P4-3": ["POST revocation endpoint", "POST lifecycle endpoint"],
-  "7.18-30": ["POST revocation endpoint", "POST lifecycle endpoint", "Owner deletion date page"],
-  "7-1654-1": ["POST lifecycle endpoint", "Owner deletion date page"],
+  "7.18-30": ["POST revocation endpoint", "POST lifecycle endpoint", ...OWNER_DATE_PAGES],
+  "7-1654-1": ["POST lifecycle endpoint", ...OWNER_DATE_PAGES],
   "P4-4": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "S10-revocation-15": ["POST revocation endpoint", "POST lifecycle endpoint"],
   "AS-8": ["Token introspection"],
@@ -5171,7 +5177,7 @@ const ownerDisplayDeletionDate = defineCase(
     );
     const observe = async (grantId: string, moment: OwnerDeletionDateMoment) => {
       const view = await observeHook(grantId, moment);
-      capture.ownerDeletionDatePage(moment, view);
+      capture.ownerDeletionDatePage(moment, view, view === null ? undefined : erasureBlockText(view.html, grantId));
       return view;
     };
     const as = await oauth(family);
@@ -5229,23 +5235,39 @@ const ownerDisplayDeletionDate = defineCase(
       afterReceipt: run.afterReceipt,
       afterRepeat: run.afterRepeat,
     });
+    const source = "Owner page and server deletion date before receipt, after it, and after a repeated receipt";
+    const seen = capture.evidenceFor(OWNER_DATE_PAGES);
     if (!dateJudgement.decided) {
-      const stopped = { outcome: "not-run", reason: reason.fixture("owner-deletion-date-run", dateJudgement.missing) } as const;
+      const stopped = {
+        outcome: "not-run",
+        reason: reason.fixture("owner-deletion-date-run", dateJudgement.missing),
+        evidence: seen,
+      } as const;
       return { byRecord: { "7.18-30": stopped, "7-1654-1": stopped } };
     }
-    const source = "Owner page and server deletion date before receipt, after it, and after a repeated receipt";
     const dates = `server ${run.beforeReceipt.ps ?? "none"} / ${run.afterReceipt.ps ?? "none"} / ${run.afterRepeat.ps ?? "none"}; first receipt reported at ${run.deliveredAt}, repeat at ${run.repeatedAt}`;
-    const basis = observed(
-      source,
-      dateJudgement.receiptBasis.length === 0,
-      `No date before receipt on the server or the page; after it the server's date is the first reported receipt plus 30 days and a repeated receipt moves it nowhere (${dates}).`,
-      `The deletion date is not measured from the first reported receipt (${dateJudgement.receiptBasis.join(", ")}; ${dates}).${
-        dateJudgement.receiptBasis.includes("shown-date-before-receipt")
-          ? " The page shows a date before any receipt, which 7.18-32 also forbids."
-          : ""
-      }`
-    );
-    const display = shownDateOutcome(dateJudgement.shownDate, source, dates);
+    // "No date before receipt" shows the receipt basis only when the same reader saw a date once receipt was reported.
+    const basis =
+      dateJudgement.receiptBasis.length === 0 && !dateJudgement.dateSeenAfterReceipt
+        ? ({
+            outcome: "not-run",
+            reason: reason.productAnswered(
+              "owner-deletion-date",
+              "No deletion date on the server or the owner's page after the accepted receipt, so no date before it cannot be told from a reader that never sees one."
+            ),
+            evidence: seen,
+          } satisfies AssertionOutcome)
+        : observed(
+            source,
+            dateJudgement.receiptBasis.length === 0,
+            `No date before receipt on the server or the page; after it the server's date is the first reported receipt plus 30 days and a repeated receipt moves it nowhere (${dates}).`,
+            `The deletion date is not measured from the first reported receipt (${dateJudgement.receiptBasis.join(", ")}; ${dates}).${
+              dateJudgement.receiptBasis.includes("shown-date-before-receipt")
+                ? " The page shows a date before any receipt, which 7.18-32 also forbids."
+                : ""
+            }`
+          );
+    const display = shownDateOutcome(dateJudgement.shownDate, source, dates, seen);
     return {
       byRecord: {
         "7.18-30": capture.attach(basis, "case", PASS_ROUTES["7.18-30"]),
@@ -5257,11 +5279,16 @@ const ownerDisplayDeletionDate = defineCase(
   "per-record"
 );
 
-/** 7-1654-1 from the owner-page date judgement. A page without the optional date uses no MAY: a product finding, not a fail. */
+/**
+ * 7-1654-1 from the owner-page date judgement. A page without the optional date does not use the MAY, and a server
+ * with no date gives the page nothing to measure from: neither fails, and neither is "not applicable", because a
+ * receipt time was reported (the record's condition holds). Both are Not run with the product finding as evidence.
+ */
 function shownDateOutcome(
   shown: Extract<ReturnType<typeof judgeDeletionDate>, { decided: true }>["shownDate"],
   source: string,
-  dates: string
+  dates: string,
+  seen: readonly AssertionEvidence[]
 ): AssertionOutcome {
   switch (shown.outcome) {
     case "pass":
@@ -5279,19 +5306,15 @@ function shownDateOutcome(
         `The page's date is not the server's date for the reported receipt (${shown.causes.join(", ")}; ${dates}).`
       );
     default: {
-      const { trigger } = requirementRecords(["7-1654-1"])[0];
-      if (trigger.kind === "unconditional") {
-        return unresolved(source, "A date on the owner's page to compare with the server's");
-      }
-      const observation =
+      const finding =
         shown.outcome === "not-shown"
           ? `Product finding: the server has deletion_due_by ${shown.ps}, the owner's page shows no date; the optional date is not shown.`
-          : "Product finding: the server sent no deletion_due_by after an accepted received report, so no date is shown.";
+          : "Product finding: the server sent no deletion_due_by after an accepted received report, so the page has no date to show.";
       return {
-        outcome: "not-applicable",
-        condition: { coreLine: trigger.coreLine, condition: trigger.condition },
-        evidence: [{ source, observation }],
-      };
+        outcome: "not-run",
+        reason: reason.productAnswered("owner-deletion-date", finding),
+        evidence: [{ source, observation: finding }, ...seen],
+      } satisfies AssertionOutcome;
     }
   }
 }

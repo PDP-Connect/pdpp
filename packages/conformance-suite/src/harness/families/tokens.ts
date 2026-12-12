@@ -25,7 +25,9 @@ export type TokenRoute =
   | "Owner erasure confirmation"
   | "Owner action ending grants"
   | "Owner connection list"
-  | "Owner deletion date page"
+  | "Owner deletion date page before-receipt"
+  | "Owner deletion date page after-receipt"
+  | "Owner deletion date page after-repeat"
   | "Credential store inspection";
 
 interface Capture {
@@ -120,16 +122,28 @@ export class TokenFamilyCapture {
     });
   }
 
-  /** One read of the owner's page for a grant's deletion date: when, and the server's value the page rendered. */
-  ownerDeletionDatePage(moment: OwnerDeletionDateMoment, view: OwnerDeletionDateView | null): void {
+  /**
+   * One read of the owner's page for a grant's deletion date, kept under its own route per moment so no read replaces
+   * another: when, the server's value the page rendered, and the erasure entry's visible text as the page showed it.
+   */
+  ownerDeletionDatePage(moment: OwnerDeletionDateMoment, view: OwnerDeletionDateView | null, entry?: string): void {
     this.exchanges.push({
-      route: "Owner deletion date page",
-      decoded: view !== null,
+      route: `Owner deletion date page ${moment}`,
+      decoded: view !== null && entry !== undefined,
       observation:
         view === null
-          ? `Owner page read ${moment}: no entry for the grant.`
-          : `Owner page read ${moment}; server deletion_due_by=${view.ps ?? "absent"}.`,
+          ? `Owner page read ${moment}: no entry for the grant, or the answer it rendered was not seen.`
+          : `Owner page read ${moment}; server deletion_due_by=${view.ps ?? "absent"}; erasure entry: ${
+              entry === undefined ? "none" : JSON.stringify(entry.slice(0, 400))
+            }.`,
     });
+  }
+
+  /** The observations kept for these routes, for an outcome attach() leaves without evidence (not-run, not-applicable). */
+  evidenceFor(routes: readonly TokenRoute[]): AssertionEvidence[] {
+    return this.exchanges
+      .filter(({ route }) => routes.includes(route))
+      .map(({ route, observation }) => ({ source: route, observation }));
   }
 
   ownerErasureConfirmation(capture: OwnerErasureConfirmation): void {
