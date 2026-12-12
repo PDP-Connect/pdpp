@@ -70,13 +70,13 @@ export const OPEN_UNDER_FAULT = [
 ] as const;
 /** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
 export const UNJUDGED_BY_DESIGN = [
-  "AS-35/token-family-continuous-token-finite-expiration@8.L2000b",
   "8.L1995a/token-family-introspection-response-members@AS-18a",
 ];
 /** Assertions whose Core condition is absent on a clean run: the token has an expiration, so the no-expiration duty is not triggered. */
 export const NOT_APPLICABLE_IN_CLEAN_RUN = [
   "AS-35/token-family-continuous-token-finite-expiration@S10-token-security-8",
   "AS-35/token-family-continuous-token-finite-expiration@S10-token-security-9",
+  "AS-35/token-family-continuous-token-finite-expiration@8.L2000b",
   "8.L1995a/token-family-introspection-response-members@S10-token-security-3",
 ];
 const unverifiedInCleanRun = (caseId: string) =>
@@ -204,7 +204,7 @@ const FAULT_FAILS: Partial<Record<TokenLifecycleFault, readonly string[]>> = {
   "S10-token-security-8": ["S10-token-security-8", "8.L2006a"],
   // The token still reports its expiration through introspection, so it has a finite expiration (AS-35, Core 1484 and 2551
   // hold); only the response's missing expires_in (S10-token-security-9) and its disagreement with exp (-7) fail.
-  "S10-token-security-9": ["S10-token-security-6", "S10-token-security-7", "S10-token-security-9"],
+  "S10-token-security-9": ["S10-token-security-6", "S10-token-security-7", "S10-token-security-9", "8.L2000b"],
   // The superseded refresh token stays current, so a public client's revocation of it is honored and records a disposition.
   "S10-token-security-13": ["AS-20", "S10-token-security-13", "P4-5"],
   // P5-3 refreshes the sibling credential after revoking one access token; this fault breaks that refresh.
