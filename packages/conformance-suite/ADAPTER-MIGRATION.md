@@ -44,7 +44,7 @@ Kit before, `conformance/` at `b1b502701eb8`: 398 files, 196,096 lines. Of these
 | of which (b) moved to the suite, code + tests | 30,500 |
 | of which dropped (white-box code 2,805; tests of dropped or JSON-replaced modules 5,059) | 7,864 |
 | of which leaves the kit (worklist 207, reviews 338) | 545 |
-| **Suite lines added** (estimate, section 4 per block) | **about 14,460** |
+| **Suite lines added** (estimate, section 4 per block, before the corrections below) | **14,470** |
 | **Kit lines left** | **14,715** |
 
 Kit lines left, by category (content lines; JSON is shorter than the TypeScript it replaces):
@@ -60,8 +60,16 @@ Kit lines left, by category (content lines; JSON is shorter than the TypeScript 
 
 Code left in the kit: 6,467 of 31,718 lines, none of it TypeScript the suite calls.
 
-Suite lines added (about 14,460) are 37% of kit lines removed (39,377), 47% of the (b) lines. Section 4 says per
-block why the added lines are not the moved lines under a new path.
+Suite lines added (14,470) are 37% of kit lines removed (39,377), 47% of the (b) lines. Section 4 says per block why
+the added lines are not the moved lines under a new path.
+
+Corrections from the check against the kit source (`av-review-a1kit-muse-1212.md`), not yet folded into the totals
+above or the generated table of section 8. Every block's "kit lines out" reconciles only with its moving tests
+included; ranges alone are 20-55% below. With tests: B2, B5 and B8 are exact. B7 is 3,617 lines in 9 test files (the
+table said 3,743 in 8): corrected ranges and whole files 2,252, tests 1,365. B11 is 5,140 in 5 test files (the table
+said 5,265 in 4): corrected ranges 4,206, tests 934. B5's 709 includes `vana-ps-readings.test.ts` (64), whose source
+stays as (a), so the test stays: 645. Five range ends ran one line past the end of file (section 4). Corrected (b)
+total: 30,185. The suite estimates for B5, B7 and B8 change as section 4 states; the revised total is about 15,200.
 
 ## 3. Inventory calls overturned
 
@@ -118,85 +126,135 @@ on those nested members (ADAPTER-CONTRACT.md 5.3). Block B11 maps them member by
 
 ## 4. Move blocks
 
-Twelve suite blocks, each independent and contiguous, each assignable to its own builder at the same time. A block
-moves its kit files and their tests in one suite commit and one kit commit. Every block codes against the interfaces
-fixed in ADAPTER-CONTRACT.md sections 2-3 (launcher verbs, route templates, browser tasks), not against another
-block's code. Ranges are the kit file's lines at `b1b502701eb8`; "all" means the whole file. The kit-side remainder of
-a mixed file (its config, answers, launcher or script part) is extracted by the same block.
+Twelve suite blocks. They are interface-independent and merge-ordered: each codes against the interfaces fixed in
+ADAPTER-CONTRACT.md sections 2-3 (launcher verbs, route templates, browser tasks), so builders can work at the same
+time, but a block merges only after the blocks in its "Depends on" column, because the kit build breaks while a moved
+symbol still has kit importers. A block moves its kit files and their tests in one suite commit and one kit commit.
+Ranges are the kit file's lines at `b1b502701eb8`; "all" means the whole file. The kit-side remainder of a mixed file
+(its config, answers, launcher or script part) is extracted by the same block. A suite module marked **new** does not
+exist yet: `src/cli` run verbs, `src/harness/routes.ts`, `src/harness/page-driver.ts`,
+`src/harness/recording-proxy.ts`, `src/harness/oauth-journey.ts`, `src/review/readings.ts`, `adapter-mapping-v2.ts`.
+Every acceptance grep is scoped to the block's own moved files; the kit-wide grep is B11's acceptance, since files of
+no block still carry the literals until then.
 
 | Block | Kit files and ranges (code) | Test files moving | Suite destination, control | Depends on | Kit lines out (b) | Suite lines in (est.) | Why not relocation | Acceptance check |
 | --- | --- | ---: | --- | --- | ---: | ---: | --- | --- |
-| B1 Run, target loading | `run.sh` 1-90; `measure.sh` 57-368; `measure-par.sh` 41-306; `test.sh`; `scripts/suite.sh`; `scripts/move-pin.sh`; `vana-fan-f05.ts`; `vana-personal-server.ts` 121-479 (60-120 is (a): `src/targets` loader) | 3 | `src/cli` `run`, `run --slots`, `run --compare`, `fetch`, `pin`; launcher runner; `target.json` loader and the six schemas | contract only | 1,646 | 1,150 | The shell runners become one CLI; Vana env names become `target.json` keys; target assembly collapses into the loader the suite has. | `pdpp-conformance run --launcher ./launch --target target.json` runs one group with no kit TypeScript; schemas reject a malformed `target.json`. |
-| B2 Statements and pins | `scripts/sign-statements.mjs` 88-981; `declaration-slots.mjs` 30-101; `repin-static-rows.mjs` 39-230; `subject-pins.mjs` 31-223; `subject-pins.d.mts`; `vana-ps-declared-build.ts`; (`declaration-ties.mjs` is (a): `admissions.ts`) | 9 | `src/cli` `statements sign|slots|repin`, `subject-pins` | contract only | 3,129 | 2,500 | The signing engine moves nearly as is (it is the one block close to 1:1); it then serves every product, not one. Its tests move with it. | `statements sign` produces byte-identical signatures for the 102 Vana statements with the same key; the admissions screen accepts the same set. |
+| B1 Run, target loading | `run.sh` 1-90; `measure.sh` 57-368; `measure-par.sh` 41-306; `test.sh`; `scripts/suite.sh`; `scripts/move-pin.sh`; `vana-fan-f05.ts`; `vana-personal-server.ts` 121-479 (60-120 is (a): `src/targets` loader) | 3 | **new** `src/cli` `run`, `run --slots`, `run --compare`, `fetch`, `pin`; launcher runner; `target.json` loader and the six schemas | contract only | 1,646 | 1,150 | The shell runners become one CLI; Vana env names become `target.json` keys; target assembly collapses into the loader the suite has. | `pdpp-conformance run --launcher ./launch --target target.json` runs one group with no kit TypeScript; schemas reject a malformed `target.json`. |
+| B2 Statements and pins | `scripts/sign-statements.mjs` 88-981; `declaration-slots.mjs` 30-101; `repin-static-rows.mjs` 33-230 (its `PIN`, `HELD`, `CITED_FILE` at 33-38 are used from 39); `subject-pins.mjs` 31-223; `subject-pins.d.mts`; `vana-ps-declared-build.ts`; (`declaration-ties.mjs` is (a): `admissions.ts`, and its `FEATURE_ITEMS` table stays as admissions config). Extract to config: `sign-statements.mjs:88` `DEFAULT_PARTY = "Vana Foundation"`; `repin-static-rows.mjs:151-155` default path to `vana-ps-inapplicable.ts`; `subject-pins.mjs:166-169` Vana file names; `subject-pins.d.mts` input names. Re-point `vana-personal-server.ts:9` (imports declared-build). `sign-declaration-ties.test.ts` stays with `declaration-ties.mjs`. | 9 | **new** `src/cli` `statements sign|slots|repin`, `subject-pins` | contract; admissions keeps `FEATURE_ITEMS` | 3,129 | 2,500 | Relocation, by admission: the engine moves nearly as is and gains a CLI. It is counted in the totals but not in any "not relocation" claim. | Byte-identical signatures for the 102 Vana statements (weak on its own: Ed25519 is deterministic); plus screening equivalence: run the admissions screen over the same report before and after, and the accepted and the refused sets, with refusal reasons, are equal. The declared build becomes a pin the suite checks against the captured build evidence, never a value the launcher's output decides. |
 | B3 Suite-run peers | `vana-creg3-logo.ts`; `vana-ps-doc-host.ts`; `vana-ps-hosted-identity.ts`; `vana-ps-retrieval-canary.ts` | 4 | `src/harness/peers/*` behind `peers`; authorize endpoint from metadata | contract only | 729 | 580 | Listeners move whole; the Vana routes they posted to become metadata reads and route templates. | `grep -n '/pdpp/' ` over the moved modules is empty; logo, document-host and canary cases keep their verdicts. |
-| B4 Launcher control and proxy | `vana-ps-recording-proxy.ts`; `vana-ps-lifecycle-hold.ts` 1-30; `vana-ps-whole-store.ts`; `vana-ctlchan.ts`; `vana-ps-disposable.ts` 246-800 minus 447-552 | 4 | `src/harness/recording-proxy.ts` (hold, release, cutOver); `restart`/`deployment` via launcher verbs | contract only | 1,761 | 1,060 | The per-case disposable wrapper shrinks to launcher calls; the proxy replaces two kit hold hooks. | `holdIntrospectionDecision`/`holdLifecycleRequest` cases pass through the suite proxy; `restart` cases call `launch restart`. |
-| B5 Readings | `vana-page-readings.ts`; `vana-owner-notice-review.ts`; `vana-narrowing-review.ts`; `vana-recipient-review.ts`; `vana-ps-recovery-prose.ts` (`vana-ps-readings.ts` is (a): `ProseReading`) | 6 | `src/review/readings.ts`: one digest lookup for every facet | contract only | 709 | 110 | Five copies of one "look up a reading by digest of captured text" collapse into one module; `reviews/*.json` leave the kit as programme input. | Each semantic case finds the same reading for the same captured text; the kit holds no `reviews/`. |
-| B6 Authorization journey and privacy | `vana-ps-adapter.ts` 54-1786 except config and script content; `vana-ps-privacy.ts` 53-571; `vana-ltrp1.ts` 74-281; `vana-ps-prompt-probes.ts` 17-66, 122-144; `vana-ps-public-entry.ts` 20-79, 101-139; `vana-ps-page-exchanges.ts`; `vana-ps-privacy-record.ts`; `vana-ps-privacy-archive.ts` | 6 | `src/harness/oauth-journey.ts` (PAR, authorize, PKCE, code exchange) built on the request builder `src/tests/token-family.ts` already has; `authorizationPrivacyFixture` | B12 interface (browser tasks) | 3,452 | 1,730 | Request building already exists in the suite; the kit's journey code is mostly Vana route and shape handling that becomes metadata and templates. | `authorization.submit`/`exchange` (mapping: suite fixture) run with no kit member; privacy cases keep their verdicts. |
-| B7 Core-route reads (first) | `vana-ps-resource-observation.ts` ((a)); `vana-s-disp.ts`; `vana-ps-lifecycle-reads.ts`; `vana-ps-local-lifetime.ts`; `vana-fan-f35.ts`; `vana-ps-subject-binding.ts`; `vana-ps-approved-grant.ts` (+ its test); `vana-w5-intro.ts`; `vana-ps-resources-b6.ts`; `vana-ps-resources.ts` 281-1204 | 8 | resources and tokens family reads over Core routes and metadata endpoints (introspection, revocation) | contract only | 3,743 | 1,500 | Introspection, revocation and record reads exist as Core exchanges; the moved code loses its hard-coded Vana endpoints and its kit-side judging (local-lifetime L51-53, resources L173-205, L262-274). | `grep -n '/pdpp/v1/introspect\|/pdpp/v1/token/revoke'` over the kit is empty; every introspection exchange in evidence goes to the metadata `introspection_endpoint`. |
-| B8 Owner-route arrangements | `vana-ps-owner-scope.ts`; `vana-s-rsread.ts`; `vana-wrva.ts`; `vana-ps-owner-inventory.ts`; `vana-ps-eligibility.ts`; `vana-elig3.ts`; `vana-s-secsrc.ts`; `vana-s-completion.ts`; `vana-fan-f34.ts`; `vana-ps-colocated-owner.ts`; `vana-ps-second-owner.ts` 41-131; `vana-ps-subject-fixtures.ts` 1-46 | 7 | `src/harness/routes.ts` executor + arrangements for `identities`, `seed`, `lifecycle` | contract only | 1,365 | 410 | Twelve files that each hand-build one owner-route call become one template executor plus `routes.ownerToken`/`connections`/`completion`/`grantsAffected` entries. | `grep -n '/pdpp/v1/owner/token\|/pdpp/connections'` over kit code is empty; the routes appear only in `target.json`. |
+| B4 Launcher control and proxy | `vana-ps-recording-proxy.ts`; `vana-ps-lifecycle-hold.ts` 1-30; `vana-ps-whole-store.ts`; `vana-ctlchan.ts`; `vana-ps-disposable.ts` 246-800 minus 447-552 | 4 | **new** `src/harness/recording-proxy.ts` (hold, release, cutOver); `restart`/`deployment` via launcher verbs | B1 (launcher runner) | 1,761 | 1,060 | The per-case disposable wrapper shrinks to launcher calls; the proxy replaces two kit hold hooks. | `holdIntrospectionDecision`/`holdLifecycleRequest` cases pass through the suite proxy; `restart` cases call `launch restart`. |
+| B5 Readings | `vana-page-readings.ts`; `vana-owner-notice-review.ts`; `vana-narrowing-review.ts`; `vana-recipient-review.ts`; `vana-ps-recovery-prose.ts` (not a lookup: an 8,192-character cap and verbatim relay, which becomes part of the page capture); all five `reviews/*.json`, including `prose-readings-lifesuite.json`, which `vana-ps-readings.ts:25,31-33` (the (a) `ProseReading` loader) reads. Re-point the importers that stay until B11: `vana-ps-families.ts:48,63,74`, `vana-ps-lifecycle.ts:34`, `vana-w3-tail2.ts:16`. `vana-ps-readings.test.ts` stays with its source. | 5 | **new** `src/review/readings.ts`: per-facet text extraction, then one digest lookup | contract; B11 re-points the family importers | 645 | 200 | Not relocation for the lookup, but each facet keeps its own extraction, which is the deciding step: page readings section extraction and masking of requester, handles, times and grant ids (`vana-page-readings.ts:41-77`, key sha256 of kind and subject); owner notice sha256(text); narrowing sha256(option and text); recipient sha256(facet and text) after the row join (`vana-recipient-review.ts:30-39`). Readings live in one suite file, `readings.json`, versioned with the suite release; a run records that file's digest, so a reading edited after capture changes the digest and the run's result names the reading set it used (PROMOTION-CHECKS P8). | Per facet: for every captured text in the last full run's private pack, the suite extraction yields the same digest the kit computed, and the same reading; no case flips to Not run for a missing reading; the kit holds no `reviews/`. |
+| B6 Authorization journey and privacy | `vana-ps-adapter.ts` 54-1786 except config and script content; `vana-ps-privacy.ts` 53-571; `vana-ltrp1.ts` 74-281; `vana-ps-prompt-probes.ts` 17-66, 122-144; `vana-ps-public-entry.ts` 20-79, 101-139; `vana-ps-page-exchanges.ts`; `vana-ps-privacy-record.ts`; `vana-ps-privacy-archive.ts` | 6 | **new** `src/harness/oauth-journey.ts` (PAR, authorize, PKCE, code exchange) built on the request builder `src/tests/token-family.ts` already has; `authorizationPrivacyFixture` | B1 (`target.json` entry, ADAPTER-CONTRACT.md 5.5), B12 (browser tasks) | 3,452 | 1,730 | Request building already exists in the suite; the kit's journey code is mostly Vana route and shape handling that becomes metadata and templates. | `authorization.submit`/`exchange` (mapping: suite fixture) run with no kit member; privacy cases keep their verdicts. |
+| B7a Core-route reads, spike (first) | `vana-ps-resource-observation.ts` ((a): rewire its kit callers to the suite symbol); `vana-s-disp.ts`; `vana-ps-lifecycle-reads.ts` (196 code lines). `vana-s-disp.ts:11,22` mint an owner token through `vana-ps-owner.ts`, which stays a kit member until B8; `vana-ps-lifecycle-reads.ts:99` `LIFECYCLE_EXPIRY_CLIENT_ID = "lifecycle_expiry"` becomes a `target.json` client. Old and new reads sit behind one dual-path switch in the suite (section 7). Built on `after/thin-b7-1212`, not here. | 3 | resources and tokens family reads over Core routes | contract; the kit's owner-token member (until B8) | 196 code + 185 tests | 150 | Not relocation: the reads exist in the suite as Core exchanges; the kit copies are deleted. | Moved files only: no `/pdpp/` path, no `PDPP_VANA_`/`VANA_SEED_` name; with the switch on, the per-rule verdict diff against the switch-off run is within the noise floor (section 7) and the reason-code diff is reported separately. |
+| B7b Core-route reads, rest | `vana-ps-local-lifetime.ts`; `vana-fan-f35.ts` (imports `vana-ps-privacy.ts:15`, mints owner tokens `:14,108`); `vana-ps-subject-binding.ts`; `vana-ps-approved-grant.ts` (+ its test; its consumer `vana-ps-page.ts:25,1249` stays until B12); `vana-w5-intro.ts` (operator, seed and journey routes: `/pdpp/connections` `:116`, `/pdpp/v1/authorize` `:130,164,178`, `/pdpp/v1/token` `:191`); `vana-ps-resources-b6.ts` (edits stored grants and tokens, `:47-49`: those legs are white-box, dropped); `vana-ps-resources.ts` 175-1203, which includes the judging helpers `reviewShowsSelection` (175-205) and `handleDisagreement` (262-274) called at 731 and 818; its head constants (`VANA_RESOURCES_SOURCE_ID` :65, `VANA_SECOND_CONNECTION_ID` :85, `VANA_RESOURCES_LIMITS` :87-94, declaration and scopes :113-167) go to config; `vana-w4-build-a.ts` 15-20 (`W4_OWNER_VIEW`, used by resources :40). | 9 | as B7a, plus **new** owner-route and seed arrangements | B1 (config), B6 (journey), B8 (routes, owner token), B10 (seed fixtures), B12 (page consumer of approved-grant) | 2,168 code (the 2,056 of the old ranges plus resources 175-280 and w4-build-a 15-20) + 1,180 tests | 1,500 | Not relocation for the judging: `local-lifetime` gates and classifies (L51-55, L84-85) and the suite already judges (`lifetimeDecision`); the resources helpers decide selection agreement in the kit and move into suite readers of the captured review. Introspection keeps the owner-bearer co-located route as a route template (`introspectOwner`): switching to the metadata `introspection_endpoint` changes authentication and answers and is not part of the move (section 7, pre-registered if ever made). | Moved files only: no hard-coded `/pdpp/` call site (comments and evidence strings that quote a route are rewritten to name the route template); `reviewShowsSelection` and `handleDisagreement` exist only in the suite; the pre-registered records of section 7 change as listed and no other. |
+| B8 Owner-route arrangements | `vana-ps-owner.ts` (the owner-token mint, `:29,51`, in no block before); `vana-ps-owner-scope.ts`; `vana-s-rsread.ts`; `vana-wrva.ts` (Spotify source `:16`, `WRVA_EQUIVALENT_VIEW` `:12` to config); `vana-ps-owner-inventory.ts`; `vana-ps-eligibility.ts` (reseed callback `:33-34,125` and product refusal strings `:44-50` to answers); `vana-elig3.ts` (runs an authorize journey, `:58,87-89`); `vana-s-secsrc.ts`; `vana-s-completion.ts` (snapshot digest, `:36-54`); `vana-fan-f34.ts` (finds the serving source from `grants/affected`, `:31`); `vana-ps-colocated-owner.ts` (credential gating); `vana-ps-second-owner.ts` 30-131 (all of `isOtherOwnersCredential`, which starts at 30; the old cut at 41 split it); `vana-ps-subject-fixtures.ts` 1-46, with `vanaInternalSubjectId` (48-50, `PDPP_VANA_OWNER_ADDRESS_DERIVED`) to config. `VANA_SEED_SOURCE_ID` uses (`s-rsread:12,63`, `elig3:13-73`, `s-secsrc:13-48`) become suite fixture ids. Re-point `vana-personal-server.ts:54-55`, `vana-ps-disposable.ts:36`, `vana-ps-families.ts:55-66`, `vana-ps-lifecycle.ts:40`, `vana-ps-resources.ts:39-54`. Split the second-owner and subject-fixtures tests: their head parts stay. | 7 | **new** `src/harness/routes.ts` executor (path relative to the target origin only, no absolute URL, env names from an allow-list, body placeholders filled from suite fixtures only) + arrangements for `identities`, `seed`, `lifecycle` | B1 (`target.json`), B4 (`up --owner second`), B6 (elig3 journey), B10 (seed fixtures) | 1,365 + `vana-ps-owner.ts` | 700 | Not relocation for seven files that are one call each; the other five are not single templates (a journey, a completion digest, a source lookup, credential gating, a second server with its own seed) and each keeps its own arrangement in the suite. 700 is an estimate until `routes.ts` is designed. | Moved files only: no `/pdpp/v1/owner/token` or `/pdpp/connections` call site; the routes appear in `target.json` (written by K2; it holds none today). |
 | B9 Declarations and selection | `vana-s-held6.ts`; `vana-ctlchan-declare.ts`; `vana-ps-decl-ops.ts`; `vana-ps-declare.ts`; `vana-ps-views.ts`; `vana-s-decl.ts`; `vana-ps-recipient-terms.ts`; `vana-ps-b3.ts`; `vana-ps-selection-declarations.ts` 1-238 less source naming; `vana-ps-selection.ts`; `vana-ps-selection-s4.ts` | 7 | suite builds and publishes its own declarations (`selection-fixture.ts`) through `declare` routes or `up --fixtures` | B8 executor interface | 2,377 | 950 | The suite already owns the selection cast; the kit only serialised it. What moves is the serialiser once, not per variant. | The kit has no declaration document; `declare` cases publish the suite's declaration and keep their verdicts. |
 | B10 Record fixtures | `vana-ps-seed-fixtures.ts` 112-845; `vana-ps-records-fixtures.ts`; `vana-ps-blobhttp.ts`; `vana-ps-operator.ts` 75-159; `vana-ps-owner-query.ts`; `vana-fan-f07.ts`; `vana-ps-passive.ts` 44-105; `vana-absence-probes.ts` 252-429 | 5 | suite-built synthetic records loaded by `up --fixtures`; fixtures read back through Core routes | B8 executor interface | 3,068 | 1,530 | Per-fixture seeding code becomes data the suite writes once; blob ids come from launcher output instead of `PDPP_VANA_*`. | `grep -n 'PDPP_VANA_\|VANA_SEED_'` over kit code is empty; record-fixture cases keep their verdicts. |
-| B11 Families and lifecycle (nested members) | `vana-ps-families.ts` 183-2567; `vana-ps-lifecycle.ts` 191-1203; `vana-ps-owner-ending.ts`; `vana-ps-owner-history-ending.ts`; `vana-w3-tail2.ts` 40-172; `vana-w4-build-a.ts` 22-243; `vana-w5-hist.ts` | 4 | the nested-member mapping (ADAPTER-CONTRACT.md section 4 table) and the family contexts read from routes, metadata and browser tasks | B4, B7, B8 interfaces | 5,265 | 1,320 | The largest block and the least code to add: the family wiring is shims between Vana shapes and the suite's family interfaces; once the families read captures, the shims have no counterpart. | `adapter-mapping-v2` names every nested member; the 19 audited kit-supplied passes are decided on captures (or refused). |
-| B12 Page driver | `vana-ps-page.ts` except the script (about 150 lines); `vana-ps-render.ts` 35-275 plus the driving logic; `vana-ps-page-read.ts` 1-260, 335-526 | 5 | `src/harness/page-driver.ts` (headless browser, OpenID-style task runner, HTML and image capture); captured-text readers in `src/review` | contract only | 3,256 | 1,630 | A general task runner replaces Vana-specific page code; the readers that judged page text in the kit (page-read L120-160, L163-260, L402-420) move to the suite and decide only on captured text. | `owner-review.browser.json` drives every owner-review case; no case reads a kit-computed review projection. |
+| B11 Families and lifecycle (nested members) | `vana-ps-families.ts` 183-2566; `vana-ps-lifecycle.ts` 191-1202; `vana-ps-owner-ending.ts`; `vana-ps-owner-history-ending.ts`; `vana-w3-tail2.ts` 16-171 (the moved function uses helpers at 22-39 and the owner-notice import at 16); `vana-w4-build-a.ts` 22-242; `vana-w5-hist.ts`. The moved ranges still carry owner routes (families: `/pdpp/v1/owner/grants/consent`, `/grants`, `/introspect`, `/owner/lifecycle/disable-tokens`, `/owner/grants/end`, `/revoke`, `/api/pdpp/par`; lifecycle: revoke, affected, end, erasure, decommission, reestablish, disable-tokens, history) that become route templates. Re-point the tests that import families or lifecycle and stay (account-review-1208, personal-server, asset-trace, clients, owner-choice-floor, page-*, recovery-1210, resources, retained-terms, review-refusal, selection-revision, w4-acc-b). | 5 | **new** `adapter-mapping-v2.ts` (every nested member, mapped before this block is estimated again) and the family contexts read from routes, metadata and browser tasks | every other block: families import about 30 kit modules (`:13-76`) and lifecycle about 15 (`:27-51`), including B5 readings, page, adapter, selection and declare | 5,140 | 1,320 | The family wiring is shims between Vana shapes and the suite's family interfaces; once the families read captures, the shims have no counterpart. The 141 family members are counted, not mapped, so 1,320 is provisional. | `adapter-mapping-v2` names every nested member; the 19 audited records (ADAPTER-CONTRACT.md 5.3) change exactly as pre-registered in section 7; the kit-wide greps of B3, B7, B8 and B10 are empty. |
+| B12 Page driver | `vana-ps-page.ts` except the script (about 150 lines); `vana-ps-render.ts` 35-275 plus the driving logic; `vana-ps-page-read.ts` 1-260, 335-526 | 5 | **new** `src/harness/page-driver.ts` (headless browser, OpenID-style task runner, HTML and image capture); captured-text readers in `src/review` | B1 (script loading), B5 (readings) | 3,256 | 1,630 | A general task runner replaces Vana-specific page code; the readers that judged page text in the kit (page-read L120-160, L163-260, L402-420) move to the suite and decide only on captured text. | `owner-review.browser.json` drives every owner-review case; no case reads a kit-computed review projection. |
 
-"Kit lines out (b)" counts code and tests; the column sums to 30,500, the (b) total of section 2, against about 14,460
-suite lines in. Section 8 gives each mixed file's parts as line counts; the source ranges are in this table. Kit-side blocks that need no builder (done by the move script with each suite
+"Kit lines out (b)" counts code and tests. Before the corrections of section 2 the column summed to 30,500 against
+14,470 suite lines in; after them, 30,185 against about 15,200. Section 8 gives each mixed file's parts as line counts; the source ranges are in this table. Kit-side blocks that need no builder (done by the move script with each suite
 block): K0 answers and config extraction, K1 launcher flags, K2 route templates, K3 browser script, D white-box drops.
 
 ## 5. Order, and which block moves first
 
-1. **B7 first, as a slice**: `vana-ps-resource-observation.ts`, `vana-s-disp.ts`, `vana-ps-lifecycle-reads.ts`,
-   `vana-ps-local-lifetime.ts`, `vana-fan-f35.ts`, `vana-ps-subject-binding.ts` (about 450 lines). Reason: the
-   likeliest-wrong assumption in this plan is that a "generic" block is free of Vana routes and shapes, and these
-   files rest on exactly that claim in its sharpest form (hard-coded `/pdpp/v1/introspect` replaced by the metadata
-   endpoint, judging moved out of the kit). They touch many records (introspection, lifetimes, subject binding), so a
-   wrong label shows as a per-rule diff in the early run at the cost of a 450-line move.
+1. **B7a first, as a spike**: `vana-ps-resource-observation.ts`, `vana-s-disp.ts`, `vana-ps-lifecycle-reads.ts` (196
+   code lines), with old and new reads behind one dual-path switch. Reason: the likeliest-wrong assumption in this plan
+   is that a "generic" block is free of Vana routes and shapes; these three files have no route template, config route
+   or page dependency, so a non-zero diff can be attributed to the move. The earlier slice of six files was 501 lines,
+   not about 450, and three of its files (`local-lifetime`, `fan-f35`, `subject-binding`) need the owner-token mint,
+   privacy config and judging changes, so they wait for B7b.
 2. B1, B2, B5 (no dependence on route templates; B2 and B5 are low-risk and large or numerous).
-3. B3, B4, B8 (B8 delivers the route executor that B9 and B10 use).
-4. B6 and B12 together (the journey and the page driver meet at browser tasks).
-5. B9, B10.
+3. B4, B3, B10, B8 (B8 delivers the route executor that B9 uses; B8 needs B4's `up --owner second` and B10's seed).
+4. B6 and B12 together (the journey and the page driver meet at browser tasks), then B7b.
+5. B9.
 6. B11 last: it rewires families onto everything above and closes the nested-member mapping.
 
-The early full Vana run happens after step 1, on the kit lane head that exists then; the final run after step 6.
+The early full Vana run happens after step 1 on a frozen kit head; the final run after step 6.
 
 ## 6. The move script
 
-The move is a script, `scripts/thin-kit.mjs` in the suite, with a manifest `scripts/thin-kit.blocks.json`. It never
-edits by line number, so it re-applies to a newer kit head:
+The move is a script, `scripts/thin-kit.mjs` in the suite, with a manifest `scripts/thin-kit.blocks.json` and a state
+file `scripts/thin-kit.state.json`. It never edits by line number, so it re-applies to a newer kit head:
 
-1. For each block, the manifest lists kit files, the exported symbols each must have, and each file's blob hash at
-   `b1b502701eb8`. On another head the script checks the symbols exist. If a file's blob changed, it prints the change
-   inside the block's symbols and stops unless run with `--accept-drift <block>` by a person who read it.
-2. Config extraction: for each listed constant (for example `VANA_SERVER_LIMITS`, `VANA_DECLARATION_ACCEPTANCE`,
-   `VANA_INSTALLED_PROFILES`), it evaluates the initializer with the TypeScript compiler API (already a suite
-   dependency) and writes it to the named key of `answers.json` or `target.json`. A constant that is not a literal
-   stops the block.
-3. Route extraction: each hard-coded product route listed for the block is written to `target.json.routes` under its
-   route name; the script then greps the kit for the literal and stops if any remains.
-4. It deletes the block's kit files and their tests, rewrites remaining kit imports of moved symbols to
-   `@pdpp/conformance-suite/...`, and runs the kit typecheck (until B11, kit TypeScript still exists).
-5. One kit commit per block, signed off, naming the block and the suite commit it needs.
-
-Running it twice on the same head is a no-op the second time.
+1. A block is a set of symbols, not a line range. The manifest lists, per block, the exported symbols it moves and,
+   per kit file, whether the file moves whole or is split. The script computes each symbol's non-exported closure with
+   the TypeScript compiler API (already a suite dependency): every non-exported function, constant, type and
+   side-effect import the symbol reaches inside its file. A symbol in the closure of two blocks' sets stops both
+   blocks and names it, so two blocks never split one helper (the second-owner and resources faults of the kit review
+   are this case). The kit-side remainder of a split file is defined as the file minus the closure; if the remainder
+   still references a moved symbol, the script stops.
+2. Drift: the manifest records, per block, a digest of the closure's printed AST at `b1b502701eb8`. On another head the
+   script recomputes it; a changed digest prints the AST diff of the changed declarations (the compiler API gives the
+   nodes) and stops unless run with `--accept-drift <block>` by a person who read it.
+3. Config extraction: for each listed constant (`VANA_SERVER_LIMITS`, `VANA_DECLARATION_ACCEPTANCE`,
+   `VANA_INSTALLED_PROFILES`, ...) it evaluates a literal initializer with the compiler API. A non-literal initializer
+   (an env read, an import, a spread) is not a stop: the script writes the constant's source text and the names it
+   reads to `thin-kit.pending/<block>.json` and leaves a `{"todo": "<constant>"}` key in `answers.json` or
+   `target.json`; schema validation (B1) then rejects the kit until a person fills it, so a run never starts on a
+   half-extracted value.
+4. Route extraction: each listed product route is written to `target.json.routes` under its route name. The script
+   then searches the moved closure for the literal and for template-built or concatenated forms of its path segments,
+   and stops if any remains. It writes the entry only; the executor semantics are B8's.
+5. Imports: remaining kit imports of moved symbols are rewritten to `@pdpp/conformance-suite/<subpath>`, and the script
+   checks that the subpath is in the suite package's `exports` map; a missing subpath stops the block (the block adds
+   it in its suite commit).
+6. Checks, in order: the kit typecheck; the block's moved tests in the suite; the kit tests that import any rewritten
+   module; and a verdict smoke run of the block's cases (the suite's self-test target, and one shard of the Vana run
+   with `--group <block>`), compared per rule with the same shard before the move. A typecheck alone never passes a
+   block.
+7. State: after each block it writes the block id, the kit head, the closure digests and the resulting kit commit to
+   `thin-kit.state.json`. A second run on the same head reads the state, finds every block done and does nothing; on
+   a newer head it applies only the blocks not yet in the state, and checks that the done blocks' symbols are absent
+   from the kit.
+8. One kit commit per block, signed off, naming the block and the suite commit it needs.
 
 ## 7. Proof per run
 
-For each of the two runs (after B7's slice; after B11), on one kit head H and one suite commit S:
+For each of the two runs (after B7a; after B11):
 
-1. Full Vana run of H with S: per-rule results R0 (`records[]`: id, state, verdict, reason codes).
-2. Apply the blocks with the script; full Vana run with S: R1.
-3. The per-rule diff of R0 and R1 must be empty. A non-empty diff is investigated rule by rule: either the move was
-   wrong (fix the block) or the kit was hiding a product answer (for example `vana-ps-approved-grant.ts` choosing a
-   grant, `vana-fan-f25.ts` translating a refusal). The second kind goes on the owner's list and is never merged as a
-   silent verdict change.
+1. Fix the variables. Freeze one kit head H. The suite commit S contains both the old and the new code paths behind
+   the block's dual-path switch (old: call the kit member; new: the suite's read), so S is the same for both arms and
+   only the switch flips. The provenance flag (`enforceProvenance`, ADAPTER-CONTRACT.md 5.6) stays off in every
+   migration run; its effect is measured separately (section 7.1).
+2. Prove reset: before each run, the launcher's `reset` (or a fresh `up`) is checked by a suite read of discovery and an
+   empty owner grant list; a run that cannot prove it is void.
+3. Noise floor: run H with S, switch off, twice (R0a, R0b). Their per-rule diff is the floor: rules that differ there
+   (timing cases, single-use artefacts consumed in another order, date-sensitive statement screening) are listed and
+   excluded from the gate.
+4. Run H with S, switch on: R1. Report two diffs against R0a, separately: verdicts per rule, and reason codes per
+   rule. The verdict diff outside the floor must equal the pre-registered list below; a reason-code diff is reviewed
+   but does not fail the gate.
+5. A verdict change not pre-registered is investigated rule by rule: either the move was wrong (fix the block) or the
+   kit was hiding a product answer; the second kind is added to the pre-registered list in a commit of its own, with
+   the reason, before the block merges, never merged as a silent change.
 
-The provenance refusal (ADAPTER-CONTRACT.md 5.1) changes verdicts by itself once the harness tags rows; it lands as
-its own suite commit and is never inside S for a migration diff.
+Pre-registered expected verdict changes (each is a record whose deciding case calls the named kit code; the block's
+builder computes the exact record ids with `git grep -l <symbol>` over the suite's cases and commits the list with
+the block, before R1):
+
+| Block | Kit code that judged or chose | Expected change |
+| --- | --- | --- |
+| B7a | none (the three files read and relay) | none |
+| B7b | `vana-ps-local-lifetime.ts` gating and use labels; `vana-ps-subject-binding.ts` grant-list fallback; `vana-ps-resources.ts` `reviewShowsSelection`, `handleDisagreement`; `vana-ps-approved-grant.ts` choosing a grant | records decided by those cases may move between pass and Not run when the suite reads the capture itself |
+| B6, B12 | `vana-fan-f25.ts` turning a refusal into "no grant"; page-read judging (`vana-ps-page-read.ts` L120-160, L163-260, L402-420) | the fan-in records report the product's refusal; page-text records decided on the suite's reading |
+| B11 | the 19 audited kit-supplied passes (`audit/target-supplied-1212.tsv`, the rows ADAPTER-CONTRACT.md 5.3 refuses by 5.1) | each is decided on a capture or becomes Not run naming the missing capture |
+| any | switching introspection to the metadata endpoint | not part of any block; if proposed, its own pre-registered change |
+
+### 7.1 The provenance flag is measured on its own
+
+The provenance rule changes verdicts by itself, so it is never inside a migration diff. Its effect is computed from a
+finished run, without a new run: `assessPlan` re-assesses the run's private results pack with the flag off and on, and
+the records that move are the flag's list (the lead's report carries the latest one). The flag turns on per product
+when that list is empty or every entry on it is accepted.
 
 ## 8. Per-file table
 
 Every kit code, script, root, docs and expected-results file. A file with several outcomes lists each part with its
-line count. Block ids: B1-B12 suite blocks (section 4); K0-K3 kit-side extraction; D dropped. Notes record where an
+line count. Block ids: B1-B12 suite blocks (section 4); K0-K3 kit-side extraction; D dropped. The table was generated before the kit
+review's corrections: where it and section 4 disagree (ranges, the B7a/B7b split, B5's staying test, B8's added
+`vana-ps-owner.ts`), section 4 governs; the table is regenerated with the move script's manifest. Notes record where an
 inventory call was overturned or agreed with a qualification.
 
 Groups not listed per file: `statements/` (102 files, 3,262 lines) all stay (signed statements); `reports/` (6 files,

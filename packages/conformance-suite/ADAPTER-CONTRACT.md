@@ -1,10 +1,16 @@
 # PDPP conformance adapter contract (thin kit)
 
 Status: proposal for `pdpp-conformance-controls/2`. It completes [controls v1](src/controls/v1.ts) and its
-[member mapping](src/controls/adapter-mapping-v1.ts). It changes no case yet. The provenance refusal in section 5 is
-code (`kitSuppliedPassRefusal` in [src/report/result.ts](src/report/result.ts),
-[test](test/kit-supplied-pass-refused-1212.test.ts)); the rest is the target the migration in
-[ADAPTER-MIGRATION.md](ADAPTER-MIGRATION.md) moves to.
+[member mapping](src/controls/adapter-mapping-v1.ts). What is code and what is not:
+
+| Part | State |
+| --- | --- |
+| Provenance rule (5.1), harness tagging (5.2), deployed-entry rule (5.5), restart read-back (3.4) | Built behind one suite flag, `enforceProvenance`, off by default: [src/report/evidence-origin.ts](src/report/evidence-origin.ts), [src/controls/restart-read-back.ts](src/controls/restart-read-back.ts), [test](test/provenance-flag-1212.test.ts). With the flag off nothing changes. |
+| Refusal of a row tagged `kit-supplied` (5.1) | Built, always on (`kitSuppliedPassRefusal`); no row carries that tag unless a case or the harness sets it. |
+| Tagging proxy for adapter and fixture members, launcher runner (5.2) | Not built. |
+| Six kit files, v2 binding forms, route templates, page driver (2, 3) | Not built: the target of [ADAPTER-MIGRATION.md](ADAPTER-MIGRATION.md). |
+| Hosted amendments H2 (read-back for every control except `restart`), H4 (environment marks), H5 (awaited tester step) (6.1) | Not built. |
+| Hosted Registered | Barred until 6.3 is decided. |
 
 ## 1. The rule in one paragraph
 
@@ -12,6 +18,9 @@ A product's kit holds only what the product's team must supply: answers, config,
 instance, the on-screen script, signed statements and the expected-results file. The suite does everything else: it
 sends every request, drives every browser page, captures every response, normalises, compares and decides. A value
 that reaches the suite from kit code never decides a pass.
+
+The rule is enforced behind one migration flag (section 5.6). The flag is removed, and the rule always applies, once
+every product's kit passes with it on. Until then, a signed run made with the flag off says so in words on its page.
 
 Leaders copied. The OpenID Foundation conformance suite takes one configuration JSON (`server.discoveryUrl`, `client`,
 `resource`) and a `browser` task script of `text`/`click`/`wait` commands that drive the implementer's login and
@@ -26,14 +35,14 @@ each test's users and rooms through the product's ordinary client API. Source: d
 
 Six categories, each one file or one directory. Nothing else is read by the suite. A kit has no TypeScript.
 
-| Category | File | Shape | Leader |
-| --- | --- | --- | --- |
-| Answers | `answers.json` | One object keyed by suite item id (`capability:*`, `limit:*`, `detected-restore-paths`, `security-ending`, `http-facts`, `installed-profiles`, `features-not-offered`, `lifetimes`). Each value is typed by the suite's published schema for that suite version. | Inferno typed inputs; OpenID plan variants |
-| Config | `target.json` | `discoveryUrl` per role (AS, RS); `clients[]` registered at boot; credential references as env names only (`{"env": "OWNER_TOKEN"}`); `routes{}`: one request template per non-Core owner or operator action the suite must perform (section 3.2); `entry`: the URL where an owner starts consent. | OpenID config JSON |
-| Launcher | `launch` (any executable) + `README.md` | Verbs `up`, `down`, `reset`, `restart`, `backup`, `restore`, `env`. Each prints one JSON object on stdout (section 3.1). | Complement image contract; Kubernetes kubeconfig |
-| On-screen script | `owner-review.browser.json` (and `app.browser.json` for a client) | OpenID `browser` shape: a list of `{ "match": <URL pattern>, "tasks": [{ "task": <name>, "commands": [[<text|click|select|wait>, <id|name|css|xpath>, <selector>, <value?>]] }] }`. Named tasks: `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`, `end`, `erase`, `recover`. | OpenID BrowserControl |
-| Signed statements | `statements/*.json` | One statement per file, each naming the rule ids it answers, signed (Ed25519) by the party; screened by the suite (`src/report/attestation.ts`, `admissions.ts`). | Jakarta TCK attestation; OpenID signed certification PDF |
-| Expected results | `expected.json` | Per rule id: expected verdict and reason code. The run diff is unexpected results only. | OpenID `expected-failures` file; WPT `.ini` expectations |
+| Category | File | Shape | Trust: verified by read-back, or declared | Leader |
+| --- | --- | --- | --- | --- |
+| Answers | `answers.json` | One object keyed by suite item id (`capability:*`, `limit:*`, `detected-restore-paths`, `security-ending`, `http-facts`, `installed-profiles`, `features-not-offered`, `lifetimes`). Each value is typed by the suite's published schema for that suite version. | Declared, statement-like. An answer may make a record Not applicable only where Core lets a declaration decide it; the report shows such a record as declared, not observed. Lifetimes are checked by real waits. | Inferno typed inputs; OpenID plan variants |
+| Config | `target.json` | `discoveryUrl` per role (AS, RS); `clients[]` registered at boot; credential references as env names only (`{"env": "OWNER_TOKEN"}`); `routes{}`: one request template per non-Core owner or operator action the suite must perform (section 3.2); `entry`: the deployed client entry (authorization endpoint, PAR endpoint if any, the owner step's script task; section 5.5). | Verified where it touches the product: discovery URLs against the captured documents, `entry` against the grant journeys the suite captures (5.5). A route template chooses path, body and which response field the suite extracts: declared, and every value it yields is read from the captured response by the suite. | OpenID config JSON |
+| Launcher | `launch` (any executable) + `README.md` | Verbs `up`, `down`, `reset`, `restart`, `backup`, `restore`, `env`. Each prints one JSON object on stdout (section 3.1). | Declared: its stdout is `kit-supplied` and never decides. Its effects are verified only where the suite reads them back (restart: 3.4; seed: a Core read of the seeded ids). | Complement image contract; Kubernetes kubeconfig |
+| On-screen script | `owner-review.browser.json` (and `app.browser.json` for a client) | OpenID `browser` shape: a list of `{ "match": <URL pattern>, "tasks": [{ "task": <name>, "commands": [[<text|click|select|wait>, <id|name|css|xpath>, <selector>, <value?>]] }] }`. Named tasks: `show`, `approve`, `deny`, `narrow`, `set-expiry`, `set-language`, `elect-identifier`, `end`, `erase`, `recover`. | Declared steps; what they produce is verified: the suite's page driver captures every page and request, and only the capture decides. | OpenID BrowserControl |
+| Signed statements | `statements/*.json` | One statement per file, each naming the rule ids it answers, signed (Ed25519) by the party; screened by the suite (`src/report/attestation.ts`, `admissions.ts`). | Declared and signed; shown as attested, never as a pass. | Jakarta TCK attestation; OpenID signed certification PDF |
+| Expected results | `expected.json` | Per rule id: expected verdict and reason code. The run diff is unexpected results only. | Declared; it shapes only which differences a person reviews, never a verdict. | OpenID `expected-failures` file; WPT `.ini` expectations |
 
 The suite publishes one JSON Schema per category file and validates each before a run. An invalid file is Not run
 naming the file, never an adapter error inside a case.
@@ -148,22 +157,30 @@ Removed from v1: `ControlBindingV1` `kind: "binding"` for deciding observations,
 ### 3.4 Controls v1 today: which observations could decide, and what each becomes
 
 `performControl` returns whatever the binding's code returned (`src/controls/perform.ts`, the `declared` and case
-binding branches): no product response has to be captured. From this change every `observed` outcome carries
-`origin: "kit-supplied"` (code, same file), and any evidence row built from it must carry that tag, which the result
-builder refuses as deciding evidence. The rule at this point: a binding may make the product act (start, restart,
+binding branches): no product response has to be captured. Every `observed` outcome carries `origin: "kit-supplied"`
+and a `source` of `deployment` (the kit's declared binding), `case` (the case's own binding, suite code such as a
+fallback built from a fixture member) or `legacy` (a legacy adapter member). Any evidence row built from it must
+carry the tag, which the result builder refuses as deciding evidence. The rule at this point: a binding may make the product act (start, restart,
 restore, seed through the producer path, drive the app); a value that decides a result comes from an exchange the
 suite captured with the product; a binding's returned observation is a go signal at most.
 
-Seven call sites use `performControl` at `9d66d51a43`, and each uses the observation only as a go signal; the deciding
-evidence is a later product read:
+Seven call sites use `performControl` at `9d66d51a43`. No observation field is copied into evidence. At the three
+`declare` and `peers` sites the deciding evidence is a later product read. At the four `restart` sites the kit's
+`ready` is the only sign that a restart or restore happened before the deciding reads: restart readiness is
+kit-asserted. With the provenance flag on, each restart site has the suite read the deployment back
+(`readBackRestart`, [src/controls/restart-read-back.ts](src/controls/restart-read-back.ts)): a record or grant created
+before the restart is read before and after it with the same answer, and the discovery document is read after it.
+Without that read-back the case is Not run naming `restart`. No restart case supplies its read yet, so with the flag
+on every restart case is Not run until it does; `restoreFromBackup` and the durability helper take the read as an
+argument, and the two owner-restore sites name it `OWNER_READ_BACK`.
 
 | Call site | Operation | What the observation gates | What decides |
 | --- | --- | --- | --- |
-| `src/tests/lifecycle-case.ts:157` | `restart` | `state === "ready"`; the case's own fallback binding returns `{ state: "ready", persistedState: true }` after `restoreMain` | later history reads through `LifecycleFixture` members (kit-supplied today; section 5.3, B11) |
-| `src/tests/owner-lifecycle-durability.ts:79`, `owner-lifecycle-restore.ts:169`, `:495` | `restart` | `state === "ready"` | same |
-| `src/tests/field-refusal.ts:381` | `declare` revise | the binding returned | the product's stream metadata, read by the case (`readCurrentSchema`) |
+| `src/tests/lifecycle-case.ts` `restoreFromBackup` | `restart` | `state === "ready"`; the case's own fallback binding returns `{ state: "ready", persistedState: true }` after `restoreMain`. Flag on: the suite read-back. | later history reads through `LifecycleFixture` members (kit-supplied today; section 5.3, B11) |
+| `src/tests/owner-lifecycle-durability.ts` `restoreBackup`, `owner-lifecycle-restore.ts` (two sites) | `restart` | `state === "ready"`. Flag on: the suite read-back. | same |
+| `src/tests/field-refusal.ts:381` | `declare` revise | the binding returned | the product's stream metadata, read by the case (`readCurrentSchema`, `field-refusal.ts:158`): the suite's own request to the Core stream route, made with an owner credential the kit supplies (a credential, not a deciding value) |
 | `src/tests/authorization-family-admission.ts:1085` | `declare` set-owner-eligibility | the binding returned | the product's answers to the requests the case sent |
-| `src/tests/peer-as-reads.ts:40` | `peers` bind | `bound` | requests arriving at the suite's peer and the RS answers |
+| `src/tests/peer-as-reads.ts:40` | `peers` bind | `bound` (the case's fallback binding returns `{ bound: true }` and nobody reads it) | requests arriving at the suite's peer, recorded in the suite's peer log, and the RS answers |
 
 The other operations are reached today through legacy `TargetAdapter` and fixture members, not through
 `performControl`. Their v1 observation fields are shaped like deciding evidence, and in v2 the suite produces each from
@@ -212,48 +229,63 @@ rule of section 3:
 
 ### 5.1 The rule
 
-Every evidence row the suite records carries `origin`:
+Every deciding evidence row carries `origin`:
 
-- `product-capture`: the suite sent the request (or drove the page) and recorded the product's answer.
-- `kit-supplied`: kit code returned it: a launcher's stdout, a legacy function binding, a `TargetAdapter` member, a
-  family or lifecycle fixture member.
+- `product-capture`: bound to a response the per-case recorder captured from the product (the suite sent the request
+  or drove the page).
+- `kit-supplied`: kit code returned it: a launcher's stdout, a function binding, a `TargetAdapter` member, a family or
+  lifecycle fixture member, or a grant obtained by a route the deployed product does not offer (5.5).
 
-A pass whose deciding evidence includes a `kit-supplied` row is refused. Deciding rows are the rows not marked
-`appended`. A kit row may stand beside a pass only as an appended row (context such as "the launcher reported the
-deployment ready"). The result builder enforces this: `vetPlannedOutcome` calls `kitSuppliedPassRefusal` and turns the
-pass into Error `suite-error` with the text "Pass refused for <case>: its deciding evidence was supplied by the kit
-(<sources>), not captured from the product's response." It is a suite error because the case, not the product,
-chose the wrong evidence; the error blocks the claim.
+Deciding rows are the rows not marked `appended`. A deciding outcome is a pass, a not-applicable (an absent path
+included), an observed pass kept beside a statement, and a fail on a duty below MUST. With the provenance flag on
+(5.6), the result builder (`vetPlannedOutcome` calling `provenanceRefusal`, [src/report/evidence-origin.ts](src/report/evidence-origin.ts))
+turns a deciding outcome into Error `suite-error` when any deciding row is `kit-supplied`, any deciding row is
+untagged, no deciding row is a product capture, or a grant a deciding read uses did not come through the deployed
+entry. The text names the case and the rows, for example "The pass refused for <case>: 1 deciding row(s) (<source>)
+cite no response the suite captured from the product." It is a suite error because the case, not the product, chose
+the evidence; the error blocks the claim. A kit row may stand beside the verdict only as an appended row (context such
+as "the launcher reported the deployment ready").
 
-A fail is not refused: a kit gains nothing by making its own product fail, and a false fail is visible to the team
-that owns the kit. An untagged row is not refused by the builder (every row is untagged until 5.2 lands); promotion
-check P1 refuses a promoted test with an untagged deciding row.
+A MUST fail is exempt: a kit gains nothing by failing its own product on a duty it must meet, and the team that owns
+the kit sees a false fail. A fail on a SHOULD or MAY duty is not exempt, because it can move a claim.
+
+With the flag off the builder refuses only a pass with a row tagged `kit-supplied` (`kitSuppliedPassRefusal`, always
+on), and the assessment is otherwise what it was before the flag.
 
 ### 5.2 Who sets the tag
 
-Done in this change: `performControl` tags every `observed` outcome `kit-supplied` (section 3.4), and the result
-builder refuses a pass with a `kit-supplied` deciding row (5.1). The rest is specification.
+The tag is set by the harness, never by a case or a kit. With the flag on, the result builder derives it, so a result
+re-assessed from a run's private pack gets the same tags as the live run:
 
-The tag must be set where a value crosses the boundary, never by the case author. Two constructors in the harness,
-and no other way to build a row:
+1. Product capture comes only from the per-case recorder ([src/harness/case-exchanges.ts](src/harness/case-exchanges.ts)):
+   its rows carry the `wire` copy (with the body's `bodySha256`) that no other code attaches. A family case's deciding
+   row is a product capture when it cites a status (`HTTP nnn`) that a deciding recorded exchange answered; a result
+   whose deciding rows cite no status at all binds them, as a whole, to its deciding recorded exchanges (the
+   `decidingRun` contract). The legacy bridge (`legacyAssertionResults`, [src/report/plan.ts](src/report/plan.ts))
+   counts only the statuses of deciding recorded exchanges, tags its status rows, and tags the case's assertion row
+   when the case's own exchange list holds a deciding capture. A per-record legacy verdict no longer inherits the
+   case's other exchanges. A row's own `product-capture` claim is dropped; a `kit-supplied` claim is kept.
+2. `kit-supplied` comes from `performControl` outcomes (built), the grant-route rule (5.5, built), and, not built yet,
+   the launcher runner and a `TargetAdapter` proxy that wraps every adapter and fixture member and records each call
+   (name, arguments digest, returned value digest) in the control-call trail ([src/harness/control-calls.ts](src/harness/control-calls.ts)).
+   Until the proxy exists, a row built from a member's value is untagged, which the flag refuses the same way.
 
-1. The per-case exchange recorder (`src/harness/case-exchanges.ts`) and the page driver create `product-capture`
-   rows; each row carries the recorded exchange's `bodySha256` so P1 can join it to the wire record.
-2. `performControl` (`src/controls/perform.ts`) for `binding` and `legacy` outcomes, the launcher runner, and the
-   `TargetAdapter` proxy that wraps every adapter and fixture member create `kit-supplied` rows: the proxy records each
-   member call (name, arguments digest, returned value digest) in the control-call trail
-   (`src/harness/control-calls.ts`) and any evidence row built from a returned value is `kit-supplied`.
-
-The remaining work touches the recorder, `control-calls.ts`, `plan.ts` (`capturedEvidence`) and every family's
-evidence builder, so it is written here as a specification, not done in this change.
+Weakness kept on purpose: a citation binds a row to a capture by status, not by content, so a case could cite a
+status it did not read. The per-result binding for a case that cites nothing is weaker still. Both are interim: the
+page driver and route templates (B6, B8, B12) build rows from the capture itself.
 
 ### 5.3 The audited cases
 
-The 12-11 audit (`lead/target-supplied-21.tsv`, 29 rows by 12-12) listed passes resting on target-supplied data. 19
-rest on a value a kit member returned and are refused by 5.1 once 5.2 tags that member; the unit test feeds each as a
-pass with that member's row tagged `kit-supplied` and expects the refusal. 10 rest on product captures with an arm or
-a sample missing; the provenance rule does not refuse them, and the audit's "target-supplied" label for them is
-overturned; P2 or P3 refuses them.
+The 12-11 audit listed passes resting on target-supplied data; its 29 rows (by 12-12) are checked in as
+[audit/target-supplied-1212.tsv](audit/target-supplied-1212.tsv) with their SHA-256 in
+[audit/SHA256SUMS](audit/SHA256SUMS). 19 rest on a value a kit member returned: with the flag on, 5.1 refuses each,
+because the member's value reaches the row untagged (or tagged `kit-supplied` once the proxy lands). The unit test
+feeds each as a pass with that member's row tagged `kit-supplied`, and a second test drives one of them end to end:
+AS-3a on the authorization stand-in passes 7-1379-5 with the flag off and is refused with it on ("1 deciding row(s)
+(Issued grant from the authenticated token exchange) cite no response the suite captured from the product"). 10 rest
+on product captures with an arm or a sample missing; the provenance rule does not refuse them, the audit's
+"target-supplied" label for them is overturned, and P2 or P3 refuses them. Each audit row has exactly one owning check
+(the "Refused by" column), so refusals are countable.
 
 | Rule | Case | Control it leaned on | Refused by | What the suite must capture instead |
 | --- | --- | --- | --- | --- |
@@ -290,20 +322,87 @@ overturned; P2 or P3 refuses them.
 ### 5.4 Why it cannot recur
 
 1. A kit has no code that returns values (section 2), so after migration the only `kit-supplied` rows are launcher
-   output and statements, which never decide a pass.
-2. During migration, every legacy member is wrapped by the tagging proxy (5.2), and the result builder refuses a pass
-   on its value (5.1, enforced in code now).
-3. Promotion refuses a test whose deciding rows are untagged or lack a product capture (P1), so an untagged legacy path
-   cannot be promoted.
+   output and statements, which never decide.
+2. During migration, with the flag on for a product, every deciding row must bind to a recorder capture (5.1, 5.2,
+   enforced in code); a member's value cannot be laundered through an untagged row, an appended row, a case's own tag,
+   a legacy per-record verdict or a not-applicable.
+3. Promotion refuses a test whose deciding rows are untagged or lack a product capture (P1).
+
+### 5.5 Deployed client entry (driver ruling, ledger L160)
+
+1. How a client enters, and how the owner's step is completed in the deployed setup, is kit configuration plus the
+   on-screen script. It is never kit code.
+2. The kit declares the deployed entry: the authorization endpoint, the PAR endpoint if any, and the owner step (the
+   script task that completes it). Any grant a deciding row uses must come through that entry, with the journey in the
+   case's capture. A grant from a fixture issuer, from setup outside the case, or through a door the deployed setup
+   lacks counts as `kit-supplied`, and 5.1 refuses the outcome. Built behind the same flag: `deployedEntry` on the
+   target, checked by `grantRouteProblem` ([src/report/evidence-origin.ts](src/report/evidence-origin.ts)). A deciding
+   read under a grant is a GET on Core's `/v1/` surface with an `Authorization` header; its grant passes when the case's
+   capture holds an authorization-code redemption at a token endpoint and requests to the declared PAR endpoint (when
+   declared) and authorization endpoint. With no entry declared, every such read is refused. Not built: a grant ledger
+   that ties one redemption's token (by digest) to the read that used it, and a check that the owner step ran.
+3. Vana. On the shipped setup (release v1.54.2, main `21c8b49fd`), the Personal Server's advertised
+   `/pdpp/v1/authorize` answers a Core client 404 by GET and 401 by POST without the owner's credential, and no PAR
+   endpoint is advertised: the default setup offers a client no working entry. That is a product finding (AS-1,
+   Core 2514). The Vana kit obtained grants by the owner's POST at the Personal Server, which is the owner's step, not a
+   client entry. The fix is the Account-origin option, on by default; "Vana with fixes" is measured with the Account
+   entry on: PAR at Account (`/api/pdpp/par`, RFC 9126 form), then Account's `/pdpp/authorize`, which the Personal
+   Server's AS metadata advertises when the option is on (personal-server-ts `lane/conf-kitbatch-1211`,
+   `packages/core/src/pdpp-http/pdpp-auth.ts:615-626`).
+
+### 5.6 The flag is a migration tool (driver ruling)
+
+`enforceProvenance` on the target turns 5.1, 5.2, 5.5 and the restart read-back on for that product; the result builder
+takes it as an argument and cases read it from the run (`withProvenanceFlag`, [src/harness/provenance-mode.ts](src/harness/provenance-mode.ts)).
+A run with it on writes `"provenance": "enforced"` at the top of `assessment.json`, writes the `appended` mark on
+evidence rows, and the schema then requires a product capture on every pass and not-applicable row
+([schema/assessment-3.schema.json](schema/assessment-3.schema.json), `provenanceChecked`). With it off the assessment
+is byte-identical to one made before the flag existed.
+
+The flag is removed, and the rule always applies, once every product's kit passes with it on. Until then a signed run
+made with the flag off must say so in words on its page ("This run did not enforce evidence provenance."). The page
+text is not built; the absence of `provenance` in `assessment.json` is what a page builder reads.
 
 ## 6. A product with no throwaway instance (hosted products)
 
-This contract adopts `HOSTED-PRODUCT-PATH.md` (branch `after/hosted-path-1212`, `f0834681`) as the path for a product
-that cannot give the suite a throwaway instance: its two instance kinds (`staging`, `production-test-tenant`), its
-no-real-data rule and synthetic-namespace statement, its per-control routes, its proposed marks and its tiers. Where
-that document and this section disagree, this section governs; the five amendments below fix the P1 findings of its
-review (`after-vana/results/av-review-hosted-muse-1212.md`). One contract then governs both paths: the kit's six
-categories and the provenance rule are the same, and only the launcher verbs a product can offer differ.
+This section is the path for a product that cannot give the suite a throwaway instance. It adopts
+`HOSTED-PRODUCT-PATH.md` (branch `after/hosted-path-1212`, `f0834681`, not merged here) and states its terms below, so
+this file governs on its own; the five amendments in 6.1 fix the P1 findings of its review
+(`after-vana/results/av-review-hosted-muse-1212.md`). One contract governs both paths: the kit's six categories and the
+provenance rule are the same, and only the launcher verbs a product can offer differ.
+
+Instance kinds. The applicant names one in the run:
+
+| Kind | What it is | Leader |
+| --- | --- | --- |
+| `staging` | A persistent environment that is not production: its own data store, shared with no production tenant, mirroring production's architecture, network elements and software versions. | UAE Open Finance draft: pre-production "should mirror the production environment". |
+| `production-test-tenant` | A tenant inside production holding only synthetic owners and records, created for this run. | UAE draft (production certification with duties); UK Open Banking (production is the default). |
+
+A product with neither cannot run the suite. An applicant that can create a fresh tenant per run gets the `reset`
+action; one that must reuse a tenant gets no `reset`, and every case that needs a clean start is Not run naming
+`deployment`.
+
+No real user data. The tenant holds synthetic data only, built from the suite's fixtures. The applicant signs a
+statement that the whole owner namespace its credentials reach is synthetic, including records the fixture did not
+list (the declaration the suite already requires before an owner DELETE, `multiInstanceOwnerNamespaceDisposable`,
+README.md:172, `src/tests/multi-instance.ts:757-758`); it is shown as attested. Proposed, not built: before any
+destructive case the suite lists the owner's records, grants, clients and declarations and refuses to run if any holds
+an id the fixture did not create. A `production-test-tenant` applicant revokes the test credentials after the run.
+
+Marks (all proposed, none built; H4):
+
+1. Environment kind (`staging` or `production-test-tenant`), an opaque tenant id and the build in the subject block.
+   The build is the artifact digests, or a deployer-signed statement of version and date where digests cannot be
+   stated (OpenID's SaaS rule).
+2. A per-control mode from the control-call trail: `binding`, `awaited-tester-step` or `not-run`.
+3. Scope: `deploymentScope` stays `test-deployment`; `matches-supplied-production` means digest equality only, and the
+   register never uses the word production for a staging run.
+4. The signed statements (synthetic namespace, mirror) shown as attested.
+
+Tiers. Tier 1: the applicant writes bindings for `owner-review`, `lifecycle`, `restart` and `clock` in its own staging
+service, and every pass rests on the suite's read-back (H2). Tier 2: products whose owner-review or lifecycle actions
+have no API need the awaited tester step (H5). Either tier, with a required record Not run, gets a published report
+and no register status.
 
 What the leaders do. OpenID tests a running deployment: it has no reset, restart or clock control, the implementer
 registers clients by hand and uses a unique alias per plan, and pages the script cannot drive are queued for the tester
@@ -320,8 +419,8 @@ product act; the pass rests on what the suite then captures. "Works today" is tr
 through legacy `TargetAdapter` members, which are `kit-supplied` too.
 
 **H2. Every control has a mandatory suite read-back** (fixes the rows where a pass could rest on applicant-supplied
-material). After the binding or the awaited tester step, the suite reads the product itself, and only that read can
-decide:
+material). Built for `restart` only, behind the provenance flag (3.4); not built for any other control. After the
+binding or the awaited tester step, the suite reads the product itself, and only that read can decide:
 
 | Control | Mandatory read-back by the suite | Without it |
 | --- | --- | --- |
@@ -345,11 +444,13 @@ item 6a), unless the catalogue already gives that rule a statement slot.
 **H4. Environment marks are enforced, so Tier 1 is not "no change"** (replaces its section 5 Tier 1 claim). The
 environment kind, tenant id and build are required report fields, and admissions checks them: present; consistent with
 the captured discovery documents (the endpoint tested is the endpoint named); `staging` never registered under a
-production label. This is a report and admissions change even if the Governance text is untouched; it is not built.
+production label. This is a report and admissions change even if the Governance text is untouched. Not built.
 The per-control mode (`binding`, `awaited-tester-step`, `not-run`) needs tester steps logged in the control-call trail,
 which they are not today (`src/harness/control-calls.ts` logs bindings only).
 
-**H5. Awaited tester step, specified** (fixes the underspecified step the review flagged with H2). The suite pauses
+**H5. Awaited tester step, specified** (fixes the underspecified step the review flagged with H2). Not built:
+`performControl` returns a tester step with no pause, signal, timeout or read-back (`src/controls/perform.ts`). The
+person signalling is the applicant's tester, authenticated only by holding the single-use signal. The suite pauses
 with the step's text, a single-use go signal bound to case id and pending request id, and a timeout (Inferno's
 300 s default); on the signal it performs H2's read-back. A timeout is Not run naming the operation. The person's
 confirmation is never evidence.
@@ -378,11 +479,12 @@ Not solved here. Admissions checks that a submission is consistent, not that a r
 twice, and a fabricated evidence pack from a conformance-only build passes every named check. Candidate mitigations,
 none decided: a maintainer-issued run nonce bound into the evidence; the suite capturing the endpoint's discovery and
 version responses raw, binding endpoint and build to the run; a freshness window and re-registration on material
-change. Until one lands, Registered for a hosted run rests on the applicant's honesty, and the register should say so.
+change. Until one is decided and built, a hosted run gets no Registered status: it is published as a report, marked
+hosted and unreproduced. This bars, rather than labels, a status that would rest on the applicant's honesty.
 
 ## 7. Versioning
 
-The contract id becomes `pdpp-conformance-controls/2` when 5.2 lands. The suite publishes the six schemas with each
+The contract id becomes `pdpp-conformance-controls/2` when the tagging proxy (5.2) lands and the flag is removed (5.6). The suite publishes the six schemas with each
 release; a kit names the suite commit it targets (`suite.env`), as OpenID plans name the suite version and Kubernetes
 runs name the release.
 
@@ -398,6 +500,7 @@ runs name the release.
 | --- | --- |
 | `clock` `advance` kept for arrangement | Some refusals need an expired token within a run. No leader moves the product clock; PDPP forbids it from deciding (P7). |
 | `restart` with `restoreFrom` paths | Core 1814-1828 binds restore duties to declared detected paths. No leader restores product state. |
-| Provenance tag and refusal on every evidence row | Leaders keep the product side to config and never receive values from it, so they need no tag. PDPP has a legacy adapter that returns values, so it needs the tag until the adapter is gone. |
+| Provenance tag and refusal on every evidence row, behind a migration flag | Leaders keep the product side to config and never receive values from it, so they need no tag. PDPP has a legacy adapter that returns values, so it needs the tag until the adapter is gone, and a flag so each product's kit can move without moving every product's count at once. |
+| Restart read back by the suite | No leader restarts the product under test from the harness; the read-back keeps the kit's ready signal from deciding. |
 | Route templates for non-Core owner actions | OpenID and Complement need no owner surface; PDPP's Core duties sit on owner actions Core leaves to the product. Closest precedent: Complement's registration secret for creating users. |
 | Signed statements for white-box duties | Jakarta TCK's porting package taps into the implementation instead; PDPP refuses kit-supplied deciding values, so the statement is the only route for internal-state duties. |
