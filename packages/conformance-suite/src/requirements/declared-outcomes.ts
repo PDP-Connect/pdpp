@@ -82,7 +82,10 @@ export function inapplicabilityProblem(
   if (declared.condition.coreLine !== trigger.coreLine || declared.condition.condition !== trigger.condition) {
     return `The declared condition is not the planned Core condition of ${record.id} (line ${trigger.coreLine}).`;
   }
-  return declared.evidence.every(({ source, observation }) => nonBlank(source) && nonBlank(observation))
+  // The type asks for at least one item, but a declaration read at run time is not checked by it: `[].every` holds.
+  return Array.isArray(declared.evidence) &&
+    declared.evidence.length > 0 &&
+    declared.evidence.every(({ source, observation }) => nonBlank(source) && nonBlank(observation))
     ? undefined
     : `Sourced evidence that the condition of ${record.id} does not hold is missing.`;
 }

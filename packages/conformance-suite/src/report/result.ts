@@ -1203,7 +1203,11 @@ function plannedOutcomeProblem(item: AssertionPlanItem, result: AssertionOutcome
  * Project case outcomes in the scope the record establishes. A declaration that settles a record carries the reason on
  * the record, so the undecided cases under it are not listed again.
  */
-function publishedAssertions(entries: readonly PlannedRecord[], records: readonly RecordResult[]) {
+function publishedAssertions(
+  entries: readonly PlannedRecord[],
+  records: readonly RecordResult[],
+  unreported: ReadonlySet<string>
+) {
   const byCase = new Map(records.flatMap((row) => row.caseIds.map((id) => [id, row] as const)));
   const declared = new Set(entries.flatMap((entry) => (entry.kind === "declared" ? [entry.record.id] : [])));
   const settled = (row: RecordResult): boolean =>
@@ -1216,7 +1220,10 @@ function publishedAssertions(entries: readonly PlannedRecord[], records: readonl
   return (list: readonly AssessedAssertion[]) =>
     list.flatMap((assertion) => {
       const row = byCase.get(assertion.caseId);
-      if (row && isUndecidedOutcome(assertion) && settled(row)) {
+      // Under a settling declaration, only a case that did not run, or that the run reported nothing for, is left out.
+      // An error or an inconclusive stop the run reported stays, so admissions can refuse to let the declaration settle
+      // the record over it.
+      if (row && settled(row) && (assertion.outcome === "not-run" || unreported.has(assertion.caseId))) {
         return [];
       }
       const assessedPart = row?.state === "selected" ? row.scope?.assessedPart : undefined;
@@ -1280,8 +1287,12 @@ export function buildAssessmentReport({
   const should: AssessedAssertion[] = [];
   const may: AssessedAssertion[] = [];
   const assessed = new Map<string, AssessedAssertion>();
+  const unreported = new Set<string>();
   for (const item of plan) {
     const reported = byId.get(item.caseId);
+    if (!reported) {
+      unreported.add(item.caseId);
+    }
     const { level } = item.requirement;
     const result: AssertionResult = reported
       ? vetPlannedOutcome(item, reported)
@@ -1300,7 +1311,7 @@ export function buildAssessmentReport({
   const unclaimed = (inventory?.outOfScope ?? []).map(unclaimedRoleRecord);
   const decided = assessRecords(entries, assessed, signedStatements, unclaimed);
   const records = catalogueOrder([...decided, ...unclaimed]);
-  const reportAssertions = publishedAssertions(entries, decided);
+  const reportAssertions = publishedAssertions(entries, decided, unreported);
   return {
     assessmentVersion: "3",
     subject,
