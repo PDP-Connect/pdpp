@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash, randomBytes } from "node:crypto";
-import { decidingRun } from "../harness/case-exchanges.ts";
+import { citeProductResponses, decidingRun } from "../harness/case-exchanges.ts";
 import { attributeAnswer, attributeProductAnswer, compareSentParameters } from "../harness/answer-attribution.ts";
 import { CaseStop, established, stop, stopOutcomeOf } from "../harness/case-stop.ts";
 import type { Detail } from "../harness/client-selection.ts";
@@ -84,6 +84,7 @@ export interface CapturedAuthorizationExchange extends AssertionEvidence {
 }
 
 const exchanges = new WeakMap<Response, Promise<CapturedAuthorizationExchange>>();
+const exchangeResponses = new WeakMap<CapturedAuthorizationExchange, Response>();
 /** The record that holds the duty that the OAuth authorization entry point answers: a case that cannot reach it is blocked by it. */
 const AUTHORIZATION_ENTRY_RECORD_ID = "AS-1";
 
@@ -183,24 +184,28 @@ function observeExchange(
     (response.status === 404 || response.status === 405);
   exchanges.set(
     response,
-    body.then((decoded) => ({
-      source,
-      observation: [...facts, ...decoded].join("; "),
-      ...(exchange !== undefined && played ? { playedEntry: played.missing } : {}),
-      unavailableEntry,
-      decisive:
-        response.status === 302
-          ? (route === "authorization" && facts.includes("non-callback redirect")) ||
-            (facts.includes("registered callback") &&
-              (facts.includes("callback code present") || facts.includes("callback error present")))
-          : response.status >= 200 &&
-            response.status < 500 &&
-            response.status !== 408 &&
-            response.status !== 429 &&
-            (decoded.includes("error present") ||
-              (route === "pushed authorization request" && decoded.includes("request_uri present")) ||
-              (route === "token" && decoded.includes("access_token present"))),
-    }))
+    body.then((decoded) => {
+      const observed: CapturedAuthorizationExchange = {
+        source,
+        observation: [...facts, ...decoded].join("; "),
+        ...(exchange !== undefined && played ? { playedEntry: played.missing } : {}),
+        unavailableEntry,
+        decisive:
+          response.status === 302
+            ? (route === "authorization" && facts.includes("non-callback redirect")) ||
+              (facts.includes("registered callback") &&
+                (facts.includes("callback code present") || facts.includes("callback error present")))
+            : response.status >= 200 &&
+              response.status < 500 &&
+              response.status !== 408 &&
+              response.status !== 429 &&
+              (decoded.includes("error present") ||
+                (route === "pushed authorization request" && decoded.includes("request_uri present")) ||
+                (route === "token" && decoded.includes("access_token present"))),
+      };
+      exchangeResponses.set(observed, response);
+      return observed;
+    })
   );
   return response;
 }
@@ -267,6 +272,13 @@ export function exchangeEvidence(
   );
 }
 
+export function authorizationExchangeRow(exchange: CapturedAuthorizationExchange): AssertionEvidence {
+  return citeProductResponses(
+    { source: exchange.source, observation: exchange.observation },
+    [exchangeResponses.get(exchange)]
+  );
+}
+
 export function withExchangeEvidence(
   verdict: AssertionOutcome,
   evidence: readonly CapturedAuthorizationExchange[],
@@ -309,14 +321,31 @@ export function withExchangeEvidence(
   }
   return {
     ...verdict,
-    evidence: [...verdict.evidence, ...evidence.map(({ source, observation }) => ({ source, observation }))],
+    evidence: [...verdict.evidence, ...evidence.map(authorizationExchangeRow)],
   };
+}
+
+/** These verdicts compare final authorization answers; their summary reads the same responses as their detail rows. */
+function withRefusalExchanges(
+  verdict: AssertionOutcome,
+  evidence: readonly CapturedAuthorizationExchange[],
+  judgeEntryAvailability = false
+): AssertionOutcome {
+  if (verdict.outcome !== "pass" && verdict.outcome !== "fail") {
+    return withExchangeEvidence(verdict, evidence, judgeEntryAvailability);
+  }
+  const [first, ...rest] = verdict.evidence;
+  const summary = citeAuthorizationResponses(first, evidence);
+  return withExchangeEvidence({ ...verdict, evidence: [summary, ...rest] }, evidence, judgeEntryAvailability);
 }
 
 export const record = (value: unknown): Detail => object(value) ?? {};
 
 /** The exchange that returned each metadata record `discovery` handed out, so a verdict can cite what it read. */
-const metadataExchanges = new WeakMap<object, Parameters<typeof capturedExchangeEvidence>[0]>();
+const metadataExchanges = new WeakMap<
+  object,
+  NonNullable<Parameters<typeof capturedExchangeEvidence>[0]> & { readonly response: Response }
+>();
 
 export async function discovery(family: AuthorizationFamily) {
   const response = await family.request(new Request(family.metadataUrl));
@@ -326,12 +355,24 @@ export async function discovery(family: AuthorizationFamily) {
   const body: unknown = await response.json();
   const metadata = record(body);
   metadataExchanges.set(metadata, {
+    response,
     request: { method: "GET", url: family.metadataUrl, headerNames: [] },
     status: response.status,
     headers: [...response.headers.entries()],
     body,
   });
   return metadata;
+}
+
+export function citeAuthorizationResponses(
+  row: AssertionEvidence,
+  exchanges: readonly CapturedAuthorizationExchange[],
+  metadata?: Detail
+): AssertionEvidence {
+  return citeProductResponses(row, [
+    ...(metadata === undefined ? [] : [metadataExchanges.get(metadata)?.response]),
+    ...exchanges.map((exchange) => exchangeResponses.get(exchange)),
+  ]);
 }
 
 /**
@@ -359,11 +400,16 @@ export function citingMetadata(verdict: AssertionOutcome, metadata: Detail): Ass
   if (!exchange || (verdict.outcome !== "pass" && verdict.outcome !== "fail")) {
     return verdict;
   }
-  const line = {
-    source: "RFC 8414 metadata",
-    observation: `HTTP ${exchange.response.status}; ${exchange.request.method} ${exchange.request.url}`,
-  };
-  const evidence = [...verdict.evidence, line] as typeof verdict.evidence;
+  const line = citeAuthorizationResponses(
+    {
+      source: "RFC 8414 metadata",
+      observation: `HTTP ${exchange.response.status}; ${exchange.request.method} ${exchange.request.url}`,
+    },
+    [],
+    metadata
+  );
+  const [first, ...rest] = verdict.evidence;
+  const evidence = [citeAuthorizationResponses(first, [], metadata), ...rest, line] as const;
   return verdict.outcome === "pass"
     ? { ...verdict, evidence }
     : { ...verdict, evidence, exchanges: [...(verdict.exchanges ?? []), exchange] };
@@ -2383,7 +2429,7 @@ export function shapeCase(
       }
     }
     if (!bindings) {
-      return withExchangeEvidence(
+      return withRefusalExchanges(
         judgeRefusals(
           decisions,
           invalid.map((_, index) => index),
@@ -2405,7 +2451,7 @@ export function shapeCase(
         }
         return [
           id,
-          withExchangeEvidence(
+          withRefusalExchanges(
             judgeRefusals(
               decisions,
               binding,

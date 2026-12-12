@@ -1,9 +1,11 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { AssertionEvidence, AssertionOutcome } from "../../report/result.ts";
+import type { AssertionEvidence, AssertionOutcome, Evidence } from "../../report/result.ts";
 import { reason } from "../../report/verdict.ts";
+import { citeProductResponses } from "../case-exchanges.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
+import { matchesCapturedResponse } from "../http.ts";
 import type { CapturedOwnerDeleteNotice, DeploymentLifetimes, LifecycleFixture } from "../lifecycle-deployment.ts";
 import type { OwnerLifecycleFixture } from "../owner-lifecycle.ts";
 
@@ -30,6 +32,7 @@ export type TokenRoute =
 interface Capture {
   readonly decoded: boolean;
   readonly observation: string;
+  readonly response?: Response | Evidence;
   readonly route: TokenRoute;
 }
 
@@ -44,11 +47,18 @@ const present = (condition: boolean): string => (condition ? "present" : "absent
 export class TokenFamilyCapture {
   private readonly exchanges: Capture[] = [];
 
-  response<T extends { readonly status: number; readonly headers: Headers; readonly json: unknown }>(
+  response<T extends {
+    readonly status: number;
+    readonly headers: Headers;
+    readonly json: unknown;
+    readonly evidence?: Evidence;
+  }>(
     route: TokenRoute,
     response: T
   ): T {
-    this.record(route, response.status, response.json, response.headers);
+    const { evidence } = response;
+    const captured = evidence && matchesCapturedResponse({ ...response, evidence }) ? evidence : undefined;
+    this.record(route, response.status, response.json, response.headers, captured);
     return response;
   }
 
@@ -69,7 +79,7 @@ export class TokenFamilyCapture {
       .clone()
       .json()
       .catch(() => undefined);
-    this.record("RS ordinary read", response.status, body, response.headers);
+    this.record("RS ordinary read", response.status, body, response.headers, response);
     return body;
   }
 
@@ -171,11 +181,19 @@ export class TokenFamilyCapture {
         ),
       };
     }
-    const evidence: AssertionEvidence[] = scoped.map(({ route, observation }) => ({ source: route, observation }));
+    const evidence: AssertionEvidence[] = scoped.map(({ route, observation, response }) =>
+      citeProductResponses({ source: route, observation }, [response])
+    );
     return { ...outcome, evidence: [...outcome.evidence, ...evidence] };
   }
 
-  private record(route: TokenRoute, status: number | undefined, body: unknown, headers?: Headers): void {
+  private record(
+    route: TokenRoute,
+    status: number | undefined,
+    body: unknown,
+    headers?: Headers,
+    response?: Response | Evidence
+  ): void {
     const payload = fields(body);
     const parts = [
       status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599
@@ -202,6 +220,7 @@ export class TokenFamilyCapture {
       route,
       decoded: decisiveReply(route, status, payload),
       observation: `${parts.join("; ")}.`,
+      ...(response && { response }),
     });
   }
 }

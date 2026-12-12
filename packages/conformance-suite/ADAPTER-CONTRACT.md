@@ -257,22 +257,21 @@ on), and the assessment is otherwise what it was before the flag.
 The tag is set by the harness, never by a case or a kit. With the flag on, the result builder derives it, so a result
 re-assessed from a run's private pack gets the same tags as the live run:
 
-1. Product capture comes only from the per-case recorder ([src/harness/case-exchanges.ts](src/harness/case-exchanges.ts)):
-   its rows carry the `wire` copy (with the body's `bodySha256`) that no other code attaches. A family case's deciding
-   row is a product capture when it cites a status (`HTTP nnn`) that a deciding recorded exchange answered; a result
-   whose deciding rows cite no status at all binds them, as a whole, to its deciding recorded exchanges (the
-   `decidingRun` contract). The legacy bridge (`legacyAssertionResults`, [src/report/plan.ts](src/report/plan.ts))
-   counts only the statuses of deciding recorded exchanges, tags its status rows, and tags the case's assertion row
-   when the case's own exchange list holds a deciding capture. A per-record legacy verdict no longer inherits the
-   case's other exchanges. A row's own `product-capture` claim is dropped; a `kit-supplied` claim is kept.
+1. Product capture comes from the per-case recorder ([src/harness/case-exchanges.ts](src/harness/case-exchanges.ts)).
+   On a new flag-on family run, a judgement helper gives the recorder the response it read. The recorder joins by
+   response identity and writes the capture ID, request method, redacted URL, and response status beside the facts
+   the case checked. It leaves a row untagged if the helper has no recorded response or the case supplies only prose.
+   The report checks the capture IDs, including when it assesses an archived pack. The legacy bridge
+   (`legacyAssertionResults`, [src/report/plan.ts](src/report/plan.ts)) reports exchange statuses as context.
+   A legacy assertion with only an exchange list stays untagged. The harness drops a row's own
+   `product-capture` claim and keeps a `kit-supplied` claim.
 2. `kit-supplied` comes from `performControl` outcomes (built), the grant-route rule (5.5, built), and, not built yet,
    the launcher runner and a `TargetAdapter` proxy that wraps every adapter and fixture member and records each call
    (name, arguments digest, returned value digest) in the control-call trail ([src/harness/control-calls.ts](src/harness/control-calls.ts)).
    Until the proxy exists, a row built from a member's value is untagged, which the flag refuses the same way.
 
-Weakness kept on purpose: a citation binds a row to a capture by status, not by content, so a case could cite a
-status it did not read. The per-result binding for a case that cites nothing is weaker still. Both are interim: the
-page driver and route templates (B6, B8, B12) build rows from the capture itself.
+Cases that still return only prose or kit projections need a judgement helper that receives the captured response
+itself. Browser page capture and further route templates are tracked in B6, B8, and B12.
 
 ### 5.3 The audited cases
 

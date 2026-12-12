@@ -15,21 +15,27 @@ import Ajv2020 from "ajv/dist/2020.js";
 import { readBackRestart, restartReady } from "../src/controls/restart-read-back.ts";
 import { installExchangeRecorder } from "../src/harness/case-exchanges.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
+import { request } from "../src/harness/http.ts";
 import { withProvenanceFlag } from "../src/harness/provenance-mode.ts";
-import { runFamilyAssertions } from "../src/harness/runner.ts";
+import type { FamilyCase } from "../src/harness/runner.ts";
+import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import type { DeployedEntry, ProvenanceEnforcement } from "../src/report/evidence-origin.ts";
 import { boundOrigins } from "../src/report/evidence-origin.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import type {
   AssertionEvidence,
+  AssertionOutcome,
   AssertionPlanItem,
   AssertionResult,
   CaseResult,
   Evidence,
 } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
+import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { observed as ownerObserved } from "../src/tests/owner-lifecycle-kit.ts";
+import { Observation } from "../src/tests/resource-family-kit.ts";
 
 const ON: ProvenanceEnforcement = {};
 const SUBJECT = { id: "provenance test", version: "1", limits: [] };
@@ -59,7 +65,7 @@ const assess = (planned: AssertionPlanItem, result: AssertionResult, provenance?
 const exchange = (method: string, target: string, status: number, extra: Partial<Evidence> = {}): Evidence => ({
   request: { method, url: `<target-origin>${target}`, headers: {} },
   response: { status, headers: {}, body: "{}" },
-  wire: { request: { target, headers: {} }, response: { body: "{}", headers: {} } },
+  wire: { captureId: target, request: { target, headers: {} }, response: { body: "{}", headers: {} } },
   ...extra,
 });
 
@@ -96,7 +102,7 @@ test("with the flag on a pass whose deciding row cites a recorded capture stands
     caseId: planned.caseId,
     outcome: "pass",
     evidence: [
-      { source: "Client read", observation: "HTTP 200; the page lists both records." },
+      { source: "Client read", observation: "HTTP 503 was expected; the page lists both records.", captureIds: ["/v1/streams/notes/records"] },
       { appended: true, source: "Exchange recorded", observation: "HTTP 201; POST /setup" },
     ],
     exchanges: [exchange("GET", "/v1/streams/notes/records", 200), exchange("POST", "/setup", 201, { appended: true })],
@@ -106,7 +112,7 @@ test("with the flag on a pass whose deciding row cites a recorded capture stands
   const row = outcomeOf(report);
   assert.equal(row?.outcome, "pass");
   assert.deepEqual(row && "evidence" in row ? row.evidence : [], [
-    { source: "Client read", observation: "HTTP 200; the page lists both records.", origin: "product-capture" },
+    { source: "Client read", observation: "HTTP 503 was expected; the page lists both records.", origin: "product-capture" },
     { appended: true, source: "Exchange recorded", observation: "HTTP 201; POST /setup" },
   ]);
 });
@@ -143,7 +149,39 @@ test("with the flag on a case cannot tag its own row as a product capture", () =
   assert.ok(row && "reason" in row && REFUSED.test(row.reason.text));
 });
 
-test("with the flag on an uncited row beside a cited one is refused; a result citing no status binds to its captures", () => {
+test("stored family observations cannot borrow an unrelated deciding capture by status or by silence", () => {
+  const planned = item("RS-1");
+  for (const observation of ["HTTP 200; kit said so.", "Kit said so."]) {
+    const result: AssertionResult = {
+      caseId: planned.caseId,
+      outcome: "pass",
+      evidence: [{ source: "Kit", observation }],
+      exchanges: [exchange("GET", "/unrelated", 200)],
+    };
+    const row = outcomeOf(assess(planned, result, ON));
+    assert.equal(row?.outcome, "error", observation);
+    assert.ok(row && "reason" in row && /cite no response/u.test(row.reason.text));
+  }
+});
+
+test("a legacy assertion cannot borrow an unrelated deciding capture from its exchange list", () => {
+  const planned = item("RS-8", "must", { caseId: "legacy/unrelated" });
+  const plan = { cases: [planned], entries: [], outOfScope: [] };
+  const aggregate: CaseResult = {
+    caseId: "legacy/unrelated",
+    requirementId: "RS-8",
+    assertion: "The kit says both records were listed.",
+    outcome: "pass",
+    evidence: [exchange("GET", "/unrelated", 200)],
+  };
+  const [result] = legacyAssertionResults(plan, [aggregate], { provenance: ON });
+  assert.ok(result);
+  const row = outcomeOf(assess(planned, result, ON));
+  assert.equal(row?.outcome, "error");
+  assert.ok(row && "reason" in row && /cite no response/u.test(row.reason.text));
+});
+
+test("with the flag on a cited row stands and an uncited row beside it is refused", () => {
   const planned = item("RS-1");
   const captures = [exchange("POST", "/declarations", 400)];
   const mixed = {
@@ -151,7 +189,7 @@ test("with the flag on an uncited row beside a cited one is refused; a result ci
     outcome: "pass",
     evidence: [
       { source: "Adapter-observed owner lifecycle", observation: "Disconnect review offers both grants." },
-      { source: "owner ending review", observation: "HTTP 400; refused" },
+      { source: "owner ending review", observation: "HTTP 400; refused", captureIds: ["/declarations"] },
     ],
     exchanges: captures,
   } as AssertionResult;
@@ -159,7 +197,9 @@ test("with the flag on an uncited row beside a cited one is refused; a result ci
   assert.equal(refused?.outcome, "error");
   assert.ok(refused && "reason" in refused && refused.reason.text.includes("Adapter-observed owner lifecycle"));
   const whole = { ...mixed, evidence: [{ source: "Declaration refused", observation: "The product refused it." }] };
-  assert.equal(outcomeOf(assess(planned, whole as AssertionResult, ON))?.outcome, "pass");
+  assert.equal(outcomeOf(assess(planned, whole as AssertionResult, ON))?.outcome, "error");
+  const cited = { ...mixed, evidence: [{ ...whole.evidence[0], captureIds: ["/declarations"] }] };
+  assert.equal(outcomeOf(assess(planned, cited as AssertionResult, ON))?.outcome, "pass");
 });
 
 test("with the flag on a not-applicable on a kit row and an observed pass with no capture are refused", () => {
@@ -218,7 +258,7 @@ test("with the flag on a grant obtained outside the declared entry counts as kit
     ({
       caseId: planned.caseId,
       outcome: "pass",
-      evidence: [{ source: "Client read", observation: "HTTP 200; both records." }],
+      evidence: [{ source: "Client read", observation: "HTTP 200; both records.", captureIds: ["/v1/streams/notes/records"] }],
       exchanges: [...journey, redemption, grantRead],
     }) as AssertionResult;
   const direct = read([exchange("POST", "/pdpp/v1/authorize", 302, { appended: true })]);
@@ -267,15 +307,11 @@ test("with the flag on the legacy bridge counts only deciding captures and no lo
   assert.equal(legacyAssertionResults(wholePlan, [setupOnly])[0]?.outcome, "pass");
   assert.equal(legacyAssertionResults(wholePlan, [setupOnly], { provenance: ON })[0]?.outcome, "error");
   const own = item("RS-8", "must", { caseId: "legacy/case" });
-  const [tagged] = legacyAssertionResults({ cases: [own], entries: [], outOfScope: [] }, [aggregate], {
+  const [uncited] = legacyAssertionResults({ cases: [own], entries: [], outOfScope: [] }, [aggregate], {
     provenance: ON,
   });
-  assert.equal(tagged?.outcome, "pass");
-  assert.ok(tagged && "evidence" in tagged);
-  assert.ok(
-    tagged.evidence?.every(({ origin }) => origin === "product-capture"),
-    "the bridge tags its rows"
-  );
+  assert.ok(uncited);
+  assert.equal(outcomeOf(assess(own, uncited, ON))?.outcome, "error", "the assertion still needs a citation");
 });
 
 test("the harness drops a case's own product-capture claim and keeps a kit-supplied one", () => {
@@ -286,7 +322,7 @@ test("the harness drops a case's own product-capture claim and keeps a kit-suppl
   ];
   assert.deepEqual(
     boundOrigins(rows, [exchange("GET", "/v1/x", 200)]).map(({ origin }) => origin),
-    ["product-capture", undefined, "kit-supplied"]
+    [undefined, undefined, "kit-supplied"]
   );
 });
 
@@ -352,6 +388,84 @@ function recorded(): AuthorizationFamily {
     },
   };
 }
+
+async function judgeFamilyRow(
+  run: FamilyCase<"authorization">["run"],
+  enforce = true
+) {
+  const testCase: FamilyCase<"authorization"> = {
+    caseId: "test/citation",
+    family: "authorization",
+    requirements: [requirementRecord("AS-1")],
+    run,
+  };
+  const [planned] = familyPlanItems(testCase);
+  const [result] = await withProvenanceFlag(enforce, () =>
+    runFamilyAssertions(testCase, { families: { authorization: createAuthorizationStandIn() } })
+  );
+  assert.ok(planned && result);
+  // Check that the exact join survives storage in the private results pack.
+  const stored: AssertionResult = JSON.parse(JSON.stringify(result));
+  return { row: outcomeOf(assess(planned, stored, enforce ? ON : undefined)), stored };
+}
+
+test("the owner lifecycle helper cites the exact product reply it judged", async () => {
+  const { row, stored } = await judgeFamilyRow(async () => {
+    const reply = await request(baseUrl, "/judged-owner-reply");
+    await request(baseUrl, "/other-reply-with-the-same-status");
+    return ownerObserved(reply.status === 200, "The owner reply was available.", [reply]);
+  });
+  assert.equal(row?.outcome, "pass");
+  assert.ok(row && "evidence" in row);
+  assert.ok("exchanges" in stored);
+  const [capture] = (stored.exchanges ?? []).filter(({ appended }) => !appended);
+  assert.equal(capture?.wire?.request.target, "/judged-owner-reply");
+  assert.ok(capture?.wire?.captureId);
+  assert.ok(row.evidence?.length);
+  for (const evidence of row.evidence ?? []) {
+    assert.equal(evidence.origin, "product-capture");
+    assert.ok(evidence.observation.includes(`capture ${capture.wire.captureId}: GET ${capture.request.url}, HTTP 200`));
+  }
+});
+
+test("the owner lifecycle helper refuses a kit response even beside a captured reply with the same status", async () => {
+  const { row } = await judgeFamilyRow(async () => {
+    await request(baseUrl, "/real-reply");
+    const supplied = await request(baseUrl, "/kit-reply", {
+      fetch: async () => new Response("{}"),
+    });
+    return ownerObserved(supplied.status === 200, "HTTP 200; the owner reply was available.", [supplied]);
+  });
+  assert.equal(row?.outcome, "error");
+  assert.ok(row && "reason" in row && /cite no response/u.test(row.reason.text));
+});
+
+test("a family case cannot write a deciding row by copying a product status into its observation", async () => {
+  const run = async (): Promise<AssertionOutcome> => {
+    const reply = await request(baseUrl, "/real-reply");
+    return { outcome: "pass", evidence: [{ source: "Kit value", observation: `HTTP ${reply.status}; kit value.` }] };
+  };
+  const { row } = await judgeFamilyRow(run);
+  assert.equal(row?.outcome, "error");
+  assert.ok(row && "reason" in row && /cite no response/u.test(row.reason.text));
+  assert.equal((await judgeFamilyRow(run, false)).row?.outcome, "pass");
+});
+
+test("a resource observation cites the replies it judged and refuses an uncaptured assertion in the same observation", async () => {
+  const observe = (addKitValue: boolean) => async () => {
+    const seen = new Observation("Resource response", true);
+    const reply = await seen.raw({ queryBase: baseUrl }, `${baseUrl}/resource`);
+    seen.expect(reply.status === 200, "The resource answered.", "The resource did not answer.", [reply]);
+    if (addKitValue) {
+      seen.expect(true, "A kit says another resource answered.", "The kit says the resource did not answer.");
+    }
+    return seen.outcome();
+  };
+  const { row } = await judgeFamilyRow(observe(false));
+  assert.equal(row?.outcome, "pass");
+  assert.ok(row && "evidence" in row && row.evidence?.every(({ origin }) => origin === "product-capture"));
+  assert.equal((await judgeFamilyRow(observe(true))).row?.outcome, "error");
+});
 
 test("an audited kit-decided pass (AS-3a, 7-1379-5) is refused with the flag on and unchanged with it off", async () => {
   const testCase = AUTHORIZATION_CASES.find((candidate) => candidate.caseId.startsWith("AS-3a/"));

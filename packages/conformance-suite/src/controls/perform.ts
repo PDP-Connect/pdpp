@@ -5,6 +5,7 @@ import type { TargetAdapter } from "../harness/adapter.ts";
 import { isStop, stop } from "../harness/case-stop.ts";
 import { recordControlCall } from "../harness/control-calls.ts";
 import { ObservedConformanceFailure } from "../harness/observed-conformance-failure.ts";
+import { provenanceEnforced } from "../harness/provenance-mode.ts";
 import { arrange } from "../harness/runner.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { reason } from "../report/verdict.ts";
@@ -29,8 +30,9 @@ export type ControlOutcomeV1<K extends ControlNameV1 = ControlNameV1> =
       /**
        * Who acted: the deployment's declared binding (kit code), the case's own binding (suite code, such as a
        * fallback built from a fixture member), or a legacy adapter member the mapping names (kit code).
+       * Flag-off runs report either binding as "binding".
        */
-      readonly source: "deployment" | "case" | "legacy";
+      readonly source: "binding" | "deployment" | "case" | "legacy";
       readonly observation: ControlObservationsV1[K];
     }
   | { readonly outcome: "tester-step"; readonly instructions: string }
@@ -139,7 +141,12 @@ export async function performControl<K extends ControlNameV1>(
     const observation = await declaredCall(operation, action, () =>
       recordControlCall({ operation, binding: "deployment", ...(action && { action }) }, () => run(request))
     );
-    return { outcome: "observed", origin: "kit-supplied", source: "deployment", observation };
+    return {
+      outcome: "observed",
+      origin: "kit-supplied",
+      source: provenanceEnforced() ? "deployment" : "binding",
+      observation,
+    };
   }
   const binding = scope.bindings?.[operation] as ControlBindingV1[K] | undefined;
   if (binding?.kind === "binding") {
@@ -147,7 +154,7 @@ export async function performControl<K extends ControlNameV1>(
     const observation = await arrange(`${operation} binding`, () =>
       recordControlCall({ operation, binding: "case", ...(action && { action }) }, () => run(request))
     );
-    return { outcome: "observed", origin: "kit-supplied", source: "case", observation };
+    return { outcome: "observed", origin: "kit-supplied", source: provenanceEnforced() ? "case" : "binding", observation };
   }
   const legacy = await legacyObservation(operation, request, scope);
   if (legacy !== undefined) {

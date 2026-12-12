@@ -134,6 +134,8 @@ export interface Evidence {
 
 /** One exchange as sent and received, with only credentials removed and bodies cut at `WIRE_BODY_LIMIT`. */
 export interface RecordedWire {
+  /** Identity assigned by the recorder for an exact response citation in the private results pack. */
+  readonly captureId?: string;
   readonly request: {
     readonly body?: string;
     readonly bodyTruncated?: true;
@@ -170,6 +172,8 @@ export type EvidenceOrigin = (typeof EVIDENCE_ORIGINS)[number];
 export interface AssertionEvidence {
   /** True on an observation the harness added after the verdict was decided; absent on the verdict's own. */
   readonly appended?: true;
+  /** Private recorder references. An empty list means the row had no product response to cite. */
+  readonly captureIds?: readonly string[];
   readonly observation: string;
   /** Absent on a row recorded before the tag existed. A promoted test needs it on every deciding row. */
   readonly origin?: EvidenceOrigin;
@@ -1102,11 +1106,10 @@ const redactedEvidence = (
     }));
 
 /**
- * With the provenance flag on, a family case's rows tagged by the harness from the recorder's captures (whatever the
- * case wrote on them). A legacy case's rows were tagged by the legacy bridge (`legacyAssertionResults`).
+ * With the provenance flag on, tag rows from the recorder's captures (whatever the case wrote on them).
  */
-function withBoundOrigins(item: AssertionPlanItem, reported: AssertionResult): AssertionResult {
-  if (item.legacy || !("evidence" in reported) || !reported.evidence) {
+function withBoundOrigins(reported: AssertionResult): AssertionResult {
+  if (!("evidence" in reported) || !reported.evidence) {
     return reported;
   }
   const captures = decidingCaptures("exchanges" in reported ? reported.exchanges : undefined);
@@ -1186,7 +1189,7 @@ function vetPlannedOutcome(
   original: AssertionResult,
   enforcement?: ProvenanceEnforcement
 ): AssertionResult {
-  const reported = enforcement ? withBoundOrigins(item, original) : original;
+  const reported = enforcement ? withBoundOrigins(original) : original;
   const problem = plannedOutcomeProblem(item, reported);
   if (problem) {
     return {

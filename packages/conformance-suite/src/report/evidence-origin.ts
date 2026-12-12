@@ -34,13 +34,6 @@ export interface ProvenanceRefusal {
   readonly text: string;
 }
 
-const CITED_STATUS = /\bHTTP (?<status>\d{3})\b/u;
-
-const citedStatus = (row: AssertionEvidence): number | undefined => {
-  const status = Number(CITED_STATUS.exec(row.observation)?.groups?.status);
-  return Number.isInteger(status) && status > 0 ? status : undefined;
-};
-
 /**
  * The recorder's captures a verdict rests on: kept by the per-case recorder (only it attaches the `wire` copy) and not
  * marked as appended after the verdict.
@@ -51,17 +44,13 @@ export function decidingCaptures(exchanges: readonly Evidence[] | undefined): re
 
 /**
  * Each row with the origin the harness gives it. A row's own `product-capture` claim is dropped: only the recorder's
- * captures confer it. A row that cites a status (`HTTP nnn`) is a product capture when a deciding capture answered with
- * that status. A result whose deciding rows cite no status at all binds them, as a whole, to its deciding captures (a
- * case that decides on requests it sent itself, see `decidingRun`). A `kit-supplied` row keeps its tag; any other row
- * stays untagged.
+ * captures confer it. The row must cite each of its exact deciding captures by ID. A `kit-supplied` row keeps its tag.
  */
 export function boundOrigins(
   rows: readonly AssertionEvidence[],
   captures: readonly Evidence[]
 ): readonly AssertionEvidence[] {
-  const statuses = new Set(captures.map(({ response }) => response.status));
-  const citesAny = rows.some((row) => !row.appended && citedStatus(row) !== undefined);
+  const ids = new Set(decidingCaptures(captures).flatMap(({ wire }) => wire?.captureId ?? []));
   return rows.map(({ origin, ...row }) => {
     if (origin === "kit-supplied") {
       return { ...row, origin };
@@ -69,8 +58,7 @@ export function boundOrigins(
     if (row.appended) {
       return row;
     }
-    const status = citedStatus(row);
-    const bound = status === undefined ? !citesAny && captures.length > 0 : statuses.has(status);
+    const bound = Array.isArray(row.captureIds) && row.captureIds.length > 0 && row.captureIds.every((id) => ids.has(id));
     return bound ? { ...row, origin: "product-capture" as const } : row;
   });
 }
@@ -162,8 +150,8 @@ export function decidingRowsOf(outcome: AssertionOutcome): readonly AssertionEvi
 const sourcesOf = (rows: readonly AssertionEvidence[]) => [...new Set(rows.map(({ source }) => source))].join("; ");
 
 /**
- * The refusal for a deciding outcome whose rows are already tagged by the harness (`boundOrigins` for a family case,
- * the legacy bridge for a legacy case), or `undefined` when it stands. `exchanges` is every exchange the case recorded.
+ * The refusal for a deciding outcome whose rows are already tagged by the harness, or `undefined` when it stands.
+ * `exchanges` is every exchange the case recorded.
  */
 export function provenanceRefusal(
   caseId: string,

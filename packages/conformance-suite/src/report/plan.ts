@@ -36,7 +36,6 @@ import type {
   AssessmentSuite,
   CaseResult,
   CaseVerdictForRecord,
-  Evidence,
   ImplementationStatementMismatch,
   SignedStatement,
 } from "./result.ts";
@@ -438,32 +437,16 @@ const passOf = (
   };
 };
 
-const exchangeKey = ({ request, response }: Evidence) => `${request.method} ${request.url} ${response.status}`;
-
 /**
- * With the provenance flag on, a legacy result's exchanges with the recorder's copy attached where the recorder kept
- * the same exchange for the case (`pool`, the case's whole result): only the recorder's rows can decide.
- */
-function recorderConfirmed(rows: readonly Evidence[], pool: readonly Evidence[]): readonly Evidence[] {
-  const kept = new Map(pool.flatMap((row) => (row.wire ? [[exchangeKey(row), row.wire] as const] : [])));
-  return rows.map((row) => {
-    const wire = row.wire ?? kept.get(exchangeKey(row));
-    return wire && !row.wire ? { ...row, wire } : row;
-  });
-}
-
-/**
- * The suite-owned text that crosses from a legacy result: its assertion and the HTTP statuses it captured. With the
- * provenance flag on, only the statuses of the recorder's deciding captures count (an appended setup exchange decides
- * nothing), and the rows carry their origin: a legacy case states one assertion and lists the exchanges it rests on,
- * so the assertion is a product capture when that list holds a deciding capture, and untagged otherwise.
+ * The legacy assertion and its recorded statuses. The status rows are diagnostics under enforcement.
+ * A legacy case's exchange list does not say which exchange the assertion judged.
  */
 function capturedEvidence(
   legacyCaseId: string,
   result: Pick<CaseResult, "assertion" | "evidence">,
-  enforced: { readonly pool: readonly Evidence[] } | undefined
+  enforced: boolean
 ) {
-  const exchanges = enforced ? recorderConfirmed(result.evidence ?? [], enforced.pool) : (result.evidence ?? []);
+  const exchanges = result.evidence ?? [];
   const counted = enforced ? decidingCaptures(exchanges) : exchanges;
   const statuses = [
     ...new Set(
@@ -472,13 +455,12 @@ function capturedEvidence(
         .filter((status) => Number.isInteger(status) && status >= 100 && status < 600)
     ),
   ];
-  const captured = enforced && statuses.length > 0 ? ({ origin: "product-capture" } as const) : {};
   const evidence = [
-    { source: legacyCaseId, observation: result.assertion, ...captured },
+    { source: legacyCaseId, observation: result.assertion },
     ...statuses.map((status) => ({
       source: "Captured exchange",
       observation: `The case captured HTTP ${status}.`,
-      ...(enforced && ({ origin: "product-capture" } as const)),
+      ...(enforced && ({ appended: true } as const)),
     })),
   ] as const;
   return { statuses, evidence, captures: decidingCaptures(exchanges), exchanges };
@@ -571,11 +553,7 @@ export function legacyAssertionResults(
     const aggregate = byCaseId.get(legacy.caseId);
     const result = legacyRecordVerdict(item, legacy, aggregate, enforced);
     const pool = aggregate?.evidence ?? [];
-    const { statuses, evidence, captures, exchanges } = capturedEvidence(
-      legacy.caseId,
-      result,
-      enforced ? { pool } : undefined
-    );
+    const { statuses, evidence, captures, exchanges } = capturedEvidence(legacy.caseId, result, enforced);
     // The provenance check reads every exchange the case recorded (a grant's journey may sit in the case's setup).
     const kept = enforced ? { exchanges: [...exchanges, ...pool.filter((row) => !exchanges.includes(row))] } : {};
     const provenance = recordProvenance(result, aggregate);

@@ -3,6 +3,7 @@
 //
 // Resource Server family cases. Each case cites the inventory records it observes; the stand-in's fault for that id changes the behavior the case observes.
 
+import { citeProductResponses } from "../harness/case-exchanges.ts";
 import { CaseStop, stop } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourceStreamSelection, ResourcesFamily } from "../harness/families/resources.ts";
 import { describeResourceExchange } from "../harness/families/resources.ts";
@@ -23,10 +24,17 @@ export const rows = (value: unknown): readonly unknown[] => (Array.isArray(value
 
 const decodedReplies = new WeakMap<object, object>();
 
+interface ReplyEvidence {
+  readonly observation: string;
+  readonly response?: Evidence;
+}
+
 /** Binds protocol decisions to safe metadata of the responses actually used for the assertion. */
 export class Observation {
-  private readonly captured = new WeakMap<object, string>();
-  private readonly deciding = new Map<object, string>();
+  private readonly captured = new WeakMap<object, ReplyEvidence>();
+  private readonly deciding = new Map<object, ReplyEvidence>();
+  private readonly passedResponses = new Set<Evidence | undefined>();
+  private readonly failedResponses = new Set<Evidence | undefined>();
   private readonly problems: string[] = [];
   /** The exchanges of the responses a failed expectation judged, kept for the private evidence pack. */
   private readonly failedExchanges: Evidence[] = [];
@@ -59,16 +67,16 @@ export class Observation {
       advertisedEvidenceQueryBase: family.queryBase,
     });
     if (!isNonDecision(response.status)) {
-      this.captured.set(response, describeResourceExchange(response));
+      this.captured.set(response, { observation: describeResourceExchange(response), response: response.evidence });
     }
     return response;
   }
 
   /** An exchange against any URL, for metadata and challenges. */
-  async raw(family: ResourcesFamily, url: string, options: RequestOptions = {}): Promise<PdppResponse> {
+  async raw(family: Pick<ResourcesFamily, "queryBase">, url: string, options: RequestOptions = {}): Promise<PdppResponse> {
     const response = await request(family.queryBase, url, options);
     if (!isNonDecision(response.status) || response.status === 302) {
-      this.captured.set(response, describeResourceExchange(response));
+      this.captured.set(response, { observation: describeResourceExchange(response), response: response.evidence });
     }
     return response;
   }
@@ -83,12 +91,17 @@ export class Observation {
 
   /** Cite a shape-only capture the target handed back (not a response this observation fetched) as deciding evidence. */
   cite(capture: string): void {
-    this.deciding.set({}, capture);
+    this.deciding.set({}, { observation: capture });
   }
 
   expect(matches: boolean, success: string, failure: string, replies: readonly object[] = []): void {
+    const judged = matches ? this.passedResponses : this.failedResponses;
+    if (replies.length === 0) {
+      judged.add(undefined);
+    }
     for (const response of replies) {
       const captured = this.captured.get(response);
+      judged.add(captured?.response);
       if (captured !== undefined) {
         this.deciding.set(response, captured);
       }
@@ -120,7 +133,7 @@ export class Observation {
     }
     const reply = value.reply ?? decodedReplies.get(value);
     if (!value.matches) {
-      recordDecodedFailure(this.source, failure, reply === undefined ? undefined : this.captured.get(reply));
+      recordDecodedFailure(this.source, failure, reply === undefined ? undefined : this.captured.get(reply)?.observation);
     }
     this.expect(value.matches, success, failure, reply === undefined ? [] : [reply]);
   }
@@ -194,11 +207,13 @@ export class Observation {
       observation = this.problems.join(" ");
     }
     const evidence: [AssertionEvidence, ...AssertionEvidence[]] = [
-      {
-        source: this.source,
-        observation,
-      },
-      ...[...this.deciding.values()].map((exchange) => ({ source: this.source, observation: exchange })),
+      citeProductResponses(
+        { source: this.source, observation },
+        [...(this.failed ? this.failedResponses : this.passedResponses)]
+      ),
+      ...[...this.deciding.values()].map(({ observation, response }) =>
+        citeProductResponses({ source: this.source, observation }, [response])
+      ),
     ];
     if (this.problems.length > 0) {
       return {

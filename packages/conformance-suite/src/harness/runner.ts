@@ -39,7 +39,7 @@ import type { SeededStream, TargetAdapter } from "./adapter.ts";
 import { redactCredentials } from "./adapter.ts";
 import { attributeProductAnswer } from "./answer-attribution.ts";
 import {
-  familyResultWithExchanges,
+  familyResultWithCitations,
   installExchangeRecorder,
   outsideCaseLog,
   replayExchanges,
@@ -239,7 +239,7 @@ export async function runFamilyCase<Kind extends keyof FamilyAdapters>(
     calls,
     value: { value, exchanges },
   } = await withControlCallLog(() => withExchangeLog(() => runFamilyCaseUnrecorded(testCase, adapter)));
-  return { ...familyResultWithExchanges(value, exchanges), ...controlCallsOf(calls) };
+  return { ...familyResultWithCitations(value, exchanges), ...controlCallsOf(calls) };
 }
 
 async function runFamilyCaseUnrecorded<Kind extends keyof FamilyAdapters>(
@@ -302,7 +302,7 @@ export async function runFamilyAssertions<Kind extends keyof FamilyAdapters>(
     calls,
     value: { value, exchanges },
   } = await withControlCallLog(() => withExchangeLog(() => runFamilyAssertionsUnrecorded(testCase, adapter)));
-  return value.map((result) => ({ ...familyResultWithExchanges(result, exchanges), ...controlCallsOf(calls) }));
+  return value.map((result) => ({ ...familyResultWithCitations(result, exchanges), ...controlCallsOf(calls) }));
 }
 
 async function runFamilyAssertionsUnrecorded<Kind extends keyof FamilyAdapters>(

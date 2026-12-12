@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { citeProductResponses } from "../harness/case-exchanges.ts";
 import { CaseStop, needed } from "../harness/case-stop.ts";
 import { LIFECYCLE_RECOVERY } from "../harness/client-selection.ts";
 import { unavailableMember } from "../harness/family.ts";
@@ -469,16 +470,24 @@ export function observed(
     }
   }
   const evidence: [AssertionEvidence, ...AssertionEvidence[]] = [
-    {
-      source: replies.some((reply) => ownerSources.has(reply))
-        ? "Adapter-observed owner lifecycle"
-        : "Protocol-visible lifecycle",
-      observation: description,
-    },
-    ...replies.map((reply) => ({
-      source: ownerSources.get(reply)?.label ?? reply.evidence.request?.url ?? "Lifecycle exchange",
-      observation: capturedValues(reply),
-    })),
+    citeProductResponses(
+      {
+        source: replies.some((reply) => ownerSources.has(reply))
+          ? "Adapter-observed owner lifecycle"
+          : "Protocol-visible lifecycle",
+        observation: description,
+      },
+      replies.map(({ evidence }) => evidence)
+    ),
+    ...replies.map((reply) =>
+      citeProductResponses(
+        {
+          source: ownerSources.get(reply)?.label ?? reply.evidence.request?.url ?? "Lifecycle exchange",
+          observation: capturedValues(reply),
+        },
+        [reply.evidence]
+      )
+    ),
   ];
   const missing = replies.flatMap((reply) => decodeProblems.get(reply)?.missing ?? []);
   if (missing.length) {

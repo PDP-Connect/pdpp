@@ -6,6 +6,7 @@ import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { CapturedAuthorizationExchange } from "./authorization-family-support.ts";
+import { authorizationExchangeRow, citeAuthorizationResponses } from "./authorization-family-support.ts";
 import { hasRegisteredProcessingPermissions, isRegisteredProcessingPermission } from "./processing-profiles.ts";
 
 // Locked Core 1119–1126, 1144–1146, 1166. Do not turn an unsupported request's
@@ -147,11 +148,15 @@ export function processingAbsenceOutcomes(
       const notApplicable = absent
         ? processingNotApplicable(
             id,
-            {
-              source: "AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166)",
-              observation: `No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: ${shape}`,
-            },
-            ...exchanges.map(({ source, observation }) => ({ source, observation }))
+            citeAuthorizationResponses(
+              {
+                source: "AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166)",
+                observation: `No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: ${shape}`,
+              },
+              exchanges,
+              metadata
+            ),
+            ...exchanges.map(authorizationExchangeRow)
           )
         : undefined;
       return [

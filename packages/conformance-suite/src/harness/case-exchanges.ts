@@ -11,7 +11,7 @@
 // body, and swallows its own failures.
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type {
   AssertionEvidence,
   AssertionResult,
@@ -23,6 +23,8 @@ import { WIRE_BODY_LIMIT } from "../report/result.ts";
 import { withCaseSignal } from "./case-time-limit.ts";
 import { capturedExchangeEvidence, keepingRequestUrl } from "./http.ts";
 import type { CapturedExchange } from "./http-evidence-shape.ts";
+import { provenanceEnforced } from "./provenance-mode.ts";
+import { associateResponseCapture, responseCaptureOf } from "./response-captures.ts";
 import { KEPT_CREDENTIAL_NAMES, wireBodyText, wireHeaderValue, wireTarget } from "./wire-redaction.ts";
 
 /**
@@ -56,7 +58,7 @@ function push(log: ExchangeLog | undefined, exchange: Evidence): void {
   for (let at = log; at; at = at.parent) {
     at.items.push(exchange);
     if (at.items.length > MAX_ROWS_IN_FLIGHT) {
-      const oldest = at.items.findIndex((row) => !decidingRows.has(row));
+      const oldest = at.items.findIndex((row) => !decidingRows.has(row) && !at.pinned.includes(row));
       if (oldest >= 0) {
         at.items.splice(oldest, 1);
         at.dropped += 1;
@@ -205,10 +207,46 @@ export interface KeptExchange {
 /** Exchanges an observer said the verdict rests on. */
 const decidingRows = new WeakSet<Evidence>();
 
+const citedResponses = new WeakMap<AssertionEvidence, readonly Evidence[]>();
+
+/**
+ * Bind a judgement to the responses it read. Every response must belong to the current case's recorder.
+ * An adapter projection without the original response, or an incomplete set, leaves the row uncited.
+ */
+export function citeProductResponses(
+  row: AssertionEvidence,
+  responses: readonly (Response | Evidence | undefined)[]
+): AssertionEvidence {
+  const log = logs.getStore();
+  if (!log || !provenanceEnforced() || responses.length === 0) {
+    return row;
+  }
+  const captures = new Set<Evidence>();
+  for (const response of responses) {
+    const capture = response && responseCaptureOf(response);
+    if (!capture || !(log.items.includes(capture) || log.pinned.includes(capture))) {
+      return row;
+    }
+    captures.add(capture);
+  }
+  for (let at: ExchangeLog | undefined = log; at; at = at.parent) {
+    for (const capture of captures) {
+      if (!at.pinned.includes(capture)) {
+        at.pinned.push(capture);
+      }
+    }
+  }
+  // A summary can be reused by records that judge different responses.
+  const cited = { ...row };
+  citedResponses.set(cited, [...captures]);
+  return cited;
+}
+
 function recordInto(
   log: ExchangeLog | undefined,
   exchange: ProductExchange,
-  variant: string | undefined = keptValues.getStore()?.variant
+  variant: string | undefined = keptValues.getStore()?.variant,
+  response?: Response
 ): KeptExchange | undefined {
   if (!log) {
     return;
@@ -224,7 +262,14 @@ function recordInto(
     };
     const evidence = capturedExchangeEvidence(captured);
     if (evidence) {
-      const row: Evidence = { ...evidence, wire: wireOf(exchange, variant) };
+      const wire = wireOf(exchange, variant);
+      const row: Evidence = {
+        ...evidence,
+        wire: response && provenanceEnforced() ? { ...wire, captureId: randomUUID() } : wire,
+      };
+      if (response && row.wire?.captureId) {
+        associateResponseCapture(response, row);
+      }
       push(log, row);
       return { decides: () => void decidingRows.add(row) };
     }
@@ -428,19 +473,25 @@ export function installExchangeRecorder(): void {
     const copy = logs.getStore() ? requestBodyCopy(input, init) : undefined;
     // A case over its time limit aborts every request it has open or makes later (see case-time-limit.ts).
     const response = await original(input, withCaseSignal(input, init));
-    if (logs.getStore()) {
+    const log = logs.getStore();
+    if (log) {
       try {
         const sent = await requestParts(input, init, copy);
-        recordProductExchange({
-          method: sent.method,
-          url: sent.url,
-          requestHeaderNames: sent.names,
-          requestHeaders: sent.headers,
-          ...(sent.body !== undefined && { requestBody: sent.body }),
-          status: response.status,
-          headers: response.headers,
-          body: await boundedBody(response),
-        });
+        recordInto(
+          log,
+          {
+            method: sent.method,
+            url: sent.url,
+            requestHeaderNames: sent.names,
+            requestHeaders: sent.headers,
+            ...(sent.body !== undefined && { requestBody: sent.body }),
+            status: response.status,
+            headers: response.headers,
+            body: await boundedBody(response),
+          },
+          keptValues.getStore()?.variant,
+          response
+        );
       } catch {
         // See recordProductExchange.
       }
@@ -463,9 +514,16 @@ export function withRecordedExchanges(
   if (recorded.length === 0) {
     return evidence;
   }
+  const enforce = provenanceEnforced();
   const unused = [...recorded];
   const own = (evidence ?? []).map((row) => {
-    const at = unused.findIndex((exchange) => exchangeKey(exchange) === exchangeKey(row));
+    const at = enforce
+      ? unused.indexOf(responseCaptureOf(row) ?? row)
+      : unused.findIndex((exchange) => exchangeKey(exchange) === exchangeKey(row));
+    if (enforce && at < 0) {
+      const { wire: _unconfirmed, ...context } = row;
+      return keepingRequestUrl(row, { ...context, appended: true });
+    }
     if (at < 0) {
       return row;
     }
@@ -508,6 +566,64 @@ function decidingExchanges(
 
 function requestPath(url: string): string {
   return url.replace(/^[^/]*(?=\/)/u, "").split("?", 1)[0] ?? url;
+}
+
+/** The flag-on family writer gives every deciding row explicit references, possibly an empty list. */
+export function familyResultWithCitations(result: AssertionResult, recorded: readonly Evidence[]): AssertionResult {
+  if (!provenanceEnforced()) {
+    return familyResultWithExchanges(result, recorded);
+  }
+  if (
+    result.outcome !== "pass" &&
+    result.outcome !== "fail" &&
+    result.outcome !== "not-applicable" &&
+    !(result.outcome === "not-run" && "observedPass" in result && result.observedPass)
+  ) {
+    return familyResultWithExchanges(result, recorded);
+  }
+  // Use the existing retention rule for not-applicable. The citation writer cannot recover a discarded reply.
+  const retained = result.outcome === "not-applicable" ? familyResultWithExchanges(result, recorded) : result;
+  const eligible = result.outcome === "not-applicable" && "exchanges" in retained
+    ? recorded.filter((row) => retained.exchanges?.includes(row))
+    : result.outcome === "not-applicable" ? [] : recorded;
+  const deciding = new Set<Evidence>();
+  const cite = (row: AssertionEvidence): AssertionEvidence => {
+    const { captureIds: _claimed, ...rest } = row;
+    if (row.appended || row.origin === "kit-supplied") {
+      return rest;
+    }
+    const captureIds: string[] = [];
+    let observation = row.observation;
+    for (const capture of citedResponses.get(row) ?? []) {
+      const id = capture.wire?.captureId;
+      if (id && eligible.includes(capture)) {
+        deciding.add(capture);
+        captureIds.push(id);
+        observation += `; capture ${id}: ${capture.request.method} ${capture.request.url}, HTTP ${capture.response.status}`;
+      }
+    }
+    return { ...rest, captureIds, observation };
+  };
+  const evidence = result.evidence?.map(cite);
+  const absentPath =
+    result.outcome === "not-applicable" && result.absentPath
+      ? { ...result.absentPath, discovery: cite(result.absentPath.discovery), refusal: cite(result.absentPath.refusal) }
+      : undefined;
+  const marked = eligible.map(
+    (capture): Evidence => deciding.has(capture) ? capture : { ...capture, appended: true }
+  );
+  const kept = capKeepingDeciding(marked, (row) => deciding.has(row));
+  const own = result.outcome === "fail"
+    ? (result.exchanges ?? []).filter((row) => !kept.some((capture) => exchangeKey(capture) === exchangeKey(row)))
+    : [];
+  const exchanges = [...kept, ...own.map((row): Evidence => ({ ...row, appended: true }))];
+  const note = droppedNote(eligible, kept);
+  return {
+    ...retained,
+    ...(evidence && { evidence: [...evidence, ...note] }),
+    ...(absentPath && { absentPath }),
+    ...(result.outcome !== "not-applicable" || exchanges.length > 0 ? { exchanges } : {}),
+  } as AssertionResult;
 }
 
 /**

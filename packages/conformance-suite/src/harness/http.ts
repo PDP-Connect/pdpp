@@ -21,6 +21,7 @@ import {
 } from "./evidence-routes.ts";
 import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
 import { captureBodyShape, captureHeaderNames, captureHeaders } from "./http-evidence-shape.ts";
+import { inheritResponseCapture } from "./response-captures.ts";
 import { CaseStop, stop } from "./stop.ts";
 
 export const CORE_HTTP_VERSION = "0.1";
@@ -255,7 +256,10 @@ const observedRequestBodies = new WeakMap<Evidence, string>();
 const responseOnWire = new WeakMap<Evidence, { status: number; text: string; method: string; headers: Headers }>();
 
 /** Check an adapter reply against the suite's independent HTTP capture, including projected JSON. */
-export function matchesCapturedResponse(reply: PdppResponse, method?: string): boolean {
+export function matchesCapturedResponse(
+  reply: Pick<PdppResponse, "evidence" | "status" | "headers" | "json">,
+  method?: string
+): boolean {
   const captured = responseOnWire.get(reply.evidence);
   return (
     !!captured &&
@@ -444,6 +448,7 @@ export async function request(baseUrl: string, path: string, options: RequestOpt
       },
     },
   };
+  inheritResponseCapture(response, result.evidence);
   wireUrls.set(result, response.url || url.href);
   observedResponses.set(result.evidence, json);
   responseOnWire.set(result.evidence, {
