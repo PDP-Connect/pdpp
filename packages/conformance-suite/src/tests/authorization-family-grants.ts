@@ -27,6 +27,7 @@ import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
+import { declarationDisplayOf, declarationLabelBinding } from "./declaration-label-binding.ts";
 import { pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
@@ -2202,7 +2203,7 @@ export function earlierChoiceLabelBound(
  */
 export function decisionMembers(
   terms: AuthorizationReviewTerms,
-  /** The artifact the review is compared to. `clientDisplay` is compared on every member the page rendered, and the artifact must carry each one with an equal value: a rendered member the artifact omits is a difference (Core 1411). The one member not counted is the client_id the page falls back to when the client has no display name; that text is `requesterLabel`, which is compared. */
+  /** The artifact the review is compared to. The declaration label is not a member here: declarationLabelBinding judges it against the declaration (declaration-label-binding.ts). `clientDisplay` is compared on every member the page rendered, and the artifact must carry each one with an equal value: a rendered member the artifact omits is a difference (Core 1411). The one member not counted is the client_id the page falls back to when the client has no display name; that text is `requesterLabel`, which is compared. */
   boundTo?: AuthorizationReviewTerms
 ): Record<string, unknown> {
   const stream = (row: unknown) => {
@@ -2212,7 +2213,6 @@ export function decisionMembers(
   const {
     clientDisplay,
     clientId,
-    declarationLabel,
     earlierDeclarationLabels,
     expiresAt,
     purposeCode,
@@ -2229,14 +2229,9 @@ export function decisionMembers(
   // The artifact's label counts only when it is its client_id or a display name it binds. The page's label is what it rendered.
   const boundLabel =
     boundTo || requesterLabel === clientId || requesterLabel === clientDisplay?.name ? requesterLabel : undefined;
-  // A declaration name the page shows with no language tag, against an artifact whose review states no label, is a flat name
-  // the AS does not tag or bind: Core binds the exact streams, fields, purpose, retention, client and expiry (Core 897), and the
-  // display text it binds is the text of a language-mapped declaration. A tagged label the artifact lacks still differs.
-  const flatUnboundName = boundTo !== undefined && boundTo.declarationLabel === undefined && declarationLabel?.language === null;
   return {
     clientDisplay: clientDisplay === undefined ? undefined : Object.keys(rendered).length === 0 && boundTo?.clientDisplay === undefined ? undefined : rendered,
     clientId,
-    declarationLabel: flatUnboundName ? undefined : declarationLabel,
     earlierDeclarationLabels,
     expiresAt,
     purposeCode,
@@ -3304,6 +3299,8 @@ export const AUTHORIZATION_GRANT_CASES = [
       retention: RETENTION,
       streams: [{ ...required, resources: ["sample-1"], time_range: DATE_RANGE }],
     });
+    // The revision the review is of: read before the request, since a later case step publishes the next one.
+    const reviewedRevision = bootRevision(family);
     const first = await omittedInstanceFanIn(detail, () => exchangeGrant(family, detail));
     if ("refused" in first) {
       const refusal = (success: string, failure: string) =>
@@ -3417,6 +3414,22 @@ export const AUTHORIZATION_GRANT_CASES = [
       }
       return retained ? held(check(output), name) : lacks("The retained consent evidence for the approved request");
     };
+    // No product route serves the current declaration (Vana's POST /pdpp/declarations has no read), so the display the
+    // label is judged against is the publisher's own copy, the operator input. The request sends no ui_locales and sets
+    // no owner language, so the choice rules' priority list is empty (Core 6.R1079) and default_language decides.
+    const display = declarationDisplayOf(await family.declarations?.input?.(FIXTURE.source, reviewedRevision));
+    const labelBound = (bound: NonNullable<typeof output> | null | undefined, missing: string, where: string): Part => {
+      if (!output) {
+        return shownGap;
+      }
+      if (!bound) {
+        return lacks(missing);
+      }
+      const binding = declarationLabelBinding(output.declarationLabel, bound.declarationLabel, display, []);
+      return binding.outcome === "unobserved"
+        ? lacks(`${binding.detail}, operator input (kit published), to judge the declaration label ${where} binds`)
+        : held(binding.outcome === "holds", `${where} binds the declaration label the final review showed: ${binding.detail} (display from operator input, kit published)`);
+    };
     const shownOneInstance = fromShown(
       `the final review lists exactly one instance handle (it lists ${shownValue(output?.streams[0]?.instance_ids.length)})`,
       (terms) => terms.streams[0]?.instance_ids.length === 1
@@ -3502,6 +3515,8 @@ export const AUTHORIZATION_GRANT_CASES = [
         }`,
         (terms) => isDeepStrictEqual(decisionMembers(terms, retained ?? undefined), retained && decisionMembers(retained))
       ),
+      labelBound(artifact, "The approval artifact of the final review", "the approval artifact"),
+      labelBound(retained, "The retained consent evidence for the approved request", "the retained consent evidence"),
     ];
     const bound = (success: string, failure: string, ...more: Part[]) =>
       decide(source, success, failure, ...exactlyBound, ...more);
