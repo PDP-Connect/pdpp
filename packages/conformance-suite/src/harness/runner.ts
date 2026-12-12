@@ -849,7 +849,9 @@ export function guardArrangement(adapter: TargetAdapter): TargetAdapter {
 }
 
 /** A throw from a family adapter member that is not already a stop, a product answer or an observed failure. */
-function adapterThrew(member: string, error: unknown): unknown {
+function adapterThrew(member: string, thrown: unknown): unknown {
+  // A rejection reaches here without passing a catch, so it is classified here as well.
+  const error = classifiable(thrown);
   if (isStop(error) || error instanceof ObservedConformanceFailure) {
     return error;
   }

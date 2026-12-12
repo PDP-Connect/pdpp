@@ -232,3 +232,29 @@ for (const [label, unclassifiable] of unclassifiables()) {
     assert.equal(legacy.thrown?.message, UNCLASSIFIABLE);
   });
 }
+
+for (const [label, unclassifiable] of unclassifiables()) {
+  test(`a family adapter that rejects with a value whose class a Proxy decides (${label}) is the adapter's error`, async () => {
+    const [result] = await runFamilyAssertions(
+      {
+        caseId: "AS-1/fixture-adapter-rejects-unclassifiable",
+        family: "authorization",
+        requirements: requirementRecords(["AS-1"]),
+        run: async (family) => await (family as unknown as { readonly probe: () => Promise<never> }).probe(),
+      },
+      {
+        families: {
+          authorization: {
+            kind: "authorization",
+            limits: [],
+            probe: () => Promise.reject(unclassifiable()),
+          } as never,
+        },
+      }
+    );
+    assert.equal(result?.outcome, "error");
+    assert.ok(result.outcome === "error");
+    assert.equal(result.reason.code, "adapter-error", JSON.stringify(result.reason));
+    assert.ok(!JSON.stringify(result.reason).includes(MARKER));
+  });
+}
