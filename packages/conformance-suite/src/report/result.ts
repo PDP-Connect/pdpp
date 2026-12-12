@@ -44,7 +44,7 @@ import { isStatementRecommendation, statementInapplicability } from "../requirem
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
 import { SUITE_SHA256 } from "../suite-identity.ts";
 import type { capabilityConsistencyReport } from "../tests/capability-consistency.ts";
-import { privateFailureAssertion, withoutFailureExchanges } from "./failure-exchange.ts";
+import { outwardAssertion, privateFailureAssertion } from "./failure-exchange.ts";
 import type { GovernanceReview } from "./governance-review.ts";
 import { assessGovernanceReview } from "./governance-review.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
@@ -243,8 +243,21 @@ export type StopAssertionOutcome = ObservationProvenance &
         /** Every exchange the case made before it stopped, private pack only, so the reason can be audited. */
         readonly exchanges?: readonly Evidence[];
       }
-    | { readonly outcome: "error"; readonly reason: Reason<ErrorCode> }
+    | {
+        readonly outcome: "error";
+        readonly reason: Reason<ErrorCode>;
+        /** The exception a case threw, private pack only; never part of an assessment view. */
+        readonly thrown?: ThrownException;
+      }
   );
+
+/** What a case threw when the harness could not tell why it stopped: enough to diagnose a one-off error later. */
+export interface ThrownException {
+  readonly name: string;
+  readonly message: string;
+  /** The first stack frames, without the message line. */
+  readonly frames: readonly string[];
+}
 
 /** The assertion contract for family cases. The v2 runner's Outcome is a legacy contract. */
 export type AssertionOutcome = DecidedAssertionOutcome | StopAssertionOutcome;
@@ -1227,7 +1240,7 @@ function publishedAssertions(
         return [];
       }
       const assessedPart = row?.state === "selected" ? row.scope?.assessedPart : undefined;
-      const outward = withoutFailureExchanges(assertion);
+      const outward = outwardAssertion(assertion);
       return assessedPart === undefined ? [outward] : [{ ...outward, assessedPart }];
     });
 }

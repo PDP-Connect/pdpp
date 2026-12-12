@@ -144,6 +144,13 @@ export function withoutFailureExchanges<T extends AssertionResult>(assertion: T)
   return projected;
 }
 
+/** An assertion as an assessment view shows it: without the private exchanges and without a thrown exception. */
+export function outwardAssertion<T extends AssertionResult>(assertion: T): T {
+  const projected = withoutFailureExchanges(assertion);
+  Reflect.deleteProperty(projected, "thrown");
+  return projected;
+}
+
 export function privateFailureAssertion(assertion: AssertionResult): AssertionResult {
   if (
     assertion.outcome !== "fail" &&
