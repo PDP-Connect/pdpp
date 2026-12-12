@@ -59,6 +59,7 @@ import {
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
 import { forRecord } from "./lifecycle-record-verdict.ts";
+import { outageWarning } from "./owner-notice-observation.ts";
 import { missingLifetime } from "./real-lifetime.ts";
 
 const served = (status: number): boolean => status >= 200 && status < 300;
@@ -402,7 +403,7 @@ const lifecycleAuthentication = lifecycleCase(
             ? pass(evidence)
             : fail("The expired token authenticated a write or did not get the required entry error.", evidence);
       }
-      const denied: { response: PdppResponse; body: WireObject; entry: WireObject }[] = [];
+      const denied: { response: PdppResponse; body: WireObject; entry: WireObject; grantId: string }[] = [];
       for (const grantId of [uncovered.grantId, foreign.grantId, randomUUID()]) {
         const candidate = { ...grant, grantId };
         // biome-ignore lint/performance/noAwaitInLoops: Keep the same credential and send each comparison in order.
@@ -415,7 +416,7 @@ const lifecycleAuthentication = lifecycleCase(
             [response.evidence]
           );
         }
-        denied.push({ response, body, entry: answer });
+        denied.push({ response, body, entry: answer, grantId });
       }
       const evidence = denied.map(({ response }) => response.evidence);
       byRecord["D2-2"] ??= pass(evidence);
@@ -427,9 +428,15 @@ const lifecycleAuthentication = lifecycleCase(
       const shapeObserved = denied.every(({ entry: answer }) => typeof answer.grant_id === "string");
       const comparableBodies = denied.map(normalize);
       const sameBody = comparableBodies.every((item) => isDeepStrictEqual(item, comparableBodies[0]));
-      const comparable = sameBody
-        ? pass(evidence)
-        : fail("Denied-grant responses differed in a field other than the requested grant_id.", evidence);
+      // The raw replies the product returned: status, headers and body text must not tell the categories apart either.
+      const rawDifference = deniedReplyDifference(denied);
+      const comparable =
+        sameBody && rawDifference === undefined
+          ? pass(evidence)
+          : fail(
+              `Denied-grant responses differed in a field other than the requested grant_id${rawDifference ? ` (${rawDifference})` : ""}.`,
+              evidence
+            );
       const indistinguishable = shapeObserved
         ? comparable
         : notRun(
@@ -700,7 +707,10 @@ const reportsAfterRevocation = lifecycleCase(
           return fail("A revoked token was able to submit an erasure report.");
         }
       }
-      const shown = (await ownerReview("erasure", [grant.grantId])).grants.find((row) => row.grantId === grant.grantId);
+      // The owner's own view read while history is lost: its raw replies are the evidence this arm rests on.
+      const shown = (await decidingRun(() => ownerReview("erasure", [grant.grantId]))).grants.find(
+        (row) => row.grantId === grant.grantId
+      );
       if (shown?.stage !== "sent" || shown.receipt !== undefined || shown.deletionDate !== undefined) {
         return fail("Owner display showed a deletion date or reported receipt before receiving a valid report.");
       }
@@ -903,6 +913,91 @@ const refreshReplay = lifecycleCase(
   }
 );
 
+/**
+ * Response headers that legitimately differ between two requests to the same route: a clock, a request or trace id, a
+ * cache or length value derived from the body (which carries the requested grant_id). Every other header is the
+ * product's own handling of the category and must match across the denied categories (Core 2687, D2-3).
+ */
+const TRANSPORT_VOLATILE_HEADERS = new Set([
+  "age",
+  "cf-ray",
+  "content-length",
+  "date",
+  "etag",
+  "request-id",
+  "server-timing",
+  "traceparent",
+  "tracestate",
+  "x-amzn-trace-id",
+  "x-correlation-id",
+  "x-request-id",
+  "x-trace-id",
+]);
+
+/**
+ * What a denied-grant reply shows beyond its entry: status, every header but the transport-volatile ones, and the raw
+ * body text with the requested grant_id masked. D2-3 compares these across categories as the product returned them.
+ */
+function deniedReplyShape(response: PdppResponse, grantId: string): { status: number; headers: string[]; body: string } {
+  const headers = [...response.headers.entries()]
+    .filter(([name]) => !TRANSPORT_VOLATILE_HEADERS.has(name.toLowerCase()))
+    .map(([name, value]) => `${name.toLowerCase()}: ${value}`)
+    .sort();
+  return { status: response.status, headers, body: response.text.split(grantId).join("<grant_id>") };
+}
+
+/** The first way the denied replies differ beyond the requested grant_id, or undefined when none does. */
+export function deniedReplyDifference(replies: readonly { grantId: string; response: PdppResponse }[]): string | undefined {
+  const shapes = replies.map(({ grantId, response }) => deniedReplyShape(response, grantId));
+  const [first, ...rest] = shapes;
+  if (!first) {
+    return undefined;
+  }
+  for (const shape of rest) {
+    if (shape.status !== first.status) {
+      return `status ${first.status} against ${shape.status}`;
+    }
+    const differing = [...first.headers, ...shape.headers].find(
+      (line: string) => first.headers.includes(line) !== shape.headers.includes(line)
+    );
+    if (differing !== undefined) {
+      return `header "${differing}" is not on every reply`;
+    }
+    if (shape.body !== first.body) {
+      return "the raw body text differs";
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Core 2562 (AS-46b): the decommission review warns about each delete no client has received. The product's own
+ * warning words are read, not merely counted as present: a warning that does not say the delete is undelivered and
+ * cannot arrive once the server stops answering does not decide the record. A grant with no undelivered delete must
+ * not carry that warning either (the contrast arm).
+ */
+function mustWarnOfUndeliveredDelete(text: string | undefined, label: string): CaseVerdict | undefined {
+  if (!text?.trim()) {
+    return fail(`Decommission showed no warning for ${label}.`);
+  }
+  const read = outageWarning(text);
+  if (read.outcome === "fail") {
+    return fail(`The decommission warning for ${label} contradicts the delivery evidence: "${text}".`);
+  }
+  return read.outcome === "not-run"
+    ? notRun(
+        reason.input(
+          INPUT.review("owner-notice"),
+          `A reader's judgement of the decommission warning for ${label}: "${text}" does not say that no client has received the delete and that it cannot arrive once the server stops answering.`
+        )
+      )
+    : undefined;
+}
+
+function warnsOfUndeliveredDelete(text: string | undefined): boolean {
+  return Boolean(text?.trim()) && outageWarning(text ?? "").outcome === "pass";
+}
+
 const decommission = lifecycleCase(
   "AS-46",
   "P9-decommission-shows-undelivered-erasure",
@@ -931,14 +1026,17 @@ const decommission = lifecycleCase(
       !offered.choices.includes("keep") ||
       !offered.choices.includes("delete") ||
       offered.selected !== undefined ||
-      pending?.stage !== "recorded" ||
-      !pending.deliveryWarning?.trim()
+      pending?.stage !== "recorded"
     ) {
-      return fail(
-        "Decommission omitted a grant's disposition stage, or the required warning about undelivered erasure."
-      );
+      return fail("Decommission omitted a grant's disposition stage.");
     }
-    return pass();
+    const unwarned = mustWarnOfUndeliveredDelete(pending.deliveryWarning, "the delete no client has received");
+    if (unwarned) {
+      return unwarned;
+    }
+    return warnsOfUndeliveredDelete(offered.deliveryWarning)
+      ? fail("Decommission warned of an undelivered delete on a grant that has no delete.")
+      : pass();
   })
 );
 
@@ -1291,6 +1389,9 @@ export async function loseNewestHistory(
   return stopped ? { stopped } : { variant: HISTORY_LOSS_VARIANT.backup };
 }
 
+/** The owner stages that say a terminal event is recorded: an applied delete is shown at one of these, never as pending. */
+const RECORDED_OR_LATER: ReadonlySet<string> = new Set(["recorded", "sent", "receipt-reported", "completed"]);
+
 const historyLoss = lifecycleCase(
   "AS-44",
   "D4-history-loss-pends-owner-action-and-fails-closed",
@@ -1382,6 +1483,16 @@ const historyLoss = lifecycleCase(
       const endedAt = time(after.ended_at);
       if (!(endedAt >= lossAt && endedAt <= restoredAt && matches(after, "revoked", "erase", endedAt))) {
         return fail("The first recovered answer was returned before applying the pending delete.");
+      }
+      // Core 1828: each terminal event is shown pending or recorded. The during-loss view above showed it pending; once
+      // history is back and the delete applied, the same owner review must show it recorded (or further along).
+      const afterRestore = (await decidingRun(() => ownerReview("erasure", [grant.grantId]))).grants.find(
+        (row) => row.grantId === grant.grantId
+      );
+      if (!(afterRestore?.stage && RECORDED_OR_LATER.has(afterRestore.stage))) {
+        return fail(
+          `After history was restored and the delete applied, the owner review showed the event as ${afterRestore?.stage ?? "absent"}, not recorded.`
+        );
       }
       return undecided
         ? inconclusive("The refresh exchange or introspection during history loss returned no decoded refusal.")
@@ -2172,19 +2283,30 @@ const decommissionStages = lifecycleCase(
       return suiteError("A receipt report could not be arranged.");
     }
     const ids = [offered.grantId, recordedGrant.grantId, sent.grantId, received.grantId];
-    const owner = await fixture.ownerReview("decommission", ids);
+    const { ownerReview } = fixture;
+    const owner = await decidingRun(() => ownerReview("decommission", ids));
     const stages = ["offered", "recorded", "sent", "receipt-reported"];
     if (
       ids.some((id, index) => {
-        const stage = stages[index];
         const rows = owner.grants.filter((item) => item.grantId === id);
-        const mustWarn = stage === "recorded" || stage === "sent";
-        return (
-          rows.length === 0 || rows.some((row) => row.stage !== stage || (mustWarn && !row.deliveryWarning?.trim()))
-        );
+        return rows.length === 0 || rows.some((row) => row.stage !== stages[index]);
       })
     ) {
-      return fail("Decommission did not distinguish all four stages and every unreceived delete.");
+      return fail("Decommission did not distinguish all four stages.");
+    }
+    // The product's own words: a warning for each delete not yet reported received (recorded, sent); none, in those
+    // words, for the grant with no delete and the delete whose receipt was reported.
+    for (const [index, id] of ids.entries()) {
+      const stage = stages[index];
+      const text = owner.grants.find((item) => item.grantId === id)?.deliveryWarning;
+      if (stage === "recorded" || stage === "sent") {
+        const unwarned = mustWarnOfUndeliveredDelete(text, `the ${stage} delete`);
+        if (unwarned) {
+          return unwarned;
+        }
+      } else if (warnsOfUndeliveredDelete(text)) {
+        return fail(`Decommission warned of an undelivered delete on the ${stage} grant.`);
+      }
     }
     return pass();
   })
