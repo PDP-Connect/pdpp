@@ -4,6 +4,7 @@
 import { isNonDecision } from "../harness/http.ts";
 import type { AssertionOutcome, Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { defineCase, Observation } from "./resource-family-kit.ts";
 
 function decide(ok: boolean, source: string, observation: string, reply: Evidence): AssertionOutcome {
@@ -21,6 +22,21 @@ export const APPEND_ONLY_CONFLICT_CASE = {
   ...defineCase("append-only-conflict-producer-and-owner", ["4.2-2a", "4.2-2b"], async (family) => {
     const captured = await family.observeAppendOnlyConflict?.();
     if (!captured) {
+      const inventory = family.profileWriteInterfaces;
+      if (inventory?.names.length === 0 && inventory.source.trim()) {
+        const { trigger } = requirementRecord("4.2-2a");
+        if (trigger.kind !== "core-condition") {
+          throw new Error("4.2-2a must have a Core condition for the receiving interface.");
+        }
+        const absent: AssertionOutcome = {
+          outcome: "not-applicable",
+          condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+          evidence: [
+            { source: inventory.source, observation: "No profile-defined ingest or write interface is offered." },
+          ],
+        };
+        return { byRecord: { "4.2-2a": absent, "4.2-2b": absent } };
+      }
       return {
         byRecord: {
           "4.2-2a": {

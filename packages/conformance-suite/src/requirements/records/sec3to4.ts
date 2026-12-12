@@ -92,7 +92,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 274,
-      condition: "Differing `data` is a conflict: a profile-defined ingest or write interface that receives one",
+      condition: "a profile-defined ingest or write interface that receives one",
     },
   },
   {
@@ -105,7 +105,7 @@ export const SEC3TO4_RECORDS: readonly RequirementRecord[] = [
     trigger: {
       kind: "core-condition",
       coreLine: 274,
-      condition: "Differing `data` is a conflict: a profile-defined ingest or write interface that receives one",
+      condition: "a profile-defined ingest or write interface that receives one",
     },
   },
   {

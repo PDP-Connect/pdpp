@@ -718,6 +718,11 @@ export interface ResourcesFamily extends ConformanceFamily<"resources", Resource
       readonly ownerAfter?: Evidence;
     };
   } | null>;
+  /** Complete deployment inventory of profile-defined ingest or write interfaces. Empty declares that none is offered. */
+  readonly profileWriteInterfaces?: {
+    readonly names: readonly string[];
+    readonly source: string;
+  };
   /** Open an isolated collection producer and clock against the target's ordinary resource URLs. */
   readonly openCollectionTimeline?: () => Promise<{
     readonly family: ResourcesFamily;

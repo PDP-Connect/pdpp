@@ -6,6 +6,7 @@ import test from "node:test";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { assessFamiliesObserved } from "../src/suite.ts";
 import { registeredFamilyCases } from "../src/tests/family-registry.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "../src/tests/resource-family-append-only-conflict.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
@@ -98,6 +99,51 @@ test("only the receiving resource server gets the two append-only conflict check
       entry.cases.map((item) => item.caseId),
       [`${APPEND_ONLY_CONFLICT_CASE.caseId}@${entry.record.id}`]
     );
+  }
+});
+
+test("a read-only resource server still owes append-only storage evidence, with conflict reporting out of scope", async () => {
+  const assess = (names: readonly string[]) =>
+    assessFamiliesObserved(
+      {
+        targetId: "resource-fixture",
+        targetVersion: "1",
+        families: {
+          resources: {
+            ...fixture(),
+            kind: "resources",
+            limits: [],
+            observeAppendOnlyConflict: () => Promise.resolve(null),
+            profileWriteInterfaces: { names, source: "Complete resource fixture interface declaration" },
+          },
+        },
+      },
+      ["resource-server"],
+      {
+        group: {
+          family: new Set([APPEND_ONLY_CONFLICT_CASE.caseId]),
+          legacy: new Set([
+            "4.2-1/append-only-retry-preserves-record-and-history",
+            "4.2-2/conflicting-append-only-write-reports-producer-conflict",
+          ]),
+        },
+      }
+    );
+  const { assessment: readOnly } = await assess([]);
+  const { assessment: writable } = await assess(["Profile record ingest"]);
+  for (const report of [readOnly, writable]) {
+    for (const id of ["4.2-1a", "4.2-1b"]) {
+      const storage = report.records.find(({ record }) => record.id === id);
+      assert.equal(storage?.state, "selected", id);
+    }
+  }
+  for (const id of ["4.2-2a", "4.2-2b"]) {
+    const absent = readOnly.records.find(({ record }) => record.id === id);
+    assert.equal(absent?.state, "not-applicable", id);
+    assert.equal(absent.basis.code, "capability:core-274");
+    const present = writable.records.find(({ record }) => record.id === id);
+    assert.equal(present?.state, "selected", id);
+    assert.equal(present.verdict, "not-run");
   }
 });
 
