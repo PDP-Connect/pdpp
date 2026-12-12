@@ -341,6 +341,10 @@ export function createFixtureGrants(
     if (faultEnabled("7-1717-0") && disabled.size > 0) {
       return;
     }
+    // The 7.22-4 fault: recovery is checked against one source, so grants from two sources are refused together.
+    if (faultEnabled("7.22-4") && new Set(states.map((state) => state?.grant.source.id)).size > 1) {
+      return;
+    }
     const accessToken = randomUUID();
     credentials.set(digest(accessToken), {
       kind: "recovery",

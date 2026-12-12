@@ -17,6 +17,7 @@ import { TokenFamilyCapture } from "../harness/families/tokens.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision, request } from "../harness/http.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { arrange } from "../harness/runner.ts";
 import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
@@ -523,6 +524,7 @@ const PASS_ROUTES: Partial<Record<string, readonly TokenRoute[]>> = {
   "7-1714-0": ["POST lifecycle endpoint"],
   "7-1718-0": ["Credential store inspection"],
   "7-1717-0": ["POST token endpoint (authorization code)", "RS ordinary read"],
+  "7.22-4": ["POST token endpoint (authorization code)"],
 };
 
 /** The first record keys the case and its fault; `alsoObserves` are further records the case observes. */
@@ -3937,6 +3939,55 @@ const lifecycleAnswerAndFirstEnding = defineCase(
   "per-record"
 );
 
+/**
+ * Core 1806: the AS verifies that it issued each named grant to the requesting client for that owner. No rule ties the
+ * named grants to one source, so a recovery request naming a grant on each of two sources of the same server, both
+ * issued to this client for this owner, is approved and redeems to a recovery token.
+ */
+const recoveryAcrossSources = defineCase("7.22-4", "token-family-recovery-across-sources", async (family) => {
+  const second = needed(
+    family.secondSourceGrant,
+    reason.control(
+      "tokens.secondSourceGrant",
+      "A grant to the same client and owner on a second source of the server, issued through the ordinary authorization journey"
+    )
+  );
+  const as = await oauth(family);
+  const first = await issue(family, as);
+  const firstSource = text(object(family.ordinaryDetail.source).id);
+  const other = await second();
+  if (!(other && firstSource) || other.sourceId === firstSource) {
+    return unresolved(
+      "Second-source grant",
+      "A grant to this client and owner on a source other than the first grant's"
+    );
+  }
+  const requested = [{ type: RECOVERY, grant_ids: [first.id, other.grantId] }];
+  const source = `Recovery request naming grant ${first.id} (${firstSource}) and grant ${other.grantId} (${other.sourceId})`;
+  let reply: Awaited<ReturnType<OAuth["exchange"]>>;
+  try {
+    reply = await as.exchange(requested);
+  } catch (error) {
+    if (!(error instanceof ProductAnswer)) {
+      throw error;
+    }
+    return observed(
+      source,
+      false,
+      "",
+      `The AS refused the recovery request at ${error.member} with HTTP ${error.status} ${error.errorCode ?? ""}; Core 1806 requires it to verify each grant against the client and owner, and both were issued to them.`
+    );
+  }
+  const body = object(reply.json);
+  // The token's exact shape (no refresh credential, the details echoed) is AS-47's and D3-3's; this reads the approval.
+  return observed(
+    source,
+    reply.status === 200 && text(body.access_token) !== undefined,
+    `The recovery request naming both grants was approved and redeemed (HTTP ${reply.status}).`,
+    `The recovery exchange answered HTTP ${reply.status} ${String(body.error ?? "")} without a recovery token for both grants.`
+  );
+});
+
 // AS-47 already observes the complete recovery exchange; keep its original oracle.
 const exactRecoveryResponse: FamilyCase<"tokens"> = {
   caseId: "7-1808-0/token-family-exact-recovery-response",
@@ -5174,6 +5225,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   recoveryTokenScope,
   lifecycleAnswerAndFirstEnding,
   exactRecoveryResponse,
+  recoveryAcrossSources,
   existingErasureClocks,
   introspectionMembers,
   refreshRevocation,
