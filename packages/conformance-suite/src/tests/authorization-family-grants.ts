@@ -59,7 +59,7 @@ import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from
 import { carriesGrantResult } from "./consent-identity-evidence.ts";
 import { sampleReviewBounds } from "./consent-review-bounds.ts";
 import { declaredSelectionRequest, retainedDeclaredStreams, retainedPresetName, retainedViewName } from "./retained-selection-names.ts";
-import { ENVELOPE_CARRIED, ENVELOPE_OMITTED } from "./review-duty-wording.ts";
+import { ENVELOPE_CARRIED, ENVELOPE_OMITTED, envelopeMemberCoverage } from "./review-duty-wording.ts";
 import { DATE_RANGE, MINIMUM_RANGE, PURPOSE_CODE, PURPOSE_DESCRIPTION, RETENTION } from "./selection-request-shape.ts";
 import { PERCENT_LITERAL_RESOURCE } from "./selection-resolution.ts";
 
@@ -155,9 +155,21 @@ function envelopeReview(html: string): AssertionOutcome {
         !ENVELOPE_DISCLOSURE.test(statement) &&
         !ENVELOPE_CONTRADICTION.test(statement)
     );
+  const members = envelopeMemberCoverage(statements);
+  const contradictory = members.omitted.length > 0 || statements.some((statement) => ENVELOPE_CONTRADICTION.test(statement));
+  const labelOnly = statements.some((statement) => ENVELOPE_DISCLOSURE_FIXED.test(statement));
+  if (!contradictory && members.missing.length > 0 && (labelOnly || members.missing.length < 3)) {
+    return {
+      outcome: "not-run",
+      reason: reason.fixture(
+        "final-review-envelope-members",
+        `Final owner review wording that accounts for: ${members.missing.join(", ")}.`
+      ),
+    };
+  }
   const wording = classifyReviewWording({
-    contradiction: statements.some((statement) => ENVELOPE_CONTRADICTION.test(statement)),
-    affirmative: !unresolved && statements.some((statement) => ENVELOPE_DISCLOSURE.test(statement)),
+    contradiction: contradictory,
+    affirmative: !unresolved && members.missing.length === 0,
     missing: sections.length > 0 && sections.every((section) => !section.trim()),
   });
   return reviewWordingOutcome(wording, "the inclusion of envelope identifiers in every disclosed record");
