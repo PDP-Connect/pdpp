@@ -90,7 +90,9 @@ test("a played client entry fails AS-1 from the advertised endpoint's own answer
       const response = await standIn.request(request);
       if (request.method === "GET" && request.url !== standIn.metadataUrl) {
         played.add(response);
-        answers.set(response, Response.json({ error: { code: 404 } }, { status: 404 }));
+        const answer = Response.json({ error: { code: 404 } }, { status: 404 });
+        Object.defineProperty(answer, "url", { value: request.url });
+        answers.set(response, answer);
       }
       return response;
     },
@@ -192,6 +194,29 @@ test("an adapter that hands back the played response as the endpoint's answer de
   assert.ok(played);
   const entry = await entryOutcome({ ...base, playedEntry: { ...played, clientAnswer: (response) => response } });
   assert.equal(entry?.outcome, "not-verified", JSON.stringify(entry));
+});
+
+test("a 404 that does not say it came from the client's request URL decides nothing for AS-1", async () => {
+  // No url, or a url for another path or another request: the adapter's word alone never fails the product.
+  const withUrl = (url: string) => () => {
+    const answer = Response.json({}, { status: 404 });
+    Object.defineProperty(answer, "url", { value: url });
+    return answer;
+  };
+  for (const answer of [() => Response.json({}, { status: 404 }), withUrl("not a url")]) {
+    const entry = await entryOutcome(playedWithAnswer(answer));
+    assert.equal(entry?.outcome, "not-verified", JSON.stringify(entry));
+  }
+  const elsewhere = await entryOutcome(
+    playedWithAnswer((request) => withUrl(`${request.origin}/elsewhere${request.search}`)())
+  );
+  assert.equal(elsewhere?.outcome, "not-verified", JSON.stringify(elsewhere));
+  const otherRequest = await entryOutcome(
+    playedWithAnswer((request) => withUrl(`${request.origin}${request.pathname}`)())
+  );
+  assert.equal(otherRequest?.outcome, "not-verified", JSON.stringify(otherRequest));
+  const same = await entryOutcome(playedWithAnswer((request) => withUrl(request.href)()));
+  assert.equal(same?.outcome, "fail", JSON.stringify(same));
 });
 
 test("a public validation decision does not prove the retained declaration snapshot", async () => {

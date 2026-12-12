@@ -209,7 +209,10 @@ function observeExchange(
 const authorizationUrls = new WeakMap<Response, string>();
 
 /** For a response of a played step: the advertised endpoint's own answer to the client's request, and that request's URL. */
-const advertisedAnswers = new WeakMap<Response, { readonly response: Response; readonly url: string }>();
+const advertisedAnswers = new WeakMap<
+  Response,
+  { readonly response: Response; readonly url: string; readonly endpoint: string; readonly params: string }
+>();
 
 /**
  * What the suite built and asked for, by the response it got back. Only a request a case expects the product to accept
@@ -321,11 +324,23 @@ export const record = (value: unknown): Detail => object(value) ?? {};
 /** The answers that say the endpoint does not serve the request (as `unavailableEntry` reads them). */
 const notServed = (response: Response) => response.status === 404 || response.status === 405;
 
-/** Every form a page could show a request value in: as sent, percent-encoded, and HTML-escaped. */
+/** Every form a page could show a request value in: as sent, percent-encoded, form-encoded, and HTML-escaped. */
 function shownForms(value: string): string[] {
-  const escaped = value.replace(/&/gu, "&amp;").replace(/"/gu, "&quot;").replace(/</gu, "&lt;").replace(/>/gu, "&gt;");
-  return [...new Set([value, encodeURIComponent(value), escaped])];
+  const escaped = value
+    .replace(/&/gu, "&amp;")
+    .replace(/"/gu, "&quot;")
+    .replace(/'/gu, "&#39;")
+    .replace(/</gu, "&lt;")
+    .replace(/>/gu, "&gt;");
+  const formEncoded = new URLSearchParams({ v: value }).toString().slice(2);
+  return [...new Set([value, encodeURIComponent(value), formEncoded, escaped, escaped.replace(/&#39;/gu, "&#x27;")])];
 }
+
+/** An HTML page by its media type (parameters and case ignored). */
+const htmlPage = (response: Response) =>
+  ["text/html", "application/xhtml+xml"].includes(
+    (response.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? ""
+  );
 
 /**
  * A dead end: the advertised authorization_endpoint answered the client's own valid request (not a played step) with an
@@ -342,7 +357,7 @@ async function deadEndAnswer(
       url === undefined ||
       family.playedEntry?.exchangeOf(response) !== undefined ||
       response.status !== 200 ||
-      !(response.headers.get("content-type") ?? "").toLowerCase().startsWith("text/html")
+      !htmlPage(response)
     ) {
       continue;
     }
@@ -355,7 +370,7 @@ async function deadEndAnswer(
       continue;
     }
     const query = new URL(url).searchParams;
-    const values = ["client_id", "state", "request_uri"].flatMap((name) => query.get(name) ?? []);
+    const values = ["client_id", "state", "request_uri"].flatMap((name) => query.get(name) || []);
     if (values.length > 0 && !values.some((value) => shownForms(value).some((form) => page.includes(form)))) {
       return { response, url };
     }
@@ -399,8 +414,8 @@ async function judgedAtAdvertisedEntry(
   if (verdict.outcome !== "not-run" || verdict.reason.code !== `input:${INPUT.httpTarget}`) {
     return verdict;
   }
-  // The adapter's word for the advertised answer is checked where it can be: a fresh response, not the played one, from the
-  // URL the client sent to when the response carries one.
+  // The adapter's word for the advertised answer is checked: a fresh response, not the played one, that says it came from
+  // the URL the client sent to (origin, path, and every query parameter sent).
   const [advertised] = responses.flatMap((response) => {
     const answer = advertisedAnswers.get(response);
     if (answer === undefined || answer.response === response || !notServed(answer.response)) {
@@ -408,15 +423,24 @@ async function judgedAtAdvertisedEntry(
     }
     const sent = new URL(answer.url);
     const from = URL.parse(answer.response.url);
-    return from === null || (from.origin === sent.origin && from.pathname === sent.pathname) ? [answer] : [];
+    const sameRequest =
+      from !== null &&
+      from.origin === sent.origin &&
+      from.pathname === sent.pathname &&
+      [...sent.searchParams].every(([name, value]) => from.searchParams.getAll(name).includes(value));
+    return sameRequest ? [answer] : [];
   });
   if (advertised === undefined) {
     return verdict;
   }
-  const url = new URL(advertised.url);
-  const endpoint = `${url.origin}${url.pathname}`;
   const posted = await family
-    .request(new Request(endpoint, { method: "POST", body: url.searchParams, redirect: "manual" }))
+    .request(
+      new Request(advertised.endpoint, {
+        method: "POST",
+        body: new URLSearchParams(advertised.params),
+        redirect: "manual",
+      })
+    )
     .catch(() => undefined);
   const postLine =
     posted === undefined
@@ -531,7 +555,13 @@ export async function oauth(
     );
   const authorize = async (query: URLSearchParams, built: BuiltRequest["request"] | null = null) => {
     const location = endpoint("authorization_endpoint");
-    location.search = query.toString();
+    const endpointUrl = location.href;
+    // RFC 6749 §3.1: the endpoint's own query component is kept when the request's parameters are added.
+    const merged = new URLSearchParams(location.search);
+    for (const [name, value] of query) {
+      merged.append(name, value);
+    }
+    location.search = merged.toString();
     const response = observeExchange(
       await family.request(new Request(location, { redirect: "manual" })),
       "authorization",
@@ -543,7 +573,12 @@ export async function oauth(
     const advertised =
       family.playedEntry?.exchangeOf(response) === undefined ? undefined : family.playedEntry.clientAnswer?.(response);
     if (advertised) {
-      advertisedAnswers.set(response, { response: advertised, url: location.href });
+      advertisedAnswers.set(response, {
+        response: advertised,
+        url: location.href,
+        endpoint: endpointUrl,
+        params: query.toString(),
+      });
     }
     return recorded(response, query, built);
   };
