@@ -157,11 +157,20 @@ export interface RecordedWire {
 /** Largest request or response body kept per recorded exchange, in characters. */
 export const WIRE_BODY_LIMIT = 8192;
 
+/**
+ * Where an evidence row came from (ADAPTER-CONTRACT.md, "Provenance"). `product-capture`: the suite captured it from
+ * the product's own response. `kit-supplied`: a kit control, adapter member or binding returned it to the suite.
+ */
+export const EVIDENCE_ORIGINS = ["product-capture", "kit-supplied"] as const;
+export type EvidenceOrigin = (typeof EVIDENCE_ORIGINS)[number];
+
 /** A sourced observation safe to include in the report. */
 export interface AssertionEvidence {
   /** True on an observation the harness added after the verdict was decided; absent on the verdict's own. */
   readonly appended?: true;
   readonly observation: string;
+  /** Absent on a row recorded before the tag existed. A promoted test needs it on every deciding row. */
+  readonly origin?: EvidenceOrigin;
   readonly source: string;
 }
 
@@ -1079,10 +1088,29 @@ function samePlannedCondition(value: unknown, scheduled: CoreCondition): boolean
 const redactedEvidence = (evidence: readonly AssertionEvidence[] | undefined): readonly AssertionEvidence[] =>
   (evidence ?? [])
     .filter(({ source, observation }) => nonblankText(source) && nonblankText(observation))
-    .map(({ source, observation }) => ({
+    .map(({ source, observation, origin }) => ({
       source: redactCredentials(source),
       observation: redactCredentials(observation),
+      ...(origin && { origin }),
     }));
+
+/**
+ * The provenance rule (ADAPTER-CONTRACT.md, "Provenance"): a pass decided on a value the kit supplied is refused. The
+ * deciding rows are the ones the harness did not append after the verdict. A kit-supplied row may stand beside the
+ * verdict only as an appended row. A fail is not refused: a kit gains nothing by making its own product fail.
+ */
+export function kitSuppliedPassRefusal(caseId: string, outcome: AssertionOutcome): string | undefined {
+  if (outcome.outcome !== "pass") {
+    return;
+  }
+  // A pass reported without evidence is malformed; `vetPlannedOutcome` turns it into a suite error after this check.
+  const supplied = (outcome.evidence ?? []).filter((row) => !row.appended && row.origin === "kit-supplied");
+  if (supplied.length === 0) {
+    return;
+  }
+  const sources = [...new Set(supplied.map(({ source }) => redactCredentials(source)))].join("; ");
+  return `Pass refused for ${caseId}: its deciding evidence was supplied by the kit (${sources}), not captured from the product's response. The case must decide on a captured product response.`;
+}
 
 /** A stopped case, with every credential it could carry redacted from its reason and the evidence it quotes. */
 function redactedStop(result: AssertionResult & { readonly outcome: UndecidedVerdict }): AssertionResult {
@@ -1129,6 +1157,15 @@ function vetPlannedOutcome(item: AssertionPlanItem, reported: AssertionResult): 
       caseId: reported.caseId,
       outcome: "error",
       reason: reason.suiteError(problem),
+    };
+  }
+  const refused = kitSuppliedPassRefusal(item.caseId, reported);
+  if (refused) {
+    return {
+      ...observationProvenance(reported),
+      caseId: reported.caseId,
+      outcome: "error",
+      reason: reason.suiteError(refused),
     };
   }
   const result = privateFailureAssertion(reported);
