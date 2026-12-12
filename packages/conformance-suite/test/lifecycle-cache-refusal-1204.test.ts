@@ -220,6 +220,40 @@ it("the clock rollback verdict names a movable clock and how it is moved", async
   const result = await runCase(scenario, makeContext(labelled, []));
   assert.equal(legacyOutcomeName(result.outcome), "pass");
   assert.match(JSON.stringify(result), MOVABLE_CLOCK_LABEL);
+  // The label adds provenance only: the row keeps the kind this case registered, and the deployment it describes.
+  assert.equal(scenario.observation?.kind, "protocol-visible");
+  assert.equal(result.observation?.kind, scenario.observation?.kind);
+  assert.ok(result.observation?.deployment);
   const unlabelled = await runCase(scenario, makeContext(target, []));
   assert.doesNotMatch(JSON.stringify(unlabelled), ANY_MOVABLE_CLOCK);
 });
+
+// A deployment whose resource server sends no introspection request has no late response to judge (Core 2686); the
+// declaration cites the product code and the record keeps its evidence gap.
+for (const [suffix, capability] of [
+  ["D1a-late-positive-introspection-cannot-authorize-records", "introspection-cache"],
+  ["D1a-late-introspection-past-token-expiry-records", "introspection-cache"],
+  ["D1a-late-positive-introspection-cannot-authorize-signed-blob", "signed-blobs"],
+  ["D1a-late-introspection-past-token-expiry-signed-blob", "signed-blobs"],
+] as const) {
+  it(`${suffix} is Not applicable when the deployment declares ${capability} absent, citing its code`, async () => {
+    const scenario = LIFECYCLE_CACHE_CASES.find(({ caseId }) => caseId.endsWith(`/${suffix}`));
+    assert.ok(scenario);
+    const target = targetWith((read) => read);
+    const deployment = target.lifecycleDeployment;
+    assert.ok(deployment);
+    const declared: TargetAdapter = {
+      ...target,
+      lifecycleDeployment: {
+        ...deployment,
+        capabilities: {
+          [capability]: { supported: false, source: "packages/server/src/pdpp/replica-authorization.ts:175: no introspection hop" },
+        },
+      },
+    };
+    const result = await runCase(scenario, makeContext(declared, []));
+    assert.equal(legacyOutcomeName(result.outcome), "not-applicable");
+    assert.match(JSON.stringify(result), /Core line 2686/u);
+    assert.match(JSON.stringify(result), /replica-authorization\.ts:175/u);
+  });
+}

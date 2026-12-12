@@ -193,7 +193,9 @@ const lateIntrospection = (surface: "records" | "signed-blob", tokenExpiresFirst
     "D1a. Positive introspection delivered beyond the earlier of token expiry and the original 60 second window cannot authorize the requested RS operation.",
     "protocol-visible",
     async (fixture, _query, deployment) => {
-      const absent = surface === "signed-blob" && capabilityAbsent(deployment, "signed-blobs");
+      const absent =
+        (surface === "signed-blob" && capabilityAbsent(deployment, "signed-blobs")) ||
+        capabilityAbsent(deployment, "introspection-cache");
       if (absent) {
         return absent;
       }
@@ -477,7 +479,7 @@ const clockRollback = deploymentCase(
     const verdict = await clockRollbackVerdict(fixture);
     // A clock moved inside the server process is named on the row (driver ruling 12-12 02:59Z); never the measured instance.
     const control = fixture.rsClock?.control;
-    return control ? labelHistoryLossVerdict(verdict, `movable clock (${control})`) : verdict;
+    return control ? labelHistoryLossVerdict(verdict, `movable clock (${control})`, { registeredKind: true }) : verdict;
   }
 );
 

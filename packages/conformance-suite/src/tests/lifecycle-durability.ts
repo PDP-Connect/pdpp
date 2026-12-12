@@ -1237,7 +1237,15 @@ export const historyLossLabel = (variant: string): string => `Isolated control: 
  * Name the variant on a verdict and on each per-record verdict: a Pass says it in its provenance note, a Fail in its
  * detail. A verdict that decided nothing is left as it is.
  */
-export function labelHistoryLossVerdict<T extends CaseVerdict>(verdict: T, variant: string): T {
+/**
+ * `registeredKind`: the case runs through `deploymentCase`, which sets the kind the case registered. The label then adds
+ * provenance and names no kind of its own, so a case registered protocol-visible stays protocol-visible.
+ */
+export function labelHistoryLossVerdict<T extends CaseVerdict>(
+  verdict: T,
+  variant: string,
+  options?: { readonly registeredKind?: true }
+): T {
   const label = historyLossLabel(variant);
   const labelled = (outcome: CaseVerdict): CaseVerdict => {
     if (outcome.outcome === "pass") {
@@ -1245,7 +1253,7 @@ export function labelHistoryLossVerdict<T extends CaseVerdict>(verdict: T, varia
         ...outcome,
         observation: {
           ...outcome.observation,
-          kind: outcome.observation?.kind ?? "adapter-observed",
+          ...(options?.registeredKind ? outcome.observation?.kind && { kind: outcome.observation.kind } : { kind: outcome.observation?.kind ?? "adapter-observed" }),
           provenanceNote: `${label} This Pass describes the sampled observation of a disposable instance, not the deployed product.`,
         },
       } as CaseVerdict;
