@@ -3364,6 +3364,9 @@ export const AUTHORIZATION_GRANT_CASES = [
     let eligibilityInReview: Part = lacks("Isolated owner eligibility control");
     let noChoiceRefused: Part = lacks("Second eligible instance control");
     let chosenKept: Part = lacks("Second eligible instance control");
+    // The second instance stays registered for the rest of the case, so its probes run after every probe that issues
+    // a grant without an instance choice.
+    let secondInstanceReady = false;
     if (eligibilityControl) {
       const removed = await stage(family, detail);
       await eligibilityControl("no-instance");
@@ -3390,35 +3393,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         () => true,
         () => false
       );
-      if (restored && secondInstanceControl) {
-        await secondInstanceControl();
-        // A target whose review cannot show the owner's instance choice step leaves these two parts unobserved; the
-        // records that rest on the earlier exchanges keep their outcomes.
-        try {
-          const noChoice = await (await stage(family, detail)).finish();
-          noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
-        } catch (error) {
-          if (!unshownInstanceChoice(error)) throw error;
-          noChoiceRefused = lacks("An owner review of the instance choice when two instances are eligible");
-        }
-        try {
-          chosenKept =
-            instance === undefined
-              ? lacks("Previous review's eligible instance handle")
-              : held(
-                  isDeepStrictEqual(
-                    stream(
-                      (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
-                    ).instance_ids,
-                    [instance]
-                  ),
-                  "the instance the owner chose stayed the only instance in the later grant"
-                );
-        } catch (error) {
-          if (!unshownInstanceChoice(error)) throw error;
-          chosenKept = lacks("A grant issued after the owner chose one of two eligible instances");
-        }
-      }
+      secondInstanceReady = restored;
     }
     // Facts the shown review decides. With no shown review there is nothing to compare, so each is a missing input.
     const fromShown = (name: string, check: (terms: NonNullable<typeof output>) => boolean): Part =>
@@ -3476,6 +3451,35 @@ export const AUTHORIZATION_GRANT_CASES = [
               `a read under the client's handle returned the records of the reviewed connection (it returned ${reviewedRows.client.length}, the connection holds ${reviewedRows.owner.length})`
             )
           : lacks("A successful read under the client's handle and a successful owner read of the reviewed connection");
+    }
+    if (secondInstanceReady && secondInstanceControl) {
+      await secondInstanceControl();
+      // A target whose review cannot show the owner's instance choice step leaves these two parts unobserved; the
+      // records that rest on the earlier exchanges keep their outcomes.
+      try {
+        const noChoice = await (await stage(family, detail)).finish();
+        noChoiceRefused = refusalPart(noChoice, "A decision for approval without an eligible choice");
+      } catch (error) {
+        if (!unshownInstanceChoice(error)) throw error;
+        noChoiceRefused = lacks("An owner review of the instance choice when two instances are eligible");
+      }
+      try {
+        chosenKept =
+          instance === undefined
+            ? lacks("Previous review's eligible instance handle")
+            : held(
+                isDeepStrictEqual(
+                  stream(
+                    (await issue(family, detail, { streams: { [FIXTURE.stream]: { instanceIds: [instance] } } })).grant
+                  ).instance_ids,
+                  [instance]
+                ),
+                "the instance the owner chose stayed the only instance in the later grant"
+              );
+      } catch (error) {
+        if (!unshownInstanceChoice(error)) throw error;
+        chosenKept = lacks("A grant issued after the owner chose one of two eligible instances");
+      }
     }
     const exactlyBound = [
       fromShown("the final review names the requesting client", (terms) => terms.clientId === family.client.id),
