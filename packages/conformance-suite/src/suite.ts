@@ -92,6 +92,7 @@ import { RESOURCE_SERVER_CASES } from "./tests/resource-server.ts";
 import { RETENTION_FORMAT_CASES } from "./tests/retention-format.ts";
 import { SELECTION_REQUEST_SHAPE_CASES } from "./tests/selection-request-shape.ts";
 import { SELECTION_RESOLUTION_CASES } from "./tests/selection-resolution.ts";
+import { MINIMUM_COLLECTION_INDEPENDENCE_CASES } from "./tests/minimum-collection-independence.ts";
 import { SELECTION_VALIDATION_CASES } from "./tests/selection-validation.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "./tests/separated-introspection.ts";
 import { SIGNED_BLOB_EXPIRY_CASES } from "./tests/signed-blob-expiry.ts";
@@ -152,6 +153,7 @@ export const ALL_CASES: readonly ConformanceCase[] = [
   ...SEPARATED_INTROSPECTION_CASES,
   ...SELECTION_REQUEST_SHAPE_CASES,
   ...SELECTION_RESOLUTION_CASES,
+  ...MINIMUM_COLLECTION_INDEPENDENCE_CASES,
   ...REPRESENTATIVE_APPROVAL_CASES,
   ...CONSENT_IDENTITY_CASES,
   ...CONSENT_LANGUAGE_CASES,
