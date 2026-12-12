@@ -15,8 +15,8 @@ import { ALL_CASES, runAssessedSuite } from "../src/suite.ts";
 import { SelfTestClientAdapter } from "../src/targets/self-test-client.ts";
 import { CLIENT_SINGLE_DEFECTS } from "../src/targets/self-test-client-faults.ts";
 
-const [runsDir, jobsText = "1"] = process.argv.slice(2);
-const jobs = Number(jobsText);
+const runsDir = process.argv[2] ?? "";
+const jobs = Number(process.argv[3] ?? "1");
 if (!runsDir || !Number.isSafeInteger(jobs) || jobs < 1) {
   throw new Error("usage: client-fault-table.ts <runs-dir> [jobs]");
 }

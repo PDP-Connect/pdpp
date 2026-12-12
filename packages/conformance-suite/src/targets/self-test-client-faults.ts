@@ -199,7 +199,7 @@ export function clientFaultsFor(
     return { defects: ALL_CLIENT_FAULTS, label: "all-faults" };
   }
   if (!target.startsWith(`${prefix}:`)) {
-    return;
+    return undefined;
   }
   const label = target.slice(prefix.length + 1);
   if (Object.hasOwn(CLIENT_FAULT_FAMILIES, label)) {
@@ -208,4 +208,5 @@ export function clientFaultsFor(
   if (CLIENT_SINGLE_DEFECTS.includes(label)) {
     return { defects: [label], label };
   }
+  return undefined;
 }

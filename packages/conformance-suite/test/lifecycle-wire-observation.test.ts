@@ -33,6 +33,7 @@ import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-dep
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { LIFECYCLE_DURABILITY_CASES } from "../src/tests/lifecycle-durability.ts";
 import {
+  CLIENT_RECOVERY_GRANT_IDS,
   clientWireGroupOf,
   judgeClientWireTraces,
   LIFECYCLE_WIRE_OBSERVATION_CASES,
@@ -1302,6 +1303,20 @@ it("observes the stand-in's original recovery construction independently of peer
     const verdict = await runCase(testCase, { ...makeContext(new SelfTestAdapter(), []), client });
     assert.equal(legacyOutcomeName(verdict.outcome), fault ? "fail" : "pass", legacyDetail(verdict));
   }
+});
+
+it("accepts a whitespace-only identifier as a nonempty string in the recovery request", async (t) => {
+  const client = await createPdppClientUnderTest();
+  t.after(() => client.fixture.close());
+  const requestRecovery = client.requestLifecycleRecovery;
+  assert.ok(requestRecovery);
+
+  const verdict = await runCase(CLIENT_RECOVERY_GRANT_IDS, {
+    ...makeContext(new SelfTestAdapter(), []),
+    client: { ...client, requestLifecycleRecovery: () => requestRecovery(" ") },
+  });
+
+  assert.equal(legacyOutcomeName(verdict.outcome), "pass", legacyDetail(verdict));
 });
 
 const D2D_SUFFIX = "D2d-observed-malformed-requests-are-rejected-with-invalid-request";

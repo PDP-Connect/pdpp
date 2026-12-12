@@ -619,7 +619,7 @@ export const CLIENT_RECOVERY_GRANT_IDS: ConformanceCase = {
         detail?.type === LIFECYCLE_RECOVERY &&
         Array.isArray(ids) &&
         ids.length > 0 &&
-        ids.every((id) => typeof id === "string" && id.trim().length > 0) &&
+        ids.every((id) => typeof id === "string" && id.length > 0) &&
         new Set(ids).size === ids.length;
       const exchange: Evidence = {
         request: { method, url: path, headers: {} },
