@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { request } from "../harness/http.ts";
-import type { IssuancePath, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
+import type { IssuancePath, LifecycleDeployment, LifecycleFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { notApplicable, notRun } from "../harness/runner.ts";
 import type { AssertionEvidence, DeclaredAbsentPath } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
-import { object, tokenDecision } from "./lifecycle-case.ts";
+import { redactCredentials } from "../harness/adapter.ts";
+import { capabilityAbsent, object, tokenDecision } from "./lifecycle-case.ts";
 
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 const FORM = { "Content-Type": "application/x-www-form-urlencoded" } as const;
@@ -113,4 +114,115 @@ export async function measuredAbsentPath(
     declaredAbsentPath,
     evidence: [...(declared.applicability.evidence ?? []), measured.discovery, measured.refusal],
   });
+}
+
+/**
+ * A replica case on a deployment that declares no replica of its authorization history. The case is Not applicable by the
+ * declaration, and the absence is carried as a declared absent path: it decides nothing for a record whose Core sentence
+ * reads "a restore or failover" (the restore cases decide that), and it never stands as a pass. The AS's own metadata is
+ * read for a replica or failover endpoint; one that is advertised contradicts the declaration and the case is Not run.
+ * No ordinary request can show that a replica does not exist, so the refusal half names the declaration and the product
+ * code it cites, and says so: it is declared, not observable.
+ */
+export async function replicaAbsent(
+  fixture: LifecycleFixture,
+  deployment: LifecycleDeployment
+): Promise<CaseVerdict | undefined> {
+  if (!capabilityAbsent(deployment, "lifecycle-replica")) {
+    return undefined;
+  }
+  const declared = deployment.capabilities?.["lifecycle-replica"]?.source ?? "";
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  if (metadata.status !== 200) {
+    return notRun(
+      reason.input(
+        INPUT.capability("lifecycle-replica"),
+        `A replica is declared absent, but the AS metadata that would show it was not read (HTTP ${metadata.status}).`
+      )
+    );
+  }
+  const advertised = Object.entries(object(metadata.json)).find(([key, value]) =>
+    /replica|failover/iu.test(`${key} ${typeof value === "string" ? value : ""}`)
+  );
+  if (advertised) {
+    return notRun(
+      reason.input(
+        INPUT.capability("lifecycle-replica"),
+        `A replica is declared absent, but the AS metadata advertises ${advertised[0]}.`
+      )
+    );
+  }
+  return capabilityAbsent(deployment, "lifecycle-replica", {
+    path: "replica or failover of the authorization history",
+    discovery: {
+      source: fixture.metadataUrl,
+      observation: "The AS metadata document names no replica or failover endpoint.",
+    },
+    refusal: {
+      source: declared,
+      observation:
+        "Declared, not observable: no ordinary request can show that no replica exists. The deployment declares it keeps none and cites the product code above.",
+    },
+  });
+}
+
+/**
+ * Grant packages declared absent, checked against the AS's own metadata. Core 1987 makes the extended access profile
+ * optional and the profile says an AS signals package support by advertising `pdpp_package_disconnect_endpoint` (section
+ * 5). Returns `undefined` when no absence is declared, a Not run verdict when the declaration cannot be checked or the
+ * metadata advertises the endpoint, and otherwise the declared absent path. Only the discovery is measured, and it shows
+ * only that no package disconnect endpoint is advertised. That no package is issued or refreshed is "declared, not
+ * observable" (no ordinary request can show it) and names the product code; no verdict may rest on that part.
+ */
+export async function packagesAbsentPath(
+  fixture: LifecycleFixture,
+  deployment: LifecycleDeployment
+): Promise<
+  | undefined
+  | { readonly stopped: CaseVerdict }
+  | { readonly declared: string; readonly metadataUrl: string; readonly path: DeclaredAbsentPath }
+> {
+  const support = deployment.capabilities?.packages;
+  if (!(support?.supported === false && support.source.trim())) {
+    return undefined;
+  }
+  const declared = redactCredentials(support.source.trim());
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  if (metadata.status !== 200) {
+    return {
+      stopped: notRun(
+        reason.input(
+          INPUT.capability("packages"),
+          `Packages are declared absent (${declared}), but the AS metadata that would show it was not read (HTTP ${metadata.status}).`
+        )
+      ),
+    };
+  }
+  if (typeof object(metadata.json).pdpp_package_disconnect_endpoint === "string") {
+    return {
+      stopped: notRun(
+        reason.input(
+          INPUT.capability("packages"),
+          `Packages are declared absent (${declared}), but the AS metadata advertises pdpp_package_disconnect_endpoint.`
+        )
+      ),
+    };
+  }
+  return {
+    declared,
+    metadataUrl: fixture.metadataUrl,
+    path: {
+      path: "package disconnect endpoint",
+      discovery: {
+        source: fixture.metadataUrl,
+        observation:
+          "Measured: the AS metadata advertises no pdpp_package_disconnect_endpoint, the signal an AS gives for package support (extended access profile, section 5). This shows only that no package disconnect endpoint is offered.",
+      },
+      refusal: {
+        source: declared,
+        observation:
+          "Declared, not observable: that no package is issued or refreshed. No ordinary request can show it, and a refusal would show only the endpoint above. The deployment declares it and cites the product code; no verdict rests on this part.",
+      },
+    },
+  };
 }

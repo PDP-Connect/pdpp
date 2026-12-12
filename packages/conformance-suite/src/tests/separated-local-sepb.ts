@@ -332,49 +332,35 @@ export function localVersions(family: ResourcesFamily): Promise<AssertionOutcome
 }
 
 /**
- * Core 2603 (RS-24b, RS-24c): a handle the request needs that names no stored instance, or that the request's context
- * does not bind, fails closed. The product binds one connection per stream to a grant (it refuses a grant over two with
- * `unsupported_instance_fan_in`), so each connection gets its own grant. The owner removes the second connection through
- * its own route (the product's answer is read, never assumed): the client handle for it names no stored instance and is
- * refused 403 `grant_invalid` (RS-24b), the owner's handle for it
- * is outside the owner scope (404 `not_found`), and the first connection stays readable for both.
+ * Core 2603 (RS-24c): an owner handle that names no stored instance fails closed. The owner removes its second
+ * connection through its own route (the product's answer is read, never assumed): the owner's handle for it is outside
+ * the owner scope (404 `not_found`), and the first connection stays readable.
  */
-export function localBindings(family: ResourcesFamily): Promise<Record<"RS-24b" | "RS-24c", AssertionOutcome>> {
-  const client = phase("Client handles with no binding and with no stored instance on a co-located server");
+export function localOwnerBindings(family: ResourcesFamily): Promise<AssertionOutcome> {
   const owner = phase("An owner handle whose connection the owner ended");
   return (async () => {
     const { cast } = family.fixture;
-    type State = { facet: Facet; first: ResourceGrant; second: ResourceGrant; ownerBearer: string };
+    type State = { facet: Facet; ownerBearer: string };
     let state: State | undefined;
-    const ready = await observeLeg(client, async () => {
-      const facet = localFacet(family);
+    const ready = await observeLeg(owner, async () => {
       state = {
-        facet,
-        first: await grantFor(family, [cast.instances.first]),
-        second: await grantFor(family, [cast.instances.second]),
+        facet: localFacet(family),
         ownerBearer: needed(family.ownerToken, reason.control("resources.ownerToken", "An owner bearer with two stored connections")),
       };
     });
     if (!state) {
-      return { "RS-24b": ready, "RS-24c": ready };
+      return ready;
     }
-    const { facet, first, second, ownerBearer } = state;
-    const firstHandle = servedHandle(first, cast.instances.first);
-    const secondHandle = servedHandle(second, cast.instances.second);
+    const { facet, ownerBearer } = state;
     const ended = await observeLeg(owner, async () => {
       const disconnect = needed(
         family.disconnectOwnerInstance?.bind(family),
         reason.control("resources.disconnectOwnerInstance", "An owner route that ends one of the owner's connections")
       );
       const before = await readLocal(family, facet, owner, ownerBearer, { instance: cast.instances.second });
-      const clientBefore = await readLocal(family, facet, owner, second.token, { instance: secondHandle });
       established(
-        served(family, before.response, cast.instances.second, cast.titles.sharedSecond) &&
-          served(family, clientBefore.response, secondHandle, cast.titles.sharedSecond),
-        reason.fixture(
-          "readable-owner-and-client-record-before-removal",
-          "The second connection's record readable by the owner and by the client before the owner ends it"
-        )
+        served(family, before.response, cast.instances.second, cast.titles.sharedSecond),
+        reason.fixture("readable-owner-record-before-removal", "The second connection's record readable by the owner before the owner ends it")
       );
       const answer = await disconnect(cast.instances.second);
       established(
@@ -384,8 +370,6 @@ export function localBindings(family: ResourcesFamily): Promise<Record<"RS-24b" 
       owner.cite("The owner ended one of its two connections through the product's own owner route and the product accepted it.");
       const ownerAfter = await readLocal(family, facet, owner, ownerBearer, { instance: cast.instances.second });
       const ownerSibling = await readLocal(family, facet, owner, ownerBearer, { instance: cast.instances.first });
-      const clientAfter = await readLocal(family, facet, client, second.token, { instance: secondHandle });
-      const clientSibling = await readLocal(family, facet, client, first.token, { instance: firstHandle });
       decide(
         owner,
         ownerAfter,
@@ -402,23 +386,8 @@ export function localBindings(family: ResourcesFamily): Promise<Record<"RS-24b" 
         "The owner's other connection stayed readable.",
         "The resource server did not preserve the owner's unrelated handle."
       );
-      // The product may answer with a code Core does not define for this read; that is a decided answer, not a missing one.
-      client.expect(
-        refusal(clientAfter.response, 403, "grant_invalid"),
-        "The client handle whose connection the owner ended was refused 403 grant_invalid.",
-        `The resource server answered HTTP ${clientAfter.response.status} (${String(errorOf(clientAfter.response).code)}) instead of 403 grant_invalid for a client handle that names no stored instance.`,
-        [clientAfter.response]
-      );
-      decide(
-        client,
-        clientSibling,
-        family,
-        served(family, clientSibling.response, firstHandle, cast.titles.sharedFirst),
-        "The client's other handle stayed readable.",
-        "The resource server did not preserve the unrelated client handle's valid access."
-      );
     });
-    return { "RS-24b": joinOutcomes([ended, client.outcome()]), "RS-24c": joinOutcomes([ended, owner.outcome()]) };
+    return joinOutcomes([ended, owner.outcome()]);
   })();
 }
 

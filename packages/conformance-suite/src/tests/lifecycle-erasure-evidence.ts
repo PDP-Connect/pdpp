@@ -19,6 +19,7 @@ import {
   entry,
   iso,
   lifecycleCase,
+  lifecycleClock,
   lifecycleControlGap,
   matches,
   object,
@@ -521,7 +522,17 @@ const pendingEffects = lifecycleCase(
   }
 );
 
-async function reportCompletion(fixture: LifecycleFixture, query: LifecycleClient, grant: LifecycleGrantFixture) {
+/**
+ * The owner erases the grant now and the client reports the erasure complete, authenticated by the recovery credential
+ * the owner approves. `at` is the completion time reported: the case's virtual instant, or the product's real now when
+ * its clock cannot be moved (the report must name a time that has happened).
+ */
+async function reportCompletion(
+  fixture: LifecycleFixture,
+  query: LifecycleClient,
+  grant: LifecycleGrantFixture,
+  at: number = T0
+) {
   if (!(fixture.recover && (await fixture.ownerErase(grant.grantId, "now")).acknowledged)) {
     return false;
   }
@@ -535,11 +546,14 @@ async function reportCompletion(fixture: LifecycleFixture, query: LifecycleClien
     {
       report: "completed",
       instruction_id: erasure.instruction_id,
-      reported_at: iso(T0),
+      reported_at: iso(at),
     },
     token
   );
-  return result.status === 200 && matches(entry(result, grant), "revoked", "erase", T0);
+  const answer = entry(result, grant);
+  // The grant ended when the erasure was accepted: the answer's own ending time stands for it, so the check holds on a
+  // clock that cannot be set as well as on one that can.
+  return result.status === 200 && matches(answer, "revoked", "erase", time(answer.ended_at));
 }
 
 const refused = (status: number) => status === 401 || status === 403;
@@ -641,19 +655,18 @@ const terminalPayload = lifecycleCase(
   "terminal-record-omits-deleted-source-value",
   "The parsed terminal record excludes an independently observed synthetic source value after the erasure completes.",
   "adapter-observed",
-  async (fixture, query, deployment) => {
-    const absent = capabilityAbsent(deployment, "lifecycle-compaction");
-    if (absent) {
-      return absent;
-    }
+  async (fixture, query) => {
     const evidence = fixture.erasureEvidence;
-    if (!(evidence?.readSourceSentinel && evidence.readTerminalRecord && fixture.compactLifecycleHistory)) {
+    // Core 1829 lets the AS compact resolved history; compaction is optional, and the records it keeps are the same
+    // records whether or not it compacts. A deployment that compacts is compacted before the record is read.
+    if (!(evidence?.readSourceSentinel && evidence.readTerminalRecord)) {
       return lifecycleControlGap(
         fixture,
-        ["compactLifecycleHistory"],
-        "No source read, complete terminal record and actual compaction probe."
+        ["erasureEvidence"],
+        "No synthetic source value read through a grant, and no complete terminal record read for the grant."
       );
     }
+    const clock = await lifecycleClock(fixture);
     const grant = await fixture.issue({});
     const sentinel = grant && (await evidence.readSourceSentinel(grant.accessToken));
     if (!(grant && sentinel && sentinel.length >= 20)) {
@@ -664,13 +677,13 @@ const terminalPayload = lifecycleCase(
         )
       );
     }
-    if (!(await reportCompletion(fixture, query, grant))) {
+    if (!(await reportCompletion(fixture, query, grant, clock.real ? Date.now() : T0))) {
       return notRun(reason.fixture("authenticated-completed-erasure", "No authenticated completed erasure."));
     }
-    await fixture.compactLifecycleHistory();
+    await fixture.compactLifecycleHistory?.();
     const terminal = await evidence.readTerminalRecord(grant.grantId);
     if (!terminal) {
-      return fail("The terminal record was missing after the erasure completed and history was compacted.");
+      return fail("The terminal record was missing after the erasure completed.");
     }
     // The sentinel's absence only counts when the record read is this grant's complete terminal state.
     // An empty object, a bare grant id, or another grant's record lacks the sentinel without showing the

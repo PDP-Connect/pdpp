@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { isDeepStrictEqual } from "node:util";
-import { parse as parseLanguageTag } from "bcp-47";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import type { StopOutcome } from "../harness/case-stop.ts";
 import { stop, stopOutcomeOf } from "../harness/case-stop.ts";
@@ -19,6 +18,7 @@ import { requirementRecord, requirementRecords } from "../requirements/records/i
 import { AUTHORIZATION_ADMISSION_CASES } from "./authorization-family-admission.ts";
 import { CLIENT_VIEW_CASE } from "./authorization-family-client-view.ts";
 import { AUTHORIZATION_GRANT_CASES, issue, measureIneligibleStreams } from "./authorization-family-grants.ts";
+import { AUTHORIZATION_REPRESENTATIVE_GRANTOR_CASES } from "./authorization-family-representative-grantors.ts";
 import { AUTHORIZATION_PUSHED_REQUEST_CASES } from "./authorization-family-pushed-requests.ts";
 import { AUTHORIZATION_REVIEW_CASES } from "./authorization-family-review.ts";
 import type { Sent } from "./authorization-family-support.ts";
@@ -1140,7 +1140,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   },
   {
     ...defineAuthorizationCase(
-      ["AS-33", "8.4-1", "7.22-1", "6.9-7", "6.9-7-mn", "7-1692-0", "6.5-2", "O7-2", "O7-1"],
+      ["AS-33", "8.4-1", "7.22-1", "6.9-7", "6.9-7-mn", "7-1692-0", "O7-2", "O7-1"],
       "detail-metadata",
       async (family) => {
         const metadata = await discovery(family);
@@ -1191,26 +1191,6 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
           "The metadata advertises pdpp_grant_lifecycle_endpoint as a URL.",
           "The metadata does not advertise pdpp_grant_lifecycle_endpoint as a URL."
         );
-        // Core 6.5: an AS that supports ui_locales SHOULD publish ui_locales_supported. Metadata alone cannot show that
-        // the AS supports ui_locales, so an absent list stays Not verified; a published list is judged on its contents.
-        const uiLocales = metadata.ui_locales_supported;
-        const uiLocalesObservation: AssertionOutcome =
-          uiLocales === undefined
-            ? {
-                outcome: "not-run" as const,
-                reason: reason.input(
-                  "capability:ui-locales",
-                  "ui_locales_supported in the metadata; the metadata alone does not show whether the AS supports ui_locales"
-                ),
-              }
-            : observed(
-                "RFC 8414 metadata",
-                Array.isArray(uiLocales) &&
-                  uiLocales.length > 0 &&
-                  uiLocales.every((tag) => typeof tag === "string" && !!parseLanguageTag(tag).language),
-                "The metadata publishes ui_locales_supported as a non-empty list of language tags.",
-                "The metadata publishes ui_locales_supported that is empty, not a list, or holds a value that is not a language tag."
-              );
         // Core O7: discovery does not advertise an unsupported release permission. Each advertised value is requested and
         // finished with the owner approving it; a value the AS finally refuses, or the reserved identifier of 6.9, is an
         // advertised unsupported value.
@@ -1247,7 +1227,6 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
         return {
           byRecord: {
             "7-1692-0": lifecycleObservation,
-            "6.5-2": uiLocalesObservation,
             "O7-2":
               advertisedResponses.length > 0
                 ? withExchangeEvidence(advertisedObservation, await exchangeEvidence(...advertisedResponses))
@@ -1289,6 +1268,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   ...AUTHORIZATION_PUSHED_REQUEST_CASES,
   ...AUTHORIZATION_GRANT_CASES,
   ...AUTHORIZATION_ADMISSION_CASES,
+  ...AUTHORIZATION_REPRESENTATIVE_GRANTOR_CASES,
   CLIENT_VIEW_CASE,
 ].map((testCase) => {
   const attributed = judged(testCase);

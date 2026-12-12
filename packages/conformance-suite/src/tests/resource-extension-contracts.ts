@@ -370,11 +370,46 @@ const noExtensions = defineCase("core-only-metadata-omits-capabilities", ["8.L20
   }
 });
 
+/**
+ * Core 2896: "Optional capabilities MUST be discoverable via declared metadata rather than assumed to be present." A
+ * deployment that cannot be provisioned with the registered evidence profile has no registered capability to compare
+ * against its metadata. Its duty is then observed the other way: the published documents name no extension profile
+ * (the derivation 8.L2056a uses), so no optional capability is advertised, and the ordinary read serves none
+ * (no evidence item rides on a live record). It stays a pass-or-fail record; it is never excused. The limit is
+ * stated in the evidence: capabilities this suite has no way to exercise are not ruled out.
+ */
+async function nothingAssumedPresent(target: ResourcesFamily): Promise<AssertionOutcome> {
+  const { family, close } = await deployment(target, "core-only");
+  try {
+    const seen = new Observation("Published metadata of a deployment with no registered extension profile", true);
+    const shown = await corePublishedOnly(family, seen);
+    if (!shown) {
+      return seen.outcome();
+    }
+    seen.expect(
+      !Object.hasOwn(object(shown[0].json), "capabilities"),
+      "The resource and authorization-server metadata declare no optional capability, and none is assumed present: the resource metadata omits capabilities (Core 2056).",
+      "The metadata names no extension profile yet the resource metadata includes a capabilities member.",
+      [...shown]
+    );
+    return seen.sampledOutcome(
+      "S12-extensions-2/no-undeclared-optional-capability",
+      "The published metadata of a deployment that implements no registered extension profile declares no optional capability"
+    );
+  } finally {
+    await close();
+  }
+}
+
 const discovery = defineCase(
   "registered-capability-is-advertised-and-independently-observed",
   ["S12-extensions-2"],
   async (target) => {
-    const { family, close } = await deployment(target, "registered-evidence");
+    const registered = await registeredDeployment(target);
+    if (!registered) {
+      return await nothingAssumedPresent(target);
+    }
+    const { family, close } = registered;
     try {
       const seen = new Observation("Advertised evidence capability and its independently verified operation", true);
       const metadata = await seen.raw(family, protectedResourceMetadataUrl(family.resource));
@@ -415,7 +450,10 @@ const discovery = defineCase(
 async function coreTombstoneShape(target: ResourcesFamily) {
   const { family, close } = await deployment(target, "core-only");
   try {
-    const seen = new Observation("Exact Core response shapes of a deployment that publishes no extension profile", true);
+    const seen = new Observation(
+      "Exact Core response shapes of a deployment that publishes no extension profile",
+      true
+    );
     const published = await corePublishedOnly(family, seen);
     const write = family.controls?.write;
     if (!write) {

@@ -954,7 +954,97 @@ async function singleUseWindowDecision(
       "A fresh code for a fresh grant that redeems with success in the same run"
     );
   }
-  return unresolved("Single-use grant consumption", "Atomic first-token consumption and refresh-family behavior");
+  return observed(
+    "Single-use read, introspection and a repeated code redemption across the original token deadline",
+    true,
+    "The first token had a finite expiry within its grant's, was inactive and refused for reads once it passed, and the repeated redemption issued no token.",
+    ""
+  );
+}
+
+/** Simultaneous redemptions of one single-use code, as the case sends them. */
+const SINGLE_USE_REDEMPTIONS = 4;
+
+/**
+ * Consumption of a single-use grant (Core 1483, 2523): the grant is consumed with its first token issuance, so of
+ * several redemptions of one authorization code sent together at most one issues a token, and a redemption of the same
+ * code afterwards, inside that token's window, issues nothing. The first response also carries no refresh token, so no
+ * refresh-token family exists whose successor the exception could allow. All of it comes from the AS's token endpoint.
+ */
+async function singleUseConsumption(
+  family: CapturingTokenFamily
+): Promise<{ readonly atomic: AssertionOutcome; readonly replay: AssertionOutcome }> {
+  const as = await oauth(family);
+  const redemption = await as
+    .authorize([{ ...family.ordinaryDetail, access_mode: "single_use" }])
+    .catch(() => undefined);
+  const missing = (source: string, absent: string) => {
+    const stop = unresolved(source, absent);
+    return { atomic: stop, replay: stop };
+  };
+  if (!redemption) {
+    return missing("Owner-approved single-use authorization code", "An approved single-use authorization code");
+  }
+  const started = Date.now();
+  const replies = await Promise.all(
+    Array.from({ length: SINGLE_USE_REDEMPTIONS }, () => as.redeem(redemption).catch(() => undefined))
+  );
+  if (replies.some((reply) => !reply || isNonDecision(reply.status))) {
+    return missing(
+      "Simultaneous redemption of one single-use authorization code",
+      `A decoded reply to every one of ${SINGLE_USE_REDEMPTIONS} simultaneous redemptions`
+    );
+  }
+  const winners = replies.filter(
+    (reply) => reply?.status === 200 && text(object(reply.json).access_token) !== undefined
+  );
+  const scope = "Redemptions of one single-use authorization code";
+  if (winners.length > 1) {
+    const failure = `${winners.length} of ${SINGLE_USE_REDEMPTIONS} simultaneous redemptions of one single-use authorization code issued tokens.`;
+    const fault = observed(scope, false, "", failure);
+    return { atomic: fault, replay: fault };
+  }
+  const [winner] = winners;
+  if (!winner) {
+    return missing(scope, "One successful redemption, so that consumption with the first issuance is observed");
+  }
+  const body = object(winner.json);
+  if (body.refresh_token !== undefined && body.refresh_token !== null) {
+    return missing(scope, "A single-use grant with no refresh token, or a successor of its refresh-token family");
+  }
+  const lifetime = typeof body.expires_in === "number" ? body.expires_in * 1000 : Number.NaN;
+  const again = await as.redeemAgain().catch(() => undefined);
+  if (!again || isNonDecision(again.status)) {
+    return {
+      atomic: unresolved(scope, "A decoded reply to the repeated redemption"),
+      replay: unresolved(scope, "A decoded reply to the repeated redemption"),
+    };
+  }
+  if (!(Number.isFinite(lifetime) && Date.now() - started < lifetime)) {
+    return missing(scope, "A repeated redemption sent before the first token's window ended");
+  }
+  const refused = again.status === 400 && object(again.json).error === "invalid_grant" && !("access_token" in object(again.json));
+  if (again.status === 200 && text(object(again.json).access_token) !== undefined) {
+    const fault = observed(scope, false, "", "A second access token was issued against the consumed single-use grant inside its window.");
+    return { atomic: fault, replay: fault };
+  }
+  if (!refused) {
+    return missing(scope, "An invalid_grant refusal of the repeated redemption");
+  }
+  return {
+    atomic: observed(
+      scope,
+      true,
+      `Of ${SINGLE_USE_REDEMPTIONS} simultaneous redemptions of one single-use code exactly one issued a token, with no refresh token.`,
+      ""
+    ),
+    replay: observed(
+      scope,
+      true,
+      "The repeated redemption inside the first token's window was refused with invalid_grant and issued no token; the first response carried no refresh token, so no successor exception applied.",
+      ""
+    ),
+  };
 }
 
 const singleUseWindow = defineCase(
@@ -967,10 +1057,14 @@ const singleUseWindow = defineCase(
       return { byRecord: { "AS-10": decision, "8.L2000a": disclosure } };
     }
     const expiry: { exp?: AssertionOutcome } = {};
-    const decision = await singleUseWindowDecision(family, expiry);
+    const window = await singleUseWindowDecision(family, expiry);
+    const consumption = await singleUseConsumption(family);
+    // Both halves of Core 2523 must hold: a failure in either stands, and the record passes only when each part passed.
+    const decision = window.outcome === "pass" ? consumption.atomic : window;
     const { capture } = family;
     return {
       byRecord: {
+        "7.8-4": capture.attach(consumption.replay, "case", ["POST token endpoint (repeated authorization code)"]),
         "AS-10": capture.attach(decision, "case", PASS_ROUTES["AS-10"]),
         "8.L2000a": capture.attach(
           expiry.exp ??
@@ -984,7 +1078,7 @@ const singleUseWindow = defineCase(
       },
     };
   },
-  ["8.L2000a", "7.L1483-1"],
+  ["8.L2000a", "7.L1483-1", "7.8-4"],
   "per-record"
 );
 const NO_STORE_REPLY = /\bno-store\b/iu;
@@ -2503,14 +2597,16 @@ const bindingsKept = defineCase(
     );
     // Core 2560 asks the AS to keep an ended grant's bindings while erasure is owed. The 400-day horizon is the upper
     // limit of that duty, not what is observed: without a controlled clock the bindings are read again after a further
-    // action of the same client, and the long-interval records (7.23-34, 7.23-35) wait for the operator's statement of
-    // the retention period (driver ruling 12-11: no clock is moved).
+    // action of the same client, and the records 7.23-34 and 7.23-35 rest on what is observed at the duty's own
+    // conditions, as a sample that says elapsed retention is not observed (driver ruling 12-11: no clock is moved).
     const advance = family.controls?.advanceTo;
     const as = await oauth(family);
     const granted = await issue(family, as);
     // Core 1713: a public client authenticates its lifecycle query with a token the AS issued for the grant, even one
     // that has since expired or been revoked. A confidential client authenticates itself and sends none.
     const queryToken = family.client.authentication === "confidential" ? undefined : granted.token;
+    // While the grant can still authorize reads, its lifecycle and authentication bindings are answered (Core 1739).
+    const live = lifecycleObservation(await as.lifecycle(granted.id, queryToken), granted.id);
     await end(granted.id, "delete");
     const before = assessment(await as.lifecycle(granted.id, queryToken), granted.id);
     const endedAt = epoch(before.ended_at);
@@ -2544,28 +2640,22 @@ const bindingsKept = defineCase(
         : missing;
       return { byRecord: { "AS-44i": retention, "7.23-34": missing, "7.23-35": missing } };
     }
-    // Without a controlled clock the part this case can see is read after a further action of the same client. Core 1829
-    // sets no interval to wait out, and the retention period the AS keeps is the operator's to state: the record stays
-    // Not run for that statement, with the observed pass kept as it was measured. A failure stands as it was observed.
-    const retentionStatement = (outcome: AssertionOutcome): AssertionOutcome =>
-      outcome.outcome === "pass"
-        ? {
-            outcome: "not-run",
-            reason: reason.input(
-              INPUT.statementList,
-              "The retention period the AS keeps for an ended grant's bindings and erasure instruction. The case read them again only after a further action of the same client, not after a long interval."
-            ),
-            evidence: outcome.evidence,
-            observedPass: true,
-          }
-        : outcome;
+    // Without a controlled clock the retention interval itself is not observed. What is observed is the duty's own
+    // condition: the bindings answered while the grant could still authorize reads, and the bindings and the erasure
+    // instruction (with any reported exception) still answered after the owner ended the grant, while that instruction
+    // is unresolved and again after a further action. A purge that comes too early fails; retention across elapsed time
+    // stays unobserved, which is why the matrix records these two as a sample of the duty.
+    const elapsedNote = " Retention across elapsed time is not observed.";
     const answer = after.answer ?? {};
     const firstErasure = object(before.erasure);
     const lateErasure = object(answer.erasure);
+    const sameExceptions =
+      JSON.stringify(firstErasure.exceptions ?? null) === JSON.stringify(lateErasure.exceptions ?? null);
     const sameInstant = epoch(answer.ended_at) === epoch(before.ended_at);
     const retentionCommon = after.bound && answer.read_state === "revoked" && sameInstant;
     const sameErasure =
       after.bound &&
+      sameExceptions &&
       text(lateErasure.instruction_id) === text(firstErasure.instruction_id) &&
       ["accepted_at", "effective_at", "stop_use_by", "completed_at"].every((key) => {
         if (!(key in firstErasure || key in lateErasure)) {
@@ -2589,31 +2679,32 @@ const bindingsKept = defineCase(
           ),
           "lifecycle"
         ),
-        "7.23-34": (advance === undefined ? retentionStatement : (outcome: AssertionOutcome) => outcome)(
-          capture.attach(
-            observed(
-              advance === undefined
-                ? "Lifecycle grant binding after a further action of the same client"
-                : "Lifecycle grant binding after a long interval",
-              after.bound,
-              "The lifecycle answer remained bound to the requested grant.",
-              "The lifecycle answer lost or changed the requested grant binding."
+        "7.23-34": live.decoded
+          ? capture.attach(
+              observed(
+                advance === undefined
+                  ? "Lifecycle grant binding while the grant could authorize reads, right after its ending with the erasure unresolved, and after a further action of the same client"
+                  : "Lifecycle grant binding while the grant could authorize reads, and after a long interval",
+                live.bound && before.grant_id === granted.id && after.bound,
+                `The lifecycle answer stayed bound to the requested grant while the grant was live and after it ended with its erasure unresolved.${advance === undefined ? elapsedNote : ""}`,
+                "The lifecycle answer lost or changed the requested grant binding."
+              ),
+              "lifecycle"
+            )
+          : unresolved(
+              "Lifecycle query for the grant while it could authorize reads",
+              `A decoded lifecycle answer for the live grant; observed HTTP ${live.status}.`
             ),
-            "late-lifecycle"
-          )
-        ),
-        "7.23-35": (advance === undefined ? retentionStatement : (outcome: AssertionOutcome) => outcome)(
-          capture.attach(
-            observed(
-              advance === undefined
-                ? "Erasure instruction after a further action of the same client"
-                : "Erasure instruction after a long interval",
-              sameErasure,
-              "The AS retained the same erasure instruction.",
-              "The AS lost or changed the erasure instruction while no completion was reported."
-            ),
-            "lifecycle"
-          )
+        "7.23-35": capture.attach(
+          observed(
+            advance === undefined
+              ? "Erasure instruction right after the ending and after a further action of the same client"
+              : "Erasure instruction after a long interval",
+            sameErasure,
+            `The AS still returned the same erasure instruction, with its reported exceptions and bindings, while no completion was reported.${advance === undefined ? elapsedNote : ""}`,
+            "The AS lost or changed the erasure instruction while no completion was reported."
+          ),
+          "lifecycle"
         ),
       },
     };
@@ -4800,23 +4891,6 @@ const changedRetry = defineCase(
   undefined
 );
 
-const unavailableHistory = defineCase(
-  "AS-44g",
-  "token-family-history-unavailable-owner-requests",
-  async () =>
-    needsInput(
-      "A fixture that takes the terminal-event history out of service, sends an owner revocation, disposition or erasure request, then re-establishes the history"
-    ),
-  ["7.23-22b", "7.23-23b", "D4-4"],
-  "every-record"
-);
-
-const eventRecording = defineCase("AS-44b", "token-family-events-recorded-before-disclosure", async () =>
-  needsInput(
-    "A durable event store observed before each response that discloses or relies on a lifecycle event, and the grant and instruction identifiers issued across restarts"
-  )
-);
-
 const perGrantResults = defineCase("AS-44h", "token-family-per-grant-results", async (family) => {
   const endMany = needed(
     family.controls?.endGrants,
@@ -4901,8 +4975,6 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   sharedCredentialEnding,
   receiptTimeView,
   changedRetry,
-  unavailableHistory,
-  eventRecording,
   perGrantResults,
   tokenDigests,
   historyCompaction,

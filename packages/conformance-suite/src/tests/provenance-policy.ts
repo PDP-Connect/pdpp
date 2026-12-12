@@ -29,7 +29,7 @@ import { decodeWireDecision } from "../harness/verdict-policy.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { digestFault } from "./evidence-binding.ts";
 import { object } from "./record-wire.ts";
-import { SEMANTIC_OR_KIND_TRIGGER, unknownValueRefusals, unknownValuesVerdict } from "./unknown-declaration-values.ts";
+import { UNRECOGNIZED_SOURCE_KIND_TRIGGER, unknownValueRefusals, unknownValuesVerdict } from "./unknown-declaration-values.ts";
 
 const KNOWN_PREFIX = "known:";
 const UNKNOWN_OUTCOMES: ReadonlySet<string> = new Set(["unknown-class", "refused"]);
@@ -92,7 +92,7 @@ export const PROVENANCE_POLICY_CASES: readonly ConformanceCase[] = [
         if (context.adapter.submitDeclarationDocument) {
           return unknownValuesVerdict(
             await unknownValueRefusals(context.adapter.submitDeclarationDocument.bind(context.adapter)),
-            SEMANTIC_OR_KIND_TRIGGER
+            UNRECOGNIZED_SOURCE_KIND_TRIGGER
           );
         }
         return notRun(

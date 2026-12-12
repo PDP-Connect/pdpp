@@ -36,18 +36,6 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       "The resource server's statement of the order in which it refuses a client filter and reads the declaration; the refusals on the wire (an undeclared and a declared field, exact and range) are the same whether the lookup came first or after, so only a declaration-first answer shows a violation."
     ),
   },
-  "AS-34a/authorization-family-localized-display-binding": {
-    "AS-34d": reason.fixture(
-      "consent-display-evidence",
-      "Adapter evidence of the display text and language an earlier consent step showed, to compare with the final re-display and the retained consent evidence."
-    ),
-  },
-  "AS-28a/authorization-family-reviewed-time-meaning-and-bounds": {
-    "AS-28b": reason.fixture(
-      "relative-time-label-clock",
-      "A rendered relative label with a frozen clock and time zone, and an owner artifact or adapter record that the AS verified the label for the bounds shown."
-    ),
-  },
   "AS-29a/authorization-family-pairwise-identifiers": {
     "AS-29b": reason.input(
       INPUT.statementList,

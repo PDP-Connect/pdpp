@@ -21,7 +21,7 @@ const MANIFEST = {
 
 const SEPARATED_ONLY = {
   "8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection": ["8.L2006c", "8.3-1"],
-  "8.L2006b/rs-enforces-the-grant-context-from-the-answer": ["8.L2006b", "8.3-17b"],
+  "8.L2006b/rs-enforces-the-grant-context-from-the-answer": ["8.L2006b", "8.3-17b", "8.L2002d", "8.3-7"],
 } as const;
 
 for (const [caseId, notApplicable] of Object.entries(SEPARATED_ONLY)) {
@@ -31,6 +31,9 @@ for (const [caseId, notApplicable] of Object.entries(SEPARATED_ONLY)) {
     const standIn = await startResourceStandIn();
     try {
       const facet = {
+        answer: () => {
+          throw stop.control("resources.introspection.answer.inactive", "not revocable");
+        },
         calls: () => {
           throw stop.control("resources.introspection.calls", "not recorded");
         },

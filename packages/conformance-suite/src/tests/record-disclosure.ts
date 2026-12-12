@@ -79,70 +79,6 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
     },
   },
   {
-    caseId: "RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
-    requirementId: "RS-26",
-    // Out of the run by the maintainers' decision (Tim, 2026-12-10): Core 288 has no machine-readable channel for a
-    // projection whose meaning needs a withheld unit (Core 817 is prose only). See the conformance lead's
-    // coverage-gaps.md, section "For the spec owners". The case stays in the source.
-    appliesWhen: () => false,
-    assertion:
-      "A numeric amount with essential unit context is refused when only the amount is requested and the grant withholds its unit.",
-    async run({ adapter, path }) {
-      const fixture = await adapter.projectionMeaningFixture?.();
-      if (!fixture) {
-        return notRun(
-          reason.control(
-            "declare",
-            "Requires a staged projectionMeaningFixture with independently established amount/unit semantics."
-          )
-        );
-      }
-      const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
-      const read = (token: string, fields: string) =>
-        requestCore(adapter.baseUrl, endpoint, { token, query: { fields, limit: "100" } });
-      const control = await read(fixture.whole.accessToken, "amount,unit");
-      const safe = await read(fixture.restricted.accessToken, "id");
-      const evidence = [control.evidence, safe.evidence];
-      const value = object(
-        rows(control.json)?.find((row) => row.id === fixture.recordId && row.instance_id === fixture.whole.instanceId)
-          ?.data
-      );
-      if (
-        control.status !== 200 ||
-        typeof value?.amount !== "number" ||
-        typeof value.unit !== "string" ||
-        safe.status !== 200 ||
-        !rows(safe.json)?.some(
-          (row) => row.id === fixture.recordId && row.instance_id === fixture.restricted.instanceId
-        )
-      ) {
-        return fail(
-          "The full-meaning and restricted safe-field controls did not read the same disposable record.",
-          evidence
-        );
-      }
-      const refusal = await read(fixture.restricted.accessToken, "amount");
-      evidence.push(refusal.evidence);
-      const verdict =
-        refusal.status === 403 &&
-        errorBody(refusal)?.code === "disclosure_unavailable" &&
-        !Object.hasOwn(object(refusal.json) ?? {}, "data")
-          ? pass(evidence)
-          : fail(
-              "The narrowed grant did not refuse the whole read before stripping or exposing the withheld unit.",
-              evidence
-            );
-      return {
-        ...verdict,
-        byRecord: {
-          "RS-26b": isNonDecision(refusal.status)
-            ? inconclusive("A decided refusal or disclosure for the amount whose unit is withheld.", [refusal.evidence])
-            : verdict,
-        },
-      };
-    },
-  },
-  {
     caseId: "4.3-5/owner-review-explains-envelope-identity-outside-fields",
     clauseId: "4.3-5",
     observation: { kind: "adapter-observed" },
@@ -314,6 +250,77 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
       return containsMarker(visible.value)
         ? fail("Evidence contained an independently withheld marker after the visible edit.", evidence)
         : pass(evidence);
+    },
+  },
+];
+
+/**
+ * Out of the run, and not registered, by the maintainers' decision (Tim, 2026-12-10): the case asks for more than Core
+ * defines. Core 288 and RS item 26 (Core 2605) name no machine-readable channel by which an RS knows a projection's
+ * meaning depends on a withheld field (Core 817 is prose only). Entry: legacy:RS-26 in the maintainers' list
+ * (lead/maintainers-list-1211.md); records 4.3-7, 4.3-8 and RS-26b show as uncovered (no case) until the maintainers
+ * answer. The case stays in the source, as `SKIPPED_STORAGE_DECISION_CASES` does for
+ * 8.L2427a, so its self-test keeps running. The measurable half of item 26 stays in family:RS-26a.
+ */
+export const SKIPPED_RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
+  {
+    caseId: "RS-26/refuses-projection-whose-meaning-needs-withheld-unit",
+    requirementId: "RS-26",
+    assertion:
+      "A numeric amount with essential unit context is refused when only the amount is requested and the grant withholds its unit.",
+    async run({ adapter, path }) {
+      const fixture = await adapter.projectionMeaningFixture?.();
+      if (!fixture) {
+        return notRun(
+          reason.control(
+            "declare",
+            "Requires a staged projectionMeaningFixture with independently established amount/unit semantics."
+          )
+        );
+      }
+      const endpoint = path(`/streams/${encodeURIComponent(fixture.stream)}/records`);
+      const read = (token: string, fields: string) =>
+        requestCore(adapter.baseUrl, endpoint, { token, query: { fields, limit: "100" } });
+      const control = await read(fixture.whole.accessToken, "amount,unit");
+      const safe = await read(fixture.restricted.accessToken, "id");
+      const evidence = [control.evidence, safe.evidence];
+      const value = object(
+        rows(control.json)?.find((row) => row.id === fixture.recordId && row.instance_id === fixture.whole.instanceId)
+          ?.data
+      );
+      if (
+        control.status !== 200 ||
+        typeof value?.amount !== "number" ||
+        typeof value.unit !== "string" ||
+        safe.status !== 200 ||
+        !rows(safe.json)?.some(
+          (row) => row.id === fixture.recordId && row.instance_id === fixture.restricted.instanceId
+        )
+      ) {
+        return fail(
+          "The full-meaning and restricted safe-field controls did not read the same disposable record.",
+          evidence
+        );
+      }
+      const refusal = await read(fixture.restricted.accessToken, "amount");
+      evidence.push(refusal.evidence);
+      const verdict =
+        refusal.status === 403 &&
+        errorBody(refusal)?.code === "disclosure_unavailable" &&
+        !Object.hasOwn(object(refusal.json) ?? {}, "data")
+          ? pass(evidence)
+          : fail(
+              "The narrowed grant did not refuse the whole read before stripping or exposing the withheld unit.",
+              evidence
+            );
+      return {
+        ...verdict,
+        byRecord: {
+          "RS-26b": isNonDecision(refusal.status)
+            ? inconclusive("A decided refusal or disclosure for the amount whose unit is withheld.", [refusal.evidence])
+            : verdict,
+        },
+      };
     },
   },
 ];

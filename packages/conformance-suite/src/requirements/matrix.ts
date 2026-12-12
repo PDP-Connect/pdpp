@@ -435,15 +435,11 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "sample",
-        reason: "Same disclosure_unavailable refusal for other dependencies and detail reads.",
-      },
-    },
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
+    // No case: the maintainers' list (lead/maintainers-list-1211.md, legacy:RS-26, Core 2605) holds the test that asked for
+    // this refusal, because Core names no declared channel by which an RS knows a projection's meaning needs a withheld field.
+    caseIds: [],
     gapNote:
-      "Uses an independently established amount/unit dependency on a client list read. Other dependencies and detail reads require separate fixtures.",
+      "The test asked for a refusal Core does not define: no Core text lets an RS know that one field's meaning depends on another. Waits on the maintainers (lead/maintainers-list-1211.md).",
   },
   {
     clauseId: "4.3-8",
@@ -454,12 +450,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#full-records-and-disclosed-projections",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "resource-server": { scope: "sample", reason: "Same no-repair rule on other disclosure surfaces." },
-    },
-    caseIds: ["RS-26/refuses-projection-whose-meaning-needs-withheld-unit"],
+    // No case: same maintainers' entry as 4.3-7 (legacy:RS-26). The no-nulls, no-fabrication half stays in family RS-26a.
+    caseIds: [],
     gapNote:
-      "Checks refusal on the restricted amount read, including a mutant that exposes the unit. Other disclosure surfaces are unobserved.",
+      "The test asked for a refusal Core does not define (see 4.3-7). Waits on the maintainers (lead/maintainers-list-1211.md).",
   },
   {
     clauseId: "4.4-0",
@@ -512,8 +506,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "resource-server": {
-        scope: "distinct",
-        reason: "Equality is sampled, but the distinct ordering signal for a hidden change is unchecked.",
+        scope: "statement",
+        reason:
+          "Whether a token's order or equality reflects a change outside the grant depends on how the token is built; the implementer must state the token construction, as for 4.4-1.",
       },
     },
     caseIds: ["4.4-2/hidden-only-change-keeps-the-sync-token-equality-relation"],
@@ -1314,18 +1309,10 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#record-evidence",
     applicability: "always",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "distinct",
-        reason: "The case judges projection of record data. It leaves projection of evidence unchecked.",
-      },
-    },
     caseIds: [
       "RS-30/sparse-fieldset-preserves-frozen-required-data",
       "RS-30/sparse-sync-eligibility-uses-frozen-granted-fields",
     ],
-    gapNote:
-      "Observes record data in sparse list, single-record and opening and resumed sync reads. Evidence projection is unobserved.",
   },
   {
     clauseId: "4.7-20",
@@ -7252,9 +7239,16 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "the condition the clause states holds",
     observable: "adapter-observed",
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason:
+          "After recording an advance election, request a processing-authority issuance before the original end; expect it to succeed.",
+      },
+    },
     caseIds: ["AS-42/advance-election-survives-declared-restore-until-original-ending"],
     gapNote:
-      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. Processing issuance is judged only when the authorization-server metadata advertises a processing permission; with none advertised (Core 1144) the case reads the processing arm as not applicable (Core 2660) and keeps the ordinary arm's verdict.",
+      "A pre-expiry election preserves ordinary reads and a positive held-data assessment. Real client use and supported processing issuance remain unverified.",
   },
   {
     clauseId: "7.15-15",
@@ -7991,9 +7985,15 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#erasure",
     applicability: "always",
     observable: "adapter-observed",
+    partial: {
+      "authorization-server": {
+        scope: "distinct",
+        reason: "Ordinary retention outage notices leave the distinct consequences for a processing grant unchecked.",
+      },
+    },
     caseIds: ["AS-43/owner-delete-displays-scope-delivery-and-outage-terms"],
     gapNote:
-      "The ordinary delete surface describes both finite and unlimited retention during a permanent outage. The processing-grant consequence is judged only when the authorization-server metadata advertises a processing permission; with none advertised (Core 1144) the case reads that arm as not applicable (Core 2660).",
+      "The structured ordinary delete surface describes both finite and unlimited retention during a permanent outage. The consequences for processing grants and other owner surfaces remain unverified.",
   },
   {
     clauseId: "7.18-28",
@@ -9002,14 +9002,17 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "Issue a recovery authorization, then request a processing authority for the same grant; expect refusal.",
+          "Recovery and one request for processing authority in the recovered state are judged; other grants and permissions are more instances.",
       },
     },
-    caseIds: ["AS-47/recovery-does-not-create-or-reopen-data-grant"],
+    caseIds: [
+      "AS-47/recovery-does-not-create-or-reopen-data-grant",
+      "AS-47/recovery-issues-no-processing-authority",
+    ],
     gapNote:
-      "Recovery is compared against the grant inventory, read decisions and a closed single-use window. Reopening supported processing authority remains unverified.",
+      "Recovery is compared against the grant inventory, read decisions and a closed single-use window. After a valid recovery the case asks the AS for processing authority through the ordinary authorization route, with the owner's ordinary selection and a permission no registry defines, and passes only on the AS's own refusal with no credential issued; an identical request without the permission is the control. The request cannot name the recovered grant, so it is made in the recovered state, not against that grant.",
   },
   {
     clauseId: "7.23-1",
@@ -9221,12 +9224,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "After an acknowledged revocation, request processing authority for the grant; expect none to be issued.",
+          "Issuance of processing authority after one restore is judged; other restore paths and permissions are more instances.",
       },
     },
     caseIds: [
+      "AS-44/D1a-restored-history-issues-no-processing-authority",
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1a-no-authorization-code-issuance-from-restored-history",
       "AS-44/D1a-no-device-code-issuance-from-restored-history",
@@ -9385,14 +9389,19 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "adapter-observed",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "Restore of a redemption and replay window does not establish durability of allocated bindings or refresh supersession.",
+          "Code redemption, refresh supersession, grant and pairwise identifier allocation are each judged after one restore; other durable facts and restore paths are more instances.",
       },
     },
-    caseIds: ["AS-44/D1a-no-second-code-redemption-or-single-use-window"],
+    caseIds: [
+      "AS-44/D1a-no-second-code-redemption-or-single-use-window",
+      "AS-44/D1a-superseded-refresh-token-cannot-redeem-after-restore",
+      "AS-44/D1-ids-are-not-reused-after-restore",
+      "AS-44/D1-pairwise-identifier-survives-restore",
+    ],
     gapNote:
-      "The restored redemption and single-use window exercise covered durable facts. Binding and identifier allocation, refresh supersession and other durability boundaries remain unverified.",
+      "Each case restores a snapshot taken before the fact and reads the product afterwards: a redeemed code and its single-use window, a rotated refresh token, a grant and instruction identifier and a pairwise identifier. Other durable facts and other restore paths remain unverified.",
   },
   {
     clauseId: "7.23-18",
@@ -9445,12 +9454,13 @@ const SECTION_7: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "authorization-server": {
-        scope: "distinct",
+        scope: "sample",
         reason:
-          "The issuance and lifecycle probes leave the separate prohibition on issuing processing authority unchecked.",
+          "Issuance of processing authority while history is not current is judged after one restore; other failure domains and permissions are more instances.",
       },
     },
     caseIds: [
+      "AS-44/D1a-restored-history-issues-no-processing-authority",
       "AS-44/D1-main-store-restore-never-revives-erased-grant",
       "AS-44/D1a-no-authorization-code-issuance-from-restored-history",
       "AS-44/D1a-no-device-code-issuance-from-restored-history",
@@ -9459,7 +9469,7 @@ const SECTION_7: readonly ClauseEntry[] = [
       "AS-44/D4-history-loss-pends-owner-action-and-fails-closed",
     ],
     gapNote:
-      "The suite exercises stale restore and history loss over selected lifecycle and issuance paths. Profile issuance and additional failure domains remain unverified.",
+      "The suite exercises stale restore and history loss over selected lifecycle and issuance paths. For processing authority, one request carrying a permission no registry defines is made after the restore and passes only on the AS's own refusal with no credential; an identical request without the permission is the control. Other failure domains remain unverified.",
   },
   {
     clauseId: "7.23-21",
@@ -10403,9 +10413,9 @@ const SECTION_8: readonly ClauseEntry[] = [
     observable: "black-box-http",
     partial: {
       "resource-server": {
-        scope: "distinct",
+        scope: "statement",
         reason:
-          "A co-located sparse read after an independent change to the current declaration, to show the local set does not come from it.",
+          "Whether the co-located RS read the current declaration for the required set is internal; the implementer must state where the set comes from.",
       },
     },
     caseIds: ["8.3-11/co-located-sparse-read-follows-the-local-required-field-set"],
@@ -12848,16 +12858,7 @@ const SECTION_8: readonly ClauseEntry[] = [
     specAnchor: "#api-versioning",
     applicability: "the deployment supports browser cross-origin Core clients",
     observable: "client-capture",
-    partial: {
-      "resource-server": {
-        scope: "distinct",
-        reason:
-          "A cross-origin preflight from an origin the deployment does not authorize, to check PDPP-Version does not broaden which origins are allowed.",
-      },
-    },
     caseIds: ["RS-11/authorized-browser-preflight-and-read-permit-version"],
-    gapNote:
-      "Checks one independently approved loopback browser origin and credential policy using ordinary OPTIONS and Core GET. Other origin policies and browser runtime behavior require deployment evidence.",
   },
   {
     clauseId: "8.17-22",

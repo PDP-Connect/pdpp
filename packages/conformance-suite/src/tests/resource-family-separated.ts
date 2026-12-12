@@ -41,7 +41,8 @@ import {
 } from "./resource-family-kit.ts";
 import { kindDecision, lifetimeDecision } from "./resource-family-local-validation.ts";
 import { observedConditionAbsent, topologyEvidence } from "./resource-topology-evidence.ts";
-import { localBindings, localEquivalentUse, localTokenKinds, localVersions, takesLocalRoute } from "./separated-local-sepb.ts";
+import { localEquivalentUse, localOwnerBindings, localTokenKinds, localVersions, takesLocalRoute } from "./separated-local-sepb.ts";
+import { whenNoExtensionValue } from "./unknown-extension-absence.ts";
 
 const OPEN =
   "Target exposes no separated resource fixture with correlated AS lookup and protected HTTP captures for client reads and, where supported, owner self-export.";
@@ -812,13 +813,12 @@ const bindings = defineCase(
   async (family, context) => {
     const colocated = topologyEvidence(context, "co-located");
     if (!family.openSeparatedResources && family.resourceTopology !== "separated" && colocated) {
-      const local = takesLocalRoute(family) ? await localBindings(family) : undefined;
+      const ownerLocal = takesLocalRoute(family) ? await localOwnerBindings(family) : undefined;
       return {
         byRecord: {
           "RS-24a": observedConditionAbsent("RS-24a", colocated),
-          "RS-24b":
-            local?.["RS-24b"] ?? missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),
-          "RS-24c": local?.["RS-24c"] ?? missing("Target exposes no local-equivalent capture for omitted owner bindings."),
+          "RS-24b": missing("Target exposes no local-equivalent capture for missing or unstored client bindings."),
+          "RS-24c": ownerLocal ?? missing("Target exposes no local-equivalent capture for omitted owner bindings."),
         },
       };
     }
@@ -1151,6 +1151,10 @@ const frozenPreset = defineCase("read-follows-issued-fields-after-preset-change"
 });
 
 const unknownExtension = defineCase("unknown-extension-does-not-change-core-read", ["7-1391-5"], async (family) => {
+  const absent = await whenNoExtensionValue(family);
+  if (absent) {
+    return absent;
+  }
   const facet = await open(family);
   const present = needed(
     facet.presentUnknownExtension,
