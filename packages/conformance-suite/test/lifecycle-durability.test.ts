@@ -366,19 +366,22 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
     assert.ok(result?.outcome === "not-verified", `${id}: ${JSON.stringify(result)}`);
     assert.match(JSON.stringify(result), /digest/u, `${id}: ${JSON.stringify(result)}`);
   }
-  // The same fixture naming a product digest: the clean answers pass, and each wrong answer fails only its own record.
+  // A target-named digest is not bound to the answering server, so the clean answers still do not pass either record; each
+  // wrong answer fails only its own record.
   const wired = await outcomes(withDigest(createTarget()));
-  for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
-    assert.equal(legacyOutcomeName(wired[id]?.outcome), "pass", `${id}: ${JSON.stringify(wired[id])}`);
+  assert.equal(legacyOutcomeName(wired["P4-7"]?.outcome), "pass", JSON.stringify(wired["P4-7"]));
+  for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
+    assert.ok(wired[id]?.outcome === "not-verified", `${id}: ${JSON.stringify(wired[id])}`);
+    assert.match(JSON.stringify(wired[id]), /pinned build/u, `${id}: ${JSON.stringify(wired[id])}`);
   }
   // A retry that carries another disposition and report replaces what was retained: only S10-revocation-16 fails.
   const replaced = await outcomes(withDigest(createTarget("retry-replaces-retained-request")));
   assert.equal(legacyOutcomeName(replaced["S10-revocation-16"]?.outcome), "fail", JSON.stringify(replaced["S10-revocation-16"]));
-  assert.equal(legacyOutcomeName(replaced["S10-revocation-17"]?.outcome), "pass", JSON.stringify(replaced["S10-revocation-17"]));
+  assert.notEqual(legacyOutcomeName(replaced["S10-revocation-17"]?.outcome), "fail", JSON.stringify(replaced["S10-revocation-17"]));
   // A family ended before its disposition is recorded: only S10-revocation-17 fails.
   const early = await outcomes(withDigest(createTarget("revoke-family-before-recording-disposition")));
   assert.equal(legacyOutcomeName(early["S10-revocation-17"]?.outcome), "fail", JSON.stringify(early["S10-revocation-17"]));
-  assert.equal(legacyOutcomeName(early["S10-revocation-16"]?.outcome), "pass", JSON.stringify(early["S10-revocation-16"]));
+  assert.notEqual(legacyOutcomeName(early["S10-revocation-16"]?.outcome), "fail", JSON.stringify(early["S10-revocation-16"]));
   // Without a digest a wrong answer still fails: the provenance gate only withholds a pass.
   const earlyInProcess = await outcomes(createTarget("revoke-family-before-recording-disposition"));
   assert.equal(legacyOutcomeName(earlyInProcess["S10-revocation-17"]?.outcome), "fail");
