@@ -533,8 +533,11 @@ export function familyResultWithExchanges(result: AssertionResult, recorded: rea
   }
   if (result.outcome === "not-applicable") {
     // The exchanges a `decidingRun` marked are the ones the condition's absence rests on; others are not kept.
+    // Exchanges the result already names (the reply it read the condition from) stay beside them.
     const deciding = recorded.filter((exchange) => decidingRows.has(exchange));
-    return deciding.length > 0 ? { ...result, exchanges: deciding } : result;
+    const own = result.exchanges ?? [];
+    const added = deciding.filter((exchange) => !own.some((row) => exchangeKey(row) === exchangeKey(exchange)));
+    return added.length > 0 ? { ...result, exchanges: [...own, ...added] } : result;
   }
   if (result.outcome !== "pass" && result.outcome !== "fail") {
     return result;

@@ -266,7 +266,10 @@ const NONINTERACTIVE_CONDITION = {
  * where the answer to prompt=none (with or without a login_hint) matches an ordinary request, apart from the members the
  * product itself varies between two identical ordinary requests, and no credential was issued.
  */
-function promptNotRead(probes: NonNullable<AuthorizationPrivacyFixture["promptProbes"]>): CaseVerdict {
+function promptNotRead(
+  probes: NonNullable<AuthorizationPrivacyFixture["promptProbes"]>,
+  recorded: readonly Evidence[]
+): CaseVerdict {
   const all = probes.flatMap((probe) => [...probe.control, probe.promptNone, probe.promptNoneWithHint]);
   if (all.some(usedAdapterCorrelation)) {
     return suiteError(PRIVACY_CORRELATION_INPUT);
@@ -293,6 +296,16 @@ function promptNotRead(probes: NonNullable<AuthorizationPrivacyFixture["promptPr
       );
     }
   }
+  // The absence rests on the product's answers, so each one must be an exchange the recorder kept whole in this case.
+  const kept = recordedAnswers(all, recorded);
+  if (!kept) {
+    return notRun(
+      reason.fixture(
+        "recorded-prompt-probes",
+        "Each prompt=none and ordinary probe answer named as an exchange the suite's recorder kept whole while this case ran."
+      )
+    );
+  }
   const evidence = probes.map((probe) => ({
     source: probe.entryPoint,
     observation: `prompt=none (and with login_hint) answered HTTP ${probe.promptNone.status}/${probe.promptNoneWithHint.status} like the ordinary request (HTTP ${probe.control[0].status}) outside the members that vary between two identical ordinary requests; no credential issued.`,
@@ -317,7 +330,8 @@ function promptNotRead(probes: NonNullable<AuthorizationPrivacyFixture["promptPr
           observation: "Each answered like an ordinary request and issued no credential.",
         },
       },
-    }
+    },
+    kept.map(({ at }) => recorded[at] as Evidence)
   );
 }
 
@@ -759,10 +773,12 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       "Normal OIDC noninteractive requests without an owner session return a binding interaction error independent of eligibility or an identity hint.",
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
-      const fixture = await adapter.authorizationPrivacyFixture?.();
+      const { value: fixture, exchanges } = await withExchangeLog(
+        async () => await adapter.authorizationPrivacyFixture?.()
+      );
       const captures = fixture?.noninteractive;
       if (!captures && fixture?.promptProbes?.length) {
-        return promptNotRead(fixture.promptProbes);
+        return promptNotRead(fixture.promptProbes, exchanges);
       }
       if (!captures) {
         return notRun(

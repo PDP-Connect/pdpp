@@ -58,6 +58,8 @@ function packageCase(partial: boolean): FamilyCase<"tokens"> {
                 observation: "The metadata omits the extended access profile's package disconnect endpoint.",
               },
             ],
+            // The metadata reply itself, so the absence rests on the product's recorded answer.
+            exchanges: [discovery.evidence],
           });
         }
         if (!fixture?.issuePackage) {

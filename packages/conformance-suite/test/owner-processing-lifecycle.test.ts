@@ -107,6 +107,13 @@ test("an empty processing advertisement distinguishes conditional, mixed, and un
         assert.equal(result.outcome, "not-applicable", JSON.stringify(result));
         assert.ok([1650, 1652, 2553].includes(result.condition.coreLine));
     }
+    // Every absence rests on the issuer's metadata reply, kept with the verdict.
+    if (result.outcome === "not-applicable") {
+      assert.ok(
+        (result.exchanges ?? []).some(({ request, response }) => request.url.includes("oauth-authorization-server") && response.status === 200),
+        JSON.stringify(result)
+      );
+    }
   }
 });
 

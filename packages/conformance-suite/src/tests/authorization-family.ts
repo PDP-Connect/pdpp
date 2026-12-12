@@ -418,7 +418,8 @@ async function pushedAnswer(response: Response): Promise<PushedAnswer> {
  * checks to the authorization endpoint (RFC 9126 §2.1), so 201 and an error both conform.
  */
 const pushedRequestBinding = defineAuthorizationCase(["6.12-25"], "pushed-request-binding-answers", async (family) => {
-  const client = await oauth(family);
+  // `oauth` reads only the issuer's metadata now; that reply decides whether a pushed-request endpoint exists.
+  const client = await decidingRun(() => oauth(family));
   const source = "OAuth pushed authorization request endpoint (POST)";
   if (!client.pushedRequests) {
     const { trigger } = requirementRecord("6.12-25");
@@ -473,7 +474,8 @@ const publicRegistration = defineAuthorizationCase(
   ["6.R1041-1"],
   "public-client-discovery-matches-registration-inventory",
   async (family) => {
-    const response = await family.request(new Request(family.metadataUrl));
+    // The discovery reply decides whether the duty applies, so it is kept as a deciding exchange.
+    const response = await decidingRun(() => family.request(new Request(family.metadataUrl)));
     requireDecision(response.status === 200, "The issuer's public RFC 8414 discovery reply");
     const document = record(await response.json().catch(() => undefined));
     const issuer = typeof document.issuer === "string" ? URL.parse(document.issuer) : null;

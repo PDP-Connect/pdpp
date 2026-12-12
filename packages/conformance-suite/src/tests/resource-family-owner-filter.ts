@@ -180,6 +180,8 @@ export const OWNER_FILTER_CASE = {
                         observation: `query.range_filters declares no range operator for the field ${field}.`,
                       },
                     ] as const,
+                    // The owner stream metadata reply the absence was read from.
+                    exchanges: [metadata.evidence],
                   },
           },
         };

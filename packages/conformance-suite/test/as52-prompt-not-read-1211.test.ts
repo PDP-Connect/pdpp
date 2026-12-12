@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AuthorizationPrivacyFixture, AuthorizationPrivacyTranscript } from "../src/harness/adapter.ts";
+import { recordProductExchange, withExchangeLog } from "../src/harness/case-exchanges.ts";
 import type { CaseContext } from "../src/harness/runner.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
@@ -43,9 +44,36 @@ const probe = (
   promptNoneWithHint: overrides.hint ?? login("d"),
 });
 
-const run = (promptProbes?: AuthorizationPrivacyFixture["promptProbes"]) =>
+type Probes = NonNullable<AuthorizationPrivacyFixture["promptProbes"]>;
+
+/**
+ * The fixture as a kit takes it inside the case: each probe answer is sent, recorded, and names its exchange. With
+ * `unrecorded`, the answers come back named but nothing was recorded, so only the adapter's account remains.
+ */
+const take = (promptProbes: Probes | undefined, unrecorded = false) => async () => {
+  if (!promptProbes) {
+    return {};
+  }
+  let sent = 0;
+  const send = (answer: AuthorizationPrivacyTranscript): AuthorizationPrivacyTranscript => {
+    sent += 1;
+    const url = `https://as.example/authorize?probe=${sent}`;
+    if (!unrecorded) {
+      recordProductExchange({ method: "GET", url, status: answer.status, headers: answer.headers, body: "" });
+    }
+    return { ...answer, recorded: { method: "GET", url } };
+  };
+  return {
+    promptProbes: promptProbes.map((probe) => {
+      const control = [send(probe.control[0]), send(probe.control[1])] as const;
+      return { ...probe, control, promptNone: send(probe.promptNone), promptNoneWithHint: send(probe.promptNoneWithHint) };
+    }),
+  };
+};
+
+const run = (promptProbes?: Probes, unrecorded = false) =>
   scenario.run({
-    adapter: { authorizationPrivacyFixture: () => Promise.resolve(promptProbes ? { promptProbes } : {}) },
+    adapter: { authorizationPrivacyFixture: take(promptProbes, unrecorded) },
   } as unknown as CaseContext);
 
 test("prompt=none answered like an ordinary request, no credential: not applicable under Core 1234 with one row per entry point", async () => {
@@ -54,6 +82,16 @@ test("prompt=none answered like an ordinary request, no credential: not applicab
   const { applicability } = verdict as unknown as { applicability?: { condition: { coreLine: number }; evidence: readonly unknown[] } };
   assert.equal(applicability?.condition.coreLine, 1234);
   assert.equal(applicability?.evidence.length, 2);
+  // Each probe answer the absence rests on is cited as the exchange the recorder kept, four per entry point.
+  const cited = (verdict as { evidence?: readonly { request: { url: string }; wire?: unknown }[] }).evidence ?? [];
+  assert.equal(cited.length, 8);
+  assert.ok(cited.every((row) => row.wire !== undefined));
+});
+
+test("prompt=none probes the recorder did not keep leave the absence unobserved: not run, never not applicable", async () => {
+  const { value: verdict } = await withExchangeLog(() => run([probe("account /pdpp/authorize")], true));
+  assert.equal(verdict.outcome, "not-run");
+  assert.match(JSON.stringify(verdict), /recorded-prompt-probes/u);
 });
 
 test("a credential for prompt=none without an owner session fails", async () => {
