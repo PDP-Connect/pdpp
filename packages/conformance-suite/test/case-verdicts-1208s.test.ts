@@ -339,11 +339,11 @@ test("the earlier-consent case is not decided from earlier steps that carry no c
   const caseId = "7.2-13/authorization-family-earlier-consent-text-retained";
   const run = async (wrap?: (family: Family) => Family) =>
     Object.values(await authorization(caseId, wrap)).map((result) => outcome(result));
-  assert.deepEqual(await run(), ["pass"]);
+  assert.deepEqual(await run(), ["pass", "pass"]);
   const without = withoutReviewInputs((review) => ({
     earlierSteps: review.earlierSteps?.map(({ page: _page, ...step }) => step),
   }));
-  assert.deepEqual(await run(without), ["not-verified"]);
+  assert.deepEqual(await run(without), ["not-verified", "not-verified"]);
 });
 
 test("a review whose stream rows state no required_fields leaves AS-51b and AS-51c unobserved, never failed or passed", async () => {
