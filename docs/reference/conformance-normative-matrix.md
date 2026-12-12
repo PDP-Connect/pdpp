@@ -50,7 +50,7 @@ Clauses enumerated: **792**.
 | Without a case · deployment-review | **30** |
 | Without a case · mixed-evidence | **1** |
 
-These counts partition the MUST inventory. Of the clauses with deployment cases, **463** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
+These counts partition the MUST inventory. Of the clauses with deployment cases, **462** have explicit limits on what those cases establish. Source and publisher checks produce separate receipts. Each implementation result also depends on its role, scope, observed behavior and applicable review.
 
 ### What each role can demonstrate
 
@@ -59,7 +59,7 @@ These are plan counts before a target runs. Each row includes conditional clause
 | Core role | MUST clauses | Fully mapped to cases | Partly mapped to cases | No case for this role |
 | --- | ---: | ---: | ---: | ---: |
 | authorization-server | 374 | 113 | 236 | 25 |
-| resource-server | 201 | 27 | 165 | 9 |
+| resource-server | 201 | 28 | 164 | 9 |
 | client | 132 | 44 | 86 | 2 |
 
 | Level | Clauses |
@@ -1950,7 +1950,7 @@ reports.
 | `4.7-30` | 470 | MUST | review-only | — | The obligation binds a profile, a registry or an evidence mechanism that Core leaves to a companion document, so no Core wire behavior exists to observe. | [evidence-profile-text](#evidence-profile-text) |
 | `4.8-1` | 513 | SHOULD | declaration-static | — | — | — |
 | `4.10-1` | 566 | MUST | black-box-http | `RS-1/blob-ref-mime-type-valid` | resource-server · sample. Same media-type validity check on other records; registry lookup is a stricter instance of the same check.<br>The value lives in a record's `data.blob_ref`, so the case reads served records for the blob fixture's grant. It judges media-type STRUCTURE only: a registered top-level type or a well-formed `x-` token, a `/`, and a subtype made of RFC 6838 restricted-name characters (parameters are not validated). It does not consult the live IANA registry, so a well-formed but unregistered subtype passes, and it observes only the records that fixture exposes. A `mime_type` that is present but not a string fails; a `blob_ref` with no `mime_type` skips. No Section 9 item covers it, so `requirementIds` stays empty; the case is filed under RS-1 because the blob fixture is its surface. | [blob-media-type](#blob-media-type) |
-| `4.11-1` | 589 | MUST | black-box-http | `RS-2/lookup-under-independent-stream-grants`<br>`RS-23/client-resource-ref-resolves-or-redacts-in-place` | resource-server · sample. Same constraint check for other instance, resource, time and key variants.<br>Covers same-source detail references for adapter-supplied restricted grant variants. Seed one allowed target and vary instance, resource, time and key access individually for complete coverage. | [cross-stream-read](#cross-stream-read) |
+| `4.11-1` | 589 | MUST | black-box-http | `RS-2/lookup-under-independent-stream-grants`<br>`RS-23/client-resource-ref-resolves-or-redacts-in-place` | Itemized by axis: the RS-23 case passes only when restricted grants cover instance, resources, time and target-key access, and otherwise names the axes not measured. | — |
 | `4.11-2` | 589 | MUST | black-box-http | `RS-23/owner-scope-controls-target-resolution-without-client-grant` | resource-server · statement. Internal grant synthesis is not visible in an exchange; the implementer must state the owner-scope authorization path.<br>Compares an allowed owner scope with one excluding the target, with direct readbacks for both. Each scope dimension and internal grant synthesis require separate deployment observations. | [cross-stream-read](#cross-stream-read) |
 | `4.11-3` | 599 | MUST | client-capture | `4.11-3/accepts-redacted-reference-in-place` | client · distinct. The automatic read path does not observe an application explicitly attempting to follow the redacted reference.<br>Observes acceptance and automatic target reads on a top-level reference in a list result. Explicit follow actions, other placements and detail reads remain unobserved. | [cross-stream-read](#cross-stream-read) |
 | `4.11-4` | 601 | MUST | black-box-http | `RS-23/redacted-reference-redelivered-after-target-deletion` | resource-server · sample. Same per-horizon reference check in owner contexts.<br>Shows client horizon and post-first-page deletion behavior for one target. Owner and other authorization constraints require separate fixtures. | [cross-stream-sync-history](#cross-stream-sync-history) |
@@ -2486,7 +2486,6 @@ own evidence record and leaves the automated result unchanged.
 
 **Applicability evidence.** Record source and target grants and whether the deployment delivers or consumes resource_ref values.
 
-- [`4.11-1` (line 589)](../../packages/conformance-suite/spec/spec-core.md#cross-stream-references-resourceref) — resource-server (the condition the clause states holds)
 - [`4.11-2` (line 589)](../../packages/conformance-suite/spec/spec-core.md#cross-stream-references-resourceref) — resource-server (the condition the clause states holds)
 - [`4.11-3` (line 599)](../../packages/conformance-suite/spec/spec-core.md#cross-stream-references-resourceref) — client
 

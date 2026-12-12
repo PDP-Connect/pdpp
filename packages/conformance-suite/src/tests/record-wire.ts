@@ -16,6 +16,9 @@ import { INPUT, reason } from "../report/verdict.ts";
 
 type JsonObject = Record<string, unknown>;
 
+/** Core 589: the target must pass the grant's instance, resources, time and key-field constraints. */
+const TARGET_CONSTRAINT_AXES = ["instance", "resources", "time", "key"] as const;
+
 export function object(value: unknown): JsonObject | undefined {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : undefined;
 }
@@ -350,6 +353,18 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
             evidence
           );
         }
+      }
+      // Core 589 names four constraints a target must pass; one measured axis does not stand in for the others.
+      const measured = new Set(restricted.map((leg) => leg.constraint));
+      const missing = TARGET_CONSTRAINT_AXES.filter((axis) => !measured.has(axis));
+      if (missing.length) {
+        return notRun(
+          reason.fixture(
+            "restricted-target-axes",
+            `Measured: ${TARGET_CONSTRAINT_AXES.filter((axis) => measured.has(axis)).join(", ") || "none"}. Supply a restricted grant for each of: ${missing.join(", ")}.`
+          ),
+          evidence
+        );
       }
       return pass(evidence);
     },

@@ -2062,7 +2062,11 @@ describe("Core record evidence, references and freshness wire controls", () => {
       referring: { stream, id: row.id, field: "link" },
       target,
       allowed: { grant: grant("allow"), referringInstanceId: instance },
-      restricted: [{ grant: grant("restricted"), referringInstanceId: "restricted-instance", constraint: "time" }],
+      restricted: (["instance", "resources", "time", "key"] as const).map((constraint) => ({
+        grant: grant("restricted"),
+        referringInstanceId: "restricted-instance",
+        constraint,
+      })),
     };
     const base = { source_id: target.sourceId, stream: target.stream };
     const resolved = { ...base, record_id: target.recordId, instance_id: instance };
@@ -2088,6 +2092,24 @@ describe("Core record evidence, references and freshness wire controls", () => {
       );
       assert.equal(legacyOutcomeName(result.outcome), expected, legacyDetail(result));
     }
+    // Core 589: one restricted axis does not stand in for the instance, resources and key constraints.
+    const timeOnly = { ...fixture, restricted: fixture.restricted.filter((leg) => leg.constraint === "time") };
+    const partial = await runWireFixture(
+      "RS-23/client-resource-ref-resolves-or-redacts-in-place",
+      (url, token) => {
+        if (url.pathname.startsWith("/v1/streams/target/")) {
+          return { id: JSON.stringify(target.recordId), instance_id: instance };
+        }
+        return {
+          ...row,
+          instance_id: url.searchParams.get("instance_id"),
+          data: { ...row.data, link: token === "Bearer allow" ? resolved : { ...base, redacted: true } },
+        };
+      },
+      { resourceReferenceFixture: () => Promise.resolve(timeOnly) }
+    );
+    assert.equal(legacyOutcomeName(partial.outcome), "not-verified", legacyDetail(partial));
+    assert.match(legacyDetail(partial), /Measured: time\. Supply a restricted grant for each of: instance, resources, key\./);
   });
 
   it("distinguishes an unavailable frozen-required value and a stored null over both read paths", async () => {

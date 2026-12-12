@@ -1598,15 +1598,9 @@ const SECTION_4: readonly ClauseEntry[] = [
     specAnchor: "#cross-stream-references-resourceref",
     applicability: "the condition the clause states holds",
     observable: "black-box-http",
-    partial: {
-      "resource-server": {
-        scope: "sample",
-        reason: "Same constraint check for other instance, resource, time and key variants.",
-      },
-    },
     caseIds: ["RS-2/lookup-under-independent-stream-grants", "RS-23/client-resource-ref-resolves-or-redacts-in-place"],
     gapNote:
-      "Covers same-source detail references for adapter-supplied restricted grant variants. Seed one allowed target and vary instance, resource, time and key access individually for complete coverage.",
+      "Itemized by axis: the RS-23 case passes only when restricted grants cover instance, resources, time and target-key access, and otherwise names the axes not measured.",
   },
   {
     clauseId: "4.11-2",
