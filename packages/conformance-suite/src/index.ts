@@ -331,6 +331,14 @@ export type {
   SlotAttestation,
 } from "./report/attestation.ts";
 export { ed25519Verifier, screenAttestations, statementSha256 } from "./report/attestation.ts";
+export type { MigratedAssessment, MigratedRow } from "./report/legacy-import.ts";
+export {
+  assertNoDrops,
+  importLegacyAssessment,
+  LegacyImportError,
+  renderMigratedMarkdown,
+  renderMigratedText,
+} from "./report/legacy-import.ts";
 export { renderMarkdown } from "./report/markdown.ts";
 export type { AssessmentPlan, PlannedRecord } from "./report/plan.ts";
 export { assessPlan, buildAssessmentPlan, legacyAssertionResults } from "./report/plan.ts";
@@ -455,6 +463,7 @@ export {
   SOURCE_DECLARATION_STATEMENT_DUTIES,
   SOURCE_SIGNED_STATEMENT_DUTIES,
 } from "./source/family-statements.ts";
+export { ALL_CASES, assessFamilies, coveredRequirementIds, runAssessedSuite, runSuite, SUITE } from "./suite.ts";
 export { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "./tests/authorization-family.ts";
 /** The authorization-family case helpers a target's own tests drive its family with. */
 export {
