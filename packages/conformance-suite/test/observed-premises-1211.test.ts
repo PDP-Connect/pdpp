@@ -300,14 +300,20 @@ test("6.12-15: a final answer no recorded request delivered to the client's call
 
 test("6.12-15: a captured explanation absent from every recorded client answer passes", async () => {
   const { fixture, exchanges } = await privacyRun();
-  assert.equal(explanationWithheld(fixture, exchanges).outcome, "pass");
+  assert.equal(explanationWithheld(fixture, exchanges, new Set([origin])).outcome, "pass");
+});
+
+test("6.12-15: a callback sent by an answer from an origin the server's metadata does not name stays Not run", async () => {
+  const { fixture, exchanges } = await privacyRun();
+  assert.equal(explanationWithheld(fixture, exchanges, new Set(["http://authorization.invalid"])).outcome, "not-run");
+  assert.equal(explanationWithheld(fixture, exchanges).outcome, "not-run", "no metadata-named origin, nothing counts");
 });
 
 test("6.12-15: the explanation in the server's redirect fails, though the adapter's transcript shows a clean callback", async () => {
   deniedQuery = `error=access_denied&state=synthetic-state&${new URLSearchParams({ error_description: explained.text })}`;
   try {
     const { fixture, exchanges } = await privacyRun();
-    assert.equal(explanationWithheld(fixture, exchanges).outcome, "fail");
+    assert.equal(explanationWithheld(fixture, exchanges, new Set([origin])).outcome, "fail");
   } finally {
     deniedQuery = "error=access_denied&state=synthetic-state";
   }
@@ -317,7 +323,7 @@ test("6.12-15: the explanation in a header of the client's answer fails, though 
   openHeader = { "x-reason": explained.text };
   try {
     const { fixture, exchanges } = await privacyRun();
-    assert.equal(explanationWithheld(fixture, exchanges).outcome, "fail");
+    assert.equal(explanationWithheld(fixture, exchanges, new Set([origin])).outcome, "fail");
   } finally {
     openHeader = {};
   }

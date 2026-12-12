@@ -179,7 +179,7 @@ export function capturedExchangeEvidence(exchange: CapturedExchange | null | und
   if (redacted === REDACTED) {
     return;
   }
-  return {
+  const evidence: Evidence = {
     request: { method: sent.method.toUpperCase(), url: redacted, headers: captureHeaderNames(sent.headerNames) },
     response: {
       status: exchange.status,
@@ -189,6 +189,11 @@ export function capturedExchangeEvidence(exchange: CapturedExchange | null | und
       body: capturedBodyShape(exchange.body),
     },
   };
+  // The URL as sent stays readable to the suite (`requestUrlOnWire`), as for `request()`; the evidence keeps the redacted one.
+  if (url) {
+    observedRequestUrls.set(evidence, url.href);
+  }
+  return evidence;
 }
 
 /**
