@@ -52,7 +52,9 @@ const PATTERN_3 = /rendered final owner review.*\(target\)/u;
 const PATTERN_4 = /time explanation of the final owner review.*\(target\)/u;
 const PATTERN_5 = /sampled ISO or unambiguous English wording.*\(target\)/u;
 const PATTERN_6 = /omits a field the unprojected read carries/u;
-const PATTERN_8 = /A valid control the target accepts: the target refused valid control 7 \(of 8\).*\(target\)/u;
+// Three typed-time-bounds controls on each of two entry points since 10ddb4020c took the leap-second control out; the
+// untimed control is the last.
+const PATTERN_8 = /A valid control the target accepts: the target refused valid control 5 \(of 6\).*\(target\)/u;
 
 const authorizationCase = (caseId: string) => {
   const found = AUTHORIZATION_CASES.find((testCase) => testCase.caseId === caseId);
@@ -786,7 +788,8 @@ test("8.12-7 is Not verified, not passed, when the target declares no query powe
   }
 });
 
-const EXPIRED_SESSION = /410 cursor_expired, which Core allows/u;
+// Since 7e3535bdf0 a leg is left open only after a fresh second attempt also met the expiry.
+const EXPIRED_SESSION = /410 cursor_expired on a first attempt and again on a fresh one \(Core 321 and 2599 allow it\)/u;
 
 test("a continuation page expired with 410 cursor_expired leaves the horizon records Not verified, not failed", async () => {
   const results = await resourceResults("8.L2255a/resumed-sync-freezes-writes-and-tracks-deletions", {
