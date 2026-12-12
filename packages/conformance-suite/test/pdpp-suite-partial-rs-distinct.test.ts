@@ -233,6 +233,43 @@ test("a conflict word that is not this record's report decides nothing, and a re
   assert.equal((await verdicts(answer({ conflicts: [{ key: "k-other" }] })))[0], "fail", "another record's conflict");
 });
 
+test("a conflict value that may name another record decides nothing, and this record's own id does not unbind it", async () => {
+  const answer = (body: object, headers: Record<string, string> = {}) =>
+    fixture(undefined, (capture) => {
+      const reply = exchange("POST", INGEST, 200, JSON.stringify(body), write(DIFFERING));
+      capture.producer = { ...reply, response: { ...reply.response, headers } };
+    });
+  const accepted = { results: [{ index: 0, outcome: "accepted" }] };
+  for (const [label, adapter] of [
+    ["another key as the value", answer({ append_only_conflict: "k-other" })],
+    ["another key in a header", answer(accepted, { "x-append-only-conflict": "k-other" })],
+    ["a list of nulls", answer({ conflicts: [null] })],
+  ] as const) {
+    // biome-ignore lint/performance/noAwaitInLoops: each answer gets an independent fixture.
+    assert.equal((await verdicts(adapter))[0], "not-verified", label);
+  }
+  assert.equal(
+    (await verdicts(answer({ results: [{ key: KEY, id: "rec_123", conflict: true }] })))[0],
+    "pass",
+    "a result entry with its own id"
+  );
+  const ownerShows = fixture("owner", (capture) => {
+    const url = `${ORIGIN}/v1/streams/operator_append/records`;
+    capture.before = [exchange("GET", url, 200, JSON.stringify({ data: [{ key: KEY, id: "rec_123", data: FIRST }] }))];
+    capture.after = [
+      exchange("GET", url, 200, JSON.stringify({ data: [{ key: KEY, id: "rec_123", data: FIRST, conflict: true }] })),
+    ];
+  });
+  assert.equal((await verdicts(ownerShows))[1], "pass", "an owner view with its own id");
+  const recordUrl = `${ORIGIN}/v1/streams/operator_append/records/${KEY}`;
+  const headerShows = fixture("owner", (capture) => {
+    capture.before = [exchange("GET", recordUrl, 200, JSON.stringify({ data: FIRST }))];
+    const read = exchange("GET", recordUrl, 200, JSON.stringify({ data: FIRST }));
+    capture.after = [{ ...read, response: { ...read.response, headers: { "x-append-only-conflict": "true" } } }];
+  });
+  assert.equal((await verdicts(headerShows))[1], "pass", "a conflict header on the record's own route");
+});
+
 test("a first write accepted with no body still ties the writes", async () => {
   const noContent = fixture(undefined, (capture) => {
     capture.first = exchange("POST", INGEST, 204, "", write(FIRST));

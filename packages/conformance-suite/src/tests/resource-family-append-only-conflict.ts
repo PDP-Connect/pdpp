@@ -106,8 +106,14 @@ function naming(text: string): Naming {
   return at.every(negated) ? "negated" : "affirmed";
 }
 
-/** The record a JSON object names by its own `key`, `record_key` or `id`, or by an `index` other than 0. */
+/**
+ * Whether a JSON object names another record: its `key` or `record_key` is another key, or, with neither naming this
+ * record, its `id` is another string or its `index` is not 0. An object keyed to this record may carry its own `id`.
+ */
 function namesOther(value: JsonObject, key: string): boolean {
+  if (value.key === key || value.record_key === key) {
+    return false;
+  }
   const ids = [value.key, value.record_key, value.id].filter((id): id is string => typeof id === "string");
   const { index } = value;
   const otherIndex = (typeof index === "number" || typeof index === "string") && String(index) !== "0";
@@ -126,29 +132,50 @@ interface Reading {
 }
 const emptyReading = (): Reading => ({ affirm: [], deny: [], ambiguous: [] });
 
-/** Whether a conflict-named member's value says a conflict exists; a list or object naming only other records does not. */
-function truthy(value: unknown, key: string): boolean {
-  if (typeof value === "string") {
-    return !FALSY_TEXT.has(value.trim().toLowerCase());
+type Setting = "set" | "unset" | "unclear";
+
+/**
+ * Whether a conflict-named member's value says a conflict exists for this record. Text counts when it is a flag word,
+ * this record's key, or a conflict code; any other text may name another record, so it is unclear. A list counts by
+ * its entries, and a list or object naming only other records says no.
+ */
+function setting(value: unknown, key: string): Setting {
+  if (value === true) {
+    return "set";
+  }
+  if (value === false || value === null || value === undefined) {
+    return "unset";
   }
   if (typeof value === "number") {
-    return value > 0;
+    return value > 0 ? "set" : "unset";
+  }
+  if (typeof value === "string") {
+    const text = value.trim().toLowerCase();
+    if (FALSY_TEXT.has(text)) {
+      return "unset";
+    }
+    return text === "true" || text === "yes" || value === key || naming(value) === "affirmed" ? "set" : "unclear";
   }
   if (Array.isArray(value)) {
-    return value.some((item) => !(isObject(item) && namesOther(item, key)));
+    const entries = value.map((item): Setting => (item === null ? "unclear" : setting(item, key)));
+    return (["set", "unclear"] as const).find((found) => entries.includes(found)) ?? "unset";
   }
   if (isObject(value)) {
-    return Object.keys(value).length > 0 && !namesOther(value, key);
+    return Object.keys(value).length > 0 && !namesOther(value, key) ? "set" : "unset";
   }
-  return value === true;
+  return "unclear";
 }
 
 /** What a member or header named for a conflict says, by whether its value is set. */
-function namedKind(named: Exclude<Naming, "none">, set: boolean): keyof Reading {
-  if (named === "affirmed") {
-    return set ? "affirm" : "deny";
+function namedKind(named: Exclude<Naming, "none">, set: Setting | true): keyof Reading {
+  if (set === "unclear") {
+    return "ambiguous";
   }
-  return set ? "deny" : "ambiguous";
+  const on = set === true || set === "set";
+  if (named === "affirmed") {
+    return on ? "affirm" : "deny";
+  }
+  return on ? "deny" : "ambiguous";
 }
 
 /** What a string says: a code-like one counts by its words; prose that mentions a conflict is ambiguous. */
@@ -196,7 +223,7 @@ function readConflict(value: unknown, key: string, bound = true, path = "", into
     if (named === "none") {
       readConflict(member, key, bound, at, into);
     } else {
-      note(namedKind(named, truthy(member, key)), at);
+      note(namedKind(named, setting(member, key)), at);
     }
   }
   return into;
@@ -209,7 +236,7 @@ function readHeaders(reply: Evidence, key: string): Reading {
   for (const [name, value] of Object.entries(headers)) {
     const named = naming(name);
     if (named !== "none") {
-      into[namedKind(named, truthy(value, key))].push(`header ${name}`);
+      into[namedKind(named, setting(value, key))].push(`header ${name}`);
     } else if (naming(value) !== "none") {
       into.ambiguous.push(`header ${name}`);
     }
@@ -388,6 +415,8 @@ interface OwnerRead {
   readonly read: Evidence;
   /** The views of this record, or undefined when the read is not a decodable 200. */
   readonly views?: readonly JsonObject[];
+  /** A conflict header on this record's own route that reports it. */
+  readonly headerShows?: string;
   readonly loose: Set<string>;
 }
 
@@ -397,7 +426,19 @@ function decodeRead(read: Evidence, key: string): OwnerRead {
     return { read, loose: new Set() };
   }
   const views = recordViews(body, read.request.url, key);
-  return { read, views, loose: looseConflictWords(body, views) };
+  const loose = looseConflictWords(body, views);
+  // A header binds to this record only on the record's own route; elsewhere it is wording the suite cannot tie to it.
+  const last = URL.parse(read.request.url)?.pathname.split("/").at(-1);
+  const recordRoute = last !== undefined && decodeURIComponent(last) === key;
+  const headers = readHeaders(read, key);
+  const named = [...headers.affirm, ...headers.deny, ...headers.ambiguous];
+  if (recordRoute && headers.affirm.length > 0 && headers.deny.length === 0) {
+    return { read, views, loose, headerShows: `this record's conflict reported at ${headers.affirm.join(", ")}` };
+  }
+  for (const name of recordRoute ? headers.ambiguous : named) {
+    loose.add(name);
+  }
+  return { read, views, loose };
 }
 
 /**
@@ -453,7 +494,10 @@ function ownerVisibility(captured: Captured, fixture: ConflictFixture): Assertio
   );
   const producerCite = cite("Same-key differing write", producer);
   for (const pair of pairs) {
-    const shown = pair.before.views && pair.after.views?.map(shows).find((text) => text !== undefined);
+    const shown =
+      pair.before.views &&
+      !pair.before.headerShows &&
+      (pair.after.headerShows ?? pair.after.views?.map(shows).find((text) => text !== undefined));
     if (shown) {
       return decide(
         true,
