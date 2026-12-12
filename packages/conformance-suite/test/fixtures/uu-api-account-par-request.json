@@ -1,0 +1,51 @@
+{
+  "body": {
+    "client_id": "uu-api-conformance-client",
+    "redirect_uri": "http://127.0.0.1:46435/app/connect/callback",
+    "state": "GQ6iZV8D425d-mgDGmi--AH2X6ANSrAsvE-rhM9TM6M",
+    "client_display": {
+      "name": "Conformance App"
+    },
+    "requests": [
+      {
+        "source_id": "https://registry.pdpp.dev/sources/amazon",
+        "authorization_details": [
+          {
+            "type": "https://pdpp.dev/data-access",
+            "source": {
+              "id": "https://registry.pdpp.dev/sources/amazon"
+            },
+            "purpose_code": "https://pdpp.dev/purpose/export",
+            "access_mode": "continuous",
+            "streams": [
+              {
+                "name": "orders",
+                "fields": [
+                  "id",
+                  "order_date"
+                ],
+                "necessity": "required"
+              }
+            ]
+          }
+        ],
+        "code_challenge": "szdBVawdt1eKBm2nN6kF8q6QkSQiVPtNIedumzoi7tk",
+        "code_challenge_method": "S256"
+      }
+    ]
+  },
+  "bodyExcerpt": "{\"client_id\":\"uu-api-conformance-client\",\"redirect_uri\":\"http://127.0.0.1:46435/app/connect/callback\",\"state\":\"GQ6iZV8D425d-mgDGmi--AH2X6ANSrAsvE-rhM9TM6M\",\"client_display\":{\"name\":\"Conformance App\"},\"requests\":[{\"source_id\":\"https://registry.pdpp.dev/sources/amazon\",\"authorization_details\":[{\"type\":\"https://pdpp.dev/data-access\",\"source\":{\"id\":\"https://registry.pdpp.dev/sources/amazon\"},\"purpose_code\":\"https://pdpp.dev/purpose/export\",\"access_mode\":\"continuous\",\"streams\":[{\"name\":\"orders\",\"fields\":[\"id\",\"order_date\"],\"necessity\":\"required\"}]}],\"code_challenge\":\"szdBVawdt1eKBm2nN6kF8q6QkSQiVPtNIedumzoi7tk\",\"code_challenge_method\":\"S256\"}]}",
+  "bodyBytes": 647,
+  "bodySha256": "c10b0b5e34f4f0398a3ae4c5db7396c3d72beb7c8fbc99199807a425c9acfd50",
+  "headers": {
+    "host": "127.0.0.1:32931",
+    "content-type": "application/json",
+    "accept": "application/json"
+  },
+  "method": "POST",
+  "path": "/api/pdpp/par",
+  "query": {},
+  "queryString": "",
+  "responseStatus": 404,
+  "responseVersion": "absent"
+}

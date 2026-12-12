@@ -51,6 +51,8 @@ const STAND_IN_OWNER = {
 } as const;
 const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
 const MAX_REQUEST_LOG_ENTRIES = 4096;
+/** How much of each request body the peer keeps as an excerpt. The digest covers the whole body. */
+export const BODY_EXCERPT_CHARS = 2048;
 const BEARER = /^Bearer (?<token>[^\s]+)$/iu;
 
 /** Controlled RFC 9728 discovery for the resource this fixture serves. */
@@ -92,6 +94,12 @@ export interface ClientRequest {
   readonly queryString?: string;
   /** Request body as received, retaining repeated form keys in order. */
   readonly rawBody?: string;
+  /** Byte length of the request body as received. Absent when the request had no body. */
+  readonly bodyBytes?: number;
+  /** SHA-256 (hex) of the request body bytes as received. Absent when the request had no body. */
+  readonly bodySha256?: string;
+  /** The first {@link BODY_EXCERPT_CHARS} characters of the body as received, before any redaction. Private to the harness. */
+  readonly bodyExcerpt?: string;
   /** Milliseconds on the suite's monotonic clock when the peer received this request. */
   readonly receivedAtMs?: number;
   /** Milliseconds on the same clock when the peer finished writing the response. */
@@ -940,6 +948,9 @@ async function readBody(request: IncomingMessage): Promise<{
   readonly value: unknown;
   readonly captured: unknown;
   readonly rawBody?: string;
+  readonly bodyBytes?: number;
+  readonly bodySha256?: string;
+  readonly bodyExcerpt?: string;
   readonly tooLarge?: true;
 }> {
   const chunks: Buffer[] = [];
@@ -957,16 +968,22 @@ async function readBody(request: IncomingMessage): Promise<{
   if (chunks.length === 0) {
     return { value: undefined, captured: undefined };
   }
-  const text = Buffer.concat(chunks).toString("utf8");
+  const whole = Buffer.concat(chunks);
+  const text = whole.toString("utf8");
+  const received = {
+    bodyBytes: whole.length,
+    bodyExcerpt: text.slice(0, BODY_EXCERPT_CHARS),
+    bodySha256: createHash("sha256").update(whole).digest("hex"),
+  };
   const mediaType = request.headers["content-type"]?.split(";")[0]?.trim().toLowerCase();
   if (mediaType === "application/x-www-form-urlencoded") {
-    return { value: text, captured: Object.fromEntries(new URLSearchParams(text)), rawBody: text };
+    return { ...received, value: text, captured: Object.fromEntries(new URLSearchParams(text)), rawBody: text };
   }
   try {
     const parsed = JSON.parse(text);
-    return { value: parsed, captured: parsed };
+    return { ...received, value: parsed, captured: parsed };
   } catch {
-    return { value: text, captured: text };
+    return { ...received, value: text, captured: text };
   }
 }
 
@@ -1161,6 +1178,9 @@ async function startFixture(
       query: queryValues(url),
       queryString: url.search,
       ...(exchange.rawBody === undefined ? {} : { rawBody: exchange.rawBody }),
+      ...(exchange.bodySha256 === undefined
+        ? {}
+        : { bodyBytes: exchange.bodyBytes, bodyExcerpt: exchange.bodyExcerpt, bodySha256: exchange.bodySha256 }),
       receivedAtMs: performance.now(),
       versionFieldLines: fieldLines(request.rawHeaders, "pdpp-version"),
       versionInTrailer: fieldLines(request.rawTrailers, "pdpp-version") > 0,

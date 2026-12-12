@@ -13,6 +13,11 @@ import { captureClientSessions, registerCapturedClientSession } from "../harness
 import { FIXTURE_AS_PATHS } from "../harness/client-oauth.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import {
+  isUnrecognisedAuthorizationAttempt,
+  peerRequestsEvidence,
+  unrecognisedAttemptReason,
+} from "../harness/unrecognised-authorization-attempt.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { CLIENT_AUTHORIZATION_RESULT_CASES } from "./client-authorization-results.ts";
 import { CLIENT_CORE_OPERATION_CASES } from "./client-core-operations.ts";
@@ -1253,6 +1258,31 @@ const CLIENT_CASE_LIST: readonly ConformanceCase[] = [
  * injection still fails on the case's own oracle. A Pass resting on no
  * completed captured exchange is not verified, naming that missing input.
  */
+/**
+ * A case that could not run because the client's authorization attempt was not a request the peer recognises: say what
+ * the client sent. Only a verdict that already could not decide is replaced; a Fail, a Pass and a Warning stand.
+ */
+function unrecognisedAttemptVerdict(
+  verdict: CaseVerdict,
+  sessions: Parameters<typeof capturedExchangeEvidence>[0]
+): CaseVerdict | undefined {
+  const undecided =
+    verdict.outcome === "inconclusive" ||
+    (verdict.outcome === "not-run" && !verdict.reason.code.startsWith("blocked-by:"));
+  if (!undecided) {
+    return undefined;
+  }
+  const logs = sessions.map((session) => session.requests());
+  const attempts = logs.flat().filter(isUnrecognisedAuthorizationAttempt);
+  if (!attempts.length) {
+    return undefined;
+  }
+  return notRun(
+    reason.input("authorization-request-at-advertised-endpoint", unrecognisedAttemptReason(attempts)),
+    peerRequestsEvidence(logs.filter((log) => log.length))
+  );
+}
+
 function withCapturedEvidence(testCase: ConformanceCase): ConformanceCase {
   return {
     ...testCase,
@@ -1265,6 +1295,10 @@ function withCapturedEvidence(testCase: ConformanceCase): ConformanceCase {
         }
         return await testCase.run(context);
       });
+      const unrecognised = unrecognisedAttemptVerdict(verdict, sessions);
+      if (unrecognised) {
+        return unrecognised;
+      }
       if (verdict.outcome !== "pass" || verdict.evidence?.length) {
         return verdict;
       }
