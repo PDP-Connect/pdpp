@@ -219,6 +219,94 @@ test("a 404 that does not say it came from the client's request URL decides noth
   assert.equal(same?.outcome, "fail", JSON.stringify(same));
 });
 
+test("an answer url with an extra or repeated parameter is not this request's answer and decides nothing for AS-1", async () => {
+  const withUrl = (url: string) => {
+    const answer = Response.json({}, { status: 404 });
+    Object.defineProperty(answer, "url", { value: url });
+    return answer;
+  };
+  const extra = await entryOutcome(playedWithAnswer((request) => withUrl(`${request.href}&tenant=other`)));
+  assert.equal(extra?.outcome, "not-verified", JSON.stringify(extra));
+  const repeated = await entryOutcome(
+    playedWithAnswer((request) => withUrl(`${request.href}&client_id=${request.searchParams.get("client_id")}`))
+  );
+  assert.equal(repeated?.outcome, "not-verified", JSON.stringify(repeated));
+});
+
+test("the advertised endpoint's own query reaches it once, and the request's own parameters win a name clash", async () => {
+  // RFC 6749 §3.1: the endpoint URI's query is kept when the request's parameters are added. A name the request also
+  // sends (here `state`) is sent once, with the request's value.
+  const standIn = createAuthorizationStandIn(undefined, { pushedRequests: false });
+  const own = "tenant=acme&state=endpoint-state";
+  const gets: URL[] = [];
+  const postUrls: URL[] = [];
+  const postBodies: URLSearchParams[] = [];
+  const played = new WeakSet<Response>();
+  const answers = new WeakMap<Response, Response>();
+  const authorization: AuthorizationFamily = {
+    ...standIn,
+    request: async (request: Request) => {
+      if (request.url === standIn.metadataUrl) {
+        const metadata = (await (await standIn.request(request)).json()) as Record<string, unknown>;
+        return Response.json({ ...metadata, authorization_endpoint: `${metadata.authorization_endpoint}?${own}` });
+      }
+      const url = new URL(request.url);
+      if (url.pathname === "/authorize" && request.method === "POST") {
+        postUrls.push(url);
+        postBodies.push(new URLSearchParams(await request.clone().text()));
+        return Response.json({ error: "unauthorized" }, { status: 401 });
+      }
+      if (url.pathname !== "/authorize" || request.method !== "GET") {
+        return standIn.request(request);
+      }
+      gets.push(url);
+      const forwarded = new URL(url);
+      forwarded.searchParams.delete("tenant");
+      const response = await standIn.request(new Request(forwarded, { redirect: "manual" }));
+      played.add(response);
+      const answer = Response.json({}, { status: 404 });
+      Object.defineProperty(answer, "url", { value: request.url });
+      answers.set(response, answer);
+      return response;
+    },
+    playedEntry: {
+      exchangeOf: (response) => (played.has(response) ? "Owner-session route, played for the client entry" : undefined),
+      missing: "A client-reachable authorization entry in the assessed deployment",
+      clientAnswer: (response) => answers.get(response),
+    },
+  };
+  const entry = await entryOutcome(authorization);
+  assert.ok(gets.length > 0);
+  for (const url of gets) {
+    assert.deepEqual(url.searchParams.getAll("tenant"), ["acme"], url.href);
+    assert.equal(url.searchParams.getAll("state").length, 1, url.href);
+    assert.notEqual(url.searchParams.get("state"), "endpoint-state", url.href);
+  }
+  assert.equal(postUrls.length, 1);
+  assert.deepEqual(postUrls[0]?.searchParams.getAll("tenant"), ["acme"]);
+  assert.equal(postUrls[0]?.searchParams.has("state"), false, postUrls[0]?.href);
+  assert.equal(postBodies[0]?.getAll("state").length, 1);
+  assert.equal(entry?.outcome, "fail", JSON.stringify(entry));
+});
+
+test("only an HTML page by its media type can be a dead end", async () => {
+  const deadEnd = (contentType: string) => {
+    const standIn = createAuthorizationStandIn(undefined, { pushedRequests: false });
+    return {
+      ...standIn,
+      request: async (request: Request) =>
+        request.method === "GET" && new URL(request.url).pathname === "/authorize"
+          ? new Response("<html><body><h1>This link is missing its request</h1></body></html>", {
+              status: 200,
+              headers: { "content-type": contentType },
+            })
+          : standIn.request(request),
+    } satisfies AuthorizationFamily;
+  };
+  assert.equal((await entryOutcome(deadEnd("Application/XHTML+XML; charset=utf-8")))?.outcome, "fail");
+  assert.notEqual((await entryOutcome(deadEnd("text/htmlx")))?.outcome, "fail");
+});
+
 test("a public validation decision does not prove the retained declaration snapshot", async () => {
   // AS-2b is decided by a read of the retained snapshot (5a47141abf); without that read, a passing AS-2a proves nothing about it.
   const { declarationSnapshots: _read, ...authorization } = createAuthorizationStandIn();

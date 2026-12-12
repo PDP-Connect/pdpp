@@ -415,7 +415,7 @@ async function judgedAtAdvertisedEntry(
     return verdict;
   }
   // The adapter's word for the advertised answer is checked: a fresh response, not the played one, that says it came from
-  // the URL the client sent to (origin, path, and every query parameter sent).
+  // the URL the client sent to (origin, path, and exactly the query parameters sent, each as often as sent).
   const [advertised] = responses.flatMap((response) => {
     const answer = advertisedAnswers.get(response);
     if (answer === undefined || answer.response === response || !notServed(answer.response)) {
@@ -423,11 +423,16 @@ async function judgedAtAdvertisedEntry(
     }
     const sent = new URL(answer.url);
     const from = URL.parse(answer.response.url);
+    const parameters = (url: URL) =>
+      [...url.searchParams]
+        .map((pair) => JSON.stringify(pair))
+        .sort()
+        .join("\n");
     const sameRequest =
       from !== null &&
       from.origin === sent.origin &&
       from.pathname === sent.pathname &&
-      [...sent.searchParams].every(([name, value]) => from.searchParams.getAll(name).includes(value));
+      parameters(from) === parameters(sent);
     return sameRequest ? [answer] : [];
   });
   if (advertised === undefined) {
@@ -555,9 +560,17 @@ export async function oauth(
     );
   const authorize = async (query: URLSearchParams, built: BuiltRequest["request"] | null = null) => {
     const location = endpoint("authorization_endpoint");
-    const endpointUrl = location.href;
-    // RFC 6749 §3.1: the endpoint's own query component is kept when the request's parameters are added.
+    const advertisedEndpoint = new URL(location.href);
+    for (const name of new Set(query.keys())) {
+      advertisedEndpoint.searchParams.delete(name);
+    }
+    const endpointUrl = advertisedEndpoint.href;
+    // RFC 6749 §3.1: the endpoint's own query component is kept when the request's parameters are added. A name the
+    // request sends itself is sent once, with the request's value.
     const merged = new URLSearchParams(location.search);
+    for (const name of new Set(query.keys())) {
+      merged.delete(name);
+    }
     for (const [name, value] of query) {
       merged.append(name, value);
     }
