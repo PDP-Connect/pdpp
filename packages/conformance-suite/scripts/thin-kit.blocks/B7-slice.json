@@ -335,5 +335,59 @@
       "Moved to the suite (packages/conformance-suite/src/harness/core-route-reads.ts) with their tests: vana-ps-resource-observation.ts (the suite's own read, src/tests/declaration-trust.ts), vana-s-disp.ts and vana-ps-lifecycle-reads.ts. The expiry client id is read from the target configuration (expiryFixture.clientId, which already held it). The owner count takes the owner bearer as a function; the kit still mints it.",
       "Tests: vana-ps-resource-observation.test.ts and vana-ps-lifecycle-reads.test.ts moved whole. vana-s-disp.test.ts keeps its seed test (it tests vana-ps-selection.ts, block B9); its two owner-count tests moved."
     ]
+  },
+  "computedImports": {
+    "scripts/repin-static-rows.mjs": {
+      "sha256": "3f77eb787ce194f2f714af5ca62a0bc6b749bc63e63ff12362c1a435881c2c8c",
+      "arguments": [
+        "pathToFileURL(modulePath).href"
+      ]
+    },
+    "scripts/sign-statements.mjs": {
+      "sha256": "d50e3f1d675b90a62700dda8a94f799b7ec78d74a0234898cc1db27bfe181542",
+      "arguments": [
+        "pathToFileURL(join(suiteDir, rel)).href"
+      ]
+    },
+    "test/sign-accept-all.test.ts": {
+      "sha256": "398637f34b8bff55e6af5cef16c9ea74ae0559fa90de59f62d30c914729e93ff",
+      "arguments": [
+        "pathToFileURL(path.join(SUITE, \"src/requirements/records/index.ts\")).href"
+      ]
+    },
+    "test/sign-declaration-ties.test.ts": {
+      "sha256": "2945f4075235f907584a7731f0a4dfde08f740f3d91647cd5f1c2ce36005e447",
+      "arguments": [
+        "pathToFileURL(fileURLToPath(new URL(\"../scripts/declaration-ties.mjs\", import.meta.url))).href",
+        "pathToFileURL(SCRIPT).href",
+        "pathToFileURL(path.join(SUITE, rel)).href"
+      ]
+    },
+    "test/sign-declarations.test.ts": {
+      "sha256": "39a730d321272a28c8a82e17cc6f126d3c6d794dcc378d9b49020a19794ffb8e",
+      "arguments": [
+        "pathToFileURL(path.join(SUITE, rel)).href",
+        "pathToFileURL(SCRIPT).href"
+      ]
+    },
+    "test/sign-real-report.test.ts": {
+      "sha256": "29574bcc38ba1dfe30a68e39768e6064784b4cdd3322e6f04f50e0728e3c83dd",
+      "arguments": [
+        "pathToFileURL(path.join(SUITE, rel)).href"
+      ]
+    },
+    "test/sign-statements.test.ts": {
+      "sha256": "429d4afb5ddbfc76616b3fffef6fe6d9e395217ad32b99d05f138044c9decd3b",
+      "arguments": [
+        "pathToFileURL(path.join(SUITE, rel)).href"
+      ]
+    },
+    "test/vana-pics.test.ts": {
+      "sha256": "330879f61ef8d73ccdc7f34e4ebefa4c9020de5d066d7efec02039a81e77b060",
+      "arguments": [
+        "helper",
+        "worksheets"
+      ]
+    }
   }
 }

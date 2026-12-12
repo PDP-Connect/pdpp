@@ -330,6 +330,10 @@ test("extensionless, JS-spelled and alias imports are resolved across the whole 
     const block = kit.block();
     assert.throws(() => applyBlock({ kitRepo: kit.repo, block }), { message: /runtime.cts.*import/u });
     assert.ok(existsSync(join(kit.kitDir, "src/reads.ts")));
+    writeFileSync(join(kit.kitDir, "runtime.cts"), 'const target = "./src/" + "reads"; void import(target);');
+    git(kit.repo, "commit", "-qam", "compute import specifier");
+    assert.throws(() => applyBlock({ kitRepo: kit.repo, block }), { message: /runtime.cts.*computed import/u });
+    assert.ok(existsSync(join(kit.kitDir, "src/reads.ts")));
     git(kit.repo, "rm", "kit/runtime.cts");
     git(kit.repo, "commit", "-qm", "remove dynamic importer");
     applyBlock({ kitRepo: kit.repo, block });

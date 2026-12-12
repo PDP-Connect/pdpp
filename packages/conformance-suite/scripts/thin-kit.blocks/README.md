@@ -31,7 +31,10 @@ node scripts/thin-kit.mjs --describe <kit file> <symbol>...   # in the kit direc
 6. **Imports.** Every remaining kit import of a moved symbol is rewritten: a suite symbol is imported from the
    suite's package root under the kit's local name (`import { suiteName as kitName }`); a configuration value becomes a
    JSON import of the configuration file. A moved symbol with no mapping, a default or namespace import of a moved
-   file, a re-export or a dynamic import naming a changed module stops the block. The scan covers the kit directory and resolves relative, extensionless, JavaScript-spelled and configured alias imports.
+   file, a re-export or a dynamic import naming a changed module stops the block. The scan covers the kit directory
+   and resolves relative, extensionless, JavaScript-spelled and configured alias imports. A computed import stops
+   the move unless its file digest and exact argument are recorded under `computedImports` after checking its possible
+   destinations.
 7. **Edits are exact text.** A call site that must change is an edit: `find` must occur exactly `count` times (default
    1). Any other count stops the block.
 8. **Checks before the commit.** The kit typecheck, the moved tests in the suite, and the kit tests of the files the
@@ -47,6 +50,7 @@ node scripts/thin-kit.mjs --describe <kit file> <symbol>...   # in the kit direc
 
 | Field         | Type                                                                                       | Meaning                                                                                                                                         |
 | ------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `computedImports` | Map from kit path to a SHA-256 digest and an array of argument expressions | Computed import arguments whose possible destinations were checked against the move. |
 | `block`       | string                                                                                     | The block id; equals the file name without `.json`.                                                                                             |
 | `description` | string                                                                                     | What moves, in one line.                                                                                                                        |
 | `writtenAt`   | string                                                                                     | The kit commit the fragment's hashes were taken at. Informational.                                                                              |

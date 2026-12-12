@@ -378,8 +378,8 @@ function kitResolver(kitRepo, kitDir, files) {
     const importer = resolve(kitDir, file);
     const dir = dirname(importer);
     let targets;
-    if (source.startsWith(".")) {
-      targets = [resolve(dir, source)];
+    if (source.startsWith(".") || source.startsWith("/") || source.startsWith("file:")) {
+      targets = [source.startsWith("file:") ? fileURLToPath(source) : resolve(dir, source)];
     } else {
       const config = nearestFile(dir, "tsconfig.json", kitRepo);
       if (config && !configs.has(config)) configs.set(config, readModuleConfig(config));
@@ -416,9 +416,9 @@ function kitResolver(kitRepo, kitDir, files) {
   };
 }
 
-function requireRewritableImports(node, file, changedTarget, movedSymbols, text) {
+function requireRewritableImports(node, file, changedTarget, computedExceptions, text) {
   if (Array.isArray(node)) {
-    for (const child of node) requireRewritableImports(child, file, changedTarget, movedSymbols, text);
+    for (const child of node) requireRewritableImports(child, file, changedTarget, computedExceptions, text);
     return;
   }
   if (!node || typeof node.type !== "string") return;
@@ -435,13 +435,14 @@ function requireRewritableImports(node, file, changedTarget, movedSymbols, text)
   if (typeof value === "string" && changedTarget(value)) {
     stopWith(`${file} has an import or require of ${value} that cannot be rewritten safely.`);
   }
-  if (source && typeof value !== "string" && [...movedSymbols].some(([path, moved]) =>
-    moved.whole && text.slice(source.start, source.end).includes(path.slice(path.lastIndexOf("/") + 1, -extname(path).length))
-  )) {
-    stopWith(`${file} has a computed import or require that could use a file being removed.`);
+  if (source && typeof value !== "string") {
+    const expression = text.slice(source.start, source.end);
+    if (!computedExceptions.includes(expression)) {
+      stopWith(`${file} has a computed import or require that could use a changed file: ${expression}.`);
+    }
   }
   for (const [key, child] of Object.entries(node)) {
-    if (!SKIPPED.has(key) && child && typeof child === "object") requireRewritableImports(child, file, changedTarget, movedSymbols, text);
+    if (!SKIPPED.has(key) && child && typeof child === "object") requireRewritableImports(child, file, changedTarget, computedExceptions, text);
   }
 }
 
@@ -458,7 +459,9 @@ function rewriteImports(text, file, block, movedSymbols, resolveSpecifier) {
     if (moved.length && matches.length > 1) stopWith(`${file}: ambiguous import ${source} resolves to ${matches.join(", ")}.`);
     return moved[0];
   };
-  requireRewritableImports(ast.program, file, changedTarget, movedSymbols, text);
+  const computed = block.computedImports?.[file];
+  const allowedComputed = computed?.sha256 === sha256(text) ? computed.arguments : [];
+  requireRewritableImports(ast.program, file, changedTarget, allowedComputed, text);
   const replacements = [];
   const constants = [];
   let lastImportEnd = 0;
@@ -632,7 +635,15 @@ export function applyBlock({ kitRepo, block, suiteRoot, suiteCommit, acceptDrift
     if (legacyReceipt ? legacyReceipt.suiteCommit !== suiteCommit : !body.includes(suiteTag)) {
       stopWith(`Block ${block.block} was applied with a different suite pin.`);
     }
-    const files = git(kitRepo, ["diff-tree", "--no-commit-id", "--name-only", "-r", "-z", applied]).split("\0").filter(Boolean);
+    const baseTag = "Thin-Kit-Base: ";
+    const moveBase = body.find((line) => line.startsWith(baseTag))?.slice(baseTag.length) ?? `${applied}^`;
+    try {
+      git(kitRepo, ["merge-base", "--is-ancestor", moveBase, applied]);
+    } catch {
+      stopWith(`The applied block ${block.block} names a kit base outside its recorded history.`);
+    }
+    const files = git(kitRepo, ["diff", "--name-only", "-z", moveBase, applied, "--", kitPrefix])
+      .split("\0").filter(Boolean);
     if (!files.length || git(kitRepo, ["diff", "--name-only", applied, base, "--", ...files])) {
       stopWith(`The applied block ${block.block}'s files no longer match the tree at ${applied}.`);
     }
@@ -741,9 +752,9 @@ export function applyBlock({ kitRepo, block, suiteRoot, suiteCommit, acceptDrift
     ]).split("\0").filter(Boolean);
     return new Map(paths.map((path) => {
       const local = join(kitRepo, path);
-      const mode = lstatSync(local).mode;
-      const bytes = lstatSync(local).isSymbolicLink() ? readlinkSync(local) : readFileSync(local);
-      return [path, `${mode}:${sha256(bytes)}`];
+      const info = lstatSync(local);
+      const bytes = info.isSymbolicLink() ? readlinkSync(local) : readFileSync(local);
+      return [path, `${info.mode}:${sha256(bytes)}`];
     }));
   }
   const ignoredBefore = ignoredKitFiles();
@@ -809,7 +820,7 @@ export function applyBlock({ kitRepo, block, suiteRoot, suiteCommit, acceptDrift
     ...(block.commit.body ?? []),
     `Block: ${block.block} (moved by packages/conformance-suite/scripts/thin-kit.mjs; fragment sha256 ${block.fragmentSha256}).`,
     ...(suiteCommit ? [`Suite commit: ${suiteCommit}.`] : []),
-    [blockTag, digestTag, suiteTag, "Assisted-by: AI"].join("\n"),
+    [blockTag, digestTag, suiteTag, `Thin-Kit-Base: ${base}`, "Assisted-by: AI"].join("\n"),
   ].join("\n\n");
   git(kitRepo, ["--literal-pathspecs", "commit", "-s", "-q", "-m", block.commit.subject, "-m", body, "--only", "--", ...changed]);
   const head = git(kitRepo, ["rev-parse", "HEAD"]).trim();
