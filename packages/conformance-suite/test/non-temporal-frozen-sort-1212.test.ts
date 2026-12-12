@@ -45,7 +45,14 @@ test("the default fixture and a revised declaration freeze their date-time curso
   assert.equal(fixture?.streams[0]?.sort_field, "created_at");
   const [source] = DEFAULT_SOURCES;
   assert.ok(source);
-  const revised = revisedResourceSource(source, "fixture_stream", { field: "title", version: "2" });
+  // The revision starts from a stream that declares no cursor format, so only the revision can make the cursor temporal.
+  const unformatted = {
+    ...source,
+    streams: source.streams.map(({ cursorFormat: _format, ...stream }) => stream),
+  };
+  const before = approveDetail(ask("fixture_stream", ["id", "created_at"]), [unformatted], {});
+  assert.equal(before?.streams[0]?.sort_field, undefined);
+  const revised = revisedResourceSource(unformatted, "fixture_stream", { field: "title", version: "2" });
   const issued = approveDetail(ask("fixture_stream", ["id", "title"]), [revised], {});
   assert.equal(issued?.streams[0]?.sort_field, "title");
 });
