@@ -1886,11 +1886,17 @@ const freshRecipient = lifecycleCase(
       !before.recordIds?.length
     ) {
       return notRun(
-        reason.fixture("successful-first-recipient-read", "The first recipient's granted read could not be observed.")
+        reason.fixture("successful-first-recipient-read", "The first recipient's granted read could not be observed."),
+        readExchange(before)
       );
     }
     const fresh = await decidingRun(() => readOnBehalf(b.accessToken, b.clientId));
-    const freshEvidence = [...readExchange(before), ...readExchange(fresh)];
+    const beforeCapture = readExchange(before);
+    const freshCapture = readExchange(fresh);
+    const freshEvidence = [...beforeCapture, ...freshCapture];
+    if (fresh.status === 200 && (!fresh.grantId || !fresh.clientId)) {
+      return inconclusive("The served read's grant and client binding could not be observed.", freshEvidence);
+    }
     const independent =
       fresh.status === 200 &&
       fresh.grantId === b.grantId &&
@@ -1900,7 +1906,7 @@ const freshRecipient = lifecycleCase(
         : fail("The fresh recipient did not read the same owner-held record under its own grant.", freshEvidence);
     const byRecord: Record<string, CaseVerdict> = {
       "O6-1":
-        independent.outcome === "pass" && freshEvidence.length !== 2
+        independent.outcome === "pass" && (!beforeCapture.length || !freshCapture.length)
           ? notRun(
               reason.fixture(
                 "two-independent-captured-recipient-reads",
@@ -1914,6 +1920,9 @@ const freshRecipient = lifecycleCase(
       const wrong = await decidingRun(() => readAsRecipient(a.accessToken, b.clientId));
       const wrongCapture = readExchange(wrong);
       const wrongEvidence = [...readExchange(before), ...wrongCapture];
+      if (served(wrong.status) && (!wrong.grantId || !wrong.clientId)) {
+        return inconclusive("The cross-recipient read's grant and client binding could not be observed.", wrongEvidence);
+      }
       const transferDecision =
         served(wrong.status) || refusedByStatus(wrong.status)
           ? pass(wrongEvidence)

@@ -6,7 +6,7 @@ import type { OwnerNoticeReading } from "../tests/owner-notice-observation.ts";
 import type { ProseReadings } from "../tests/prose-reading.ts";
 import type { WholeStoreBackup } from "./whole-store-backup.ts";
 import type { ControlBindingV1, RestorePath } from "../controls/v1.ts";
-import type { DeploymentObservation } from "../report/result.ts";
+import type { DeploymentObservation, Evidence } from "../report/result.ts";
 
 import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
@@ -327,6 +327,7 @@ export interface PersistedReaderObservation {
 }
 
 export interface LifecycleReadObservation {
+  readonly evidence?: readonly Evidence[];
   /** True only when the response body established an authorization decision for this read. */
   readonly decodedDecision: boolean;
   readonly request?: CapturedRequest;
@@ -507,6 +508,7 @@ export interface LifecycleFixture {
   ) => Promise<{
     readonly request?: CapturedRequest;
     readonly status: number;
+    readonly evidence?: readonly Evidence[];
     readonly grantId?: string;
     readonly clientId?: string;
     readonly recordIds?: readonly string[];

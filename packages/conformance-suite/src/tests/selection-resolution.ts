@@ -2044,12 +2044,16 @@ export const SELECTION_RESOLUTION_CASES = [
     async (fixture) => {
       // The stream is the fixture's date-time stream, which the deployment declares and holds no records in for this owner.
       // The owner's own read must show it empty before the request; a stream the suite assumed empty decides nothing.
-      if ((await arrange("countRecords", async () => fixture.countRecords?.(FIXTURE.dateTime))) !== 0) {
+      const counted = await arrange("countRecords", async () => fixture.countRecords?.(FIXTURE.dateTime));
+      const count = counted && typeof counted === "object" ? counted.count : counted;
+      const countEvidence = counted && typeof counted === "object" ? counted.evidence : [];
+      if (count !== 0) {
         return notRun(
           reason.control(
             "seed",
             `Requires an independent owner read observing zero records in ${FIXTURE.dateTime} before authorization.`
-          )
+          ),
+          countEvidence
         );
       }
       // Millisecond-aligned bounds: the duty here is the empty stream, not date-time precision, and an owner surface that
@@ -2068,7 +2072,7 @@ export const SELECTION_RESOLUTION_CASES = [
         })
       );
       if ("verdict" in result) {
-        return result.verdict;
+        return { ...result.verdict, evidence: [...countEvidence, ...(result.verdict.evidence ?? [])] };
       }
       const { outcome } = result.decision;
       const grant = grantFrom(result.decision);
@@ -2076,7 +2080,7 @@ export const SELECTION_RESOLUTION_CASES = [
       // or timeout decides nothing. Terms the request never concerned with emptiness (retention, access mode, purpose
       // text) are other duties' and cannot make this case fail.
       if (grant === undefined && outcome.errorCode === undefined && isNonDecision(outcome.status)) {
-        return inconclusive(`The empty-stream authorization returned HTTP ${outcome.status}, which is not a decision.`);
+        return inconclusive(`The empty-stream authorization returned HTTP ${outcome.status}, which is not a decision.`, countEvidence);
       }
       const row = singleStream(grant?.streams);
       // The window is judged as instants: how a bound is written (`:00Z` or `:00.000Z`) is another case's duty.
@@ -2088,15 +2092,16 @@ export const SELECTION_RESOLUTION_CASES = [
         window.type === "date-time" &&
         sameInstant(window.since, ORDINARY_INSTANT_RANGE.since) &&
         sameInstant(window.until, ORDINARY_INSTANT_RANGE.until)
-        ? pass(decisive(outcome))
+        ? pass([...countEvidence, ...decisive(outcome)])
         : fail(
-            "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records."
+            "The AS did not issue a grant for the owner's exact narrowed stream selection on a stream that holds no records.",
+            countEvidence
           );
       const mode = emptyStream.outcome !== "pass" || !grant
         ? notRun(reason.fixture("narrowed-grant-mode", "An actually issued grant with the approved narrower selection"))
         : retainsAccessModeAfterNarrowing(grant.access_mode, request.access_mode)
-          ? pass(decisive(outcome))
-          : fail("The grant changed its access mode after the owner narrowed the selection.", decisive(outcome));
+          ? pass([...countEvidence, ...decisive(outcome)])
+          : fail("The grant changed its access mode after the owner narrowed the selection.", [...countEvidence, ...decisive(outcome)]);
       return { ...emptyStream, byRecord: { "6.16-8": mode } };
     }
   ),

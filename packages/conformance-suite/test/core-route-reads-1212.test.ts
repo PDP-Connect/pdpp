@@ -1,12 +1,6 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The first slice of block B7 of the kit migration (ADAPTER-MIGRATION.md section 5 step 1, narrowed to three files).
-// These tests moved with the code from the Vana kit at b1b502701eb8: vana-ps-resource-observation.test.ts,
-// vana-s-disp.test.ts (its two owner-count tests) and vana-ps-lifecycle-reads.test.ts. What changed: the advertised
-// resource identifier is read by the suite at case time (one read, no capture object), and the owner count takes the
-// owner bearer as a function instead of minting it through the product's owner route.
-
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -19,13 +13,9 @@ import {
   recordReadMembers,
   suiteMakesKitReads,
 } from "../src/harness/core-route-reads.ts";
+import { requestUrlOnWire } from "../src/harness/http.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { DECLARATION_TRUST_CASES } from "../src/tests/declaration-trust.ts";
-
-const BASE = "http://ps.test";
-
-const json = (status: number, body: unknown) =>
-  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 test("the old path is the default; only PDPP_CONFORMANCE_SUITE_READS=suite switches the reads to the suite", () => {
   assert.equal(suiteMakesKitReads({}), false);
@@ -33,36 +23,18 @@ test("the old path is the default; only PDPP_CONFORMANCE_SUITE_READS=suite switc
   assert.equal(suiteMakesKitReads({ PDPP_CONFORMANCE_SUITE_READS: "suite" }), true);
 });
 
-// ---- from vana-ps-resource-observation.test.ts ----------------------------------------------------------------------
-
-test("only the exact advertised identifier on the service's own RFC 9728 route is taken", async () => {
-  const origin = "https://assessed.example";
-  const route = `${origin}/.well-known/oauth-protected-resource`;
-  const advertised = `${origin}/public-resource/`;
-  let reply = () => json(200, { resource: advertised });
-  const asked: { url: string; redirect: string | undefined }[] = [];
-  const http = (async (input: string | URL | Request, init?: RequestInit) => {
-    asked.push({ url: String(input), redirect: init?.redirect });
-    return reply();
-  }) as typeof fetch;
-  assert.equal(await advertisedResource(`${origin}/some/base`, http), advertised);
-  assert.deepEqual(
-    asked,
-    [{ url: route, redirect: "manual" }],
-    "the origin's route, never followed through a redirect"
-  );
-  reply = () => json(200, { resource: 7 });
-  assert.equal(await advertisedResource(origin, http), undefined);
-  reply = () => json(200, { resource: ` ${advertised}` });
-  assert.equal(await advertisedResource(origin, http), undefined);
-  reply = () => new Response(null, { status: 302, headers: { location: `${route}/elsewhere` } });
-  assert.equal(await advertisedResource(origin, http), undefined);
-  reply = () => json(404, { resource: advertised });
-  assert.equal(await advertisedResource(origin, http), undefined);
-  reply = () => {
-    throw new TypeError("connection refused");
-  };
-  assert.equal(await advertisedResource(origin, http), undefined);
+test("path-mounted RFC 9728 metadata retains the exchange and rejects unusable identifiers", async () => {
+  await withServer(async (origin) => {
+    const mount = `${origin}/some/base`;
+    const result = await advertisedResource(mount);
+    assert.equal(result.resourceId, mount);
+    assert.equal(requestUrlOnWire(result.evidence[0]!), `${origin}/.well-known/oauth-protected-resource/some/base`);
+    for (const path of ["padded", "non-uri", "non-string", "redirect", "missing"]) {
+      const missing = await advertisedResource(`${origin}/${path}`);
+      assert.equal(missing.resourceId, undefined, path);
+      assert.ok(missing.evidence.length, path);
+    }
+  });
 });
 
 test("AS-16 takes the advertised identifier from the suite's own read under the switch, and the adapter's otherwise", async () => {
@@ -78,7 +50,7 @@ test("AS-16 takes the advertised identifier from the suite's own read under the 
   const saved = process.env.PDPP_CONFORMANCE_SUITE_READS;
   try {
     const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    const sourceIds = async (switchValue: string | undefined) => {
+    const sourceIds = async (switchValue: string | undefined, moved = false) => {
       if (switchValue === undefined) {
         delete process.env.PDPP_CONFORMANCE_SUITE_READS;
       } else {
@@ -89,6 +61,7 @@ test("AS-16 takes the advertised identifier from the suite's own read under the 
         baseUrl,
         capabilities: {},
         providerNativeResourceId: "https://kit.example/claimed",
+        readProviderNativeResourceMetadata: moved,
         submitDeclaration: (submission: SourceDeclarationSubmission) => {
           submitted.push(submission);
           return Promise.resolve({ accepted: submitted.length !== 2, status: submitted.length === 2 ? 400 : 200 });
@@ -99,11 +72,13 @@ test("AS-16 takes the advertised identifier from the suite's own read under the 
       );
       assert.ok(mismatch);
       const stream = { name: "items", fields: ["id", "title"] } as unknown as SeededStream;
-      await runCase(mismatch, makeContext(adapter, [stream]));
+      const run = await runCase(mismatch, makeContext(adapter, [stream]));
+      if (moved) assert.ok(run.evidence?.some((item) => item.request?.url.includes("oauth-protected-resource")));
       return submitted.map(({ source }) => source.id);
     };
     assert.equal((await sourceIds(undefined))[0], "https://kit.example/claimed");
     assert.equal((await sourceIds("suite"))[0], advertised);
+    assert.equal((await sourceIds(undefined, true))[0], advertised);
   } finally {
     if (saved === undefined) {
       delete process.env.PDPP_CONFORMANCE_SUITE_READS;
@@ -114,33 +89,50 @@ test("AS-16 takes the advertised identifier from the suite's own read under the 
   }
 });
 
-// ---- from vana-s-disp.test.ts ---------------------------------------------------------------------------------------
-
-test("the owner's read counts the records a stream holds, and zero for an empty one", async () => {
-  const records: Record<string, unknown[]> = { notes: [{ id: "r1" }] };
-  const http: typeof fetch = async (input) => {
-    const stream = /\/v1\/streams\/([^/?]+)\/records/u.exec(String(input))?.[1] ?? "";
-    return json(200, { data: records[decodeURIComponent(stream)] ?? [] });
-  };
-  const count = ownerRecordCount({ baseUrl: BASE, http, ownerBearer: async () => "owner" });
-  assert.equal(await count("notes"), 1);
-  assert.equal(await count("empty"), 0);
-});
-
-test("a refused owner read goes to the suite as the product's answer", async () => {
-  const http: typeof fetch = async () => json(403, {});
-  await assert.rejects(ownerRecordCount({ baseUrl: BASE, http, ownerBearer: async () => "owner" })("empty"), {
-    status: 403,
+test("owner count follows captured pages and ignores a kit-supplied fetch", async () => {
+  await withServer(async (baseUrl) => {
+    const http = async () => new Response('{"data":[]}', { status: 200 });
+    const count = ownerRecordCount({ baseUrl, ...{ http }, ownerBearer: async () => "owner" });
+    const counted = await count("notes + files");
+    assert.equal(counted.count, 2);
+    assert.deepEqual(counted.evidence.map(requestUrlOnWire), [
+      `${baseUrl}/v1/streams/notes%20%2B%20files/records?limit=100`,
+      `${baseUrl}/v1/streams/notes%20%2B%20files/records?limit=100&cursor=page2`,
+    ]);
+    assert.equal((await count("empty")).count, 0);
+    await assert.rejects(count("refused"), { status: 403 });
   });
 });
-
-// ---- from vana-ps-lifecycle-reads.test.ts ---------------------------------------------------------------------------
 
 /** A records route that answers by bearer token, with the Core version header the suite requires on a decision. */
 async function withServer(run: (baseUrl: string) => Promise<void>) {
   const server = createServer((request, response) => {
     const token = (request.headers.authorization ?? "").replace("Bearer ", "");
     const headers = { "content-type": "application/json", "pdpp-version": "0.1" };
+    const url = new URL(request.url!, "http://localhost");
+    const answer = (status: number, body: unknown) => response.writeHead(status, headers).end(JSON.stringify(body));
+    if (url.pathname.startsWith("/.well-known/oauth-protected-resource/")) {
+      const path = url.pathname.slice("/.well-known/oauth-protected-resource/".length);
+      const base = `http://${request.headers.host}`;
+      if (path === "some/base") return answer(200, { resource: `${base}/some/base` });
+      if (path === "padded") return answer(200, { resource: ` ${base}` });
+      if (path === "non-uri") return answer(200, { resource: "relative" });
+      if (path === "non-string") return answer(200, { resource: 7 });
+      if (path === "redirect") return response.writeHead(302, { location: "/elsewhere" }).end();
+      return answer(404, {});
+    }
+    if (url.pathname === "/introspect") {
+      return token === "owner"
+        ? answer(200, { active: true, grant_id: "g1", client_id: "c1" })
+        : answer(503, {});
+    }
+    if (token === "owner") {
+      if (url.pathname.includes("/refused/")) return answer(403, { error: "forbidden" });
+      if (url.pathname.includes("/empty/")) return answer(200, { data: [] });
+      return url.searchParams.has("cursor")
+        ? answer(200, { data: [{ id: "r2" }] })
+        : answer(200, { data: [{ id: "r1" }], next_cursor: "page2" });
+    }
     if (token === "good") {
       response.writeHead(200, headers).end(JSON.stringify({ data: [{ id: "r1" }, { id: "r2" }] }));
     } else if (token === "ended") {
@@ -148,6 +140,7 @@ async function withServer(run: (baseUrl: string) => Promise<void>) {
     } else {
       response.writeHead(502, headers).end("<html>bad gateway</html>");
     }
+    return undefined;
   });
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
   try {
@@ -159,7 +152,7 @@ async function withServer(run: (baseUrl: string) => Promise<void>) {
 
 test("readObservation reports a decision only from a served page or a structured refusal", async () => {
   await withServer(async (baseUrl) => {
-    const { readObservation } = recordReadMembers({ baseUrl, introspect: async () => ({}), stream: "s" });
+    const { readObservation } = recordReadMembers({ baseUrl, introspectionPath: "/introspect", ownerBearer: async () => "owner", stream: "s" });
     assert.deepEqual(
       [await readObservation("good"), await readObservation("ended"), await readObservation("other")].map(
         ({ status, decodedDecision }) => ({ status, decodedDecision })
@@ -175,23 +168,34 @@ test("readObservation reports a decision only from a served page or a structured
 
 test("readAsRecipient names the grant and client only as the server's introspection reports them", async () => {
   await withServer(async (baseUrl) => {
-    const introspect = async (token: string) =>
-      token === "good" ? { active: true, grant_id: "g1", client_id: "c1" } : { active: false };
-    const { readAsRecipient } = recordReadMembers({ baseUrl, introspect, stream: "s" });
+    const introspect = async () => ({ active: true, grant_id: "fabricated", client_id: "fabricated" });
+    const { readAsRecipient } = recordReadMembers({
+      baseUrl, ...{ introspect }, introspectionPath: "/introspect", ownerBearer: async () => "owner", stream: "s",
+    });
     const served = await readAsRecipient("good", "another-client");
     assert.equal(served.status, 200);
     assert.equal(served.grantId, "g1");
     assert.equal(served.clientId, "c1");
     assert.deepEqual(served.recordIds, ["r1", "r2"]);
-    assert.deepEqual(served.request, {
-      method: "GET",
-      url: `${baseUrl}/v1/streams/s/records?limit=5`,
-      headerNames: ["authorization"],
-    });
+    assert.deepEqual(served.evidence?.map(requestUrlOnWire), [
+      `${baseUrl}/v1/streams/s/records?limit=5`,
+      `${baseUrl}/introspect`,
+    ]);
+    assert.deepEqual(served.evidence?.map((item) => item.response?.status), [200, 200]);
     const refused = await readAsRecipient("ended", "c1");
     assert.equal(refused.status, 401);
     assert.equal(refused.grantId, undefined);
     assert.equal(refused.recordIds, undefined);
+  });
+});
+
+test("a failed introspection leaves the served read and the refusal observable", async () => {
+  await withServer(async (baseUrl) => {
+    const reads = recordReadMembers({ baseUrl, introspectionPath: "/introspect", ownerBearer: async () => "wrong", stream: "s" });
+    const result = await reads.readAsRecipient("good", "c1");
+    assert.equal(result.status, 200);
+    assert.equal(result.grantId, undefined);
+    assert.deepEqual(result.evidence?.map((item) => item.response?.status), [200, 503]);
   });
 });
 
@@ -209,5 +213,9 @@ test("the client roster gives each fixture label its own registered client, and 
   assert.equal(withExpiry.clientFor("fixture-b"), "other");
   roster.bind("tok", "other");
   assert.equal(roster.clientOf("tok"), "other");
-  assert.equal(roster.clientOf("unknown"), "primary");
+  assert.equal(roster.clientOf("unknown"), undefined);
+  const explicitFirst = fixtureClientRoster("primary", "other");
+  assert.equal(explicitFirst.clientFor("primary"), "primary");
+  assert.equal(explicitFirst.clientFor("fixture-a"), "other");
+  assert.equal(explicitFirst.clientFor("other"), undefined);
 });

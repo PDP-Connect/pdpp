@@ -81,7 +81,6 @@ function fixtureKit() {
     block: "T1",
     kitDir: "kit",
     configFile: "target.json",
-    suitePin: { file: "suite.env", variable: "PDPP_SUITE_COMMIT" },
     units: [describeUnit(kitDir, "src/reads.ts", ["moveMe", "EXPIRY_CLIENT"])],
     tests: [{ path: "test/reads.test.ts", blob: git(kitDir, "hash-object", "test/reads.test.ts") }],
     config: [{ file: "src/reads.ts", symbol: "EXPIRY_CLIENT", key: "expiryFixture.clientId" }],
@@ -101,10 +100,14 @@ function fixtureKit() {
 test("a block moves its closure, writes its configuration, rewrites imports, commits once and is a no-op the second time", () => {
   const kit = fixtureKit();
   try {
-    const block = kit.block();
+    const suite = fixtureKit();
+    const suiteCommit = git(suite.repo, "rev-parse", "HEAD");
+    const block = kit.block({ suitePin: { file: "suite.env", variable: "PDPP_SUITE_COMMIT" } });
+    const pin = { suiteRoot: suite.repo, suiteCommit };
+    try {
     assert.deepEqual(Object.keys(block.units[0].closure).sort(), ["EXPIRY_CLIENT", "Fetch", "decided", "moveMe"]);
     assert.equal(block.units[0].whole, true);
-    const first = applyBlock({ kitRepo: kit.repo, block, suiteCommit: "abc123" });
+    const first = applyBlock({ kitRepo: kit.repo, block, ...pin });
     assert.ok(first.commit);
     assert.equal(existsSync(join(kit.kitDir, "src/reads.ts")), false);
     assert.equal(existsSync(join(kit.kitDir, "test/reads.test.ts")), false);
@@ -117,19 +120,20 @@ test("a block moves its closure, writes its configuration, rewrites imports, com
     const config = readFileSync(join(kit.kitDir, "target.json"), "utf8");
     assert.deepEqual(JSON.parse(config).expiryFixture, { clientId: "lifecycle_expiry" });
     assert.match(config, /"clients": \{ "primary": "a" \}/u, "the rest of the file keeps its formatting");
-    assert.equal(readFileSync(join(kit.kitDir, "suite.env"), "utf8"), "PDPP_SUITE_COMMIT=abc123\n");
+    assert.equal(readFileSync(join(kit.kitDir, "suite.env"), "utf8"), `PDPP_SUITE_COMMIT=${suiteCommit}\n`);
     const message = git(kit.repo, "log", "-1", "--format=%B");
     assert.match(message, /Signed-off-by: Fixture/u);
     assert.match(message, /Assisted-by: AI/u);
-    assert.match(message, /Suite commit: abc123\./u);
+    assert.ok(message.includes(suiteCommit));
     assert.equal(git(kit.repo, "status", "--porcelain"), "");
 
-    const second = applyBlock({ kitRepo: kit.repo, block, suiteCommit: "abc123" });
+    const second = applyBlock({ kitRepo: kit.repo, block, ...pin });
     assert.equal(second.changed, false);
     assert.equal(git(kit.repo, "rev-parse", "HEAD"), first.commit);
-    assert.throws(() => applyBlock({ kitRepo: kit.repo, block: { ...block, fragmentSha256: "e".repeat(64) } }), {
+    assert.throws(() => applyBlock({ kitRepo: kit.repo, block: { ...block, fragmentSha256: "e".repeat(64) }, ...pin }), {
       message: /another version of its fragment/u,
     });
+    } finally { suite.cleanup(); }
   } finally {
     kit.cleanup();
   }
@@ -259,11 +263,106 @@ test("a failing check leaves the move uncommitted; --kit-head starts from the na
     assert.equal(git(kit.repo, "rev-parse", "HEAD"), start);
     assert.notEqual(git(kit.repo, "status", "--porcelain"), "");
     git(kit.repo, "checkout", "-q", "--", ".");
-    rmSync(join(kit.kitDir, "thin-kit.state.json"));
+    assert.equal(existsSync(join(kit.kitDir, "thin-kit.state.json")), false);
+    assert.ok(applyBlock({ kitRepo: kit.repo, block: kit.block() }).commit);
     git(kit.repo, "commit", "-q", "--allow-empty", "-m", "later");
     checkoutKitHead(kit.repo, start);
     assert.equal(git(kit.repo, "rev-parse", "HEAD"), start);
   } finally {
+    kit.cleanup();
+  }
+});
+
+
+test("a staged change outside the kit stays staged, and ignored writes stop before mutation", () => {
+  const kit = fixtureKit();
+  try {
+    writeFileSync(join(kit.repo, "unrelated"), "leave staged");
+    git(kit.repo, "add", "unrelated");
+    const block = kit.block();
+    const { commit } = applyBlock({ kitRepo: kit.repo, block });
+    assert.doesNotMatch(git(kit.repo, "show", "--format=", "--name-only", commit), /unrelated/u);
+    assert.match(git(kit.repo, "status", "--porcelain"), /A  unrelated/u);
+  } finally {
+    kit.cleanup();
+  }
+
+  const ignored = fixtureKit();
+  try {
+    writeFileSync(join(ignored.kitDir, ".gitignore"), "private.json\n");
+    writeFileSync(join(ignored.kitDir, "private.json"), "{}\n");
+    git(ignored.repo, "add", "kit/.gitignore");
+    git(ignored.repo, "commit", "-qm", "ignore the local configuration");
+    assert.throws(() => applyBlock({ kitRepo: ignored.repo, block: ignored.block({ configFile: "private.json", edits: [] }) }), {
+      message: /ignored.*private.json/iu,
+    });
+    assert.equal(readFileSync(join(ignored.kitDir, "private.json"), "utf8"), "{}\n");
+    assert.ok(existsSync(join(ignored.kitDir, "src/reads.ts")));
+  } finally {
+    ignored.cleanup();
+  }
+});
+
+test("an already applied record is refused after the moved tree is reverted", () => {
+  const kit = fixtureKit();
+  try {
+    const before = git(kit.repo, "rev-parse", "HEAD");
+    const block = kit.block();
+    applyBlock({ kitRepo: kit.repo, block });
+    git(kit.repo, "restore", "--source", before, "--staged", "--worktree", "--", "kit/src", "kit/test", "kit/target.json");
+    git(kit.repo, "commit", "-qm", "restore moved files");
+    assert.throws(() => applyBlock({ kitRepo: kit.repo, block }), { message: /applied.*tree|tree.*applied/iu });
+  } finally {
+    kit.cleanup();
+  }
+});
+
+test("extensionless, JS-spelled and alias imports are resolved across the whole kit", () => {
+  const kit = fixtureKit();
+  try {
+    writeFileSync(join(kit.kitDir, "tsconfig.json"), '{"compilerOptions":{"paths":{"@kit/*":["./src/*"]}}}');
+    writeFileSync(join(kit.kitDir, "bootstrap.mjs"), 'import { moveMe } from "./src/reads.js"; void moveMe;');
+    writeFileSync(join(kit.kitDir, "src", "alias.tsx"), 'import { moveMe } from "@kit/reads"; export const View = () => <p>{moveMe(fetch)}</p>;');
+    writeFileSync(join(kit.kitDir, "runtime.cts"), 'const loaded = import("./src/reads"); void loaded;');
+    git(kit.repo, "add", "kit");
+    git(kit.repo, "commit", "-qm", "add importers");
+    const block = kit.block();
+    assert.throws(() => applyBlock({ kitRepo: kit.repo, block }), { message: /runtime.cts.*import/u });
+    assert.ok(existsSync(join(kit.kitDir, "src/reads.ts")));
+    git(kit.repo, "rm", "kit/runtime.cts");
+    git(kit.repo, "commit", "-qm", "remove dynamic importer");
+    applyBlock({ kitRepo: kit.repo, block });
+    for (const path of ["bootstrap.mjs", "src/alias.tsx"]) {
+      assert.match(readFileSync(join(kit.kitDir, path), "utf8"), /suiteReads as moveMe/u);
+    }
+  } finally {
+    kit.cleanup();
+  }
+});
+
+test("a missing, mismatched or dirty suite pin stops before touching the kit", () => {
+  const kit = fixtureKit();
+  const suite = fixtureKit();
+  try {
+    const suiteCommit = git(suite.repo, "rev-parse", "HEAD");
+    const block = kit.block({ suitePin: { file: "suite.env", variable: "PDPP_SUITE_COMMIT" } });
+    const badPins = [
+      { suiteRoot: suite.repo },
+      { suiteRoot: suite.repo, suiteCommit: "0".repeat(40) },
+    ];
+    git(suite.repo, "commit", "--allow-empty", "-qm", "advance the suite");
+    badPins.push({ suiteRoot: suite.repo, suiteCommit });
+    for (const pin of badPins) {
+      assert.throws(() => applyBlock({ kitRepo: kit.repo, block, ...pin }), { message: /suite.*(pin|commit|HEAD)/iu });
+      assert.equal(git(kit.repo, "status", "--porcelain"), "");
+    }
+    writeFileSync(join(suite.kitDir, "target.json"), "{}");
+    assert.throws(() => applyBlock({ kitRepo: kit.repo, block, suiteRoot: suite.repo, suiteCommit: git(suite.repo, "rev-parse", "HEAD") }), {
+      message: /suite.*clean/iu,
+    });
+    assert.equal(git(kit.repo, "status", "--porcelain"), "");
+  } finally {
+    suite.cleanup();
     kit.cleanup();
   }
 });

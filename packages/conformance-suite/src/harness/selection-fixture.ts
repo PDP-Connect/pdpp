@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import type { OwnerRecordCountObservation } from "./core-route-reads.ts";
 import type { AuthorizationPrivacyTranscript, SelectionOutcome } from "./adapter.ts";
 import type { CapturedRequest } from "./http-evidence-shape.ts";
 import type { RepresentativeApprovalTrace, RepresentativeRefusalTrace } from "./representative-approval.ts";
@@ -521,11 +522,11 @@ export interface SelectionFixture {
   };
   /** Count the records the owner holds in one stream of the fixture source through an independent owner read. Null when
    * the read is refused or unavailable. */
-  readonly countRecords?: (stream: string) => Promise<number | null>;
+  readonly countRecords?: (stream: string) => Promise<number | null | OwnerRecordCountObservation>;
   /** Record, through the deployment's own owner route, that one stream of the fixture source now holds its complete
    * collection (a completion receipt for the live set as it stands). Return the live count the deployment's own
    * receipt holds; null when the deployment has no such state for the stream or refuses it. */
-  readonly recordStreamComplete?: (stream: string) => Promise<{ readonly liveCount: number } | null>;
+  readonly recordStreamComplete?: (stream: string) => Promise<{ readonly liveCount: number; readonly countEvidence?: OwnerRecordCountObservation["evidence"] } | null>;
   /** Read, through a deployment route, whether one stream of the fixture source holds its complete collection, decoded
    * from the field the deployment serves. Null when the deployment serves no such status or it cannot be read. A
    * deployment with no such route may supply it as an isolated control instead, and then must supply

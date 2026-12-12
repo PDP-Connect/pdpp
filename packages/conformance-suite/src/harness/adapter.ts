@@ -1736,6 +1736,8 @@ export interface TargetAdapter {
 
   /** Independently established resource identifier for a provider-native declaration control. */
   readonly providerNativeResourceId?: string;
+  /** This kit expects the suite to read the protected-resource metadata for AS-16. */
+  readonly readProviderNativeResourceMetadata?: true;
 
   /**
    * Path prefix the Section 8 endpoint paths extend, e.g. "/v1".

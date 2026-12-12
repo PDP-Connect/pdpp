@@ -1,20 +1,12 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
-//
-// Reads a product's kit used to make itself, now made by suite code over Core routes (ADAPTER-MIGRATION.md block B7,
-// first slice: vana-ps-resource-observation.ts, vana-s-disp.ts and vana-ps-lifecycle-reads.ts at kit b1b502701eb8).
-// Nothing here knows a product's mounting. A product action Core does not name (minting an owner bearer) and a
-// product's introspection route stay the caller's: they are passed in as functions.
-//
-// One switch, PDPP_CONFORMANCE_SUITE_READS=suite, makes the suite read the advertised resource identifier itself
-// instead of taking the adapter's `providerNativeResourceId`, so one suite commit runs both the old and the new path
-// against an unchanged kit. Unset (or any other value) keeps the old path.
 
-import { adapterStep } from "./case-stop.ts";
+import type { Evidence } from "../report/result.ts";
+import { CaseStop, stop, stopEvidence } from "./case-stop.ts";
 import { RESOURCE_METADATA_PATH } from "./evidence-routes.ts";
-import type { PdppResponse } from "./http.ts";
-import { request, requestCore } from "./http.ts";
-import type { CapturedRequest } from "./http-evidence-shape.ts";
+import { type PdppResponse, request, requestCore } from "./http.ts";
+import type { LifecycleFixture } from "./lifecycle-deployment.ts";
+import { ProductAnswer } from "./product-answer.ts";
 
 type Json = Record<string, unknown>;
 
@@ -27,39 +19,66 @@ export function suiteMakesKitReads(env: NodeJS.ProcessEnv = process.env): boolea
   return env.PDPP_CONFORMANCE_SUITE_READS === "suite";
 }
 
-/**
- * The resource identifier the assessed service advertises on its own RFC 9728 route, read now. A redirect, a non-200
- * answer, a non-string or padded value is missing evidence, never an identity.
- */
-export async function advertisedResource(baseUrl: string, http: typeof fetch = fetch): Promise<string | undefined> {
+/** Read the advertised identifier at the path-aware RFC 9728 §3.1 location. */
+export async function advertisedResource(baseUrl: string): Promise<{
+  readonly evidence: readonly Evidence[];
+} & ({ readonly resourceId: string } | { readonly resourceId?: undefined; readonly detail: string })> {
+  const base = new URL(baseUrl);
+  const path = RESOURCE_METADATA_PATH + (base.pathname === "/" ? "" : base.pathname) + base.search;
+  let answer: PdppResponse;
   try {
-    const answer = await request(new URL(baseUrl).origin, RESOURCE_METADATA_PATH, { fetch: http });
-    const value = answer.status === 200 ? object(answer.json).resource : undefined;
-    return typeof value === "string" && value.trim() === value && value !== "" ? value : undefined;
-  } catch {
-    return undefined;
+    answer = await request(base.origin, path, { advertisedEvidenceRoute: path });
+  } catch (error) {
+    if (!(error instanceof CaseStop)) throw error;
+    return { evidence: stopEvidence(error), detail: "The protected-resource metadata exchange did not complete." };
   }
+  const evidence = [answer.evidence];
+  if (answer.status !== 200) {
+    return { evidence, detail: `The protected-resource metadata endpoint answered HTTP ${answer.status}.` };
+  }
+  const value = object(answer.json).resource;
+  if (typeof value !== "string" || /\s|#/u.test(value) || !URL.canParse(value)) {
+    return { evidence, detail: "The protected-resource metadata did not advertise a usable absolute resource URI." };
+  }
+  return { resourceId: value, evidence };
 }
 
-/** The owner's own count of the records a stream holds, from the owner's ordinary Core list read. */
+export interface OwnerRecordCountObservation {
+  readonly count: number | null;
+  readonly evidence: readonly Evidence[];
+}
+
+/** Count the owner's enumerable records, with the exchanges that establish the count. */
 export function ownerRecordCount(options: {
   readonly baseUrl: string;
-  readonly http: typeof fetch;
   readonly ownerBearer: () => Promise<string>;
-}): (stream: string) => Promise<number | null> {
+}): (stream: string) => Promise<OwnerRecordCountObservation> {
   return async (stream) => {
-    const owner = await options.ownerBearer();
+    const token = await options.ownerBearer();
+    if (!token) throw stop.fixture("selection-owner-credential", "An owner credential for the records read.");
     const path = `/v1/streams/${encodeURIComponent(stream)}/records`;
-    const response = await adapterStep(
-      "selection-fixture.countRecords",
-      () => options.http(`${options.baseUrl}${path}?limit=100`, { headers: { authorization: `Bearer ${owner}` } }),
-      { request: { method: "GET", url: `${options.baseUrl}/v1/streams/${stream}/records` } }
-    );
-    if (response.status !== 200) {
-      return null;
+    const evidence: Evidence[] = [];
+    const cursors = new Set<string>();
+    let count = 0;
+    let cursor: string | undefined;
+    for (;;) {
+      const reply = await requestCore(options.baseUrl, path, { token, query: { limit: "100", cursor } });
+      evidence.push(reply.evidence);
+      if (reply.status < 200 || reply.status >= 300) {
+        throw new ProductAnswer("selection-fixture.countRecords", {
+          status: reply.status,
+          body: reply.json,
+          exchange: reply.evidence,
+        });
+      }
+      const { data, next_cursor: next } = object(reply.json);
+      if (reply.status !== 200 || !Array.isArray(data)) return { count: null, evidence };
+      count += data.length;
+      if (next == null) return { count, evidence };
+      if (typeof next !== "string" || !next || cursors.has(next)) return { count: null, evidence };
+      cursors.add(next);
+      cursor = next;
     }
-    const body = object(await response.json().catch(() => undefined));
-    return Array.isArray(body.data) ? body.data.length : null;
   };
 }
 
@@ -78,64 +97,60 @@ function bodyDecided(reply: PdppResponse): boolean {
   return typeof body.error === "string" || typeof object(body.error).code === "string";
 }
 
-export interface RecordReadMembers {
-  readonly readAsRecipient: (
-    accessToken: string,
-    clientId: string
-  ) => Promise<{
-    readonly request?: CapturedRequest;
-    readonly status: number;
-    readonly grantId?: string;
-    readonly clientId?: string;
-    readonly recordIds?: readonly string[];
-  }>;
-  readonly readObservation: (accessToken: string) => Promise<{
-    readonly decodedDecision: boolean;
-    readonly request?: CapturedRequest;
-    readonly status: number;
-  }>;
-}
+export type RecordReadMembers = Required<Pick<LifecycleFixture, "readAsRecipient" | "readObservation">>;
 
-/**
- * The lifecycle reads over Core's records route. The grant and client of a served read are what the product's own
- * introspection reports for the presented token, and only for a token it reports active. A bearer read carries no
- * client claim, so `readAsRecipient`'s `clientId` is not sent: another client's identity asked with this token reports
- * this client's identity, which is what the case compares.
- */
+/** Read the ordinary records route and independently inspect the binding of the bearer that was served. */
 export function recordReadMembers(options: {
   readonly baseUrl: string;
-  readonly introspect: (token: string) => Promise<unknown>;
+  readonly introspectionPath: string;
+  readonly ownerBearer: () => Promise<string | null | undefined>;
   readonly stream: string;
 }): RecordReadMembers {
   const recordsPath = `/v1/streams/${encodeURIComponent(options.stream)}/records`;
+  const introspectionUrl = new URL(options.introspectionPath, options.baseUrl);
+  if (introspectionUrl.origin !== new URL(options.baseUrl).origin || introspectionUrl.username || introspectionUrl.password) {
+    throw new TypeError("The co-located introspection endpoint must be on the records origin.");
+  }
   const read = (token: string, limit: string) => requestCore(options.baseUrl, recordsPath, { token, query: { limit } });
-  // The request as sent. The response's own evidence names a redacted address, which the suite cannot cite as an exchange.
-  const sent = (limit: string): CapturedRequest => ({
-    method: "GET",
-    url: `${options.baseUrl}${recordsPath}?limit=${limit}`,
-    headerNames: ["authorization"],
-  });
   return {
     readObservation: async (accessToken) => {
       const reply = await read(accessToken, "1");
-      return { status: reply.status, request: sent("1"), decodedDecision: bodyDecided(reply) };
+      return { status: reply.status, evidence: [reply.evidence], decodedDecision: bodyDecided(reply) };
     },
+    // A bearer read carries only the presented token. Its binding comes from the server.
     readAsRecipient: async (accessToken) => {
       const reply = await read(accessToken, "5");
-      const served = reply.status === 200 && bodyDecided(reply);
-      const rows = served && Array.isArray(object(reply.json).data) ? (object(reply.json).data as unknown[]) : [];
-      const recordIds = rows.flatMap((row) => {
+      const evidence = [reply.evidence];
+      const data = object(reply.json).data;
+      if (reply.status !== 200 || !Array.isArray(data)) return { status: reply.status, evidence };
+      const recordIds = data.flatMap((row) => {
         const id = object(row).id;
         return typeof id === "string" ? [id] : [];
       });
-      const resolved = served ? object(await options.introspect(accessToken)) : {};
+      let resolved: Json = {};
+      try {
+        const token = await options.ownerBearer();
+        if (token) {
+          const inspection = await request(options.baseUrl, introspectionUrl.href, {
+            method: "POST",
+            token,
+            headers: { "content-type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ token: accessToken }).toString(),
+          });
+          evidence.push(inspection.evidence);
+          if (inspection.status === 200) resolved = object(inspection.json);
+        }
+      } catch (error) {
+        if (error instanceof CaseStop || error instanceof ProductAnswer) evidence.push(...stopEvidence(error));
+        else throw error;
+      }
       const active = resolved.active === true;
       return {
         status: reply.status,
-        request: sent("5"),
+        evidence,
         ...(active && typeof resolved.grant_id === "string" && { grantId: resolved.grant_id }),
         ...(active && typeof resolved.client_id === "string" && { clientId: resolved.client_id }),
-        ...(recordIds.length > 0 && { recordIds }),
+        recordIds,
       };
     },
   };
@@ -151,22 +166,13 @@ export function fixtureClientRoster(primary: string, other: string | undefined, 
   return {
     /** The client a label names, or undefined when this server holds no further client for it. */
     clientFor(label: string | undefined): string | undefined {
-      if (label === undefined || label === primary) {
-        return primary;
-      }
-      if (other !== undefined && label === other) {
-        return other;
-      }
-      if (expiry !== undefined && label === expiry) {
-        return expiry;
-      }
+      if (label === undefined) return primary;
       const known = taken.get(label);
-      if (known !== undefined) {
-        return known;
-      }
-      const next = [primary, other].find(
-        (client): client is string => client !== undefined && ![...taken.values()].includes(client)
-      );
+      if (known !== undefined) return known;
+      const available = (client: string | undefined): client is string =>
+        client !== undefined && ![...taken.values()].includes(client);
+      const explicit = [primary, other, expiry].includes(label);
+      const next = explicit ? [label].find(available) : [primary, other].find(available);
       if (next !== undefined) {
         taken.set(label, next);
       }
@@ -178,6 +184,6 @@ export function fixtureClientRoster(primary: string, other: string | undefined, 
         byToken.set(token, client);
       }
     },
-    clientOf: (token: string): string => byToken.get(token) ?? primary,
+    clientOf: (token: string): string | undefined => byToken.get(token),
   };
 }

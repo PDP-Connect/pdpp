@@ -89,17 +89,21 @@ export const MINIMUM_COLLECTION_INDEPENDENCE_CASES = [
           )
         );
       }
-      if ((await arrange("countRecords", async () => fixture.countRecords?.(FIXTURE.dateTime))) !== 0) {
+      const counted = await arrange("countRecords", async () => fixture.countRecords?.(FIXTURE.dateTime));
+      const count = counted && typeof counted === "object" ? counted.count : counted;
+      const countEvidence = counted && typeof counted === "object" ? counted.evidence : [];
+      if (count !== 0) {
         return notRun(
           reason.control(
             "seed",
             `Requires an independent owner read observing zero records in ${FIXTURE.dateTime} before authorization.`
-          )
+          ),
+          countEvidence
         );
       }
       const before = await approveMinimum(fixture, "before the stream's collection was recorded complete");
       if ("verdict" in before) {
-        return before.verdict;
+        return { ...before.verdict, evidence: [...countEvidence, ...(before.verdict.evidence ?? [])] };
       }
       const receipt = await arrange("recordStreamComplete", async () => fixture.recordStreamComplete?.(FIXTURE.dateTime));
       if (receipt?.liveCount !== 0) {
@@ -120,9 +124,9 @@ export const MINIMUM_COLLECTION_INDEPENDENCE_CASES = [
       }
       const after = await approveMinimum(fixture, "after the stream's collection was recorded complete");
       if ("verdict" in after) {
-        return after.verdict;
+        return { ...after.verdict, evidence: [...countEvidence, ...before.evidence, ...(receipt.countEvidence ?? []), ...(after.verdict.evidence ?? [])] };
       }
-      const evidence = [...before.evidence, ...after.evidence];
+      const evidence = [...countEvidence, ...before.evidence, ...(receipt.countEvidence ?? []), ...after.evidence];
       // A completeness read made as an isolated control, not through a deployment route, is named on the row with the raw
       // value each read rested on. The verdict still rests only on the two approvals.
       const reads = fixture.streamCompletenessReads?.() ?? [];

@@ -67,7 +67,7 @@ export { bindExchangeRecorder, decidingRun, recordProductExchange } from "./harn
 export type { AdapterStepOptions, StopOutcome } from "./harness/case-stop.ts";
 export { adapterStep, CaseStop, established, needed, stop } from "./harness/case-stop.ts";
 // ---- Reads a kit used to make itself, over Core routes (ADAPTER-MIGRATION.md B7, first slice) ------------------
-export type { RecordReadMembers } from "./harness/core-route-reads.ts";
+export type { OwnerRecordCountObservation, RecordReadMembers } from "./harness/core-route-reads.ts";
 export { fixtureClientRoster, ownerRecordCount, recordReadMembers } from "./harness/core-route-reads.ts";
 export type {
   AuthorizationBrokerExchange,

@@ -72,6 +72,7 @@ export const ADAPTER_CONTROL_MAPPING_V1 = {
   projectionMeaningFixture: "suite fixture",
   provenancePolicyFixture: "suite fixture",
   providerNativeResourceId: "deployment",
+  readProviderNativeResourceMetadata: "deployment",
   queryBase: "deployment",
   queryBaseRequired: "deployment",
   recordOperatorFixture: "suite fixture",

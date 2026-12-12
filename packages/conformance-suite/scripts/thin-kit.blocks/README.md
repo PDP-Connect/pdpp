@@ -31,14 +31,15 @@ node scripts/thin-kit.mjs --describe <kit file> <symbol>...   # in the kit direc
 6. **Imports.** Every remaining kit import of a moved symbol is rewritten: a suite symbol is imported from the
    suite's package root under the kit's local name (`import { suiteName as kitName }`); a configuration value becomes a
    JSON import of the configuration file. A moved symbol with no mapping, a default or namespace import of a moved
-   file, a re-export or a dynamic import stops the block.
+   file, a re-export or a dynamic import naming a changed module stops the block. The scan covers the kit directory and resolves relative, extensionless, JavaScript-spelled and configured alias imports.
 7. **Edits are exact text.** A call site that must change is an edit: `find` must occur exactly `count` times (default
    1). Any other count stops the block.
 8. **Checks before the commit.** The kit typecheck, the moved tests in the suite, and the kit tests of the files the
    move touched, as the fragment lists them. A failing check leaves the moved tree uncommitted for inspection.
-9. **One commit per block, and a state file.** The block's changes and `stateFile` (the block id, the fragment's
-   SHA-256, the kit head it started from, the suite commit) are committed together, signed off. A second run of the
-   same fragment finds its record and does nothing. A record from another version of the fragment stops the block.
+9. **One commit per block.** The signed-off move commit records the block id, fragment digest and suite pin.
+   A repeat verifies the receipt against the current head and checks the corresponding files against the move commit.
+   A failed check, a failed commit or `--no-commit` records no new receipt. For a pinned block, pass the full object ID
+   of the clean suite checkout at `--suite`.
 10. **Head as input.** `--kit-head <ref>` starts from that kit commit (a clean checkout is detached there). Without it,
     the checkout's current head is used.
 
@@ -51,7 +52,7 @@ node scripts/thin-kit.mjs --describe <kit file> <symbol>...   # in the kit direc
 | `writtenAt`   | string                                                                                     | The kit commit the fragment's hashes were taken at. Informational.                                                                              |
 | `kitDir`      | string                                                                                     | The kit directory inside the kit repository (`conformance`). Every path below is relative to it.                                                |
 | `configFile`  | string                                                                                     | The kit's configuration file that `config` and `literals` write to.                                                                             |
-| `stateFile`   | string                                                                                     | The applied-blocks record (default `thin-kit.state.json`).                                                                                      |
+| `stateFile`   | string                                                                                     | A legacy applied-blocks record to verify (default `thin-kit.state.json`).                                                                                      |
 | `suitePin`    | `{ file, variable }`                                                                       | Where the kit names its suite commit; set to `--suite-commit`.                                                                                  |
 | `units[]`     | `{ file, symbols[], closure{ name: sha256 }, whole }`                                      | What moves per file. Produce with `--describe`.                                                                                                 |
 | `tests[]`     | `{ path, blob }`                                                                           | Kit test files deleted with the block (their content moved to the suite by the suite commit).                                                   |

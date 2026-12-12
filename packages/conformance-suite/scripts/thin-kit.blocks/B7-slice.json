@@ -12,7 +12,9 @@
   "units": [
     {
       "file": "src/vana-ps-resource-observation.ts",
-      "symbols": ["vanaResourceObservation"],
+      "symbols": [
+        "vanaResourceObservation"
+      ],
       "closure": {
         "vanaResourceObservation": "b54e36cdeda443f54a1437695348b9ac54d58890822f183e081be322fc0c61b7"
       },
@@ -20,7 +22,9 @@
     },
     {
       "file": "src/vana-s-disp.ts",
-      "symbols": ["vanaCountRecords"],
+      "symbols": [
+        "vanaCountRecords"
+      ],
       "closure": {
         "Fetch": "918ff2cdae72d6a867bb5fb787481b027a0e3cf27c2e857020d003a3ac8e06b8",
         "vanaCountRecords": "e14f7e9f9e617092b7e199de3486e884b53747718f5bca5c53bb7e75297a2e10"
@@ -140,7 +144,7 @@
       "file": "src/vana-ps-families.ts",
       "find": "vanaCountRecords({ ...config, sourceId: FIXTURE.source, http })",
       "count": 2,
-      "replace": "vanaCountRecords({ baseUrl: config.baseUrl, http, ownerBearer: () => requireOwnerToken(config.baseUrl, config.ownerBootstrapToken, FIXTURE.source, http) })",
+      "replace": "vanaCountRecords({ baseUrl: config.baseUrl, ownerBearer: () => requireOwnerToken(config.baseUrl, config.ownerBootstrapToken, FIXTURE.source, http) })",
       "why": "The suite's owner count takes the owner bearer as a function; the kit still mints it through its owner route (block B8 turns that into routes.ownerToken)."
     },
     {
@@ -154,10 +158,148 @@
       "find": "function server(records: Record<string, unknown[]>) {\n  const calls: string[] = [];\n  const http: typeof fetch = async (input, init) => {\n    const url = String(input instanceof Request ? input.url : input);\n    calls.push(`${init?.method ?? \"GET\"} ${url}`);\n    if (url.endsWith(\"/pdpp/v1/owner/token\")) return json(200, { access_token: \"owner\" });\n    const stream = /\\/v1\\/streams\\/([^/?]+)\\/records/.exec(url)?.[1] ?? \"\";\n    return json(200, { data: records[decodeURIComponent(stream)] ?? [] });\n  };\n  return { calls, http };\n}\n\nconst config = (http: typeof fetch) => ({\n  baseUrl: \"http://ps.test\",\n  ownerBootstrapToken: \"boot\",\n  sourceId: SELECTION_FIXTURE.source,\n  http,\n});\n\ntest(\"the owner's read counts the records a stream holds, and zero for an empty one\", async () => {\n  const { http } = server({ [SELECTION_FIXTURE.stream]: [{ id: \"r1\" }] });\n  const count = vanaCountRecords(config(http));\n  assert.equal(await count(SELECTION_FIXTURE.stream), 1);\n  assert.equal(await count(SELECTION_FIXTURE.dateTime), 0);\n});\n\ntest(\"a refused owner read goes to the suite as the product's answer\", async () => {\n  const http: typeof fetch = async (input) =>\n    String(input).endsWith(\"/pdpp/v1/owner/token\") ? json(200, { access_token: \"owner\" }) : json(403, {});\n  await assert.rejects(vanaCountRecords(config(http))(SELECTION_FIXTURE.dateTime), { status: 403 });\n});\n\n",
       "replace": "",
       "why": "Same: the owner-count tests and their helpers moved."
+    },
+    {
+      "file": "src/vana-fan-f03.ts",
+      "find": "// Slice f03 of the conformance measurement: two inputs the suite asked for and the kit did not supply.\n",
+      "replace": "// Slice f03 of the conformance measurement: review wording used by the retention cases.\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-fan-f03.ts",
+      "find": "//   providerNativeResourceId   (AS-16) the source identifier the provider-native positive control submits. The\n//                              deployment's own source id is the only identifier this server's declaration route\n//                              admits (the connector gate, packages/server/src/pdpp/declaration-registry.ts:143-151).\n//                              The suite still submits the control to POST /pdpp/declarations and the server's own\n//                              answer decides: a refused control stops the case, so nothing here asserts acceptance.\n",
+      "replace": "",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-fan-f03.ts",
+      "find": "import type { SelectionFixture, TargetAdapter } from \"@pdpp/conformance-suite\";\n",
+      "replace": "import type { SelectionFixture } from \"@pdpp/conformance-suite\";\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-fan-f03.ts",
+      "find": "\nexport function vanaFanF03Members(deployment: { readonly sourceId: string }): Pick<TargetAdapter, \"providerNativeResourceId\"> {\n  return { providerNativeResourceId: deployment.sourceId };\n}\n",
+      "replace": "",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-personal-server.ts",
+      "find": "import { vanaFanF03Members, withBoundsSentenceWording } from \"./vana-fan-f03.ts\";\n",
+      "replace": "import { withBoundsSentenceWording } from \"./vana-fan-f03.ts\";\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-personal-server.ts",
+      "find": "    ...vanaFanF03Members({ sourceId: config.sourceId }),\n",
+      "replace": "    readProviderNativeResourceMetadata: true as const,\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-ps-lifecycle.ts",
+      "find": " * vana-ps-lifecycle-reads.ts take both from the server's own introspection of the token.\n",
+      "replace": " * suite lifecycle reader takes both from the server's own introspection of the token.\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-ps-lifecycle.ts",
+      "find": "    exchangeRefresh: async (token) => {\n",
+      "replace": "    exchangeRefresh: async (token) => {\n      const client = roster.clientOf(token);\n      if (client === undefined) throw stop.fixture(\"lifecycle-refresh-client\", \"The client that received this refresh token.\");\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-ps-lifecycle.ts",
+      "find": "        headers: { ...FORM, ...authorizationFor(roster.clientOf(token)) },\n        body: new URLSearchParams({ grant_type: \"refresh_token\", refresh_token: token, client_id: roster.clientOf(token) }).toString(),\n",
+      "replace": "        headers: { ...FORM, ...authorizationFor(client) },\n        body: new URLSearchParams({ grant_type: \"refresh_token\", refresh_token: token, client_id: client }).toString(),\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-ps-lifecycle.ts",
+      "find": "      roster.bind(typeof body.access_token === \"string\" ? body.access_token : undefined, roster.clientOf(token));\n      roster.bind(typeof body.refresh_token === \"string\" ? body.refresh_token : undefined, roster.clientOf(token));\n",
+      "replace": "      roster.bind(typeof body.access_token === \"string\" ? body.access_token : undefined, client);\n      roster.bind(typeof body.refresh_token === \"string\" ? body.refresh_token : undefined, client);\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-ps-lifecycle.ts",
+      "find": "      const revoking = roster.clientOf(token);\n",
+      "replace": "      const revoking = roster.clientOf(token);\n      if (revoking === undefined) throw stop.fixture(\"lifecycle-revocation-client\", \"The client that received this token.\");\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-ps-lifecycle.ts",
+      "find": "      const form = new URLSearchParams({ token, token_type_hint: hint, client_id: roster.clientOf(token) });\n",
+      "replace": "      const form = new URLSearchParams({ token, token_type_hint: hint, client_id: revoking });\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-ps-lifecycle.ts",
+      "find": "    // The records read as a recipient and as an observation of the server's decision (see vana-ps-lifecycle-reads.ts).\n",
+      "replace": "    // The records read as a recipient and as an observation of the server's decision.\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-ps-lifecycle.ts",
+      "find": "      introspect: async (token) => (await adapter.coLocatedIntrospect(token))?.json,\n",
+      "replace": "      introspectionPath: \"/pdpp/v1/introspect\",\n      ownerBearer: () => adapter.ownerToken(),\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-s-completion.ts",
+      "find": "import { adapterStep } from \"@pdpp/conformance-suite\";\n",
+      "replace": "import { adapterStep, type OwnerRecordCountObservation } from \"@pdpp/conformance-suite\";\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-s-completion.ts",
+      "find": "  readonly countRecords: (stream: string) => Promise<number | null>;\n",
+      "replace": "  readonly countRecords: (stream: string) => Promise<OwnerRecordCountObservation>;\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-s-completion.ts",
+      "find": "}): (stream: string) => Promise<{ readonly liveCount: number } | null> {\n",
+      "replace": "}): (stream: string) => Promise<{ readonly liveCount: number; readonly countEvidence: OwnerRecordCountObservation[\"evidence\"] } | null> {\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-s-completion.ts",
+      "find": "    if ((await config.countRecords(stream)) !== 0) {\n",
+      "replace": "    const { count, evidence } = await config.countRecords(stream);\n    if (count !== 0) {\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "src/vana-s-completion.ts",
+      "find": "    return typeof receipt?.live_count === \"number\" ? { liveCount: receipt.live_count } : null;\n",
+      "replace": "    return typeof receipt?.live_count === \"number\" ? { liveCount: receipt.live_count, countEvidence: evidence } : null;\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "test/vana-fan-f03.test.ts",
+      "find": "import { vanaFanF03Members, withBoundsSentenceWording } from \"../src/vana-fan-f03.ts\";\n",
+      "replace": "import { withBoundsSentenceWording } from \"../src/vana-fan-f03.ts\";\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "test/vana-fan-f03.test.ts",
+      "find": "\ntest(\"the provider-native control submits the deployment's own source id\", () => {\n  assert.equal(vanaFanF03Members({ sourceId: \"https://registry.pdpp.dev/connectors/spotify\" }).providerNativeResourceId, \"https://registry.pdpp.dev/connectors/spotify\");\n});\n",
+      "replace": "",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
+    },
+    {
+      "file": "test/vana-personal-server.test.ts",
+      "find": "      assert.deepEqual(adapter?.roles, [\"resource-server\", \"authorization-server\"]);\n",
+      "replace": "      assert.deepEqual(adapter?.roles, [\"resource-server\", \"authorization-server\"]);\n      assert.equal(adapter.providerNativeResourceId, undefined);\n      assert.equal(adapter.readProviderNativeResourceMetadata, true);\n",
+      "why": "Use the suite's captured read and keep the kit's fixture wiring."
     }
   ],
   "checks": {
-    "typecheck": ["bash", "test.sh", "--suite", "{suite}", "--tsc"],
+    "typecheck": [
+      "bash",
+      "test.sh",
+      "--suite",
+      "{suite}",
+      "--tsc"
+    ],
     "suiteTests": [
       "nice",
       "-n",
@@ -182,13 +324,14 @@
       "{suite}",
       "test/vana-s-disp.test.ts",
       "test/vana-ps-lifecycle.test.ts",
-      "test/vana-ps-families-fx2.test.ts"
+      "test/vana-ps-families-fx2.test.ts",
+      "test/vana-fan-f03.test.ts"
     ]
   },
   "commit": {
     "subject": "conformance: move three Core-route reads to the suite (B7 slice)",
     "body": [
-      "A person running the conformance suite against the Personal Server sees the same cases run with the suite making three reads the kit made itself: the advertised resource identifier on the server's protected-resource metadata, the owner's record count on the records route, and the lifecycle reads on the records route. Run it with PDPP_CONFORMANCE_SUITE_READS=suite: without it, the provider-native declaration case finds no resource identifier, because the kit no longer supplies one.",
+      "When you run the conformance kit, the suite reads the advertised resource identifier, the owner's records and the lifecycle records and token binding directly from the server. The report cites those exchanges. The kit requests metadata discovery by default.",
       "Moved to the suite (packages/conformance-suite/src/harness/core-route-reads.ts) with their tests: vana-ps-resource-observation.ts (the suite's own read, src/tests/declaration-trust.ts), vana-s-disp.ts and vana-ps-lifecycle-reads.ts. The expiry client id is read from the target configuration (expiryFixture.clientId, which already held it). The owner count takes the owner bearer as a function; the kit still mints it.",
       "Tests: vana-ps-resource-observation.test.ts and vana-ps-lifecycle-reads.test.ts moved whole. vana-s-disp.test.ts keeps its seed test (it tests vana-ps-selection.ts, block B9); its two owner-count tests moved."
     ]
