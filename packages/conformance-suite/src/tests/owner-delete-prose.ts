@@ -11,15 +11,18 @@ export type ProseVerdict =
   | { readonly kind: "contrary"; readonly detail: string };
 
 const REQUIRED: readonly (readonly [string, RegExp])[] = [
-  ["the scope (the covered data)", /\b(?:covered|all) data\b/iu],
+  ["the scope (the covered data)", /\bcovers? all data\b[^.]*\b(?:received|under this grant)\b/iu],
   ["the legally required copies exception", /legally required|legal (?:obligation|retention)/iu],
   ["the independently acquired copies exception", /acquired independently|independently acquired/iu],
   [
     "that the client learns of the instruction only when it gets an answer from the AS",
-    /learns? of (?:this|the) (?:request|instruction) only when/iu,
+    /learns? of (?:this|the) (?:request|instruction) only when[^.]*\banswer\b/iu,
   ],
-  ["the daily attempts while the app runs", /\bdaily\b/iu],
-  ["that an attempt is not a received request", /(?:try|attempt) is not (?:a |an )?(?:received|answer)/iu],
+  [
+    "the daily attempts while the app runs",
+    /\bwhile (?:the app|it) runs?\b[^.]*\b(?:tries|attempts?)\b[^.]*\b(?:daily|once a day)\b|\b(?:tries|attempts?)\b[^.]*\b(?:daily|once a day)\b[^.]*\bwhile (?:the app|it) runs?\b/iu,
+  ],
+  ["that an attempt is not a received request", /\b(?:try|attempt) is not (?:a |an )?(?:received (?:request|instruction)|answer)\b/iu],
   ["that there is no maximum delivery delay", /no maximum (?:delivery )?delay/iu],
   ["what happens if the AS never answers again", /never answers again|stops? answering/iu],
   ["that these are duties, not proof of remote deletion", /not proof of (?:remote )?deletion/iu],

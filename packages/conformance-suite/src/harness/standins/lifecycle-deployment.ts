@@ -1003,6 +1003,30 @@ export function createLifecycleDeployment(
                 }
               : null;
           },
+          // The words of the owner's delete surface, as the product serves them (held-data-statements.ts deleteStatements).
+          async ownerDeleteProse(id) {
+            const grant = history.get(id);
+            if (!grant) {
+              return null;
+            }
+            const attempt =
+              defect === "delete-notice-confuses-attempt-with-delivery"
+                ? "While the app runs, it tries daily to check with your server, and a try counts as receipt."
+                : "While the app runs, it tries daily to check with your server, but a try is not a received request, and there is no maximum delivery delay.";
+            return {
+              grantId: id,
+              statements: [
+                "The app must stop using covered data as soon as practicable after it receives this request.",
+                "It must delete covered data within 30 days of receiving the request, or earlier when a record reaches its retention limit.",
+                `The app learns of this request only when it gets an answer from your server. ${attempt}`,
+                `If your server never answers again before the app receives this request, the app may keep using the data for the approved purpose ${
+                  grant.retentionDays === undefined ? "with no time limit, because it stated none" : "until its retention limit"
+                }.`,
+                "The request covers all data the app received under this grant, its derivatives, and copies held by parties acting for the app and in backups. Learned model parameters, copies acquired independently under another grant, and legally required copies may remain.",
+                "These are duties of a conforming app, not proof of remote deletion.",
+              ],
+            };
+          },
           async ownerNotice(id) {
             const grant = history.get(id);
             return grant
