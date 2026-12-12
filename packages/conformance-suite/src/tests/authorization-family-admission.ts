@@ -44,7 +44,7 @@ import {
 import { processingProfileDuty, UNREGISTERED_PROCESSING_PERMISSION } from "./authorization-profile-absence.ts";
 import { restoredRouteDecision } from "./authorization-restored-route.ts";
 import { worst } from "./resource-family-kit.ts";
-import { renderedConsentText } from "./consent-artifact.ts";
+import { openedElementNames, renderedConsentText } from "./consent-artifact.ts";
 import { DATE_RANGE, INSTANT_RANGE, ORDINARY_INSTANT_RANGE } from "./selection-request-shape.ts";
 
 const RETRIEVAL_RECORD_IDS = [
@@ -1346,9 +1346,16 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     // value this case controls, so it must also be visible as text; a client-authored sink the review does not show
     // has nothing to render unsafely, and whether it is shown is another duty's check.
     const visible = renderedConsentText(html);
+    // A sink that escaped `&` but not `<` hides its raw value from a plain search while its markup still became an
+    // element, so the page is also read for the elements it opens: none of the synthetic tag names may appear.
+    const opened = openedElementNames(html);
+    const madeElement = Object.values(sinks).some((value) => {
+      const name = /<(?<name>[a-z]+)>/iu.exec(value)?.groups?.name?.toLowerCase();
+      return name !== undefined && opened.has(name);
+    });
     return observed(
       "HTML sinks for the declaration label, requester name, purpose and client claim",
-      Object.values(sinks).every((value) => !html.includes(value)) && visible.includes(sinks.label),
+      Object.values(sinks).every((value) => !html.includes(value)) && !madeElement && visible.includes(sinks.label),
       "No exercised sink reached the page as raw markup, and the declaration label survived as visible text.",
       "An exercised sink interpreted untrusted text as markup, or the declaration label was lost."
     );

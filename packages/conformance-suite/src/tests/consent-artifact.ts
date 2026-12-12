@@ -139,6 +139,22 @@ function hidesLabel(attributes: string): boolean {
   });
 }
 
+/**
+ * The element names a page actually opens, read as a parser reads tags: markup inside a quoted attribute value is part
+ * of that value, and comments, scripts, styles and templates are skipped. A page that turned a synthetic `<note>` into an
+ * element shows it here whatever escaping it applied to the rest of the value.
+ */
+export function openedElementNames(html: string): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const { groups } of html.replaceAll(INERT_HTML, "").matchAll(HTML_TOKEN)) {
+    const tag = groups?.tag?.toLowerCase();
+    if (tag && !groups?.close) {
+      names.add(tag);
+    }
+  }
+  return names;
+}
+
 /** When requested, keep only visible text inside the capture's explicitly identified surface. */
 export function renderedConsentText(html: string, kind?: string): string {
   const stack: { tag: string; hidden: boolean; included: boolean }[] = [];
