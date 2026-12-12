@@ -14,7 +14,7 @@ import { SECTION_9_SCENARIOS, section9ScenarioId } from "../report/section9-scen
 import type { Role } from "../requirements/catalog.ts";
 import { assessmentFindings, isAssessment } from "./assessment-verdicts.ts";
 import type { DocumentInspection, Finding } from "./finding.ts";
-import { inspection, object, parseDocument, rows, text } from "./finding.ts";
+import { InvalidPublisherDocument, inspection, object, parseDocument, rows, text } from "./finding.ts";
 import {
   DEPLOYMENT_CONTENT,
   incompleteDeployment,
@@ -162,10 +162,8 @@ function processingBreak(row: Row): string | undefined {
 }
 
 const deploymentOf = ({ assertion }: Row) => object(object(assertion.observation).deployment);
-const observedPass = ({ assertion }: Row) =>
-  assertion.kind === "adapter-observed" &&
-  assertion.verdict === "pass" &&
-  "deployment" in object(assertion.observation);
+const observedPass = ({ assertion }: Row) => assertion.kind === "adapter-observed" && assertion.verdict === "pass";
+const describesDeployment = ({ assertion }: Row) => "deployment" in object(assertion.observation);
 
 /**
  * What an adapter-observed pass in one scenario must record, Core C2 and C8; the shareable report omits it. A report
@@ -174,14 +172,17 @@ const observedPass = ({ assertion }: Row) =>
 function observedPassFinding(
   rule: keyof typeof DEPLOYMENT_CONTENT,
   list: readonly Row[],
-  roles: ReadonlySet<Role>
+  roles: ReadonlySet<Role>,
+  shareable: boolean
 ): Finding {
   const [scenario, missing] = DEPLOYMENT_CONTENT[rule];
   const outside = outsideRoleScope(rule, scenario, roles);
   if (outside) {
     return outside;
   }
-  const passes = list.filter((row) => row.scenario === scenario && observedPass(row));
+  const passes = list.filter(
+    (row) => row.scenario === scenario && observedPass(row) && (!shareable || describesDeployment(row))
+  );
   if (passes.length === 0) {
     return { rule, status: "incomplete", reason: `no-adapter-observed-pass-describes-its-deployment: ${scenario}` };
   }
@@ -195,28 +196,35 @@ function observedPassFinding(
 }
 
 /** Core C8: an assertion whose adapter left a path unobserved is UNVERIFIED, never passed. */
-function unobservedPathFinding(list: readonly Row[], roles: ReadonlySet<Role>): Finding {
+function unobservedPathFinding(list: readonly Row[], roles: ReadonlySet<Role>, shareable: boolean): Finding {
   const outside = outsideRoleScope("C8-5", "C8", roles);
   if (outside) {
     return outside;
   }
-  const described = list.filter(
-    ({ scenario, assertion }) => scenario === "C8" && "deployment" in object(assertion.observation)
+  const relevant = list.filter(
+    (row) => row.scenario === "C8" && (describesDeployment(row) || (!shareable && observedPass(row)))
   );
-  if (described.length === 0) {
-    return { rule: "C8-5", status: "incomplete", reason: "no-C8-assertion-describes-its-deployment" };
-  }
-  const passed = described.filter((row) => {
-    const { unverified } = deploymentOf(row);
-    return row.assertion.verdict === "pass" && Array.isArray(unverified) && unverified.length > 0;
+  const unsupported = relevant.filter((row) => {
+    const { backups, unverified } = deploymentOf(row);
+    return (
+      row.assertion.verdict === "pass" &&
+      (Object.keys(object(backups)).length === 0 || (Array.isArray(unverified) && unverified.length > 0))
+    );
   });
-  return passed.length
-    ? {
-        rule: "C8-5",
-        status: "fail",
-        reason: `pass-with-an-unobserved-path: ${passed.map(({ assertion }) => String(assertion.id)).join(", ")}`,
-      }
-    : { rule: "C8-5", status: "pass", reason: "no-C8-pass-leaves-a-path-unobserved" };
+  if (unsupported.length > 0) {
+    return {
+      rule: "C8-5",
+      status: "fail",
+      reason: `pass-without-backup-observations-or-with-an-unobserved-path: ${unsupported.map(({ assertion }) => String(assertion.id)).join(", ")}`,
+    };
+  }
+  const accountsForPaths = relevant.some((row) => {
+    const { unverified } = deploymentOf(row);
+    return row.assertion.verdict === "pass" || (Array.isArray(unverified) && unverified.length > 0);
+  });
+  return accountsForPaths
+    ? { rule: "C8-5", status: "pass", reason: "no-C8-pass-leaves-a-path-unobserved" }
+    : { rule: "C8-5", status: "incomplete", reason: "no-C8-assertion-accounts-for-its-backup-paths" };
 }
 
 /**
@@ -257,6 +265,10 @@ export function inspectReportVerdicts(bytes: Uint8Array): DocumentInspection {
   if (isAssessment(document)) {
     return inspection("conformance-report-publisher", "report-verdicts", bytes, assessmentFindings(document));
   }
+  if (!(Array.isArray(object(document.target).roles) && Array.isArray(document.section9Scenarios))) {
+    throw new InvalidPublisherDocument("Supply a report with a target role list and Section 9 scenarios.");
+  }
+  const shareable = document.disclosure === "shareable";
   const roles = reportRoles(document);
   const all = readRows(document);
   const findings: Finding[] = [
@@ -286,10 +298,10 @@ export function inspectReportVerdicts(bytes: Uint8Array): DocumentInspection {
       all.filter(({ scenario }) => scenario.startsWith("O9")),
       processingBreak
     ),
-    observedPassFinding("C2-2", all, roles),
-    observedPassFinding("C2-3", all, roles),
-    observedPassFinding("C8-4", all, roles),
-    unobservedPathFinding(all, roles),
+    observedPassFinding("C2-2", all, roles, shareable),
+    observedPassFinding("C2-3", all, roles, shareable),
+    observedPassFinding("C8-4", all, roles, shareable),
+    unobservedPathFinding(all, roles, shareable),
     subcaseFinding(document, roles),
   ];
   return inspection("conformance-report-publisher", "report-verdicts", bytes, findings);

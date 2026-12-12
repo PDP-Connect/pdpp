@@ -7,6 +7,7 @@
 
 import type { PublisherDocumentsFamily } from "../harness/families/publisher-documents.ts";
 import type { FamilyCase, PerRecordOutcomes } from "../harness/runner.ts";
+import { stop } from "../harness/stop.ts";
 import { inspectProfilePublisherEvidence } from "../profile-publisher.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -14,13 +15,16 @@ import type { ExternalClauseActor } from "../requirements/catalog.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { EVIDENCE_PROFILE_RULES, inspectEvidenceProfile } from "./evidence-profile.ts";
 import type { Finding } from "./finding.ts";
-import { classificationStatus, sha256 } from "./finding.ts";
+import { classificationStatus, InvalidPublisherDocument, sha256 } from "./finding.ts";
 import { inspectProcessingProfile, PROCESSING_PROFILE_RULES } from "./processing-profile.ts";
 import { inspectRegistryEntry, REGISTRY_ENTRY_RULES } from "./registry-entry.ts";
 import { inspectReportVerdicts, REPORT_VERDICT_RULES } from "./report-verdicts.ts";
 import { inspectRuntimeRecords, RUNTIME_RECORD_RULES } from "./runtime-records.ts";
 
 type Records = readonly [string, ...string[]];
+type Inspection =
+  | { readonly source: string; readonly findings: readonly Finding[] }
+  | { readonly source: string; readonly invalid: string };
 
 /** One finding as the outcome of the record it judges. A pass and a fail name what the check read. */
 function outcomeOf(actor: ExternalClauseActor, source: string, finding: Finding | undefined): AssertionOutcome {
@@ -52,13 +56,11 @@ function absent(records: Records, actor: ExternalClauseActor, what: string): Per
 }
 
 /** A registered case over one artefact. `rule` maps a record to the finding's rule id when the two differ. */
-function publisherCase(
+export function publisherCase(
   caseId: string,
   records: Records,
   actor: ExternalClauseActor,
-  read: (
-    family: PublisherDocumentsFamily
-  ) => Promise<{ readonly source: string; readonly findings: readonly Finding[] } | string>,
+  read: (family: PublisherDocumentsFamily) => Promise<Inspection | string>,
   rule: (record: string) => string = (record) => record
 ): FamilyCase<"publisherDocuments"> {
   return {
@@ -67,12 +69,28 @@ function publisherCase(
     requirements: records.map(requirementRecord) as unknown as FamilyCase<"publisherDocuments">["requirements"],
     verdict: "per-record",
     async run(family) {
-      const read_ = await read(family);
-      if (typeof read_ === "string") {
-        return absent(records, actor, read_);
+      const inspection = await read(family);
+      if (typeof inspection === "string") {
+        return absent(records, actor, inspection);
       }
-      const { source, findings } = read_;
-      const byRule = new Map(findings.map((finding) => [finding.rule, finding]));
+      const { source } = inspection;
+      if ("invalid" in inspection) {
+        return {
+          byRecord: Object.fromEntries(
+            records.map((id) => [
+              id,
+              outcomeOf(actor, source, { rule: rule(id), status: "fail", reason: inspection.invalid }),
+            ])
+          ),
+        };
+      }
+      const byRule = new Map<string, Finding>();
+      for (const finding of inspection.findings) {
+        if (byRule.has(finding.rule)) {
+          throw stop.suiteError(`The ${caseId} check returned a duplicate finding for ${finding.rule}.`);
+        }
+        byRule.set(finding.rule, finding);
+      }
       return {
         byRecord: Object.fromEntries(
           records.map((id) => [id, outcomeOf(actor, source, byRule.get(rule(id)))] as const)
@@ -95,14 +113,19 @@ const document =
     if (!bytes) {
       return `The ${what} as published, by exact bytes`;
     }
+    const source = captured(what, bytes);
     try {
-      return { source: captured(what, bytes), findings: (await inspect(bytes)).findings };
-    } catch {
-      return `The ${what} as published: the supplied bytes are not a document this check reads`;
+      return { source, findings: (await inspect(bytes)).findings };
+    } catch (error) {
+      if (!(error instanceof InvalidPublisherDocument)) {
+        throw error;
+      }
+      return { source, invalid: error.message };
     }
   };
 
 const REPORT_CLASSIFICATION: Readonly<Record<string, string>> = { "HD-report-1": "9.4-1", "IR-report-1": "9.5-1" };
+const PROFILE_OBSERVATION_CLAUSES = ["7.3-11", "7.8-2", "8.17-2"] as const;
 
 export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">[] = [
   publisherCase(
@@ -120,8 +143,12 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
       // case list, which reads this registry.
       // biome-ignore lint/suspicious/noImportCycles: a dynamic import that runs only after the registry has loaded.
       const { inspectReportClassification } = await import("../report/classification.ts");
+      const { checks } = inspectReportClassification(bytes);
+      if (checks.some(({ clauseId }) => clauseId === "migrated-legacy-assessment")) {
+        throw new InvalidPublisherDocument("Supply a shareable report or assessment with Section 9 observations.");
+      }
       return {
-        findings: inspectReportClassification(bytes).checks.map(({ clauseId, status, invalid }) => ({
+        findings: checks.map(({ clauseId, status, invalid }) => ({
           rule: clauseId,
           status: classificationStatus(status),
           reason: invalid.length ? `misclassified-or-unclassified: ${invalid.join(", ")}` : status,
@@ -144,38 +171,46 @@ export const PUBLISHER_DOCUMENT_CASES: readonly FamilyCase<"publisherDocuments">
   ),
   publisherCase(
     "publisher/profile-observations",
-    ["7.3-11", "7.8-2", "8.17-2"],
+    PROFILE_OBSERVATION_CLAUSES,
     "profile-publisher",
     // biome-ignore lint/suspicious/useAwait: every reader shares the asynchronous signature of the procedure checks.
     async (family) => {
       const files = family.profileObservations;
-      if (!files || Object.keys(files).length === 0) {
+      const supplied = Object.keys(files ?? {});
+      if (!files || supplied.length === 0) {
         return "The profile publisher's observation file for each clause (src/profile-publisher.ts)";
+      }
+      if (supplied.some((clause) => !PROFILE_OBSERVATION_CLAUSES.some((id) => id === clause))) {
+        throw stop.suiteError("The profile observation input names an unknown clause. Use 7.3-11, 7.8-2 or 8.17-2.");
       }
       const findings: Finding[] = [];
       const sources: string[] = [];
-      for (const [clause, bytes] of Object.entries(files)) {
-        sources.push(captured(`observation file for ${clause}`, bytes));
-        let result: ReturnType<typeof inspectProfilePublisherEvidence> | undefined;
-        try {
-          result = inspectProfilePublisherEvidence(bytes);
-        } catch {
-          result = undefined;
-        }
-        if (result?.clauseId !== clause) {
-          findings.push({
-            rule: clause,
-            status: "incomplete",
-            reason: "not-a-version-1-observation-file-for-this-clause",
-          });
+      for (const clause of PROFILE_OBSERVATION_CLAUSES) {
+        const bytes = Object.hasOwn(files, clause) ? files[clause] : undefined;
+        if (bytes === undefined) {
+          findings.push({ rule: clause, status: "incomplete", reason: "no-observation-file-supplied-for-this-clause" });
           continue;
         }
-        findings.push({
-          rule: clause,
-          // A synthetic file stays incomplete by design (src/profile-publisher.ts); not-applicable needs its evidence.
-          status: result.status === "not-applicable" ? "incomplete" : result.status,
-          reason: result.findings.map((row) => `${row.check} ${row.status}`).join("; "),
-        });
+        sources.push(captured(`observation file for ${clause}`, bytes));
+        try {
+          const result = inspectProfilePublisherEvidence(bytes);
+          if (result.clauseId !== clause) {
+            throw new InvalidPublisherDocument("The observation file names a different clause.");
+          }
+          findings.push({
+            rule: clause,
+            status: result.status,
+            reason: result.findings
+              .map(({ check, status, reason: detail }) => `${check} ${status}: ${detail}`)
+              .join("; "),
+            ...(result.condition && { condition: result.condition }),
+          });
+        } catch (error) {
+          if (!(error instanceof InvalidPublisherDocument)) {
+            throw error;
+          }
+          findings.push({ rule: clause, status: "fail", reason: error.message });
+        }
       }
       return { source: sources.join("; "), findings };
     }

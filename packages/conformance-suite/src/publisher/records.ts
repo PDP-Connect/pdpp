@@ -49,7 +49,7 @@ const REPORT = "report-verdicts on report-full, report-shareable and report-asse
 const REPORT_FULL =
   "report-verdicts on report-full (the shareable report and the assessment omit the deployment, so they read incomplete)";
 const CLIENT_SCENARIO =
-  "report-verdicts on report-full; Not applicable, on its Core condition, when the report claims no client role (the shareable report and the assessment omit the deployment, so a client report reads incomplete there)";
+  "report-verdicts on report-full. Core 2656 limits each scenario to the roles it names. C2 and C8 name the client. src/publisher/report-scope.ts reads the full or shareable report's target.roles or the assessment's role exclusions. A report outside client scope reads Not applicable. A shareable report or assessment in client scope lacks deployment evidence and reads incomplete.";
 const TEST_PROCEDURE =
   "States how the test itself runs. A published report does not show it, and Core defines no interface on which a test tool's procedure is observed; a check would ask for one.";
 const NO_PROFILE_FORM =

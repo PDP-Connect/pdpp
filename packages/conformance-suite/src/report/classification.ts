@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { InvalidPublisherDocument, parseDocument } from "../publisher/finding.ts";
 import { assessmentRoles, inRoleScope } from "../publisher/report-scope.ts";
 import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { ALL_CASES } from "../suite.ts";
@@ -100,7 +101,7 @@ const OBSERVATION_KINDS = new Set(["protocol-visible", "adapter-observed"]);
  */
 function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array) {
   if (object(document.spec).sha256 !== SPEC_SOURCE.sha256) {
-    throw new Error("Supply an assessment of this Core revision.");
+    throw new InvalidPublisherDocument("Supply an assessment of this Core revision.");
   }
   const roles = assessmentRoles(rows(document.records));
   const registered = new Map(ALL_CASES.map((entry) => [entry.caseId, entry.observation?.kind ?? "protocol-visible"]));
@@ -142,7 +143,7 @@ function inspectAssessment(document: Record<string, unknown>, bytes: Uint8Array)
 
 /** Inspect the public artifact. No assertion about the deployment is made here. */
 export function inspectReportClassification(bytes: Uint8Array) {
-  const document = object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+  const document = parseDocument(bytes);
   if (document.kind === "migrated-legacy-assessment") {
     return inspectMigrated(document, bytes);
   }
@@ -152,7 +153,7 @@ export function inspectReportClassification(bytes: Uint8Array) {
   const { roles } = object(document.target);
   const suite = object(document.suite);
   if (suite.dirty !== false || typeof suite.revision !== "string" || !COMMIT.test(suite.revision)) {
-    throw new Error("Supply a shareable report from a clean suite checkout with a known revision.");
+    throw new InvalidPublisherDocument("Supply a shareable report from a clean suite checkout with a known revision.");
   }
   if (
     document.disclosure !== "shareable" ||
@@ -165,7 +166,9 @@ export function inspectReportClassification(bytes: Uint8Array) {
     !roles.every(isCoreRole) ||
     new Set(roles).size !== roles.length
   ) {
-    throw new Error("Supply a shareable report from this Core and suite revision with a valid role scope.");
+    throw new InvalidPublisherDocument(
+      "Supply a shareable report from this Core and suite revision with a valid role scope."
+    );
   }
   const expected = buildSection9ScenarioEvidence(
     [],

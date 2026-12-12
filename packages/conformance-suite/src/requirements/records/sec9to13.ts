@@ -4017,8 +4017,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "passive",
     trigger: {
       kind: "core-condition",
-      coreLine: 2678,
-      condition: "The client receives it at q no later than w plus the stop-use bound",
+      coreLine: 2656,
+      condition: "Each case below is a conformance requirement on the roles it names",
     },
     text: "The adapter identifies the fixture's use surfaces and a practicable cessation point, and observes that no queued, in-flight, or new use continues past that point.",
   },
@@ -4031,8 +4031,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "passive",
     trigger: {
       kind: "core-condition",
-      coreLine: 2678,
-      condition: "The client receives it at q no later than w plus the stop-use bound",
+      coreLine: 2656,
+      condition: "Each case below is a conformance requirement on the roles it names",
     },
     text: "Adapter observations record receipt, cancellation, and completion times on the declared test clock.",
   },
@@ -4335,9 +4335,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "passive",
     trigger: {
       kind: "core-condition",
-      coreLine: 2683,
-      condition:
-        "The client relays an erasure instruction to a party acting for it, and holds a backup of covered data",
+      coreLine: 2656,
+      condition: "Each case below is a conformance requirement on the roles it names",
     },
     text: "The adapter enumerates tested backup stores, keys, and recovery paths.",
   },
@@ -4350,9 +4349,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     evidenceMethod: "passive",
     trigger: {
       kind: "core-condition",
-      coreLine: 2683,
-      condition:
-        "The client relays an erasure instruction to a party acting for it, and holds a backup of covered data",
+      coreLine: 2656,
+      condition: "Each case below is a conformance requirement on the roles it names",
     },
     text: "Key destruction meets the assertion only when covered data is irrecoverable through those paths; unobserved paths are reported UNVERIFIED.",
   },

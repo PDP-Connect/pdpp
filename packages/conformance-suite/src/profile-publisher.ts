@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { createHash } from "node:crypto";
+import { InvalidPublisherDocument, parseDocument } from "./publisher/finding.ts";
+import type { CoreCondition } from "./requirements/catalog.ts";
 import { SPEC_SOURCE } from "./requirements/catalog.ts";
+import { requirementRecord } from "./requirements/records/index.ts";
 import { SUITE_SHA256 } from "./suite-identity.ts";
 
 const CHECKS = {
@@ -404,7 +407,7 @@ function coreContract(evidence: Record<string, unknown>): Finding[] {
 
 /** Evaluate one publisher observation file. Output includes fixed findings and pins only. */
 export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
-  const document = object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+  const document = parseDocument(bytes);
   const profile = object(document.profile);
   const { clauseId, provenance } = document;
   if (
@@ -417,19 +420,42 @@ export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
     !label(profile.version) ||
     !label(profile.binding)
   ) {
-    throw new Error("Supply a version 1 profile publisher observation file with complete profile and deployment pins.");
+    throw new InvalidPublisherDocument(
+      "Supply a version 1 profile publisher observation file with complete profile and deployment pins."
+    );
   }
 
   const check = CHECKS[clauseId];
   const evidence = object(document.evidence);
+  let condition: CoreCondition | undefined;
   let findings: Finding[];
   switch (document.applicability) {
     case "applicable":
       findings = check.evaluate(evidence);
       break;
-    case "not-applicable":
-      findings = [finding("applicability", "incomplete", "feature-applicability-evidence-required")];
+    case "not-applicable": {
+      const { trigger } = requirementRecord(clauseId);
+      const { featureInventory } = evidence;
+      if (
+        provenance === "deployment" &&
+        trigger.kind !== "unconditional" &&
+        typeof featureInventory === "string" &&
+        hash(featureInventory) === profile.featureInventorySha256 &&
+        conditionAbsent(featureInventory, clauseId)
+      ) {
+        condition = { coreLine: trigger.coreLine, condition: trigger.condition };
+        findings = [
+          finding(
+            "applicability",
+            "not-applicable",
+            `condition-absent-in-feature-inventory-sha256:${profile.featureInventorySha256}`
+          ),
+        ];
+      } else {
+        findings = [finding("applicability", "incomplete", "feature-applicability-evidence-required")];
+      }
       break;
+    }
     default:
       findings = [finding("applicability", "incomplete", "feature-applicability-undocumented")];
   }
@@ -444,6 +470,7 @@ export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
     clauseId,
     checkId: check.id,
     status,
+    ...(condition && { condition }),
     coreSha256: SPEC_SOURCE.sha256,
     suiteSha256: SUITE_SHA256,
     profile: {
@@ -456,4 +483,12 @@ export function inspectProfilePublisherEvidence(bytes: Uint8Array) {
     observationsSha256: hash(bytes),
     findings,
   };
+}
+
+function conditionAbsent(inventory: string, clauseId: keyof typeof CHECKS): boolean {
+  try {
+    return object(JSON.parse(inventory))[clauseId] === false;
+  } catch {
+    return false;
+  }
 }

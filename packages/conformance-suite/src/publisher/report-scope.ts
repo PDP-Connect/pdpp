@@ -42,8 +42,8 @@ export function assessmentRoles(records: readonly Record<string, unknown>[]): Re
 }
 
 /**
- * A scenario rule whose scenario names none of the claimed roles does not apply: the record's own Core condition
- * (the scenario's setup, which names the party it tests) cannot hold for a target without that party.
+ * Core 2656 limits each scenario to the roles it names. Compare the report's role scope with the Section 9 scenario
+ * table (C2 and C8 name only the client).
  */
 export function outsideRoleScope(rule: string, scenario: string, roles: ReadonlySet<Role>): Finding | undefined {
   if (inRoleScope(scenario, roles)) {

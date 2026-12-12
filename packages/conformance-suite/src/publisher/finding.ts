@@ -58,8 +58,19 @@ export function inspection(
   return { actor, check, documentSha256: sha256(bytes), findings, status: rollUp(findings) };
 }
 
+export class InvalidPublisherDocument extends Error {}
+
 export function parseDocument(bytes: Uint8Array): Record<string, unknown> {
-  return object(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+  let value: unknown;
+  try {
+    value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } catch (error) {
+    throw new InvalidPublisherDocument("The supplied bytes must be readable UTF-8 JSON.", { cause: error });
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new InvalidPublisherDocument("The supplied JSON document must be an object.");
+  }
+  return value as Record<string, unknown>;
 }
 
 /** A report-classification status as a finding status: a check that found nothing in scope decides nothing. */

@@ -121,6 +121,11 @@ ${targetRows.join("\n")}
 
 How each record was judged where the first build and an independent reading disagreed: PUBLISHER-ENDINGS-JUDGED.tsv.
 
+The processing-profile checks for 6.8-9, 6.8-10 and 6.8-12a need the supplied registration and verifier.
+The profile-observation checks for 7.3-11, 7.8-2 and 8.17-2 need the supplied observation file for that clause.
+If a product claims the profile-publisher role and omits the required artefact, the record stays Not run.
+These checks require evidence of what the binding or verifier did. A signed statement cannot stand in for that evidence.
+
 | Record | Role | Level | Ending | Case and basis | Plan | On an assessment | Suite text |
 |---|---|---|---|---|---|---|---|
 ${lines.join("\n")}

@@ -3170,7 +3170,11 @@ export const SEC8_RECORDS: readonly RequirementRecord[] = [
     role: "profile-publisher",
     evidenceMethod: "passive",
     text: "A companion binding that uses Core RS operations MUST preserve their selected Core contract.",
-    trigger: { kind: "unconditional" },
+    trigger: {
+      kind: "core-condition",
+      coreLine: 2440,
+      condition: "A companion binding that uses Core RS operations",
+    },
   },
   {
     id: "8.17-3",
