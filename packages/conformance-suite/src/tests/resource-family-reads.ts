@@ -1145,32 +1145,49 @@ async function sameRequestWithoutDeclaredName(
   }
   const seen = new Observation("The same ungranted-field request with the denied field declared, then with its stream declaration withdrawn", true);
   seen.adopt(origin, declared);
-  const retained = await family.withdrawStream(stream, true);
+  let outcome: AssertionOutcome | undefined;
+  // The restore runs whatever the withdrawal did, including a call that changed the declaration and then threw.
   try {
+    const retained = await family.withdrawStream(stream, true);
     if (retained === null || retained.includes(stream)) {
-      return {
+      outcome = {
         outcome: "not-run",
         reason: reason.fixture(
           "withdrawn-stream-declaration",
           "The product reporting the primary stream withdrawn from its retained declaration"
         ),
       };
+    } else {
+      const undeclared = await seen.get(family, `/streams/${stream}/records`, { token, query: { fields: `title,${field}` } });
+      if (isNonDecision(undeclared.status)) {
+        seen.unresolved("The repeated field refusal with the declaration withdrawn returned no protocol decision");
+      } else if (isDeepStrictEqual(stable(declared, field), stable(undeclared, field))) {
+        seen.expect(
+          true,
+          "The same request and grant got the same refusal with the denied field declared and with its whole stream declaration withdrawn from the current schema.",
+          "",
+          [declared, undeclared]
+        );
+      } else {
+        // Withdrawing the stream removes more than the denied name, so a different reply is not attributed to the name.
+        outcome = {
+          outcome: "not-run",
+          reason: reason.fixture(
+            "same-request-current-schema-pair",
+            "The reply changed once the whole stream declaration was withdrawn. Only a change of the denied field alone (setLookupField) attributes a difference to the name's presence."
+          ),
+        };
+      }
     }
-    const undeclared = await seen.get(family, `/streams/${stream}/records`, { token, query: { fields: `title,${field}` } });
-    if (isNonDecision(undeclared.status)) {
-      seen.unresolved("The repeated field refusal with the declaration withdrawn returned no protocol decision");
-      return seen.outcome();
-    }
-    seen.expect(
-      isDeepStrictEqual(stable(declared, field), stable(undeclared, field)),
-      "The same request and grant got the same refusal with the denied field declared and with it absent from the current schema.",
-      "The same request and grant got a different reply once the denied field was absent from the current schema.",
-      [declared, undeclared]
-    );
   } finally {
-    await family.withdrawStream(stream, false).catch(() => undefined);
+    const restored = await family.withdrawStream(stream, false).catch(() => null);
+    if (!restored?.includes(stream)) {
+      // A case whose fixture was left changed does not pass on it.
+      seen.unresolved("The product did not report the primary stream's declaration restored after the probe");
+      outcome = undefined;
+    }
   }
-  return seen.outcome();
+  return outcome ?? seen.outcome();
 }
 
 const sameRefusal: FamilyCase<"resources"> = {
@@ -1235,7 +1252,19 @@ const sameRefusal: FamilyCase<"resources"> = {
   }
   const sampled = seen.outcome();
   if (sampled.outcome !== "pass") {
-    return { byRecord: { "RS-32a": sampled, "4.7-18": sampled } };
+    // The sample decides RS-32a only. 4.7-18 needs its same-request pair, which was not measured.
+    return {
+      byRecord: {
+        "RS-32a": sampled,
+        "4.7-18": {
+          outcome: "not-run" as const,
+          reason: reason.fixture(
+            "same-request-current-schema-pair",
+            "The ungranted-field refusals did not hold, so the same-request pair with the denied name present and absent was not measured."
+          ),
+        },
+      },
+    };
   }
   // Compare only the captured pair. A field spelling is part of the required
   // error message; a disagreement outside that spelling is not attributable
