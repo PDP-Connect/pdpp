@@ -698,6 +698,12 @@ export interface AuthorizationPrivacyTranscript {
       readonly value: string;
     }[];
   };
+  /**
+   * The exchange the suite's recorder kept for this answer, by method and URL: the client's request and the server's
+   * answer to it, or, for a redirect, the user agent's request to the client's callback. A case that must not rely on the
+   * adapter's account reads the recorded exchange instead of the members above.
+   */
+  readonly recorded?: { readonly method: string; readonly url: string };
   readonly status: number;
   /** Ordered observations from any client-visible transaction-state channel. */
   readonly transactionStates: readonly unknown[];

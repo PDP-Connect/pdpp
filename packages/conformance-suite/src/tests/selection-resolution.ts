@@ -4,7 +4,9 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SelectionOutcome } from "../harness/adapter.ts";
 import { unavailableHook } from "../harness/adapter.ts";
-import { decidingRun } from "../harness/case-exchanges.ts";
+import { createHash } from "node:crypto";
+import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
+import { wireTarget } from "../harness/wire-redaction.ts";
 import { capturedExchanges, isNonDecision } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -689,29 +691,139 @@ export function combineArms(observed: CaseVerdict, refusal: CaseVerdict): CaseVe
   return observed.outcome === "not-applicable" ? refusal : observed;
 }
 
+/** Every grant id a grant listing body names, wherever it sits. Undefined when the body is not JSON. */
+function listedGrantIds(body: string): Set<string> | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return;
+  }
+  const ids = new Set<string>();
+  const visit = (value: unknown): void => {
+    if (Array.isArray(value)) {
+      value.forEach(visit);
+    } else if (value !== null && typeof value === "object") {
+      for (const [key, member] of Object.entries(value)) {
+        if (key === "grant_id" && typeof member === "string") {
+          ids.add(member);
+        }
+        visit(member);
+      }
+    }
+  };
+  visit(parsed);
+  return ids;
+}
+
 /**
- * The refused arm's issuance history: undefined means it was not read (Not run), any entry is a grant this transaction
- * wrote although the checks refused it (fail), and an empty read beside a control that saw its own grant is the pass.
+ * Where a listing read the adapter made sits among the recorded exchanges: same GET target, same whole-body digest. Two
+ * reads with no grant between them have the same body, so the read before is the first such exchange and the read after
+ * the last.
  */
-export function issuanceBeforeRefusal(decision: SelectionDecision, evidence: readonly Evidence[]): CaseVerdict {
-  const journal = decision.issuance;
-  if (journal === undefined) {
+function recordedRead(
+  read: { readonly url: string; readonly body: string },
+  recorded: readonly Evidence[],
+  which: "first" | "last"
+): number {
+  const target = wireTarget(read.url);
+  const digest = createHash("sha256").update(read.body).digest("hex");
+  const matches = (row: Evidence) =>
+    row.request.method === "GET" && row.wire?.request.target === target && row.wire.response.bodySha256 === digest;
+  return which === "first" ? recorded.findIndex(matches) : recorded.findLastIndex(matches);
+}
+
+/**
+ * The grants one transaction issued, as the suite reads them: the grant ids the owner's grant listing gained between the
+ * read made before the client's request and the read made after the outcome. Both reads must be exchanges the suite
+ * recorded for the transaction (same target, same whole-body digest), the first before the recorded client request (the
+ * first request after it carrying `authorization_details`) and the second after every recorded write. Undefined when that does not
+ * hold, so an unread or supplied history is never read as an empty one.
+ */
+export function recordedIssuance(decision: SelectionDecision, recorded: readonly Evidence[]): readonly string[] | undefined {
+  const reads = decision.issuanceReads;
+  if (!reads) {
+    return;
+  }
+  const before = recordedRead(reads.before, recorded, "first");
+  const after = recordedRead(reads.after, recorded, "last");
+  const request = recorded.findIndex(
+    (row, index) => index > before && row.wire?.request.body?.includes("authorization_details") === true
+  );
+  const lastWrite = recorded.findLastIndex((row) => row.request.method !== "GET");
+  const beforeIds = listedGrantIds(reads.before.body);
+  const afterIds = listedGrantIds(reads.after.body);
+  if (!(before >= 0 && request > before && after > request && after > lastWrite && beforeIds && afterIds)) {
+    return;
+  }
+  return [...afterIds].filter((id) => !beforeIds.has(id));
+}
+
+/**
+ * A recorded exchange of the refused transaction that issued the client a credential the grant listing cannot show: a
+ * redirect whose Location carries an authorization code, a request to the client's callback carrying one, or an OAuth token
+ * answer (a request with a `grant_type` form body) holding an access or refresh token. The owner's own credentials (an
+ * owner token minted to read the listing) are not the client's and do not count.
+ */
+function issuedCredential(recorded: readonly Evidence[]): boolean {
+  return recorded.some((row) => {
+    const wire = row.wire;
+    if (!wire) {
+      return false;
+    }
+    const location = wire.response.headers.location;
+    const redirect = location ? URL.parse(location, "http://redirect.invalid") : null;
+    const delivered = URL.parse(wire.request.target, "http://client.invalid");
+    const tokenRequest = new URLSearchParams(wire.request.body ?? "").has("grant_type");
+    return (
+      redirect?.searchParams.has("code") === true ||
+      (delivered?.searchParams.has("code") === true && delivered.searchParams.has("state")) ||
+      (tokenRequest && /"(?:access|refresh)_token"\s*:/u.test(wire.response.body))
+    );
+  });
+}
+
+const ISSUANCE_READS =
+  "The owner's grant listing for the client, read through an owner route before the client's request and again after the outcome, each read an exchange the suite recorded for the transaction.";
+
+/**
+ * The refused arm's issuance, read by the suite from the exchanges it recorded: the inclusion control's reads must show
+ * the grant its approval returned (the reads see issuance), the refused arm's reads must show no grant added, and no
+ * recorded exchange of the refused arm may carry an authorization code or an access token. A read that is missing or not
+ * recorded is Not run; any grant or credential issued is a fail.
+ */
+export function issuanceBeforeRefusal(
+  control: { readonly decision: SelectionDecision; readonly recorded: readonly Evidence[] },
+  refused: { readonly decision: SelectionDecision; readonly recorded: readonly Evidence[] },
+  evidence: readonly Evidence[]
+): CaseVerdict {
+  const controlGrant = grantFrom(control.decision)?.grant_id;
+  const controlIssued = recordedIssuance(control.decision, control.recorded);
+  if (!(typeof controlGrant === "string" && controlIssued?.includes(controlGrant))) {
     return notRun(
       reason.fixture(
         "transaction-issuance-journal",
-        "The refused transaction's issuance history, read through an owner route after the refusal."
+        `${ISSUANCE_READS} The inclusion control's reads must show the grant its approval returned.`
       ),
       evidence
     );
   }
-  if (journal.length > 0) {
+  const issued = recordedIssuance(refused.decision, refused.recorded);
+  if (issued === undefined) {
+    return notRun(reason.fixture("transaction-issuance-journal", ISSUANCE_READS), evidence);
+  }
+  if (issued.length > 0) {
     return fail(
-      `The transaction refused for a failed required-stream or minimum check still issued ${journal.length} grant${journal.length > 1 ? "s" : ""} (Core 1226, 1301: the checks complete before issuance).`,
+      `The transaction refused for a failed required-stream or minimum check still issued ${issued.length} grant${issued.length > 1 ? "s" : ""} (Core 1226, 1301: the checks complete before issuance).`,
       evidence
     );
   }
-  // Read before the session opened and after the refusal: no grant was added for the client, while the same read showed
-  // the control's grant.
+  if (issuedCredential(refused.recorded)) {
+    return fail(
+      "The transaction refused for a failed required-stream or minimum check sent an authorization code or a token (Core 1226, 1301: the checks complete before issuance).",
+      evidence
+    );
+  }
   return pass(evidence);
 }
 
@@ -731,9 +843,12 @@ function requiredRefusal(
   const exercise = async (fixture: SelectionFixture): Promise<CaseVerdict> => {
     // Only the time-minimum case is about a date narrowing; the others set up with fields alone. The fields-only
     // control is the inclusion arm: its approval and token exchange are the exchanges its verdict rests on.
-    const control = timeSubject
-      ? await narrowingControl(fixture)
-      : await decidingRun(async () => finish(await select(fixture, plainRequest, { streams: [inclusionChoice] })));
+    const controlRun = await withExchangeLog(async () =>
+      timeSubject
+        ? await narrowingControl(fixture)
+        : await decidingRun(async () => finish(await select(fixture, plainRequest, { streams: [inclusionChoice] })))
+    );
+    const control = controlRun.value;
     if ("verdict" in control) {
       return timeSubject ? control.verdict : inclusionSetupVerdict(control.verdict);
     }
@@ -783,18 +898,13 @@ function requiredRefusal(
     // Core 1226 and 1301 put the checks before issuance. The final refusal alone shows only the end state, so the history
     // case also reads the transaction's issuance history through the owner's grant listing: the control's read must show
     // the grant the control's approval issued (the read sees issuance), and the refused arm's read must show none.
-    if (observeIssuance && !control.decision.issuance?.some(({ phase }) => phase === "approved")) {
-      return notRun(
-        reason.fixture(
-          "transaction-issuance-journal",
-          "The inclusion control's issuance history, read through an owner route, showing the grant its approval issued."
-        ),
-        decisive(control.decision.outcome)
-      );
-    }
-    const arm = timeSubject
-      ? await select(fixture, both, choice, undefined, false, routed)
-      : await selectOrLocked(fixture, both, choice, undefined, false, true, routed);
+    const armRun = await withExchangeLog(async () => {
+      const selected = timeSubject
+        ? await select(fixture, both, choice, undefined, false, routed)
+        : await selectOrLocked(fixture, both, choice, undefined, false, true, routed);
+      return "locked" in selected ? { arm: selected } : { arm: selected, finished: await finish(selected) };
+    });
+    const { arm } = armRun.value;
     if ("locked" in arm) {
       return observeIssuance
         ? notRun(
@@ -806,7 +916,10 @@ function requiredRefusal(
           )
         : lockedRefusalArm(arm.locked, decisive(control.decision.outcome));
     }
-    const result = await finish(arm);
+    const result = armRun.value.finished;
+    if (!result) {
+      return suiteError("The refused arm was neither locked nor finished.");
+    }
     if ("verdict" in result) {
       return result.verdict;
     }
@@ -817,7 +930,11 @@ function requiredRefusal(
       return fail("The required-stream choice did not end in access_denied without a grant or token.");
     }
     if (observeIssuance) {
-      return issuanceBeforeRefusal(result.decision, decisive(control.decision.outcome, result.decision.outcome));
+      return issuanceBeforeRefusal(
+        { decision: control.decision, recorded: controlRun.exchanges },
+        { decision: result.decision, recorded: armRun.exchanges },
+        decisive(control.decision.outcome, result.decision.outcome)
+      );
     }
     return pass(decisive(result.decision.outcome));
   };
