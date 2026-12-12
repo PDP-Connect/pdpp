@@ -39,8 +39,6 @@ const CASE_THREW = /Case threw/u;
 // Decided from the product's own introspection answers; the wrapper-fault proof is "AS-8 decides from the introspection answers" below.
 const WRAPPER_PROVEN = ["AS-8/signed-token-status-inactive-after-revocation-before-expiry"] as const;
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
-const RETENTION_STATEMENT = /statement of the complete grant scope/u;
-const ORDERING_STATEMENT = /statement of the transaction ordering/u;
 const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
 
 const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
@@ -304,7 +302,7 @@ it("held-data lifecycle records cite their own observed answer and isolate each 
   );
 });
 
-it("the crash-and-retry case states P4-7, and leaves S10-revocation-16 and -17 to the implementer's statement", async () => {
+it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-17 by exchange", async () => {
   const caseId = "AS-44/P4-revocation-completes-after-durable-request-crash";
   const scenario = LIFECYCLE_REVOCATION_CASES.find((item) => item.caseId === caseId);
   assert.ok(scenario);
@@ -320,22 +318,17 @@ it("the crash-and-retry case states P4-7, and leaves S10-revocation-16 and -17 t
     );
   };
   const clean = await outcomes(createTarget());
-  assert.equal(legacyOutcomeName(clean["P4-7"]?.outcome), "pass", JSON.stringify(clean["P4-7"]));
-  for (const [id, statement] of [
-    ["S10-revocation-16", RETENTION_STATEMENT],
-    ["S10-revocation-17", ORDERING_STATEMENT],
-  ] as const) {
-    const result = clean[id];
-    assert.ok(result?.outcome === "not-verified" && result.cause === "target", JSON.stringify(result));
-    assert.match(result.missingInput, statement, id);
+  for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
+    assert.equal(legacyOutcomeName(clean[id]?.outcome), "pass", `${id}: ${JSON.stringify(clean[id])}`);
   }
-  // The observed pass on the part the case can see stays as measured, so a signed statement may close only the remainder.
-  const plannedAs = legacyAssertionResults(plan, [await runCase(scenario, makeContext(createTarget(), []))]);
-  for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
-    const item = plannedAs.find((entry) => entry.caseId === `${caseId}@${id}`);
-    assert.ok(item?.outcome === "not-run" && "observedPass" in item && item.observedPass === true, `${id}: ${JSON.stringify(item)}`);
-    assert.equal(item.reason.code, "input:statement-list", id);
-  }
+  // A retry that carries another disposition and report replaces what was retained: only S10-revocation-16 fails.
+  const replaced = await outcomes(createTarget("retry-replaces-retained-request"));
+  assert.equal(legacyOutcomeName(replaced["S10-revocation-16"]?.outcome), "fail", JSON.stringify(replaced["S10-revocation-16"]));
+  assert.equal(legacyOutcomeName(replaced["S10-revocation-17"]?.outcome), "pass", JSON.stringify(replaced["S10-revocation-17"]));
+  // A family ended before its disposition is recorded: only S10-revocation-17 fails.
+  const early = await outcomes(createTarget("revoke-family-before-recording-disposition"));
+  assert.equal(legacyOutcomeName(early["S10-revocation-17"]?.outcome), "fail", JSON.stringify(early["S10-revocation-17"]));
+  assert.equal(legacyOutcomeName(early["S10-revocation-16"]?.outcome), "pass", JSON.stringify(early["S10-revocation-16"]));
   const discarded = await outcomes(createTarget("discard-retained-request-on-restart"));
   assert.equal(legacyOutcomeName(discarded["P4-7"]?.outcome), "fail", JSON.stringify(discarded["P4-7"]));
   // Without the crash seams the case names them for every record, as the target's to supply.

@@ -173,44 +173,28 @@ const revokeSuperseded = (clientAuthentication: "public" | "confidential") =>
 const CRASH_SEAMS =
   "The lifecycle deployment adapter's crashAfterRetainingRevocation and restartAfterRevocationCrash members, with revokeToken and ownerReview";
 /**
- * Core 2783 states what the AS retains before any effect and the order of its writes. The retry re-sends the same
- * scope, disposition and reported_at, so a completed retry cannot show they were retained; the implementer states it.
+ * Core 2783 states what the AS retains before any effect and the order of its writes. Neither is read from the AS's
+ * account: the retry the crash case sends is the same request, so that case alone cannot show what was retained. Two
+ * more observations through the ordinary routes do. S10-revocation-17: between the interruption and the retry, the
+ * family is not ended without the disposition (it is untouched, or ended with the disposition recorded). S10-revocation-16:
+ * a retry that carries another disposition and another reported_at does not replace what the AS retained; the
+ * interrupted request finishes with its own disposition and receipt time. Both are samples of one interruption.
  */
-const RETENTION_STATEMENT =
-  "The implementer's statement of the complete grant scope (including grants already ended or consumed), disposition, reported_at and credential binding it durably retains before applying any effect of a revocation request: a retry re-sends the same values, so the crash-and-retry exchange alone cannot show they were retained";
-const ORDERING_STATEMENT =
-  "The implementer's statement of the transaction ordering that records a conveyed disposition before, or atomically with, the refresh-family revocation that carries it: no exchange shows internal write order";
-
-/**
- * What the retry shows is that the interrupted request completed with its disposition and its original receipt time.
- * When it did, that observed pass stays as measured and only the internal remainder is left to a statement; otherwise
- * the record keeps the need it had (a failure of the observable part is P4-7's).
- */
-const statementRemainder = (p47: CaseVerdict, remainder: string): CaseVerdict =>
-  p47.outcome === "pass"
-    ? {
-        outcome: "not-run",
-        reason: reason.input(INPUT.statementList, remainder),
-        observedPass: true,
-        ...(p47.evidence && { evidence: p47.evidence }),
-      }
-    : notRun(reason.input(INPUT.implementationStatement, remainder));
-
-const crashRecords = (p47: CaseVerdict, retention: string, ordering: string): Record<string, CaseVerdict> => ({
+const crashRecords = (
+  p47: CaseVerdict,
+  retention: CaseVerdict,
+  ordering: CaseVerdict
+): Record<string, CaseVerdict> => ({
   "P4-7": p47,
-  "S10-revocation-16": statementRemainder(p47, retention),
-  "S10-revocation-17": statementRemainder(p47, ordering),
+  "S10-revocation-16": retention,
+  "S10-revocation-17": ordering,
 });
 
 /** One reason for every record when the case stopped before the variant ran. */
 function crashUnverified(detail: string, need: Reason<NeedCode>): CaseVerdict {
   return {
     ...notRun({ ...need, text: detail }),
-    byRecord: crashRecords(
-      notRun(need),
-      `${need.text}; then ${RETENTION_STATEMENT}`,
-      `${need.text}; then ${ORDERING_STATEMENT}`
-    ),
+    byRecord: crashRecords(notRun(need), notRun(need), notRun(need)),
   };
 }
 
@@ -265,6 +249,8 @@ const crashAndRetry = lifecycleCase(
     }
     await advance(fixture, clock, clock.T0 + 4 * clock.HOUR);
     await fixture.restartAfterRevocationCrash();
+    // The state the owner and the client would see between the interruption and the retry: a lifecycle read, no effect.
+    const beforeRetry = entry(await query(grant), grant);
     const retry = await fixture.revokeToken(grant.refreshToken, "refresh_token", request);
     const after = await query(grant);
     const entryAfter = entry(after, grant);
@@ -276,9 +262,78 @@ const crashAndRetry = lifecycleCase(
       !(await receiptMatches(fixture, grant, choseAt))
         ? fail("Restart lost the authenticated request or retry reset its original receipt clock.", [after.evidence])
         : pass([after.evidence]);
-    return { ...verdict, byRecord: crashRecords(verdict, RETENTION_STATEMENT, ORDERING_STATEMENT) };
+    const ordering = recordedBeforeEnded(beforeRetry, verdict);
+    const retention = await retainedNotReplaced(fixture, query, clock, request, choseAt);
+    return { ...verdict, byRecord: crashRecords(verdict, retention, ordering) };
   }
 );
+
+/**
+ * S10-revocation-17: before the retry, the interrupted request has either had no effect (the family still reads) or
+ * ended the family with the disposition already recorded. Ended with no disposition is the ordering Core 2783 forbids.
+ */
+function recordedBeforeEnded(beforeRetry: ReturnType<typeof entry>, completed: CaseVerdict): CaseVerdict {
+  if (!decodedLifecycle(beforeRetry)) {
+    return inconclusive("The lifecycle answer between the interruption and the retry could not be decoded.");
+  }
+  if (beforeRetry.read_state !== "active" && beforeRetry.held_data !== "erase") {
+    return fail(
+      "The family was ended by the interrupted revocation request before its delete disposition was recorded: the lifecycle answer between the interruption and the retry read " +
+        `${String(beforeRetry.read_state)} with held_data ${String(beforeRetry.held_data)}.`
+    );
+  }
+  return completed.outcome === "pass"
+    ? pass(completed.evidence)
+    : inconclusive("The interrupted request did not complete on retry, so the order of its effects is not decided.");
+}
+
+/**
+ * S10-revocation-16: a second interruption; the retry carries another disposition and another reported_at. A retry may
+ * only finish the recorded operation (Core 2783), so the grant must end with the retained delete and the retained receipt
+ * time, whether the AS finishes at that retry or refuses it and finishes at the matching one.
+ */
+async function retainedNotReplaced(
+  fixture: LifecycleFixture,
+  query: Parameters<Parameters<typeof lifecycleCase>[4]>[1],
+  clock: Awaited<ReturnType<typeof lifecycleClock>>,
+  request: { readonly disposition: "delete"; readonly reportedAt: number },
+  choseAt: number
+): Promise<CaseVerdict> {
+  if (!(fixture.revokeToken && fixture.crashAfterRetainingRevocation && fixture.restartAfterRevocationCrash)) {
+    return notRun(reason.control("lifecycleDeployment.open.crashAfterRetainingRevocation", CRASH_SEAMS));
+  }
+  const grant = await fixture.issue({ refresh: true });
+  if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
+    return notRun(reason.fixture("live-refresh-family-for-retry", "A live refresh family for the second interruption"));
+  }
+  await fixture.crashAfterRetainingRevocation();
+  if ((await fixture.revokeToken(grant.refreshToken, "refresh_token", request)) !== null) {
+    return notRun(
+      reason.fixture(
+        "interruption-before-revocation-response",
+        "An interruption from crashAfterRetainingRevocation that ends the revocation request before its response"
+      )
+    );
+  }
+  await fixture.restartAfterRevocationCrash();
+  const other = { disposition: "keep" as const, reportedAt: choseAt + clock.HOUR };
+  const different = await fixture.revokeToken(grant.refreshToken, "refresh_token", other);
+  const matching = await fixture.revokeToken(grant.refreshToken, "refresh_token", request);
+  const after = await query(grant);
+  const entryAfter = entry(after, grant);
+  if (entryAfter.read_state !== "revoked" && (matching !== 200 || supersededRevocationUndecided(different))) {
+    return inconclusive("Neither the retry with other values nor the matching retry finished the interrupted request.");
+  }
+  return entryAfter.read_state !== "revoked" ||
+    entryAfter.held_data !== "erase" ||
+    !objectInstruction(entryAfter) ||
+    !(await receiptMatches(fixture, grant, choseAt))
+    ? fail(
+        "A retry carrying another disposition and reported_at replaced what the AS had durably retained: the grant did not end with the retained delete and the retained receipt time.",
+        [after.evidence]
+      )
+    : pass([after.evidence]);
+}
 
 function objectInstruction(entryResult: Readonly<Record<string, unknown>>): boolean {
   return typeof entryResult.erasure === "object" && entryResult.erasure !== null;
