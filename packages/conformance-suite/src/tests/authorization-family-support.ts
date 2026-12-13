@@ -788,8 +788,16 @@ export async function accepted(response: Response): Promise<boolean> {
   if (response.status !== 201) {
     return false;
   }
-  const { request_uri: handle, expires_in: lifetime } = record(await response.json());
-  return typeof handle === "string" && handle.length > 0 && typeof lifetime === "number" && lifetime > 0;
+  const receipt = record(await response.json());
+  const { request_uri: handle, expires_in: lifetime } = receipt;
+  // A receipt-like body that also carries an OAuth error does not admit the request.
+  return (
+    !Object.hasOwn(receipt, "error") &&
+    typeof handle === "string" &&
+    handle.length > 0 &&
+    typeof lifetime === "number" &&
+    lifetime > 0
+  );
 }
 
 /**
