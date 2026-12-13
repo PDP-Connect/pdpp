@@ -7,6 +7,7 @@ import type { EvidenceProjectionReceipt } from "./evidence-projection-receipt.ts
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import type { SessionComparisonReceipt } from "./session-comparison-receipt.ts";
+import type { ReleaseContractReceipt } from "./release-contract-receipt.ts";
 
 /**
  * Already captured, scoped observations from an independently instrumented adapter.
@@ -116,6 +117,7 @@ export interface ResourceReviewReceipts {
   readonly sessionComparison?: Readonly<Partial<Record<SessionComparisonReceipt["actor"], SessionComparisonReceipt>>>;
   readonly metadataRevision?: MetadataRevisionReceipt;
   readonly evidenceProjection?: readonly EvidenceProjectionReceipt[];
+  readonly contractInventory?: ReleaseContractReceipt;
   readonly signedLinkExpiry?: Partial<Readonly<Record<SignedLinkBound, SignedLinkExpiryReceipt>>>;
 }
 

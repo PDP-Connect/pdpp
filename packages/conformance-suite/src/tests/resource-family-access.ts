@@ -17,6 +17,8 @@ import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
+import { judgeReleaseInventory } from "../harness/release-contract-receipt.ts";
+import { withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
@@ -1575,9 +1577,12 @@ const versioning = defineCase(
         // Core 2498: no identifier other than 0.1 is served as 0.1 (the alias probes and the exact selection above);
         // that everything served under 0.1 is Core 0.1 piece by piece is the other records' work and the
         // implementer's to state, so the pass stays an observed pass with the statement part open.
-        "8.L2498c": withStatementPart(
-          joinOutcomes([identity.outcome(), exactOutcome]),
-          "That the whole HTTP contract the server serves under PDPP-Version 0.1 is Core 0.1, and that no other contract is served under that identifier. The case read the alias identifiers and the exact selection only."
+        "8.L2498c": withReviewReceipt(
+          withStatementPart(
+            joinOutcomes([identity.outcome(), exactOutcome]),
+            "That the whole HTTP contract the server serves under PDPP-Version 0.1 is Core 0.1, and that no other contract is served under that identifier. The case read the alias identifiers and the exact selection only."
+          ),
+          judgeReleaseInventory(family.reviewReceipts?.contractInventory)
         ),
         "8.L2417a": aliasCode.sampledOutcome(caseId, "Refusals of unsupported HTTP contract identifiers"),
         "8.L2417b": aliasParam.outcome(),
