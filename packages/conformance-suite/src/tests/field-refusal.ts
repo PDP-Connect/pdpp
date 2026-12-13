@@ -3,6 +3,7 @@
 
 import { performControl } from "../controls/perform.ts";
 import type { FieldRefusalFixture } from "../harness/adapter.ts";
+import { judgeCorrelatedFieldLookup } from "../harness/field-lookup-trace.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -43,7 +44,6 @@ export function refusalHeaders(response: PdppResponse): Record<string, string> {
 }
 
 const PAYLOAD_MEMBERS = new Set(["data", "records", "record", "items", "results", "evidence"]);
-const PREREQUISITES = ["syntax", "active-grant", "stream-authorized"] as const;
 
 function isFixtureReady(fixture: FieldRefusalFixture | null | undefined): fixture is FieldRefusalFixture {
   if (!fixture) {
@@ -504,35 +504,7 @@ export const FIELD_REFUSAL_CASES: readonly ConformanceCase[] = [
       }
       const positiveTrace = await arrange("read the granted-only lookup trace", () => readTrace(controlId));
       const denialTrace = await arrange("read the correlated denial trace", () => readTrace(denialId));
-      // A trace that shows a forbidden lookup is evidence on its own; only a clean trace needs the control that
-      // shows the instrument can see a lookup at all.
-      if (denialTrace?.some((step) => step === "source-schema" || step === "record-data")) {
-        return fail(`The field denial performed a forbidden lookup: ${denialTrace.join(", ")}.`, evidence);
-      }
-      // A field comparison observed before an observed prerequisite is likewise a witnessed inversion.
-      const firstCompare = denialTrace?.indexOf("field-comparison") ?? -1;
-      if (denialTrace && firstCompare >= 0 && PREREQUISITES.some((step) => denialTrace.indexOf(step) > firstCompare)) {
-        return fail(
-          `The refusal trace placed a field comparison before a required check: ${denialTrace.join(", ")}.`,
-          evidence
-        );
-      }
-      if (!(positiveTrace?.includes("record-data") && denialTrace)) {
-        return notRun(
-          reason.fixture(
-            "granted-read-and-refusal-lookup-traces",
-            "Independent traces did not establish the control record lookup and a correlated refusal."
-          ),
-          evidence
-        );
-      }
-      const compare = denialTrace.indexOf("field-comparison");
-      return PREREQUISITES.every((step) => denialTrace.indexOf(step) >= 0 && denialTrace.indexOf(step) < compare)
-        ? pass(evidence)
-        : fail(
-            `The refusal trace placed a field comparison before a required check: ${denialTrace.join(", ")}.`,
-            evidence
-          );
+      return judgeCorrelatedFieldLookup(positiveTrace, denialTrace, evidence);
     },
   },
 ];

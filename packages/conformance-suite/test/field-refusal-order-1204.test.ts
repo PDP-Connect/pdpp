@@ -87,7 +87,7 @@ describe("RS-32 field denial order: an observed inversion wins over a missing co
   });
   it("passes a correctly ordered trace with a working control", async () => {
     const result = await run(
-      ["syntax", "active-grant", "stream-authorized", "field-comparison", "record-data"],
+      ["syntax", "active-grant", "stream-authorized", "field-comparison", "source-schema", "record-data"],
       ["syntax", "active-grant", "stream-authorized", "field-comparison"]
     );
     assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));

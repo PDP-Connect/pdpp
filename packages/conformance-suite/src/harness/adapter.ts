@@ -582,7 +582,8 @@ export interface FieldRefusalFixture {
   /**
    * Read correlated execution events captured independently of HTTP serialization.
    * Implement only when both source-schema and record-data access, including cache
-   * reads, are instrumented. An absent correlation returns null.
+   * reads, are instrumented. A clean finding needs a granted control exercising both
+   * boundaries. An absent or incomplete correlation returns null.
    */
   readonly readTrace?: (requestId: string) => Promise<readonly FieldReadEvent[] | null>;
   readonly recordId: string;

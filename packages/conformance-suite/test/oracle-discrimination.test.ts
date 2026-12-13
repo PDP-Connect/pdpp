@@ -2289,7 +2289,7 @@ describe("staged field refusal and sync visibility", () => {
         }
         if (!isDeniedRead || fault === "serves-mixed" || fault === "serves-mixed-bad-readback") {
           if (fault !== "blind-control-reads-schema") {
-            steps.push("record-data");
+            steps.push("source-schema", "record-data");
           }
           reply(200, { object: "list", data: [fixtureRow({ [allowed]: "visible" })] }, { "request-id": requestId });
           return;
