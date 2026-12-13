@@ -18,6 +18,7 @@ import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import { judgeReleaseInventory } from "../harness/release-contract-receipt.ts";
+import { judgeFrozenRoutes } from "../harness/resource-read-provenance.ts";
 import { withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -382,19 +383,17 @@ const enforcement = {
       `${ENFORCEMENT_CASE}@8.L1962a`,
       "The frozen resource subset in list and detail reads"
     );
-    return {
-      byRecord: {
-        "8.L1959b": streamOutcome,
-        "8.L1962a": filterOutcome,
-        // The legs above and the paired grants of RS-2b read stream membership, the instance handle, the fields
-        // allowlist and the resources filter. The frozen time_constraint, required_fields and sort_field bind every
-        // client request, which only the implementer can state across all routes: the pass stays an observed pass.
-        "RS-2a": withStatementPart(
-          joinOutcomes([streamOutcome, filterOutcome, instanceOutcome]),
-          "That the frozen time_constraint, required_fields and sort_field also bind every client request on every route. The case read stream membership, the instance handle, the fields allowlist and the resources filter."
-        ),
-      },
-    };
+    const exchanges = joinOutcomes([streamOutcome, filterOutcome, instanceOutcome]);
+    const legacy = withStatementPart(
+      exchanges,
+      "That the frozen time_constraint, required_fields and sort_field also bind every client request on every route. The case read stream membership, the instance handle, the fields allowlist and the resources filter."
+    );
+    const inventory = family.reviewReceipts?.readProvenance?.grants;
+    const receipt = judgeFrozenRoutes(inventory);
+    const frozen = inventory && exchanges.outcome === "pass" && receipt.outcome === "pass"
+      ? joinOutcomes([exchanges, receipt])
+      : withReviewReceipt(legacy, receipt);
+    return { byRecord: { "8.L1959b": streamOutcome, "8.L1962a": filterOutcome, "RS-2a": frozen } };
   }),
   verdict: "per-record",
 } as const;

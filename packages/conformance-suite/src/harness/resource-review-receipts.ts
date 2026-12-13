@@ -6,6 +6,7 @@ import type { AssertionOutcome } from "../report/result.ts";
 import type { EvidenceProjectionReceipt } from "./evidence-projection-receipt.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
+import type { ResourceReadProvenance } from "./resource-read-provenance.ts";
 import type { SessionComparisonReceipt } from "./session-comparison-receipt.ts";
 import type { ReleaseContractReceipt } from "./release-contract-receipt.ts";
 
@@ -116,6 +117,7 @@ export interface ResourceReviewReceipts {
   readonly freshness?: ScopedFreshnessReceipt;
   readonly sessionComparison?: Readonly<Partial<Record<SessionComparisonReceipt["actor"], SessionComparisonReceipt>>>;
   readonly metadataRevision?: MetadataRevisionReceipt;
+  readonly readProvenance?: ResourceReadProvenance;
   readonly evidenceProjection?: readonly EvidenceProjectionReceipt[];
   readonly contractInventory?: ReleaseContractReceipt;
   readonly signedLinkExpiry?: Partial<Readonly<Record<SignedLinkBound, SignedLinkExpiryReceipt>>>;
