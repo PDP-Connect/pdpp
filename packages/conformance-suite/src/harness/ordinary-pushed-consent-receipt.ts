@@ -1,0 +1,74 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { AssertionOutcome } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
+
+type EventKind = "pushed-request-accepted" | "owner-authentication-confirmed" | "owner-decision";
+
+interface ConsentEvent {
+  readonly kind: EventKind;
+  readonly transactionAlias: string;
+  readonly order: number;
+}
+
+interface ConsentSubject {
+  readonly releaseDigest: string;
+  readonly transactionAlias: string;
+}
+
+export interface OrdinaryPushedConsentReceipt extends ConsentSubject {
+  readonly provenance: "independent-authorized-pushed-capture";
+  /** The authorized observer covered this ordinary request through the owner decision without missing steps. */
+  readonly complete: boolean;
+  readonly events: readonly ConsentEvent[];
+}
+
+/** Judge one independently captured ordinary flow. This does not initiate authorization or cover other entry paths. */
+export function judgeOrdinaryPushedConsent(
+  receipt: OrdinaryPushedConsentReceipt | null | undefined,
+  subject: ConsentSubject,
+): AssertionOutcome {
+  const gap = (): AssertionOutcome => ({
+    outcome: "not-run",
+    reason: reason.control(
+      "authorization.ordinaryPushedConsentReceipt",
+      "An independently observed, complete correlation from the ordinary pushed receipt to separate owner authentication and decision.",
+    ),
+  });
+  if (receipt?.provenance !== "independent-authorized-pushed-capture" ||
+      receipt.complete !== true || !/^[0-9a-f]{64}$/u.test(subject.releaseDigest) ||
+      typeof subject.transactionAlias !== "string" || !subject.transactionAlias.trim() ||
+      receipt.releaseDigest !== subject.releaseDigest || receipt.transactionAlias !== subject.transactionAlias ||
+      !Array.isArray(receipt.events) || receipt.events.length !== 3) {
+    return gap();
+  }
+  const events = new Map<EventKind, number>();
+  const orders = new Set<number>();
+  for (const event of receipt.events) {
+    if (event?.transactionAlias !== subject.transactionAlias ||
+        !Number.isSafeInteger(event.order) || event.order < 0 || orders.has(event.order) ||
+        (event.kind !== "pushed-request-accepted" &&
+          event.kind !== "owner-authentication-confirmed" && event.kind !== "owner-decision") ||
+        events.has(event.kind)) {
+      return gap();
+    }
+    events.set(event.kind, event.order);
+    orders.add(event.order);
+  }
+  const accepted = events.get("pushed-request-accepted");
+  const owner = events.get("owner-authentication-confirmed");
+  const decision = events.get("owner-decision");
+  if (accepted === undefined || owner === undefined || decision === undefined || owner < accepted) {
+    return gap();
+  }
+  const source = "Independent ordinary pushed-consent capture";
+  if (!(accepted < owner && owner < decision)) {
+    const detail = "The same pushed transaction did not preserve the separate owner-authentication step before the owner decision.";
+    return { outcome: "fail", detail, evidence: [{ source, observation: detail }] };
+  }
+  return {
+    outcome: "pass",
+    evidence: [{ source, observation: "The ordinary pushed request was accepted, separate owner authentication was confirmed, and the same transaction then reached an owner decision." }],
+  };
+}
