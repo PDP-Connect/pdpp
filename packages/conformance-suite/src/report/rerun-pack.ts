@@ -290,8 +290,9 @@ export function readPackResults(value: unknown): PackResults {
   ];
   const byKey = new Map(expected.map((row) => [row.caseId, row]));
   const checked = new Set<string>();
-  const runs = new Set(pack.runs.map((row) => row.runId));
-  if (byKey.size !== expected.length) {
+  // Check the pack's recorded lineage, not the authenticity of its source.
+  const runs = new Map(pack.runs.map((row) => [row.runId, row]));
+  if (byKey.size !== expected.length || runs.size !== pack.runs.length) {
     throw packMismatch();
   }
   for (const receipt of pack.receipts) {
@@ -301,7 +302,7 @@ export function readPackResults(value: unknown): PackResults {
       stored.kind !== receipt.kind ||
       stored.outcome !== receipt.outcome ||
       checked.has(receipt.caseId) ||
-      !runs.has(receipt.runId) ||
+      runs.get(receipt.runId)?.finishedAt !== receipt.finishedAt ||
       (receipt.blockedByCaseIds !== undefined &&
         JSON.stringify([...new Set(receipt.blockedByCaseIds)].sort()) !== JSON.stringify(stored.blockedByCaseIds ?? []))
     ) {
