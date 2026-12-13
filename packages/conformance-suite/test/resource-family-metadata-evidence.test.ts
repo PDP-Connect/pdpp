@@ -273,15 +273,24 @@ test("the unknown-query verdict names its actual tested examples", async () => {
   });
 });
 
-test("an unsupported alternate contract cannot decide cross-contract token binding", async () => {
+test("an unavailable alternate-contract probe leaves cross-contract token binding undecided", async () => {
   const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-11a/"));
   assert.ok(probe);
-  await behind({}, async (family) => {
-    const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
-    const result = results.find(({ caseId }) => caseId.endsWith("@8.17-18"));
-    assert.equal(result?.outcome, "not-verified");
-    assert.ok(result.missingInput.includes("second supported"));
-  });
+  await behind(
+    {
+      // The aliases still receive real version refusals. A 503 for the remaining identifier is not a refusal.
+      answer: ({ headers }) =>
+        headers["pdpp-version"] === "0.2"
+          ? { status: 503, headers: { "content-type": "text/plain" }, body: "unavailable" }
+          : undefined,
+    },
+    async (family) => {
+      const results = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
+      const result = results.find(({ caseId }) => caseId.endsWith("@8.17-18"));
+      assert.equal(result?.outcome, "not-verified");
+      assert.ok(result.missingInput.includes("second supported"));
+    }
+  );
 });
 
 test("a genuinely selected second contract cannot replay a Core 0.1 cursor or checkpoint", async () => {

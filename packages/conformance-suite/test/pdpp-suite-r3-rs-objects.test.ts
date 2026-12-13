@@ -145,16 +145,20 @@ const cases: readonly {
   ...BLOB_HEADERS.map(blobCase),
 ];
 
-const UNJUDGED = new Set(["8.17-18", "8.L2498c"]);
+// Core 8.17-18's second-contract condition is measured absent on this stand-in. That is not missing evidence.
+const CLEAN_VERSION_EXCEPTIONS: Readonly<Record<string, string>> = {
+  "8.L2498c": "not-verified", // The alias probes pass; a whole-contract receipt is still missing.
+  "8.17-18": "not-applicable",
+};
 
 test("the clean stand-in passes the observed error, version and blob records", async () => {
   const runs = await Promise.all(
     [ERRORS, VERSIONS, BLOBS].map((prefix) => outcomesOf(prefix).then((outcomes) => [prefix, outcomes] as const))
   );
   for (const [prefix, outcomes] of runs) {
-    for (const [record, outcome] of Object.entries(outcomes)) {
-      // 8.L2498c stays Not run: the alias probes pass, and the whole-contract part is the implementer's statement.
-      assert.equal(outcome, UNJUDGED.has(record) ? "not-verified" : "pass", `${prefix} ${record}`);
+    const exceptions: Readonly<Record<string, string>> = prefix === VERSIONS ? CLEAN_VERSION_EXCEPTIONS : {};
+    for (const record of new Set([...Object.keys(outcomes), ...Object.keys(exceptions)])) {
+      assert.equal(outcomes[record], exceptions[record] ?? "pass", `${prefix} ${record}`);
     }
   }
 });
