@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { BlobFixture } from "../harness/adapter.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
 import { isStop, stopEvidence } from "../harness/case-stop.ts";
+import { judgeEvidenceProjection, type EvidenceProjectionReceipt } from "../harness/evidence-projection-receipt.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, requestCore, requestCoreBytes } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -104,7 +105,8 @@ function evidenceMemberResult(
   records: readonly JsonObject[],
   exchanges: readonly Evidence[],
   /** True only when the list read and the single-record read of the sampled record both decided. */
-  readsDecided = false
+  readsDecided = false,
+  receipts?: readonly EvidenceProjectionReceipt[]
 ): CaseVerdict {
   const groups = records.flatMap((row) => {
     if (!Array.isArray(row.evidence)) {
@@ -136,6 +138,15 @@ function evidenceMemberResult(
           )
       )
   );
+  const decisions = readsDecided
+    ? records.flatMap((record, index) => {
+        const data = object(record.data);
+        if (!deliversEvidenceItem(record)) {
+          return [];
+        }
+        return [data ? judgeEvidenceProjection(index === records.length - 1 ? "detail" : "list", record, data, receipts) : "not-run"];
+      })
+    : [];
   const decided = (available: boolean, violated: boolean, missing: string, failure: string) => {
     if (!available) {
       return notRun(reason.fixture("evidence-record", missing), exchanges);
@@ -163,12 +174,14 @@ function evidenceMemberResult(
         "A delivered evidence item with a local reference.",
         "A delivered local reference did not resolve within its own evidence array."
       ),
-      "4.7-24": leakedCoveredField
-        ? fail("An evidence pointer revealed a field outside the served projection.", exchanges)
-        : suiteError(
-            "This case observes no covered values, proof inputs or disclosure under a narrower projection, and no adapter member supplies them, so it cannot judge this record.",
-            exchanges
-          ),
+      "4.7-24": leakedCoveredField || decisions.includes("fail")
+        ? fail("Delivered evidence disclosed data outside the served projection.", exchanges)
+        : decisions.length > 0 && decisions.every((result) => result === "pass")
+          ? pass(exchanges)
+          : notRun(
+              reason.control("reviewReceipts.evidenceProjection", "An independent profile projection for each sampled evidence-bearing list or detail record."),
+              exchanges
+            ),
       // Core 459: a resource server MUST NOT deliver an item unless the delivery conditions hold; Core 466: one that
       // implements no evidence type delivers none and still conforms. When no sampled list or detail read delivered an
       // item, the prohibition held on every response observed. A read that delivers an item needs the profile's own
@@ -447,7 +460,7 @@ export const RECORD_WIRE_CASES: readonly ConformanceCase[] = [
               "The sampled populated list and detail reads carried no evidence items. Seed a verifiable item using a supported evidence profile."
             )
           );
-      return evidenceMemberResult(verdict, sampled, observations, true);
+      return evidenceMemberResult(verdict, sampled, observations, true, adapter.families?.resources?.reviewReceipts?.evidenceProjection);
     },
   },
   {

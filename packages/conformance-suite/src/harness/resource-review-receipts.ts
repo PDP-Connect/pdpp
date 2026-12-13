@@ -3,6 +3,7 @@
 // biome-ignore-all lint/suspicious/noUnnecessaryConditions: a receipt is runtime data from an adapter, so its members are checked even where the type says they exist.
 
 import type { AssertionOutcome } from "../report/result.ts";
+import type { EvidenceProjectionReceipt } from "./evidence-projection-receipt.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 
@@ -65,6 +66,7 @@ export interface MetadataRevisionReceipt {
 export interface ResourceReviewReceipts {
   readonly freshness?: ScopedFreshnessReceipt;
   readonly metadataRevision?: MetadataRevisionReceipt;
+  readonly evidenceProjection?: readonly EvidenceProjectionReceipt[];
   readonly signedLinkExpiry?: Partial<Readonly<Record<SignedLinkBound, SignedLinkExpiryReceipt>>>;
 }
 
