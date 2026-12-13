@@ -27,3 +27,18 @@ test("the observed route must retain the original request identity and exact ord
   assert.equal(judgeOriginalRoute({ ...receipt, routing: [{ ...sample, attempts: [core.digest, next.digest] }] }, route.requestAlias).outcome, "fail");
   assert.equal(judgeOriginalRoute({ ...receipt, routing: [{ ...sample, requestAlias: "another" }] }, route.requestAlias).outcome, "not-run");
 });
+
+test("the route agreement cannot manufacture a supported or unsupported version binding", () => {
+  const capture = { ...route, provenance: "independent-router-capture" as const, complete: true, releaseDigest: release, attempts: [core.digest] };
+  const noDispatch = { ...route, originalContractDigest: null, attempts: [] };
+  const incorrectlyUnbound = { ...receipt, approved: { ...receipt.approved, routes: [noDispatch] }, routing: [{ ...capture, ...noDispatch }] };
+  assert.equal(judgeOriginalRoute(incorrectlyUnbound, route.requestAlias).outcome, "not-run");
+
+  const conflicting = { ...receipt, approved: { ...receipt.approved, contracts: [core, { ...next, version: route.requestedVersion }] }, routing: [capture] };
+  assert.equal(judgeOriginalRoute(conflicting, route.requestAlias).outcome, "not-run");
+
+  const unsupported = { ...noDispatch, requestedVersion: "2.0" };
+  assert.equal(judgeOriginalRoute({ ...receipt, approved: { ...receipt.approved, routes: [unsupported] }, routing: [{ ...capture, ...unsupported }] }, route.requestAlias).outcome, "pass");
+  assert.equal(judgeOriginalRoute({ ...receipt, routing: [{ ...capture, releaseDigest: "d".repeat(64) }] }, route.requestAlias).outcome, "not-run");
+  assert.equal(judgeOriginalRoute({ ...receipt, routing: [{ ...capture, complete: false }] }, route.requestAlias).outcome, "not-run");
+});

@@ -105,6 +105,18 @@ export function judgeOriginalRoute(receipt: ReleaseContractReceipt | undefined, 
     return gap();
   }
   const original = expected.originalContractDigest;
+  if (!Array.isArray(receipt.approved.contracts) || receipt.approved.contracts.length === 0 ||
+      typeof expected.requestedVersion !== "string" || expected.requestedVersion.length === 0) {
+    return gap();
+  }
+  const sameVersion = receipt.approved.contracts.filter((row) => row?.version === expected.requestedVersion);
+  // A route receipt cannot stand in for the release's requested-version mapping.
+  // In particular, no attempts only proves refusal when that version is actually unsupported.
+  if (original === null
+    ? sameVersion.length !== 0
+    : sameVersion.length !== 1 || !valid(sameVersion[0]) || sameVersion[0]?.digest !== original) {
+    return gap();
+  }
   const matches = original === null ? actual.attempts.length === 0 :
     actual.attempts.length > 0 && actual.attempts.every((attempt: unknown) => attempt === original);
   return observed(matches, matches ? "The exact request used no substitute contract." : "An attempt used a substitute contract or the expected route was absent.");
