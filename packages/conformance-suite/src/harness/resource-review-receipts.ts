@@ -23,10 +23,57 @@ interface CapturedStorageLeg {
   readonly status: number;
 }
 
+export interface SignedLinkTimingReceipt {
+  readonly provenance: ReviewProvenance;
+  readonly delivery: "direct" | "redirect";
+  /** Absolute Unix seconds from the independently observed fixture clock. Null is observed absence. */
+  readonly sentAt: number | null;
+  readonly cacheExpiresAt: number | null;
+  readonly linkExpiresAt: number | null;
+  readonly tokenExpiresAt: number | null;
+  readonly grantExpiresAt: number | null;
+  /** True only after the independent delayed-response control decided on this product build. */
+  readonly delayedControlVerified?: boolean;
+}
+
+/** Judge only the selected scalar bound. A direct response or an unobserved clock is not a passing redirect. */
+export function judgeSignedLinkTiming(
+  kind: SignedLinkBound,
+  sample: SignedLinkTimingReceipt | undefined
+): ReceiptOutcome {
+  const missing = () =>
+    gap(sample, "signedLinkExpiry", "signed-link-timing", "Independent redirect expiry and the selected bound on one clock");
+  if (sample?.provenance !== "independent-authorized-capture" || sample.delivery !== "redirect") {
+    return missing();
+  }
+  const { sentAt, cacheExpiresAt, linkExpiresAt, tokenExpiresAt, grantExpiresAt } = sample;
+  if (!epoch(linkExpiresAt) || [sentAt, cacheExpiresAt, tokenExpiresAt, grantExpiresAt].some(
+    (value) => value !== null && !epoch(value)
+  )) {
+    return missing();
+  }
+  if (kind === "introspection" && (cacheExpiresAt !== null || sample.delayedControlVerified !== true)) {
+    return missing();
+  }
+  const deadlines = {
+    cache: cacheExpiresAt,
+    introspection: epoch(sentAt) ? sentAt + 60 : null,
+    token: tokenExpiresAt,
+    grant: grantExpiresAt,
+  };
+  const bound = deadlines[kind];
+  if (!epoch(bound)) {
+    return missing();
+  }
+  return observed(linkExpiresAt <= bound, `Signed link expiry was ${linkExpiresAt}; the independently observed ${kind} bound was ${bound} (Unix seconds).`);
+}
+
 export interface SignedLinkExpiryReceipt {
   readonly atDeadline: CapturedStorageLeg;
   /** The same exercised link and known bytes, observed before and at/after the earliest bound. */
   readonly before: CapturedStorageLeg;
+  /** Independent scalar timing, when captured. */
+  readonly timing?: SignedLinkTimingReceipt;
   /** Null explicitly means that bound was absent. Introspection is send time plus the Core allowance. */
   readonly deadlines: Readonly<Record<SignedLinkBound, number | null>>;
   /** A distinct valid link for the same bytes and authority, observed no earlier than the bound. */

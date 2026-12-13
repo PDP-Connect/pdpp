@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import type { SignedBlobDeadline, SignedBlobExpiryFixture, TargetAdapter } from "../harness/adapter.ts";
 import { isNonDecision, requestBytes, requestCoreBytes, resolveResponseLink } from "../harness/http.ts";
-import { judgeSignedLinkExpiry } from "../harness/resource-review-receipts.ts";
+import { judgeSignedLinkExpiry, judgeSignedLinkTiming } from "../harness/resource-review-receipts.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -272,11 +272,19 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
     const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
     const receipts = adapter.families?.resources?.reviewReceipts?.signedLinkExpiry;
     if (receipts) {
-      const observation = judgeSignedLinkExpiry(kind, receipts[kind]);
+      const receipt = receipts[kind];
+      const scalar = receipt?.timing ? judgeSignedLinkTiming(kind, receipt.timing) : undefined;
+      const observedLifetime = judgeSignedLinkExpiry(kind, receipt);
+      // Passing scalar evidence does not replace the three independent storage observations.
+      const observation =
+        scalar?.outcome === "fail" || (kind === "introspection" && scalar?.outcome === "not-run")
+          ? scalar
+          : observedLifetime;
+      const scalarNote = scalar && scalar.outcome !== "not-run" ? scalar.evidence[0].observation : "";
       const verdict: CaseVerdict =
         observation.outcome === "not-run"
           ? notRun(observation.reason)
-          : { outcome: observation.outcome, detail: observation.evidence[0].observation };
+          : { outcome: observation.outcome, detail: [observation.evidence[0].observation, scalarNote].filter(Boolean).join(" ") };
       return {
         ...verdict,
         observation: {
