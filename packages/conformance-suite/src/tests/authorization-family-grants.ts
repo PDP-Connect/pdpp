@@ -21,8 +21,10 @@ import { unavailableMember } from "../harness/family.ts";
 import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
+import { judgePairwiseEntities, pairwiseGrantDigest } from "../harness/pairwise-entity-table.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { judgeRetainedFloor, judgeRetainedRecipientTerms } from "../harness/retained-consent-binding.ts";
+import { withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness/shown-value.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
@@ -4145,6 +4147,17 @@ export const AUTHORIZATION_GRANT_CASES = [
       if (!sectorsDiffer) {
         for (const id of ["7.4-1", "7-1398-5", "AS-29a", "7-1378-6", "AS-29d"]) {
           records[id] = sectorNotShown;
+        }
+      }
+      const anchorGrant = text(first.grant.grant_id);
+      if (anchorGrant && family.pairwiseEntityTable) {
+        const table = await family.pairwiseEntityTable(anchorGrant);
+        const captured = judgePairwiseEntities(table, pairwiseGrantDigest(anchorGrant));
+        for (const id of ["7-1398-5", "7.4-2b", "AS-29a"] as const) {
+          const existing = records[id];
+          if (existing) {
+            records[id] = withReviewReceipt(existing, captured[id]);
+          }
         }
       }
       return { byRecord: records };

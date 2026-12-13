@@ -4,6 +4,7 @@
 import type { AuthorizationPrivacyTranscript, PrivateSelectionVariant } from "../adapter.ts";
 import type { ClientFixtureOwnerChoice, FixtureStreamGrant } from "../client-selection.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
+import type { PairwiseEntityTable } from "../pairwise-entity-table.ts";
 import type { SentParameters } from "../product-answer.ts";
 import type { GrantorBinding } from "../representative-approval.ts";
 import type { ConsentBindingReceipt, ExpectedTerms } from "../retained-consent-binding.ts";
@@ -275,6 +276,8 @@ export interface RepresentativeIdentityEvidence {
 export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
   /** Entry point for binding-neutral selection probes. Explicit endpoint probes use the advertised routes. */
   readonly authorizationEntry?: "direct";
+  /** Already captured comparisons for this synthetic grant; no production subjects or delivered identifiers. */
+  readonly pairwiseEntityTable?: (grantId: string) => Promise<PairwiseEntityTable | undefined>;
   /** Independently observed owner-independent correlation values on an actual authorization reply. */
   readonly authorizationPrivacyCorrelation?: (reply: Response) => AuthorizationPrivacyTranscript["responseCorrelation"];
   readonly client: {
