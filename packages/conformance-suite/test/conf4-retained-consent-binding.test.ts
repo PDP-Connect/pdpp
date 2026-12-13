@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { ConsentBindingReceipt, ExpectedTerms } from "../src/harness/retained-consent-binding.ts";
 import { judgeRetainedFloor, judgeRetainedRecipientTerms } from "../src/harness/retained-consent-binding.ts";
+import * as retainedConsent from "../src/harness/retained-consent-binding.ts";
 
 const approval = { grantId: "grant-one", revision: "revision-two", subjectAlias: "fixture-owner" };
 const terms = {
@@ -135,4 +136,77 @@ test("an ambiguous declaration floor does not certify a distinct retained field"
   assert.ok(articles);
   const floor = { ...archivedApproval, stream: "articles", requiredFields: ["entry_key", "entry_key"] };
   assert.equal(judgeRetainedFloor(articles, floor), "not-run");
+});
+
+// Entirely fictional observations. The two declaration reads precede approval;
+// the two owner reads follow it and are not copies of the declaration or request.
+function twoFloorFixture() {
+  const oldNotes = { stream: "notes", requiredFields: ["note_id"] };
+  const oldEvents = { stream: "events", requiredFields: ["event_id"] };
+  const currentNotes = { stream: "notes", requiredFields: ["note_id", "saved_at"] };
+  const currentEvents = { stream: "events", requiredFields: ["event_id", "recorded_at"] };
+  const prior = {
+    provenance: "independent-declaration-readback" as const,
+    observationId: "declaration-old-read", ordinal: 1,
+    subjectAlias: approval.subjectAlias, revision: "revision-one",
+    floors: [oldNotes, oldEvents] as const,
+  };
+  const approved = {
+    ...prior, observationId: "declaration-current-read", ordinal: 2, revision: approval.revision,
+    floors: [currentNotes, currentEvents] as const,
+  };
+  const reviewed = { ...approval, ordinal: 3, requestTerms: comparison.requestTerms };
+  const first = {
+    ...receipt, observationId: "owner-notes-read", ordinal: 4,
+    floor: { ...currentNotes, requiredFields: [...currentNotes.requiredFields].reverse() },
+    terms: { ...terms, retention: { days: 5 } },
+  };
+  const second = {
+    ...receipt, observationId: "owner-events-read", ordinal: 5,
+    floor: { ...currentEvents, requiredFields: [...currentEvents.requiredFields] },
+    terms: null,
+  };
+  return { prior, approved, approval: reviewed, readbacks: [first, second] as const };
+}
+
+test("two distinct retained floors come from the approved pre-review revision and the same owner grant", () => {
+  const fixture = twoFloorFixture();
+  const [first, second] = fixture.readbacks;
+  assert.equal(retainedConsent.judgeRetainedDeclarationFloors(fixture), "pass");
+  assert.equal(judgeRetainedRecipientTerms(first, expected, fixture.approval), "pass");
+  assert.equal(retainedConsent.judgeRetainedDeclarationFloors({ ...fixture, readbacks: [first, {
+    ...second, revision: fixture.prior.revision, floor: fixture.prior.floors[1],
+  }] }), "fail");
+  assert.equal(retainedConsent.judgeRetainedDeclarationFloors({
+    ...fixture, readbacks: [first, { ...second, floor: fixture.prior.floors[1] }],
+  }), "fail");
+  assert.equal(retainedConsent.judgeRetainedDeclarationFloors({ ...fixture, readbacks: [first, { ...second, floor: null }] }), "fail");
+  assert.equal(retainedConsent.judgeRetainedDeclarationFloors({ ...fixture, readbacks: [second, first] }), "fail");
+});
+
+test("absent, misattributed, aliased, or unordered synthetic evidence stays unjudged", () => {
+  const fixture = twoFloorFixture();
+  const [first, second] = fixture.readbacks;
+  for (const replacement of [
+    null,
+    { ...second, grantId: "other-synthetic-grant" },
+    { ...second, subjectAlias: "other-synthetic-owner" },
+    { ...second, observationId: first.observationId },
+    { ...second, ordinal: fixture.approval.ordinal },
+  ]) {
+    assert.equal(retainedConsent.judgeRetainedDeclarationFloors({ ...fixture, readbacks: [first, replacement] }), "not-run");
+  }
+  assert.equal(retainedConsent.judgeRetainedDeclarationFloors({
+    ...fixture, approved: { ...fixture.approved, ordinal: fixture.approval.ordinal },
+  }), "not-run");
+  assert.equal(retainedConsent.judgeRetainedDeclarationFloors({
+    ...fixture, prior: { ...fixture.prior, floors: fixture.approved.floors },
+  }), "not-run");
+  assert.equal(judgeRetainedRecipientTerms(first, { ...expected, grantId: "not-this-grant" }, fixture.approval), "not-run");
+  assert.equal(judgeRetainedRecipientTerms(first, {
+    ...expected, revision: fixture.prior.revision,
+  }, fixture.approval), "not-run");
+  assert.equal(judgeRetainedRecipientTerms({
+    ...first, terms: { ...terms, version: "older-version" },
+  }, expected, fixture.approval), "fail");
 });

@@ -61,6 +61,84 @@ export function judgeRetainedFloor(
     approval.requiredFields.every((field) => fields.has(field)) ? "pass" : "fail";
 }
 
+type Floor = NonNullable<ConsentBindingReceipt["floor"]>;
+
+type FloorObservation = {
+  readonly observationId: string;
+  /** Ordinal on the fixture's independent observation timeline, not a clock reading. */
+  readonly ordinal: number;
+};
+
+export type DeclarationFloorReadback = FloorObservation & {
+  readonly provenance: "independent-declaration-readback";
+  readonly subjectAlias: string;
+  readonly revision: string;
+  readonly floors: readonly [Floor, Floor];
+};
+
+export type RetainedFloorReadback = FloorObservation & ConsentBindingReceipt;
+
+function distinctFields(left: readonly string[], right: readonly string[]): boolean {
+  return left.length !== right.length || left.some((field) => !right.includes(field));
+}
+
+/**
+ * Compare two retained floors with the declaration independently read before approval.
+ * The earlier revision makes the fixture discriminating; neither snapshot is an owner consent receipt.
+ * The two owner readbacks are positional, in the order of the approved snapshot's floors.
+ */
+export function judgeRetainedDeclarationFloors(input: {
+  readonly prior: DeclarationFloorReadback | null;
+  readonly approved: DeclarationFloorReadback | null;
+  readonly approval: Approval & { readonly ordinal: number };
+  readonly readbacks: readonly [RetainedFloorReadback | null, RetainedFloorReadback | null];
+}): Decision {
+  const { prior, approved, approval, readbacks } = input;
+  const [first, second] = readbacks;
+  if (
+    !prior || !approved || !first || !second ||
+    prior.provenance !== "independent-declaration-readback" ||
+    approved.provenance !== "independent-declaration-readback" ||
+    !approval.subjectAlias.trim() ||
+    [prior, approved, first, second].some((evidence) => evidence.subjectAlias !== approval.subjectAlias) ||
+    !prior.revision || !approval.revision ||
+    prior.revision === approval.revision || approved.revision !== approval.revision ||
+    !matchedGrant(first, approval.grantId) || !matchedGrant(second, approval.grantId)
+  ) {
+    return "not-run";
+  }
+  const observationIds = [prior, approved, first, second].map(({ observationId }) => observationId);
+  if (
+    observationIds.some((id) => !id || id.trim() !== id) || new Set(observationIds).size !== observationIds.length ||
+    [prior.ordinal, approved.ordinal, approval.ordinal, first.ordinal, second.ordinal].some(
+      (ordinal) => !Number.isSafeInteger(ordinal) || ordinal < 0,
+    ) ||
+    !(prior.ordinal < approved.ordinal && approved.ordinal < approval.ordinal &&
+      first.ordinal > approval.ordinal && second.ordinal > approval.ordinal) ||
+    first.ordinal === second.ordinal
+  ) {
+    return "not-run";
+  }
+  const earlier = new Map(prior.floors.map((floor) => [floor.stream, floor.requiredFields]));
+  const [left, right] = approved.floors;
+  const previousLeft = earlier.get(left.stream);
+  const previousRight = earlier.get(right.stream);
+  if (
+    left.stream === right.stream || !left.stream || !right.stream ||
+    !previousLeft || !previousRight ||
+    [previousLeft, previousRight, left.requiredFields, right.requiredFields].some(
+      (fields) => new Set(fields).size !== fields.length || fields.some((field) => !field),
+    ) ||
+    !distinctFields(left.requiredFields, right.requiredFields) ||
+    (!distinctFields(previousLeft, left.requiredFields) && !distinctFields(previousRight, right.requiredFields))
+  ) {
+    return "not-run";
+  }
+  const firstDecision = judgeRetainedFloor(first, { ...approval, ...left });
+  const secondDecision = judgeRetainedFloor(second, { ...approval, ...right });
+  return firstDecision === "pass" && secondDecision === "pass" ? "pass" : "fail";
+}
+
 function sameCommitments(left: RecipientCommitments, right: RecipientCommitments): boolean {
   return left.purposeCode === right.purposeCode &&
     left.purposeDescription === right.purposeDescription && isDeepStrictEqual(left.retention, right.retention);
