@@ -4670,17 +4670,27 @@ export const AUTHORIZATION_GRANT_CASES = [
     ["AS-31a", "AS-31c", "6.16-9", "6.16-10", "6.16-11", "6.16-12"],
     "request-commitments-and-retention-shape",
     async (family) => {
-      const detail = selection({ retention: RETENTION, purpose_description: PURPOSE_DESCRIPTION });
+      // Keep the request witness apart from the adapter's input and independently returned evidence.
+      const requestTerms = {
+        purposeCode: PURPOSE_CODE,
+        purposeDescription: PURPOSE_DESCRIPTION,
+        retention: structuredClone(RETENTION),
+      };
+      const detail = selection({
+        purpose_code: requestTerms.purposeCode,
+        purpose_description: requestTerms.purposeDescription,
+        retention: structuredClone(requestTerms.retention),
+      });
       const control = await issue(family, detail);
       const { shown } = control.review;
       const requested = "Owner review and issued grant for the current request";
       const purposeOf = (terms: typeof shown) =>
-        terms?.purposeCode === detail.purpose_code && terms?.purposeDescription === PURPOSE_DESCRIPTION;
-      const retentionOf = (terms: typeof shown) => isDeepStrictEqual(terms?.retention, RETENTION);
+        terms?.purposeCode === requestTerms.purposeCode && terms?.purposeDescription === requestTerms.purposeDescription;
+      const retentionOf = (terms: typeof shown) => isDeepStrictEqual(terms?.retention, requestTerms.retention);
       const grantTerms =
-        control.grant.purpose_code === detail.purpose_code &&
-        control.grant.purpose_description === PURPOSE_DESCRIPTION &&
-        isDeepStrictEqual(control.grant.retention, RETENTION);
+        control.grant.purpose_code === requestTerms.purposeCode &&
+        control.grant.purpose_description === requestTerms.purposeDescription &&
+        isDeepStrictEqual(control.grant.retention, requestTerms.retention);
       // An input the run lacks is Not verified naming it, never a mismatch: only terms that were observed can differ.
       const missing = (absent: string): AssertionOutcome => ({
         outcome: "not-run" as const,
@@ -4715,7 +4725,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       const sourced = judgeRetainedRecipientTerms(
         await control.review.retainedBinding?.(),
         control.review.resolvedRecipientTerms,
-        { grantId: text(control.grant.grant_id) ?? "", revision: control.review.revision }
+        { grantId: text(control.grant.grant_id) ?? "", revision: control.review.revision, requestTerms }
       );
       const { renderedHtml: html } = control.review;
       const envelope = html === undefined ? missing("The rendered final owner review") : envelopeReview(html);
@@ -4736,7 +4746,7 @@ export const AUTHORIZATION_GRANT_CASES = [
               )
             : withStatementPart(
             termsPreserved,
-            "The AS's account of which terms the retained recipient-terms id and version name (the current request's own terms, or the recipient-authorized standing terms) for the approved request. The case observed that the retained consent evidence names an id and version and binds the requested purpose and retention; no route publishes the applicable terms' identity before consent to compare it with."
+            "The AS's account of which terms the retained recipient-terms id and version name (the current request's own terms, or the recipient-authorized standing terms) for the approved request. The case observed that the retained consent evidence names an id and version and binds the requested purpose and retention; this run did not establish that identity from the current request or from independently authorized standing terms."
           ),
           "AS-31c": envelope,
           // The resolved purpose is shown at final review, and the same purpose is in the grant.
@@ -4746,15 +4756,15 @@ export const AUTHORIZATION_GRANT_CASES = [
             purposeOf(shown) &&
               (control.review.artifact === undefined ||
                 control.review.artifact === null ||
-                (control.review.artifact.purposeCode === detail.purpose_code &&
-                  control.review.artifact.purposeDescription === PURPOSE_DESCRIPTION)),
+                (control.review.artifact.purposeCode === requestTerms.purposeCode &&
+                  control.review.artifact.purposeDescription === requestTerms.purposeDescription)),
             "The final review and its approval artifact show the requested purpose.",
             "The final review or its approval artifact shows a purpose other than the requested one."
           ),
           "6.16-10": observed(
             requested,
-            control.grant.purpose_code === detail.purpose_code &&
-              control.grant.purpose_description === PURPOSE_DESCRIPTION,
+            control.grant.purpose_code === requestTerms.purposeCode &&
+              control.grant.purpose_description === requestTerms.purposeDescription,
             "The issued grant carries the requested purpose code and description.",
             "The issued grant carries a purpose other than the requested one."
           ),
@@ -4766,7 +4776,7 @@ export const AUTHORIZATION_GRANT_CASES = [
           ),
           "6.16-12": observed(
             requested,
-            isDeepStrictEqual(control.grant.retention, RETENTION),
+            isDeepStrictEqual(control.grant.retention, requestTerms.retention),
             "The issued grant carries the requested retention.",
             "The issued grant omits or changes the requested retention."
           ),

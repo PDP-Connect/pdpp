@@ -9,13 +9,16 @@ type Approval = {
   readonly revision: string;
 };
 
-export type ResolvedRecipientTerms = {
-  readonly id: string;
-  readonly version: string;
-  readonly source: "request" | "recipient-standing";
+type RecipientCommitments = {
   readonly purposeCode: string;
   readonly purposeDescription: string;
   readonly retention: unknown;
+};
+
+export type ResolvedRecipientTerms = RecipientCommitments & {
+  readonly id: string;
+  readonly version: string;
+  readonly source: "request" | "recipient-standing";
 };
 
 export interface ConsentBindingReceipt extends Approval {
@@ -54,10 +57,15 @@ export function judgeRetainedFloor(
     approval.requiredFields.every((field) => fields.has(field)) ? "pass" : "fail";
 }
 
+function sameCommitments(left: RecipientCommitments, right: RecipientCommitments): boolean {
+  return left.purposeCode === right.purposeCode &&
+    left.purposeDescription === right.purposeDescription && isDeepStrictEqual(left.retention, right.retention);
+}
+
 export function judgeRetainedRecipientTerms(
   receipt: ConsentBindingReceipt | null | undefined,
   expected: ExpectedTerms | null | undefined,
-  approval: { readonly grantId: string; readonly revision: string }
+  approval: { readonly grantId: string; readonly revision: string; readonly requestTerms?: RecipientCommitments }
 ): Decision {
   if (
     !approval.revision ||
@@ -69,14 +77,15 @@ export function judgeRetainedRecipientTerms(
     !expected.terms?.id ||
     !expected.terms.version ||
     !["request", "recipient-standing"].includes(expected.terms.source) ||
+    // Two agreeing readbacks are not enough if the claimed request terms were not the terms actually sent.
+    (expected.terms.source === "request" && (!approval.requestTerms || !sameCommitments(expected.terms, approval.requestTerms))) ||
     (expected.terms.source === "recipient-standing" && expected.standingAuthorized !== true)
   ) {
     return "not-run";
   }
-  const { id, version, source, purposeCode, purposeDescription, retention } = expected.terms;
+  const { id, version, source } = expected.terms;
   const retained = receipt.terms;
   return retained && receipt.revision === approval.revision &&
     retained.id === id && retained.version === version && retained.source === source &&
-    retained.purposeCode === purposeCode && retained.purposeDescription === purposeDescription &&
-    isDeepStrictEqual(retained.retention, retention) ? "pass" : "fail";
+    sameCommitments(retained, expected.terms) ? "pass" : "fail";
 }
