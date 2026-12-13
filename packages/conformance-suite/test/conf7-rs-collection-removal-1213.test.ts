@@ -55,7 +55,9 @@ test("an independently matched approval that changes the minimum fails", async (
 });
 
 const record = sha("6"), control = sha("7"), instance = sha("8"), query = sha("9");
-function removal(cause: "deleted" | "left_query") {
+const binding = { record, control, instance, query };
+function removal(cause: "deleted" | "left_query", selected = binding) {
+  const { record, control, instance, query } = selected;
   const at = (leg: string, order: number) => ({ ...clock(cause + "-" + leg, order),
     recordDigest: record, instanceDigest: instance, queryDigest: query, controlDigest: control });
   return {
@@ -132,4 +134,46 @@ test("a tombstone for the wrong record is foreign and matched wrong reason or de
   assert.equal((await withRow({ ...row, id: sha("a") }))["RS-20d"]?.outcome, "not-run");
   assert.equal((await withRow({ ...row, removal: "deleted" }))["RS-20d"]?.outcome, "fail");
   assert.equal((await withRow({ ...row, deleted_at: "2026-01-01T00:00:00Z" }))["RS-20d"]?.outcome, "fail");
+});
+
+// Each arm is a separate saved observation of the same synthetic subject and unchanged query.
+for (const key of ["record", "control", "instance", "query"] as const) {
+  test(`owner tombstone reasons do not combine across unmatched ${key} bindings`, async () => {
+    const left = removal("left_query", { ...binding, [key]: sha("a") });
+    const outcomes = await resourceOutcomes({ ...captured, leftQuery: left });
+    assert.equal(outcomes["RS-20d"]?.outcome, "not-run");
+    const permanence = outcomes["8.14-3"];
+    assert.ok(permanence?.outcome === "not-run" && "observedPass" in permanence && permanence.observedPass === true);
+  });
+}
+
+test("observations borrowed between removal arms do not complete the reason pair", async () => {
+  const left = captured.leftQuery;
+  const result = await resourceOutcomes({ ...captured, leftQuery: {
+    ...left, after: { ...left.after, alias: captured.deleted.after.alias },
+  } });
+  assert.equal(result["RS-20d"]?.outcome, "not-run");
+  const permanence = result["8.14-3"];
+  assert.ok(permanence?.outcome === "not-run" && "observedPass" in permanence && permanence.observedPass === true);
+});
+
+test("a client response does not substitute for a paired owner observation", async () => {
+  const owner = collection.after.owner;
+  const minimum = { ...collection, after: { ...collection.after, owner: { ...owner, provenance: "client-list-readback" } } };
+  assert.equal((await minimumOutcome(minimum)).outcome, "not-run");
+  const left = captured.leftQuery;
+  const result = await resourceOutcomes({ ...captured, leftQuery: {
+    ...left, after: { ...left.after, provenance: "client-query-readback" },
+  } });
+  assert.equal(result["RS-20d"]?.outcome, "not-run");
+});
+
+test("a left-query tombstone cannot carry an emitted deletion time", async () => {
+  const left = captured.leftQuery;
+  const result = await resourceOutcomes({ ...captured, leftQuery: {
+    ...left, tombstones: { ...left.tombstones, rows: [
+      { ...left.tombstones.rows[0], emitted_at: "2026-01-01T00:00:00Z" },
+    ] },
+  } });
+  assert.equal(result["RS-20d"]?.outcome, "fail");
 });

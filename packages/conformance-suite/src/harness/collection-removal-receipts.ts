@@ -139,6 +139,17 @@ function matchesRemoval(a: RemovalObservation, b: RemovalObservation | undefined
     removalIdentity.every((key) => digest(a[key]) && a[key] === b[key]);
 }
 
+/** Both arms use one unchanged fixture binding, but none of their observations can be shared. */
+function comparableRemovalTrials(deleted: RemovalTrial | undefined, left: RemovalTrial | undefined): boolean {
+  if (!deleted?.action || !left?.action) return true;
+  if (!matchesRemoval(deleted.action, left.action)) return false;
+
+  const aliases = (trial: RemovalTrial) =>
+    [trial.action, trial.before, trial.after, trial.store, trial.tombstones].flatMap((row) => captured(row) ? [row.alias] : []);
+  const deletedAliases = new Set(aliases(deleted));
+  return aliases(left).every((alias) => !deletedAliases.has(alias));
+}
+
 function membership(value: readonly string[] | undefined) {
   return Array.isArray(value) && value.every(digest) && new Set(value).size === value.length
     ? new Set(value) : undefined;
@@ -210,10 +221,7 @@ export function judgeOwnerRemoval(receipt: OwnerRemovalReceipt | undefined): Rea
   const deleted = checkedTrial(accepted?.deleted, "deleted");
   const left = checkedTrial(accepted?.leftQuery, "left_query");
   const evidence = [...deleted.evidence, ...left.evidence];
-  const deletionAction = accepted?.deleted?.action;
-  const queryAction = accepted?.leftQuery?.action;
-  const comparable = !deletionAction || !queryAction ||
-    (matches(deletionAction, queryAction) && deletionAction.alias !== queryAction.alias);
+  const comparable = comparableRemovalTrials(accepted?.deleted, accepted?.leftQuery);
   let owner: AssertionOutcome;
   if (comparable && (deleted.tombstone === false || left.tombstone === false)) {
     owner = report(false, "A scoped owner tombstone contradicted the independently checked removal reason or its time members.", evidence);
@@ -221,7 +229,7 @@ export function judgeOwnerRemoval(receipt: OwnerRemovalReceipt | undefined): Rea
     owner = report(true, "The observed deletion and retained record leaving the query produced their separate owner tombstones.", evidence);
   } else {
     owner = { outcome: "not-run", reason: reason.control("resources.reviewReceipts.ownerRemoval",
-      "Matched owner query, live-store and tombstone readbacks of both removal reasons on the same build, owner scope and stream."),
+      "Matched owner query, live-store and tombstone readbacks of both removal reasons on one exact fixture binding, with independent observations for each reason."),
       evidence };
   }
 
