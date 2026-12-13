@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AuthorizationPrivacyTranscript } from "../src/harness/adapter.ts";
+import type { AuthorizationPrivacyFixture, AuthorizationPrivacyTranscript } from "../src/harness/adapter.ts";
 import type { CaseContext } from "../src/harness/runner.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { AUTHORIZATION_REVIEW_PRIVACY_CASES } from "../src/tests/authorization-review-privacy.ts";
@@ -22,13 +22,42 @@ const receipt = (uri: string, extra: Record<string, unknown> = {}): Authorizatio
   transactionStates: [],
 });
 
-const run = (eligible: AuthorizationPrivacyTranscript, ineligible: AuthorizationPrivacyTranscript) =>
+const runFixture = (fixture: AuthorizationPrivacyFixture) =>
   scenario.run({
-    adapter: { authorizationPrivacyFixture: () => Promise.resolve({ pushed: { eligible, ineligible } }) },
+    adapter: { authorizationPrivacyFixture: () => Promise.resolve(fixture) },
   } as unknown as CaseContext);
+
+const run = (eligible: AuthorizationPrivacyTranscript, ineligible: AuthorizationPrivacyTranscript) =>
+  runFixture({ pushed: { eligible, ineligible } });
 
 test("two receipts with only request_uri and expires_in pass", async () => {
   assert.equal((await run(receipt("abcdefgh"), receipt("ijklmnop"))).outcome, "pass");
+});
+
+test("missing ordinary PAR captures remain undecided and name the needed input", async () => {
+  const verdict = await runFixture({});
+  assert.equal(verdict.outcome, "not-run");
+  assert.match(JSON.stringify(verdict), /capability:par/u);
+});
+
+test("an invalid ordinary PAR receipt fails with a distinct diagnostic", async () => {
+  const ordinary = receipt("abcdefgh");
+  const invalid = { ...receipt("ijklmnop"), status: 200 };
+  const verdict = await run(ordinary, invalid);
+  assert.equal(verdict.outcome, "fail");
+  assert.match(verdict.detail ?? "", /invalid ordinary PAR receipt/u);
+});
+
+test("different observations of valid receipts fail, naming only the mismatched channels", async () => {
+  const ordinary = receipt("abcdefgh");
+  const other = {
+    ...receipt("ijklmnop", { expires_in: 61 }),
+    headers: { ...ordinary.headers, "x-fixture-channel": "fixture-only-value" },
+  };
+  const verdict = await run(ordinary, other);
+  assert.equal(verdict.outcome, "fail");
+  assert.match(verdict.detail ?? "", /observed channels: headers, body/u);
+  assert.doesNotMatch(JSON.stringify(verdict), /fixture-only-value|x-fixture-channel|abcdefgh|ijklmnop/u);
 });
 
 test("a receipt member outside RFC 9126 is left Not run for a reading, naming the member, never passed", async () => {

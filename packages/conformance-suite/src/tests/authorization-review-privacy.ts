@@ -725,7 +725,18 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       const eligible = pushedReceipt(pushed.eligible);
       const ineligible = pushedReceipt(pushed.ineligible);
       if (!(eligible && ineligible && isDeepStrictEqual(eligible.otherObservables, ineligible.otherObservables))) {
-        return fail("The ordinary PAR responses did not both carry equivalent pre-owner binding receipts.");
+        if (!(eligible && ineligible)) {
+          return fail(
+            "The comparison includes an invalid ordinary PAR receipt; both must be accepted pre-owner binding receipts."
+          );
+        }
+        // Report only fixed channel names, never receipt values, URI forms, or keys supplied by the adapter.
+        const channels = (["status", "headers", "body", "callback", "transactionStates"] as const)
+          .filter((key) => !isDeepStrictEqual(eligible.otherObservables[key], ineligible.otherObservables[key]))
+          .map((key) => (key === "transactionStates" ? "transaction state" : key));
+        return fail(
+          `The ordinary PAR receipts differ in observed channels: ${channels.join(", ") || "receipt observations"}.`
+        );
       }
       if ([pushed.eligible, pushed.ineligible].some(usedAdapterCorrelation)) {
         return suiteError(PRIVACY_CORRELATION_INPUT);
