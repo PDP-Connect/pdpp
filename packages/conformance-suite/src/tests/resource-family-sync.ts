@@ -8,6 +8,7 @@ import { established, needed } from "../harness/case-stop.ts";
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision } from "../harness/http.ts";
+import { observeOwnerRemoval } from "../harness/owner-removal-observation.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
@@ -486,15 +487,7 @@ function ownerLeftQuery(
       seen.expectResponse(
         nextSession,
         isSessionList(nextSession) &&
-          gone.length === 1 &&
-          gone.every(
-            (row) =>
-              row.object === "record" &&
-              row.stream === streams.primary &&
-              row.deleted === true &&
-              row.removal === "left_query" &&
-              !("data" in row || "deleted_at" in row || "emitted_at" in row)
-          ),
+          observeOwnerRemoval({ id: records.blobbed, instanceId: ownerHandle, stream: streams.primary }, gone, "left_query").matches,
         "The owner session returned a left_query tombstone without deletion times.",
         "A record that left the unchanged owner range did not produce the required left_query tombstone.",
         "a resumed owner response under the unchanged range"
@@ -547,18 +540,11 @@ const ownerTombstones: FamilyCase<"resources"> = {
       owned.expectResponse(
         second,
         isSessionList(second) &&
-          gone.length > 0 &&
-          gone.every(
-            (row) =>
-              row.object === "record" &&
-              row.id === ownerRecord.id &&
-              row.instance_id === ownerRecord.instance_id &&
-              row.stream === names.primary &&
-              row.removal === "deleted" &&
-              !("data" in row) &&
-              isConsentTimeValue(row.deleted_at, "date-time") &&
-              isConsentTimeValue(row.emitted_at, "date-time")
-          ),
+          observeOwnerRemoval(
+            { id: ownerRecord.id, instanceId: ownerRecord.instance_id, stream: names.primary },
+            gone,
+            "deleted"
+          ).matches,
         "The deleted record produced an owner tombstone, with the same identity and both deletion times.",
         "The owner deletion did not produce a correctly shaped tombstone for the same record.",
         "a resumed owner session after deleting a record visible at its opening horizon"
