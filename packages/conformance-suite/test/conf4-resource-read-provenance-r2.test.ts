@@ -4,6 +4,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import test from "node:test";
+import * as provenance from "../src/harness/resource-read-provenance.ts";
+import * as receipts from "../src/harness/resource-review-receipts.ts";
+import { LEGACY_RECORD_CASES } from "../src/tests/case-judgements.ts";
+import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { judgeFrozenRoutes, judgeReferringRead, reviewResourceReadProvenance, type ReferringReadReceipt, type ResourceReadProvenance } from "../src/harness/resource-read-provenance.ts";
 
 const key = { build: "pinned-build", role: "client", route: "sync", scopeDigest: "a".repeat(64), recordDigest: "b".repeat(64), snapshotDigest: "c".repeat(64) } as const;
@@ -116,4 +120,103 @@ test("RS-2a requires a consistent frozen context for the same grant and stream a
     result: { ...detail.result, applied: differentStream },
   };
   assert.equal(judgeFrozenRoutes({ ...both, samples: [sample, anotherStream] }).outcome, "pass");
+});
+
+test("the report assigns the two reference receipts separately from standalone replay", () => {
+  assert.equal(LEGACY_RECORD_CASES["4.11-7"]?.caseIds[0], "RS-23/redacted-reference-redelivered-after-target-deletion");
+  assert.equal(LEGACY_RECORD_CASES["4.11-2"]?.caseIds[0], "RS-23/owner-scope-controls-target-resolution-without-client-grant");
+  assert.equal(LEGACY_RECORD_CASES["4.11-8"], undefined);
+  const evidence = [{ request: { method: "GET", url: "http://fixture.invalid/fixture", headers: {} }, response: { status: 200, headers: {}, body: "{}" } }];
+  const replay = { outcome: "pass", evidence, byRecord: { "RS-23c": { outcome: "pass", evidence } } } as const;
+  const pending = receipts.withReferenceReviewReceipt("4.11-7", replay);
+  assert.equal(pending.outcome, "pass");
+  assert.equal(pending.byRecord?.["RS-23c"], replay.byRecord["RS-23c"]);
+  assert.equal(pending.byRecord?.["4.11-7"]?.outcome, "not-run");
+  const proven = provenance.judgeCapturedReferringRead(ref, "served-witness", projectionRecords.map(({ served }) => served));
+  const withoutExchange = receipts.withReferenceReviewReceipt("4.11-7", { outcome: "pass" }, proven);
+  assert.equal(withoutExchange.byRecord?.["4.11-7"]?.outcome, "not-run");
+  const noExchangeRecord = withoutExchange.byRecord?.["4.11-7"];
+  assert.ok(noExchangeRecord);
+  assert.equal("observedPass" in noExchangeRecord, false);
+  const attached = receipts.withReferenceReviewReceipt("4.11-7", replay, proven);
+  assert.equal(attached.byRecord?.["4.11-7"]?.outcome, "pass");
+  assert.equal(attached.byRecord?.["4.11-8"], undefined);
+  assert.equal(attached.byRecord?.["RS-23c"], replay.byRecord["RS-23c"]);
+  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
+  const caseId = "RS-23/redacted-reference-redelivered-after-target-deletion";
+  const result = { caseId, requirementId: "RS-23", assertion: "Synthetic captured replay", ...attached };
+  const rows = legacyAssertionResults(plan, [result]);
+  assert.equal(rows.find((row) => row.caseId === caseId + "@4.11-7")?.outcome, "pass");
+  assert.equal(rows.find((row) => row.caseId === caseId + "@RS-23c")?.outcome, "pass");
+  assert.equal(rows.find((row) => row.caseId === caseId + "@4.11-8")?.outcome, "pass");
+  const withoutReceipt = legacyAssertionResults(plan, [{ ...result, ...pending }]);
+  assert.equal(withoutReceipt.find((row) => row.caseId === caseId + "@4.11-7")?.outcome, "not-run");
+  assert.equal(withoutReceipt.find((row) => row.caseId === caseId + "@4.11-8")?.outcome, "pass");
+  const failed = { outcome: "fail", detail: "Synthetic replay failed." } as const;
+  assert.equal(receipts.withReferenceReviewReceipt("4.11-7", failed, proven).outcome, "fail");
+  assert.equal(receipts.withReferenceReviewReceipt("4.11-7", failed, proven).byRecord?.["4.11-7"]?.outcome, "fail");
+});
+
+test("4.11-7 requires the independently attributed receipt to match the captured served rows", () => {
+  const rows = projectionRecords.map(({ served }) => served);
+  assert.equal(provenance.judgeCapturedReferringRead(ref, "served-witness", rows).outcome, "pass");
+  assert.equal(provenance.judgeCapturedReferringRead(ref, "unrelated-capture", rows).outcome, "not-run");
+  assert.equal(provenance.judgeCapturedReferringRead(ref, "served-witness", rows.slice(1)).outcome, "not-run");
+  assert.equal(provenance.judgeCapturedReferringRead(ref, "served-witness", [{ ...rows[0], data: {} }, ...rows.slice(1)]).outcome, "not-run");
+  assert.equal(provenance.judgeCapturedReferringRead({
+    ...ref,
+    retained: { ...ref.retained, key: { ...key, snapshotDigest: "1".repeat(64) } },
+  }, "served-witness", rows).outcome, "not-run");
+});
+
+const dimensions = ["subject", "source", "connection", "operation"] as const;
+const ownerScope = { subject: "1".repeat(64), source: "2".repeat(64), connection: "3".repeat(64), operation: "4".repeat(64) };
+const ownerKey = { ...key, role: "owner", route: "owner-reference-detail" } as const;
+const ownerLegs = dimensions.map((dimension, i) => ({
+  dimension,
+  allowed: {
+    key: { ...ownerKey, scopeDigest: "a".repeat(64) },
+    observationAlias: dimension + "-allowed", scope: ownerScope, reference: "resolved",
+  },
+  excluded: {
+    key: { ...ownerKey, scopeDigest: String(i + 5).repeat(64) },
+    observationAlias: dimension + "-excluded", scope: { ...ownerScope, [dimension]: "f".repeat(64) }, reference: "redacted",
+  },
+} as const));
+const ownerReceipt = {
+  provenance: "independent-authorized-owner-scope",
+  complete: true,
+  legs: ownerLegs,
+  grantDecision: {
+    provenance: "independent-owner-authorization-decision",
+    observationAlias: "grant-decision-audit",
+    build: ownerKey.build,
+    route: ownerKey.route,
+    recordDigest: ownerKey.recordDigest,
+    snapshotDigest: ownerKey.snapshotDigest,
+    complete: true,
+    observedAliases: ownerLegs.flatMap(({ allowed, excluded }) => [allowed.observationAlias, excluded.observationAlias]),
+    clientGrantRequired: false,
+    clientGrantSynthesized: false,
+  },
+} as const;
+const ownerWitness = { allowed: "subject-allowed", excluded: "subject-excluded" };
+
+test("4.11-2 requires all independent dimensions and a separate no-client-grant decision", () => {
+  const judge = provenance.judgeCapturedOwnerScope;
+  assert.equal(judge(ownerReceipt, ownerWitness).outcome, "pass");
+  assert.equal(judge(undefined, ownerWitness).outcome, "not-run");
+  assert.equal(judge({ ...ownerReceipt, legs: ownerLegs.slice(1) }, ownerWitness).outcome, "not-run");
+  const { grantDecision: _missingDecision, ...withoutDecision } = ownerReceipt;
+  assert.equal(judge(withoutDecision, ownerWitness).outcome, "not-run");
+  assert.equal(judge({ ...ownerReceipt, grantDecision: { ...ownerReceipt.grantDecision, snapshotDigest: "0".repeat(64) } }, ownerWitness).outcome, "not-run");
+  assert.equal(judge(ownerReceipt, { ...ownerWitness, excluded: "unrelated-capture" }).outcome, "not-run");
+  assert.equal(judge({
+    ...ownerReceipt,
+    grantDecision: { ...ownerReceipt.grantDecision, observationAlias: "subject-allowed" },
+  }, ownerWitness).outcome, "not-run");
+  assert.equal(judge({
+    ...ownerReceipt,
+    grantDecision: { ...ownerReceipt.grantDecision, clientGrantSynthesized: true },
+  }, ownerWitness).outcome, "fail");
 });

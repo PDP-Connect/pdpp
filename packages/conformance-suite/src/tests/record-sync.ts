@@ -6,6 +6,8 @@ import type { ResourceReferenceFixture, SparseProjectionFixture } from "../harne
 import { decidingRun } from "../harness/case-exchanges.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isCursorExpired, isNonDecision, requestCore } from "../harness/http.ts";
+import { judgeCapturedReferringRead } from "../harness/resource-read-provenance.ts";
+import { withReferenceReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { CaseContext, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
@@ -463,10 +465,16 @@ async function checkReferenceChange(context: CaseContext, fixture: ResourceRefer
     return inconclusive(replayMissing, evidence);
   }
   if (!checkHistory) {
-    return referenceReplayVerdict(
+    const verdict = referenceReplayVerdict(
       Boolean(replayed && isDeepStrictEqual(singleMatchingRow(replayed.data, identity)?.data, original)),
       [resumedPage.evidence, restored.evidence, replay.evidence]
     );
+    const receipt = judgeCapturedReferringRead(
+      adapter.families?.resources?.reviewReceipts?.readProvenance?.reference,
+      resumedPage.headers.get("request-id"),
+      later.data.filter((row) => isDeepStrictEqual(object(row.data)?.[referring.field], redacted))
+    );
+    return withReferenceReviewReceipt("4.11-7", verdict, receipt);
   }
   if (!(replayed && isDeepStrictEqual(singleMatchingRow(replayed.data, identity)?.data, original))) {
     return fail(
@@ -534,9 +542,10 @@ export const RECORD_SYNC_CASES: readonly ConformanceCase[] = [
       "Target-only deletion redacts later pages and changes eligibility, and restoration redelivers a previously redacted referring row.",
     async run(context) {
       const fixture = await context.adapter.resourceReferenceFixture?.();
-      return fixture
+      const verdict = fixture
         ? await checkReferenceChange(context, fixture)
         : notRun(reason.control("resourceReferenceFixture", "Requires resourceReferenceFixture."));
+      return withReferenceReviewReceipt("4.11-7", verdict);
     },
   },
   {

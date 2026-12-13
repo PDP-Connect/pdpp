@@ -8,6 +8,7 @@ import type { LookupOrderCapture } from "./first-resource-lookup.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import type { ResourceReadProvenance } from "./resource-read-provenance.ts";
+import type { CaseVerdict } from "./runner.ts";
 import type { SessionComparisonReceipt } from "./session-comparison-receipt.ts";
 import type { ReleaseContractReceipt } from "./release-contract-receipt.ts";
 
@@ -316,4 +317,36 @@ export function withReviewReceipt(existing: AssertionOutcome, receipt: Assertion
     return receipt;
   }
   return existing;
+}
+
+/** Preserve the outward case verdict and attach only the independently attributed record decision. */
+export function withReferenceReviewReceipt(
+  record: "4.11-2" | "4.11-7",
+  outward: CaseVerdict,
+  receipt?: AssertionOutcome
+): CaseVerdict {
+  const { byRecord, ...aggregate } = outward;
+  if (byRecord?.[record]) return outward;
+  if (aggregate.outcome !== "pass") {
+    return { ...outward, byRecord: { ...byRecord, [record]: aggregate } };
+  }
+  const evidence = aggregate.evidence;
+  if (!evidence?.some(({ appended, response }) => !appended && response.status === 200)) {
+    const reasonMissing = reason.fixture("captured-reference-read", "A successful reference read captured by the deciding case.");
+    return { ...outward, byRecord: { ...byRecord, [record]: { outcome: "not-run", reason: reasonMissing } } };
+  }
+  if (receipt?.outcome === "pass" || receipt?.outcome === "fail") {
+    const own = receipt.outcome === "pass"
+      ? { outcome: "pass" as const, evidence }
+      : { outcome: "fail" as const, detail: receipt.detail, evidence };
+    return { ...outward, byRecord: { ...byRecord, [record]: own } };
+  }
+  const member = record === "4.11-7" ? "reference" : "ownerScope";
+  const detail = receipt?.outcome === "not-run" ? receipt.reason.text :
+    record === "4.11-7" ? "Independent retention readback of the matched redacted page." :
+      "Matched observations of all four owner scope dimensions and the independent no-client-grant decision.";
+  return { ...outward, byRecord: { ...byRecord,
+    [record]: { outcome: "not-run", reason: reason.input("statement-list", "reviewReceipts.readProvenance." + member + ": " + detail),
+      observedPass: true, evidence },
+  } };
 }

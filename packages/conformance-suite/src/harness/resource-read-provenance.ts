@@ -52,6 +52,39 @@ export interface ReferringReadReceipt {
   readonly retained?: ReferenceReadback;
 }
 
+const ownerDimensions = ["subject", "source", "connection", "operation"] as const;
+type OwnerDimension = (typeof ownerDimensions)[number];
+type OwnerScope = Readonly<Record<OwnerDimension, string>>;
+
+interface OwnerReferenceObservation {
+  readonly key: ReadKey;
+  readonly observationAlias: string;
+  readonly scope: OwnerScope;
+  readonly reference: "resolved" | "redacted";
+}
+
+export interface OwnerScopeReadReceipt {
+  readonly provenance: "independent-authorized-owner-scope";
+  readonly complete: boolean;
+  readonly legs: readonly {
+    readonly dimension: OwnerDimension;
+    readonly allowed: OwnerReferenceObservation;
+    readonly excluded: OwnerReferenceObservation;
+  }[];
+  readonly grantDecision?: {
+    readonly provenance: "independent-owner-authorization-decision";
+    readonly observationAlias: string;
+    readonly build: string;
+    readonly route: string;
+    readonly recordDigest: string;
+    readonly snapshotDigest: string;
+    readonly complete: boolean;
+    readonly observedAliases: readonly string[];
+    readonly clientGrantRequired: boolean;
+    readonly clientGrantSynthesized: boolean;
+  };
+}
+
 const limbs = ["stream", "instances", "fields", "requiredFields", "sortField", "timeConstraint", "resources"] as const;
 type Constraints = Readonly<Partial<Record<(typeof limbs)[number], string | null>>>;
 interface RouteRead {
@@ -70,6 +103,7 @@ interface RouteRead {
 }
 export interface ResourceReadProvenance {
   readonly reference?: ReferringReadReceipt;
+  readonly ownerScope?: OwnerScopeReadReceipt;
   readonly grants?: {
     readonly release: string;
     readonly provenance: "release-approved-route-inventory";
@@ -163,6 +197,93 @@ export function judgeReferringRead(receipt: ReferringReadReceipt | undefined): A
   return observed(same, same
     ? "Independent retention readback matched the actual redacted referring-record set for the captured session."
     : "Independent retention readback did not match the actual redacted referring-record set for the captured session.");
+}
+
+/** Attribute the passive receipt to the exact independently captured redacted page, not to replay alone. */
+export function judgeCapturedReferringRead(
+  receipt: ReferringReadReceipt | undefined,
+  observationAlias: string | null,
+  served: readonly unknown[]
+): AssertionOutcome {
+  const need = () => missing("reference", "A reference receipt matched to the recorded redacted read and its complete served projection.");
+  if (!observationAlias || receipt?.observed?.observationAlias !== observationAlias) return need();
+
+  const verdict = judgeReferringRead(receipt);
+  if (verdict.outcome === "not-run") return verdict;
+  const projection = receipt.observed.projection;
+  if (!projection || served.length !== projection.records.length) return need();
+  const byDigest = new Map(served.map((row) => [referringIdentityDigest(row), row]));
+  if (byDigest.size !== served.length || !projection.records.every(({ recordDigest, expected }) => {
+    const actual = byDigest.get(recordDigest);
+    return actual !== undefined && adjudicateRetainedProjection([expected], [actual]) === "matched";
+  })) return need();
+  return verdict;
+}
+
+function sameOwnerReference(left: ReadKey | undefined, right: ReadKey | undefined): boolean {
+  return Boolean(left && right && left.role === "owner" && right.role === "owner" &&
+    typeof left.build === "string" && left.build.length > 0 && left.build === right.build &&
+    typeof left.route === "string" && left.route.length > 0 && left.route === right.route &&
+    digest(left.scopeDigest) && digest(right.scopeDigest) &&
+    digest(left.recordDigest) && left.recordDigest === right.recordDigest &&
+    digest(left.snapshotDigest) && left.snapshotDigest === right.snapshotDigest);
+}
+
+/** Judge only independently recorded owner scope decisions; a successful HTTP read does not prove no grant was used. */
+export function judgeCapturedOwnerScope(
+  receipt: OwnerScopeReadReceipt | undefined,
+  witnessed: { readonly allowed: string | null; readonly excluded: string | null }
+): AssertionOutcome {
+  const need = () => missing("ownerScope",
+    "Four independently recorded owner scope dimensions and a separate same-read authorization decision showing whether a client grant was required or synthesized.");
+  if (receipt?.provenance !== "independent-authorized-owner-scope" || receipt.complete !== true ||
+      !Array.isArray(receipt.legs) || receipt.legs.length !== ownerDimensions.length) return need();
+
+  const legs = ownerDimensions.map((dimension) => receipt.legs.filter((leg) => leg?.dimension === dimension));
+  if (legs.some((matches) => matches.length !== 1)) return need();
+  const anchor = receipt.legs[0]?.allowed;
+  if (!anchor || !sameOwnerReference(anchor.key, anchor.key)) return need();
+  const aliases = new Set<string>();
+  const excludedScopes = new Set<string>();
+  let referenceMismatch = false;
+  for (const { dimension, allowed, excluded } of receipt.legs) {
+    if (!allowed || !excluded || !sameOwnerReference(anchor.key, allowed.key) ||
+        !sameOwnerReference(anchor.key, excluded.key) || anchor.key.scopeDigest !== allowed.key.scopeDigest ||
+        allowed.key.scopeDigest === excluded.key.scopeDigest ||
+        typeof allowed.observationAlias !== "string" || !allowed.observationAlias ||
+        typeof excluded.observationAlias !== "string" || !excluded.observationAlias ||
+        !ownerDimensions.every((name) => {
+          const control = allowed.scope?.[name], restricted = excluded.scope?.[name];
+          return digest(control) && digest(restricted) && control === anchor.scope?.[name] &&
+            (name === dimension ? control !== restricted : control === restricted);
+        }) ||
+        ![allowed.reference, excluded.reference].every((value) => value === "resolved" || value === "redacted")) {
+      return need();
+    }
+    aliases.add(allowed.observationAlias);
+    aliases.add(excluded.observationAlias);
+    excludedScopes.add(excluded.key.scopeDigest);
+    referenceMismatch ||= allowed.reference !== "resolved" || excluded.reference !== "redacted";
+  }
+  if (aliases.size !== ownerDimensions.length * 2 || excludedScopes.size !== ownerDimensions.length ||
+      !witnessed.allowed || !witnessed.excluded ||
+      !receipt.legs.some(({ allowed, excluded }) =>
+        allowed.observationAlias === witnessed.allowed && excluded.observationAlias === witnessed.excluded)) return need();
+
+  const control = receipt.grantDecision;
+  if (control?.provenance !== "independent-owner-authorization-decision" || control.complete !== true ||
+      typeof control.observationAlias !== "string" || !control.observationAlias || aliases.has(control.observationAlias) ||
+      control.build !== anchor.key.build || control.route !== anchor.key.route ||
+      control.recordDigest !== anchor.key.recordDigest || control.snapshotDigest !== anchor.key.snapshotDigest ||
+      !Array.isArray(control.observedAliases) || control.observedAliases.length !== aliases.size ||
+      new Set(control.observedAliases).size !== aliases.size ||
+      !control.observedAliases.every((alias) => aliases.has(alias)) ||
+      typeof control.clientGrantRequired !== "boolean" || typeof control.clientGrantSynthesized !== "boolean") return need();
+
+  const passed = !referenceMismatch && !control.clientGrantRequired && !control.clientGrantSynthesized;
+  return observed(passed, passed
+    ? "Independent owner-scope receipts and authorization decisions match all four dimensions without a client grant."
+    : "The bound owner-scope observations or authorization decision contradicted the reference scope or client-grant rule.");
 }
 
 function routeDecision(sample: RouteRead, release: string): "pass" | "fail" | "not-run" {

@@ -3,13 +3,24 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
+import { judgeCapturedOwnerScope } from "../harness/resource-read-provenance.ts";
+import { withReferenceReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { object, rows } from "./record-wire.ts";
 
+function ownerReferenceRecord(testCase: ConformanceCase): ConformanceCase {
+  return {
+    ...testCase,
+    async run(context) {
+      return withReferenceReviewReceipt("4.11-2", await testCase.run(context));
+    },
+  };
+}
+
 export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
-  {
+  ownerReferenceRecord({
     caseId: "RS-23/owner-scope-controls-target-resolution-without-client-grant",
     requirementId: "RS-23",
     assertion: "Owner-token references resolve only when that same owner scope can read the target.",
@@ -50,13 +61,15 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
       const base = { source_id: target.sourceId, stream: target.stream };
       const resolved = { ...base, record_id: target.recordId, instance_id: owner.targetInstanceId };
       const redacted = { ...base, redacted: true };
-      for (const [scope, expected] of [
-        [owner.allowed, resolved],
-        [owner.restricted, redacted],
+      const recorded = { allowed: null as string | null, excluded: null as string | null };
+      for (const [kind, scope, expected] of [
+        ["allowed", owner.allowed, resolved],
+        ["excluded", owner.restricted, redacted],
       ] as const) {
         // biome-ignore lint/performance/noAwaitInLoops: separate owner scopes supply distinct recorded readbacks.
         const response = await read(scope.accessToken, refPath, scope.referringInstanceId);
         evidence.push(response.evidence);
+        recorded[kind] = response.headers.get("request-id");
         const row = object(response.json);
         if (isNonDecision(response.status)) {
           return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [
@@ -75,9 +88,13 @@ export const RECORD_DISCLOSURE_CASES: readonly ConformanceCase[] = [
           );
         }
       }
-      return pass(evidence);
+      const receipt = judgeCapturedOwnerScope(
+        adapter.families?.resources?.reviewReceipts?.readProvenance?.ownerScope,
+        recorded
+      );
+      return withReferenceReviewReceipt("4.11-2", pass(evidence), receipt);
     },
-  },
+  }),
   {
     caseId: "4.3-5/owner-review-explains-envelope-identity-outside-fields",
     clauseId: "4.3-5",

@@ -166,6 +166,8 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
     caseIds: ["RS-19/revoked-grant-refused"],
     sample: "Record list with a previously working bearer after grant revocation.",
   },
+  "4.11-2": { caseIds: ["RS-23/owner-scope-controls-target-resolution-without-client-grant"] },
+  "4.11-7": { caseIds: ["RS-23/redacted-reference-redelivered-after-target-deletion"] },
   "RS-23c": {
     caseIds: ["RS-23/redacted-reference-redelivered-after-target-deletion"],
     sample: "Sync from a checkpoint that served a redacted referring record, after restoration of the target.",
