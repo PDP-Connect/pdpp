@@ -86,3 +86,34 @@ test("reply-only evidence and a replayed observation cannot close 4.11-7 or RS-2
   assert.equal(exact["4.11-7"].outcome, "pass");
   assert.equal(exact["RS-2a"].outcome, "pass");
 });
+
+test("RS-2a requires a consistent frozen context for the same grant and stream across routes", () => {
+  const detailKey = { ...key, route: "detail" };
+  const detail = {
+    request: { ...sample.request, key: detailKey },
+    result: { ...sample.result, key: detailKey },
+  };
+  const both = { ...inventory, supportedRoutes: ["sync", "detail"], samples: [sample, detail] };
+  assert.equal(judgeFrozenRoutes(both).outcome, "pass");
+
+  const different = { ...allConstraints, requiredFields: "1".repeat(64) };
+  const inconsistent = {
+    request: { ...detail.request, frozen: different },
+    result: { ...detail.result, applied: different },
+  };
+  assert.equal(judgeFrozenRoutes({ ...both, samples: [sample, inconsistent] }).outcome, "not-run");
+
+  const grantDigest = "2".repeat(64);
+  const anotherGrant = {
+    request: { ...inconsistent.request, grantDigest },
+    result: { ...inconsistent.result, grantDigest },
+  };
+  assert.equal(judgeFrozenRoutes({ ...both, samples: [sample, anotherGrant] }).outcome, "pass");
+
+  const differentStream = { ...different, stream: "3".repeat(64) };
+  const anotherStream = {
+    request: { ...detail.request, frozen: differentStream },
+    result: { ...detail.result, applied: differentStream },
+  };
+  assert.equal(judgeFrozenRoutes({ ...both, samples: [sample, anotherStream] }).outcome, "pass");
+});

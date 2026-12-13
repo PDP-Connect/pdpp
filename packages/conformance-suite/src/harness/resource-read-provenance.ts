@@ -185,6 +185,20 @@ function routeDecision(sample: RouteRead, release: string): "pass" | "fail" | "n
   return complete ? "pass" : "not-run";
 }
 
+/** Run only on deciding samples: one immutable grant can freeze different constraints for different streams. */
+function frozenContextsAgree(samples: readonly RouteRead[]): boolean {
+  const byGrantStream = new Map<string, Constraints>();
+  for (const { request: { grantDigest, frozen } } of samples) {
+    const key = JSON.stringify([grantDigest, frozen.stream]);
+    const previous = byGrantStream.get(key);
+    if (previous && limbs.some((limb) => previous[limb] !== frozen[limb])) {
+      return false;
+    }
+    byGrantStream.set(key, frozen);
+  }
+  return true;
+}
+
 export function judgeFrozenRoutes(receipt: ResourceReadProvenance["grants"] | undefined): AssertionOutcome {
   const gap = () => missing("grants", "A complete release route inventory and independently bound sample of each route's freeze constraints.");
   if (receipt?.provenance !== "release-approved-route-inventory" || !receipt.release ||
@@ -206,6 +220,9 @@ export function judgeFrozenRoutes(receipt: ResourceReadProvenance["grants"] | un
   if (receipt.complete !== true || decisions.some(({ route, result }) => !routes.has(route) || result !== "pass") ||
       [...routes].some((route) => !decisions.some((decision) => decision.route === route))) {
     return gap();
+  }
+  if (!frozenContextsAgree(receipt.samples)) {
+    return missing("grants", "Consistent independent observations of the same frozen grant and stream across routes.");
   }
   return observed(true, "Each inventoried route matched all sampled frozen-constraint values or explicit absences.");
 }
