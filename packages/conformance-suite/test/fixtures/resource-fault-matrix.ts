@@ -234,12 +234,17 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
   ],
 };
 
-// f5074e3101 keeps the observed pass of these two cases' records and leaves the part no exchange can show to a signed
-// statement, so on every stand-in they end Not run, naming that statement, unless a fault makes them fail.
+// The observed RS-2a records can pass, but the part not shown by any exchange needs a signed statement.
 export const LEFT_TO_STATEMENT: readonly (readonly [string, string])[] = [
   ["RS-2a/grant-constraints-bound-every-read", "also bind every client request on every route"],
-  ["RS-11a/version-selection-and-rejection", "no other contract is served under that identifier"],
 ];
+
+// The ordinary stand-in serves one contract and supplies no independent release-owner inventory.
+export const VERSION_INVENTORY_STAND_IN_GAP = [
+  "RS-11a/version-selection-and-rejection",
+  "A separately attributed, complete owner-approved two-contract mapping for the exact release.",
+  "control:reviewReceipts.contractInventory.approved",
+] as const;
 
 // The ordinary resource stand-ins do not provide a sealed owner/removal receipt, even when they have live query rows.
 export const OWNER_REMOVAL_STAND_IN_GAP = [
@@ -282,7 +287,9 @@ export function testResourceFaultShard(shard: number): void {
       const own = MISSING_BY_FAULT[fault] ?? [];
       const expected = [
         ...own,
-        ...LEFT_TO_STATEMENT.filter(([caseId]) => !failing.includes(caseId) && !own.some(([id]) => id === caseId)),
+        ...[...LEFT_TO_STATEMENT, VERSION_INVENTORY_STAND_IN_GAP].filter(
+          ([caseId]) => !failing.includes(caseId) && !own.some(([id]) => id === caseId)
+        ),
         OWNER_REMOVAL_STAND_IN_GAP,
       ];
       const ids = unverified.map(([caseId]) => caseId).sort();

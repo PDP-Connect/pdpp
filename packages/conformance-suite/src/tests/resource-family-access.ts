@@ -18,7 +18,7 @@ import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { canonicalJson } from "../harness/lifecycle-wire-trace.ts";
 import { compareCodePoints } from "../harness/record-order.ts";
-import { judgeReleaseInventory } from "../harness/release-contract-receipt.ts";
+import { judgeCapturedOriginalRoute, judgeReleaseInventory } from "../harness/release-contract-receipt.ts";
 import { judgeFrozenRoutes } from "../harness/resource-read-provenance.ts";
 import { withReviewReceipt } from "../harness/resource-review-receipts.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -1356,6 +1356,7 @@ const versioning = defineCase(
     "8.L2417c",
     "8.L2442e",
     "8.L2498c",
+    "8.17-9",
     "8.L2484c",
     "8.17-10",
     "8.17-11",
@@ -1396,6 +1397,17 @@ const versioning = defineCase(
       "A protocol decision for the exact resource-server reply"
     );
 
+    const originalRequests: Parameters<typeof judgeCapturedOriginalRoute>[1][number][] = [];
+    function captureOriginal(requestedVersion: string, response: PdppResponse) {
+      const requestId = response.headers.get("request-id");
+      if (requestId) {
+        originalRequests.push({ requestedVersion, requestId });
+      }
+    }
+    if (exact.status === 200) {
+      captureOriginal("0.1", exact);
+    }
+
     // These identifiers cannot select 0.1. A server may support one as a distinct contract.
     const alternate = new Observation("Exact selection or refusal of alternate HTTP contracts", true);
     const identity = new Observation("Alternate HTTP contract identifiers do not select 0.1", true);
@@ -1424,6 +1436,9 @@ const versioning = defineCase(
       const error = errorOf(response);
       const selected = response.headers.get("pdpp-version");
       const exactAlternate = servedExactAlternate(response, alias);
+      if (response.status === 200 || (response.status === 400 && error.code === "unsupported_version")) {
+        captureOriginal(alias, response);
+      }
       alternate.adopt(aliasCode, response);
       alternate.expectResponse(
         response,
@@ -1576,6 +1591,9 @@ const versioning = defineCase(
     const malformedOutcome = malformedSeen.outcome();
     const malformedParamOutcome = malformedParam.outcome();
     const malformedOmissionOutcome = malformedOmission.outcome();
+    const releaseReceipt = family.reviewReceipts?.contractInventory;
+    const observedInventoryLegs = joinOutcomes([identity.outcome(), exactOutcome]);
+    const inventory = judgeReleaseInventory(releaseReceipt);
     return {
       byRecord: {
         "RS-11a": joinOutcomes([
@@ -1595,16 +1613,9 @@ const versioning = defineCase(
         "8.L2482a": absentOutcome,
         "8.L2482c": joinOutcomes([exactOutcome, alternate.outcome()]),
         "8.L2482e": identity.outcome(),
-        // Core 2498: no identifier other than 0.1 is served as 0.1 (the alias probes and the exact selection above);
-        // that everything served under 0.1 is Core 0.1 piece by piece is the other records' work and the
-        // implementer's to state, so the pass stays an observed pass with the statement part open.
-        "8.L2498c": withReviewReceipt(
-          withStatementPart(
-            joinOutcomes([identity.outcome(), exactOutcome]),
-            "That the whole HTTP contract the server serves under PDPP-Version 0.1 is Core 0.1, and that no other contract is served under that identifier. The case read the alias identifiers and the exact selection only."
-          ),
-          judgeReleaseInventory(family.reviewReceipts?.contractInventory)
-        ),
+        // An outward contradiction stands. Outward successes alone do not prove the full release inventory.
+        "8.L2498c": inventory.outcome === "fail" || observedInventoryLegs.outcome === "pass" ? inventory : observedInventoryLegs,
+        "8.17-9": judgeCapturedOriginalRoute(releaseReceipt, originalRequests),
         "8.L2417a": aliasCode.sampledOutcome(caseId, "Refusals of unsupported HTTP contract identifiers"),
         "8.L2417b": aliasParam.outcome(),
         "8.L2417c": aliasFallback.outcome(),

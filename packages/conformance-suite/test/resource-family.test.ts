@@ -21,6 +21,7 @@ import {
   OWNER_REMOVAL_STAND_IN_GAP,
   RENAMED,
   RESOURCE_FAULT_SHARDS,
+  VERSION_INVENTORY_STAND_IN_GAP,
   runOnStandIn,
   through,
 } from "./fixtures/resource-fault-matrix.ts";
@@ -81,6 +82,12 @@ test("each resource case passes on the clean stand-in", async () => {
       assert.ok(missingInputOf(result).includes(OWNER_REMOVAL_STAND_IN_GAP[1]), JSON.stringify(result));
       continue;
     }
+    if (result.caseId === VERSION_INVENTORY_STAND_IN_GAP[0]) {
+      assert.ok(result.outcome === "not-run", JSON.stringify(result));
+      assert.equal(result.reason.code, VERSION_INVENTORY_STAND_IN_GAP[2]);
+      assert.ok(missingInputOf(result).includes(VERSION_INVENTORY_STAND_IN_GAP[1]), JSON.stringify(result));
+      continue;
+    }
     const statement = LEFT_TO_STATEMENT.find(([caseId]) => caseId === result.caseId)?.[1];
     if (statement) {
       // Its observed records pass; the rest is the implementer's signed statement (f5074e3101).
@@ -99,6 +106,12 @@ test("the cases take every identity from the family's fixture", async () => {
       assert.ok(result.outcome === "not-run", JSON.stringify(result));
       assert.equal(result.reason.code, "control:resources.reviewReceipts.ownerRemoval");
       assert.ok(missingInputOf(result).includes(OWNER_REMOVAL_STAND_IN_GAP[1]), JSON.stringify(result));
+      continue;
+    }
+    if (result.caseId === VERSION_INVENTORY_STAND_IN_GAP[0]) {
+      assert.ok(result.outcome === "not-run", JSON.stringify(result));
+      assert.equal(result.reason.code, VERSION_INVENTORY_STAND_IN_GAP[2]);
+      assert.ok(missingInputOf(result).includes(VERSION_INVENTORY_STAND_IN_GAP[1]), JSON.stringify(result));
       continue;
     }
     const statement = LEFT_TO_STATEMENT.find(([caseId]) => caseId === result.caseId)?.[1];

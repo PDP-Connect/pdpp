@@ -563,7 +563,8 @@ test("8.15-3 fails when the record read injects a fetch_url without instance_id,
   assert.equal(outcome(intact["8.15-3"]), "pass", missing(intact["8.15-3"]));
 });
 
-const WHOLE_CONTRACT = /whole HTTP contract the server serves under PDPP-Version 0\.1/u;
+// The version case leaves the whole-contract part to an owner-approved two-contract mapping of the exact release.
+const WHOLE_CONTRACT = /owner-approved two-contract mapping for the exact release/u;
 const PATTERN_9 = /returns the in-projection change, against which the unchanged record's absence is read/u;
 
 test("an unchanged record's absence decides nothing in a resumed session that also dropped a required change", async () => {

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Resource-server records of the error table and PDPP-Version selection. Each case judges its cited records one by
-// one; the clean stand-in passes every one, and each seeded fault fails exactly the records its refusal decides.
+// one; the clean stand-in passes the records it can observe, and each seeded fault fails only the records it decides.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -26,6 +26,11 @@ async function outcomesOf(prefix: string, fault?: ResourceFault): Promise<Readon
     peer.fault(fault);
     const families: { readonly resources: ResourcesFamily } = { resources: peer };
     const results = await runFamilyAssertions(byPrefix(prefix), { families });
+    if (prefix === VERSIONS && fault === undefined) {
+      const originalRoute = results.find(({ caseId }) => caseId.endsWith("@8.17-9"));
+      assert.equal(originalRoute?.outcome, "not-run");
+      assert.equal(originalRoute.reason.code, "control:reviewReceipts.contractInventory.routing");
+    }
     // A multi-record case names each assertion `<case>@<record>`.
     return Object.fromEntries(
       results.map((result) => [
@@ -145,9 +150,11 @@ const cases: readonly {
   ...BLOB_HEADERS.map(blobCase),
 ];
 
-// Core 8.17-18's second-contract condition is measured absent on this stand-in. That is not missing evidence.
+// The single-contract stand-in has no independently approved inventory or router receipt.
+// Its absence of a second contract makes 8.17-18 inapplicable, but cannot establish either receipt-backed duty.
 const CLEAN_VERSION_EXCEPTIONS: Readonly<Record<string, string>> = {
-  "8.L2498c": "not-verified", // The alias probes pass; a whole-contract receipt is still missing.
+  "8.L2498c": "not-verified",
+  "8.17-9": "not-verified",
   "8.17-18": "not-applicable",
 };
 

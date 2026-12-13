@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
+import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 import { object, rows } from "../src/tests/resource-family-kit.ts";
 import { behind, json, parsed } from "./fixtures/resource-front.ts";
@@ -357,4 +358,63 @@ test("client metadata reflects the field set actually frozen into the grant", as
     const results = await runLegacyFamilyAssertions(probe, { families: { resources } });
     assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L2110a"))?.outcome, "pass");
   });
+});
+
+test("canonical 8.17-9 credits exact router evidence without changing outward RS-11a", async () => {
+  const probe = RESOURCE_CASES.find(({ caseId }) => caseId.startsWith("RS-11a/"));
+  assert.ok(probe);
+  const plan = buildAssessmentPlan({ roles: ["resource-server"] });
+  const canonical = plan.cases.filter(({ requirement }) => requirement.id === "8.17-9");
+  assert.deepEqual(canonical.map(({ caseId, legacy }) => ({ caseId, legacy })), [
+    { caseId: `${probe.caseId}@8.17-9`, legacy: undefined },
+  ]);
+  const core = { version: "0.1", digest: "a".repeat(64), compatibleWithCore01: true };
+  const next = { version: "1.0", digest: "b".repeat(64), compatibleWithCore01: false };
+  const releaseDigest = "c".repeat(64);
+  const approvedRoute = { requestAlias: "synthetic-exact", requestedVersion: core.version, originalContractDigest: core.digest };
+  const inventory = {
+    provenance: "independently-observed-release", releaseDigest, inventoryComplete: true, observationId: "inventory",
+    served: [core, next],
+    approved: {
+      provenance: "release-owner-approved-inventory", releaseDigest, inventoryComplete: true, approvalId: "approval",
+      contracts: [core, next], routes: [approvedRoute],
+    },
+  } as const;
+  const run = async (kind: "missing" | "match" | "foreign" | "substituted" | "unapproved") => {
+    let requestId: string | undefined;
+    await behind({
+      edit: (exchange, answer) => {
+        if (requestId === undefined && exchange.headers["pdpp-version"] === "0.1" && answer.status === 200) {
+          requestId = "synthetic-exact-wire-id";
+          return { ...answer, headers: { ...answer.headers, "request-id": requestId } };
+        }
+        return answer;
+      },
+    }, async (family) => {
+      const result = await runLegacyFamilyAssertions(probe, { families: { resources: {
+        ...family,
+        get reviewReceipts() {
+          return { contractInventory: {
+            ...inventory,
+            ...(kind === "unapproved" && {
+              approved: { ...inventory.approved, approvalId: inventory.observationId },
+            }),
+            ...(kind !== "missing" && { routing: [{
+              ...approvedRoute, provenance: "independent-router-capture" as const, releaseDigest, complete: true,
+              requestId: kind === "foreign" ? "foreign-wire-id" : requestId ?? "not-captured",
+              observationId: "router",
+              attempts: kind === "substituted" ? [core.digest, next.digest] : [core.digest],
+            }] }),
+          } };
+        },
+      } } });
+      const outcome = (id: string) => result.find(({ caseId }) => caseId.endsWith(`@${id}`))?.outcome;
+      assert.equal(outcome("8.17-9"), { missing: "not-verified", match: "pass", foreign: "not-verified", substituted: "fail", unapproved: "not-verified" }[kind]);
+      assert.equal(outcome("8.L2498c"), kind === "unapproved" ? "not-verified" : "pass");
+      assert.equal(outcome("RS-11a"), "pass");
+    });
+  };
+  for (const kind of ["missing", "match", "foreign", "substituted", "unapproved"] as const) {
+    await run(kind);
+  }
 });
