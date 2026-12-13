@@ -18,7 +18,7 @@ export interface TerminalOrderAnchor {
 
 interface Step extends TerminalOrderAnchor {
   readonly stage: Stage;
-  /** Order of durable transaction commits and externally observed acknowledgements in one capture. */
+  /** Position within this capture's common log, not a per-stream offset or a wall-clock timestamp. */
   readonly sequence: number;
   readonly transaction: string;
   readonly immutable: true;
@@ -39,6 +39,7 @@ export interface TerminalOrderReceipt {
 export const terminalGrantDigest = (syntheticGrantId: string) =>
   createHash("sha256").update(syntheticGrantId).digest("hex");
 const fingerprint = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
+const identified = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
 
 function sameEvent(a: TerminalOrderAnchor, b: TerminalOrderAnchor): boolean {
   return a.build === b.build && a.log === b.log && a.grantDigest === b.grantDigest &&
@@ -51,8 +52,9 @@ export function judgeTerminalOrder(
   selected: "currency-before-ack" | "disposition-before-revocation"
 ) {
   const a = receipt?.anchor;
-  if (receipt?.provenance !== "independent-immutable-order-capture" || !a || !a.log || !a.eventAlias || !a.requestAlias ||
-      !claim.build || a.build !== claim.build || !fingerprint(a.grantDigest) ||
+  if (receipt?.provenance !== "independent-immutable-order-capture" || !a ||
+      !identified(a.log) || !identified(a.eventAlias) || !identified(a.requestAlias) ||
+      !identified(claim.build) || a.build !== claim.build || !fingerprint(a.grantDigest) ||
       a.grantDigest !== claim.grantDigest || a.operation !== claim.operation || a.eventAlias !== claim.eventAlias || !Array.isArray(receipt.steps)) {
     return "not-run";
   }
@@ -79,6 +81,11 @@ export function judgeTerminalOrder(
   const disposition = entry("disposition-commit");
   const revocation = entry("revocation-commit");
   if (!disposition || !revocation) {
+    return "not-run";
+  }
+  // Both entries claim immutable commits in the same exact log. A mismatch is
+  // ambiguous evidence, not an observed violation (or proof of atomicity).
+  if ((disposition.transaction === revocation.transaction) !== (disposition.sequence === revocation.sequence)) {
     return "not-run";
   }
   const atomic = disposition.transaction === revocation.transaction && disposition.sequence === revocation.sequence;
