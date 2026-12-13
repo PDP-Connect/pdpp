@@ -4,6 +4,7 @@
 
 import type { AssertionOutcome } from "../report/result.ts";
 import type { EvidenceProjectionReceipt } from "./evidence-projection-receipt.ts";
+import type { LookupOrderCapture } from "./first-resource-lookup.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import type { ResourceReadProvenance } from "./resource-read-provenance.ts";
@@ -119,6 +120,7 @@ export interface ResourceReviewReceipts {
   readonly metadataRevision?: MetadataRevisionReceipt;
   readonly readProvenance?: ResourceReadProvenance;
   readonly evidenceProjection?: readonly EvidenceProjectionReceipt[];
+  readonly firstLookupOrder?: LookupOrderCapture;
   readonly contractInventory?: ReleaseContractReceipt;
   readonly signedLinkExpiry?: Partial<Readonly<Record<SignedLinkBound, SignedLinkExpiryReceipt>>>;
 }

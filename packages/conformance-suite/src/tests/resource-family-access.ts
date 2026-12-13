@@ -6,6 +6,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { isStop, needed } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
+import { judgeFirstLookupOrder, LOOKUP_GROUPS } from "../harness/first-resource-lookup.ts";
 import {
   FIELD_ORDER_PROBE_LIMIT,
   RESOURCE_PROBE_HEADER,
@@ -781,7 +782,7 @@ const clientFieldErrors = {
   verdict: "per-record" as const,
 };
 
-const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS-9a-lookup-order"], async (family) => {
+const filterHttpCase = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS-9a-lookup-order"], async (family) => {
   const { instances, streams: names } = family.fixture.cast;
   const seen = new Observation("Client record list with filter parameters", true);
   const { token } = await grantOf(family, [
@@ -864,6 +865,20 @@ const noFilters = defineCase("filter-rejected-before-declaration", ["RS-9a", "RS
   );
   return seen.outcome();
 });
+
+const noFilters = {
+  ...filterHttpCase,
+  verdict: "per-record" as const,
+  async run(family: ResourcesFamily) {
+    const outward = await filterHttpCase.run(family);
+    if ("byRecord" in outward) {
+      return outward;
+    }
+    const capture = family.reviewReceipts?.firstLookupOrder;
+    const order = capture ? joinOutcomes([outward, judgeFirstLookupOrder(LOOKUP_GROUPS.filterOrder, capture)]) : outward;
+    return { byRecord: { "RS-9a": outward, "RS-9a-lookup-order": order } };
+  },
+};
 
 const ownerError = (reply: PdppResponse) => {
   const { request_id: _id, ...error } = errorOf(reply);
@@ -1118,6 +1133,13 @@ const unknownParameters = defineCase(
     }
     const viewOutcome = viewProbe.outcome();
     const ordered = await expansionBeforeDeclaration(family, token, ordinary);
+    const capture = family.reviewReceipts?.firstLookupOrder;
+    const listOrder = capture
+      ? joinOutcomes([ordered.list, judgeFirstLookupOrder(LOOKUP_GROUPS.listExpansion, capture)])
+      : ordered.list;
+    const detailOrder = capture
+      ? joinOutcomes([ordered.single, judgeFirstLookupOrder(LOOKUP_GROUPS.detailExpansion, capture)])
+      : ordered.single;
     const ownerHalf = await ownerSingleExpansion(family);
     const caseId = "RS-10/unknown-parameters-and-shapes-rejected";
     const whole = joinOutcomes([
@@ -1133,8 +1155,8 @@ const unknownParameters = defineCase(
         "RS-10": whole,
         "8.L2230b": whole,
         "8.L2224a": expandProbe.outcome(),
-        "8.L2259a": joinOutcomes([expandProbe.outcome(), ordered.list]),
-        "8.L2334c": joinOutcomes([ordered.single, ownerHalf]),
+        "8.L2259a": joinOutcomes([expandProbe.outcome(), listOrder]),
+        "8.L2334c": joinOutcomes([detailOrder, ownerHalf]),
         "8.L2225a": expandLimitProbe.outcome(),
         "8.L2222a":
           viewOutcome.outcome === "fail" || viewsKnown

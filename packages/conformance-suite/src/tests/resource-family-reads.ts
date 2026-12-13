@@ -8,6 +8,7 @@ import { decidingRun } from "../harness/case-exchanges.ts";
 import { established, needed, stop } from "../harness/case-stop.ts";
 import type { ResourceGrant, ResourcesFamily } from "../harness/families/resources.ts";
 import { SPARSE_LIST_PROBE_LIMIT } from "../harness/families/resources.ts";
+import { judgeFirstLookupOrder, LOOKUP_GROUPS } from "../harness/first-resource-lookup.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, resolveResponseLink } from "../harness/http.ts";
 import type { FamilyCase } from "../harness/runner.ts";
@@ -501,6 +502,11 @@ const instanceHandles = defineCase(
       await observeLeg(required, () => observeOwnerRequiredSelector(family, required));
     }
 
+    const capture = family.reviewReceipts?.firstLookupOrder;
+    const selectorOrder = issuedFor.fanInRefused ? LOOKUP_GROUPS.ownerSelector : LOOKUP_GROUPS.clientSelector;
+    const requiredSelector = capture
+      ? joinOutcomes([required.outcome(), judgeFirstLookupOrder(selectorOrder, capture)])
+      : required.outcome();
     const ownerPages = await observeOwnerInstancePages(family);
     return {
       byRecord: {
@@ -519,7 +525,7 @@ const instanceHandles = defineCase(
           ownerPages.identity,
         ]),
         "8.L2336a": selected.outcome(),
-        "8.L2336d": required.outcome(),
+        "8.L2336d": requiredSelector,
         "8.13-6": uncovered.outcome(),
       },
     };
