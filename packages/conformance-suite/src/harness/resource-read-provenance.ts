@@ -3,6 +3,8 @@
 
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { adjudicateRetainedProjection } from "../tests/retained-projection.ts";
+import { evidenceRecordFingerprint } from "./evidence-projection-receipt.ts";
 
 interface ReadKey {
   readonly build: string;
@@ -22,6 +24,20 @@ interface ReferenceReadback {
   readonly records: readonly string[];
 }
 
+interface ReferringProjectionReceipt {
+  readonly provenance: "independent-expected-reference-projection";
+  readonly observationAlias: string;
+  readonly complete: boolean;
+  readonly records: readonly {
+    /** Fingerprint of the served record's id, instance_id, and stream (when present). */
+    readonly recordDigest: string;
+    /** A top-level synthetic reference field whose redacted value is expected in place. */
+    readonly referenceField: string;
+    readonly expected: unknown;
+    readonly served: unknown;
+  }[];
+}
+
 export interface ReferringReadReceipt {
   readonly observed: {
     readonly provenance: "independently-observed-redaction";
@@ -31,6 +47,7 @@ export interface ReferringReadReceipt {
     readonly complete: boolean;
     readonly deletedPreviouslyVisibleTarget: boolean;
     readonly servedRedactedRecords: readonly string[];
+    readonly projection?: ReferringProjectionReceipt;
   };
   readonly retained?: ReferenceReadback;
 }
@@ -81,8 +98,53 @@ function observed(ok: boolean, detail: string): AssertionOutcome {
   return ok ? { outcome: "pass", evidence } : { outcome: "fail", detail, evidence };
 }
 
+function object(value: unknown): Record<string, unknown> | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+}
+
+function referringIdentityDigest(value: unknown): string | undefined {
+  const row = object(value);
+  if (!row || typeof row.id !== "string" || !row.id || typeof row.instance_id !== "string" || !row.instance_id ||
+      (row.stream !== undefined && typeof row.stream !== "string")) return undefined;
+  return evidenceRecordFingerprint({
+    id: row.id,
+    instance_id: row.instance_id,
+    ...(row.stream === undefined ? {} : { stream: row.stream }),
+  });
+}
+
+function coveredRedaction(
+  projection: ReferringProjectionReceipt | undefined,
+  servedDigests: ReadonlySet<string>,
+  servedAlias: string,
+  retainedAlias: string
+): boolean {
+  if (projection?.provenance !== "independent-expected-reference-projection" || projection.complete !== true ||
+      typeof projection.observationAlias !== "string" || !projection.observationAlias ||
+      projection.observationAlias === servedAlias || projection.observationAlias === retainedAlias ||
+      !Array.isArray(projection.records) || projection.records.length !== servedDigests.size) {
+    return false;
+  }
+
+  const witnessed = new Set<string>();
+  for (const entry of projection.records) {
+    if (!entry || !servedDigests.has(entry.recordDigest) || witnessed.has(entry.recordDigest) ||
+        referringIdentityDigest(entry.served) !== entry.recordDigest ||
+        typeof entry.referenceField !== "string" || !entry.referenceField) return false;
+    const data = object(object(entry.expected)?.data);
+    const redacted = data && Object.hasOwn(data, entry.referenceField) ? object(data[entry.referenceField]) : undefined;
+    if (!redacted || Object.keys(redacted).length !== 3 || redacted.redacted !== true ||
+        typeof redacted.source_id !== "string" || !redacted.source_id ||
+        typeof redacted.stream !== "string" || !redacted.stream ||
+        !["source_id", "stream", "redacted"].every((key) => Object.hasOwn(redacted, key)) ||
+        adjudicateRetainedProjection([entry.expected], [entry.served]) !== "matched") return false;
+    witnessed.add(entry.recordDigest);
+  }
+  return true;
+}
+
 export function judgeReferringRead(receipt: ReferringReadReceipt | undefined): AssertionOutcome {
-  const need = () => missing("reference", "The actual referring records served redacted and a complete independent retained readback from the same session and snapshot.");
+  const need = () => missing("reference", "The actual referring records with matched redacted projections and a complete independent retained readback from the same session and snapshot.");
   const a = receipt?.observed;
   const b = receipt?.retained;
   if (a?.provenance !== "independently-observed-redaction" || b?.provenance !== "independent-retained-set" ||
@@ -93,7 +155,8 @@ export function judgeReferringRead(receipt: ReferringReadReceipt | undefined): A
   }
   const offered = values(a.servedRedactedRecords);
   const retained = values(b.records);
-  if (!offered || offered.size === 0 || !retained) {
+  if (!offered || offered.size === 0 || !retained ||
+      !coveredRedaction(a.projection, offered, a.observationAlias, b.observationAlias)) {
     return need();
   }
   const same = offered.size === retained.size && [...offered].every((row) => retained.has(row));
