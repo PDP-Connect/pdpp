@@ -24,6 +24,7 @@ import { reason as typedReason } from "../src/report/verdict.ts";
 import { SPEC_SOURCE } from "../src/requirements/catalog.ts";
 import { declarationFor } from "../src/requirements/declared-outcomes.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { admissionsBoundaryFixture } from "./fixtures/admissions-boundary.ts";
 import { legacyCounts, legacyRecord } from "./legacy-record-kit.ts";
 
 const UNKNOWN_OPTION = /Unknown option/u;
@@ -903,4 +904,15 @@ test("the Section 8 aggregate counts a statement-closed member only when its sta
   const signed = fixtureAdmissions(report, rsIntake, { plan, statements: [statement], context });
   assert.deepEqual(blockersNaming(signed, slot.id), []);
   assert.deepEqual(blockersNaming(signed, "8.0-1"), [], JSON.stringify(signed.roles[0]?.registered.blockers));
+});
+
+test("admissions cites only exact missing sampled deadline and owner-ending records", () => {
+  const { plan, report } = admissionsBoundaryFixture();
+  const result = fixtureAdmissions(report, { ...intake, roles: ["authorization-server", "resource-server"] }, { plan });
+  const ids = result.roles.flatMap(({ role, registered }) =>
+    registered.blockers
+      .filter(({ item }) => item === "6a")
+      .flatMap(({ requirementIds }) => requirementIds.map((id) => `${role}/${id}`))
+  );
+  assert.deepEqual(ids, ["authorization-server/7.15-4", "resource-server/8.15-8"]);
 });

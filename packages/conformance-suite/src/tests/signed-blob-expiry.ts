@@ -9,6 +9,7 @@ import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { arrange, fail, inconclusive, notApplicable, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 import { dataOf, grantOf, Observation, object, servedHandle } from "./resource-family-kit.ts";
 import { discoverBlobInstance } from "./resource-server.ts";
 
@@ -97,7 +98,7 @@ export const SIGNED_BLOB_TIMING = { introspectionBoundMs: 60_000, marginMs: 2000
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-function deadlineValue(
+export function signedBlobDeadline(
   timing: NonNullable<Awaited<ReturnType<SignedBlobExpiryFixture["timing"]>>>,
   kind: SignedBlobDeadline
 ) {
@@ -217,11 +218,7 @@ async function checkStorageLifetime(
  * seeded blob, read with an issued grant, answers 200 with the bytes and no redirect (Core 2597 binds a redirect's
  * signed URL only). Any other answer leaves the case undecided.
  */
-async function directBlobAnswer(
-  adapter: TargetAdapter,
-  path: (suffix: string) => string,
-  record: string
-): Promise<CaseVerdict | undefined> {
+async function directBlobAnswer(adapter: TargetAdapter, path: (suffix: string) => string) {
   const fixture = await adapter.blobFixture?.();
   if (!fixture) {
     return;
@@ -256,10 +253,56 @@ async function directBlobAnswer(
     },
     evidence
   );
-  return { ...verdict, byRecord: { [record]: verdict } };
+  const bytesVerified =
+    fixture.digest !== undefined &&
+    response.body.length === fixture.digest.length &&
+    createHash("sha256").update(response.body).digest("hex") === fixture.digest.sha256;
+  return { verdict, bytesVerified };
 }
 
 const DEADLINES = ["cache", "introspection", "token", "grant"] as const;
+
+const exactDeadlineRecord = {
+  cache: "8.15-7",
+  introspection: "8.15-8",
+  token: "8.15-9",
+  grant: "8.15-9",
+} as const satisfies Record<SignedBlobDeadline, string>;
+
+function deadlineFinding(kind: SignedBlobDeadline, legacy: CaseVerdict, exact: CaseVerdict): CaseVerdict {
+  const summary = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
+  return { ...legacy, byRecord: { ...legacy.byRecord, [summary]: legacy, [exactDeadlineRecord[kind]]: exact } };
+}
+
+function directDeadline(kind: SignedBlobDeadline, verdict: CaseVerdict, bytesVerified: boolean): CaseVerdict {
+  if (verdict.outcome !== "not-applicable" || !bytesVerified) {
+    return deadlineFinding(
+      kind,
+      verdict,
+      notRun(
+        reason.input(
+          "direct-delivery-bytes",
+          "Independently known bytes and a captured authorized direct response with no redirect."
+        )
+      )
+    );
+  }
+  const trigger = requirementRecord(exactDeadlineRecord[kind]).trigger;
+  if (trigger.kind === "unconditional") {
+    return deadlineFinding(
+      kind,
+      verdict,
+      notRun(reason.fixture("deadline-condition", "The exact signed-link Core condition."))
+    );
+  }
+  return deadlineFinding(kind, verdict, {
+    ...verdict,
+    applicability: {
+      ...verdict.applicability,
+      condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+    },
+  });
+}
 
 export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.map((kind) => ({
   caseId: `RS-18/loopback-signed-url-expires-by-${kind}-deadline`,
@@ -269,7 +312,6 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
   appliesWhen: (adapter) => adapter.capabilities.blobs === true,
   // biome-ignore lint/complexity/noExcessiveCognitiveComplexity: the receipt branch and the live-link branch return the same verdict shape in order.
   async run({ adapter, path }) {
-    const record = kind === "cache" || kind === "introspection" ? "RS-18c" : "RS-18d";
     const receipts = adapter.families?.resources?.reviewReceipts?.signedLinkExpiry;
     if (receipts) {
       const receipt = receipts[kind];
@@ -285,20 +327,30 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
         observation.outcome === "not-run"
           ? notRun(observation.reason)
           : { outcome: observation.outcome, detail: [observation.evidence[0].observation, scalarNote].filter(Boolean).join(" ") };
-      return {
-        ...verdict,
-        observation: {
-          kind: "adapter-observed",
-          provenanceNote: "Receipt already captured independently; this case did not access a link.",
+      // The current passive receipt does not identify the declared authority or bind the timing
+      // sample to the three stored delivery observations. It can still be reported as a legacy sample.
+      return deadlineFinding(
+        kind,
+        {
+          ...verdict,
+          observation: {
+            kind: "adapter-observed",
+            provenanceNote: "Receipt already captured independently; this case did not access a link.",
+          },
         },
-        byRecord: { [record]: verdict },
-      };
+        notRun(
+          reason.control(
+            "reviewReceipts.signedLinkExpiry",
+            "An independently saved deadline receipt binding the declared authority, the same redirect and delivery controls, and the cache or original uncached send and token/grant bounds."
+          )
+        )
+      );
     }
     const fixture = await adapter.signedBlobExpiryFixture?.(kind);
     if (!fixture) {
-      const answered = await directBlobAnswer(adapter, path, record);
+      const answered = await directBlobAnswer(adapter, path);
       if (answered) {
-        return answered;
+        return directDeadline(kind, answered.verdict, answered.bytesVerified);
       }
       const direct = await directBlobDelivery(adapter);
       if (direct) {
@@ -315,7 +367,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
           },
           [direct.list.evidence, direct.response.evidence]
         );
-        return { ...verdict, byRecord: { [record]: verdict } };
+        return directDeadline(kind, verdict, false);
       }
       return notRun(
         reason.input(
@@ -330,9 +382,9 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
     });
     const { location: _location, ...safeHeaders } = response.evidence.response.headers;
     const evidence = [{ ...response.evidence, response: { ...response.evidence.response, headers: safeHeaders } }];
-    if (response.status === 200) {
+    if (response.status === 200 && response.headers.get("location") === null) {
       // Core 2597 gives a redirect's signed URL an expiry; a 200 with the bytes is direct delivery, so there is no redirect to bound.
-      return notApplicable(
+      const verdict = notApplicable(
         "Core 2597: the authorized blob read answered HTTP 200 with the bytes and no redirect, so there is no signed URL to expire.",
         {
           condition: {
@@ -348,12 +400,23 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
         },
         evidence
       );
+      return directDeadline(kind, verdict, createHash("sha256").update(response.body).digest("hex") === fixture.sha256);
     }
     if (response.status !== 302 && isNonDecision(response.status)) {
       return inconclusive(`HTTP ${response.status} did not decide this resource-server check.`, [response.evidence]);
     }
     if (response.status !== 302) {
-      return fail(`Expected a redirect for the authorized fixture blob, received HTTP ${response.status}.`, evidence);
+      const verdict = fail(
+        `Expected a redirect for the authorized fixture blob, received HTTP ${response.status}.`,
+        evidence
+      );
+      return deadlineFinding(
+        kind,
+        verdict,
+        notRun(
+          reason.fixture("authorized-signed-redirect", "An authorized blob redirect to the declared storage authority.")
+        )
+      );
     }
     const redirectedAt = Date.now();
     const signed = fixtureUrl(response.headers.get("location"), fixture);
@@ -366,7 +429,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
       );
     }
     const timing = await arrange("read the original deadline observations", fixture.timing);
-    const deadline = timing ? deadlineValue(timing, kind) : undefined;
+    const deadline = timing ? signedBlobDeadline(timing, kind) : undefined;
     if (deadline === undefined) {
       return notRun(
         reason.control(
@@ -381,6 +444,6 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
       { deadline, now: timing?.now ?? 0, redirectedAt, kind },
       evidence
     );
-    return { ...verdict, byRecord: { [record]: verdict } };
+    return deadlineFinding(kind, verdict, verdict);
   },
 }));

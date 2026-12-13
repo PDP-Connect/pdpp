@@ -9,12 +9,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
 import { renderAssessmentMarkdown } from "../src/report/assessment-markdown.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import type { AssertionResult, AssessmentReport, RecordResult } from "../src/report/result.ts";
 import { reason } from "../src/report/verdict.ts";
 import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { SIGNED_BLOB_EXPIRY_CASES, signedBlobDeadline } from "../src/tests/signed-blob-expiry.ts";
 import { FIXTURE_AUDITED_REVISION, hostedClientFixtureDeclarations } from "./fixtures/hosted-client-target.ts";
+import { admissionsBoundaryFixture } from "./fixtures/admissions-boundary.ts";
 import { isUnclaimedRole, legacyCounts, legacyRecord } from "./legacy-record-kit.ts";
 
 const subject = { id: "hosted service", version: "0", limits: [] };
@@ -239,4 +242,64 @@ test("guard recognizes optional role columns and signed statements, and rejects 
       ),
     MISSING_ROW
   );
+});
+
+test("signed-link and owner-ending boundaries keep the exact verdict in JSON and Markdown", () => {
+  const { report } = admissionsBoundaryFixture();
+  const { outcomes } = assertEveryPrintedOutcomeIsTheJsonOutcome(report);
+  assert.deepEqual(Object.fromEntries(outcomes), {
+    "7.15-4": "NOT RUN",
+    "8.15-7": "NOT APPLICABLE",
+    "8.15-8": "NOT RUN",
+    "8.15-9": "PASS",
+  });
+});
+
+test("signed-link deadline uses send time and the binding bound on the fixture clock", () => {
+  const timing = { now: 4_000, introspectionSentAt: 3_000, cacheExpiresAt: 20_000 };
+  assert.equal(signedBlobDeadline(timing, "cache"), 20_000);
+  assert.equal(signedBlobDeadline(timing, "introspection"), undefined);
+  const uncached = { now: timing.now, introspectionSentAt: timing.introspectionSentAt };
+  assert.equal(signedBlobDeadline(uncached, "introspection"), 63_000);
+  const earlierToken = { ...uncached, tokenExpiresAt: 12_000, grantExpiresAt: 13_000 };
+  assert.equal(signedBlobDeadline(earlierToken, "introspection"), undefined);
+  assert.equal(signedBlobDeadline(earlierToken, "token"), 12_000);
+  const earlierGrant = { ...earlierToken, grantExpiresAt: 11_000 };
+  assert.equal(signedBlobDeadline(earlierGrant, "token"), undefined);
+  assert.equal(signedBlobDeadline(earlierGrant, "grant"), 11_000);
+  assert.equal(signedBlobDeadline({ ...uncached, introspectionSentAt: 4_001 }, "introspection"), undefined);
+});
+
+test("an unbound archive does not decide the exact signed-link record and never opens a link", async () => {
+  const testCase = SIGNED_BLOB_EXPIRY_CASES.find(({ caseId }) => caseId.endsWith("grant-deadline"));
+  assert.ok(testCase);
+  const forbidden = () => assert.fail("A saved receipt does not authorize a request or a new fixture");
+  const verdict = await testCase.run({
+    adapter: {
+      signedBlobExpiryFixture: forbidden,
+      families: {
+        resources: {
+          reviewReceipts: {
+            signedLinkExpiry: {
+              grant: {
+                provenance: "independent-authorized-capture",
+                deadlines: { cache: null, introspection: 550, token: 500, grant: 400 },
+                before: { at: 399, status: 200, matchesKnownBytes: true },
+                atDeadline: { at: 400, status: 404, matchesKnownBytes: false },
+                fresh: { at: 400, status: 200, matchesKnownBytes: true },
+              },
+            },
+          },
+        },
+      },
+    } as unknown as TargetAdapter,
+    path: forbidden,
+    wellKnownPath: forbidden,
+    streamWith: () => undefined,
+    streams: [],
+  });
+  assert.equal(verdict.byRecord?.["RS-18d"]?.outcome, "pass");
+  const exact = verdict.byRecord?.["8.15-9"];
+  assert.equal(exact?.outcome, "not-run");
+  assert.match(exact.reason?.text ?? "", /declared authority/u);
 });

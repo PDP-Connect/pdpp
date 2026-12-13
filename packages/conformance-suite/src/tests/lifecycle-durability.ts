@@ -806,6 +806,23 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
   );
 };
 
+function ownerEndingRecord(legacy: CaseVerdict, exact?: CaseVerdict): CaseVerdict {
+  return {
+    ...legacy,
+    byRecord: {
+      ...legacy.byRecord,
+      "7.15-4":
+        exact ??
+        notRun(
+          reason.control(
+            "lifecycleDeployment.ownerReview",
+            "An independently captured owner-visible ending reason and a still-available disposition for the same grant."
+          )
+        ),
+    },
+  };
+}
+
 const securityRevocation = lifecycleCase(
   "AS-46",
   "P7-security-revocation-offers-later-disposition",
@@ -824,12 +841,16 @@ const securityRevocation = lifecycleCase(
       );
     }
     if (declared.kind === "contradicted") {
-      return fail("The observed security-ending capability contradicts the deployment's declaration.");
+      return ownerEndingRecord(
+        fail("The observed security-ending capability contradicts the deployment's declaration.")
+      );
     }
     if (declared.kind === "absent") {
-      return notApplicable(
-        "The deployment declares no AS-initiated security ending, so no ending exists for P7 to present or offer a disposition for.",
-        { condition: SECURITY_ENDING_CONDITION, evidence: declared.evidence }
+      return ownerEndingRecord(
+        notApplicable(
+          "The deployment declares no AS-initiated security ending, so no ending exists for P7 to present or offer a disposition for.",
+          { condition: SECURITY_ENDING_CONDITION, evidence: declared.evidence }
+        )
       );
     }
     if (!(fixture.securityRevoke && fixture.ownerReview)) {
@@ -845,9 +866,9 @@ const securityRevocation = lifecycleCase(
     }
     const securityReason = "Compromised synthetic client";
     await fixture.securityRevoke(grant.grantId, securityReason);
-    const row = (await fixture.ownerReview("security", [grant.grantId])).grants.find(
-      (grantRow) => grantRow.grantId === grant.grantId
-    );
+    const ownerReview = fixture.ownerReview;
+    const shown = await recorded(fixture, () => ownerReview.call(fixture, "security", [grant.grantId]));
+    const row = shown.value.grants.find((grantRow) => grantRow.grantId === grant.grantId);
     if (
       !row ||
       typeof row.reason !== "string" || row.reason.trim() === "" ||
@@ -856,12 +877,34 @@ const securityRevocation = lifecycleCase(
       row.selected !== undefined ||
       !matches(entry(await query(grant), grant), "revoked", "permitted", T0)
     ) {
-      return fail("Security revocation did not show its reason and offer a disposition without creating erasure.");
+      return ownerEndingRecord(
+        fail("Security revocation did not show its reason and offer a disposition without creating erasure.")
+      );
     }
-    return (await fixture.ownerErase(grant.grantId, "now")).acknowledged &&
-      matches(entry(await query(grant), grant), "revoked", "erase", T0)
-      ? pass()
-      : fail("The owner's subsequent delete did not create an instruction.");
+    const accepted =
+      (await fixture.ownerErase(grant.grantId, "now")).acknowledged &&
+      matches(entry(await query(grant), grant), "revoked", "erase", T0);
+    const legacy = accepted ? pass() : fail("The owner's subsequent delete did not create an instruction.");
+    const ownerAnswer = shown.exchanges.filter(({ response }) => served(response.status));
+    if (ownerAnswer.length > 0 && row.effect === "end") {
+      return ownerEndingRecord(
+        legacy,
+        fail("The captured owner view said its disposition would end a grant that had already ended.", ownerAnswer)
+      );
+    }
+    if (row.reason.trim() !== securityReason) {
+      return ownerEndingRecord(
+        legacy,
+        notRun(
+          reason.input(
+            "owner-ending-reason",
+            "An owner-visible reason matched to the same captured AS-initiated ending."
+          )
+        )
+      );
+    }
+    // An independent erase request succeeding does not prove the earlier owner's disposition offer continued.
+    return ownerEndingRecord(legacy);
   })
 );
 

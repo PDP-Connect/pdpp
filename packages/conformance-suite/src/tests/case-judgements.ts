@@ -64,6 +64,10 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-28/served-evidence-stays-inside-record-envelope",
   "RS-16/resource-discovery-matches-independent-identifier-and-issuer",
   "RS-30/separated-sparse-read-follows-frozen-introspected-floor",
+  "RS-18/loopback-signed-url-expires-by-cache-deadline",
+  "RS-18/loopback-signed-url-expires-by-introspection-deadline",
+  "RS-18/loopback-signed-url-expires-by-token-deadline",
+  "RS-18/loopback-signed-url-expires-by-grant-deadline",
 ]);
 
 /** Legacy cases that make an isolated observation for a Core record. The aggregate verdict never substitutes for it. */
@@ -111,6 +115,7 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   // AS-initiated security ending, Core 2777), AS-46b by the decommission cases, AS-46d by the keep-then-erasure case that
   // also decides its Core 1578 twin, 7.15-17.
   "AS-46a": { caseIds: ["AS-46/P7-security-revocation-offers-later-disposition"] },
+  "7.15-4": { caseIds: ["AS-46/P7-security-revocation-offers-later-disposition"] },
   "AS-46b": {
     caseIds: [
       "AS-46/P9-decommission-shows-undelivered-erasure",
