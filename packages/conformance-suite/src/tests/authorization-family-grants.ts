@@ -22,6 +22,7 @@ import { grantSchemaViolations } from "../harness/grant-schema.ts";
 import { isNonDecision } from "../harness/http.ts";
 import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
+import { judgeRetainedFloor, judgeRetainedRecipientTerms } from "../harness/retained-consent-binding.ts";
 import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } from "../harness/selection-fixture.ts";
 import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness/shown-value.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
@@ -4698,6 +4699,11 @@ export const AUTHORIZATION_GRANT_CASES = [
           `The retained consent evidence did not identify the terms and their version, or did not bind the requested purpose and retention (terms ${JSON.stringify(identity ?? null)}).`
         );
       }
+      const sourced = judgeRetainedRecipientTerms(
+        await control.review.retainedBinding?.(),
+        control.review.resolvedRecipientTerms,
+        { grantId: text(control.grant.grant_id) ?? "", revision: control.review.revision }
+      );
       const { renderedHtml: html } = control.review;
       const envelope = html === undefined ? missing("The rendered final owner review") : envelopeReview(html);
       // Core 1282 puts the purpose and the retention in final owner review; retained evidence is AS-31a's.
@@ -4708,7 +4714,14 @@ export const AUTHORIZATION_GRANT_CASES = [
           // The case observes that the retained evidence names terms and a version and binds the requested purpose and
           // retention. Whether that id names the current request's own terms or the recipient's standing terms, and not
           // other terms, no route shows: the target publishes no terms identity before consent. That part is stated.
-          "AS-31a": withStatementPart(
+          "AS-31a": sourced !== "not-run" && termsPreserved.outcome !== "fail"
+            ? observed(
+                "Independent retained consent readback of this approval",
+                sourced === "pass",
+                "Retained consent matched the exact observed terms source, id, version, purpose and retention.",
+                "Retained consent of this approval did not match the observed terms source, terms or revision."
+              )
+            : withStatementPart(
             termsPreserved,
             "The AS's account of which terms the retained recipient-terms id and version name (the current request's own terms, or the recipient-authorized standing terms) for the approved request. The case observed that the retained consent evidence names an id and version and binds the requested purpose and retention; no route publishes the applicable terms' identity before consent to compare it with."
           ),
@@ -4937,7 +4950,7 @@ export const AUTHORIZATION_GRANT_CASES = [
 
   // AS-51a is the floor frozen into the issued grant. AS-51b is the same floor on every surface that carries it: the
   // reviewed decision evidence, the client-visible grant and the grant returned through introspection.
-  perRecordCase(["AS-51a", "AS-51b"], "required-fields-in-review-and-results", async (family) => {
+  perRecordCase(["AS-51a", "AS-51b", "6.11-12"], "required-fields-in-review-and-results", async (family) => {
     const introspect = requiredObservation(
       family.introspect,
       reason.control("introspect", "Authenticated RS grant observation")
@@ -4990,6 +5003,12 @@ export const AUTHORIZATION_GRANT_CASES = [
     });
     const wrongEvidence = evidence.some(([, surface]) => surface !== null && states(surface) && !carriesFloor(surface));
     const absentEvidence = evidence.flatMap(([name, surface]) => (surface === null || !states(surface) ? [name] : []));
+    const retained = judgeRetainedFloor(await issued.review.retainedBinding?.(), {
+      grantId: text(issued.grant.grant_id) ?? "",
+      revision: issued.review.revision,
+      stream: FIXTURE.stream,
+      requiredFields: [FIXTURE.floor],
+    });
     return {
       byRecord: {
         "AS-51a": observed(
@@ -4999,6 +5018,14 @@ export const AUTHORIZATION_GRANT_CASES = [
           withUnmet("The issued grant omitted or modified the frozen schema-required floor.", unmetFloor)
         ),
         "AS-51b": floorOnEverySurface(grantsFrozen, wrongEvidence, absentEvidence),
+        "6.11-12": retained === "not-run"
+          ? { outcome: "not-run", reason: reason.control("review.retainedBinding", "Independent consent readback of the approved revision and exact required field binding.") }
+          : observed(
+              "Independent retained consent readback of the final approval",
+              retained === "pass",
+              "Consent evidence retained the exact required field binding and approval revision.",
+              "The same grant's consent evidence omitted or changed the required field binding or approval revision."
+            ),
       },
     };
   }),

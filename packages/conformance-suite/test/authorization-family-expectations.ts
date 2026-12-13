@@ -64,6 +64,8 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   { record: "AS-7a", reason: /Human reading of data container/u },
   // Core 2547: which terms the retained recipient-terms id names is shown by no route; that arm is a statement slot.
   { record: "AS-31a", reason: /which terms the retained recipient-terms id and version name/u },
+  // A rendered floor or an issued grant does not establish an independent exact-revision consent readback.
+  { record: "6.11-12", reason: /Independent consent readback of the approved revision/u },
   // The stand-in's one issued grant lists one eligible instance.
   { record: "7-1398-4", reason: /at least two independently verified eligible instances/u },
   // One subject on one issuer: the client arm is an observed pass, and the subject and issuer arm is a statement slot.

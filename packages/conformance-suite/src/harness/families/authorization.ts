@@ -6,6 +6,7 @@ import type { ClientFixtureOwnerChoice, FixtureStreamGrant } from "../client-sel
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { SentParameters } from "../product-answer.ts";
 import type { GrantorBinding } from "../representative-approval.ts";
+import type { ConsentBindingReceipt, ExpectedTerms } from "../retained-consent-binding.ts";
 import type {
   DeclarationAcceptance,
   DeclarationFetchScenario,
@@ -103,6 +104,10 @@ export interface AuthorizationReview {
     readonly approve: (session: string, revision: string) => Promise<boolean>;
   };
   readonly retained: () => Promise<AuthorizationReviewTerms | null>;
+  /** Separate owner evidence read, not populated from the rendered view or grant. */
+  readonly retainedBinding?: () => Promise<ConsentBindingReceipt | null>;
+  /** Independently captured actual request or authorized standing terms, not inferred from the issued grant. */
+  readonly resolvedRecipientTerms?: ExpectedTerms;
   /**
    * The declaration display values the approval's retained consent evidence recorded, each with its member, the
    * language the AS attributed and its exact text, read back through an owner route after the approval. Null when

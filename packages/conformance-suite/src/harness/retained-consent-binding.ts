@@ -1,0 +1,82 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import { isDeepStrictEqual } from "node:util";
+
+type Approval = {
+  readonly grantId: string;
+  readonly subjectAlias: string;
+  readonly revision: string;
+};
+
+export type ResolvedRecipientTerms = {
+  readonly id: string;
+  readonly version: string;
+  readonly source: "request" | "recipient-standing";
+  readonly purposeCode: string;
+  readonly purposeDescription: string;
+  readonly retention: unknown;
+};
+
+export interface ConsentBindingReceipt extends Approval {
+  readonly provenance: "independent-owner-readback";
+  /** Null is observed absence: the returned consent record did not bind a floor for this stream. */
+  readonly floor: { readonly stream: string; readonly requiredFields: readonly string[] } | null;
+  readonly terms: ResolvedRecipientTerms | null;
+}
+
+export interface ExpectedTerms extends Approval {
+  readonly provenance: "independent-authorized-input";
+  readonly standingAuthorized: boolean;
+  readonly terms: ResolvedRecipientTerms;
+}
+
+type Decision = "pass" | "fail" | "not-run";
+
+function matchedGrant(receipt: ConsentBindingReceipt | null | undefined, grantId: string): receipt is ConsentBindingReceipt {
+  return receipt?.provenance === "independent-owner-readback" &&
+    grantId.length > 0 && receipt.grantId === grantId && (receipt.subjectAlias?.trim().length ?? 0) > 0;
+}
+
+export function judgeRetainedFloor(
+  receipt: ConsentBindingReceipt | null | undefined,
+  approval: { readonly grantId: string; readonly revision: string; readonly stream: string; readonly requiredFields: readonly string[] }
+): Decision {
+  if (!approval.revision || !matchedGrant(receipt, approval.grantId)) {
+    return "not-run";
+  }
+  const floor = receipt.floor;
+  if (!floor || receipt.revision !== approval.revision || floor.stream !== approval.stream || !Array.isArray(floor.requiredFields)) {
+    return "fail";
+  }
+  const fields = new Set(floor.requiredFields);
+  return fields.size === floor.requiredFields.length && fields.size === approval.requiredFields.length &&
+    approval.requiredFields.every((field) => fields.has(field)) ? "pass" : "fail";
+}
+
+export function judgeRetainedRecipientTerms(
+  receipt: ConsentBindingReceipt | null | undefined,
+  expected: ExpectedTerms | null | undefined,
+  approval: { readonly grantId: string; readonly revision: string }
+): Decision {
+  if (
+    !approval.revision ||
+    !matchedGrant(receipt, approval.grantId) ||
+    expected?.provenance !== "independent-authorized-input" ||
+    expected.grantId !== approval.grantId ||
+    expected.revision !== approval.revision ||
+    receipt.subjectAlias !== expected.subjectAlias ||
+    !expected.terms?.id ||
+    !expected.terms.version ||
+    !["request", "recipient-standing"].includes(expected.terms.source) ||
+    (expected.terms.source === "recipient-standing" && expected.standingAuthorized !== true)
+  ) {
+    return "not-run";
+  }
+  const { id, version, source, purposeCode, purposeDescription, retention } = expected.terms;
+  const retained = receipt.terms;
+  return retained && receipt.revision === approval.revision &&
+    retained.id === id && retained.version === version && retained.source === source &&
+    retained.purposeCode === purposeCode && retained.purposeDescription === purposeDescription &&
+    isDeepStrictEqual(retained.retention, retention) ? "pass" : "fail";
+}
