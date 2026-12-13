@@ -1,11 +1,13 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { measureAnsweringBuild } from "../harness/answering-build.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
+import { judgeTerminalOrder, terminalGrantDigest } from "../harness/terminal-order-receipt.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
 import type { LifecycleClient } from "./lifecycle-case.ts";
 import { replicaAbsent } from "./lifecycle-absent-path.ts";
@@ -287,7 +289,7 @@ const faultBeforeAck = lifecycleCase(
   "terminal-currency-evidence-failure-prevents-acknowledgement",
   "The AS withholds acknowledgement when a controlled write of terminal-event currency evidence fails.",
   "adapter-observed",
-  async (fixture, query) => {
+  async (fixture, query, deployment) => {
     if (!fixture.failNextTerminalEvidenceWrite) {
       return notRun(
         reason.control(
@@ -324,10 +326,27 @@ const faultBeforeAck = lifecycleCase(
     if (applied.read_state === undefined) {
       return inconclusive("No assessment of the retried erasure after its acknowledgement.");
     }
-    return matches(applied, "revoked", "erase", time(applied.ended_at)) &&
-      (retry.instruction === undefined || object(applied.erasure).instruction_id === retry.instruction.id)
-      ? pass()
-      : fail("The retried erasure was acknowledged but the grant does not show it in effect.");
+    if (!matches(applied, "revoked", "erase", time(applied.ended_at)) ||
+        (retry.instruction !== undefined && object(applied.erasure).instruction_id !== retry.instruction.id)) {
+      return fail("The retried erasure was acknowledged but the grant does not show it in effect.");
+    }
+    if (!fixture.readTerminalOrder) {
+      return pass();
+    }
+    const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+    const eventId = retry.instruction?.id;
+    if (!eventId || build.comparison.kind !== "equal" || build.comparison.answered.dirty) {
+      return notRun(reason.control("readTerminalOrder", "An exact terminal event identity and independently verified build."));
+    }
+    const scope = {
+      grantDigest: terminalGrantDigest(failed.grantId), eventAlias: terminalGrantDigest(eventId), operation: "owner-erasure",
+    } as const;
+    const receipt = await fixture.readTerminalOrder(scope);
+    const order = judgeTerminalOrder(receipt, { ...scope, build: build.comparison.answered.commit }, "currency-before-ack");
+    const provenanceNote = "Independent immutable log: currency commit precedes acknowledgement of the matching terminal event on the verified build.";
+    return order === "pass" ? { ...pass(), observation: { kind: "adapter-observed", provenanceNote } } : order === "fail"
+      ? fail("The independent capture did not show a durable currency advance before acknowledgement.")
+      : notRun(reason.control("readTerminalOrder", "Matched durable currency commit and ack positions for the same event."));
   }
 );
 

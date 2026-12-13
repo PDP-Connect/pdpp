@@ -10,6 +10,7 @@ import type { DeploymentObservation } from "../report/result.ts";
 
 import type { CapturedExchange, CapturedRequest } from "./http-evidence-shape.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
+import type { TerminalOrderAnchor, TerminalOrderReceipt } from "./terminal-order-receipt.ts";
 import type { ProcessingProfilePin, ProcessingProfileProbe } from "./processing-profile.ts";
 
 export interface LifecycleGrantFixture {
@@ -416,6 +417,9 @@ export interface LifecycleFixture {
   historyStorageDevices?: () => Promise<HistoryStorageDevices | null>;
   /** Cause the next terminal-event currency/durability evidence write to fail before it can be acknowledged. */
   failNextTerminalEvidenceWrite?: () => Promise<void>;
+  /** The independent durable log and acknowledgement capture for this particular synthetic terminal event. */
+  readTerminalOrder?: (expect: Pick<TerminalOrderAnchor, "grantDigest" | "eventAlias" | "operation">) =>
+    Promise<TerminalOrderReceipt | undefined>;
   /** Freeze a disposable replica at its current history without changing the authoritative service. */
   freezeLifecycleReplica?: () => Promise<FrozenLifecycleReplica>;
   /** Bound the wait for an AS introspection request paused before it reads authoritative grant state. */

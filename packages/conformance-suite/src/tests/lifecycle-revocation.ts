@@ -9,6 +9,7 @@ import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecyc
 import type { CaseVerdict } from "../harness/runner.ts";
 import type { CaseVerdictForRecord, Evidence } from "../report/result.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
+import { judgeTerminalOrder, terminalGrantDigest } from "../harness/terminal-order-receipt.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { DAY, DELETE_BOUND, HOUR, T0 } from "./held-data.ts";
@@ -272,9 +273,32 @@ const crashAndRetry = lifecycleCase(
     const retention = await retainedNotReplaced(fixture, query, clock, request, choseAt);
     // Once, after the last deciding reply: the build the answering server reports, against the run's declared build.
     const build = await measureAnsweringBuild(fixture.healthUrl, deployment.declaredBuild);
+    const bound = boundToBuild(ordering, build);
+    let dispositionOrder = orderIsTheImplementersStatement(bound);
+    const id = object(entryAfter.erasure).instruction_id;
+    if (bound.outcome === "pass" && fixture.readTerminalOrder && typeof id === "string" &&
+        build.comparison.kind === "equal" && !build.comparison.answered.dirty) {
+      const scope = {
+        grantDigest: terminalGrantDigest(grant.grantId), eventAlias: terminalGrantDigest(id), operation: "client-revocation",
+      } as const;
+      const readback = await fixture.readTerminalOrder(scope);
+      const decision = judgeTerminalOrder(
+        readback, { ...scope, build: build.comparison.answered.commit, disposition: "delete" }, "disposition-before-revocation"
+      );
+      if (decision === "pass") {
+        dispositionOrder = {
+          ...bound,
+          observation: {
+            kind: "adapter-observed",
+            provenanceNote: "Independent immutable log: matching disposition committed before, or in the same transaction as, revocation on the verified build.",
+          },
+        };
+      }
+      if (decision === "fail") dispositionOrder = fail("The independent log showed a mismatched or post-revocation disposition.", bound.evidence);
+    }
     return {
       ...verdict,
-      byRecord: crashRecords(verdict, boundToBuild(retention, build), orderIsTheImplementersStatement(boundToBuild(ordering, build))),
+      byRecord: crashRecords(verdict, boundToBuild(retention, build), dispositionOrder),
     };
   }
 );
