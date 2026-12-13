@@ -36,7 +36,7 @@ test("family election cases distinguish verified absence from a missing optional
   }
 });
 
-test("a declared-present election still reaches the existing owner operation", async () => {
+test("declaration of support alone neither decides a canonical election record nor starts an owner operation", async () => {
   let called = 0;
   const family = {
     kind: "authorization",
@@ -45,13 +45,14 @@ test("a declared-present election still reaches the existing owner operation", a
   } as unknown as AuthorizationFamily;
   const selected = AUTHORIZATION_ADMISSION_CASES.find(({ requirements }) => requirements[0]?.id === "7.4-4");
   assert.ok(selected);
-  await runFamilyAssertions(selected, {
+  const [result] = await runFamilyAssertions(selected, {
     families: { authorization: family },
     applicability: parseApplicabilityDeclarations({
       approvalCapabilities: { "identifier-election": { ...evidence, supported: true, observedSupported: true } },
     }),
   });
-  assert.equal(called, 1);
+  assert.equal(result?.outcome, "not-run");
+  assert.equal(called, 0);
 });
 
 test("an issued representative member contradicts declared absence", async () => {

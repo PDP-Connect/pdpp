@@ -250,17 +250,17 @@ test("AS-36d fails an observed surplus permission even when the token or the int
   assert.equal(legacyOutcomeName(results["AS-36d"]?.outcome), "fail", JSON.stringify(results["AS-36d"]));
 });
 
-test("7.4-4 compares issued identifiers with an independent owner-election witness", async () => {
+test("7.4-4 does not mistake a callable identifier control for independent receipt evidence", async () => {
   const stand = createAuthorizationStandIn();
   const family: AuthorizationFamily = {
     ...stand,
     controls: {
       ...stand.controls,
-      identifierForElection: async () => "did:example:independently-elected",
+      identifierForElection: async () => assert.fail("A canonical receipt case cannot call the election control"),
     },
   };
   const result = await runLegacyFamilyCase(found("7.4-4"), { families: { authorization: family } });
-  assert.equal(legacyOutcomeName(result.outcome), "fail", JSON.stringify(result));
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified", JSON.stringify(result));
 });
 
 test("7.4-4 remains not-verified when the owner-election identifier witness is missing", async () => {

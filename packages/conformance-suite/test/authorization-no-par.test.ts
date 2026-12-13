@@ -11,6 +11,7 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import {
   ALSO_OBSERVED_BY,
   chooseCaseResult,
+  isIdentifierElectionGapOnStandIn,
   isNotObservableOnStandIn,
   ownerAcceptsDeclarationForCase,
   policyExpiryForCase,
@@ -111,6 +112,7 @@ for (const fault of AUTHORIZATION_FAULTS.filter((id) => id !== PAR_RECOMMENDATIO
       // No-PAR does not add the omitted, named controls (for example Core 2515 and 2550).
       const observes =
         (cites(testCase, fault) &&
+          !isIdentifierElectionGapOnStandIn(testCase.caseId) &&
           testCase.unjudged?.[fault] === undefined &&
           READS_ANOTHER_SURFACE[fault]?.includes(testCase.caseId) !== true &&
           UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) !== true) ||

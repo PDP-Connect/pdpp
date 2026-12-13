@@ -11,6 +11,7 @@ import { ProductAnswer } from "../src/harness/product-answer.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { assertionId, familyPlanItems, runFamilyAssertions, runFamilyCase } from "../src/harness/runner.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import type { AssertionResult } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "../src/tests/authorization-family.ts";
@@ -27,6 +28,8 @@ import {
   READS_ANOTHER_SURFACE,
   reportsReviewedRevisionForCase,
   UNOBSERVABLE_UNDER,
+  IDENTIFIER_ELECTION_STAND_IN_GAPS,
+  isIdentifierElectionGapOnStandIn,
 } from "./authorization-family-expectations.ts";
 import {
   legacyAssertion,
@@ -62,6 +65,27 @@ test("authorization fixture leaves only the independently enumerated duties unju
     })
   );
   assert.deepEqual(observed, EXPECTED_UNJUDGED);
+});
+
+test("the clean stand-in has no authorized identifier-election receipts with or without PAR", async () => {
+  for (const { caseId, requirementId, code, reason } of IDENTIFIER_ELECTION_STAND_IN_GAPS) {
+    const cases = AUTHORIZATION_CASES.filter((testCase) => testCase.caseId === caseId);
+    assert.equal(cases.length, 1, caseId);
+    const [testCase] = cases;
+    assert.ok(testCase);
+    assert.equal(testCase.receiptOnly, true, caseId);
+    assert.deepEqual(testCase.requirements.map(({ id }) => id), [requirementId], caseId);
+    for (const pushedRequests of [true, false]) {
+      const authorization = createAuthorizationStandIn(undefined, { pushedRequests });
+      const results: readonly AssertionResult[] = await runFamilyAssertions(testCase, { families: { authorization } });
+      assert.equal(results.length, 1, caseId);
+      const [result] = results;
+      assert.ok(result?.outcome === "not-run", JSON.stringify(result));
+      assert.equal(result.caseId, caseId);
+      assert.equal(result.reason.code, code);
+      assert.match(result.reason.text, reason);
+    }
+  }
 });
 
 async function run(testCase: FamilyCase<"authorization">, fault?: AuthorizationFault) {
@@ -192,6 +216,7 @@ for (const fault of AUTHORIZATION_FAULTS) {
       // mean an injected fault at that unobserved duty was decided by this case.
       const observes =
         (cites(testCase, fault) &&
+          !isIdentifierElectionGapOnStandIn(testCase.caseId) &&
           !expectedUnjudged(testCase).includes(fault) &&
           READS_ANOTHER_SURFACE[fault]?.includes(testCase.caseId) !== true &&
           UNOBSERVABLE_UNDER[fault]?.includes(testCase.caseId) !== true) ||

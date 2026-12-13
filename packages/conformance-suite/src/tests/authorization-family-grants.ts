@@ -1360,8 +1360,8 @@ function pairwiseIdToken(
     !left ||
     !right ||
     left.authenticatedSession !== right.authenticatedSession ||
-    first?.grantors?.[left.authenticatedSession] !== left.subject ||
-    other?.grantors?.[right.authenticatedSession] !== right.subject
+    !first?.grantors?.[left.authenticatedSession] ||
+    !other?.grantors?.[right.authenticatedSession]
   ) {
     return {
       outcome: "not-run",
@@ -4152,7 +4152,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       const anchorGrant = text(first.grant.grant_id);
       if (anchorGrant && family.pairwiseEntityTable) {
         const table = await family.pairwiseEntityTable(anchorGrant);
-        const captured = judgePairwiseEntities(table, pairwiseGrantDigest(anchorGrant));
+        const captured = judgePairwiseEntities(table, pairwiseGrantDigest(anchorGrant), family.client.id);
         for (const id of ["7-1398-5", "7.4-2b", "AS-29a"] as const) {
           const existing = records[id];
           if (existing) {

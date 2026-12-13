@@ -19,7 +19,6 @@ import { closeLoopback, listenLoopback } from "../src/harness/loopback.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { RESOURCE_SERVER_CASES } from "../src/tests/resource-server.ts";
-import { outcomeForRecord } from "./fixtures/legacy-record-outcomes.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 type Mode =
@@ -224,13 +223,12 @@ describe("blob exclusion and range cases", () => {
   it("requires the Accept-Ranges header when a ranged read returns the stored bytes", async () => {
     const clean = await run(RANGE_CASE, "clean");
     assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
-    assert.equal(legacyOutcomeName(outcomeForRecord(clean, "8.L2370a")?.outcome), "pass");
+    // 8.L2370a is judged from the captured range receipt, not from this live probe (conf7-rs-range-separated.test.ts).
     assert.equal(legacyOutcomeName((await run(PROJECTION_CASE, "range-without-header")).outcome), "pass");
     for (const mode of ["range-without-header", "range-wrong-bytes"] as const) {
       // biome-ignore lint/performance/noAwaitInLoops: each mode owns a loopback server.
       const result = await run(RANGE_CASE, mode);
       assert.equal(legacyOutcomeName(result.outcome), "fail", `${mode}: ${legacyDetail(result)}`);
-      assert.equal(legacyOutcomeName(outcomeForRecord(result, "8.L2370a")?.outcome), "fail");
     }
     // A 200 without Accept-Ranges: bytes shows no coherent partial response, so the suite
     // cannot credit Core 2370's conditional duty ("if range requests are supported") either way.

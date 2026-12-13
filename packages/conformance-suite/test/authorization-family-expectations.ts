@@ -31,6 +31,25 @@ export const reportsReviewedRevisionForCase = (caseId: string): boolean =>
   caseId.startsWith("7.3-4/authorization-family-issued-result-carries-every-listed-term");
 export const ownerAcceptsDeclarationForCase = (caseId: string): boolean => OWNER_ACCEPTANCE_CASES.has(caseId);
 
+// Changing the stand-in's active election behavior is not an independent receipt for either passive case.
+export const IDENTIFIER_ELECTION_STAND_IN_GAPS = [
+  {
+    caseId: "7.4-4/authorization-family-chosen-identifier-binding",
+    requirementId: "7.4-4",
+    code: "control:identifierElectionReceipt.initial",
+    reason: /Separately witnessed authorized choice, issued grant, final approval and retained consent/u,
+  },
+  {
+    caseId: "7.4-5/authorization-family-stable-identifier-election",
+    requirementId: "7.4-5",
+    code: "control:identifierElectionReceipt.continuity",
+    reason: /opposite approved election orders, exact later same-lineage grants and independent change receipts/u,
+  },
+] as const;
+
+export const isIdentifierElectionGapOnStandIn = (caseId: string) =>
+  IDENTIFIER_ELECTION_STAND_IN_GAPS.some((gap) => gap.caseId === caseId);
+
 // Conditional records the stand-in's issued grant shows absent their Core condition: not applicable on that grant.
 // The processing-authority duties need a registered profile; none is registered, so they are Not applicable (Core 2660).
 export const NOT_APPLICABLE_ON_STAND_IN = [
@@ -58,6 +77,7 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   readonly caseId?: string;
   readonly reason: RegExp;
 }[] = [
+  ...IDENTIFIER_ELECTION_STAND_IN_GAPS,
   // 59fd9f3ba1: whether the page keeps the data container distinct is a person's reading, not a difference between elements.
   { record: "6.R1069-1", reason: /Human reading of data container/u },
   { record: "6.R1069-2", reason: /Human reading of data container/u },
@@ -72,7 +92,7 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   // One subject on one issuer: the client arm is an observed pass, and the subject and issuer arm is a statement slot.
   { record: "7.4-2b", reason: /only the subject or the issuer/u },
   { record: "7-1398-5", reason: /only the subject, the instance or the issuer/u },
-  // The stand-in offers owner identifier election, so AS-29d needs that choice and its retained binding (7.4-4 observes it).
+  // The stand-in offers owner identifier election, but AS-29d still needs the independent choice and retained binding.
   { record: "AS-29d", reason: /An owner choice to disclose a global subject identifier/u },
   // The stand-in ends an approval after an eligibility change with a client callback, not an answer to the owner's own call.
   { record: "6.12-33", reason: /The owner's own answer to an approval after eligibility changed/u },

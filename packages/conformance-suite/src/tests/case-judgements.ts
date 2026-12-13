@@ -141,7 +141,6 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   },
   "8.L2054b": { caseIds: ["RS-16/metadata-issuer-list-matches-deployment-topology"] },
   "8.L2247b": { caseIds: ["RS-11/continuation-is-bound-to-the-selected-contract"] },
-  "8.L2370a": { caseIds: ["RS-1/blob-range-support-is-advertised"] },
   "8.L2374a": { caseIds: ["RS-1/get-blob-bytes"], sample: "A 302 on an authorized blob fetch." },
   "RS-18c": {
     caseIds: [

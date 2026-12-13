@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AuthorizationPrivacyTranscript, PrivateSelectionVariant } from "../adapter.ts";
+import type { IdentifierElectionReceipt } from "../identifier-election-receipt.ts";
 import type { ClientFixtureOwnerChoice, FixtureStreamGrant } from "../client-selection.ts";
 import type { MinimumCollectionReceipt } from "../collection-removal-receipts.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
@@ -281,6 +282,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly authorizationEntry?: "direct";
   /** Already captured comparisons for this synthetic grant; no production subjects or delivered identifiers. */
   readonly pairwiseEntityTable?: (grantId: string) => Promise<PairwiseEntityTable | undefined>;
+  /** Already captured ordinary synthetic elections; reading these receipts never sets or requests an election. */
+  readonly identifierElectionReceipt?: IdentifierElectionReceipt;
   /** Independently observed owner-independent correlation values on an actual authorization reply. */
   readonly authorizationPrivacyCorrelation?: (reply: Response) => AuthorizationPrivacyTranscript["responseCorrelation"];
   readonly client: {

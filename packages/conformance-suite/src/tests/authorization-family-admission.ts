@@ -7,6 +7,7 @@ import { performControl } from "../controls/perform.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
 import { unavailableMember } from "../harness/family.ts";
+import { evidenceOfElection, judgeElectionContinuity, judgeInitialElection } from "../harness/identifier-election-receipt.ts";
 import type { FamilyCase, FamilyRunContext } from "../harness/runner.ts";
 import { declaredApprovalAbsence, IDENTIFIER_ELECTION_CONDITION } from "../requirements/applicability.ts";
 import type { DeclarationFetchTrace, DeclarationPointerProbe } from "../harness/selection-fixture.ts";
@@ -60,29 +61,31 @@ const RETRIEVAL_RECORD_IDS = [
   "5.R944-2",
 ] as const;
 
-async function absentIdentifierElection(
+function identifierElectionOutcome(
+  kind: "initial" | "continuity",
   family: AuthorizationFamily,
   context: FamilyRunContext | undefined
-): Promise<AssertionOutcome | undefined> {
+): AssertionOutcome {
+  const expected = { metadataUrl: family.metadataUrl, clientId: family.client.id,
+    ...(family.otherClient && { otherClientId: family.otherClient.id }) };
+  const receipt = family.identifierElectionReceipt;
   const declared = declaredApprovalAbsence(context?.applicability, "identifier-election");
-  if (!declared) return;
-  const chosen = await family.controls?.identifierForElection?.(family.client.id);
-  if (chosen) {
-    const issued = await issue(family, selection());
-    if (text(record(issued.grant.subject).id) === chosen) {
+  if (declared) {
+    if (evidenceOfElection(receipt, expected)) {
       return observed(
-        "Issued grant and independent owner identifier witness",
+        "Independent synthetic election receipt",
         false,
         "",
-        "The target declared owner identifier election absent, but issued the independently witnessed chosen identifier."
+        "Verified synthetic election evidence contradicts the sourced declaration that identifier election is absent."
       );
     }
+    return {
+      outcome: "not-applicable",
+      condition: IDENTIFIER_ELECTION_CONDITION,
+      evidence: [{ source: `${declared.kind}: ${declared.source}`, observation: `Verified no owner identifier election (evidence SHA-256 ${declared.sha256}).` }],
+    };
   }
-  return {
-    outcome: "not-applicable",
-    condition: IDENTIFIER_ELECTION_CONDITION,
-    evidence: [{ source: `${declared.kind}: ${declared.source}`, observation: `Verified no owner identifier election (evidence SHA-256 ${declared.sha256}).` }],
-  };
+  return kind === "initial" ? judgeInitialElection(receipt, expected) : judgeElectionContinuity(receipt, expected);
 }
 
 const source = { id: "urn:conformance:source:admission", kind: "connector" };
@@ -1529,67 +1532,19 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     };
   }),
 
-  defineAuthorizationCase(["7.4-4"], "chosen-identifier-binding", async (family, context) => {
-    const absence = await absentIdentifierElection(family, context);
-    if (absence) return absence;
-    const choose = requiredObservation(
-      family.controls?.setIdentifierElection,
-      reason.control("controls.setIdentifierElection", "Owner identifier election control")
-    );
-    const arranged = await choose(family.client.id, "chosen");
-    const expectedIdentifier = requiredObservation(
-      await family.controls?.identifierForElection?.(family.client.id),
-      reason.control("controls.identifierForElection", "Independent witness for the identifier selected by the owner")
-    );
-    const approved = await issue(family, selection());
-    const id = text(record(approved.grant.subject).id);
-    const retained = await approved.review.retained();
-    return observed(
-      "Owner election, final artifact, retained record and issued subject",
-      arranged &&
-        !!id &&
-        id.startsWith("did:") &&
-        id === expectedIdentifier &&
-        [approved.review.shown, approved.review.artifact, retained].every(
-          (terms) => terms?.subjectId === id && terms.clientId === family.client.id
-        ),
-      "The exact owner-chosen identifier is bound to its receiving client throughout approval.",
-      "A surface failed to bind the chosen identifier to the receiving client."
-    );
-  }),
+  {
+    ...defineAuthorizationCase(["7.4-4"], "chosen-identifier-binding", async (family, context) =>
+      identifierElectionOutcome("initial", family, context)
+    ),
+    receiptOnly: true as const,
+  },
 
-  defineAuthorizationCase(["7.4-5"], "stable-identifier-election", async (family, context) => {
-    const absence = await absentIdentifierElection(family, context);
-    if (absence) return absence;
-    const choose = requiredObservation(
-      family.controls?.setIdentifierElection,
-      reason.control("controls.setIdentifierElection", "Owner identifier election control")
-    );
-    const other = requiredObservation(
-      family.otherClient,
-      reason.control("otherClient", "A second client for the opposite identifier election")
-    );
-    const clients = [
-      [family.client, "pairwise", "chosen"],
-      [other, "chosen", "pairwise"],
-    ] as const;
-    const outcomes = await Promise.all(
-      clients.map(async ([client, initial, change]) => {
-        const arranged = await choose(client.id, initial);
-        const original = await issue(family, selection(), undefined, client);
-        await choose(client.id, change);
-        const repeated = await issue(family, selection(), undefined, client);
-        const id = text(record(original.grant.subject).id);
-        return arranged && !!id && id === record(repeated.grant.subject).id;
-      })
-    );
-    return observed(
-      "Before and after an identifier-election change for two synthetic clients",
-      outcomes.every(Boolean),
-      "Both clients keep their original subject identifiers after opposite election changes.",
-      "An existing client's subject identifier switched after its first grant."
-    );
-  }),
+  {
+    ...defineAuthorizationCase(["7.4-5"], "stable-identifier-election", async (family, context) =>
+      identifierElectionOutcome("continuity", family, context)
+    ),
+    receiptOnly: true as const,
+  },
 ];
 
 /**

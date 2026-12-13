@@ -23,6 +23,7 @@ import { OWNER_PROCESSING_CASES } from "./owner-processing-lifecycle.ts";
 import { RESOURCE_CASES } from "./resource-family.ts";
 import { APPEND_ONLY_CONFLICT_CASE } from "./resource-family-append-only-conflict.ts";
 import { AUTHENTICATED_SCOPE_CASES } from "./resource-family-authenticated-scope.ts";
+import { CAPTURED_BLOB_DELIVERY_CASES } from "./resource-family-captured-blob-delivery.ts";
 import { DECLARATION_REVISION_CASE } from "./resource-family-declaration-revision.ts";
 import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
 import { PROFILE_EVIDENCE_CASE } from "./resource-family-evidence-profile.ts";
@@ -69,7 +70,8 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
   ],
   resources: [
     ...RESOURCE_CASES,
-    ...RECORD_READ_CASES,
+    // The legacy live delayed-redirect probe remains a stand-in check, not admissible evidence for RS-18e.
+    ...RECORD_READ_CASES.filter(({ requirements }) => !requirements.some(({ id }) => id === "RS-18e")),
     ...OWNER_QUERY_CASES,
     OWNER_FILTER_CASE,
     ...PRODUCER_CASES,
@@ -87,6 +89,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...RESOURCE_GRANT_METADATA_CASES,
     ...FAILURE_PROBE_CASES,
     ...STORAGE_DECISION_CASES,
+    ...CAPTURED_BLOB_DELIVERY_CASES,
     ...NOTEST_N2_05_CASES,
   ],
   sourceArtifacts: [

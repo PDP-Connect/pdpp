@@ -178,8 +178,11 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
     try {
       return await limit.within(async () => {
         if (testCase.receiptOnly) {
-          const topology = context.applicability?.topology;
-          return await testCase.run(family, topology ? { applicability: { topology } } : undefined);
+          // Pass evidence about applicability, never operational target controls.
+          const { approvalCapabilities, topology } = context.applicability ?? {};
+          return await testCase.run(family, approvalCapabilities || topology ? {
+            applicability: { ...(approvalCapabilities && { approvalCapabilities }), ...(topology && { topology }) },
+          } : undefined);
         }
         // A case the target runs on its own disposable server reads that server's family, never the measured one.
         opened = context.disposableTarget?.matches(testCase.caseId)

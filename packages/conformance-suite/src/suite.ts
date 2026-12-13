@@ -344,7 +344,16 @@ export async function assessFamilies(
 
 type FamilyAssessmentTarget = Pick<
   TargetAdapter,
-  "absenceProbes" | "answersInProcess" | "beginFamilyCase" | "declarations" | "families" | "limits" | "targetId" | "targetVersion"
+  | "absenceProbes"
+  | "answersInProcess"
+  | "applicability"
+  | "beginFamilyCase"
+  | "declarations"
+  | "disposableTarget"
+  | "families"
+  | "limits"
+  | "targetId"
+  | "targetVersion"
 >;
 
 /** One family case's results, one per record it cites: the unit a rerun replaces. */
@@ -416,8 +425,10 @@ export async function assessFamiliesObserved(
       family.push({ caseId: testCase.caseId, results: kept });
       continue;
     }
-    // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
-    await adapter.beginFamilyCase?.(testCase.family);
+    if (!testCase.receiptOnly) {
+      // biome-ignore lint/performance/noAwaitInLoops: cases must not interleave against one target
+      await adapter.beginFamilyCase?.(testCase.family);
+    }
     family.push({ caseId: testCase.caseId, results: await runFamilyAssertions(testCase, adapter) });
   }
   const familyResults = family.flatMap((unit) => unit.results);
