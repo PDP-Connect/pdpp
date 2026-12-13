@@ -48,6 +48,10 @@ export function judgeRetainedFloor(
   if (!approval.revision || !matchedGrant(receipt, approval.grantId)) {
     return "not-run";
   }
+  // A malformed input cannot establish what the approved declaration required.
+  if (new Set(approval.requiredFields).size !== approval.requiredFields.length) {
+    return "not-run";
+  }
   const floor = receipt.floor;
   if (!floor || receipt.revision !== approval.revision || floor.stream !== approval.stream || !Array.isArray(floor.requiredFields)) {
     return "fail";
