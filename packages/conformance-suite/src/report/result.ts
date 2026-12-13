@@ -20,6 +20,7 @@
 
 import type { BuildComparison } from "../harness/answering-build.ts";
 import type { TargetReviewIdentity } from "../harness/adapter.ts";
+import type { OrdinaryPushedConsentVerdict } from "../harness/ordinary-pushed-consent-receipt.ts";
 import { redactCredentials } from "../harness/adapter.ts";
 import type { ControlCall } from "../harness/control-calls.ts";
 import type { CoreCondition, Requirement, RequirementRecord, Role } from "../requirements/catalog.ts";
@@ -1405,6 +1406,8 @@ export type TypedCaseVerdict = { readonly evidence?: readonly Evidence[] } & (
 
 /** A private result for a single duty, apart from the case's aggregate verdict. */
 export interface CaseVerdictForRecord {
+  /** Ordered saved observation, consumed only by the ordinary PAR case's 6.12-23 link. Not wire evidence. */
+  readonly savedOrdinaryPushedConsent?: OrdinaryPushedConsentVerdict;
   readonly applicability?: CaseApplicability;
   readonly detail?: string;
   readonly evidence?: readonly Evidence[];

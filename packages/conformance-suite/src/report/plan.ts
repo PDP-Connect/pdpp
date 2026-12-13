@@ -4,6 +4,10 @@
 // The assessment plan: every duty in Core, joined to the cases that assert it.
 // A record's outcome is then decided by what ran, never by what is missing from a list.
 
+import {
+  ORDINARY_PUSHED_CONSENT_CASE,
+  ORDINARY_PUSHED_CONSENT_RECORD,
+} from "../harness/ordinary-pushed-consent-receipt.ts";
 import type { ClauseRole, ExternalClauseActor, RequirementRecord } from "../requirements/catalog.ts";
 import { CORE_ROLES } from "../requirements/catalog.ts";
 import type {
@@ -532,6 +536,34 @@ export function legacyAssertionResults(
       return [legacyOutcome(item, { caseId: item.caseId, outcome: "error", reason: reason.suiteError(legacy.caseId) })];
     }
     const aggregate = byCaseId.get(legacy.caseId);
+    if (
+      legacy.caseId === ORDINARY_PUSHED_CONSENT_CASE &&
+      item.requirement.id === ORDINARY_PUSHED_CONSENT_RECORD &&
+      aggregate &&
+      aggregate.outcome !== "fail" &&
+      aggregate.outcome !== "error"
+    ) {
+      const row = aggregate.byRecord?.[ORDINARY_PUSHED_CONSENT_RECORD];
+      const saved = row?.savedOrdinaryPushedConsent;
+      if (saved && row.outcome === saved.outcome) {
+        // A saved observation is not a live HTTP exchange or a resolution of the internal statement residue.
+        if (saved.outcome === "pass") {
+          return [
+            {
+              caseId: item.caseId,
+              outcome: "not-run",
+              reason: reason.input(
+                INPUT.statementList,
+                "The ordinary trace orders acceptance, separate owner authentication, and the later decision. Evidence of when this path reads protected state still needs a reviewed implementation statement."
+              ),
+              evidence: saved.evidence,
+              observedPass: true,
+            },
+          ];
+        }
+        return [{ ...saved, caseId: item.caseId }];
+      }
+    }
     const result = legacyRecordVerdict(item, legacy, aggregate);
     const { statuses, evidence } = capturedEvidence(legacy.caseId, result);
     const provenance = recordProvenance(result, aggregate);

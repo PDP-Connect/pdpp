@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import type { AssertionOutcome } from "../report/result.ts";
-import { reason } from "../report/verdict.ts";
+import { type NeedCode, type Reason, reason } from "../report/verdict.ts";
+
+export const ORDINARY_PUSHED_CONSENT_RECORD = "6.12-23";
+export const ORDINARY_PUSHED_CONSENT_CASE = "AS-52/pushed-request-captures-are-owner-independent";
 
 type EventKind = "pushed-request-accepted" | "owner-authentication-confirmed" | "owner-decision";
 
@@ -24,12 +27,22 @@ export interface OrdinaryPushedConsentReceipt extends ConsentSubject {
   readonly events: readonly ConsentEvent[];
 }
 
+/** Saved inputs from the authorized capture; the subject pin is independent of the candidate receipt. */
+export interface OrdinaryPushedConsentFixture {
+  readonly subject: ConsentSubject;
+  readonly receipt: OrdinaryPushedConsentReceipt;
+}
+
+export type OrdinaryPushedConsentVerdict =
+  | Extract<AssertionOutcome, { outcome: "pass" | "fail" }>
+  | { readonly outcome: "not-run"; readonly reason: Reason<NeedCode> };
+
 /** Judge one independently captured ordinary flow. This does not initiate authorization or cover other entry paths. */
 export function judgeOrdinaryPushedConsent(
   receipt: OrdinaryPushedConsentReceipt | null | undefined,
-  subject: ConsentSubject,
-): AssertionOutcome {
-  const gap = (): AssertionOutcome => ({
+  subject: ConsentSubject | null | undefined,
+): OrdinaryPushedConsentVerdict {
+  const gap = (): OrdinaryPushedConsentVerdict => ({
     outcome: "not-run",
     reason: reason.control(
       "authorization.ordinaryPushedConsentReceipt",
@@ -37,7 +50,8 @@ export function judgeOrdinaryPushedConsent(
     ),
   });
   if (receipt?.provenance !== "independent-authorized-pushed-capture" ||
-      receipt.complete !== true || !/^[0-9a-f]{64}$/u.test(subject.releaseDigest) ||
+      receipt.complete !== true || typeof subject?.releaseDigest !== "string" ||
+      !/^[0-9a-f]{64}$/u.test(subject.releaseDigest) ||
       typeof subject.transactionAlias !== "string" || !subject.transactionAlias.trim() ||
       receipt.releaseDigest !== subject.releaseDigest || receipt.transactionAlias !== subject.transactionAlias ||
       !Array.isArray(receipt.events) || receipt.events.length !== 3) {
@@ -69,6 +83,10 @@ export function judgeOrdinaryPushedConsent(
   }
   return {
     outcome: "pass",
-    evidence: [{ source, observation: "The ordinary pushed request was accepted, separate owner authentication was confirmed, and the same transaction then reached an owner decision." }],
+    evidence: [
+      { source, observation: "The ordinary pushed request was accepted." },
+      { source, observation: "Separate owner authentication was confirmed for that transaction." },
+      { source, observation: "The same transaction then reached an owner decision." },
+    ],
   };
 }

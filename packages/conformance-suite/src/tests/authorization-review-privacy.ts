@@ -12,6 +12,11 @@ import type {
 import { decidingRun, withExchangeLog } from "../harness/case-exchanges.ts";
 import { FIXTURE_AS_PATHS } from "../harness/evidence-routes.ts";
 import { request, requestUrlOnWire } from "../harness/http.ts";
+import {
+  judgeOrdinaryPushedConsent,
+  ORDINARY_PUSHED_CONSENT_CASE,
+  ORDINARY_PUSHED_CONSENT_RECORD,
+} from "../harness/ordinary-pushed-consent-receipt.ts";
 import { wireTarget } from "../harness/wire-redaction.ts";
 import type { Evidence, RecordedWire } from "../report/result.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -712,14 +717,28 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
   },
   {
     requirementId: "AS-52",
-    caseId: "AS-52/pushed-request-captures-are-owner-independent",
+    caseId: ORDINARY_PUSHED_CONSENT_CASE,
     assertion: "Paired normal PAR receipts do not encode private fixture eligibility or owner-interaction results.",
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
-      const pushed = (await adapter.authorizationPrivacyFixture?.())?.pushed;
+      const fixture = await adapter.authorizationPrivacyFixture?.();
+      const withSavedObservation = (comparison: CaseVerdict): CaseVerdict => {
+        const captured = fixture?.ordinaryPushedConsent;
+        if (!captured) {
+          return comparison;
+        }
+        const saved = judgeOrdinaryPushedConsent(captured.receipt, captured.subject);
+        return {
+          ...comparison,
+          byRecord: {
+            [ORDINARY_PUSHED_CONSENT_RECORD]: { outcome: saved.outcome, savedOrdinaryPushedConsent: saved },
+          },
+        };
+      };
+      const pushed = fixture?.pushed;
       if (!pushed) {
-        return notRun(
-          reason.input("capability:par", "Requires paired ordinary PAR captures from a disposable authorized fixture.")
+        return withSavedObservation(
+          notRun(reason.input("capability:par", "Requires paired ordinary PAR captures from a disposable authorized fixture."))
         );
       }
       const eligible = pushedReceipt(pushed.eligible);
@@ -742,10 +761,12 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
         return suiteError(PRIVACY_CORRELATION_INPUT);
       }
       if (!isDeepStrictEqual(requestUriShape(eligible.issuedUri), requestUriShape(ineligible.issuedUri))) {
-        return notRun(
-          reason.input(
-            "review:par-correlation",
-            "Independent evidence the PAR request URI values, which differ in form, are unpredictable and owner-independent."
+        return withSavedObservation(
+          notRun(
+            reason.input(
+              "review:par-correlation",
+              "Independent evidence the PAR request URI values, which differ in form, are unpredictable and owner-independent."
+            )
           )
         );
       }
@@ -753,7 +774,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
       // accepted receipt two members, so a receipt with only those asserts nothing about the owner. Any other member is
       // left for a reading of what it claims, never passed.
       const extra = receiptExtraMembers(pushed.eligible, pushed.ineligible);
-      return extra.length === 0
+      const comparison = extra.length === 0
         ? pass()
         : notRun(
             reason.input(
@@ -761,6 +782,7 @@ export const AUTHORIZATION_REVIEW_PRIVACY_CASES: readonly ConformanceCase[] = [
               `A reading of the PAR receipt members ${extra.join(", ")}: they are outside RFC 9126's request_uri and expires_in, so the suite cannot tell whether they assert that an owner can approve the request.`
             )
           );
+      return withSavedObservation(comparison);
     },
   },
   {

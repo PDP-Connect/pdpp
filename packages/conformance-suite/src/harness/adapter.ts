@@ -39,6 +39,7 @@ import type { LifecycleDeployment } from "./lifecycle-deployment.ts";
 import type { LifecycleWireTrace } from "./lifecycle-wire-trace.ts";
 import type { LiveUpstreamScopeEvidence } from "./live-upstream-scope.ts";
 import type { OperatorHttpFixture } from "./operator-http.ts";
+import type { OrdinaryPushedConsentFixture } from "./ordinary-pushed-consent-receipt.ts";
 import type { OwnerDeleteTranscript } from "./owner-delete-transcript.ts";
 import type { OwnerViewSyncClientEvidence, OwnerViewSyncEvidence } from "./owner-view-sync-evidence.ts";
 import type { OpenProviderAction } from "./provider-action.ts";
@@ -778,6 +779,8 @@ export interface AuthorizationPrivacyFixture {
     readonly promptNone: AuthorizationPrivacyTranscript;
     readonly promptNoneWithHint: AuthorizationPrivacyTranscript;
   }[];
+  /** Saved independent ordinary PAR and owner events; never a control that initiates authorization. */
+  readonly ordinaryPushedConsent?: OrdinaryPushedConsentFixture;
   /** Ordinary authenticated-client PAR captures before an owner has authenticated. */
   readonly pushed?: {
     readonly eligible: AuthorizationPrivacyTranscript;
