@@ -3,6 +3,7 @@
 
 import type { AuthorizationPrivacyTranscript, PrivateSelectionVariant } from "../adapter.ts";
 import type { ClientFixtureOwnerChoice, FixtureStreamGrant } from "../client-selection.ts";
+import type { MinimumCollectionReceipt } from "../collection-removal-receipts.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PairwiseEntityTable } from "../pairwise-entity-table.ts";
 import type { SentParameters } from "../product-answer.ts";
@@ -274,6 +275,8 @@ export interface RepresentativeIdentityEvidence {
 }
 
 export interface AuthorizationFamily extends ConformanceFamily<"authorization", AuthorizationControls> {
+  /** Already-captured, matched owner and approval receipts; no target calls. */
+  readonly minimumCollectionEvidence?: MinimumCollectionReceipt;
   /** Entry point for binding-neutral selection probes. Explicit endpoint probes use the advertised routes. */
   readonly authorizationEntry?: "direct";
   /** Already captured comparisons for this synthetic grant; no production subjects or delivered identifiers. */

@@ -18,6 +18,7 @@ import {
   ALSO_FAILS,
   LEFT_TO_STATEMENT,
   LEGACY_RESOURCE_FAULTS,
+  OWNER_REMOVAL_STAND_IN_GAP,
   RENAMED,
   RESOURCE_FAULT_SHARDS,
   runOnStandIn,
@@ -44,7 +45,12 @@ test("every fault keys a case and every case cites a fault", () => {
   for (const fault of LEGACY_RESOURCE_FAULTS) {
     assert.ok(cited.has(fault) || ALSO_FAILS[fault]?.some((record) => cited.has(record)), fault);
   }
-  for (const { caseId, requirements } of RESOURCE_CASES) {
+  for (const { caseId, receiptOnly, requirements } of RESOURCE_CASES) {
+    if (caseId === OWNER_REMOVAL_STAND_IN_GAP[0]) {
+      assert.equal(receiptOnly, true);
+      assert.deepEqual(requirements.map(({ id }) => id), ["RS-20d", "8.14-3"]);
+      continue;
+    }
     assert.ok(
       requirements.some(({ id }) =>
         LEGACY_RESOURCE_FAULTS.some((fault) => fault === id || ALSO_FAILS[fault]?.includes(id))
@@ -69,6 +75,12 @@ const PREMISE_ONLY = "core-only-metadata-omits-capabilities";
 test("each resource case passes on the clean stand-in", async () => {
   const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase)));
   for (const result of results) {
+    if (result.caseId === OWNER_REMOVAL_STAND_IN_GAP[0]) {
+      assert.ok(result.outcome === "not-run", JSON.stringify(result));
+      assert.equal(result.reason.code, "control:resources.reviewReceipts.ownerRemoval");
+      assert.ok(missingInputOf(result).includes(OWNER_REMOVAL_STAND_IN_GAP[1]), JSON.stringify(result));
+      continue;
+    }
     const statement = LEFT_TO_STATEMENT.find(([caseId]) => caseId === result.caseId)?.[1];
     if (statement) {
       // Its observed records pass; the rest is the implementer's signed statement (f5074e3101).
@@ -83,6 +95,12 @@ test("each resource case passes on the clean stand-in", async () => {
 test("the cases take every identity from the family's fixture", async () => {
   const results = await Promise.all(RESOURCE_CASES.map((testCase) => runOnStandIn(testCase, undefined, RENAMED)));
   for (const result of results) {
+    if (result.caseId === OWNER_REMOVAL_STAND_IN_GAP[0]) {
+      assert.ok(result.outcome === "not-run", JSON.stringify(result));
+      assert.equal(result.reason.code, "control:resources.reviewReceipts.ownerRemoval");
+      assert.ok(missingInputOf(result).includes(OWNER_REMOVAL_STAND_IN_GAP[1]), JSON.stringify(result));
+      continue;
+    }
     const statement = LEFT_TO_STATEMENT.find(([caseId]) => caseId === result.caseId)?.[1];
     if (statement) {
       // Its observed records pass; the rest is the implementer's signed statement (f5074e3101).

@@ -19,6 +19,7 @@ import {
   chooseCaseResult,
   isNotApplicableOnStandIn,
   isNotObservableOnStandIn,
+  MINIMUM_COLLECTION_STAND_IN_GAP,
   NOT_APPLICABLE_UNDER,
   namesStandInGap,
   ownerAcceptsDeclarationForCase,
@@ -104,6 +105,12 @@ test("every authorization case passes clean and contributes to the scoped report
     );
   }
   for (const testCase of AUTHORIZATION_CASES) {
+    if (testCase.caseId === MINIMUM_COLLECTION_STAND_IN_GAP) {
+      // This one case only consumes already-recorded evidence; it is not an injected stand-in fault.
+      assert.equal(testCase.receiptOnly, true);
+      assert.deepEqual(testCase.requirements.map(({ id }) => id), ["6.15-18"]);
+      continue;
+    }
     assert.ok(
       testCase.requirements.some(({ id }) => (AUTHORIZATION_FAULTS as readonly string[]).includes(id)),
       testCase.caseId
@@ -135,6 +142,9 @@ test("every authorization case passes clean and contributes to the scoped report
     )
   );
   for (const result of results.map(legacyAssertion)) {
+    if (result.caseId === MINIMUM_COLLECTION_STAND_IN_GAP) {
+      assert.ok(result.outcome === "not-verified" && result.cause === "target", JSON.stringify(result));
+    }
     if (unobserved.has(result.caseId)) {
       assert.ok(result.outcome === "not-verified" && result.cause === "suite", JSON.stringify(result));
     } else if (isNotObservableOnStandIn(result.caseId)) {

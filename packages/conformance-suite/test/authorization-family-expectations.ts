@@ -9,6 +9,7 @@ import { PROCESSING_ABSENCE_RECORDS } from "../src/tests/authorization-profile-a
 
 const EXPIRY_CASE = "6.16-21/authorization-family-review-and-issued-expiry";
 const ALL_LISTED_TERMS = "7.3-4/authorization-family-issued-result-carries-every-listed-term";
+export const MINIMUM_COLLECTION_STAND_IN_GAP = "6.15-18/minimum-independent-of-captured-collection-state";
 
 /** Calibrate expiry and its neighboring non-expiry cases on AS policy, with no owner expiry control. */
 const POLICY_EXPIRY_CASES = new Set([
@@ -75,6 +76,11 @@ export const NOT_OBSERVABLE_ON_STAND_IN: readonly {
   { record: "AS-29d", reason: /An owner choice to disclose a global subject identifier/u },
   // The stand-in ends an approval after an eligibility change with a client callback, not an answer to the owner's own call.
   { record: "6.12-33", reason: /The owner's own answer to an approval after eligibility changed/u },
+  // The ordinary stand-in neither captures independent owner readbacks nor changes a recorded collection declaration.
+  {
+    caseId: MINIMUM_COLLECTION_STAND_IN_GAP,
+    reason: /Independent complete owner reads of an empty stream and declarations of both collection states/u,
+  },
 ];
 
 const notObservable = (caseId: string) =>

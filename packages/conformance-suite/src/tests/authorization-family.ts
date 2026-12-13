@@ -58,6 +58,7 @@ import {
   UNREGISTERED_PROCESSING_PERMISSION,
 } from "./authorization-profile-absence.ts";
 import { judged } from "./case-judgements.ts";
+import { CAPTURED_MINIMUM_COLLECTION_CASE } from "./collection-removal-evidence.ts";
 import { renderedConsentText } from "./consent-artifact.ts";
 import { isRegisteredProcessingPermission } from "./processing-profiles.ts";
 import { isErrorCode } from "./public-refusal-answer.ts";
@@ -1295,6 +1296,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
   ...AUTHORIZATION_GRANT_CASES,
   ...AUTHORIZATION_ADMISSION_CASES,
   ...AUTHORIZATION_REPRESENTATIVE_GRANTOR_CASES,
+  CAPTURED_MINIMUM_COLLECTION_CASE,
   CLIENT_VIEW_CASE,
 ].map((testCase) => {
   const attributed = judged(testCase);

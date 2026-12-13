@@ -3,6 +3,7 @@
 
 import type { FamilyCase } from "../harness/runner.ts";
 import { judged } from "./case-judgements.ts";
+import { CAPTURED_OWNER_REMOVAL_CASE } from "./collection-removal-evidence.ts";
 import { COLLECTION_FRESHNESS_CASES } from "./resource-collection-freshness.ts";
 import { RESOURCE_CONTRACT_CHANGE_CASES } from "./resource-contract-change.ts";
 import { RESOURCE_EXTENSION_CASES } from "./resource-extension-contracts.ts";
@@ -41,4 +42,5 @@ export const RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
   ...RESOURCE_PROVIDER_ACTION_CASES,
   RESOURCE_PROVENANCE_CASE,
   ...INTROSPECTION_CASES,
+  CAPTURED_OWNER_REMOVAL_CASE,
 ].map(judged);

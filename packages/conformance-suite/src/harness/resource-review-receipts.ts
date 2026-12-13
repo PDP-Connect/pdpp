@@ -3,6 +3,7 @@
 // biome-ignore-all lint/suspicious/noUnnecessaryConditions: a receipt is runtime data from an adapter, so its members are checked even where the type says they exist.
 
 import type { AssertionOutcome } from "../report/result.ts";
+import type { OwnerRemovalReceipt } from "./collection-removal-receipts.ts";
 import type { EvidenceProjectionReceipt } from "./evidence-projection-receipt.ts";
 import type { LookupOrderCapture } from "./first-resource-lookup.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
@@ -124,6 +125,7 @@ export interface ResourceReviewReceipts {
   readonly firstLookupOrder?: LookupOrderCapture;
   readonly contractInventory?: ReleaseContractReceipt;
   readonly signedLinkExpiry?: Partial<Readonly<Record<SignedLinkBound, SignedLinkExpiryReceipt>>>;
+  readonly ownerRemoval?: OwnerRemovalReceipt;
 }
 
 function epoch(value: unknown): value is number {

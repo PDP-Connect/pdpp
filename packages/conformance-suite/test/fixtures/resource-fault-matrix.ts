@@ -241,6 +241,12 @@ export const LEFT_TO_STATEMENT: readonly (readonly [string, string])[] = [
   ["RS-11a/version-selection-and-rejection", "no other contract is served under that identifier"],
 ];
 
+// The ordinary resource stand-ins do not provide a sealed owner/removal receipt, even when they have live query rows.
+export const OWNER_REMOVAL_STAND_IN_GAP = [
+  "RS-20d/captured-owner-removal-reasons",
+  "Matched owner query, live-store and tombstone readbacks of both removal reasons",
+] as const;
+
 /** How many files the fault matrix is split over. Each holds about 1/RESOURCE_FAULT_SHARDS of the cells. */
 export const RESOURCE_FAULT_SHARDS = 8;
 
@@ -277,6 +283,7 @@ export function testResourceFaultShard(shard: number): void {
       const expected = [
         ...own,
         ...LEFT_TO_STATEMENT.filter(([caseId]) => !failing.includes(caseId) && !own.some(([id]) => id === caseId)),
+        OWNER_REMOVAL_STAND_IN_GAP,
       ];
       const ids = unverified.map(([caseId]) => caseId).sort();
       assert.deepEqual(ids, expected.map(([caseId]) => caseId).sort(), JSON.stringify(unverified));

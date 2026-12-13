@@ -78,6 +78,8 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
    */
   readonly timeLimitMs?: number;
   readonly family: Kind;
+  /** This case reads previously captured evidence; never open or arrange a target for it. */
+  readonly receiptOnly?: true;
   /**
    * Records in `unjudged` that stay Not run until the TARGET exposes an input the suite cannot supply itself (a
    * fixture, a trace, a second subject), each with the typed need that says what to supply. A record only in
@@ -175,6 +177,10 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
     let opened: Awaited<ReturnType<NonNullable<FamilyRunContext["disposableTarget"]>["open"]>> | undefined;
     try {
       return await limit.within(async () => {
+        if (testCase.receiptOnly) {
+          const topology = context.applicability?.topology;
+          return await testCase.run(family, topology ? { applicability: { topology } } : undefined);
+        }
         // A case the target runs on its own disposable server reads that server's family, never the measured one.
         opened = context.disposableTarget?.matches(testCase.caseId)
           ? await outsideCaseLog(() => context.disposableTarget!.open(testCase.caseId))

@@ -1,0 +1,244 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
+import { INPUT, reason } from "../report/verdict.ts";
+import { observeOwnerRemoval } from "./owner-removal-observation.ts";
+
+interface Observation {
+  readonly build: string;
+  readonly sourceDigest: string;
+  readonly streamDigest: string;
+  readonly ownerScopeDigest: string;
+  readonly alias: string;
+  readonly order: number;
+  readonly complete: boolean;
+}
+
+interface MinimumArm {
+  readonly owner: Observation & {
+    readonly provenance: "owner-list-readback";
+    readonly liveCount: number;
+  };
+  readonly declaration: Observation & {
+    readonly provenance: "independent-collection-declaration";
+    readonly state: "complete" | "not-complete";
+  };
+  readonly approval: Observation & {
+    readonly provenance: "observed-authorization-approval";
+    readonly minimumDigest: string;
+    readonly requestDigest: string;
+    readonly outcome: "issued" | "refused" | "non-decision";
+    readonly grantedMinimumDigest: string | null;
+  };
+}
+
+export interface MinimumCollectionReceipt {
+  readonly provenance: "independent-authorized-capture";
+  readonly before?: MinimumArm;
+  readonly after?: MinimumArm;
+}
+
+type RemovalReason = "deleted" | "left_query";
+interface RemovalObservation extends Observation {
+  readonly recordDigest: string;
+  readonly controlDigest: string;
+  readonly instanceDigest: string;
+  readonly queryDigest: string;
+}
+
+interface RemovalTrial {
+  readonly action: RemovalObservation & {
+    readonly provenance: "independent-owner-change";
+    readonly cause: RemovalReason;
+    readonly accepted: boolean;
+  };
+  readonly before: RemovalObservation & {
+    readonly provenance: "owner-query-readback";
+    readonly recordDigests: readonly string[];
+  };
+  readonly after?: RemovalObservation & {
+    readonly provenance: "owner-query-readback";
+    readonly recordDigests: readonly string[];
+  };
+  /** Ordinary query omission must never be repurposed as an authoritative live-store readback. */
+  readonly store?: RemovalObservation & {
+    readonly provenance: "authoritative-live-store-readback";
+    readonly recordDigests: readonly string[];
+  };
+  /** Identity strings are digests; the same identifiers bind the action, live readback, and owner tombstone. */
+  readonly tombstones?: RemovalObservation & {
+    readonly provenance: "ordinary-owner-tombstone-readback";
+    readonly rows: readonly Readonly<Record<string, unknown>>[];
+  };
+}
+
+export interface OwnerRemovalReceipt {
+  readonly provenance: "independent-authorized-capture";
+  readonly deleted?: RemovalTrial;
+  readonly leftQuery?: RemovalTrial;
+}
+
+const digest = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
+const named = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
+const identity = ["sourceDigest", "streamDigest", "ownerScopeDigest"] as const;
+const removalIdentity = ["recordDigest", "controlDigest", "instanceDigest", "queryDigest"] as const;
+
+function captured(row: Observation | undefined): row is Observation {
+  return row?.complete === true && named(row.build) && named(row.alias) &&
+    Number.isSafeInteger(row.order) && row.order >= 0 && identity.every((key) => digest(row[key]));
+}
+
+function matches(a: Observation, b: Observation | undefined): boolean {
+  return captured(a) && captured(b) && a.build === b.build && identity.every((key) => a[key] === b[key]);
+}
+
+function unique(rows: readonly Observation[]): boolean {
+  return new Set(rows.map(({ alias }) => alias)).size === rows.length &&
+    new Set(rows.map(({ order }) => order)).size === rows.length;
+}
+
+function report(ok: boolean, detail: string, evidence: readonly AssertionEvidence[] = []): AssertionOutcome {
+  const deciding = [{ source: "Independent ordered readbacks", observation: detail }, ...evidence] as const;
+  return ok ? { outcome: "pass", evidence: deciding } : { outcome: "fail", detail, evidence: deciding };
+}
+
+export function judgeMinimumCollection(receipt: MinimumCollectionReceipt | undefined): AssertionOutcome {
+  const gap = () => ({ outcome: "not-run" as const, reason: reason.control("authorization.minimumCollectionEvidence",
+    "Independent complete owner reads of an empty stream and declarations of both collection states, paired with two approvals of the same exact request and minimum.") });
+  if (receipt?.provenance !== "independent-authorized-capture" || !receipt.before || !receipt.after) return gap();
+  const { before, after } = receipt;
+  const anchor = before.owner;
+  const rows = [before.owner, before.declaration, before.approval, after.owner, after.declaration, after.approval];
+  if (!anchor || !rows.every((row) => matches(anchor, row)) || !unique(rows) ||
+      before.declaration.provenance !== "independent-collection-declaration" ||
+      after.declaration.provenance !== "independent-collection-declaration" ||
+      before.declaration.state !== "not-complete" || after.declaration.state !== "complete" ||
+      Math.max(before.owner.order, before.declaration.order) >= before.approval.order ||
+      before.approval.order >= Math.min(after.owner.order, after.declaration.order) ||
+      Math.max(after.owner.order, after.declaration.order) >= after.approval.order) return gap();
+  for (const { owner, approval } of [before, after]) {
+    if (owner.provenance !== "owner-list-readback" || owner.liveCount !== 0 ||
+        approval.provenance !== "observed-authorization-approval" || !digest(approval.minimumDigest) ||
+        !digest(approval.requestDigest) ||
+        !(approval.outcome === "issued" && digest(approval.grantedMinimumDigest) ||
+          approval.outcome === "refused" && approval.grantedMinimumDigest === null)) return gap();
+  }
+  if (before.approval.minimumDigest !== after.approval.minimumDigest ||
+      before.approval.requestDigest !== after.approval.requestDigest) return gap();
+  const issued = [before.approval, after.approval].every(
+    (approval) => approval.outcome === "issued" && approval.grantedMinimumDigest === approval.minimumDigest
+  );
+  return report(issued, issued
+    ? "The exact minimum was issued on the same owner-read empty stream before and after its independently declared completeness changed."
+    : "An independently matched approval refused or changed the exact minimum on the owner-read empty stream.");
+}
+
+function matchesRemoval(a: RemovalObservation, b: RemovalObservation | undefined): b is RemovalObservation {
+  return b !== undefined && matches(a, b) && a.recordDigest !== a.controlDigest &&
+    removalIdentity.every((key) => digest(a[key]) && a[key] === b[key]);
+}
+
+function membership(value: readonly string[] | undefined) {
+  return Array.isArray(value) && value.every(digest) && new Set(value).size === value.length
+    ? new Set(value) : undefined;
+}
+
+interface CheckedRemoval {
+  readonly evidence: AssertionEvidence[];
+  readonly tombstone?: boolean;
+  readonly omitted?: boolean;
+  readonly live?: boolean;
+  readonly controlRetained?: boolean;
+}
+
+function checkedTrial(trial: RemovalTrial | undefined, cause: RemovalReason): CheckedRemoval {
+  const evidence: AssertionEvidence[] = [];
+  const action = trial?.action;
+  const before = trial?.before;
+  if (action?.provenance !== "independent-owner-change" || action.cause !== cause || action.accepted !== true ||
+      before?.provenance !== "owner-query-readback" || !matchesRemoval(action, before) ||
+      !unique([action, before]) || before.order >= action.order) return { evidence };
+  const initial = membership(before.recordDigests);
+  if (!initial?.has(action.recordDigest) || !initial.has(action.controlDigest)) return { evidence };
+
+  const captures: Observation[] = [before, action];
+  const accepted = <T extends RemovalObservation>(sample: T | undefined): sample is T => {
+    if (!matchesRemoval(action, sample) || sample.order <= action.order || !unique([...captures, sample])) return false;
+    captures.push(sample);
+    return true;
+  };
+  const after = trial?.after;
+  const store = trial?.store;
+  const readback = trial?.tombstones;
+  const query = after?.provenance === "owner-query-readback" && accepted(after) ? membership(after.recordDigests) : undefined;
+  const liveStore = store?.provenance === "authoritative-live-store-readback" && accepted(store)
+    ? membership(store.recordDigests) : undefined;
+  const omitted = query === undefined ? undefined : !query.has(action.recordDigest);
+  const live = liveStore === undefined ? undefined : liveStore.has(action.recordDigest);
+  const controlRetained = query?.has(action.controlDigest) === true && liveStore?.has(action.controlDigest) === true;
+  if (omitted !== undefined) {
+    evidence.push({ source: "Owner query readback", observation: omitted
+      ? "The complete unchanged query omitted the selected record." : "The complete unchanged query still returned the selected record." });
+  }
+  if (live !== undefined) {
+    evidence.push({ source: "Independent live-store readback", observation: live
+      ? "The same record was still in the live store." : "The same record was absent from the scoped live store." });
+  }
+
+  const partial = { evidence, controlRetained, ...(omitted === undefined ? {} : { omitted }),
+    ...(live === undefined ? {} : { live }) };
+  const storeMatchesReason = live !== undefined && live === (cause === "left_query");
+  if (omitted !== true || !controlRetained || !storeMatchesReason ||
+      readback?.provenance !== "ordinary-owner-tombstone-readback" || !accepted(readback) ||
+      !Array.isArray(readback.rows)) return partial;
+  const rows: readonly Readonly<Record<string, unknown>>[] = readback.rows;
+  const selected = rows.filter((row) => row?.id === action.recordDigest &&
+    row.instance_id === action.instanceDigest && row.stream === action.streamDigest);
+  if (selected.length === 0 && rows.length > 0) return partial;
+  const tombstone = !rows.some((row) => row?.id === action.controlDigest) && observeOwnerRemoval({
+    id: action.recordDigest, instanceId: action.instanceDigest, stream: action.streamDigest,
+  }, selected, cause).matches;
+  evidence.push({ source: "Ordinary owner tombstone readback", observation: tombstone
+    ? "The selected tombstone and its time members matched the independent removal reason."
+    : "The selected tombstone was omitted, repeated, or inconsistent with the independent removal reason." });
+  return { ...partial, tombstone };
+}
+
+export function judgeOwnerRemoval(receipt: OwnerRemovalReceipt | undefined): Readonly<Record<"RS-20d" | "8.14-3", AssertionOutcome>> {
+  const accepted = receipt?.provenance === "independent-authorized-capture" ? receipt : undefined;
+  const deleted = checkedTrial(accepted?.deleted, "deleted");
+  const left = checkedTrial(accepted?.leftQuery, "left_query");
+  const evidence = [...deleted.evidence, ...left.evidence];
+  const deletionAction = accepted?.deleted?.action;
+  const queryAction = accepted?.leftQuery?.action;
+  const comparable = !deletionAction || !queryAction ||
+    (matches(deletionAction, queryAction) && deletionAction.alias !== queryAction.alias);
+  let owner: AssertionOutcome;
+  if (comparable && (deleted.tombstone === false || left.tombstone === false)) {
+    owner = report(false, "A scoped owner tombstone contradicted the independently checked removal reason or its time members.", evidence);
+  } else if (comparable && deleted.tombstone === true && left.tombstone === true) {
+    owner = report(true, "The observed deletion and retained record leaving the query produced their separate owner tombstones.", evidence);
+  } else {
+    owner = { outcome: "not-run", reason: reason.control("resources.reviewReceipts.ownerRemoval",
+      "Matched owner query, live-store and tombstone readbacks of both removal reasons on the same build, owner scope and stream."),
+      evidence };
+  }
+
+  let permanence: AssertionOutcome;
+  if (deleted.omitted === false || deleted.live === true) {
+    permanence = report(false, "The accepted deletion left the same record visible in the unchanged query or in the authoritative live store.", deleted.evidence);
+  } else if (deleted.omitted === true && deleted.live === false && deleted.controlRetained) {
+    permanence = {
+      outcome: "not-run",
+      observedPass: true,
+      reason: reason.input(INPUT.statementList, "A separate owner or implementer signed commitment that the observed removal is permanent; a finite live-store readback does not establish permanence."),
+      evidence: deleted.evidence,
+    };
+  } else {
+    permanence = { outcome: "not-run", reason: reason.control("resources.reviewReceipts.ownerRemoval",
+      "The accepted owner delete and independently matched unchanged query and live-store readbacks of the same record, before considering a separate permanence commitment."),
+      evidence: deleted.evidence };
+  }
+  return { "RS-20d": owner, "8.14-3": permanence };
+}

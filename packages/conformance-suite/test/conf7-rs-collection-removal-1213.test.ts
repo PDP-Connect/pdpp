@@ -1,0 +1,135 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
+import type { ResourcesFamily } from "../src/harness/families/resources.ts";
+import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { FAMILY_CASES } from "../src/tests/family-registry.ts";
+
+const sha = (digit: string) => digit.repeat(64);
+const key = { build: "offline-fixture", sourceDigest: sha("1"), streamDigest: sha("2"), ownerScopeDigest: sha("3") };
+const clock = (alias: string, order: number) => ({ ...key, alias, order, complete: true });
+const minimum = sha("4");
+const request = sha("5");
+function arm(tag: string, order: number, state: "complete" | "not-complete") {
+  return {
+    owner: { ...clock(tag + "-owner", order), provenance: "owner-list-readback", liveCount: 0 },
+    declaration: { ...clock(tag + "-declaration", order + 1), provenance: "independent-collection-declaration", state },
+    approval: { ...clock(tag + "-approval", order + 2), provenance: "observed-authorization-approval",
+      minimumDigest: minimum, requestDigest: request, outcome: "issued", grantedMinimumDigest: minimum },
+  } as const;
+}
+const collection = { provenance: "independent-authorized-capture", before: arm("before", 1, "not-complete"),
+  after: arm("after", 4, "complete") } as const;
+const never = () => { throw new Error("offline receipt cases must not run target setup or network controls"); };
+const disposableTarget = { matches: never, open: never };
+async function minimumOutcome(receipt: unknown) {
+  const probe = FAMILY_CASES.authorization?.find(({ caseId }) =>
+    caseId === "6.15-18/minimum-independent-of-captured-collection-state");
+  assert.ok(probe);
+  const authorization = { minimumCollectionEvidence: receipt, beforeCase: never } as unknown as AuthorizationFamily;
+  const [row] = await runFamilyAssertions(probe, { families: { authorization }, disposableTarget });
+  assert.ok(row);
+  return row;
+}
+
+test("an independently empty stream gets the same minimum across completeness states", async () => {
+  assert.equal((await minimumOutcome(collection)).outcome, "pass");
+  assert.equal((await minimumOutcome(undefined)).outcome, "not-run");
+  const after = collection.after;
+  for (const invalid of [
+    { ...after, declaration: undefined },
+    { ...after, declaration: { ...after.declaration, alias: after.owner.alias } },
+    { ...after, owner: { ...after.owner, liveCount: 1 } },
+    { ...after, approval: { ...after.approval, minimumDigest: sha("a") } },
+  ]) assert.equal((await minimumOutcome({ ...collection, after: invalid })).outcome, "not-run");
+});
+
+test("an independently matched approval that changes the minimum fails", async () => {
+  const after = collection.after;
+  assert.equal((await minimumOutcome({ ...collection, after: {
+    ...after, approval: { ...after.approval, grantedMinimumDigest: sha("a") },
+  } })).outcome, "fail");
+});
+
+const record = sha("6"), control = sha("7"), instance = sha("8"), query = sha("9");
+function removal(cause: "deleted" | "left_query") {
+  const at = (leg: string, order: number) => ({ ...clock(cause + "-" + leg, order),
+    recordDigest: record, instanceDigest: instance, queryDigest: query, controlDigest: control });
+  return {
+    action: { ...at("action", 2), provenance: "independent-owner-change", cause, accepted: true },
+    before: { ...at("before", 1), provenance: "owner-query-readback", recordDigests: [record, control] },
+    after: { ...at("after", 3), provenance: "owner-query-readback", recordDigests: [control] },
+    store: { ...at("store", 4), provenance: "authoritative-live-store-readback",
+      recordDigests: cause === "deleted" ? [control] : [record, control] },
+    tombstones: { ...at("tombstones", 5), provenance: "ordinary-owner-tombstone-readback", rows: [
+      { object: "record", id: record, instance_id: instance, stream: key.streamDigest, deleted: true, removal: cause,
+        ...(cause === "deleted" ? { deleted_at: "2026-01-01T00:00:00Z", emitted_at: "2026-01-01T00:00:01Z" } : {}) },
+    ] },
+  } as const;
+}
+const captured = { provenance: "independent-authorized-capture", deleted: removal("deleted"),
+  leftQuery: removal("left_query") } as const;
+async function resourceOutcomes(receipt: unknown) {
+  const probe = FAMILY_CASES.resources?.find(({ caseId }) => caseId === "RS-20d/captured-owner-removal-reasons");
+  assert.ok(probe);
+  const resources = { reviewReceipts: { ownerRemoval: receipt }, beforeCase: never } as unknown as ResourcesFamily;
+  return Object.fromEntries((await runFamilyAssertions(probe, { families: { resources }, disposableTarget }))
+    .map((row) => [row.caseId.split("@").at(-1) ?? row.caseId, row] as const));
+}
+
+test("no saved owner removal receipt leaves each exact row without its required control", async () => {
+  const rows = await resourceOutcomes(undefined);
+  assert.deepEqual(Object.keys(rows), ["RS-20d", "8.14-3"]);
+  for (const id of ["RS-20d", "8.14-3"] as const) {
+    const row = rows[id];
+    assert.ok(row?.outcome === "not-run");
+    assert.equal(row.reason.code, "control:resources.reviewReceipts.ownerRemoval");
+  }
+  const owner = rows["RS-20d"];
+  const permanence = rows["8.14-3"];
+  assert.ok(owner?.outcome === "not-run" && permanence?.outcome === "not-run");
+  assert.match(owner.reason.text, /Matched owner query, live-store and tombstone readbacks/u);
+  assert.match(permanence.reason.text, /unchanged query and live-store readbacks of the same record/u);
+});
+
+test("captured owner tombstones decide both reasons, but observed deletion is not a permanence commitment", async () => {
+  const result = await resourceOutcomes(captured);
+  assert.equal(result["RS-20d"]?.outcome, "pass");
+  assert.equal(result["8.14-3"]?.outcome, "not-run");
+  assert.equal(result["8.14-3"] && "observedPass" in result["8.14-3"] && result["8.14-3"].observedPass, true);
+});
+
+test("query omission never proves store removal or a correct owner-tombstone reason", async () => {
+  const missing = await resourceOutcomes({ ...captured, deleted: { ...captured.deleted, store: undefined } });
+  const replay = await resourceOutcomes({ ...captured, deleted: { ...captured.deleted, store: {
+    ...captured.deleted.store, alias: captured.deleted.after.alias,
+  } } });
+  assert.equal(replay["8.14-3"]?.outcome, "not-run");
+  const foreign = Object.fromEntries(Object.entries(captured.leftQuery)
+    .map(([leg, value]) => [leg, { ...value, build: "another-build" }]));
+  assert.equal((await resourceOutcomes({ ...captured, leftQuery: foreign }))["RS-20d"]?.outcome, "not-run");
+  assert.equal(missing["RS-20d"]?.outcome, "not-run");
+  assert.equal(missing["8.14-3"]?.outcome, "not-run");
+  const finite = missing["8.14-3"];
+  assert.ok(finite && "evidence" in finite && finite.evidence?.some(({ observation }) => /omitted/u.test(observation)));
+  assert.notEqual(missing["8.14-3"] && "observedPass" in missing["8.14-3"] && missing["8.14-3"].observedPass, true);
+
+  const retained = await resourceOutcomes({ ...captured, deleted: { ...captured.deleted, store: {
+    ...captured.deleted.store, recordDigests: [record, control],
+  } } });
+  assert.equal(retained["8.14-3"]?.outcome, "fail");
+});
+
+test("a tombstone for the wrong record is foreign and matched wrong reason or deletion times fail", async () => {
+  const left = captured.leftQuery;
+  const row = left.tombstones.rows[0];
+  const withRow = (value: object) => resourceOutcomes({ ...captured, leftQuery: {
+    ...left, tombstones: { ...left.tombstones, rows: [value] },
+  } });
+  assert.equal((await withRow({ ...row, id: sha("a") }))["RS-20d"]?.outcome, "not-run");
+  assert.equal((await withRow({ ...row, removal: "deleted" }))["RS-20d"]?.outcome, "fail");
+  assert.equal((await withRow({ ...row, deleted_at: "2026-01-01T00:00:00Z" }))["RS-20d"]?.outcome, "fail");
+});
