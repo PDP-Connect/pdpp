@@ -6,6 +6,7 @@ import { established, needed } from "../harness/case-stop.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import { judgeSessionComparison } from "../harness/session-comparison-receipt.ts";
 import {
   dataOf,
   decodedListReply,
@@ -138,6 +139,20 @@ function cursorVerdict(outcomes: readonly AssertionOutcome[], captured: readonly
   }
   return verdict;
 }
+
+/** Already captured comparisons only; this case does not dispatch to the target. */
+export const SESSION_COMPARISON_CASE = defineCase("same-scope-session-comparison-receipts", ["4.4-2"], async (family) => {
+  const receipts = family.reviewReceipts?.sessionComparison;
+  const outcomes = (["client-grant", "owner-session"] as const).map((actor) => judgeSessionComparison(receipts?.[actor], actor));
+  if (outcomes.includes("fail")) {
+    const detail = "Token equality or ordering distinguished an out-of-scope change.";
+    return { outcome: "fail", detail, evidence: [{ source: "Independent same-scope comparisons", observation: detail }] };
+  }
+  if (outcomes.every((outcome) => outcome === "pass")) {
+    return { outcome: "pass", evidence: [{ source: "Independent same-scope comparisons", observation: "Populated and empty client and owner sessions did not distinguish the out-of-scope change in the sample." }] };
+  }
+  return { outcome: "not-run", reason: reason.control("reviewReceipts.sessionComparison", "Matched populated and zero-output comparisons for both exact effective scopes.") };
+});
 
 export const CURSOR_PRIVACY_CASE = defineCase(
   "opaque-cursors-dont-signal-hidden-changes",

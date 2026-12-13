@@ -4,7 +4,7 @@
 import { needed } from "../harness/case-stop.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
-import { CURSOR_PRIVACY_CASE } from "./resource-family-cursor-privacy.ts";
+import { CURSOR_PRIVACY_CASE, SESSION_COMPARISON_CASE } from "./resource-family-cursor-privacy.ts";
 import { OWNER_BLOB_SCOPE_CASE } from "./resource-family-owner-blob-scope.ts";
 import { PAGE_CONTEXT_CASE } from "./resource-family-page-context.ts";
 import { READ_GAP_CASES } from "./resource-family-read-gaps.ts";
@@ -29,6 +29,7 @@ const missingFixture: Readonly<Record<string, string>> = {
 export const RECORD_READ_CASES: readonly FamilyCase<"resources">[] = [
   ...READ_GAP_CASES,
   CURSOR_PRIVACY_CASE,
+  SESSION_COMPARISON_CASE,
   REFERENCE_SCOPE_CASE,
   OWNER_BLOB_SCOPE_CASE,
   ...SYNC_RETENTION_CASES,
