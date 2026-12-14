@@ -451,6 +451,13 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   };
   /** Independent signed-out client-wire intake for the exact original response, not a new probe or played step. */
   readonly realClientEntry?: (response: Response) => Promise<readonly RealClientEntryCapture[] | null>;
+  /**
+   * For a deployment whose advertised authorization endpoint serves no client GET: hands the client's own authorization
+   * request to the deployment's real client-facing entry (for Vana, its Account page, after the request is pushed there as an
+   * app does) and returns the exact signed-out GET it sent, with redirects not followed, and the unmodified answer. The
+   * answer is read by `realClientEntry`, so the observation stays the target's own, never a step the run plays.
+   */
+  readonly clientEntry?: (request: Request) => Promise<{ readonly request: Request; readonly response: Response } | null>;
   readonly privacyReport?: () => Promise<readonly AuthorizationPrivacyFinding[]>;
   readonly privacyStatusChannels?: AuthorizationPrivacyStatusInventory;
   /**

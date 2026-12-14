@@ -177,8 +177,8 @@ function observeExchange(
   exactRequest?: Request,
 ): Response {
   const exchange = played?.exchangeOf(response);
-  if (exactRequest && route === "authorization" && method === "GET" && exchange === undefined)
-    realEntryExchanges.set(response, { request: exactRequest, response });
+  if (exactRequest && route === "authorization" && method === "GET")
+    realEntryExchanges.set(response, { request: exactRequest, response, played: exchange !== undefined });
   const source = exchange ?? (method ? `OAuth ${route} endpoint (${method})` : "Authenticated owner decision response");
   const facts = [`HTTP ${response.status}`, ...redirectFacts(response, client)];
   const body = route === "owner decision" ? Promise.resolve([]) : jsonFacts(response);
@@ -210,30 +210,52 @@ function observeExchange(
 }
 
 
-/** For the opt-in AS-1 check only: the normal direct request we already made, and that same unplayed response. */
-const realEntryExchanges = new WeakMap<Response, { readonly request: Request; readonly response: Response }>();
+/** For the opt-in AS-1 check only: the client's ordinary authorization GET we already made and its response, played or not. */
+const realEntryExchanges = new WeakMap<
+  Response,
+  { readonly request: Request; readonly response: Response; readonly played: boolean }
+>();
 
 async function realClientEntryOutcome(
   family: AuthorizationFamily,
   controls: readonly Sent[]
 ): Promise<AssertionOutcome> {
-  const missing = (): AssertionOutcome => ({
+  /** Not run, naming the step the join stopped at, so an operator can tell a missing exchange from an unjudgeable one. */
+  const missing = (stoppedAt: string): AssertionOutcome => ({
     outcome: "not-run",
     reason: reason.fixture("real-signed-out-client-entry",
-      "A unique independently observed, unplayed authorization GET and exact response, with the signed-out surface and unchanged parameters of its real continuation."),
+      `A unique independently observed, unplayed authorization GET and exact response, with the signed-out surface and unchanged parameters of its real continuation. The join stopped at: ${stoppedAt}.`),
   });
   const direct = controls.filter(({ entry }) => !entry.viaPar);
   const [original] = direct;
-  if (direct.length !== 1 || !original || !family.realClientEntry) return missing();
-  const exchange = realEntryExchanges.get(original.response);
-  if (!exchange) return missing();
+  if (direct.length !== 1 || !original || !family.realClientEntry) return missing("the case's one direct control and the target's reader of a real client entry");
+  const asked = realEntryExchanges.get(original.response);
+  if (!asked) return missing("the client's authorization request was not recorded");
+  let exchange: { readonly request: Request; readonly response: Response } | undefined;
+  if (family.clientEntry) {
+    // The advertised endpoint serves no client GET, so the target hands the client's own request to the deployment's real
+    // entry and returns the exact GET it made and the answer it got, unplayed.
+    exchange = (await Promise.resolve().then(() => family.clientEntry?.(asked.request)).catch(() => null)) ?? undefined;
+    if (!exchange) return missing("the target handed the client's request to no real entry");
+    const sent = URL.parse(asked.request.url)?.searchParams.get("client_id");
+    if (sent === undefined || sent === null || URL.parse(exchange.request.url)?.searchParams.get("client_id") !== sent)
+      return missing("the real entry's GET does not name the client that made the request");
+  } else if (!asked.played) {
+    exchange = asked;
+  }
+  if (!exchange) return missing("the client's GET was a step the target played");
   const expected = await clientEntryExpected(exchange.request, exchange.response);
-  if (!expected) return missing();
+  if (!expected) return missing("the request or response is not an exact manual GET with a readable bounded body");
   const captured = await Promise.resolve().then(() => family.realClientEntry?.(exchange.response)).catch(() => null);
   const verdict = judgeRealClientEntry(expected, captured ?? null);
   if (verdict === "qualified") return observed("Captured ordinary signed-out authorization entry", true,
     "The real entry reached sign-in or the authorization page and preserved the actual client parameters without exposing data or parameters.", "");
-  if (verdict === "unjoined" || verdict === "ambiguous" || verdict === "incomplete") return missing();
+  if (verdict === "unjoined" || verdict === "ambiguous" || verdict === "incomplete") {
+    const row = captured?.length === 1 ? captured[0] : undefined;
+    return missing(`the target's capture was judged ${verdict}${row
+      ? ` (HTTP ${row.status}, surface ${row.surface}, parameters ${row.parametersExposure}, data ${row.dataExposure}, continuation ${row.continuation ? "present" : "absent"})`
+      : captured ? ` (${captured.length} rows)` : " (no rows)"}`);
+  }
   const problems = {
     "entry-error": "The exact client-reachable entry answered with an error.",
     "data-exposed": "The exact signed-out entry response exposed data.",
