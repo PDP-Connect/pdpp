@@ -334,7 +334,8 @@ export function ownerLifecycleRoutes(
       }
       ownerAnswer(response, 200, { grants: rows });
     } else if (method === "POST" && ["ending", "end-at-api"].includes(route)) {
-      submit(scope, body, response, route);
+      // A disconnect names every grant of the client that still needs a choice; one that already has its disposition does not.
+      submit(id ? scope : scope.filter(({ disposition }) => !disposition), body, response, route);
     } else if (method === "POST" && route === "erase" && id) {
       const timing = object(body)?.timing === "at-end" ? "at-end" : "now";
       const instruction =

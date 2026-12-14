@@ -396,18 +396,22 @@ const noDefault = ownerCase(
   "owner-ending-requires-per-grant-choices",
   ["7.15-9b", "AS-41a", "P1-2"],
   async (fixture, query) => {
-    const first = await issue(fixture);
-    const second = await issue(fixture, { accessMode: "single_use" });
-    needOwnerEvidence(
-      successfulRead(await fixture.ownerHistory.read(second)),
-      reason.fixture(
-        "single-use-grant-with-successful-read",
-        "A single-use grant with a successful resource disclosure"
-      )
-    );
-    // The window closing is not what the choices depend on; a deployment that cannot wait for it is judged without it.
-    await closeWindow(fixture, second.tokenExpiresAt + MINUTE);
-    const scope = { clientId: first.clientId };
+    // Every surface is judged on grants of its own: a surface that confirms ends them, so a later surface judged on the
+    // same grants would be confirmed on grants already ended and its positive control would show nothing.
+    const pair = async () => {
+      const first = await issue(fixture);
+      const second = await issue(fixture, { accessMode: "single_use" });
+      needOwnerEvidence(
+        successfulRead(await fixture.ownerHistory.read(second)),
+        reason.fixture(
+          "single-use-grant-with-successful-read",
+          "A single-use grant with a successful resource disclosure"
+        )
+      );
+      // The window closing is not what the choices depend on; a deployment that cannot wait for it is judged without it.
+      await closeWindow(fixture, second.tokenExpiresAt + MINUTE);
+      return { first, second };
+    };
     const entryPoints = needOwnerEvidence(
       fixture.ownerHistory.endingSurfaces.length > 0 && fixture.ownerHistory.endingSurfaces,
       reason.control(
@@ -426,30 +430,23 @@ const noDefault = ownerCase(
       entryPoints.every(
         (surface) => surface.id && listed.some(({ id, kind }) => id === surface.id && kind === surface.kind)
       );
-    const complete = { [first.grantId]: "keep", [second.grantId]: "keep" } as const;
     // Deliberately invalid input. The adapter must forward it unchanged to the owner interface.
     const invalid = "invalid-disposition" as LifecycleDisposition;
-    const candidates = [{}, { [first.grantId]: "keep" }, { ...complete, [second.grantId]: invalid }] as const;
-    type Attempts = readonly { refusal: PdppResponse; after: readonly [PdppResponse, PdppResponse] }[];
-    const probes: Array<{
-      surface: OwnerEndingSurface;
-      baseline: readonly [PdppResponse, PdppResponse];
-      attempts: Attempts;
-    }> = [];
+    const decisions: Array<{ kind: OwnerEndingSurface["kind"]; decided: ReturnType<typeof observed> }> = [];
     for (const surface of entryPoints) {
-      // biome-ignore lint/performance/noAwaitInLoops: sample the baseline before this surface's actions.
+      // biome-ignore lint/performance/noAwaitInLoops: each surface is judged on grants of its own, one after another.
+      const { first, second } = await pair();
+      const scope = { clientId: first.clientId };
+      const complete = { [first.grantId]: "keep", [second.grantId]: "keep" } as const;
+      const candidates = [{}, { [first.grantId]: "keep" }, { ...complete, [second.grantId]: invalid }] as const;
       const baseline = await Promise.all([query(first), query(second)]);
-      const attempts: Attempts[number][] = [];
+      const attempts: { refusal: PdppResponse; after: readonly [PdppResponse, PdppResponse] }[] = [];
       for (const candidate of candidates) {
         // biome-ignore lint/performance/noAwaitInLoops: inspect the state immediately after each owner action.
         const refusal = await surface.submit(scope, candidate);
         const after = await Promise.all([query(first), query(second)]);
         attempts.push({ refusal, after });
       }
-      probes.push({ surface, baseline, attempts });
-    }
-    const decisions: Array<{ kind: OwnerEndingSurface["kind"]; decided: ReturnType<typeof observed> }> = [];
-    for (const { surface, baseline, attempts } of probes) {
       const rejected = attempts.every(
         ({ refusal, after }) =>
           [400, 409, 422].includes(refusal.status) &&
@@ -467,7 +464,6 @@ const noDefault = ownerCase(
           })
       );
       // The submission that fills every choice uses the same scope and entry point as the rejection.
-      // biome-ignore lint/performance/noAwaitInLoops: full-scope confirmations enter the shared history in order.
       const confirmed = await surface.submit(scope, complete);
       const ended = await Promise.all([query(first), query(second)]);
       const decided = observed(
@@ -498,9 +494,10 @@ const noDefault = ownerCase(
         all,
         observed(true, "The captured deployment inventory names every exercised owner-ending interface", [inventory]),
       ]);
-    } else if (inventory && all.outcome !== "fail") {
-      // Core 1576 binds every interface that ends a grant; an inventory the deployment does not serve does not make
-      // the interfaces that were exercised unjudgeable, so only a served, incomplete inventory withholds the verdict.
+    } else if (all.outcome !== "fail") {
+      // Core 1576 binds every interface that ends a grant. The exercised interfaces are the deployment's own list, so
+      // without a served inventory that matches them exactly nothing shows the list is complete: a screen the adapter
+      // left out could apply a default unseen. A missing, unbound, partial or duplicated inventory withholds the verdict.
       every = {
         outcome: "not-run",
         reason: reason.fixture(
