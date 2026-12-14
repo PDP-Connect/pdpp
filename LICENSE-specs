@@ -12,10 +12,13 @@ Concretely, it applies to:
 - Every root protocol specification file matching `spec-*.md`, namely:
   - `spec-core.md`
   - `spec-collection-profile.md`
+  - `spec-access-extension.md`
+  - `spec-mcp-profile.md`
   - `spec-architecture.md`
   - `spec-auth-design.md`
   - `spec-change-tracking.md`
   - `spec-connector-ecosystem.md`
+  - `spec-discovery-and-trust.md`
   - `spec-data-query-api.md`
   - `spec-reference-implementation-examples.md`
 - The mirrored protocol-specification pages published under
