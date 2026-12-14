@@ -46,11 +46,27 @@ export interface LookupOrderLeg {
   };
 }
 
+/**
+ * An ordinary client selection that names two instances for one stream, refused before any grant exists. Core 2336 makes
+ * `instance_id` required on a single-record read only "when the grant lists more than one handle", and Core 1398 says
+ * multiple handles authorize fan-in "only when explicitly listed": fan-in is something a request may ask for, not something
+ * every authorization server must grant. A refused selection leaves no client query context that covers two instances, so
+ * the client half of the 8.13-3 condition never arises on that server. The owner half is judged on its own leg.
+ */
+export interface ClientFanInRefusal {
+  readonly buildAlias: string;
+  readonly requestAlias: string;
+  /** The status and error code of the answer to the selection; an answer that is not a 4xx refusal does not count. */
+  readonly status: number;
+  readonly code: string;
+}
+
 export interface LookupOrderCapture {
   readonly provenance: "independent-authorized-capture";
   readonly buildAlias: string;
   readonly fixtureAlias: string;
   readonly legs: readonly LookupOrderLeg[];
+  readonly clientFanInRefusal?: ClientFanInRefusal;
 }
 
 export const LOOKUP_GROUPS = {
@@ -93,6 +109,18 @@ function matchingLeg(capture: LookupOrderCapture, category: LookupCategory): Loo
   return leg;
 }
 
+function refusesClientFanIn(capture: LookupOrderCapture): boolean {
+  const refusal = capture.clientFanInRefusal;
+  return (
+    refusal !== undefined &&
+    refusal.buildAlias === capture.buildAlias &&
+    Boolean(refusal.requestAlias) &&
+    Boolean(refusal.code) &&
+    refusal.status >= 400 &&
+    refusal.status < 500
+  );
+}
+
 function completeControl(leg: LookupOrderLeg, capture: LookupOrderCapture): boolean {
   const { control, trace } = leg;
   return (
@@ -125,7 +153,14 @@ export function judgeFirstLookupOrder(
   ) {
     return { outcome: "not-run", reason: need };
   }
-  const seen = [...new Set(categories)].map((category) => matchingLeg(capture, category));
+  // A client selector leg that cannot exist because the product refuses the two-handle grant it needs is not a gap.
+  const waived = (category: LookupCategory) =>
+    category === "client-detail-missing-instance" && matchingLeg(capture, category) === undefined && refusesClientFanIn(capture);
+  const required = [...new Set(categories)].filter((category) => !waived(category));
+  if (required.length === 0) {
+    return { outcome: "not-run", reason: need };
+  }
+  const seen = required.map((category) => matchingLeg(capture, category));
   const requestAliases = capture.legs
     .flatMap((leg) => [leg?.refusal?.requestAlias, leg?.control?.requestAlias])
     .filter((alias) => Boolean(alias));
@@ -145,7 +180,12 @@ export function judgeFirstLookupOrder(
   if (ambiguousAliases.size === 0 && seen.every((leg) => leg && completeControl(leg, capture))) {
     return {
       outcome: "pass",
-      evidence: [{ source, observation: "The matched traces show refusal before lookup in every requested category." }],
+      evidence: [
+        { source, observation: "The matched traces show refusal before lookup in every requested category." },
+        ...(required.length < new Set(categories).size
+          ? [{ source, observation: "The client selector leg does not apply: the server refused a client selection naming two instances, so no client grant lists more than one handle." }]
+          : []),
+      ],
     };
   }
   return { outcome: "not-run", reason: need };

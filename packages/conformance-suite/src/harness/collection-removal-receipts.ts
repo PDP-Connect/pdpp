@@ -95,10 +95,24 @@ interface RemovalTrial {
   };
 }
 
+/**
+ * The owner's own stream metadata, read back with the owner credential: the fields it declares a range filter for.
+ * Core 354 says `left_query` is for a record that still exists but no longer passes the owner's query context, "for
+ * example a range filter"; Core 2241 allows owner range filters only for fields the stream declares, and Core 2588 makes
+ * owner-token filter behavior optional. A stream that declares none gives the owner no way to move a record out of its
+ * query, so a `left_query` trial cannot be arranged on it. That is a fact about the product's declared surface, read here,
+ * and it is not a pass for the `left_query` half.
+ */
+interface OwnerQueryNarrowing extends Observation {
+  readonly provenance: "owner-stream-metadata-readback";
+  readonly rangeFilterFields: readonly string[];
+}
+
 export interface OwnerRemovalReceipt {
   readonly provenance: "independent-authorized-capture";
   readonly deleted?: RemovalTrial;
   readonly leftQuery?: RemovalTrial;
+  readonly ownerQueryNarrowing?: OwnerQueryNarrowing;
 }
 
 const digest = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
@@ -283,6 +297,18 @@ function checkedTrial(trial: RemovalTrial | undefined, cause: RemovalReason): Ch
   return { ...partial, tombstone };
 }
 
+/** True when the owner's stream metadata, read in the same fixture binding after the deletion trial, declares no range filter. */
+function leftQueryNotArrangeable(receipt: OwnerRemovalReceipt | undefined): boolean {
+  const action = receipt?.deleted?.action;
+  const narrowing = receipt?.ownerQueryNarrowing;
+  const trial = receipt?.deleted;
+  if (!action || !narrowing || narrowing.provenance !== "owner-stream-metadata-readback" ||
+      !Array.isArray(narrowing.rangeFilterFields) || narrowing.rangeFilterFields.length !== 0 ||
+      !matches(action, narrowing) || narrowing.order <= action.order) return false;
+  const used = [trial?.action, trial?.before, trial?.after, trial?.store, trial?.tombstones].flatMap((row) => captured(row) ? [row] : []);
+  return unique([...used, narrowing]);
+}
+
 export function judgeOwnerRemoval(receipt: OwnerRemovalReceipt | undefined): Readonly<Record<"RS-20d" | "8.14-3", AssertionOutcome>> {
   const accepted = receipt?.provenance === "independent-authorized-capture" ? receipt : undefined;
   const deleted = checkedTrial(accepted?.deleted, "deleted");
@@ -294,6 +320,16 @@ export function judgeOwnerRemoval(receipt: OwnerRemovalReceipt | undefined): Rea
     owner = report(false, "A scoped owner tombstone contradicted the independently checked removal reason or its time members.", evidence);
   } else if (comparable && deleted.tombstone === true && left.tombstone === true) {
     owner = report(true, "The observed deletion and retained record leaving the query produced their separate owner tombstones.", evidence);
+  } else if (deleted.tombstone === true && left.tombstone === undefined && accepted?.leftQuery === undefined &&
+      leftQueryNotArrangeable(accepted)) {
+    // The deletion tombstone is observed and passed. The `left_query` half cannot be arranged where the owner's own
+    // metadata declares no range filter; what remains is the implementer's statement (see OwnerQueryNarrowing).
+    owner = {
+      outcome: "not-run",
+      observedPass: true,
+      reason: reason.input(INPUT.statementList, "That a record leaving an owner query is served as a left_query tombstone without deletion times. The owner stream metadata declares no range filter, so the case could not move a record out of an owner query."),
+      evidence: [...evidence, { source: "Owner stream metadata readback", observation: "The owner's stream metadata declared no range filter, so no owner query could be narrowed to move a record out of it." }],
+    };
   } else {
     owner = { outcome: "not-run", reason: reason.control("resources.reviewReceipts.ownerRemoval",
       "Matched owner query, live-store and tombstone readbacks of both removal reasons on one exact fixture binding, with independent observations for each reason."),
