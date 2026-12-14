@@ -372,6 +372,7 @@ function containsText(structure: unknown, text: string): boolean {
 }
 
 const OBSERVED_CORRELATION = "<observed correlation>";
+const HTTP_DATE = /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/u;
 
 export function privacyHeaders(
   transcript: Pick<AuthorizationPrivacyTranscript, "headers" | "responseCorrelation">
@@ -381,7 +382,9 @@ export function privacyHeaders(
     Object.entries(transcript.headers).map(([name, value]) => {
       const key = name.toLowerCase();
       if (
-        (key === "date" && value === correlation?.date) ||
+        // The Date header is the answering server's own clock. Two receipts sent a moment apart can straddle a second, so
+        // a well-formed HTTP date never separates two receipts; any other Date value is compared as sent.
+        (key === "date" && (value === correlation?.date || HTTP_DATE.test(value))) ||
         (key === "request-id" && value === correlation?.requestId)
       ) {
         return [key, OBSERVED_CORRELATION];
