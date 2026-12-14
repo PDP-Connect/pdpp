@@ -154,15 +154,12 @@ function assertPermanenceStillNeedsStatement(row: AssertionResult | undefined): 
   assert.ok(row.evidence?.some(({ source }) => source === "Independent live-store readback"));
 }
 
-test("a passed deletion plus independent no-range metadata leaves only the left-query statement", async () => {
+test("a passed deletion plus independent no-sync-range capture passes, and the left-query half does not apply", async () => {
   const rows = await resourceOutcomes(deletionWithNarrowing);
   const owner = rows["RS-20d"];
-  assert.ok(owner?.outcome === "not-run");
-  assert.ok("observedPass" in owner && owner.observedPass === true);
-  assert.equal(owner.reason.code, "input:statement-list");
-  assert.match(owner.reason.text, /left_query/u);
+  assert.equal(owner?.outcome, "pass");
   assert.ok(owner.evidence?.some(({ source, observation }) =>
-    source === "Owner stream metadata readback" && /declared no range filter/u.test(observation)));
+    source === "Owner stream metadata readback" && /no range filter in a sync read/u.test(observation)));
   assertPermanenceStillNeedsStatement(rows["8.14-3"]);
 });
 
@@ -233,9 +230,7 @@ test("owner removal uses the measured family without a match and only the dispos
       },
     },
   });
-  assert.ok(isolatedOwner?.outcome === "not-run");
-  assert.ok("observedPass" in isolatedOwner && isolatedOwner.observedPass === true);
-  assert.equal(isolatedOwner.reason.code, "input:statement-list");
+  assert.equal(isolatedOwner?.outcome, "pass");
   assert.deepEqual(events, ["match", "open", "arrange", "disposable", "close"]);
 });
 
