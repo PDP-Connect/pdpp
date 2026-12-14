@@ -83,11 +83,13 @@ export const SECURITY_ENDING_CONDITION: CoreCondition = {
   condition: "The AS MAY also end a grant for a security reason",
 };
 
-/** Core 1572 for the ending-paths duty that follows a security ending: it binds when the AS ends a grant the owner did not ask to end. */
-export const SECURITY_ENDING_OWNER_DISPLAY_CONDITION: CoreCondition = {
-  coreLine: 1572,
-  condition: "The AS ends a grant that the owner did not ask to end",
-};
+/**
+ * Why a declared-absent security ending leaves its records Not run. No request starts or refuses an AS-initiated
+ * security ending, so the captured document is the deployment's declaration, not something the run observed; a record
+ * is Not applicable only on what the run saw.
+ */
+export const SECURITY_ENDING_DECLARED_NOT_OBSERVED =
+  "An AS-initiated security ending to observe (Core 2777): the deployment declares it never ends a grant for a security reason, and a declaration is not an observation, so the duties that follow such an ending (1572, 2673 P7) stay unobserved.";
 
 /** What a captured security-ending declaration decides, shared by every case whose duty follows an AS-initiated ending. */
 export type SecurityEndingDecision =

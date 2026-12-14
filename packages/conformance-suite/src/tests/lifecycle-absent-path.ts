@@ -267,3 +267,32 @@ export async function packagesAbsentPath(
     },
   };
 }
+
+/**
+ * What the AS itself answers to a request for a package, and what its metadata offers, in words for a Not run reason. Core
+ * 1333: an AS with no companion credential that covers several grants must refuse a request with more than one data-access
+ * element as `invalid_authorization_details`, so a refusal is the answer such an AS gives. It shows that an authorization
+ * request creates no credential that covers several grants. It does not show that the AS issues or refreshes none by
+ * another route, so it settles no record whose condition is that such a credential exists: only a signed declaration, or
+ * a fixture that issues a package, does.
+ */
+export async function packageRequestObservation(fixture: LifecycleFixture): Promise<string> {
+  const reply = await fixture.packageRequestReply?.();
+  let answered = "No answer to a request naming two data-access details was captured.";
+  if (reply) {
+    const { error } = object(reply.body);
+    const refused = reply.status >= 400 && reply.status < 500 && error === "invalid_authorization_details";
+    answered = refused
+      ? `A request naming two data-access details was refused with HTTP ${reply.status} invalid_authorization_details, the answer Core 1333 requires of an AS with no companion credential.`
+      : `A request naming two data-access details was answered HTTP ${reply.status}${typeof error === "string" ? ` ${redactCredentials(error)}` : ""}.`;
+  }
+  const metadata = await request(fixture.metadataUrl, fixture.metadataUrl);
+  let advertised = `The AS metadata was not read (HTTP ${metadata.status}).`;
+  if (metadata.status === 200) {
+    advertised =
+      typeof object(metadata.json).pdpp_package_disconnect_endpoint === "string"
+        ? "The AS metadata advertises pdpp_package_disconnect_endpoint."
+        : "The AS metadata advertises no pdpp_package_disconnect_endpoint.";
+  }
+  return `${answered} ${advertised} That shows how an authorization request is answered; it does not show that the AS issues or refreshes no credential that covers several grants by another route.`;
+}

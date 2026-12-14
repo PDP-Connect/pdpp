@@ -486,6 +486,12 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   /** Start the authenticated owner interaction through the adapter's isolated fixture. */
   readonly review?: (location: string, choice?: AuthorizationOwnerChoice) => Promise<AuthorizationReview | null>;
   /**
+   * Plain words, for the report, on how the owner's step for the request at this location was made when it was not made
+   * on the owner's own surface (for example: the choice was sent to the deployment's own endpoint because its page does not
+   * offer it). Undefined when the owner's surface carried it. Read after `review` answers or refuses for that location.
+   */
+  readonly ownerStepNote?: (location: string) => string | undefined;
+  /**
    * Independent review of the exact disclosure captured from the owner's pre-confirmation view.
    * Return true when the copy states all of Core 1530's effects for this option, false for an
    * observed omission or contradiction, or null when the full view or its meaning could not be reviewed.

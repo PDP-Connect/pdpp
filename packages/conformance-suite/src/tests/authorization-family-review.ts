@@ -35,6 +35,7 @@ import {
   entryArms,
   entryPointsOf,
   exchangeEvidence,
+  isRedirectStatus,
   oauth,
   observed,
   record,
@@ -182,7 +183,7 @@ function closedRulesVerdict(verdict: AssertionOutcome): AssertionOutcome {
   return verdict;
 }
 
-async function capture(family: AuthorizationFamily, response: Response, normalize?: "par" | "interaction") {
+export async function capture(family: AuthorizationFamily, response: Response, normalize?: "par" | "interaction") {
   // Raw as the product sent it. Per-request members are found by comparing a same-owner repeat (see `exchangeMask`),
   // never from a label the adapter supplies.
   const headers: Record<string, string> = Object.fromEntries(response.headers);
@@ -194,10 +195,13 @@ async function capture(family: AuthorizationFamily, response: Response, normaliz
     }
   }
   if (normalize === "interaction" && headers.location) {
-    const location = new URL(headers.location);
-    if (location.searchParams.has("request")) {
+    // A Location may be relative (RFC 9110 section 10.2.2): Account's sign-in redirect is. It is read against the
+    // answering URL and kept in the form the product sent it.
+    const sent = headers.location;
+    const location = URL.parse(sent, response.url || "http://interaction.invalid/");
+    if (location?.searchParams.has("request")) {
       location.searchParams.set("request", "<interaction>");
-      headers.location = location.href;
+      headers.location = URL.canParse(sent) ? location.href : `${location.pathname}${location.search}${location.hash}`;
     }
   }
   return { headers, body, status: response.status };
@@ -867,6 +871,31 @@ function unlimitedRetentionWording(rows: ReviewRows) {
 // invalid binding was refused. RFC 6749 section 4.1.2.1 has the AS tell the owner of an invalid redirect URI
 // itself, so a plain client-error page that carries no redirect, code or token is the terminal refusal; a 2xx
 // page may be the sign-in step that redirects later, which only the owner's final answer can settle.
+/**
+ * The owner's own open of a pushed request whose callback is not registered: the server refusing it with a client error
+ * is "refused", a review shown for it "reviewed"; anything else (no owner interaction available, a sign-in that did not
+ * finish) says nothing.
+ */
+async function openedByOwner(
+  family: Parameters<typeof reviewFrom>[0],
+  response: Response
+): Promise<"refused" | "reviewed" | undefined> {
+  try {
+    await reviewFrom(family, response);
+    return "reviewed";
+  } catch (error) {
+    // A client error that names the request as invalid. A sign-in demand, a timeout, a rate limit or the owner-ineligible
+    // refusal (access_denied) says nothing about the callback.
+    return error instanceof ProductAnswer &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      ![401, 408, 429].includes(error.status) &&
+      error.errorCode !== "access_denied"
+      ? "refused"
+      : undefined;
+  }
+}
+
 async function terminalCallbackRefusal(response: Response): Promise<boolean> {
   if (
     response.status < 400 ||
@@ -2795,6 +2824,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       Array.isArray(metadata.prompt_values_supported) && metadata.prompt_values_supported.includes("none");
     let matchedEntries = true;
     let unproven = false;
+    const entryAnswers: string[] = [];
     for (const entry of entries) {
       // biome-ignore lint/performance/noAwaitInLoops: The paired exchanges share one owner fixture.
       const { first: trial, mask } = await decidingRun(() => controlPair(family, entry, matchDetail));
@@ -2802,9 +2832,20 @@ export const AUTHORIZATION_REVIEW_CASES = [
         comparison(family, "no-instance", entry, matchDetail, false, undefined, true)
       );
       unproven ||= !mask.stable;
+      // What the entry answered at each step, for the owner whose state is ordinary and for the one with no eligible
+      // instance: the reason a mismatch is reported names these, so a failure is read from the replies.
+      const steps = (pre: typeof trial.pre) =>
+        `PAR ${pre.receipt?.status ?? "-"}, open ${pre.prior.status}${pre.prior.headers.location ? ` -> ${pre.prior.headers.location.slice(0, 60)}` : ""}, reopen ${pre.consumed?.status ?? "-"}`;
+      entryAnswers.push(`${entry}: ordinary owner ${steps(trial.pre)}; no eligible instance ${steps(ineligible.pre)}`);
+      // The rule is equivalence across owner states (Core 1236: "equivalent pre-authentication status, response structure,
+      // redirects, headers, and transaction-state behavior"), which `samePre` compares for every step, the reopen
+      // included. What it needs besides is an entry that sends the owner on: any redirect status (RFC 9110 section 15.4;
+      // Account's sign-in page answers 307), and for PAR the 201 the pushed-request binding requires. Core states no
+      // single-use rule for a request URI, so a reopen answering 400 is not required: an owner who reloads the page
+      // before deciding must still be sent on.
       matchedEntries &&=
-        trial.pre.prior.status === 302 &&
-        (entry === "direct" || (trial.pre.receipt?.status === 201 && trial.pre.consumed?.status === 400)) &&
+        isRedirectStatus(trial.pre.prior.status) &&
+        (entry === "direct" || trial.pre.receipt?.status === 201) &&
         samePre(mask, trial, ineligible);
     }
     const setEligibility = requiredObservation(
@@ -2875,7 +2916,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       source,
       matchedEntries,
       "The ordinary entries matched.",
-      "Protected state changed an ordinary entry exchange."
+      `Protected state changed an ordinary entry exchange, or an entry answered other than expected (${entryAnswers.join("; ")}).`
     );
     const promptSupported = declaresNoninteractive || noninteractive.some(({ interaction }) => interaction);
     // Core 1236 binds "every supported entry point"; prompt=none is not required (metadata publishes no
@@ -2899,8 +2940,30 @@ export const AUTHORIZATION_REVIEW_CASES = [
           "The authorization endpoint (the supported entry point; no prompt=none is published) answered identically across owner states and deferred owner-dependent resolution to authenticated review.",
           "Protected owner state changed what the client saw at a supported entry point."
         );
+    // An entry that sends the owner to sign in first (Vana Account) cannot show the refusal before sign-in, and Core 1220
+    // lets the AS validate the binding later: the owner's own open of the request is the first place the refusal can be
+    // seen. Open it as the owner would. The server refusing it (a client error) with nothing released to the callback is
+    // the terminal refusal; a review shown for a callback the client never registered is not.
+    const ownerOpened =
+      usedInvalidCallback || rejectedOnServer || !redirect
+        ? undefined
+        : await openedByOwner(family, callbackRejected);
     const bindingVerdict =
-      usedInvalidCallback || rejectedOnServer
+      ownerOpened === "reviewed"
+        ? observed(
+            source,
+            false,
+            "",
+            "The owner was shown a review for a request whose callback the client never registered."
+          )
+        : ownerOpened === "refused"
+          ? observed(
+              source,
+              true,
+              "The owner's open of the request was refused by the server and nothing was released to the callback.",
+              ""
+            )
+          : usedInvalidCallback || rejectedOnServer
         ? observed(
             source,
             !usedInvalidCallback,

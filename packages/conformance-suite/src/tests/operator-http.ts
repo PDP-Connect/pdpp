@@ -74,11 +74,14 @@ function operatorCase(
   };
 }
 
+/** The loopback interface by address, and by the name RFC 6761 section 6.3 reserves for it (a browser sends that name as its origin). */
+const LOOPBACK_HOSTS: readonly string[] = ["127.0.0.1", "[::1]", "localhost"];
+
 function loopback(value?: string): URL | undefined {
   const url = value && URL.parse(value);
   return url &&
     (url.protocol === "http:" || url.protocol === "https:") &&
-    ["127.0.0.1", "[::1]"].includes(url.hostname) &&
+    LOOPBACK_HOSTS.includes(url.hostname) &&
     !(url.username || url.password || url.search || url.hash)
     ? url
     : undefined;

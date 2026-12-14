@@ -272,32 +272,28 @@ async function changeAndRead(
   }
 }
 
+/**
+ * RS-3a, S10-token-security-1 and S10-token-security-2 are Core duties of a separated deployment (2581, 2730). They are
+ * their own case so that the target's `separated-topology` declaration can close exactly them: the signing check refuses a
+ * test that also cites RS-3b, which Core states for the co-located deployment.
+ */
 const authority = defineCase(
   "separated-reads-use-the-authenticated-answer-once",
-  ["RS-3a", "S10-token-security-1", "S10-token-security-2", "RS-3b"],
+  ["RS-3a", "S10-token-security-1", "S10-token-security-2"],
   async (family, context) => {
     const colocated = topologyEvidence(context, "co-located");
-    const manifest = topologyEvidence(context, "separated");
     if (!family.openSeparatedResources && family.resourceTopology !== "separated" && colocated) {
       return {
         byRecord: {
           "RS-3a": observedConditionAbsent("RS-3a", colocated),
           "S10-token-security-1": observedConditionAbsent("S10-token-security-1", colocated),
           "S10-token-security-2": observedConditionAbsent("S10-token-security-2", colocated),
-          "RS-3b": takesLocalRoute(family)
-            ? await localEquivalentUse(family)
-            : missing("Target exposes no correlated local-equivalent lookup and resource reply."),
         },
       };
     }
-    const missingLocal = missing(
-      `${OPEN} A role manifest or verified metadata showing separation, or correlated AS and RS captures on distinct origins, would decide applicability of the local-equivalent duty.`
-    );
-    const manifestOutcome =
-      manifest && family.resourceTopology !== "co-located" ? observedConditionAbsent("RS-3b", manifest) : missingLocal;
     try {
-      const { outcomes, separated } = await separatedAuthority(family, await open(family));
-      return { byRecord: { ...outcomes, "RS-3b": separated ?? manifestOutcome } };
+      const { outcomes } = await separatedAuthority(family, await open(family));
+      return { byRecord: outcomes };
     } catch (error) {
       if (!isStop(error)) {
         throw error;
@@ -307,19 +303,14 @@ const authority = defineCase(
           "RS-3a": missing(error.message),
           "S10-token-security-1": missing(error.message),
           "S10-token-security-2": missing(error.message),
-          "RS-3b": manifestOutcome,
         },
       };
     }
   }
 );
 
-async function separatedAuthority(family: ResourcesFamily, facet: Facet) {
-  const seen = phase("Authenticated RFC 7662 lookup for a fresh bearer");
-  const once = phase("Complete AS lookup capture for a normal and a restricted detail read");
-  const issued = await recordGrant(family);
-  const control = await read(family, facet, seen, issued.token);
-  const { calls } = control;
+/** The protected read and its authenticated AS lookup on distinct origins: the separated arrangement RS-3b's condition excludes. */
+function onDistinctOrigins(family: ResourcesFamily, calls: readonly ResourceIntrospectionCall[]): AssertionOutcome | undefined {
   const rsOrigin = URL.parse(family.queryBase)?.origin;
   const split = calls.some((call) => {
     const asOrigin = URL.parse(call.request.url)?.origin;
@@ -332,7 +323,7 @@ async function separatedAuthority(family: ResourcesFamily, facet: Facet) {
       authenticated(call)
     );
   });
-  const separated = split
+  return split
     ? observedConditionAbsent("RS-3b", [
         {
           source: "Correlated Core HTTP resource and authenticated introspection exchange",
@@ -340,6 +331,52 @@ async function separatedAuthority(family: ResourcesFamily, facet: Facet) {
         },
       ])
     : undefined;
+}
+
+/**
+ * RS-3b: "A co-located deployment may use a local equivalent." A target with no separated boundary is judged on the
+ * local equivalent once its co-location is shown (a manifest, or the measured absence of any outbound connection); a
+ * separated target keeps the condition Not applicable only on what shows separation.
+ */
+const colocatedEquivalent = defineCase("co-located-reads-use-a-local-equivalent", ["RS-3b"], async (family, context) => {
+  if (!family.openSeparatedResources && family.resourceTopology !== "separated") {
+    const shown = takesLocalRoute(family)
+      ? (topologyEvidence(context, "co-located") ?? (await measuredCoLocation(family)))
+      : undefined;
+    return {
+      byRecord: {
+        "RS-3b":
+          shown && takesLocalRoute(family)
+            ? await localEquivalentUse(family)
+            : missing("Target exposes no correlated local-equivalent lookup and resource reply."),
+      },
+    };
+  }
+  const manifest = topologyEvidence(context, "separated");
+  const missingLocal = missing(
+    `${OPEN} A role manifest or verified metadata showing separation, or correlated AS and RS captures on distinct origins, would decide applicability of the local-equivalent duty.`
+  );
+  const manifestOutcome =
+    manifest && family.resourceTopology !== "co-located" ? observedConditionAbsent("RS-3b", manifest) : missingLocal;
+  try {
+    const facet = await open(family);
+    const issued = await recordGrant(family);
+    const control = await read(family, facet, phase("Authenticated RFC 7662 lookup for a fresh bearer"), issued.token);
+    return { byRecord: { "RS-3b": onDistinctOrigins(family, control.calls) ?? manifestOutcome } };
+  } catch (error) {
+    if (!isStop(error)) {
+      throw error;
+    }
+    return { byRecord: { "RS-3b": manifestOutcome } };
+  }
+});
+
+async function separatedAuthority(family: ResourcesFamily, facet: Facet) {
+  const seen = phase("Authenticated RFC 7662 lookup for a fresh bearer");
+  const once = phase("Complete AS lookup capture for a normal and a restricted detail read");
+  const issued = await recordGrant(family);
+  const control = await read(family, facet, seen, issued.token);
+  const { calls } = control;
   function expectNoSecondLookup(from: Observation, reply: Exchange) {
     for (const call of reply.calls) {
       once.cite(describeLookup(call));
@@ -411,7 +448,6 @@ async function separatedAuthority(family: ResourcesFamily, facet: Facet) {
       "S10-token-security-1": resolution,
       "S10-token-security-2": once.outcome(),
     },
-    separated,
   };
 }
 
@@ -1225,6 +1261,7 @@ export const RESOURCE_GRANT_METADATA_CASES = [frozenPreset, unknownExtension] as
 
 export const SEPARATED_RESOURCE_CASES: readonly FamilyCase<"resources">[] = [
   { ...authority, verdict: "per-record" },
+  { ...colocatedEquivalent, verdict: "per-record" },
   { ...kinds, verdict: "per-record" },
   bearer,
   versions,

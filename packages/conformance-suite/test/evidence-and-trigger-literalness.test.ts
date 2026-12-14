@@ -14,6 +14,7 @@ import { clauseById } from "../src/requirements/matrix.ts";
 import { CORE_RECORDS, requirementRecord } from "../src/requirements/records/index.ts";
 import { normalizeSpecText } from "../src/requirements/spec-scan.ts";
 import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-profile.ts";
+import { runProfileEvidenceAsOne } from "./fixtures/profile-evidence-both.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const CORE = readFileSync(new URL("../spec/spec-core.md", import.meta.url), "utf8").split("\n");
@@ -104,7 +105,7 @@ function fixture(
 }
 
 function read(family: ResourcesFamily) {
-  return runFamilyAssertions(PROFILE_EVIDENCE_CASE, { families: { resources: family } });
+  return runProfileEvidenceAsOne({ families: { resources: family } });
 }
 
 test("no item and an empty inventory the adapter supplies leave 4.7-29a Not verified: no product answer states the set", async (t) => {

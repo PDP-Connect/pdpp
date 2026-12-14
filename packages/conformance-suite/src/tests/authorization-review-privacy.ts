@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
   AuthorizationPrivacyArchive,
@@ -302,7 +303,9 @@ function promptNotRead(
     }
   }
   // The absence rests on the product's answers, so each one must be an exchange the recorder kept whole in this case.
-  const kept = recordedAnswers(all, recorded);
+  // The verdict reads each answer's status and headers, and compares bodies only between the probe answers: a page answer
+  // longer than the recorder keeps is accepted when its reported body is the one the recorder digested.
+  const kept = recordedAnswers(all, recorded, true);
   if (!kept) {
     return notRun(
       reason.fixture(
@@ -380,13 +383,28 @@ function keptWhole(row: Evidence | undefined): RecordedWire | undefined {
 }
 
 /**
+ * For a verdict that reads only an answer's status and headers (and compares its body only with another answer's), a
+ * recorded exchange whose body was cut at the recorder's limit still holds the answer whole when the copy the adapter
+ * reports is the body the recorder saw: its SHA-256 equals the recorder's `bodySha256`, and its status is the recorded one.
+ */
+function keptWholeOrCutBodyMatching(row: Evidence | undefined, answer: AuthorizationPrivacyTranscript): RecordedWire | undefined {
+  const whole = keptWhole(row);
+  if (whole) return whole;
+  const wire = row?.wire;
+  if (!(row && wire?.response.bodyTruncated && wire.response.bodySha256 && typeof answer.body === "string")) return undefined;
+  const sameBody = createHash("sha256").update(answer.body).digest("hex") === wire.response.bodySha256;
+  return sameBody && row.response.status === answer.status ? wire : undefined;
+}
+
+/**
  * Each client answer as the exchange the suite's recorder kept for it, in capture order: the next recorded exchange with
  * the answer's method and target. Undefined when an answer names no recorded exchange, or the recorder did not keep it
  * whole, so nothing the client saw is read from the adapter's account.
  */
 function recordedAnswers(
   answers: readonly AuthorizationPrivacyTranscript[],
-  recorded: readonly Evidence[]
+  recorded: readonly Evidence[],
+  allowCutBody = false
 ): { readonly at: number; readonly wire: RecordedWire }[] | undefined {
   const found: { at: number; wire: RecordedWire }[] = [];
   let from = 0;
@@ -400,7 +418,7 @@ function recordedAnswers(
       (row, index) =>
         index >= from && row.request.method === named.method.toUpperCase() && row.wire?.request.target === target
     );
-    const wire = keptWhole(recorded[at]);
+    const wire = allowCutBody ? keptWholeOrCutBodyMatching(recorded[at], answer) : keptWhole(recorded[at]);
     if (at < 0 || !wire) {
       return;
     }

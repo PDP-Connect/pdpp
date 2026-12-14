@@ -3,6 +3,7 @@
 
 import { createHash } from "node:crypto";
 import type { SignedBlobDeadline, SignedBlobExpiryFixture, TargetAdapter } from "../harness/adapter.ts";
+import type { ResourcesFamily } from "../harness/families/resources.ts";
 import { isNonDecision, requestBytes, requestCoreBytes, resolveResponseLink } from "../harness/http.ts";
 import { judgeSignedLinkExpiry, judgeSignedLinkTiming } from "../harness/resource-review-receipts.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -60,8 +61,7 @@ async function readSignature(url: URL, expectedDigest: string) {
  * directly, so there is no redirect whose signed URL could expire (Core 2597). Any other answer, or a target with no
  * resources family, decides nothing here and leaves the case to its fixture.
  */
-async function directBlobDelivery(adapter: TargetAdapter) {
-  const family = adapter.families?.resources;
+export async function directBlobDelivery(family: ResourcesFamily | undefined) {
   if (!family?.fixture) {
     return undefined;
   }
@@ -90,7 +90,16 @@ async function directBlobDelivery(adapter: TargetAdapter) {
     return undefined;
   }
   const response = await seen.raw(family, url, { token: grant.token });
-  return response.status === 200 && response.headers.get("location") === null ? { list, response, url } : undefined;
+  if (response.status !== 200 || response.headers.get("location") !== null) {
+    return undefined;
+  }
+  // The family's own fixture states the blob's bytes independently of the target, so a reply that matches them shows
+  // the direct delivery was the stored blob (the same standard directBlobAnswer applies with a fixture digest).
+  const known = family.fixture.blobs.find(
+    ({ recordId, instanceId }) => recordId === records.blobbed && instanceId === instances.first
+  )?.bytes;
+  const bytesVerified = known !== undefined && Buffer.from(response.body).equals(Buffer.from(known));
+  return { list, response, url, bytesVerified };
 }
 
 /** Real-time waiting. Core 2376 fixes the introspection bound at 60 s; the margin keeps each read clear of the deadline. */
@@ -352,7 +361,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
       if (answered) {
         return directDeadline(kind, answered.verdict, answered.bytesVerified);
       }
-      const direct = await directBlobDelivery(adapter);
+      const direct = await directBlobDelivery(adapter.families?.resources);
       if (direct) {
         const verdict = notApplicable(
           "Core 2597: the authorized blob read answered HTTP 200 with the bytes and no redirect, so there is no signed URL to expire.",
@@ -367,7 +376,7 @@ export const SIGNED_BLOB_EXPIRY_CASES: readonly ConformanceCase[] = DEADLINES.ma
           },
           [direct.list.evidence, direct.response.evidence]
         );
-        return directDeadline(kind, verdict, false);
+        return directDeadline(kind, verdict, direct.bytesVerified);
       }
       return notRun(
         reason.input(

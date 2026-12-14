@@ -48,16 +48,19 @@ async function decisions(fault?: RevisionFault) {
   }
 }
 
+// The records each fault fails. 7-1381-5 joins every leg of the old grant's frozen authority (stream roster, record read,
+// metadata projection, list read), so it also fails when the record read (8.L1969a) or the list read (8.L1969c) does.
 const mutants = [
-  ["uses-live-version", "7-1381-5"],
-  ["revalidates-on-detail", "8.L1969a"],
-  ["uses-live-time-field", "8.L1969c"],
-  ["widens-live-fields", "5.10-9-rs"],
-] as const;
+  ["uses-live-version", ["7-1381-5"]],
+  ["revalidates-on-detail", ["7-1381-5", "8.L1969a"]],
+  ["uses-live-time-field", ["7-1381-5", "8.L1969c"]],
+  ["widens-live-fields", ["5.10-9-rs"]],
+] as const satisfies readonly (readonly [RevisionFault, readonly string[]])[];
+const decided = ["7-1381-5", "8.L1969a", "8.L1969c", "5.10-9-rs"] as const;
 
 test("each declaration revision leg passes with independent old and new grants", async () => {
   assert.deepEqual(await decisions(), [
-    ...mutants.map(([, id]) => [id, "pass"]),
+    ...decided.map((id) => [id, "pass"]),
     ["8.L2110g", "pass"],
     ["RS-15b", "pass"],
     ["RS-15c", "pass"],
@@ -65,9 +68,9 @@ test("each declaration revision leg passes with independent old and new grants",
 });
 
 for (const [fault, failed] of mutants) {
-  test(`${fault} fails only the record that decides it`, async () => {
+  test(`${fault} fails only the records that it decides`, async () => {
     assert.deepEqual(await decisions(fault), [
-      ...mutants.map(([, id]) => [id, id === failed ? "fail" : "pass"]),
+      ...decided.map((id) => [id, (failed as readonly string[]).includes(id) ? "fail" : "pass"]),
       ["8.L2110g", "pass"],
       ["RS-15b", "pass"],
       ["RS-15c", "pass"],

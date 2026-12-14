@@ -50,7 +50,7 @@ type Probes = NonNullable<AuthorizationPrivacyFixture["promptProbes"]>;
  * The fixture as a kit takes it inside the case: each probe answer is sent, recorded, and names its exchange. With
  * `unrecorded`, the answers come back named but nothing was recorded, so only the adapter's account remains.
  */
-const take = (promptProbes: Probes | undefined, unrecorded = false) => async () => {
+const take = (promptProbes: Probes | undefined, unrecorded = false, longBody?: { readonly recorded: string; readonly reported: string }) => async () => {
   if (!promptProbes) {
     return {};
   }
@@ -59,9 +59,9 @@ const take = (promptProbes: Probes | undefined, unrecorded = false) => async () 
     sent += 1;
     const url = `https://as.example/authorize?probe=${sent}`;
     if (!unrecorded) {
-      recordProductExchange({ method: "GET", url, status: answer.status, headers: answer.headers, body: "" });
+      recordProductExchange({ method: "GET", url, status: answer.status, headers: answer.headers, body: longBody?.recorded ?? "" });
     }
-    return { ...answer, recorded: { method: "GET", url } };
+    return { ...answer, ...(longBody ? { body: longBody.reported } : {}), recorded: { method: "GET", url } };
   };
   return {
     promptProbes: promptProbes.map((probe) => {
@@ -71,9 +71,9 @@ const take = (promptProbes: Probes | undefined, unrecorded = false) => async () 
   };
 };
 
-const run = (promptProbes?: Probes, unrecorded = false) =>
+const run = (promptProbes?: Probes, unrecorded = false, longBody?: { readonly recorded: string; readonly reported: string }) =>
   scenario.run({
-    adapter: { authorizationPrivacyFixture: take(promptProbes, unrecorded) },
+    adapter: { authorizationPrivacyFixture: take(promptProbes, unrecorded, longBody) },
   } as unknown as CaseContext);
 
 test("prompt=none answered like an ordinary request, no credential: not applicable under Core 1234 with one row per entry point", async () => {
@@ -141,4 +141,21 @@ test("the not-applicable verdict is no suite error for the unconditional record 
   const own = results.filter((result) => result.caseId.startsWith(`${caseId}@`));
   assert.ok(own.length > 1);
   assert.ok(own.every((result) => result.outcome !== "error"), JSON.stringify(own.filter((r) => r.outcome === "error")));
+});
+
+// A page answer longer than the recorder keeps (8192 characters) is cut in the record. The verdict reads each answer's
+// status and headers, so it accepts the cut record only when the body the adapter reports is the one the recorder digested.
+const PAGE = `<html>${"x".repeat(20_000)}</html>`;
+
+test("an answer cut at the recorder's limit still counts when the reported body is the digested one", async () => {
+  const verdict = await run([probe("account GET /pdpp/authorize")], false, { recorded: PAGE, reported: PAGE });
+  assert.equal(verdict.outcome, "not-applicable");
+});
+
+test("an answer cut at the recorder's limit does not count when the reported body is not the digested one", async () => {
+  const { value: verdict } = await withExchangeLog(() =>
+    run([probe("account GET /pdpp/authorize")], false, { recorded: PAGE, reported: `${PAGE} ` })
+  );
+  assert.equal(verdict.outcome, "not-run");
+  assert.match(JSON.stringify(verdict), /recorded-prompt-probes/u);
 });
