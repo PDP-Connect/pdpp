@@ -35,6 +35,7 @@ import type {
   AuthorizationPrivacyTranscript,
   ConsentDisplayValue,
   LocalizedConsentInput,
+  SelectionOutcome,
   StagedApproval,
   TargetAdapter,
 } from "../harness/adapter.ts";
@@ -46,6 +47,7 @@ import type { AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { observeProcessingAdvertisement } from "./authorization-server.ts";
 import { processingAdvertisementAbsent, UNREGISTERED_PROCESSING_PERMISSION } from "./authorization-profile-absence.ts";
+import { classifyProcessingRefusal } from "./processing-refusal.ts";
 import { reachedReview } from "./selection-validation.ts";
 
 const NO_STAGING_HOOK =
@@ -753,6 +755,19 @@ function reviewLifecycleTerms(
 }
 
 /**
+ * The refusal of the request that adds an unregistered processing permission: the server's own 400 with
+ * `invalid_authorization_details`, or, where the owner's page fronts the server, the OAuth redirect to the client's
+ * registered redirect_uri carrying that error and no code (the error is read from the Location, never from a copy).
+ */
+function refusedAsInvalidDetails(probe: SelectionOutcome): boolean {
+  if (probe.status === 400 && probe.errorCode === "invalid_authorization_details") return true;
+  return (
+    probe.redirect !== undefined &&
+    classifyProcessingRefusal({ status: probe.status, body: probe.redirect.location }, probe.redirect.registeredUri) === "refused"
+  );
+}
+
+/**
  * The processing-permission arm of clause 7.2-7. Core 1144: an absent or empty `pdpp_processing_permissions_supported`
  * means the AS supports none, so an approval binds no processing permission for its artifact to state. That metadata is
  * a claim; the arm is read as not applicable (Core 2660) only when the server also refuses an ordinary request that adds
@@ -803,8 +818,7 @@ async function processingArtifactArm(
     reachedReview(control) &&
     probe &&
     !reachedReview(probe) &&
-    probe.status === 400 &&
-    probe.errorCode === "invalid_authorization_details"
+    refusedAsInvalidDetails(probe)
   ) {
     return undefined;
   }
