@@ -466,70 +466,95 @@ function syncEvidence(session: Session) {
 
 const PROFILE_EVIDENCE_SLUG = "pinned-profile-evidence-production-and-verification";
 
-export const PROFILE_EVIDENCE_CASE = {
-  ...defineCase(PROFILE_EVIDENCE_SLUG, IDS, async (family) => {
-    if (!family.openEvidenceProfile) {
-      return withoutEvidenceProfile(family, `${IDS[0]}/${PROFILE_EVIDENCE_SLUG}`);
-    }
-    const session = await prepared(await family.openEvidenceProfile(), family);
-    const { probe, sibling } = session.records;
+/**
+ * The four records whose Core condition is not visible in one reply: a binding that may be composed (Core 443), an item the
+ * resource server cannot check (466), a per-record decision to deliver an item (457). Their own case lets a signed
+ * `evidence-profiles` declaration close them without also closing RS-28d, which binds every deployment.
+ */
+const CONDITION_IDS = ["4.7-8a", "4.7-8b", "4.7-29a", "RS-28b"] as const;
+const DELIVERY_IDS = IDS.filter(
+  (id): id is Exclude<(typeof IDS)[number], (typeof CONDITION_IDS)[number]> =>
+    !(CONDITION_IDS as readonly string[]).includes(id)
+) as unknown as readonly [string, ...string[]];
+const CONDITIONS_SLUG = "pinned-profile-evidence-conditions";
 
-    // Equal visible title/body values isolate the pointer authentication from proof-of-value checks.
-    await session.write(probe, visible);
-    await session.write(sibling, hiddenBefore);
-    await session.submit(sibling, [session.attest(sibling, { id: "sibling" })]);
-    const [ref, identifier] = await mappingChecks(session);
-    const unsupported = await refuses(session, "unimplemented type", () =>
-      session.attest(probe, {
-        id: "unknown",
-        type: `urn:uuid:${randomUUID()}`,
-      })
-    );
-    const values = await refuses(session, "incorrect canonical covered value", () =>
-      session.attest(probe, { id: "value" }, { signedValue: "different signed value" })
-    );
-    const claims = joinOutcomes(await changedClaims(session));
-    const caller = joinOutcomes(await differentBindings(session));
-    const unchecked = await refuses(session, "unavailable verification key", () =>
-      session.attest(probe, { id: "uncheckable" }, { unpublishedKey: true })
-    );
-    const dangling = await refuses(session, "unresolved local reference", () =>
-      session.attest(probe, {
-        id: "dangling",
-        refs: ["missing-local-id"],
-      })
-    );
-    const closedShape = await shape(session);
-    const hidden = await hiddenChange(session);
-    const projection = await refuses(session, "proof containing a withheld value", () =>
-      session.attest(probe, { id: "note" }, { withheldValue: hiddenAfter })
-    );
-    const owner = await ownerPolicy(session);
-    const sync = await syncEvidence(session);
-    return {
-      byRecord: {
-        "4.7-8a": ref,
-        "4.7-8b": identifier,
-        "4.7-28.1": unsupported,
-        "4.7-28.2a": values,
-        "4.7-28.2b": claims,
-        "4.7-28.3": caller,
-        "4.7-28.4": joinOutcomes([projection, hidden]),
-        "4.7-29a": unchecked,
-        "RS-28a": joinOutcomes(
-          [unsupported, values, claims, caller, ref, identifier, projection, hidden].filter(
-            ({ outcome }) => outcome !== "not-applicable"
-          )
-        ),
-        "RS-28b": hidden,
-        "RS-28c": joinOutcomes([closedShape, dangling, unchecked]),
-        "RS-28d": sync,
-        "RS-28e": owner,
-      },
-    };
-  }),
+type ByRecord = Readonly<Record<string, AssertionOutcome>>;
+
+const pick = (outcomes: ByRecord, ids: readonly string[]): { byRecord: ByRecord } => ({
+  byRecord: Object.fromEntries(ids.map((id) => [id, outcomes[id]]).filter(([, outcome]) => outcome !== undefined)),
+});
+
+export const PROFILE_EVIDENCE_CASE = {
+  ...defineCase(PROFILE_EVIDENCE_SLUG, DELIVERY_IDS, async (family) =>
+    pick(await observeProfile(family), DELIVERY_IDS)
+  ),
   verdict: "per-record",
 } as const;
+
+export const PROFILE_EVIDENCE_CONDITIONS_CASE = {
+  ...defineCase(CONDITIONS_SLUG, CONDITION_IDS, async (family) => pick(await observeProfile(family), CONDITION_IDS)),
+  verdict: "per-record",
+} as const;
+
+async function observeProfile(family: ResourcesFamily): Promise<ByRecord> {
+  if (!family.openEvidenceProfile) {
+    return (await withoutEvidenceProfile(family, `${IDS[0]}/${PROFILE_EVIDENCE_SLUG}`)).byRecord;
+  }
+  const session = await prepared(await family.openEvidenceProfile(), family);
+  const { probe, sibling } = session.records;
+
+  // Equal visible title/body values isolate the pointer authentication from proof-of-value checks.
+  await session.write(probe, visible);
+  await session.write(sibling, hiddenBefore);
+  await session.submit(sibling, [session.attest(sibling, { id: "sibling" })]);
+  const [ref, identifier] = await mappingChecks(session);
+  const unsupported = await refuses(session, "unimplemented type", () =>
+    session.attest(probe, {
+      id: "unknown",
+      type: `urn:uuid:${randomUUID()}`,
+    })
+  );
+  const values = await refuses(session, "incorrect canonical covered value", () =>
+    session.attest(probe, { id: "value" }, { signedValue: "different signed value" })
+  );
+  const claims = joinOutcomes(await changedClaims(session));
+  const caller = joinOutcomes(await differentBindings(session));
+  const unchecked = await refuses(session, "unavailable verification key", () =>
+    session.attest(probe, { id: "uncheckable" }, { unpublishedKey: true })
+  );
+  const dangling = await refuses(session, "unresolved local reference", () =>
+    session.attest(probe, {
+      id: "dangling",
+      refs: ["missing-local-id"],
+    })
+  );
+  const closedShape = await shape(session);
+  const hidden = await hiddenChange(session);
+  const projection = await refuses(session, "proof containing a withheld value", () =>
+    session.attest(probe, { id: "note" }, { withheldValue: hiddenAfter })
+  );
+  const owner = await ownerPolicy(session);
+  const sync = await syncEvidence(session);
+  return {
+    "4.7-8a": ref,
+    "4.7-8b": identifier,
+    "4.7-28.1": unsupported,
+    "4.7-28.2a": values,
+    "4.7-28.2b": claims,
+    "4.7-28.3": caller,
+    "4.7-28.4": joinOutcomes([projection, hidden]),
+    "4.7-29a": unchecked,
+    "RS-28a": joinOutcomes(
+      [unsupported, values, claims, caller, ref, identifier, projection, hidden].filter(
+        ({ outcome }) => outcome !== "not-applicable"
+      )
+    ),
+    "RS-28b": hidden,
+    "RS-28c": joinOutcomes([closedShape, dangling, unchecked]),
+    "RS-28d": sync,
+    "RS-28e": owner,
+  };
+}
 
 async function differentBindings(session: Session) {
   const id = session.records.probe;

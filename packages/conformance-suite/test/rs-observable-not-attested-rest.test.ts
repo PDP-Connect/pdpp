@@ -152,13 +152,11 @@ test("co-location does not exempt Core client grant binding or the observable ty
 
 test("an explicitly separated record remains Not applicable under independently verified co-location", async () => {
   const probe = SEPARATED_INTROSPECTION_CASES.find(({ caseId }) =>
-    caseId.endsWith("/separated-sparse-read-follows-frozen-introspected-floor")
+    caseId.endsWith("/separated-sparse-read-takes-the-floor-only-from-the-introspected-grant")
   );
   assert.ok(probe);
-  // Since 1bd3341d8e the co-located route measures 8.3-16 itself; 8.3-10, the separated-only record, keeps its own
-  // Not applicable.
-  const result = (await runCase(probe, makeContext(coLocated(), []))).byRecord?.["8.3-10"];
-  assert.ok(result, "8.3-10 takes its own verdict");
+  // 8.3-10, the separated-only record, has its own case; 8.3-16, which every deployment owes, is measured in another.
+  const result = await runCase(probe, makeContext(coLocated(), []));
   assert.equal(legacyOutcomeName(result.outcome), "not-applicable");
   assert.equal(result.applicability?.condition?.coreLine, 1991);
 });

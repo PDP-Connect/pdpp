@@ -382,14 +382,6 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       "Protected resource metadata publishes its complete configured issuer inventory or omits authorization_servers for a non-enumerable topology.",
     async run({ adapter, wellKnownPath }) {
       const expected = adapter.expectedAuthorizationServers;
-      if (expected === undefined) {
-        return notRun(
-          reason.input(
-            "statement-list",
-            "Requires an independently configured issuer inventory or evidence that the deployment cannot enumerate issuers."
-          )
-        );
-      }
       const response = await request(adapter.baseUrl, wellKnownPath());
       const evidence = [response.evidence];
       const metadata = object(response.json);
@@ -399,42 +391,63 @@ export const RESOURCE_METADATA_CASES: readonly ConformanceCase[] = [
       if (response.status !== 200 || !metadata) {
         return fail("The published protected resource metadata could not be read as an object.", evidence);
       }
-      if (expected === null) {
-        const verdict = Object.hasOwn(metadata, "authorization_servers")
-          ? fail("A resource with non-enumerable issuers published an authorization_servers member.", evidence)
-          : pass(evidence);
-        return { ...verdict, byRecord: { "8.L2054b": verdict } };
+      const published = metadata.authorization_servers;
+      // Core 2054 (8.L2054b) binds a resource whose issuer set is not enumerable. The product's own metadata reply decides
+      // it, never a value the target's adapter supplies: a reply that lists issuers states that the product enumerates
+      // its set, so the omission duty does not arise; a reply with no member omits it, which is what the duty asks. Only
+      // a deployment whose adapter itself says the set is not enumerable (null) is judged on that statement.
+      const enumerated = Array.isArray(published) && published.length > 0 && published.every((issuer) => typeof issuer === "string");
+      const ownRecord: CaseVerdict =
+        expected === null
+          ? Object.hasOwn(metadata, "authorization_servers")
+            ? fail("A resource with non-enumerable issuers published an authorization_servers member.", evidence)
+            : pass(evidence)
+          : enumerated
+            ? notApplicable(
+                "Core 2054 binds only a resource whose authorization-server set is not enumerable; the product's own metadata lists its authorization servers.",
+                {
+                  condition: CONDITION_NOT_ENUMERABLE,
+                  evidence: [
+                    {
+                      source: `GET ${response.evidence.request.url}`,
+                      observation: `The product's own protected-resource metadata answered HTTP 200 with authorization_servers listing ${published.length} issuer identifier(s), so the product states that it enumerates its authorization-server set. The reply shows what the product publishes; it does not show that the published list is complete.`,
+                    },
+                  ],
+                },
+                evidence
+              )
+            : Object.hasOwn(metadata, "authorization_servers")
+              ? notRun(
+                  reason.fixture(
+                    "enumerable-authorization-servers",
+                    "A protected-resource metadata reply whose authorization_servers member lists the product's issuers, or omits the member; this reply carried the member without a non-empty list of issuer identifiers."
+                  )
+                )
+              : pass(evidence);
+      if (expected === undefined) {
+        return {
+          ...notRun(
+            reason.input(
+              "statement-list",
+              "Requires an independently configured issuer inventory or evidence that the deployment cannot enumerate issuers."
+            )
+          ),
+          byRecord: { "8.L2054b": ownRecord },
+        };
       }
-      const actual = metadata.authorization_servers;
+      if (expected === null) {
+        return { ...ownRecord, byRecord: { "8.L2054b": ownRecord } };
+      }
       const verdict =
-        Array.isArray(actual) &&
-        actual.length === expected.length &&
-        expected.every((issuer) => actual.includes(issuer))
+        Array.isArray(published) &&
+        published.length === expected.length &&
+        expected.every((issuer) => published.includes(issuer))
           ? pass(evidence)
           : fail(
               "The published authorization_servers did not contain exactly the configured issuer identifiers.",
               evidence
             );
-      // Core 2054 (8.L2054b) binds a resource whose issuer set is not enumerable. The adapter's configured inventory
-      // lists this resource's issuers, so the set is enumerable and the omission duty does not arise.
-      return {
-        ...verdict,
-        byRecord: {
-          "8.L2054b": notApplicable(
-            "Core 2054 binds only a resource whose authorization-server set is not enumerable; the configured inventory enumerates it.",
-            {
-              condition: CONDITION_NOT_ENUMERABLE,
-              evidence: [
-                {
-                  source: "adapter.expectedAuthorizationServers",
-                  observation: `The deployment configures ${expected.length} issuer identifier(s), so its authorization-server set is enumerable.`,
-                },
-              ],
-            },
-            evidence
-          ),
-        },
-      };
+      return { ...verdict, byRecord: { "8.L2054b": ownRecord } };
     },
   },
   {

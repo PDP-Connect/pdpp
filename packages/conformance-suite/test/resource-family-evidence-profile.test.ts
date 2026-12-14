@@ -20,6 +20,7 @@ import type { EvidenceProfileFault } from "../src/harness/standins/resources-evi
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-profile.ts";
+import { PROFILE_EVIDENCE_BOTH, runProfileEvidence } from "./fixtures/profile-evidence-both.ts";
 import { failedCaseOutcome, legacyRecord } from "./legacy-record-kit.ts";
 
 const CORE_EVIDENCE_CITATION = /Core (?:4\.7|lines?)/u;
@@ -73,7 +74,7 @@ async function assessment(
 ) {
   const peer = await startResourceStandIn(undefined, undefined, fault ? { evidenceProfile: fault } : {});
   try {
-    const results = await runFamilyAssertions(PROFILE_EVIDENCE_CASE, {
+    const results = await runProfileEvidence({
       families: { resources: adapt(peer) },
     });
     const report = assessPlan({
@@ -96,7 +97,7 @@ async function assessment(
 }
 
 test("the report judges all 13 records on a resources target that produces independently checked evidence", async () => {
-  assert.ok(FAMILY_CASES.resources?.includes(PROFILE_EVIDENCE_CASE));
+  assert.ok(PROFILE_EVIDENCE_BOTH.every((testCase) => FAMILY_CASES.resources?.includes(testCase)));
   const rows = await assessment();
   assert.deepEqual(
     rows.map(({ record }) => record.id).sort((a, b) => a.localeCompare(b)),
