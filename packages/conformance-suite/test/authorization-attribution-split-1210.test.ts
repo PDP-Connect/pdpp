@@ -212,11 +212,21 @@ test("verdictOver names each failed condition with the value seen beside the val
   assert.doesNotMatch((verdict as { detail: string }).detail, /\ba:/u);
 });
 
-test("the data-container records are a human reading of the page, never a pass on an HTML element difference", async () => {
-  const found = await judged();
+// A final review whose consent categories are separate sections, as the owner sees them.
+const sectioned = (review: AuthorizationReview): AuthorizationReview => ({
+  ...review,
+  renderedHtml:
+    '<section data-category="requester"><b>Reader</b> wants your data</section>' +
+    '<section data-category="data"><h2>Data requested</h2><p>Accounts</p></section>' +
+    '<section data-category="policy"><h2>Policy</h2><p>Purpose: personalization</p></section>' +
+    '<section data-category="client-claims"><h2>Reader says:</h2><p>A promise.</p></section>',
+});
+
+test("the data-container records are a person's reading of the page, never a pass on an HTML element difference", async () => {
+  const found = await judged(sectioned);
   for (const id of ["6.R1069-1", "6.R1069-2"]) {
     assert.equal(found[id]?.outcome, "not-verified", id);
-    assert.match(JSON.stringify(found[id]), /Human reading of data container/u);
+    assert.match(JSON.stringify(found[id]), /signed statement of a person's reading of the captured/u);
   }
 });
 
@@ -586,10 +596,10 @@ test("AS-7a fails a review that flattens the data descriptions into the other ca
 test("AS-7a is not verified, never passed, without a reading of identity, policy and claims", async () => {
   const unread = await judged(
     readContainer((review) => {
-      const { identityPolicyClaims: _, ...rest } = review.semanticReview ?? {};
-      return { ...review, semanticReview: rest };
+      const { identityPolicyClaims: _, ...rest } = sectioned(review).semanticReview ?? {};
+      return { ...sectioned(review), semanticReview: rest };
     })
   );
   assert.equal(unread["AS-7a"]?.outcome, "not-verified");
-  assert.match(JSON.stringify(unread["AS-7a"]), /Human reading of identity, policy and claims/u);
+  assert.match(JSON.stringify(unread["AS-7a"]), /person's reading of the captured/u);
 });
