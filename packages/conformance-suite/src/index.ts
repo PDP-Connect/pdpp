@@ -465,9 +465,12 @@ export {
 } from "./source/family-statements.ts";
 export { ALL_CASES, assessFamilies, coveredRequirementIds, runAssessedSuite, runSuite, SUITE } from "./suite.ts";
 export { AUTHORIZATION_CASES, AUTHORIZATION_EVIDENCE_GAPS } from "./tests/authorization-family.ts";
+export type { OwnerDecisionReply } from "./tests/authorization-family-support.ts";
 /** The authorization-family case helpers a target's own tests drive its family with. */
 export {
+  keepOwnerDecisionReply,
   oauth as authorizationFamilyClient,
+  ownerDecisionReplyOf,
   reviewFrom as authorizationFamilyReview,
   selection as authorizationFamilySelection,
 } from "./tests/authorization-family-support.ts";
