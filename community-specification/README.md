@@ -24,9 +24,9 @@ itself is in [`LICENSE-specs`](../LICENSE-specs), and the Code of Conduct is
 These files do not change [`GOVERNANCE.md`](../GOVERNANCE.md). Part A of
 `GOVERNANCE.md` binds the maintainers (§9) and sets, for each phase, who
 reviews, decides, and merges changes to the specification (§2 and §7).
-`05-governance.md` §1 allows a Working
-Group to adopt roles in addition to its own. Approved text is published under
-the Community Specification License through this process (§7).
+`05-governance.md` §1 allows a Working Group to adopt additional roles.
+Approved text is published under the Community Specification License through
+this process (§7).
 
 - **Editors:** for root protocol specifications, the active maintainers in
   [`MAINTAINERS.md`](../MAINTAINERS.md) act as editors for the current draft.
