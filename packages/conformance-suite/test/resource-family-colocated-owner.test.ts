@@ -50,6 +50,7 @@ interface Setup {
   readonly first?: (a: Peer, b: Peer) => ReturnType<typeof front> extends Promise<infer T> ? Promise<T> : never;
   readonly second?: (a: Peer, b: Peer) => ReturnType<typeof front> extends Promise<infer T> ? Promise<T> : never;
   readonly declared?: boolean;
+  readonly topologyClaim?: boolean;
   readonly offer?: boolean;
 }
 
@@ -73,7 +74,7 @@ async function observe(id: (typeof IDS)[number], setup: Setup = {}) {
     const resources = {
       ...family,
       queryBase: atA?.queryBase ?? a.queryBase,
-      resourceTopology: "co-located",
+      ...(setup.topologyClaim === false ? {} : { resourceTopology: "co-located" as const }),
       ...(setup.declared === false ? {} : { ownerSubjects: "single" as const }),
       ...(setup.offer === false ? {} : { openOtherOwnerServer: async () => other }),
     } as ResourcesFamily;
@@ -129,5 +130,10 @@ for (const id of IDS) {
   test(`${id} keeps the separated stop for a target that does not declare one subject per server`, async () => {
     const { result } = await observe(id, { declared: false });
     assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+  });
+
+  test(`${id} is measured without any claim about the topology of the target`, async () => {
+    const { result } = await observe(id, { topologyClaim: false });
+    assert.equal(result.outcome, "pass", JSON.stringify(result));
   });
 }
