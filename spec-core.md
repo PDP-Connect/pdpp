@@ -1,7 +1,7 @@
 # Personal Data Portability Protocol (PDPP) v0.1.0
 
 Status: Normative draft
-Date: 2026-11-30
+Date: 2026-12-14
 
 ---
 
@@ -2215,7 +2215,7 @@ Returns records from a stream, filtered by the grant and any additional request 
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `limit` | integer | Records per page. Default 25, max 100. A request for more than 100 is clamped to 100 and the response carries a non-fatal `limit_clamped` warning (see below), not an error. |
+| `limit` | integer | Records per page. Default 25, max 100. A request for more than 100 is clamped to 100 and the response carries a non-fatal `limit_clamped` warning (see below), not an error. `limit` is not part of a page cursor's query context. A client MAY change `limit` on a later page of the same pagination, and the RS MUST apply the new value. |
 | `cursor` | string | Opaque pagination token from a previous response. Clients MUST NOT parse or construct cursor tokens. |
 | `order` | enum | `desc` (default) or `asc`. |
 | `filter[{field}]` and `filter[{field}][op]` | string | Owner-token current-capability filters only. Client-token requests MUST reject exact and range forms in v0.1. |
@@ -2245,6 +2245,10 @@ For owner-token current-capability reads, expansion is declaration-driven. A rel
 **Stable sort:** Owner-token list reads use the current `cursor_field` when present, followed by `instance_id` and primary key. Client-token list reads use the grant's frozen `sort_field` when present, followed by `instance_id` and primary key. Null or absent sort-field values sort after present values. When the grant has no `sort_field`, client list reads use `instance_id` and canonical key string, in the direction `order` selects. `changes_since` always uses that key order for records and tombstones. It does not reveal when a hidden field changed relative to other updates. The RS orders `sort_field` values as the calendar date or exact instant that the value's RFC 3339 form denotes. A value that is absent, null, or not valid RFC 3339 sorts after valid values. `instance_id` and canonical key strings compare by Unicode code point.
 
 A page cursor is bound to the query context of the first page: the grant (for an owner token, the subject and effective owner scope), stream, `fields`, `view`, `expand[]`, `expand_limit[...]`, `order`, every `filter[...]`, and any `changes_since` token. The selected `PDPP-Version` contract is also part of that context. A client MUST follow a `next_cursor` with the same context that produced it. To change the context, the client MUST restart pagination without a cursor. Resource servers MUST reject a page cursor used with a different context as `invalid_cursor`.
+
+Two requests have the same query context when each of these members has the same effective value in both. An omitted parameter has its default value, so a request without `order` has the same context as one with `order=desc`. The names in `fields` and the values of `expand[]` compare as sets. The order of query parameters does not matter.
+
+**End of pagination:** Every list page MUST include `next_cursor`. Its value is a page cursor when another page follows and `null` on the last page. `has_more` MUST be `true` when `next_cursor` is a page cursor and `false` when it is `null`. A client SHOULD decide whether another page follows from `next_cursor`. `has_more` carries no other information, and a later HTTP contract can remove it.
 
 **Incremental sync:** Pass `changes_since=beginning` to start a sync, and the stored `next_changes_since` to retrieve the changes since a previous session. The resource server returns records within the grant's authorized field projection, and tombstones under the rules in [Incremental sync](#incremental-sync). If the token has expired (HTTP 410 Gone with error code `cursor_expired`), the client MUST start again from `beginning`.
 
@@ -2289,13 +2293,14 @@ A `changes_since` request with `expand[]` or `expand_limit[...]` is rejected wit
 }
 ```
 
-The terminal page of a `changes_since` request (i.e., `has_more: false`) MUST include `next_changes_since`. This terminal `changes_since` page for a client token has one tombstone and one changed record in the default descending key order. Its `freshness` array is the same on every page of the session:
+The terminal page of a `changes_since` request (the page whose `next_cursor` is `null`) MUST include `next_changes_since`. This terminal `changes_since` page for a client token has one tombstone and one changed record in the default descending key order. Its `freshness` array is the same on every page of the session:
 
 ```json
 {
   "object": "list",
   "url": "/v1/streams/conversations/records",
   "has_more": false,
+  "next_cursor": null,
   "next_changes_since": "cs_7Rk2VqXn9LwT4pZb0HmYc8JdF3sGa1Ue",
   "freshness": [
     { "instance_id": "inst_Hc7vM3sD", "last_success_at": "2026-04-06T15:00:00Z" },
@@ -2597,7 +2602,7 @@ A conformant Core RS:
 18. Serves a blob only when a record the requesting token may currently read, including its field projection, references it. Otherwise returns 404 `blob_not_found`. Gives a redirect's signed URL an expiry no later than the positive-status cache expiry, or, when no result was cached, 60 seconds after the RS sent the introspection request that validated the token. The expiry is also no later than the token or grant expiration when present. A delayed response never restarts this deadline.
 19. Returns 401 with `WWW-Authenticate: Bearer error="invalid_token"` for every inactive access token. Uses the structured code `grant_expired` or `grant_revoked` only when authenticated context establishes that cause, otherwise `authentication_error`.
 20. Emits a tombstone for each record visible at the previous horizon and not visible at the new one, and for no other record. Retains the state needed to determine visibility at every unexpired horizon, and otherwise fails the session with 410 `cursor_expired`. Uses the exact client tombstone shape for client tokens. For owner tokens, adds `removal`, and `deleted_at` and `emitted_at` only for a deletion.
-21. Binds each page cursor and `changes_since` token to its grant, or owner subject and scope, and to its query context, and rejects a mismatch as `invalid_cursor`. Orders a `changes_since` session by `instance_id` and then canonical key string, does not serve a record deleted after the session's first page, and rejects `expand[]` and `expand_limit[...]` on `changes_since`. Issues tokens and page cursors that reveal no readable position, time, or field value, and whose equality or ordering signals no change outside the grant or owner scope.
+21. Binds each page cursor and `changes_since` token to its grant, or owner subject and scope, and to its query context, and rejects a mismatch as `invalid_cursor`. Orders a `changes_since` session by `instance_id` and then canonical key string, does not serve a record deleted after the session's first page, and rejects `expand[]` and `expand_limit[...]` on `changes_since`. Issues tokens and page cursors that reveal no readable position, time, or field value, and whose equality or ordering signals no change outside the grant or owner scope. Includes `next_cursor` on every list page, `null` on the last page, with `has_more` matching it, and applies a `limit` that a client changes on a later page.
 22. Compares time values and bounds by the grant's frozen `time_constraint.type`, never a current declaration, as calendar dates or exact instants, without a host, viewer, or owner time zone. Validates values itself under RFC 3339, including its leap-second rule. Excludes a record whose value is absent, null, or invalid from every read surface. Applies the same rules to owner-token range filters on `date` and `date-time` fields, using the declared format.
 23. Puts `instance_id` on every record and tombstone it serves: the grant's handle for a client token, and the owner's handle for an owner token. Serves each `resource_ref` in the resolved or redacted form according to the token-kind, source, and sync-horizon rules in Section 4. In the next session, returns each referring record that the previous session served with a reference redacted after a target deletion, as Section 4 requires. Identifies records within a stream by instance and canonical key in sync, removals, cursors, and single-record reads. Requires `instance_id` on a single-record read or record delete when the query context covers more than one instance of the stream, and on every blob fetch. Rejects a missing one with 400 `invalid_request`.
 24. In a separated deployment, resolves every handle through `pdpp_instance_bindings`. Fails a client request with 403 `grant_invalid` when a handle the request needs has no binding or names no stored instance. Treats an owner instance without a binding as outside the owner scope.
