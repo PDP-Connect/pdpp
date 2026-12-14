@@ -2,11 +2,104 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { buildPresentationFixture, pageReference } from "./fixtures/review-presentation.ts";
+import { buildPresentationFixture, pageReference, renderFixturePage } from "./fixtures/review-presentation.ts";
 import { reviewRendererTrace } from "./fixtures/review-render-machine-seam.ts";
 
 const EXPECTED_FRAGMENT = "<p><strong>Libellé de source</strong> Journal [atelier] &amp; « résumé » (équipe)</p>";
+
+test("exact final fixture bytes and an approved fixture reference bind distinct declaration values, not product evidence", () => {
+  const fixture = buildPresentationFixture();
+  const approved = { ...pageReference(fixture.final), revision: fixture.final.revision };
+  const { finalCapture, language } = reviewRendererTrace(fixture, EXPECTED_FRAGMENT, approved);
+  const rendered = renderFixturePage(fixture.final);
+  assert.equal(finalCapture.scope, "fictional-final-renderer");
+  assert.equal(finalCapture.approvalBinding, "exact-fixture-reference");
+  assert.equal(finalCapture.coverage, "additional-declaration-values");
+  assert.deepEqual(finalCapture.page, { stage: "final", ...approved });
+  assert.equal(finalCapture.rendered, rendered);
+  assert.equal(finalCapture.renderedSha256, createHash("sha256").update(rendered, "utf8").digest("hex"));
+  assert.deepEqual(finalCapture.displayValues, [
+    { valueKey: "source.label", shownText: "Journal [atelier] & « résumé » (équipe)", chosenLanguage: "fr" },
+    { valueKey: "field.label", shownText: "Date d’entrée", chosenLanguage: "fr" },
+  ]);
+  assert.deepEqual(finalCapture.actualEvidence, {
+    servedFinalPage: null, approvedReviewArtifact: null, retainedConsentReadback: null, independentHumanReading: null,
+  });
+  assert.deepEqual(language.earlierDisclosedFields, ["date", "notes"]);
+  assert.deepEqual(language.finalDisclosedFields, ["date"]);
+  assert.deepEqual(language.earlierClaims, ["Nous préparerons un résumé (date et notes)."]);
+  assert.deepEqual(language.finalClaims, ["Nous préparerons un résumé limité à la date."]);
+  assert.match(language.optionalRendered, /Facultatif : non inclus/u);
+  assert.deepEqual(language.omittedOptionalFields, ["tags"]);
+});
+
+test("each declaration display value independently invalidates the captured final binding, even at the same revision", () => {
+  const fixture = buildPresentationFixture();
+  const approved = { ...pageReference(fixture.final), revision: fixture.final.revision };
+  const original = reviewRendererTrace(fixture, EXPECTED_FRAGMENT, approved);
+  const alternatives = [
+    ["source.label", "Inventaire < 3 & (atelier)"],
+    ["field.label", "Date locale [atelier] & repère"],
+  ] as const;
+  for (const [key, shownText] of alternatives) {
+    const final = {
+      ...fixture.final,
+      sections: fixture.final.sections.map((section) => ({
+        ...section,
+        rows: section.rows.map((row) => row.id === key ? { ...row, text: shownText } : row),
+      })),
+    };
+    const fragment = key === "source.label"
+      ? "<p><strong>Libellé de source</strong> Inventaire &lt; 3 &amp; (atelier)</p>"
+      : EXPECTED_FRAGMENT;
+    const result = reviewRendererTrace({ ...fixture, final }, fragment, approved);
+    assert.equal(result.literal.count, 1);
+    assert.equal(result.finalCapture.approvalBinding, "fixture-reference-mismatch");
+    assert.equal(result.finalCapture.page.revision, approved.revision);
+    assert.notEqual(result.finalCapture.page.sha256, approved.sha256);
+    assert.notEqual(result.finalCapture.renderedSha256, original.finalCapture.renderedSha256);
+    assert.deepEqual(result.finalCapture.displayValues, original.finalCapture.displayValues.map(
+      (value) => value.valueKey === key ? { ...value, shownText } : value,
+    ));
+    assert.deepEqual(result.pages.earlier, original.pages.earlier);
+    assert.deepEqual(result.pages.optional, original.pages.optional);
+    assert.equal(result.human.find(({ rule }) => rule === "AS-34c")?.status, "missing-page-binding");
+  }
+});
+
+test("a source-name-only final page, wrong stage, changed language or unbound reference never becomes AS-34c evidence", () => {
+  const fixture = buildPresentationFixture();
+  const approved = { ...pageReference(fixture.final), revision: fixture.final.revision };
+  const missing = reviewRendererTrace(fixture, EXPECTED_FRAGMENT);
+  assert.equal(missing.finalCapture.approvalBinding, "missing-fixture-reference");
+  const earlier = { ...pageReference(fixture.earlier), revision: fixture.earlier.revision };
+  assert.equal(reviewRendererTrace(fixture, EXPECTED_FRAGMENT, earlier).finalCapture.approvalBinding, "fixture-reference-mismatch");
+  assert.equal(reviewRendererTrace(fixture, EXPECTED_FRAGMENT, {
+    ...approved, revision: "fixture-different-approval-r2",
+  }).finalCapture.approvalBinding, "fixture-reference-mismatch");
+
+  const nameOnly = {
+    ...fixture.final,
+    sections: fixture.final.sections.map((section) => section.id !== "declaration" ? section : ({
+      ...section, rows: section.rows.filter((row) => row.id === "source.label"),
+    })),
+  };
+  const narrow = reviewRendererTrace({ ...fixture, final: nameOnly }, EXPECTED_FRAGMENT, {
+    ...pageReference(nameOnly), revision: nameOnly.revision,
+  });
+  assert.equal(narrow.finalCapture.approvalBinding, "exact-fixture-reference");
+  assert.equal(narrow.finalCapture.coverage, "source-name-only");
+  assert.equal(narrow.finalCapture.actualEvidence.independentHumanReading, null);
+  assert.equal(narrow.finalCapture.actualEvidence.retainedConsentReadback, null);
+
+  const relocalized = { ...fixture.final, declarationLanguage: "fr-CA" } as const;
+  const different = reviewRendererTrace({ ...fixture, final: relocalized }, EXPECTED_FRAGMENT, approved);
+  assert.equal(different.finalCapture.approvalBinding, "fixture-reference-mismatch");
+  assert.deepEqual(different.finalCapture.displayValues.map(({ chosenLanguage }) => chosenLanguage), ["fr-CA", "fr-CA"]);
+  assert.equal(different.finalCapture.actualEvidence.servedFinalPage, null);
+});
 
 test("the literal observation compares the exact fixture renderer output without making a language or human decision", () => {
   const fixture = buildPresentationFixture();

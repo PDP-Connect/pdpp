@@ -81,6 +81,15 @@ export function buildPresentationFixture() {
         heading: "Choix initial",
         rows: [{ id: "stream.earlier-label", label: "Libellé de choix", text: earlierLabel }],
       },
+      {
+        id: "claim",
+        heading: "Ce que déclare Atelier fictif",
+        rows: [{
+          id: "claim.prose",
+          label: "Déclaration de l’application",
+          text: "Nous préparerons un résumé (date et notes).",
+        }],
+      },
     ],
   };
   const optional: SyntheticReviewPage = {
@@ -125,7 +134,11 @@ export function buildPresentationFixture() {
       {
         id: "claim",
         heading: "Ce que déclare Atelier fictif",
-        rows: [{ id: "claim.prose", label: "Déclaration de l’application", text: "Nous préparerons un résumé." }],
+        rows: [{
+          id: "claim.prose",
+          label: "Déclaration de l’application",
+          text: "Nous préparerons un résumé limité à la date.",
+        }],
       },
       {
         id: "enforced",
