@@ -525,6 +525,9 @@ async function retainedNotReplaced(
  */
 export const IN_REQUEST_KILL_MS = [0, 2, 5, 10, 20, 40, 80, 160] as const;
 
+/** Most extra kill points the crash case adds between the last untouched kill and the first answered one. */
+const REFINED_POINTS_ROOM = 6;
+
 /** What one interrupted request left behind, read on the lifecycle route before any retry. */
 export interface InRequestSample {
   readonly afterMs: number;
@@ -657,7 +660,18 @@ async function inRequestSweep(
   const deciding: Evidence[][] = [];
   const sent: Evidence[] = [];
   let short = false;
-  for (const afterMs of IN_REQUEST_KILL_MS) {
+  const points: number[] = [...IN_REQUEST_KILL_MS];
+  let refined = false;
+  for (let index = 0; ; index += 1) {
+    if (index === points.length) {
+      // The coarse points are spent: add the milliseconds between the last untouched kill and the first answered one,
+      // once, if no unanswered kill found the delete yet.
+      if (refined) break;
+      refined = true;
+      points.push(...refineKillPoints(samples, REFINED_POINTS_ROOM));
+      if (index === points.length) break;
+    }
+    const afterMs = points[index] as number;
     const grant = await fixture.issue({ refresh: true });
     if (!(grant?.refreshToken && matches(entry(await query(grant), grant), "active", "permitted"))) {
       // The kills already taken are still judged: a split or wrong sample fails; a pass needs every kill point.
@@ -705,7 +719,7 @@ async function inRequestSweep(
       ? notRun(
           reason.fixture(
             "live-refresh-family-for-sweep",
-            `A live refresh family for each kill point; only ${samples.length} of ${IN_REQUEST_KILL_MS.length} were issued`
+            `A live refresh family for each kill point; only ${samples.length} of ${points.length} were issued`
           )
         )
       : verdict;
