@@ -1,0 +1,91 @@
+{
+  "source": "PDPP personal server GET /pdpp/v1/owner/grants/affected?action=disconnect_client, as served to the conformance check on one run (synthetic data, no user information)",
+  "reviews": [
+    {
+      "action": "disconnect_client",
+      "grants": [
+        {
+          "grant_id": "grt_66a43ec0fb29ffdcba5a13e8",
+          "client_id": "music_recommendations",
+          "source_id": "https://registry.pdpp.dev/connectors/spotify",
+          "purpose_code": "https://pdpp.dev/purpose/personalization",
+          "issued_at": "2026-12-10T21:38:07.646Z",
+          "access_mode": "single_use",
+          "read_state": "window_closed",
+          "effect": "end",
+          "disposition_required": true,
+          "preselected": null,
+          "options": {
+            "keep": {
+              "surviving_use": "The app may keep the data it already received and keep using it only for the approved purpose. It may not give it to an independent recipient.",
+              "retention_limit": "The app states no retention limit, so it may keep the data until it receives a deletion request."
+            },
+            "delete": {
+              "statements": [
+                "The app must stop using covered data as soon as practicable after it receives this request: within 48 hours after the request takes effect if it receives it by then, and at once if it receives it later.",
+                "It must delete covered data within 30 days of receiving the request, or earlier when a record reaches its retention limit.",
+                "The app learns of this request only when it gets an answer from your server. While the app runs, it tries daily to check with your server, but a try is not a received request, and there is no maximum delivery delay.",
+                "An app that is not running does not check, and learns of this request only when it next runs and checks.",
+                "If your server is offline, the app cannot learn of the request until your server answers.",
+                "If your server never answers again before the app receives this request, the app may keep using the data for the approved purpose with no time limit, because it stated none.",
+                "If the app offers deletion, deleting inside it binds the app at once. That is an instruction, not instant physical deletion.",
+                "The request covers all data the app received under this grant, its derivatives, and copies held by parties acting for the app and in backups. Learned model parameters, data made non-identifiable before the request, copies acquired independently under another grant, and legally required copies may remain.",
+                "These are duties of a conforming app, not proof of remote deletion."
+              ]
+            }
+          },
+          "durability_statement": [
+            "Your server records revocations, deletion requests, grant issuance, code redemption, single-use consumption and refresh-token supersession in a hash-chained history log in the same transaction as the change itself, then durably rewrites an anchor file outside the database before it acknowledges the event. If that write fails, your server does not acknowledge the event.",
+            "When your server starts, it compares the database with the anchor. If the database was restored alone from an older copy, replaced, or the anchor is missing or unreadable, your server detects it, fails closed (it issues no tokens and returns no positive answers), and waits for you to re-establish the history; re-establishing restores recorded deletion instructions and ends every grant that is still active, so each app must obtain a new grant.",
+            "The database, the anchor and the pending-action journal live on one disk by default. Your server does not claim that any record survives loss of that disk, or loss of the host unless a copy is kept elsewhere.",
+            "A rollback that restores the anchor together with the database is not detected: reverting a virtual-machine, container-volume, filesystem or disk snapshot, restoring the whole storage directory from a backup, or copying an older storage directory onto a new host leaves them consistent with each other.",
+            "Such an undetected snapshot revert can revive revoked grants (with their access tokens and refresh-token families), revive consumed single_use grants, revive redeemed authorization codes while their expiry has not passed, and revive superseded refresh tokens without reuse detection; it can also lose recorded dispositions, erasure instructions and erasure reports."
+          ]
+        },
+        {
+          "grant_id": "grt_10696183032fe5e291aec762",
+          "client_id": "music_recommendations",
+          "source_id": "https://registry.pdpp.dev/connectors/spotify",
+          "purpose_code": "https://pdpp.dev/purpose/personalization",
+          "issued_at": "2026-12-10T21:38:07.591Z",
+          "access_mode": "continuous",
+          "read_state": "active",
+          "effect": "end",
+          "disposition_required": true,
+          "preselected": null,
+          "options": {
+            "keep": {
+              "surviving_use": "The app may keep the data it already received and keep using it only for the approved purpose. It may not give it to an independent recipient.",
+              "retention_limit": "The app may keep each record for at most 17 days after it first received it, then must delete it."
+            },
+            "delete": {
+              "statements": [
+                "The app must stop using covered data as soon as practicable after it receives this request: within 48 hours after the request takes effect if it receives it by then, and at once if it receives it later.",
+                "It must delete covered data within 30 days of receiving the request, or earlier when a record reaches its retention limit.",
+                "The app learns of this request only when it gets an answer from your server. While the app runs, it tries daily to check with your server, but a try is not a received request, and there is no maximum delivery delay.",
+                "An app that is not running does not check, and learns of this request only when it next runs and checks.",
+                "If your server is offline, the app cannot learn of the request until your server answers.",
+                "If your server never answers again before the app receives this request, the app may keep using the data for the approved purpose until its retention limit.",
+                "If the app offers deletion, deleting inside it binds the app at once. That is an instruction, not instant physical deletion.",
+                "The request covers all data the app received under this grant, its derivatives, and copies held by parties acting for the app and in backups. Learned model parameters, data made non-identifiable before the request, copies acquired independently under another grant, and legally required copies may remain.",
+                "These are duties of a conforming app, not proof of remote deletion."
+              ]
+            }
+          },
+          "durability_statement": [
+            "Your server records revocations, deletion requests, grant issuance, code redemption, single-use consumption and refresh-token supersession in a hash-chained history log in the same transaction as the change itself, then durably rewrites an anchor file outside the database before it acknowledges the event. If that write fails, your server does not acknowledge the event.",
+            "When your server starts, it compares the database with the anchor. If the database was restored alone from an older copy, replaced, or the anchor is missing or unreadable, your server detects it, fails closed (it issues no tokens and returns no positive answers), and waits for you to re-establish the history; re-establishing restores recorded deletion instructions and ends every grant that is still active, so each app must obtain a new grant.",
+            "The database, the anchor and the pending-action journal live on one disk by default. Your server does not claim that any record survives loss of that disk, or loss of the host unless a copy is kept elsewhere.",
+            "A rollback that restores the anchor together with the database is not detected: reverting a virtual-machine, container-volume, filesystem or disk snapshot, restoring the whole storage directory from a backup, or copying an older storage directory onto a new host leaves them consistent with each other.",
+            "Such an undetected snapshot revert can revive revoked grants (with their access tokens and refresh-token families), revive consumed single_use grants, revive redeemed authorization codes while their expiry has not passed, and revive superseded refresh tokens without reuse detection; it can also lose recorded dispositions, erasure instructions and erasure reports."
+          ]
+        }
+      ],
+      "will_end": [
+        "grt_66a43ec0fb29ffdcba5a13e8",
+        "grt_10696183032fe5e291aec762"
+      ],
+      "will_record": []
+    }
+  ]
+}

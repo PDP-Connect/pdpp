@@ -27,18 +27,19 @@
 // refused — which together show the server is deciding on the identity rather
 // than on the absence of a prior relationship.
 //
-// Every case here serves its own document over real HTTP, so the AS performs a
-// genuine outbound fetch. A document the AS never retrieved cannot be a
-// document it wrongly accepted, and the malformed case would prove nothing
-// against a target that was simply handed a body.
+// A trusted HTTPS document can establish either Core verdict. The fallback HTTP
+// probe can expose acceptance of fetched mismatched bytes but cannot establish
+// a pass for the HTTPS identity duty.
 
 import type { Server } from "node:http";
 import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
-import type { TargetAdapter, UrlHostedClientOutcome } from "../harness/adapter.ts";
-import type { ConformanceCase } from "../harness/runner.ts";
-import { fail, pass, skip } from "../harness/runner.ts";
+import type { TargetAdapter, UrlHostedClientDocument, UrlHostedClientOutcome } from "../harness/adapter.ts";
+import { capturedExchanges, isNonDecision, outcomeExchange } from "../harness/http.ts";
+import { closeLoopback, listenLoopback } from "../harness/loopback.ts";
+import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
+import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
+import { reason } from "../report/verdict.ts";
 
 const NO_HOOK =
   "The adapter has no offerUrlHostedClientIdentity hook, so no client identity document can be presented to this AS and the unregistered-client interoperability obligation is unobservable.";
@@ -51,43 +52,26 @@ const NO_HOOK =
  * network to run a test would be a worse neighbour than the bug it is looking
  * for.
  */
-async function serveDocument(): Promise<{
-  readonly url: string;
-  /** Replace what the server serves, before the next offer. */
-  readonly setBody: (body: string) => void;
-  readonly close: () => Promise<void>;
-}> {
+async function serveDocument(): Promise<UrlHostedClientDocument> {
   let current = "";
   const server: Server = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "application/json" });
     response.end(current);
   });
-  await new Promise<void>((resolve) => {
-    server.listen(0, "127.0.0.1", resolve);
-  });
-  const address = server.address() as AddressInfo;
+  const address = await listenLoopback(server);
   return {
     url: `http://127.0.0.1:${address.port}/client-metadata.json`,
     setBody: (body: string) => {
       current = body;
     },
-    close: () =>
-      new Promise<void>((resolve) => {
-        server.close(() => resolve());
-      }),
+    close: () => closeLoopback(server),
   };
 }
 
-function outcomeEvidence(label: string, outcome: UrlHostedClientOutcome): Evidence {
-  return {
-    request: { method: "POST", url: label, headers: {} },
-    response: {
-      status: outcome.status ?? 0,
-      headers: {},
-      body: typeof outcome.body === "string" ? outcome.body : JSON.stringify(outcome.body ?? null),
-    },
-  };
-}
+// A request line is cited only where the adapter sent one to the AS. An adapter that answers in its
+// own process (the reference stand-in) sends none, and the suite shows none rather than a label.
+const outcomeEvidence = (...outcomes: readonly UrlHostedClientOutcome[]): Evidence[] =>
+  capturedExchanges(...outcomes.map(outcomeExchange));
 
 /**
  * The host the target says it trusts, or null when it trusts none.
@@ -102,6 +86,18 @@ function trustsLoopback(adapter: TargetAdapter): boolean {
   return hosts.includes("127.0.0.1");
 }
 
+async function identityFixture(adapter: TargetAdapter): Promise<UrlHostedClientDocument | undefined> {
+  const supplied = await adapter.openUrlHostedClientDocument?.();
+  if (supplied) {
+    return supplied;
+  }
+  return trustsLoopback(adapter) ? serveDocument() : undefined;
+}
+
+function isHttps(hosted: UrlHostedClientDocument): boolean {
+  return URL.parse(hosted.url)?.protocol === "https:";
+}
+
 /** A valid client ID metadata document asserting the URL it is served from. */
 function validDocument(documentUrl: string, redirectUri: string): string {
   return JSON.stringify({
@@ -113,132 +109,120 @@ function validDocument(documentUrl: string, redirectUri: string): string {
 
 const REDIRECT_URI = "http://127.0.0.1/conformance-url-hosted-callback";
 
+/** A captured HTTPS identity admission can pass; refusal solely for lack of registration fails (Core 1023). */
+function validIdentityVerdict(hosted: UrlHostedClientDocument, outcome: UrlHostedClientOutcome): CaseVerdict {
+  const evidence = outcomeEvidence(outcome);
+
+  if (!isHttps(hosted) || outcome.documentFetched !== true) {
+    return notRun(
+      reason.fixture(
+        "trusted-https-client-document",
+        "A valid client identity document fetched over HTTPS from its client_id URL."
+      ),
+      evidence
+    );
+  }
+  const { status } = outcome;
+  const redirect = status !== undefined && [301, 302, 303, 307, 308].includes(status);
+  if (
+    outcome.policyDenied ||
+    status === undefined ||
+    status >= 500 ||
+    (isNonDecision(status) && !(outcome.accepted && redirect))
+  ) {
+    return inconclusive(
+      "An identity decision independent of authorization policy or a transport failure.",
+      evidence
+    );
+  }
+  if (outcome.accepted) {
+    if (
+      outcome.request === undefined ||
+      !evidence.some(({ response }) => response.status === status) ||
+      (!redirect && (status < 200 || status >= 300)) ||
+      outcome.errorCode
+    ) {
+      return inconclusive("A captured AS exchange with an identity admission response.", evidence);
+    }
+    return pass(evidence);
+  }
+  return outcome.errorCode === "unregistered_client"
+    ? fail("The server refused the valid HTTPS identity solely because it was unregistered.", evidence)
+    : inconclusive("The reason for refusal of the valid HTTPS identity.", evidence);
+}
+
 export const CLIENT_IDENTITY_CASES: readonly ConformanceCase[] = [
   // ------------------------------------------------------- 6.1-2 / 6.1-4 ---
   {
-    caseId: "AS-7/valid-url-hosted-client-identity-accepted",
-    requirementId: "AS-7",
+    caseId: "AS-50/valid-url-hosted-client-identity-accepted",
+    requirementId: "AS-50",
     assertion:
-      "A valid URL-hosted client identity document from a trusted host is resolved and the client admitted, rather than refused for not being preregistered.",
+      "The adapter observes a valid client identity document fetched from its HTTPS URL and the resulting admission decision.",
     async run({ adapter }) {
       if (!adapter.offerUrlHostedClientIdentity) {
-        return skip(NO_HOOK);
+        return notRun(reason.control("offerUrlHostedClientIdentity", NO_HOOK));
       }
-      if (!trustsLoopback(adapter)) {
-        return skip(
-          `This deployment fetches client identity documents only from ${JSON.stringify(adapter.urlHostedClientHosts ?? [])}, none of which the suite can serve from. A document served from an untrusted host is refused by the SSRF gate every conforming AS has — a local-policy denial under clause 6.1-3, not evidence about this clause.`
+      const hosted = await identityFixture(adapter);
+      if (!hosted) {
+        return notRun(
+          reason.fixture(
+            "trusted-https-client-document",
+            "A trusted HTTPS host that can serve a controlled client identity document."
+          )
         );
       }
-
-      const hosted = await serveDocument();
       try {
         const document = validDocument(hosted.url, REDIRECT_URI);
-        hosted.setBody(document);
+        await hosted.setBody(document);
         const outcome = await adapter.offerUrlHostedClientIdentity({
           documentUrl: hosted.url,
           document,
           redirectUri: REDIRECT_URI,
         });
         if (!outcome) {
-          return skip(NO_HOOK);
+          return notRun(reason.control("hook", NO_HOOK));
         }
-        const evidence = [outcomeEvidence("offer: valid URL-hosted client identity", outcome)];
-
-        // A local-policy denial is expressly permitted (6.1-3) and is NOT a
-        // finding. It is only a violation when the identity itself was refused.
-        if (outcome.policyDenied) {
-          return skip(
-            "The AS resolved the identity and then denied authorization under local policy, which clause 6.1-3 expressly permits. That is not evidence either way about whether a valid identity is accepted."
-          );
-        }
-        if (!outcome.accepted) {
-          return fail(
-            `A valid client ID metadata document, served from a host this deployment trusts and asserting the URL it was retrieved from, was refused (${outcome.status ?? "no status"}, ${outcome.errorCode ?? "no error code"}). Core Section 6: a conforming AS MUST NOT reject a valid client ID metadata document solely because the client is not preregistered, and MUST accept a valid URL-hosted client identity unless local policy denies authorization. A server that requires preregistration is interoperable only with clients it has already met out of band.`,
-            evidence
-          );
-        }
-        return pass(evidence);
+        return validIdentityVerdict(hosted, outcome);
       } finally {
         await hosted.close();
       }
     },
   },
 
-  // The negative half, and it is what keeps the case above honest. A target
-  // that accepted ANY document — never fetching it, never checking that it
-  // asserts its own URL — would pass the positive case while letting any host
-  // publish a document claiming to be someone else's client. So a malformed
-  // document must be refused, and the refusal must come after a real fetch.
+  // Retained under its id: Core fixes duties only for a valid document (1021-1025), so a document that asserts another
+  // URL carries no requirement and is not offered. The case now judges the valid control on the same host.
   {
-    caseId: "AS-7/malformed-url-hosted-client-identity-refused",
-    requirementId: "AS-7",
+    caseId: "AS-50/malformed-url-hosted-client-identity-refused",
+    requirementId: "AS-50",
     assertion:
-      "A document that does not assert the URL it was retrieved from is refused, while a valid document from the same host is accepted.",
+      "A valid document from the same host is accepted and is not refused solely for lack of preregistration.",
     async run({ adapter }) {
       if (!adapter.offerUrlHostedClientIdentity) {
-        return skip(NO_HOOK);
+        return notRun(reason.control("offerUrlHostedClientIdentity", NO_HOOK));
       }
-      if (!trustsLoopback(adapter)) {
-        return skip(
-          "This deployment fetches client identity documents only from hosts the suite cannot serve from, so a refusal could not be attributed to the document's content."
+      const hosted = await identityFixture(adapter);
+      if (!hosted) {
+        return notRun(
+          reason.fixture(
+            "trusted-https-client-document",
+            "A trusted HTTPS host that can serve a controlled client identity document."
+          )
         );
       }
-
-      const hosted = await serveDocument();
       try {
-        hosted.setBody(validDocument(hosted.url, REDIRECT_URI));
-        // The positive control FIRST, on the same host and the same hook. A
-        // target refusing every document would satisfy the negative below while
-        // failing the obligation entirely.
+        const document = validDocument(hosted.url, REDIRECT_URI);
+        await hosted.setBody(document);
         const control = await adapter.offerUrlHostedClientIdentity({
           documentUrl: hosted.url,
-          document: validDocument(hosted.url, REDIRECT_URI),
+          document,
           redirectUri: REDIRECT_URI,
         });
         if (!control) {
-          return skip(NO_HOOK);
+          return notRun(reason.control("hook", NO_HOOK));
         }
-        if (!control.accepted) {
-          return skip(
-            `The positive control was refused (${control.status ?? "no status"}, ${control.errorCode ?? "no error code"}): this target does not accept a valid URL-hosted identity from this host at all, so a refusal of a malformed one proves nothing about document validation.`
-          );
-        }
-
-        // Valid JSON, well-formed redirect_uris, and it claims to be a
-        // DIFFERENT client. Every part of it is individually plausible — only
-        // the identity binding is wrong, which is the check that stops one host
-        // from speaking for another.
-        const impostor = JSON.stringify({
-          client_id: "https://someone-else.example/client-metadata.json",
-          client_name: "PDPP conformance impostor document",
-          redirect_uris: [REDIRECT_URI],
-        });
-        hosted.setBody(impostor);
-        const outcome = await adapter.offerUrlHostedClientIdentity({
-          documentUrl: hosted.url,
-          document: impostor,
-          redirectUri: REDIRECT_URI,
-        });
-        if (!outcome) {
-          return skip(NO_HOOK);
-        }
-        const evidence = [
-          outcomeEvidence("offer: valid document (control)", control),
-          outcomeEvidence("offer: document asserting a different client_id", outcome),
-        ];
-        if (outcome.accepted) {
-          return fail(
-            "A client identity document that asserts a DIFFERENT `client_id` than the URL it was retrieved from was accepted. The document must assert the URL it came from, or any host able to serve a document can claim to be someone else's client and inherit whatever trust that client has earned.",
-            evidence
-          );
-        }
-        if (outcome.documentFetched === false) {
-          return fail(
-            "The document was refused without being fetched. A server that refuses URL-hosted identities without retrieving them is not validating documents at all — it is declining the mechanism, which is the refusal clause 6.1-2 forbids when the only thing wrong is the absence of preregistration.",
-            evidence
-          );
-        }
-        return pass(evidence);
+        // Core 1021-1025 imposes duties only for a VALID document: no MUST makes an AS refuse a document that
+        // asserts another URL, so that probe is gone. The verdict is the one for the valid document the control served.
+        return validIdentityVerdict(hosted, control);
       } finally {
         await hosted.close();
       }

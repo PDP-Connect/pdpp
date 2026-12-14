@@ -1,0 +1,55 @@
+{
+  "baseline": "2ef4b92aca985206541a4016a863e0ba06b74e7c",
+  "completeness": "bounded-confirmed-inventory",
+  "findingCount": 8,
+  "findings": [
+    {
+      "file": "src/tests/lifecycle-cache.ts",
+      "line": 13,
+      "rule": "status-only-read",
+      "next": "A success status alone is not a decoded authorized read; the probe's authorized bit can supply positive evidence."
+    },
+    {
+      "file": "src/tests/lifecycle-cache.ts",
+      "line": 18,
+      "rule": "status-only-refusal",
+      "next": "A cache probe's read contract provides no decoded refusal. Extend the authorized adapter contract before crediting these statuses."
+    },
+    {
+      "file": "src/tests/lifecycle-issuance.ts",
+      "line": 196,
+      "rule": "status-only-refusal",
+      "next": "The package-child fixture only returns a status; refusal lacks scoped body evidence."
+    },
+    {
+      "file": "src/tests/lifecycle-durability.ts",
+      "line": 159,
+      "rule": "status-only-refusal",
+      "next": "No decoded refusal in the expired-read fixture's numeric result."
+    },
+    {
+      "file": "src/tests/lifecycle-durability.ts",
+      "line": 273,
+      "rule": "status-only-refusal",
+      "next": "No decoded refusal in the recovery-read fixture's numeric result."
+    },
+    {
+      "file": "src/tests/lifecycle-durability.ts",
+      "line": 932,
+      "rule": "status-only-refusal",
+      "next": "No decoded refusal in the withdrawn-read fixture's numeric result."
+    },
+    {
+      "file": "src/tests/lifecycle-durability.ts",
+      "line": 1012,
+      "rule": "status-only-refusal",
+      "next": "The body/attribution is not used when deciding whether this read exercised the duty."
+    },
+    {
+      "file": "src/tests/record-operator.ts",
+      "line": 378,
+      "rule": "status-only-refusal",
+      "next": "The current 400 branch does not require a decoded refusal. Separate correction belongs to the record-context patch."
+    }
+  ]
+}
