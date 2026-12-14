@@ -215,10 +215,19 @@ const realEntryExchanges = new WeakMap<
   { readonly request: Request; readonly response: Response; readonly played: boolean }
 >();
 
+/**
+ * AS-1 for a client that sends its request to the deployment's real entry and reads what that entry answers.
+ *
+ * The entry is the one direct control's GET (RFC 6749 section 3.1). A deployment whose metadata requires pushed requests
+ * (RFC 9126 section 5) accepts no direct request and the case sends none; its client entry is the push, then the owner's
+ * GET with the push's `request_uri` (section 4). With no direct control and exactly one pushed control, that GET is the
+ * entry. It is read the same way: an exact signed-out GET, its unmodified answer and the target's own capture of it.
+ * `undefined` leaves AS-1 to the ordinary judgment of the valid control, which is how a refused push is judged.
+ */
 async function realClientEntryOutcome(
   family: AuthorizationFamily,
   controls: readonly Sent[]
-): Promise<AssertionOutcome> {
+): Promise<AssertionOutcome | undefined> {
   /** Not run, naming the step the join stopped at, so an operator can tell a missing exchange from an unjudgeable one. */
   const missing = (stoppedAt: string): AssertionOutcome => ({
     outcome: "not-run",
@@ -226,18 +235,23 @@ async function realClientEntryOutcome(
       `A unique independently observed, unplayed authorization GET and exact response, with the signed-out surface and unchanged parameters of its real continuation. The join stopped at: ${stoppedAt}.`),
   });
   const direct = controls.filter(({ entry }) => !entry.viaPar);
-  const [original] = direct;
-  if (direct.length !== 1 || !original || !family.realClientEntry) return missing("the case's one direct control and the target's reader of a real client entry");
-  const asked = realEntryExchanges.get(original.response);
-  if (!asked) return missing("the client's authorization request was not recorded");
+  const pushed = controls.filter(({ entry }) => entry.viaPar);
+  const only = direct.length === 0 && pushed.length === 1 ? pushed[0] : direct.length === 1 ? direct[0] : undefined;
+  if (!(only && family.realClientEntry))
+    return missing("the case's one direct control (where only pushed requests are accepted, its one pushed control) and the target's reader of a real client entry");
+  const viaPar = only.entry.viaPar;
+  if (viaPar && only.response.status !== 201) return undefined;
+  const sent = viaPar ? await only.open().catch(() => undefined) : only.response;
+  const asked = sent && realEntryExchanges.get(sent);
+  if (!asked) return missing(viaPar ? "the owner's GET for the pushed request was not recorded" : "the client's authorization request was not recorded");
   let exchange: { readonly request: Request; readonly response: Response } | undefined;
-  if (family.clientEntry) {
+  if (family.clientEntry && !viaPar) {
     // The advertised endpoint serves no client GET, so the target hands the client's own request to the deployment's real
     // entry and returns the exact GET it made and the answer it got, unplayed.
     exchange = (await Promise.resolve().then(() => family.clientEntry?.(asked.request)).catch(() => null)) ?? undefined;
     if (!exchange) return missing("the target handed the client's request to no real entry");
-    const sent = URL.parse(asked.request.url)?.searchParams.get("client_id");
-    if (sent === undefined || sent === null || URL.parse(exchange.request.url)?.searchParams.get("client_id") !== sent)
+    const named = URL.parse(asked.request.url)?.searchParams.get("client_id");
+    if (named === undefined || named === null || URL.parse(exchange.request.url)?.searchParams.get("client_id") !== named)
       return missing("the real entry's GET does not name the client that made the request");
   } else if (!asked.played) {
     exchange = asked;
@@ -467,6 +481,9 @@ export async function oauth(
             method: "POST",
             body,
             redirect: "manual",
+            // A client's push is a back-channel request (RFC 9126 section 2) that carries no browser credential. Saying so
+            // lets a target that records the client's own requests tell it from an owner's.
+            ...(name === "pushed_authorization_request_endpoint" && { credentials: "omit" as const }),
           })
         ),
         name === "token_endpoint" ? "token" : "pushed authorization request",
