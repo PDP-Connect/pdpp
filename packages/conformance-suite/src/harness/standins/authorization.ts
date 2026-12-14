@@ -563,6 +563,8 @@ export interface AuthorizationStandInOptions {
   readonly pushedRequests?: boolean;
   /** Assign an expiry by the synthetic AS policy, even with no owner choice. */
   readonly policyExpiry?: boolean;
+  /** With `policyExpiry`, assign the policy expiry only to this client, as an operator gives a lifetime to one app. */
+  readonly policyExpiryClient?: string;
   /** Model the ordinary owner page without an expiry control; representative sessions are separate. */
   readonly offersOwnerExpiry?: boolean;
   /** Render the synthetic consent calendar bounds without changing the underlying selected values. */
@@ -1254,7 +1256,14 @@ export function createAuthorizationStandIn(
       }
       const clientId = params.get("client_id") ?? "";
       const sessions = choice.representativeSessions;
-      const expiry = selectFixtureExpiry(now, options, choice.expiresAt, sessions !== undefined);
+      const expiry = selectFixtureExpiry(
+        now,
+        options.policyExpiryClient === undefined || options.policyExpiryClient === clientId
+          ? options
+          : { ...options, policyExpiry: false },
+        choice.expiresAt,
+        sessions !== undefined
+      );
       if (!expiry) {
         return null;
       }

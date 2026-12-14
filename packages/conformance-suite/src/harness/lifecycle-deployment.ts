@@ -218,6 +218,13 @@ export interface RecoveryReview {
     readonly purpose: string;
     readonly issuedAt: string;
   }[];
+  /**
+   * The review as the owner reads it on a page, when the owner reached it through one (Vana Account's recovery screen).
+   * `screen` is the page's text, one entry of `body.lines` per line the owner reads; `sources` is the server's own record
+   * of each source's name (GET /pdpp/v1/owner/sources, `body.sources[]` of `source_id` and `display_name`). A case that
+   * judges what the page shows reads both; neither is built by the adapter from the review's rows.
+   */
+  readonly page?: { readonly screen: CapturedExchange; readonly sources: CapturedExchange };
   /** Operations stated on the actual review surface, when it exposes structured terms. */
   readonly operations?: readonly string[];
   /** The review's own statement of what recovery permits, verbatim, when the surface states it in prose only. */
@@ -378,6 +385,12 @@ export interface LifecycleFixture {
   readonly controls?: ControlBindingV1;
   /** Arm one failure immediately after durable retention and before the normal revocation request completes. */
   crashAfterRetainingRevocation?: () => Promise<void>;
+  /**
+   * Arm a kill of the disposable service (SIGKILL, from outside its process) `afterMs` milliseconds after the next
+   * revocation request reached it, whether or not it has answered by then; a cut answer reaches the caller as no
+   * response. `restartAfterRevocationCrash` starts it again on the same durable state.
+   */
+  crashDuringRevocation?: (afterMs: number) => Promise<void>;
   disableToken?: (token: string) => Promise<void>;
   readonly erasureEvidence?: LifecycleErasureEvidence;
   exchangeRefresh?: (token: string) => Promise<{
@@ -505,7 +518,7 @@ export interface LifecycleFixture {
     disposition: LifecycleDisposition
   ) => Promise<LifecycleGrantFixture | null>;
   ownerReview?: (
-    action: "disconnect" | "decommission" | "narrow" | "security" | "erasure",
+    action: "disconnect" | "decommission" | "narrow" | "security" | "erasure" | "ending",
     grantIds: readonly string[]
   ) => Promise<LifecycleOwnerView>;
   readonly processingProfile?: (pin: ProcessingProfilePin) => Promise<ProcessingProfileProbe | null>;

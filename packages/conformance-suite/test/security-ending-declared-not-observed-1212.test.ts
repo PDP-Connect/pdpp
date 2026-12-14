@@ -2,10 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Core 2777: the AS MAY end a grant for a security reason. A deployment's captured security-ending document is its own
-// declaration: no request starts or refuses a security ending, so the run observes nothing about it. The five records
-// that follow such an ending (P7-1, P7-2, P7-3, 7.15-4b; AS-46a) are Not run with that reason, never Not applicable
+// declaration: no request starts or refuses a security ending, so the run observes nothing about it. The four records
+// that follow such an ending (P7-1, P7-2, P7-3; AS-46a) are Not run with that reason, never Not applicable
 // shown by an observation the run did not make. A declaration the run contradicts still fails, and a declared
-// supported ending still runs the case.
+// supported ending still runs the case. 7.15-4 and 7.15-4b (Core 1572) follow any ending the owner did not ask for, so
+// no declaration about the security reason reaches their cases.
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -34,11 +35,9 @@ const notRunForSecurityEnding = (id: string, outcome: { outcome: string; reason?
   assert.match(outcome.reason?.text ?? "", /declar/u, id);
 };
 
-test("P7-1 and 7.15-4b families: a declared-absent security ending leaves all four records Not run, never Not applicable", async () => {
-  // Two cases: P7-1..P7-3 (Core 2777) and 7.15-4b (Core 1572) are cited apart, so a declaration can tie to the first alone.
+test("P7-1 family: a declared-absent security ending leaves its three records Not run, never Not applicable", async () => {
   const probes = [
     { probe: OWNER_ENDING_CASES.find(({ caseId }) => caseId.startsWith("P7-1/")), ids: ["P7-1", "P7-2", "P7-3"] },
-    { probe: OWNER_ENDING_CASES.find(({ caseId }) => caseId.startsWith("7.15-4b/")), ids: ["7.15-4b"] },
   ];
   let opened = 0;
   const family = {
@@ -72,12 +71,8 @@ test("P7-1 and 7.15-4b families: a declared-absent security ending leaves all fo
   }
 });
 
-test("AS-46 P7: a declared-absent security ending leaves AS-46a and 7.15-4 Not run, never Not applicable", async () => {
-  // AS-46a (Core 2777) and 7.15-4 (Core 1572) are cited by separate cases, so a declaration can tie to the first alone.
-  const cases = [
-    { suffix: "/P7-security-revocation-offers-later-disposition", id: "AS-46a" },
-    { suffix: "/P7-ending-not-asked-for-shows-reason-and-offers-disposition", id: "7.15-4" },
-  ];
+test("AS-46 P7: a declared-absent security ending leaves AS-46a Not run, never Not applicable", async () => {
+  const cases = [{ suffix: "/P7-security-revocation-offers-later-disposition", id: "AS-46a" }];
   for (const { suffix, id } of cases) {
     const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith(suffix));
     assert.ok(scenario, suffix);
@@ -98,4 +93,40 @@ test("AS-46 P7: a declared-absent security ending leaves AS-46a and 7.15-4 Not r
     makeContext({ ...lifecycleTarget(() => ({})), applicability: { securityEnding: captured(false, true) } }, [])
   )) as unknown as { byRecord?: Record<string, { outcome: string }> };
   assert.equal(contradicted.byRecord?.["AS-46a"]?.outcome, "fail");
+});
+
+test("7.15-4 and 7.15-4b are not conditioned on the security ending: a declared absence never reaches their cases", async () => {
+  const ending = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
+    caseId.endsWith("/P7-ending-not-asked-for-shows-reason-and-offers-disposition")
+  );
+  assert.ok(ending);
+  const result = (await runCase(
+    ending,
+    makeContext({ ...lifecycleTarget(() => ({})), applicability: { securityEnding: captured(false, false) } }, [])
+  )) as unknown as { byRecord?: Record<string, { outcome: string; reason?: { code: string } }> };
+  assert.deepEqual(Object.keys(result.byRecord ?? {}), ["7.15-4"]);
+  assert.notEqual(result.byRecord?.["7.15-4"]?.reason?.code, "input:capability:security-ending");
+  assert.equal(result.byRecord?.["7.15-4"]?.outcome, "pass");
+
+  const family = OWNER_ENDING_CASES.find(({ caseId }) => caseId.startsWith("7.15-4b/"));
+  assert.ok(family);
+  let opened = 0;
+  const tokens = {
+    kind: "tokens",
+    openOwnerLifecycle() {
+      opened++;
+      throw new Error("Disposable fixture not included in this unit test");
+    },
+  } as unknown as TokenLifecycleFamily;
+  const outcomes = await runFamilyAssertions(family, {
+    families: { tokens },
+    applicability: { securityEnding: captured(false, false) },
+  });
+  assert.equal(opened, 1, "the case opens the product instead of stopping on the security-ending declaration");
+  for (const outcome of outcomes) {
+    assert.notEqual(
+      (outcome as { reason?: { code: string } }).reason?.code,
+      "input:capability:security-ending"
+    );
+  }
 });

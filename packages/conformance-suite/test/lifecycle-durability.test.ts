@@ -9,7 +9,6 @@ import type { TargetAdapter } from "../src/harness/adapter.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../src/harness/lifecycle-deployment.ts";
 import { makeContext, runCase } from "../src/harness/runner.ts";
 import type { LifecycleDefect } from "../src/harness/standins/lifecycle-deployment.ts";
-import { createLifecycleDeployment } from "../src/harness/standins/lifecycle-deployment.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
 import {
@@ -25,10 +24,17 @@ import { realExpiry } from "../src/tests/lifecycle-real-expiry.ts";
 import { LIFECYCLE_RECORDED_EVENT_CASES } from "../src/tests/lifecycle-recorded-events.ts";
 import { LIFECYCLE_RECOVERY_EVIDENCE_CASES } from "../src/tests/lifecycle-recovery.ts";
 import { LIFECYCLE_RETENTION_REPORT_CASES } from "../src/tests/lifecycle-retention-reports.ts";
-import { LIFECYCLE_REVOCATION_CASES } from "../src/tests/lifecycle-revocation.ts";
+import {
+  type InRequestSample,
+  judgeInRequestEndedScope,
+  refineKillPoints,
+  judgeInRequestOrdering,
+  judgeInRequestRetention,
+  LIFECYCLE_REVOCATION_CASES,
+} from "../src/tests/lifecycle-revocation.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-lifecycle.ts";
 import { LIFECYCLE_PROOFS } from "./fixtures/lifecycle-deployment-proofs.ts";
-import { json, lifecycleTarget, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
+import { json, lifecycleTarget, recordedOwnerReview, runWithWireEdit } from "./fixtures/lifecycle-target.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { legacyOutcome } from "./legacy-view.ts";
 
@@ -55,28 +61,7 @@ const READING_PROVEN = [
 const CRASH_SEAMS = /crashAfterRetainingRevocation and restartAfterRevocationCrash/u;
 const CLOCK_ROLLBACK = "D1a-clock-rollback-keeps-original-cache-lifetime";
 
-const createTarget = (defect?: LifecycleDefect): TargetAdapter => ({
-  baseUrl: "https://fixture.invalid",
-  targetId: "lifecycle-proof",
-  targetVersion: "1",
-  roles: ["authorization-server"],
-  capabilities: {
-    blobs: false,
-    incrementalSync: false,
-    ownerTokens: false,
-    refreshTokens: true,
-    selfExport: false,
-    separatedDeployment: false,
-    singleUseGrants: true,
-    views: false,
-  },
-  lifecycleDeployment: createLifecycleDeployment(defect),
-  issueGrant: () => Promise.resolve(null),
-  ownerToken: () => Promise.resolve(null),
-  revokeGrant: () => Promise.resolve(),
-  setup: () => Promise.resolve({ streams: [] }),
-  teardown: () => Promise.resolve(),
-});
+const createTarget = (defect?: LifecycleDefect): TargetAdapter => lifecycleTarget(recordedOwnerReview, defect);
 
 // Retiring a token, restoring acknowledged history, and returning a lifecycle
 // result are distinct boundaries. The fixture returns actual protocol replies
@@ -93,11 +78,14 @@ const WAITS_IN_REAL_TIME = [
 // This case decides only whether its record applies: Not applicable on a refused package request, Not run where packages
 // are granted. It never passes, so test/d1a-2-package-request-1212.test.ts proves each of its outcomes instead.
 const NEVER_PASSES = ["/D1a-package-request-refused-so-no-fan-out"];
+// This case decides only through kills on a server that reports the run's declared build, which this fixture has not: its
+// own test is "the consumed-grant case decides S10-revocation-16 ..." below.
+const BUILD_BOUND = ["/P4-consumed-grant-delete-survives-in-request-kill"];
 // Core 1572 (7.15-4): an ending the owner did not ask for. Its verdict is the record's own, and the record is judged only on an
 // independently captured owner answer, which this fixture does not serve (its owner review is a function call, not a wire reply).
 // So it is Not run on a passing fixture and on a defective one alike, and never a pass or a fail from the AS-46a observation;
 // test/security-ending-record-split-1214.test.ts and test/p7-715-4-not-run-reason-1212.test.ts hold the reasons.
-const RECORD_NEEDS_CAPTURED_OWNER_ANSWER = "/P7-ending-not-asked-for-shows-reason-and-offers-disposition";
+
 for (const scenario of [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
@@ -110,7 +98,9 @@ for (const scenario of [
   ...LIFECYCLE_ORDERING_CASES,
   ...LIFECYCLE_RECOVERY_EVIDENCE_CASES,
   ...LIFECYCLE_RECORDED_EVENT_CASES,
-].filter(({ caseId }) => ![...WAITS_IN_REAL_TIME, ...NEVER_PASSES].some((suffix) => caseId.endsWith(suffix)))) {
+].filter(
+  ({ caseId }) => ![...WAITS_IN_REAL_TIME, ...NEVER_PASSES, ...BUILD_BOUND].some((suffix) => caseId.endsWith(suffix))
+)) {
   it(`${scenario.caseId} observes a passing fixture and catches the controlled lifecycle defect`, async () => {
     if ((WRAPPER_PROVEN as readonly string[]).includes(scenario.caseId)) {
       const normal = await runCase(scenario, makeContext(createTarget(), []));
@@ -120,13 +110,6 @@ for (const scenario of [
     if ((READING_PROVEN as readonly string[]).includes(scenario.caseId)) {
       const normal = await runCase(scenario, makeContext(createTarget(), []));
       assert.notEqual(legacyOutcomeName(normal.outcome), "fail", legacyDetail(normal));
-      return;
-    }
-    if (scenario.caseId.endsWith(RECORD_NEEDS_CAPTURED_OWNER_ANSWER)) {
-      for (const defect of [undefined, "security-revocation-hides-reason"] as const) {
-        const result = await runCase(scenario, makeContext(createTarget(defect), []));
-        assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
-      }
       return;
     }
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
@@ -159,7 +142,7 @@ for (const scenario of TOKEN_LIFECYCLE_CASES) {
   }
 }
 
-const D4_VARIANT_WORDS ="restored a backup taken before the grant ended; newest part of the history lost";
+const D4_VARIANT_WORDS = "restored a backup taken before the grant ended; newest part of the history lost";
 
 it("the D4 history-loss record names its variant in plain words and is labelled an isolated control", async () => {
   const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
@@ -169,7 +152,10 @@ it("the D4 history-loss record names its variant in plain words and is labelled 
   assert.equal(HISTORY_LOSS_VARIANT.backup, D4_VARIANT_WORDS);
   const normal = await runCase(scenario, makeContext(createTarget(), []));
   assert.equal(legacyOutcomeName(normal.outcome), "pass", legacyDetail(normal));
-  assert.match(normal.observation?.provenanceNote ?? "", /^Isolated control: restored a backup taken before the grant ended; newest part of the history lost\./u);
+  assert.match(
+    normal.observation?.provenanceNote ?? "",
+    /^Isolated control: restored a backup taken before the grant ended; newest part of the history lost\./u
+  );
   const defective = await runCase(scenario, makeContext(createTarget("forget-pending-delete"), []));
   assert.equal(legacyOutcomeName(defective.outcome), "fail");
   assert.match(legacyDetail(defective), new RegExp(`^Isolated control: ${D4_VARIANT_WORDS}\\.`, "u"));
@@ -191,7 +177,10 @@ it("labelling a history-loss verdict reaches each per-record verdict and leaves 
     byRecord: Record<string, { observation?: { provenanceNote: string }; detail?: string; outcome: string }>;
   };
   assert.match(labelled.observation.provenanceNote, /^Isolated control: restored a backup/u);
-  assert.match(labelled.byRecord["7-1739-3"]?.observation?.provenanceNote ?? "", /^Isolated control: restored a backup/u);
+  assert.match(
+    labelled.byRecord["7-1739-3"]?.observation?.provenanceNote ?? "",
+    /^Isolated control: restored a backup/u
+  );
   assert.match(labelled.byRecord["7.23-5"]?.detail ?? "", /^Isolated control: restored a backup.* revived$/u);
   assert.equal(labelled.byRecord["7.23-11"]?.outcome, "not-run");
   assert.equal("detail" in (labelled.byRecord["7.23-11"] ?? {}), false);
@@ -202,7 +191,10 @@ it("P1 does not treat a temporarily unavailable disposition read as a failed dis
     caseId.endsWith("/P1-withdrawal-records-each-owner-disposition")
   );
   assert.ok(scenario);
-  for (const [missingRead, status] of [[1, 503], [2, 429]] as const) {
+  for (const [missingRead, status] of [
+    [1, 503],
+    [2, 429],
+  ] as const) {
     let withdrawalAcknowledged = false;
     let reads = 0;
     const target = lifecycleTarget((fixture) => ({
@@ -220,7 +212,11 @@ it("P1 does not treat a temporarily unavailable disposition read as a failed dis
       reads += 1;
       return Promise.resolve(
         reads === missingRead
-          ? json(status, { error: status === 429 ? "rate_limit_exceeded" : "temporarily_unavailable" }, { "Retry-After": "60" })
+          ? json(
+              status,
+              { error: status === 429 ? "rate_limit_exceeded" : "temporarily_unavailable" },
+              { "Retry-After": "60" }
+            )
           : null
       );
     });
@@ -234,7 +230,10 @@ it("P7 accepts the product's own explanation and still fails a missing explanati
     caseId.endsWith("/P7-security-revocation-offers-later-disposition")
   );
   assert.ok(scenario);
-  for (const [display, expected] of [["We stopped access because the app was compromised.", "pass"], ["  ", "fail"]] as const) {
+  for (const [display, expected] of [
+    ["We stopped access because the app was compromised.", "pass"],
+    ["  ", "fail"],
+  ] as const) {
     let reviewed = false;
     const target = lifecycleTarget((fixture) => {
       const { ownerReview } = fixture;
@@ -259,7 +258,10 @@ it("D5 permits omission of the deletion date, but a displayed date still needs t
     caseId.endsWith("/D5-deletion-date-only-after-authenticated-receipt")
   );
   assert.ok(scenario);
-  for (const [omitDate, expected] of [[true, "pass"], [false, "fail"]] as const) {
+  for (const [omitDate, expected] of [
+    [true, "pass"],
+    [false, "fail"],
+  ] as const) {
     let edited = false;
     const target = lifecycleTarget((fixture) => {
       const { ownerReview } = fixture;
@@ -410,41 +412,81 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
       assert.match(JSON.stringify(result), pattern, `${id}: ${JSON.stringify(result)}`);
     }
   };
-  // The stand-in declares no build for the run, so its replies describe a fixture: P4-7 passes on it, and
-  // S10-revocation-16 and -17, which pass only when the answering server reports the declared build, are not run.
+  // The stand-in declares no build for the run, so its replies describe a fixture. P4-7, S10-revocation-16 and -17
+  // rest on the in-request kills, which pass only when the answering server reports the declared build: not run.
   const clean = await outcomes(createTarget());
-  assert.equal(legacyOutcomeName(clean["P4-7"]?.outcome), "pass", JSON.stringify(clean["P4-7"]));
+  assert.equal(clean["P4-7"]?.outcome, "not-verified", JSON.stringify(clean["P4-7"]));
+  assert.match(JSON.stringify(clean["P4-7"]), /declares no build/u);
   notRunOn(clean, /declares no build/u);
   // Equal: the answering server reports the declared commit, clean, measured by itself. Both records pass.
   const equal = await withBuild(createTarget(), SAME, outcomes);
   for (const id of ["P4-7", "S10-revocation-16"]) {
     assert.equal(legacyOutcomeName(equal[id]?.outcome), "pass", `${id}: ${JSON.stringify(equal[id])}`);
   }
-  assert.match(JSON.stringify(equal["S10-revocation-16"]), EQUAL_BUILD_NOTE, JSON.stringify(equal["S10-revocation-16"]));
-  // S10-revocation-17 asks for an order of two writes inside one request, which no route shows: the clean read stays a
-  // measured part and the order is the implementer's statement, so the record does not pass.
-  const ordered = equal["S10-revocation-17"];
-  assert.equal(legacyOutcomeName(ordered?.outcome), "not-verified", JSON.stringify(ordered));
-  assert.match(JSON.stringify(ordered), /before, or atomically with, the refresh-family revocation/u, JSON.stringify(ordered));
-  assert.equal((ordered as { cause?: string }).cause, "target", JSON.stringify(ordered));
+  // The bound records state the build comparison, not the case's note that its replies may describe a fixture, and
+  // carry the isolated-control label of the kills they rest on.
+  for (const id of ["S10-revocation-16", "S10-revocation-17"]) {
+    assert.match(JSON.stringify(equal[id]), EQUAL_BUILD_NOTE, `${id}: ${JSON.stringify(equal[id])}`);
+  }
+  for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
+    assert.match(
+      JSON.stringify(equal[id]),
+      /Isolated control: a throwaway server killed/u,
+      `${id}: ${JSON.stringify(equal[id])}`
+    );
+  }
   // Different: another commit, or the same commit with changed tracked files. Not run, naming both builds.
-  notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, commit: "f".repeat(40), source: "git" }), outcomes), /ffffffff.*declares 0123456789/u);
-  notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, dirty: true, source: "embedded" }), outcomes), /\(dirty\)/u);
+  notRunOn(
+    await withBuild(createTarget(), reports({ ...DECLARED, commit: "f".repeat(40), source: "git" }), outcomes),
+    /ffffffff.*declares 0123456789/u
+  );
+  notRunOn(
+    await withBuild(createTarget(), reports({ ...DECLARED, dirty: true, source: "embedded" }), outcomes),
+    /\(dirty\)/u
+  );
+  // The owner review the receipt is read from, with no recorded product reply behind it: no record passes on it, even on
+  // the declared build.
+  const unrecorded = await withBuild(lifecycleTarget(undefined), SAME, outcomes);
+  for (const id of ["P4-7", "S10-revocation-16", "S10-revocation-17"]) {
+    assert.notEqual(legacyOutcomeName(unrecorded[id]?.outcome), "pass", `${id}: ${JSON.stringify(unrecorded[id])}`);
+  }
   // Absent: the answering server reports no build, or the target names no health route.
   notRunOn(await withBuild(createTarget(), reports(undefined), outcomes), /reported no build/u);
   const target = createTarget();
-  notRunOn(await outcomes({ ...target, lifecycleDeployment: { ...target.lifecycleDeployment!, declaredBuild: DECLARED } }), /no health route/u);
+  notRunOn(
+    await outcomes({ ...target, lifecycleDeployment: { ...target.lifecycleDeployment!, declaredBuild: DECLARED } }),
+    /no health route/u
+  );
   // Launcher-declared: the same commit, but set by whoever started the server rather than measured from its build. It is
   // recorded as such and does not bind a pass.
-  notRunOn(await withBuild(createTarget(), reports({ ...DECLARED, source: "launcher" }), outcomes), /declared by its launcher/u);
+  notRunOn(
+    await withBuild(createTarget(), reports({ ...DECLARED, source: "launcher" }), outcomes),
+    /declared by its launcher/u
+  );
   // A retry that carries another disposition and report replaces what was retained: only S10-revocation-16 fails.
   const replaced = await withBuild(createTarget("retry-replaces-retained-request"), SAME, outcomes);
-  assert.equal(legacyOutcomeName(replaced["S10-revocation-16"]?.outcome), "fail", JSON.stringify(replaced["S10-revocation-16"]));
-  assert.notEqual(legacyOutcomeName(replaced["S10-revocation-17"]?.outcome), "fail", JSON.stringify(replaced["S10-revocation-17"]));
+  assert.equal(
+    legacyOutcomeName(replaced["S10-revocation-16"]?.outcome),
+    "fail",
+    JSON.stringify(replaced["S10-revocation-16"])
+  );
+  assert.notEqual(
+    legacyOutcomeName(replaced["S10-revocation-17"]?.outcome),
+    "fail",
+    JSON.stringify(replaced["S10-revocation-17"])
+  );
   // A family ended before its disposition is recorded: only S10-revocation-17 fails.
   const early = await withBuild(createTarget("revoke-family-before-recording-disposition"), SAME, outcomes);
-  assert.equal(legacyOutcomeName(early["S10-revocation-17"]?.outcome), "fail", JSON.stringify(early["S10-revocation-17"]));
-  assert.notEqual(legacyOutcomeName(early["S10-revocation-16"]?.outcome), "fail", JSON.stringify(early["S10-revocation-16"]));
+  assert.equal(
+    legacyOutcomeName(early["S10-revocation-17"]?.outcome),
+    "fail",
+    JSON.stringify(early["S10-revocation-17"])
+  );
+  assert.notEqual(
+    legacyOutcomeName(early["S10-revocation-16"]?.outcome),
+    "fail",
+    JSON.stringify(early["S10-revocation-16"])
+  );
   // Without a declared build a wrong answer still fails: the build binding only withholds a pass.
   const earlyInProcess = await outcomes(createTarget("revoke-family-before-recording-disposition"));
   assert.equal(legacyOutcomeName(earlyInProcess["S10-revocation-17"]?.outcome), "fail");
@@ -472,6 +514,40 @@ it("the crash-and-retry case decides P4-7, S10-revocation-16 and S10-revocation-
     assert.ok(result?.outcome === "not-verified" && result.cause === "target", JSON.stringify(result));
     assert.match(result.missingInput, CRASH_SEAMS, id);
   }
+});
+
+it("the consumed-grant case decides S10-revocation-16 by in-request kills on a server reporting the declared build", async () => {
+  const caseId = "AS-44/P4-consumed-grant-delete-survives-in-request-kill";
+  const scenario = LIFECYCLE_REVOCATION_CASES.find((item) => item.caseId === caseId);
+  assert.ok(scenario);
+  const run = (adapter: TargetAdapter) => runCase(scenario, makeContext(adapter, []));
+  // No declared build: the kills describe a fixture, so the case is not run.
+  const clean = await run(createTarget());
+  assert.equal(legacyOutcomeName(clean.outcome), "not-verified", legacyDetail(clean));
+  assert.match(JSON.stringify(clean), /declares no build/u);
+  const equal = await withBuild(createTarget(), SAME, run);
+  assert.equal(legacyOutcomeName(equal.outcome), "pass", legacyDetail(equal));
+  assert.match(JSON.stringify(equal), /Isolated control: a throwaway server killed/u);
+  // S10-revocation-16 rolls up this case with the crash-and-retry case: both decide it, so both pass it.
+  const crash = LIFECYCLE_REVOCATION_CASES.find((item) =>
+    item.caseId.endsWith("/P4-revocation-completes-after-durable-request-crash")
+  );
+  assert.ok(crash);
+  const crashed = await withBuild(createTarget(), SAME, (adapter) => runCase(crash, makeContext(adapter, [])));
+  const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
+  const retention = legacyAssertionResults(plan, [crashed, equal])
+    .map(legacyOutcome)
+    .filter((item) => item.caseId.endsWith("@S10-revocation-16"));
+  assert.equal(retention.length, 2);
+  for (const item of retention) {
+    assert.equal(legacyOutcomeName(item.outcome), "pass", JSON.stringify(item));
+  }
+  // The consumed grant ends before its delete is recorded: a kill finds it ended with no disposition, so the case fails.
+  const early = await withBuild(createTarget("revoke-family-before-recording-disposition"), SAME, run);
+  assert.equal(legacyOutcomeName(early.outcome), "fail", legacyDetail(early));
+  // A product that ends the consumed grant but ignores the confidential client's delete fails too.
+  const ignored = await withBuild(createTarget("confidential-superseded-ignores-delete"), SAME, run);
+  assert.equal(legacyOutcomeName(ignored.outcome), "fail", legacyDetail(ignored));
 });
 
 for (const scenario of LIFECYCLE_RECORDED_EVENT_CASES) {
@@ -902,10 +978,17 @@ it("identifier allocation is not verified on a recorded fail-closed 503 alone, b
  * A server that fails closed after the restore and takes the owner's declared recovery: the first issuance after the
  * restore is refused, the history read says not current until the recovery, and the issuance after it is the fixture's.
  */
-function recoverable(options: { readonly recovers: boolean; readonly after?: (grant: LifecycleGrantFixture) => LifecycleGrantFixture }) {
+function recoverable(options: {
+  readonly recovers: boolean;
+  readonly after?: (grant: LifecycleGrantFixture) => LifecycleGrantFixture;
+}) {
   let refusing = false;
   let recovered = false;
-  const request = (method: string, path: string) => ({ method, url: `https://fixture.invalid${path}`, headerNames: [] as string[] });
+  const request = (method: string, path: string) => ({
+    method,
+    url: `https://fixture.invalid${path}`,
+    headerNames: [] as string[],
+  });
   return (fixture: LifecycleFixture): Partial<LifecycleFixture> => ({
     issue: async (opts) => {
       if (refusing && !recovered) return null;
@@ -928,7 +1011,11 @@ function recoverable(options: { readonly recovers: boolean; readonly after?: (gr
     }),
     reestablishHistory: async () => {
       recovered = options.recovers;
-      return { status: 200, body: { current: options.recovers }, request: request("POST", "/pdpp/v1/owner/lifecycle/reestablish") };
+      return {
+        status: 200,
+        body: { current: options.recovers },
+        request: request("POST", "/pdpp/v1/owner/lifecycle/reestablish"),
+      };
     },
   });
 }
@@ -939,25 +1026,50 @@ it("after the owner's recovery makes history current, a new grant keeps the pair
   assert.equal(legacyOutcomeName(same.outcome), "pass", legacyDetail(same));
   // The report redacts the product's paths, so the rows are told apart by method and status, in the order they were made:
   // the refused request, the history read (not current), the recovery request, the history read (current), the new grant.
-  const steps = ("evidence" in same ? (same.evidence ?? []) : []).filter((row) => !row.appended).map((row) => `${row.request.method} ${row.response.status}`);
-  assert.deepEqual(steps.slice(steps.indexOf("POST 503"), steps.indexOf("POST 503") + 4), ["POST 503", "GET 200", "POST 200", "GET 200"], steps.join(", "));
+  const steps = ("evidence" in same ? (same.evidence ?? []) : [])
+    .filter((row) => !row.appended)
+    .map((row) => `${row.request.method} ${row.response.status}`);
+  assert.deepEqual(
+    steps.slice(steps.indexOf("POST 503"), steps.indexOf("POST 503") + 4),
+    ["POST 503", "GET 200", "POST 200", "GET 200"],
+    steps.join(", ")
+  );
   assert.equal(steps.at(-1), "POST 200", "the new grant's token exchange follows the recovery");
-  const changed = withControl(undefined, recoverable({
-    recovers: true,
-    after: (grant) => ({ ...grant, issuedGrant: { ...(grant.issuedGrant as object), subject: { id: "other-handle" } } }),
-  }));
+  const changed = withControl(
+    undefined,
+    recoverable({
+      recovers: true,
+      after: (grant) => ({
+        ...grant,
+        issuedGrant: { ...(grant.issuedGrant as object), subject: { id: "other-handle" } },
+      }),
+    })
+  );
   const different = await runCase(pairwise, makeContext(changed, []));
   assert.equal(legacyOutcomeName(different.outcome), "fail", legacyDetail(different));
-  const ids = await runCase(recorded("D1-ids-are-not-reused-after-restore"), makeContext(withControl(undefined, recoverable({ recovers: true })), []));
+  const ids = await runCase(
+    recorded("D1-ids-are-not-reused-after-restore"),
+    makeContext(withControl(undefined, recoverable({ recovers: true })), [])
+  );
   assert.equal(legacyOutcomeName(ids.outcome), "pass", legacyDetail(ids));
 });
 
 it("a recovery that leaves the history not current is not verified and keeps its exchanges", async () => {
   for (const suffix of ["D1-pairwise-identifier-survives-restore", "D1-ids-are-not-reused-after-restore"]) {
-    const result = await runCase(recorded(suffix), makeContext(withControl(undefined, recoverable({ recovers: false })), []));
+    const result = await runCase(
+      recorded(suffix),
+      makeContext(withControl(undefined, recoverable({ recovers: false })), [])
+    );
     assert.equal(legacyOutcomeName(result.outcome), "not-verified", `${suffix}: ${legacyDetail(result)}`);
     const rows = "evidence" in result ? (result.evidence ?? []) : [];
-    assert.deepEqual(rows.filter((row) => !row.appended).slice(0, 4).map((row) => `${row.request.method} ${row.response.status}`), ["POST 503", "GET 200", "POST 200", "GET 200"], suffix);
+    assert.deepEqual(
+      rows
+        .filter((row) => !row.appended)
+        .slice(0, 4)
+        .map((row) => `${row.request.method} ${row.response.status}`),
+      ["POST 503", "GET 200", "POST 200", "GET 200"],
+      suffix
+    );
   }
 });
 
@@ -1000,4 +1112,85 @@ it("a server with no introspection cache passes the clock-rollback case on a ref
   assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
   const served = await runCase(scenario, makeContext(noCache(true), []));
   assert.equal(legacyOutcomeName(served.outcome), "fail", legacyDetail(served));
+});
+
+const killAt = (afterMs: number, answered: boolean, state: InRequestSample["state"]): InRequestSample => ({
+  afterMs,
+  answered,
+  state,
+  detail: state,
+});
+
+it("S10-revocation-16 and -17 on the in-request kills: kills on both sides of the commit decide, a split fails", () => {
+  const straddled = [killAt(0, false, "untouched"), killAt(5, false, "complete"), killAt(160, true, "complete")];
+  assert.equal(judgeInRequestOrdering(straddled).outcome, "pass");
+  assert.equal(judgeInRequestRetention(straddled).outcome, "pass");
+  // Every kill before the request took effect, or every answer already sent: no kill landed inside, nothing decided.
+  const early = [killAt(0, false, "untouched"), killAt(5, false, "untouched")];
+  assert.equal(judgeInRequestOrdering(early).outcome, "not-run");
+  assert.equal(judgeInRequestRetention(early).outcome, "not-run");
+  const late = [killAt(0, false, "untouched"), killAt(5, true, "complete")];
+  assert.equal(judgeInRequestOrdering(late).outcome, "not-run");
+  // The family ended without its disposition: the order Core 2783 forbids, whatever else was seen.
+  const split = [...straddled, killAt(2, false, "ended-without-disposition")];
+  assert.equal(judgeInRequestOrdering(split).outcome, "fail");
+  // Ended with a disposition but not the request's reported_at or instruction: what was retained was not the request.
+  const other = [...straddled, killAt(10, false, "ended-with-other-values")];
+  assert.equal(judgeInRequestRetention(other).outcome, "fail");
+  // The ending is seen but not whether a disposition was recorded before it, so the order is not decided.
+  assert.equal(judgeInRequestOrdering(other).outcome, "inconclusive");
+  // A kill that found the family complete before a later one found it untouched: the kills do not order the writes.
+  const unordered = [killAt(0, false, "complete"), killAt(160, false, "untouched")];
+  assert.equal(judgeInRequestOrdering(unordered).outcome, "inconclusive");
+});
+
+it("the consumed-grant sweep adds kills between the last untouched kill and the first answered one", () => {
+  // As measured on the product (run 20261212T065825-1896151-9a9ce485 on pco2): 0, 2, 5 ms untouched; 10 ms and later answered complete.
+  const coarse = [
+    killAt(0, false, "untouched"),
+    killAt(2, false, "untouched"),
+    killAt(5, false, "untouched"),
+    killAt(10, true, "complete"),
+    killAt(20, true, "complete"),
+  ];
+  assert.deepEqual(refineKillPoints(coarse, 8), [6, 7, 8, 9]);
+  assert.deepEqual(refineKillPoints(coarse, 2), [6, 7]);
+  // An unanswered kill already found the delete, or no kill on one side: nothing to add.
+  assert.deepEqual(refineKillPoints([...coarse, killAt(7, false, "complete")], 8), []);
+  assert.deepEqual(refineKillPoints(coarse.slice(0, 3), 8), []);
+});
+
+it("S10-revocation-16 on a split kill: retries with other values decide whether the disposition was retained", () => {
+  const straddled = [killAt(0, false, "untouched"), killAt(5, false, "complete")];
+  const split = (retry: "retained" | "lost" | "undecided") => [
+    ...straddled,
+    { ...killAt(2, false, "ended-without-disposition"), retry },
+  ];
+  // The retry ended the grant with the request's own delete and receipt time: retained before the ending. -17 still fails.
+  assert.equal(judgeInRequestRetention(split("retained")).outcome, "pass");
+  assert.equal(judgeInRequestOrdering(split("retained")).outcome, "fail");
+  // The retry's other values won, or nothing was kept: not retained before that effect (Core 2783).
+  assert.equal(judgeInRequestRetention(split("lost")).outcome, "fail");
+  // No retry ended the grant: not decided, and never a pass.
+  assert.equal(judgeInRequestRetention(split("undecided")).outcome, "inconclusive");
+  // A reply the suite could not decode is an error on every record, not a skipped kill.
+  const undecoded = [...straddled, killAt(10, false, "undecoded")];
+  assert.equal(judgeInRequestRetention(undecoded).outcome, "inconclusive");
+  assert.equal(judgeInRequestOrdering(undecoded).outcome, "inconclusive");
+  assert.equal(judgeInRequestEndedScope(undecoded).outcome, "inconclusive");
+});
+
+it("S10-revocation-16 scope arm: an unanswered kill that found the delete on the already-ended grant decides", () => {
+  assert.equal(
+    judgeInRequestEndedScope([killAt(0, false, "untouched"), killAt(10, false, "complete")]).outcome,
+    "pass"
+  );
+  // Only answered kills found the delete: the answer may have come before retention, so nothing is decided.
+  assert.equal(
+    judgeInRequestEndedScope([killAt(0, false, "untouched"), killAt(160, true, "complete")]).outcome,
+    "not-run"
+  );
+  // A new ending, an erase without its instruction or another receipt time on the ended grant fails.
+  const changed = [killAt(10, false, "complete"), killAt(20, false, "ended-with-other-values")];
+  assert.equal(judgeInRequestEndedScope(changed).outcome, "fail");
 });

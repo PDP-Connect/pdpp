@@ -12,7 +12,6 @@ import type { PdppResponse } from "../harness/http.ts";
 import type { FamilyRunContext } from "../harness/runner.ts";
 import { reason } from "../report/verdict.ts";
 import { dataOf, decodedListReply, decodedRecordReply, Observation, object } from "./resource-family-kit.ts";
-import { topologyEvidence } from "./resource-topology-evidence.ts";
 
 /** What each owner read asks for: a record list, an owner sync from the beginning, or one known record. */
 export type IsolationRead = "list" | "sync" | "detail";
@@ -20,14 +19,18 @@ export type IsolationRead = "list" | "sync" | "detail";
 const LIMIT_OF_THE_TOPOLOGY =
   "This shows that a foreign owner's token is refused and that each server holds one subject's store. It cannot show a switched introspection subject inside one server: a co-located single-subject server has only one.";
 
-/** The target declares a co-located deployment that serves one subject per server and offers a second owner's server. */
-export function colocatedSingleSubject(family: ResourcesFamily, context: FamilyRunContext | undefined): boolean {
+/**
+ * The target serves one subject per server and offers a second owner's server, with no separated fixture. The measure needs no
+ * claim about topology: it reads each owner's token at both real servers, and a foreign owner's token must be refused with no
+ * data wherever the resource server sits (Core 2026). A target that states it is separated, or that has a separated fixture,
+ * is judged on that fixture instead.
+ */
+export function colocatedSingleSubject(family: ResourcesFamily, _context?: FamilyRunContext | undefined): boolean {
   return (
     family.ownerSubjects === "single" &&
     family.openOtherOwnerServer !== undefined &&
     family.openSeparatedResources === undefined &&
-    family.resourceTopology !== "separated" &&
-    (family.resourceTopology === "co-located" || topologyEvidence(context, "co-located") !== undefined)
+    family.resourceTopology !== "separated"
   );
 }
 

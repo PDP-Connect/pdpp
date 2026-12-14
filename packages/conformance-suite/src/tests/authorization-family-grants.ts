@@ -29,6 +29,7 @@ import { SELECTION_FIXTURE as FIXTURE, DECLARATION_SELECTION_FIXTURE as SEEDS } 
 import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness/shown-value.ts";
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import { judgeFloorFromReviewedRevision } from "./floor-from-reviewed-declaration.ts";
 import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
 import { type IdentifierArm, pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
@@ -3748,6 +3749,16 @@ export const AUTHORIZATION_GRANT_CASES = [
         control.issued && Object.keys(control.grant).length > 0 ? control.grant : undefined
       );
     let result = compare();
+    // Vana as shipped gives no app a grant lifetime, so an app's grant has no expiry to compare. The same exchange as a
+    // client the operator gave a lifetime shows the expiry the product itself assigns. Only that second configuration
+    // decides these records, and the result says so.
+    let lifetimeNote = "";
+    const noExpiryShown = () => result.review === "not-applicable" || result.review === "unobserved";
+    if (noExpiryShown() && family.ownerExpiryChoice?.() === undefined && family.lifetimeClient) {
+      control = await exchangeGrant(family, detail, undefined, family.lifetimeClient);
+      result = compare();
+      lifetimeNote = " The ordinary client's grant has no expiry; this is a client with an operator-given grant lifetime.";
+    }
     if (result.review === "not-applicable") {
       const ownerExpiry = family.ownerExpiryChoice?.();
       if (ownerExpiry !== undefined) {
@@ -3789,13 +3800,13 @@ export const AUTHORIZATION_GRANT_CASES = [
         "6.16-21": verdict(
           "6.16-21",
           result.review,
-          "The final owner review shows the specified grant expiry.",
+          `The final owner review shows the specified grant expiry.${lifetimeNote}`,
           "The final owner review omitted a specified grant expiry or showed an invalid expiry."
         ),
         "6.16-13": verdict(
           "6.16-13",
           result.grant,
-          "The issued grant carries the same expiry instant as the final owner review.",
+          `The issued grant carries the same expiry instant as the final owner review.${lifetimeNote}`,
           "The issued grant omitted or changed the expiry shown in final owner review."
         ),
       },
@@ -5386,6 +5397,26 @@ export const AUTHORIZATION_GRANT_CASES = [
       "The grant's frozen floor stayed unchanged while a new grant froze the revised floor.",
       "A later declaration revision changed the required fields frozen into an existing grant."
     );
+  }),
+
+  // Core 6.11-9 (1192): the review is made under one declaration revision, a later revision then requires one more field,
+  // and the owner approves the review. The grant must carry the reviewed revision's floor.
+  defineAuthorizationCase(["6.11-9"], "required-fields-from-reviewed-declaration-not-later-revision", async (family) => {
+    const publish = requiredObservation(
+      family.controls?.publishNextDeclaration,
+      reason.control("controls.publishNextDeclaration", "Install the next synthetic declaration")
+    );
+    const detail = selection({ ...continuous, streams: [{ ...plain, fields: [FIXTURE.minimum] }] });
+    const staged = await decidingRun(() => stage(family, detail));
+    const next = await publish();
+    const { code } = await decidingRun(() => staged.finish());
+    const redeemed = code ? await decidingRun(() => staged.client.redeem(code)) : undefined;
+    const body = record(await redeemed?.json());
+    return judgeFloorFromReviewedRevision({
+      reviewedFloor: [FIXTURE.floor],
+      addedField: next.addedField,
+      issuedFloor: redeemed?.status === 200 && text(body.access_token) ? stream(grantFrom(body)).required_fields : undefined,
+    });
   }),
 
   // One transcript, one predicate per record: optional omission (AS-53a), the required-stream refusal (AS-53b) and
