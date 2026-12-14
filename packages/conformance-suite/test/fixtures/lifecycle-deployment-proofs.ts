@@ -21,6 +21,7 @@ export const LIFECYCLE_PROOFS = [
   ["P1-owner-withdrawal-requires-each-disposition", "preselect-disposition"],
   ["P1-owner-withdrawal-requires-each-disposition", "default-omitted-disposition"],
   ["P1-owner-withdrawal-requires-each-disposition", "ended-grant-shown-as-ending"],
+  ["P7-ending-not-asked-for-shows-reason-and-offers-disposition", "client-ending-hides-reason"],
   ["P1-withdrawal-records-each-owner-disposition", "one-disposition-overrides-other"],
   ["C1a-admits-lifecycle-query-per-retry-interval", "rate-limit-too-long"],
   ["P1-keep-then-owner-erasure", "withdrawal-erases"],

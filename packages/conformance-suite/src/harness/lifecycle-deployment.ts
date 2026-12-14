@@ -505,7 +505,7 @@ export interface LifecycleFixture {
     disposition: LifecycleDisposition
   ) => Promise<LifecycleGrantFixture | null>;
   ownerReview?: (
-    action: "disconnect" | "decommission" | "narrow" | "security" | "erasure",
+    action: "disconnect" | "decommission" | "narrow" | "security" | "erasure" | "ending",
     grantIds: readonly string[]
   ) => Promise<LifecycleOwnerView>;
   readonly processingProfile?: (pin: ProcessingProfilePin) => Promise<ProcessingProfileProbe | null>;

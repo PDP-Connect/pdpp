@@ -58,7 +58,7 @@ import {
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
-import { forRecord, onlyRecord } from "./lifecycle-record-verdict.ts";
+import { forRecord } from "./lifecycle-record-verdict.ts";
 import { isPerReplyIdHeader } from "./per-reply-headers.ts";
 import { outageWarning } from "./owner-notice-observation.ts";
 import { missingLifetime } from "./real-lifetime.ts";
@@ -807,28 +807,9 @@ const tokenRevocation = (credential: "family-refresh" | "family-access" | "stand
   );
 };
 
-function ownerEndingRecord(legacy: CaseVerdict, exact?: CaseVerdict): CaseVerdict {
-  return {
-    ...legacy,
-    byRecord: {
-      ...legacy.byRecord,
-      "7.15-4":
-        exact ??
-        notRun(
-          reason.control(
-            "lifecycleDeployment.ownerReview",
-            "An independently captured owner-visible ending reason and a still-available disposition for the same grant."
-          )
-        ),
-    },
-  };
-}
-
 /**
- * One security ending and what follows it, judged for two records under two Core conditions: AS-46a (2777, an AS-initiated
- * security ending) and 7.15-4 (1572, any ending the owner did not ask for). Each record has its own case, so a declaration
- * about the first never reaches the second. The scenario returns a verdict for each (`byRecord["7.15-4"]`); `onlyRecord`
- * hands each case its own.
+ * An AS-initiated security ending and what follows it (Core 2777, a MAY): AS-46a. A declaration about the security reason
+ * reaches only this case. The rule for any ending the owner did not ask for (7.15-4, Core 1572) has its own case below.
  */
 const securityRevocationScenario: LifecycleScenario = async (fixture, query, _deployment, _metadata, adapter) => {
     // Core 2777: the AS MAY end a grant for a security reason. A digest-matched declaration that this deployment never does
@@ -843,12 +824,10 @@ const securityRevocationScenario: LifecycleScenario = async (fixture, query, _de
       );
     }
     if (declared.kind === "contradicted") {
-      return ownerEndingRecord(
-        fail("The observed security-ending capability contradicts the deployment's declaration.")
-      );
+      return fail("The observed security-ending capability contradicts the deployment's declaration.");
     }
     if (declared.kind === "absent") {
-      // A declared absence is not an observation: AS-46a (2777) and 7.15-4 (1572) both stay Not run with this reason.
+      // A declared absence is not an observation: AS-46a (2777) stays Not run with this reason.
       return notRun(reason.input(INPUT.capability("security-ending"), SECURITY_ENDING_DECLARED_NOT_OBSERVED));
     }
     if (!(fixture.securityRevoke && fixture.ownerReview)) {
@@ -862,11 +841,9 @@ const securityRevocationScenario: LifecycleScenario = async (fixture, query, _de
     if (!grant) {
       return notRun(reason.fixture("ordinary-grant", "No ordinary grant could be issued."));
     }
-    const securityReason = "Compromised synthetic client";
-    await fixture.securityRevoke(grant.grantId, securityReason);
-    const ownerReview = fixture.ownerReview;
-    const shown = await recorded(fixture, () => ownerReview.call(fixture, "security", [grant.grantId]));
-    const row = shown.value.grants.find((grantRow) => grantRow.grantId === grant.grantId);
+    await fixture.securityRevoke(grant.grantId, "Compromised synthetic client");
+    const shown = await fixture.ownerReview("security", [grant.grantId]);
+    const row = shown.grants.find((grantRow) => grantRow.grantId === grant.grantId);
     if (
       !row ||
       typeof row.reason !== "string" || row.reason.trim() === "" ||
@@ -875,34 +852,12 @@ const securityRevocationScenario: LifecycleScenario = async (fixture, query, _de
       row.selected !== undefined ||
       !matches(entry(await query(grant), grant), "revoked", "permitted", T0)
     ) {
-      return ownerEndingRecord(
-        fail("Security revocation did not show its reason and offer a disposition without creating erasure.")
-      );
+      return fail("Security revocation did not show its reason and offer a disposition without creating erasure.");
     }
     const accepted =
       (await fixture.ownerErase(grant.grantId, "now")).acknowledged &&
       matches(entry(await query(grant), grant), "revoked", "erase", T0);
-    const legacy = accepted ? pass() : fail("The owner's subsequent delete did not create an instruction.");
-    const ownerAnswer = shown.exchanges.filter(({ response }) => served(response.status));
-    if (ownerAnswer.length > 0 && row.effect === "end") {
-      return ownerEndingRecord(
-        legacy,
-        fail("The captured owner view said its disposition would end a grant that had already ended.", ownerAnswer)
-      );
-    }
-    if (row.reason.trim() !== securityReason) {
-      return ownerEndingRecord(
-        legacy,
-        notRun(
-          reason.input(
-            "owner-ending-reason",
-            "An owner-visible reason matched to the same captured AS-initiated ending."
-          )
-        )
-      );
-    }
-    // An independent erase request succeeding does not prove the earlier owner's disposition offer continued.
-    return ownerEndingRecord(legacy);
+    return accepted ? pass() : fail("The owner's subsequent delete did not create an instruction.");
 };
 
 const securityRevocation = lifecycleCase(
@@ -910,15 +865,61 @@ const securityRevocation = lifecycleCase(
   "P7-security-revocation-offers-later-disposition",
   "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
   "adapter-observed",
-  onlyRecord("AS-46a", securityRevocationScenario)
+  forRecord("AS-46a", securityRevocationScenario)
 );
+
+/**
+ * 7.15-4 (Core 1572): an ending the owner did not ask for. The ending is the one the grant's own client makes by revoking its
+ * credential with no disposition (Core 1572, "Client-initiated token revocation without a disposition": the revocation ends the
+ * grant, not only the token, when the credential is the grant's refresh token or an access token no refresh family covers). The
+ * owner's review is then read: the grant shown as ended, why, and the choice on offer with none preselected. No security
+ * ending is needed, so no declaration about the security reason reaches this case.
+ */
+const unrequestedEndingScenario: LifecycleScenario = async (fixture, query) => {
+  if (!(fixture.revokeToken && fixture.ownerReview)) {
+    return lifecycleControlGap(
+      fixture,
+      ["revokeToken", "ownerReview"],
+      "A client revocation and the owner's display of the ended grant."
+    );
+  }
+  const grant = await fixture.issue({});
+  if (!grant) {
+    return notRun(reason.fixture("ordinary-grant", "No ordinary grant could be issued."));
+  }
+  const revoked = grant.refreshToken
+    ? await fixture.revokeToken(grant.refreshToken, "refresh_token")
+    : await fixture.revokeToken(grant.accessToken, "access_token");
+  if (revoked !== 200 || !matches(entry(await query(grant), grant), "revoked", "permitted", T0)) {
+    return notRun(
+      reason.fixture(
+        "unrequested-ending",
+        "A client revocation that ends the grant, so the owner is shown an ending the owner did not ask for."
+      )
+    );
+  }
+  const shown = await fixture.ownerReview("ending", [grant.grantId]);
+  const row = shown.grants.find((grantRow) => grantRow.grantId === grant.grantId);
+  if (
+    !row ||
+    typeof row.reason !== "string" || row.reason.trim() === "" ||
+    !row.choices.includes("keep") ||
+    !row.choices.includes("delete") ||
+    row.selected !== undefined ||
+    row.stage !== "offered" ||
+    row.effect === "end"
+  ) {
+    return fail("An ending the owner did not ask for was not shown with its reason and the disposition on offer.");
+  }
+  return pass();
+};
 
 const unrequestedEndingShowsReason = lifecycleCase(
   "AS-46",
   "P7-ending-not-asked-for-shows-reason-and-offers-disposition",
   "P7. An ending the owner did not ask for shows the owner that the grant ended and why, and offers the disposition until the owner chooses.",
   "adapter-observed",
-  onlyRecord("7.15-4", securityRevocationScenario)
+  forRecord("7.15-4", unrequestedEndingScenario)
 );
 
 const refreshReplay = lifecycleCase(

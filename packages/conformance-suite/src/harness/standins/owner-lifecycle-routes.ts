@@ -164,6 +164,8 @@ function historyRow(owner: Owner, state: Row, view: string, hasFault: HasFault) 
       !hasFault("hide-security-reason") && {
         reason: hasFault("reword-owner-history") ? "The client was compromised." : state.securityReason,
       }),
+    ...(state.clientEndReason &&
+      !hasFault("hide-client-ending-reason") && { reason: state.clientEndReason }),
     ...(receipt && { receipt: receipt.reported_at }),
     ...(!hasFault("omit-optional-deletion-date") &&
       deadline &&
@@ -320,7 +322,7 @@ export function ownerLifecycleRoutes(
           }),
         })),
       });
-    } else if (method === "GET" && ["erasure", "security", "decommission"].includes(route)) {
+    } else if (method === "GET" && ["erasure", "security", "decommission", "unrequested"].includes(route)) {
       const visible = route === "decommission" && hasFault("omit-decommission-grant") ? grants.slice(1) : grants;
       const rows = visible.map((state) => ({
         ...historyRow(owner, state, route, hasFault),
@@ -338,6 +340,9 @@ export function ownerLifecycleRoutes(
       const instruction =
         hasFault("ignore-erasure-after-keep") && scope[0]?.disposition === "keep" ? null : owner.erase(id, timing);
       oauthJson(response, instruction ? 200 : 503, { acknowledged: !!instruction, instruction });
+    } else if (method === "POST" && route === "client-end" && id) {
+      const ended = owner.clientEnd(id);
+      oauthJson(response, ended ? 200 : 404, { ended });
     } else if (method === "POST" && route === "security" && id && typeof object(body)?.reason === "string") {
       const reason = String(object(body)?.reason);
       const ended = owner.securityEnd(id, reason);
