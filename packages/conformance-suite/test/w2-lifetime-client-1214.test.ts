@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Vana as shipped gives no app a grant lifetime, so an ordinary app's grant carries no expiry. The records that compare
+// A deployment that gives no app a grant lifetime as shipped leaves an ordinary app's grant no expiry. The records that compare
 // the expiry the owner reviewed with the one issued (6.16-21, 6.16-13) are decided by a second configuration: the same
 // exchange as a client the operator gave a lifetime (`lifetimeClient`). The result must come from that client only.
 

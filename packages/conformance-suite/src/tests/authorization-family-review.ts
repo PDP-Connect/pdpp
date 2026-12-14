@@ -3038,7 +3038,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           "The authorization endpoint (the supported entry point; no prompt=none is published) answered identically across owner states and deferred owner-dependent resolution to authenticated review.",
           "Protected owner state changed what the client saw at a supported entry point."
         );
-    // An entry that sends the owner to sign in first (Vana Account) cannot show the refusal before sign-in, and Core 1220
+    // An entry that sends the owner to sign in first (a sign-in page in front of the review) cannot show the refusal before sign-in, and Core 1220
     // lets the AS validate the binding later: the owner's own open of the request is the first place the refusal can be
     // seen. Open it as the owner would. The server refusing it (a client error) with nothing released to the callback is
     // the terminal refusal; a review shown for a callback the client never registered is not.

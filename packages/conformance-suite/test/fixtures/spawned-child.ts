@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// How the vana-target.sh process tests name the child the script starts, and decide whether it still runs.
+// How the caller's kit launch-script process tests name the child the script starts, and decide whether it still runs.
 //
 // The child cannot report its own PID: the script may kill it before it runs its first command, which a loaded
 // machine makes likely. The PID comes from the script's side instead, at the moment it starts the child.
@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 
 /**
- * Bash, run after sourcing vana-target.sh, that keeps the script's own spawn_detached and also writes the PID it
+ * Bash, run after sourcing the kit's launch script, that keeps the script's own spawn_detached and also writes the PID it
  * started (the `$!` that launch_server records) to `file` before the caller goes on.
  */
 export function recordSpawnedPid(file: string): string {

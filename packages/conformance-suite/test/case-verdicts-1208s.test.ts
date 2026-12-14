@@ -204,7 +204,7 @@ test("AS-12 admits the control and the outside view at one declaration_version a
           const outside = JSON.stringify(document).includes('"fields":["outside"]');
           return Promise.resolve(outside && !admitOutside ? ("rejected" as const) : ("accepted" as const));
         },
-        // A target that serves no readback for a source it did not boot with (the Vana kit's reader): no streams, no views.
+        // A target that serves no readback for a source it did not boot with (a kit's reader): no streams, no views.
         read: () => Promise.resolve({ source: { id: "urn:conformance:source:admission" }, streams: [] }),
       },
     } as unknown as Family);
@@ -750,7 +750,7 @@ test("owner metadata compares seeded capabilities; the frozen-type clause names 
 });
 
 test("a random opaque cursor never carries a short fixture id by chance; a cursor that encodes one still does", () => {
-  // Vana's fixture ids are two characters, which random cursor text holds about once in seven tokens.
+  // A kit's fixture ids may be two characters, which random cursor text holds about once in seven tokens.
   const ids = ["n1", "n2", "n3", "rec-shared-0001"];
   for (let round = 0; round < 20_000; round += 1) {
     const bytes = randomBytes(round % 2 === 0 ? 32 : 24);

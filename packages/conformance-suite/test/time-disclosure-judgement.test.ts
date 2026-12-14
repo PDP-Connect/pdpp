@@ -5,19 +5,19 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { timeDisclosureJudgement } from "../src/tests/authorization-family-grants.ts";
 
-// The notices Vana's Account page showed the owner (consent page for a time-bounded continuous request).
-const VANA_OUTSIDE =
+// The notices the first product's Account page showed the owner (consent page for a time-bounded continuous request).
+const FIRST_PRODUCT_OUTSIDE =
   "A matching record can include data from outside these dates. Records are matched only by their `event_date` value.";
-const VANA_LEAVING =
+const FIRST_PRODUCT_LEAVING =
   "While access continues, the app can see a record leave these dates when its `event_date` value changes.";
-const PAGE = `Ongoing access. Every record this app receives carries its identifiers outside the shared fields: the record key. Leaving a key field out of the shared fields does not hide its value. ${VANA_OUTSIDE} ${VANA_LEAVING} The app may keep each record for at most 30 days.`;
+const PAGE = `Ongoing access. Every record this app receives carries its identifiers outside the shared fields: the record key. Leaving a key field out of the shared fields does not hide its value. ${FIRST_PRODUCT_OUTSIDE} ${FIRST_PRODUCT_LEAVING} The app may keep each record for at most 30 days.`;
 
-test("Vana's real AS-28c and AS-28d sentences pass, each named as the matched sentence", () => {
+test("The first product's real AS-28c and AS-28d sentences pass, each named as the matched sentence", () => {
   const outside = timeDisclosureJudgement("outside", PAGE);
   const leaving = timeDisclosureJudgement("leaving", PAGE);
   assert.deepEqual(outside.affirmed, ["A matching record can include data from outside these dates."]);
   assert.deepEqual(outside.contradicted, []);
-  assert.deepEqual(leaving.affirmed, [VANA_LEAVING]);
+  assert.deepEqual(leaving.affirmed, [FIRST_PRODUCT_LEAVING]);
   assert.deepEqual(leaving.contradicted, []);
 });
 
@@ -37,7 +37,7 @@ test("AS-28c: text saying matched records hold nothing from outside the dates fa
     "Matching records hold data only within these dates.",
     "Every matching record falls within the selected window.",
   ]) {
-    const judged = timeDisclosureJudgement("outside", `${VANA_OUTSIDE} ${sentence}`);
+    const judged = timeDisclosureJudgement("outside", `${FIRST_PRODUCT_OUTSIDE} ${sentence}`);
     assert.deepEqual(judged.contradicted, [sentence], sentence);
   }
 });
@@ -56,7 +56,7 @@ test("AS-28d: text saying the app cannot see records leave, or that they do not 
     "Records never leave these dates.",
     "A record does not leave the window.",
   ]) {
-    const judged = timeDisclosureJudgement("leaving", `${VANA_LEAVING} ${sentence}`);
+    const judged = timeDisclosureJudgement("leaving", `${FIRST_PRODUCT_LEAVING} ${sentence}`);
     assert.deepEqual(judged.contradicted, [sentence], sentence);
   }
 });

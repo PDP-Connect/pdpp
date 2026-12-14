@@ -146,7 +146,7 @@ export function screenAssessment(
 
 /**
  * The one definition of a private source citation: a source path with an optional line number, or any file name followed
- * by a line. The website's `pdpp:refresh` scan (vana-website scripts/pdpp-refresh.mjs) refuses a report with any string
+ * by a line. The website's `pdpp:refresh` scan (the website's scripts/pdpp-refresh.mjs) refuses a report with any string
  * that matches, and uses this same pattern.
  */
 export const SOURCE_CITATION =

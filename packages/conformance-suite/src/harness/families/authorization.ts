@@ -459,7 +459,7 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   readonly realClientEntry?: (response: Response) => Promise<readonly RealClientEntryCapture[] | null>;
   /**
    * For a deployment whose advertised authorization endpoint serves no client GET: hands the client's own authorization
-   * request to the deployment's real client-facing entry (for Vana, its Account page, after the request is pushed there as an
+   * request to the deployment's real client-facing entry (for a product that serves it as a page, that page, after the request is pushed there as an
    * app does) and returns the exact signed-out GET it sent, with redirects not followed, and the unmodified answer. The
    * answer is read by `realClientEntry`, so the observation stays the target's own, never a step the run plays.
    */

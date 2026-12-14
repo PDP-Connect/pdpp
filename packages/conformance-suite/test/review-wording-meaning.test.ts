@@ -11,7 +11,7 @@ import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 import type { LegacyAssertionResult } from "./legacy-view.ts";
 
 // The recognizers judge what a sentence means, not one product's sentence. The first rows are a real owner review
-// (Vana's final review page); the variants are other products' honest wording of the same duties.
+// (the first product's final review page); the variants are other products' honest wording of the same duties.
 
 type Facet = NonNullable<DisclosureStatement["facet"]>;
 const HELD = "AS-45/authorization-family-post-ending-disclosure";
@@ -29,7 +29,7 @@ const FACET_RECORD: Readonly<Record<string, string>> = {
   "outage-keeps-indefinitely": "6.R1295-1",
 };
 
-const VANA: Readonly<Record<string, string>> = {
+const FIRST_PRODUCT: Readonly<Record<string, string>> = {
   "keep-use-for-purpose":
     "After this access ends, the app may keep using the data it received for the approved purpose, unless you ask for deletion.",
   "retention-limit-bounds":
@@ -52,15 +52,15 @@ const VANA: Readonly<Record<string, string>> = {
   "processor-acting-for-client":
     "Parties that only process the data for the app, bound by the same duties, are not independent recipients.",
 };
-const VANA_ENVELOPE =
+const FIRST_PRODUCT_ENVELOPE =
   "Every record this app receives carries its identifiers outside the shared fields: the record key, the stream name and the connection handle.";
 
 function row(facet: Facet, text: string): DisclosureStatement {
   return { facet, language: "en", text };
 }
 
-/** The review's rows, replaced by Vana's wording; `replace` swaps the wording of one facet. */
-function vanaRows(limited: boolean, replace: Readonly<Partial<Record<string, readonly string[]>>>) {
+/** The review's rows, replaced by the first product's wording; `replace` swaps the wording of one facet. */
+function firstProductRows(limited: boolean, replace: Readonly<Partial<Record<string, readonly string[]>>>) {
   const facets: Facet[] = limited
     ? [
         "keep-use-for-purpose",
@@ -83,7 +83,7 @@ function vanaRows(limited: boolean, replace: Readonly<Partial<Record<string, rea
         "erasure-scope",
       ];
   return [
-    ...facets.flatMap((facet) => (replace[facet] ?? [VANA[facet] as string]).map((text) => row(facet, text))),
+    ...facets.flatMap((facet) => (replace[facet] ?? [FIRST_PRODUCT[facet] as string]).map((text) => row(facet, text))),
     { language: "en", text: "The app's stated retention limit, if any, bounds all of this." } as DisclosureStatement,
   ];
 }
@@ -116,7 +116,7 @@ function held(replace: Readonly<Partial<Record<string, readonly string[]>>> = {}
   return observe(HELD, (review) => {
     assert.ok(review.shown);
     const limited = (review.shown.disclosureStatements ?? []).some(({ facet }) => facet === "retention-limit-bounds");
-    return { ...review, shown: { ...review.shown, disclosureStatements: vanaRows(limited, replace) } };
+    return { ...review, shown: { ...review.shown, disclosureStatements: firstProductRows(limited, replace) } };
   });
 }
 
@@ -124,7 +124,7 @@ function recipients(replace: Readonly<Partial<Record<string, readonly string[]>>
   return observe(RECIPIENTS, (review) => {
     assert.ok(review.shown);
     const rows = (["independent-recipient-restriction", "processor-acting-for-client"] as const).flatMap((facet) =>
-      (replace[facet] ?? [VANA[facet] as string]).map((text) => row(facet, text))
+      (replace[facet] ?? [FIRST_PRODUCT[facet] as string]).map((text) => row(facet, text))
     );
     return { ...review, shown: { ...review.shown, disclosureStatements: rows } };
   });
@@ -151,21 +151,21 @@ const HELD_RECORDS = [
   "6.R1298-1",
 ];
 
-test("Vana's final review wording passes every held-data duty, the two-fact ones included", async () => {
+test("The first product's final review wording passes every held-data duty, the two-fact ones included", async () => {
   const results = await held();
   for (const id of HELD_RECORDS) {
     assert.equal(resultFor(results, id).outcome, "pass", id);
   }
 });
 
-test("Vana's onward-disclosure wording passes AS-56a and AS-56b", async () => {
+test("The first product's onward-disclosure wording passes AS-56a and AS-56b", async () => {
   const results = await recipients();
   assert.equal(resultFor(results, "AS-56a").outcome, "pass");
   assert.equal(resultFor(results, "AS-56b").outcome, "pass");
 });
 
-test("Vana's envelope wording passes AS-31c", async () => {
-  assert.equal(resultFor(await envelope(VANA_ENVELOPE), "AS-31c").outcome, "pass");
+test("The first product's envelope wording passes AS-31c", async () => {
+  assert.equal(resultFor(await envelope(FIRST_PRODUCT_ENVELOPE), "AS-31c").outcome, "pass");
   assert.equal(
     resultFor(await envelope("Always sent with each record: record key id, stream name, account handle"), "AS-31c")
       .outcome,
@@ -292,24 +292,24 @@ test("the no-limit case needs both the stated absence and the keeping, and the d
   const cases: readonly (readonly [readonly string[], readonly string[], string, string])[] = [
     [
       ["The app states no retention limit."],
-      [VANA["owner-can-decline-unlimited"] as string],
+      [FIRST_PRODUCT["owner-can-decline-unlimited"] as string],
       "6.R1290-1",
       "not-verified",
     ],
     [
       ["The app may keep the data until it receives a deletion request."],
-      [VANA["owner-can-decline-unlimited"] as string],
+      [FIRST_PRODUCT["owner-can-decline-unlimited"] as string],
       "6.R1290-1",
       "not-verified",
     ],
     [
-      [VANA["no-retention-limit"] as string],
+      [FIRST_PRODUCT["no-retention-limit"] as string],
       ["You can decline a grant that states no retention limit."],
       "6.R1298-1",
       "pass",
     ],
-    [[VANA["no-retention-limit"] as string], ["You cannot decline this request."], "6.R1298-1", "fail"],
-    [[VANA["no-retention-limit"] as string], ["Nothing obliges you to proceed."], "6.R1298-1", "not-verified"],
+    [[FIRST_PRODUCT["no-retention-limit"] as string], ["You cannot decline this request."], "6.R1298-1", "fail"],
+    [[FIRST_PRODUCT["no-retention-limit"] as string], ["Nothing obliges you to proceed."], "6.R1298-1", "not-verified"],
   ];
   for (const [limit, decline, record, expected] of cases) {
     const results = await held({

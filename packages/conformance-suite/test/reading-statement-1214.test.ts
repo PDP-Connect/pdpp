@@ -19,8 +19,8 @@ import { requirementRecord } from "../src/requirements/records/index.ts";
 
 const hex = (seed: string) => createHash("sha256").update(seed).digest("hex");
 const key = generateKeyPairSync("ed25519");
-const SIGNER = "Jane Doe, Head of Engineering, Vana Foundation";
-const SUBJECT = { party: { id: "Vana Foundation" }, artifactSha256: [hex("ps"), hex("account")], configSha256: hex("cfg") };
+const SIGNER = "Jane Doe, Head of Engineering, Example Foundation";
+const SUBJECT = { party: { id: "Example Foundation" }, artifactSha256: [hex("ps"), hex("account")], configSha256: hex("cfg") };
 const record = requirementRecord("6.R1069-2");
 assert.notEqual(record.evidenceMethod, "signed-statement");
 
@@ -38,7 +38,7 @@ const waiting = (caseId: string, ...readings: ReturnType<typeof readingOf>[]): A
 const item = (caseId: string): AssertionPlanItem => ({ caseId, requirement: record });
 const report = (...results: AssertionResult[]) =>
   buildAssessmentReport({
-    subject: { id: "Vana Foundation", version: "1", limits: [] },
+    subject: { id: "Example Foundation", version: "1", limits: [] },
     plan: results.map(({ caseId }) => item(caseId)),
     results,
   });

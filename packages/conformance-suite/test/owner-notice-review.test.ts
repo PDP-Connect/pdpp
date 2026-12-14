@@ -84,10 +84,19 @@ test("a reading keyed to other words, or by no independent reader, is not a read
     reading(true, { textSha256: ownerNoticeTextDigest(`${TEXT} `) })
   );
   assert.equal(other.outcome, "not-run");
-  for (const reviewer of ["", "kit", "Kit author", "self"]) {
+  for (const reviewer of ["", "kit", "Kit author", "self", "the kit", "conformance kit", "Acme kit"]) {
     const result = await deleteNoticeReviewed(owner, "grant-1", undefined, async () => reading(true, { reviewer }));
     assert.equal(result.outcome, "not-run", `reviewer "${reviewer}"`);
   }
+});
+
+// Protected risk: the kit-author refusal names no product ("Acme kit" is refused above), and it must not refuse a
+// person's name, which would leave every independent reading unusable.
+test("a reading by a named person stands", async () => {
+  const person = await deleteNoticeReviewed(owner, "grant-1", undefined, async () =>
+    reading(true, { reviewer: "Jane Doe" })
+  );
+  assert.equal(person.outcome, "pass");
 });
 
 test("a standing reading's reader is named in the evidence", async () => {

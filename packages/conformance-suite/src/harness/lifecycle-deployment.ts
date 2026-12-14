@@ -219,7 +219,7 @@ export interface RecoveryReview {
     readonly issuedAt: string;
   }[];
   /**
-   * The review as the owner reads it on a page, when the owner reached it through one (Vana Account's recovery screen).
+   * The review as the owner reads it on a page, when the owner reached it through one (a recovery screen the product serves).
    * `screen` is the page's text, one entry of `body.lines` per line the owner reads; `sources` is the server's own record
    * of each source's name (GET /pdpp/v1/owner/sources, `body.sources[]` of `source_id` and `display_name`). A case that
    * judges what the page shows reads both; neither is built by the adapter from the review's rows.

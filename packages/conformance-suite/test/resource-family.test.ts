@@ -260,7 +260,7 @@ test("RS-27b is measured with refused delete, edit and post requests where no pr
     const result = await decide(family);
     assert.equal(result?.outcome, "pass", JSON.stringify(result));
   });
-  // Core 2228 leaves `instance_id` off the client list surface; a server that refuses it there (as Vana does, 400
+  // Core 2228 leaves `instance_id` off the client list surface; a server that refuses it there (as one product does, 400
   // "Unsupported query parameter 'instance_id'") must still let the case read the list.
   await behind(
     {
@@ -1655,7 +1655,7 @@ test("S12-extensions-1 is Not applicable where no extension profile exists to pr
     const [result] = await runLegacyFamilyAssertions(probe, { families: { resources: family } });
     return result;
   };
-  // The one configuration the Vana kit opens: Core-only. The registered one stops with a named control.
+  // The one configuration a kit may open: Core-only. The registered one stops with a named control.
   const coreOnly = (installed: readonly string[]): ResourcesFamily => ({
     ...peer,
     openExtensionDeployment: async (configuration) => {

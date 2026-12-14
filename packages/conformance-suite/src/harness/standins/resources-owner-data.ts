@@ -253,7 +253,7 @@ export function ownerData(names: ResourceNames, streams: readonly ResourceStream
       ],
     },
     crossSourceReference: {
-      // Vana owner tokens name one source: this bearer reads the foreign target only, the primary bearer the rest.
+      // A product whose owner tokens each name one source: this bearer reads the foreign target only, the primary bearer the rest.
       ownerToken: source[0],
       source: OTHER_SOURCE,
       stream: scopeStream,

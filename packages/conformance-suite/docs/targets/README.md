@@ -59,5 +59,5 @@ target in its own repository.
 | Any other product target                                                | the product's own repository | Its owner runs it against a pinned suite commit.                                                                                                                   |
 
 Data Connect's target is in `PDP-Connect/data-connect`
-(`conformance/`). The Vana Personal Server's, with Vana Account as its owner consent screen, is in
-`vana-com/personal-server-ts` (`conformance/`).
+(`conformance/`). The Personal Server's, with its own owner consent screen, is in the Personal Server's own repository
+(`conformance/`).

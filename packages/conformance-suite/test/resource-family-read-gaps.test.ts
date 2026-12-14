@@ -204,7 +204,7 @@ test("RS-23b reads the foreign target with a bearer for that source alone, and j
     const { fixture, ownerToken } = opened.family;
     const cross = fixture.ownerQuery?.crossSourceReference;
     assert.ok(cross && ownerToken);
-    // Two bearers, one per source, as on Vana: the foreign one is not the primary one.
+    // Two bearers, one per source, as on a product whose owner tokens name one source: the foreign one is not the primary one.
     assert.notEqual(cross.ownerToken, ownerToken);
     const target = `${opened.family.queryBase}/streams/${encodeURIComponent(cross.stream)}/records/${encodeURIComponent(cross.id)}?instance_id=${encodeURIComponent(cross.instanceId)}`;
     const read = (token: string) => fetch(target, { headers: { authorization: `Bearer ${token}` } });

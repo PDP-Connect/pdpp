@@ -18,7 +18,7 @@ import { longestRealWaitSeconds } from "./real-lifetime.ts";
 export const realExpiry = { lifetimeMs: 20_000, marginMs: 2000 };
 
 /**
- * The client the kit registers with a short grant lifetime (about 20 real seconds, conformance vana-target.sh). The
+ * The client the kit registers with a short grant lifetime (about 20 real seconds; the caller's kit sets it for the `lifecycle_expiry` client). The
  * ordinary client's grants last a year, and a product may answer a short request on it with the year, so the short
  * grant is issued on this client. Its observed ending, not the requested one, is the deadline.
  */

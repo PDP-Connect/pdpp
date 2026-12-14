@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // RFC 6749 §1.7 leaves the redirection method to the AS, and Core 1419 makes the actual status authoritative for
-// redirection. Vana Account answers its authorization entry with Next.js redirect(), which is HTTP 307. The authorization
+// redirection. An account page may answer its authorization entry with Next.js redirect(), which is HTTP 307. The authorization
 // family must follow that entry to the owner's review, and read a callback delivered with any redirect status.
 
 import assert from "node:assert/strict";

@@ -37,7 +37,7 @@ const CONTEXT = "8.L2006b/rs-enforces-the-grant-context-from-the-answer";
 const INVALID = "8.L2014b/rs-refuses-an-invalid-grant-context";
 const BEARER = "8.L1957a/rs-resolves-the-bearer-through-introspection-or-a-local-equivalent";
 const READER = "8.L2419a/co-located-reader-refuses-a-pre-lock-grant";
-/** The changes a Vana throwaway server can make in its stored state. */
+/** The changes a throwaway server can make in its stored state. */
 const STORED: ReadonlySet<IntrospectionAnswerChange> = new Set([
   "kind-unknown",
   "kind-case",

@@ -1618,7 +1618,7 @@ export async function measureIneligibleStreams(family: AuthorizationFamily) {
     { label: "an issued handle with its last character changed", handle: ineligibleHandle(handle ?? "") },
   ];
   // The owner's review may itself answer the request with an error and show no review. The owner is then offered one
-  // action, deny, and Vana's deny ends the client's transaction with a callback: that deny and the callback it lands
+  // action, deny. Where deny ends the client's transaction with a callback, that deny and the callback it lands
   // on are the exchanges the verdict rests on (Core 53, 1220, 1226).
   const reviewAnswered = <T>(run: () => Promise<T>) =>
     decidingRun(
@@ -3759,7 +3759,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         control.issued && Object.keys(control.grant).length > 0 ? control.grant : undefined
       );
     let result = compare();
-    // Vana as shipped gives no app a grant lifetime, so an app's grant has no expiry to compare. The same exchange as a
+    // A deployment that gives no app a grant lifetime as shipped leaves an app's grant no expiry to compare. The same exchange as a
     // client the operator gave a lifetime shows the expiry the product itself assigns. Only that second configuration
     // decides these records, and the result says so.
     let lifetimeNote = "";

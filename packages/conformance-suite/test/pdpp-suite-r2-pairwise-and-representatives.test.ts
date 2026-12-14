@@ -276,7 +276,7 @@ test("7-1390-10: a grantor identifier shared by both clients fails the record", 
   assert.equal(await outcome("7-1390-10", family), "fail");
 });
 
-/** A target with no representative approval and no owner identifier election: the Vana shape. */
+/** A target with no representative approval and no owner identifier election: the first product's shape. */
 function withoutRepresentativesOrElection(base: AuthorizationFamily = createAuthorizationStandIn()): AuthorizationFamily {
   const { representativeSessions: _unobserved, ...target } = base;
   const { setIdentifierElection: _absent, ...controls } = target.controls ?? {};

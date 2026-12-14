@@ -182,7 +182,7 @@ async function jsonFacts(response: Response): Promise<string[]> {
 
 /**
  * The product's own answer to an owner's decision, as it was sent. In a deployment where the owner decides on a page the
- * product serves, that answer is a reply the page's own request got (for Vana, Account's approve or deny route, a JSON
+ * product serves, that answer is a reply the page's own request got (for example an approve or deny route that answers with a JSON
  * body naming `redirect_uri`), not a redirect. The adapter hands the case a redirect to follow on to the app; this is
  * the reply that redirect rests on, and the one a verdict cites.
  */

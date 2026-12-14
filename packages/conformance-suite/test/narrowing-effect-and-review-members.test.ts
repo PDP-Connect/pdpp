@@ -6,19 +6,19 @@ import { test } from "node:test";
 import { decisionMembers, narrowingEffectStated } from "../src/tests/authorization-family-grants.ts";
 import type { AuthorizationReviewTerms } from "../src/harness/families/authorization.ts";
 
-// The owner text Vana's own review showed (s-as15fix-check-2).
-const VANA_KEEP =
+// The owner text the first product's own review showed (s-as15fix-check-2).
+const FIRST_PRODUCT_KEEP =
   "Keep: the app's existing copy stays usable under the old grant's terms after it ends, including data that the new grant does not cover. The app may keep the data it already received and keep using it only for the approved purpose. It may not give it to an independent recipient. The app states no retention limit, so it may keep the data until it receives a deletion request.";
-const VANA_DELETE = [
+const FIRST_PRODUCT_DELETE = [
   "Delete: the app must delete its copy from the old grant, subject to the stated exclusions. Only what the new grant covers can come back, by being read again under the new grant.",
   "The app must stop using covered data as soon as practicable after it receives this request: within 48 hours after the request takes effect if it receives it by then, and at once if it receives it later.",
   "If your server never answers again before the app receives this request, the app may keep using the data for the approved purpose with no time limit, because it stated none.",
   "Learned model parameters, data made non-identifiable before the request, copies acquired independently under another grant, and legally required copies may remain.",
 ].join(" ");
 
-test("Vana's own keep and delete text states the narrowing consequences, with the matched sentences recorded", () => {
-  const keep = narrowingEffectStated("keep", VANA_KEEP);
-  const del = narrowingEffectStated("delete", VANA_DELETE);
+test("The first product's own keep and delete text states the narrowing consequences, with the matched sentences recorded", () => {
+  const keep = narrowingEffectStated("keep", FIRST_PRODUCT_KEEP);
+  const del = narrowingEffectStated("delete", FIRST_PRODUCT_DELETE);
   assert.equal(keep.stated, true, keep.notes.join("\n"));
   assert.equal(del.stated, true, del.notes.join("\n"));
   assert.equal(keep.notes.length, 3);
@@ -26,21 +26,21 @@ test("Vana's own keep and delete text states the narrowing consequences, with th
 });
 
 test("keep text that says the old copy is deleted or unusable fails", () => {
-  assert.equal(narrowingEffectStated("keep", `${VANA_KEEP} The client must delete data not covered.`).stated, false);
-  assert.equal(narrowingEffectStated("keep", `${VANA_KEEP} The old copy becomes unusable.`).stated, false);
+  assert.equal(narrowingEffectStated("keep", `${FIRST_PRODUCT_KEEP} The client must delete data not covered.`).stated, false);
+  assert.equal(narrowingEffectStated("keep", `${FIRST_PRODUCT_KEEP} The old copy becomes unusable.`).stated, false);
 });
 
 test("delete text that says the copy stays usable fails", () => {
-  assert.equal(narrowingEffectStated("delete", `${VANA_DELETE} The copy stays usable afterwards.`).stated, false);
+  assert.equal(narrowingEffectStated("delete", `${FIRST_PRODUCT_DELETE} The copy stays usable afterwards.`).stated, false);
   assert.equal(
-    narrowingEffectStated("delete", `${VANA_DELETE} The app does not have to delete its copy.`).stated,
+    narrowingEffectStated("delete", `${FIRST_PRODUCT_DELETE} The app does not have to delete its copy.`).stated,
     false
   );
 });
 
 test("previous, earlier and original grant count as the old grant", () => {
   for (const word of ["previous", "earlier", "original"]) {
-    const text = VANA_KEEP.replaceAll("old grant", `${word} grant`);
+    const text = FIRST_PRODUCT_KEEP.replaceAll("old grant", `${word} grant`);
     assert.equal(narrowingEffectStated("keep", text).stated, true, word);
   }
 });

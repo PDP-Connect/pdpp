@@ -1987,7 +1987,7 @@ export const SELECTION_RESOLUTION_CASES = [
       if (first) {
         return first;
       }
-      // Vana as shipped gives no app a grant lifetime, so an app's grant has no expiry to compare. The same exchange as a
+      // A deployment that gives no app a grant lifetime as shipped leaves an app's grant no expiry to compare. The same exchange as a
       // client the operator gave a lifetime shows the expiry the product itself assigns; only that decides this record.
       const lifetime = await fixture.withGrantLifetime?.();
       const second = lifetime ? await exercise(lifetime) : undefined;
@@ -2774,8 +2774,8 @@ export const SELECTION_RESOLUTION_CASES = [
     "An eligible optional stream can be issued. Once ineligible, its required detail is denied and a successful optional result omits it.",
     async (fixture) => {
       // The owner approves each review as presented, with no narrowing: Core 1250 only lets an AS offer narrowing (MAY),
-      // and this record's subject is eligibility, not narrowing. Vana's owner page cannot carry a narrowing edit through
-      // to an approval (a date window is refused, any other edit answers stale_review), so a narrowed control never runs.
+      // and this record's subject is eligibility, not narrowing. Where an owner page cannot carry a narrowing edit through
+      // to an approval (a date window is refused, any other edit answers stale_review), a narrowed control never runs.
       const mustKeepBoth = detail([required, { ...optional, necessity: "required" }]);
       const controlStep = await stepped("control: both streams eligible, approved as presented", async () =>
         finish(await select(fixture, mustKeepBoth, undefined))

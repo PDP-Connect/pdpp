@@ -21,7 +21,7 @@ const caseNamed = (suffix: string) => {
 const TRANSCRIPTS = caseNamed("/authorization-family-equivalent-refusal-transcripts");
 const ENTRIES = caseNamed("/authorization-family-owner-independent-entry-points");
 
-/** A stand-in whose owner review answers HTTP 400 for an owner with no eligible instance, like Vana's dead end. */
+/** A stand-in whose owner review answers HTTP 400 for an owner with no eligible instance, like one product's dead end. */
 function deadEndForNoInstance(): AuthorizationFamily {
   const standIn = createAuthorizationStandIn();
   const { review } = standIn;

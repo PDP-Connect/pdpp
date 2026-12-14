@@ -1602,7 +1602,7 @@ const HTTP_DEFECTS = [
   ["authorized-browser-preflight-and-read-permit-version", "exposure", LOOPBACK_ADDRESS],
   // Core 2494: permitting PDPP-Version must not broaden which origins the deployment authorizes.
   ["authorized-browser-preflight-and-read-permit-version", "broadened", LOOPBACK_ADDRESS],
-  // Vana's Account page runs at "localhost", the name a dev server started on 127.0.0.1 gives itself. A browser sends
+  // A product's owner page may run at "localhost", the name a dev server started on 127.0.0.1 gives itself. A browser sends
   // that origin, and RFC 6761 section 6.3 reserves the name for the loopback interface, so it is a loopback origin.
   ["authorized-browser-preflight-and-read-permit-version", "exposure", "http://localhost:1"],
 ] as const;

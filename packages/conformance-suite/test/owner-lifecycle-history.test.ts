@@ -535,7 +535,7 @@ test("inactive recovery introspection must actually submit the issued recovery t
   assert.ok(outcomes["7.22-9b"].missingInput.includes("matching inactive introspection"));
 });
 
-// A product may review at one endpoint and take the owner's action at another (Vana: GET .../grants/affected, POST .../grants/end).
+// A product may review at one endpoint and take the owner's action at another (for example GET .../grants/affected, POST .../grants/end).
 function splitEndpoints(declareSubmitEndpoint: boolean) {
   return (fixture: OwnerLifecycleFixture): OwnerLifecycleFixture => {
     const history = fixture.ownerHistory;

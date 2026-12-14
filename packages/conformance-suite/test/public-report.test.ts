@@ -141,7 +141,7 @@ test("a source statement with no recorded reviewer does not acquire an attributi
   assert.doesNotMatch(markdown, PRIVATE_LOCATIONS);
 });
 
-// The website's pdpp:refresh scan (vana-website scripts/pdpp-refresh.mjs, SOURCE_CITATION), copied exactly. The suite's
+// The website's pdpp:refresh scan (the website's scripts/pdpp-refresh.mjs, SOURCE_CITATION), copied exactly. The suite's
 // definition must stay equal to it, or a report the suite calls public is refused by the site.
 const SITE_SOURCE_CITATION = /(?:\bsrc\/[\w./[\]-]+(?::\d+(?:[,-]\d+)*)?|\b[\w./[\]-]+\.[a-z][\w-]*:\d+(?:[,-]\d+)*)/iu;
 

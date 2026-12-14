@@ -921,12 +921,12 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
     ["AS-27b", "6.11-16", "6.11-17", "6.R1202-1", "6.11-14"],
     "typed-time-bounds",
     // The last control is the same stream with no time_range: the refusal of the time_range probe below is
-    // then the time_range's own doing, not the stream's. A leap-second control is not here: Vana's owner page cannot finish
+    // then the time_range's own doing, not the stream's. A leap-second control is not here: an owner page that cannot finish
     // that request (page capture: Approve disabled, "Request could not be completed"), and the dedicated case
     // AS-27/ordinary-bounds-accept-lowercase-and-actual-leap-second sends it and records that answer.
     [
       timed(DATE_RANGE),
-      // One hour wide and aligned to the millisecond: Vana's owner page collapses a one-nanosecond window to an empty one, so
+      // One hour wide and aligned to the millisecond: an owner page may collapse a one-nanosecond window to an empty one, so
       // the valid control uses a window the page can offer (the one-nanosecond window stays as probe 2's wrong-type bound).
       timed(ORDINARY_INSTANT_RANGE, instant),
       [selection({ streams: [timeless] })],

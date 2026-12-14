@@ -72,7 +72,7 @@ type Approval = "refuses with invalid_authorization_details" | "issues a code" |
 
 /**
  * The typed-time-bounds case sends this many valid controls, and finishes all of them before it finishes any invalid request.
- * 10ddb4020c removed the leap-second control (Vana's page cannot finish it), leaving the date, the instant and the timeless one.
+ * 10ddb4020c removed the leap-second control (an owner page that cannot finish it), leaving the date, the instant and the timeless one.
  */
 const VALID_CONTROLS = 3;
 

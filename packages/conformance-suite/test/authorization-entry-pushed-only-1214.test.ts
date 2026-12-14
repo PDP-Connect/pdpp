@@ -12,8 +12,8 @@ import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 // Core 2514 (AS-1): the AS accepts selection requests in the RFC 9396 envelope. A deployment whose metadata sets
 // `require_pushed_authorization_requests` (RFC 9126 section 5) accepts no direct request and the case sends none. Its
-// client's real entry is the push and then the owner's GET with the push's `request_uri` (section 4). Vana with Account
-// is such a deployment. The case reads that GET the way it reads a direct one, and does not weaken the rule: with the
+// client's real entry is the push and then the owner's GET with the push's `request_uri` (section 4). A product whose account page is
+// the entry is such a deployment. The case reads that GET the way it reads a direct one, and does not weaken the rule: with the
 // target's reader missing, or with a refused push, AS-1 is still not passed.
 
 type Mode = "qualified" | "unread" | "different-continuation" | "refused-push";

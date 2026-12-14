@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// Protected risk: the private record of an exchange showed shapes where Vana answered with values (a grant's terms, a
+// Protected risk: the private record of an exchange showed shapes where the product answered with values (a grant's terms, a
 // declaration version, an error word), and kept no body for a request sent as a Request object. Only credentials go.
 
 import assert from "node:assert/strict";

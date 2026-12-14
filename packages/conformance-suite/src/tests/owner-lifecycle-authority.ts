@@ -123,7 +123,7 @@ const QUOTA_PROBE_LIMIT = 500;
 /**
  * The access-token lifetime the deployment is started with for the quota case. The case waits out one retry interval
  * (an hour at the Personal Server) and then queries the same grants with the same tokens, so the tokens must outlive
- * the wait; the kit's cap on a real wait follows this lifetime (conformance/src/vana-ps-lifecycle.ts, maxWaitMs).
+ * the wait; the caller's kit caps a real wait to follow this lifetime.
  */
 const QUOTA_TOKEN_SECONDS = 2 * 60 * 60 + 600;
 

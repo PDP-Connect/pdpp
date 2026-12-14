@@ -189,7 +189,8 @@ export interface OwnerNoticeReading {
   readonly reviewer: string;
 }
 
-const KIT_AUTHOR = /^\s*(?:kit|the kit|conformance kit|vana kit|self|none|unknown|n\/a)\b/iu;
+// "kit" alone, or one word then "kit" ("the kit", "conformance kit", "<product> kit"): the target's own kit, not a reader.
+const KIT_AUTHOR = /^\s*(?:(?:\p{L}[\p{L}\p{N}_-]*\s+)?kit|self|none|unknown|n\/a)\b/iu;
 
 export function ownerNoticeTextDigest(renderedText: string): string {
   return createHash("sha256").update(renderedText, "utf8").digest("hex");

@@ -18,9 +18,9 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 const IDS = ["7.4-2b", "7-1398-5", "AS-29a"] as const;
 const hex = (seed: string) => createHash("sha256").update(seed).digest("hex");
 const key = generateKeyPairSync("ed25519");
-const SIGNER = "Jane Doe, Head of Engineering, Vana Foundation";
+const SIGNER = "Jane Doe, Head of Engineering, Example Foundation";
 const SUBJECT = {
-  party: { id: "Vana Foundation" },
+  party: { id: "Example Foundation" },
   artifactSha256: [hex("ps"), hex("account")],
   configSha256: hex("cfg"),
 };
@@ -55,7 +55,7 @@ async function pairwiseReport() {
     (IDS as readonly string[]).includes(requirement.id)
   );
   const report = buildAssessmentReport({
-    subject: { id: "Vana Foundation", version: "1", limits: [] },
+    subject: { id: "Example Foundation", version: "1", limits: [] },
     plan,
     results: results.filter(({ caseId }) => plan.some((item) => item.caseId === caseId)),
   });

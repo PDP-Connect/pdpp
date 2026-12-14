@@ -22,7 +22,7 @@ import { CORE_RECORDS } from "../src/requirements/records/index.ts";
 const hex = (seed: string) => createHash("sha256").update(seed).digest("hex");
 const key = generateKeyPairSync("ed25519");
 const SUBJECT = {
-  party: { id: "Vana Foundation" },
+  party: { id: "Example Foundation" },
   artifactSha256: [hex("ps"), hex("account")],
   configSha256: hex("cfg"),
 };
@@ -41,7 +41,7 @@ const residue = (caseId: string): AssertionResult => ({
 });
 const report = (cases: readonly string[], results: readonly AssertionResult[]) =>
   buildAssessmentReport({
-    subject: { id: "Vana Foundation", version: "1", limits: [] },
+    subject: { id: "Example Foundation", version: "1", limits: [] },
     plan: cases.map(item),
     results,
   });
@@ -51,12 +51,12 @@ const context: AttestationContext = {
   subject: SUBJECT,
   verifier: ed25519Verifier(
     {
-      "Jane Doe, Head of Engineering, Vana Foundation": key.publicKey
+      "Jane Doe, Head of Engineering, Example Foundation": key.publicKey
         .export({ type: "spki", format: "pem" })
         .toString(),
     },
     undefined,
-    { "Jane Doe, Head of Engineering, Vana Foundation": SUBJECT.party.id }
+    { "Jane Doe, Head of Engineering, Example Foundation": SUBJECT.party.id }
   ),
   revokedStatementSha256: new Set(),
 };
@@ -64,7 +64,7 @@ function statement(): AttestedStatement {
   const body = {
     kind: "self-signed" as const,
     requirementIds: [record.id],
-    signer: "Jane Doe, Head of Engineering, Vana Foundation",
+    signer: "Jane Doe, Head of Engineering, Example Foundation",
     statement: "The statement part of this clause holds.",
     issuedAt: "2026-12-10T00:00:00Z",
     expiresAt: "2027-03-10T00:00:00Z",
@@ -145,7 +145,7 @@ describe("the plan keeps the observed pass when a clause's rest is statement-sco
       evidence: [{ source: "case/a", observation: "Answered inside scope." }],
     };
     const assessed = assessPlan({
-      subject: { id: "Vana Foundation", version: "1", limits: [] },
+      subject: { id: "Example Foundation", version: "1", limits: [] },
       plan: { cases: [planItem] } as unknown as AssessmentPlan,
       results: [passed],
     });

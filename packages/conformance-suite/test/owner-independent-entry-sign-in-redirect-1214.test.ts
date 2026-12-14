@@ -10,7 +10,7 @@ import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 // Core 1236 (Authorization privacy boundary): requests that differ only in protected owner state get "equivalent
 // pre-authentication status, response structure, redirects, headers, and transaction-state behavior". It states no status
-// code for the entry and no single-use rule for a request URI. A deployment whose entry is a sign-in page (Vana Account)
+// code for the entry and no single-use rule for a request URI. A deployment whose entry is a sign-in page (an account page)
 // answers the owner's GET with a redirect that is not 302 and answers a reload of that page the same way, so the case
 // judges the equivalence of those answers and not their literal value.
 

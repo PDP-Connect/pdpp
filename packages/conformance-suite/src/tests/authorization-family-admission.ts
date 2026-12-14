@@ -668,7 +668,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
     }
     // The control differs from the refused document only in the view's field, so its admission is what attributes the
     // refusal to that field. Its readback is not part of this duty: a target may serve no readback for a source it did
-    // not boot with (the Vana kit's reader reports none), and retention of an accepted revision is judged by 5.10-4.
+    // not boot with (a kit's reader may report none), and retention of an accepted revision is judged by 5.10-4.
     if (valid !== "accepted") {
       return {
         outcome: "inconclusive",

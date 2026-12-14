@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// The requester-attribution case gives each record its own verdict. A reader of Vana's results sees which part of the
+// The requester-attribution case gives each record its own verdict. A reader of a product's results sees which part of the
 // consent review failed, not that all of a family of records failed together.
 
 import assert from "node:assert/strict";
