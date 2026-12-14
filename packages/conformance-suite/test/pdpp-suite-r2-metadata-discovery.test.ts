@@ -2,7 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // The authorization-server metadata records that the one metadata exchange (the detail-metadata case, AS-33) decides:
-// the lifecycle endpoint (7-1692-0), the published UI languages (6.5-2) and the advertised release permissions (O7-2).
+// the lifecycle endpoint (7-1692-0) and the advertised release permissions (O7-2). The published UI languages (6.5-2) moved
+// to the localized-display case, which holds the ui_locales requests that show whether the server supports them
+// (907b1abc6d); test/authorization-attribution-split-1210.test.ts covers it there.
 // Each record has its own seeded fault, and each fault flips only the record it names.
 
 import assert from "node:assert/strict";
@@ -15,7 +17,7 @@ import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { AUTHORIZATION_SERVER_CASES } from "../src/tests/authorization-server.ts";
 import { legacyOutcomeName, runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
-const RECORDS = ["7-1692-0", "6.5-2", "O7-2"] as const;
+const RECORDS = ["7-1692-0", "O7-2"] as const;
 
 const detailMetadata = () => {
   const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith("AS-33/"));
@@ -67,7 +69,7 @@ test("each metadata record passes on the conforming stand-in", async () => {
   }
 });
 
-// Each seeded fault breaks the one record it is named for; the two neighbouring metadata records must still pass.
+// Each seeded fault breaks the one record it is named for; the other metadata record must still pass.
 for (const record of RECORDS) {
   test(`the ${record} fault fails ${record} and leaves its neighbours passing`, async () => {
     const stand = createAuthorizationStandIn();
@@ -87,12 +89,6 @@ for (const record of RECORDS) {
     }
   });
 }
-
-test("an AS that publishes no ui_locales_supported is Not verified for 6.5-2, not failed or passed", async () => {
-  const outcomes = await outcomesOf(metadataWithout("ui_locales_supported"));
-  const result = outcomes.get("6.5-2");
-  assert.equal(legacyOutcomeName(result?.outcome), "not-verified", JSON.stringify(result));
-});
 
 test("an AS that publishes no pdpp_grant_lifecycle_endpoint fails 7-1692-0", async () => {
   const outcomes = await outcomesOf(metadataWithout("pdpp_grant_lifecycle_endpoint"));
