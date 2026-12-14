@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from "node:util";
 import { performControl } from "../controls/perform.ts";
 import type { TargetAdapter } from "../harness/adapter.ts";
 import type { AuthorizationFamily } from "../harness/families/authorization.ts";
+import { ProductAnswer } from "../harness/product-answer.ts";
 import { unavailableMember } from "../harness/family.ts";
 import { evidenceOfElection, judgeElectionContinuity, judgeInitialElection } from "../harness/identifier-election-receipt.ts";
 import type { FamilyCase, FamilyRunContext } from "../harness/runner.ts";
@@ -1408,7 +1409,8 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         "Client ID metadata document, PAR and direct policy decisions",
         "a request from the valid hosted identity"
       );
-      const invalid = await mismatch.submit([selection()]);
+      const mismatched = await mismatch.stage([selection()]);
+      const invalid = mismatched.response;
       const policy = await denied.direct([selection()]);
       const evidenceSource = "Client ID metadata document, PAR and direct policy decisions";
       // Core distinguishes the reason, not a fixed HTTP status or one rendering.
@@ -1428,8 +1430,28 @@ export const AUTHORIZATION_ADMISSION_CASES = [
         }
         return reply?.get("error") ?? text(body.error);
       };
-      const invalidReason = await denialReason(invalid, identities.invalid);
-      const policyReason = await denialReason(policy, identities.policyDenied);
+      // Where the client is given only the entry's receipt (a push receipt, or a redirect to the owner's page), the product's
+      // refusal is shown to the owner's page, not to the app. Core names the reason, not where it is seen, so the refusal the
+      // owner's step receives from the product is read the way the review is: its typed code, as received.
+      const refusedAtOwnerStep = async (response: Response): Promise<string | undefined> => {
+        if (!(family.review && response.headers.get("location"))) {
+          return;
+        }
+        try {
+          await reviewFrom(family, response);
+        } catch (error) {
+          if (error instanceof ProductAnswer) {
+            return error.errorCode;
+          }
+          throw error;
+        }
+      };
+      let invalidReason = await denialReason(invalid, identities.invalid);
+      if (invalidReason === undefined && invalid.status === 201) {
+        const followed = await mismatched.open();
+        invalidReason = (await denialReason(followed, identities.invalid)) ?? (await refusedAtOwnerStep(followed));
+      }
+      const policyReason = (await denialReason(policy, identities.policyDenied)) ?? (await refusedAtOwnerStep(policy));
       const policyDenial = (code: string | undefined) => code === "access_denied" || code === "unauthorized_client";
       // Acceptance of the valid identity decides AS-50a and 6.R1023-1 alone (judged by its final answer). AS-50b asks only
       // whether identity-form refusal stays apart from policy denial.
