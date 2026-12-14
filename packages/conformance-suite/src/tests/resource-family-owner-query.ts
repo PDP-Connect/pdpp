@@ -325,11 +325,20 @@ function invalidFilters(requireCode: boolean): Inspect {
     const unknown = "pdpp_probe_missing";
     const scalar = { "filter[title]": titles.sharedFirst };
     const accepted = await probe.list(probe.primary, scalar);
-    const candidates = [
-      [{ [`filter[${unknown}]`]: "value" }, "unknown_field"],
-      [{ "filter[folder]": "value" }, "invalid_request"],
-      [{ "filter[title][regex]": titles.sharedFirst }, "invalid_request"],
-    ] as const;
+    // A target that offers no exact owner filter refuses the exact form as an unsupported parameter whatever the field,
+    // so the field and operator shapes are sent in the range form that target does offer (Core 2234, 2241, 2257).
+    const exactRefused = ownerFilterRefused(accepted);
+    const candidates = exactRefused
+      ? ([
+          [{ [`filter[${unknown}][gte]`]: "2026-01-01T00:00:00Z" }, "unknown_field"],
+          [{ "filter[folder][gte]": "value" }, "invalid_request"],
+          [{ "filter[title][regex]": titles.sharedFirst }, "invalid_request"],
+        ] as const)
+      : ([
+          [{ [`filter[${unknown}]`]: "value" }, "unknown_field"],
+          [{ "filter[folder]": "value" }, "invalid_request"],
+          [{ "filter[title][regex]": titles.sharedFirst }, "invalid_request"],
+        ] as const);
     const refusals = await Promise.all(
       candidates.map(async ([query, code]) => ({ reply: await probe.list(probe.primary, query), code }))
     );
@@ -340,7 +349,7 @@ function invalidFilters(requireCode: boolean): Inspect {
       "declarations distinguishing scalar, non-scalar, and absent fields",
       reply
     );
-    if (ownerFilterRefused(accepted)) {
+    if (exactRefused) {
       // Exact owner filters are not offered (Core 2234 makes them optional). Range filters the metadata declares are
       // a separate offer, so the refusals below are meaningful only beside a declared range filter that is served.
       const ranges = object(object(document.query).range_filters);

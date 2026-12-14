@@ -11,7 +11,7 @@ import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { OWNER_QUERY_CASES } from "../src/tests/resource-family-owner-query.ts";
-import { behind, json } from "./fixtures/resource-front.ts";
+import { behind, json, resourceFront } from "./fixtures/resource-front.ts";
 
 const NOT_OFFERED = /owner filters not offered \(measured\)/u;
 const OWNER_FILTER_RECORDS = ["8.L2235a", "8.L2257a", "8.L2241a", "8.L2241b", "RS-22d"] as const;
@@ -83,4 +83,29 @@ test("a refusal of the owner read itself does not show owner filters are not off
       assert.notEqual(results[0]?.outcome, "not-applicable");
     }
   );
+});
+
+test("a target that offers range filters and no exact filter is judged on the range shapes of an invalid filter", async () => {
+  // The Personal Server refuses every exact `filter[x]` as an unsupported parameter and serves declared range filters.
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2257a"));
+  assert.ok(testCase);
+  const peer = await startResourceStandIn();
+  const front = await resourceFront(peer, {
+    request: (url) =>
+      [...url.searchParams.keys()].some((key) => /^filter\[[^\]]+\]$/u.test(key))
+        ? Response.json(
+            { error: { type: "invalid_request_error", code: "invalid_request", param: "filter", message: "Unsupported query parameter" } },
+            { status: 400 }
+          )
+        : undefined,
+  });
+  try {
+    const results = await runFamilyAssertions(testCase, { families: { resources: front.family } });
+    for (const result of results) {
+      assert.equal(result.outcome, "pass", `${result.caseId}: ${JSON.stringify(result).slice(0, 500)}`);
+    }
+  } finally {
+    await front.close();
+    await peer.close();
+  }
 });
