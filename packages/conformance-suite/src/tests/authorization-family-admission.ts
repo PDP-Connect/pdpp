@@ -1445,6 +1445,7 @@ export const AUTHORIZATION_ADMISSION_CASES = [
           }
           throw error;
         }
+        return;
       };
       let invalidReason = await denialReason(invalid, identities.invalid);
       if (invalidReason === undefined && invalid.status === 201) {
