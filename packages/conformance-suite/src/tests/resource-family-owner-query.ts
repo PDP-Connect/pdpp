@@ -384,30 +384,16 @@ function invalidFilters(requireCode: boolean): Inspect {
   };
 }
 
-function isolatedOwnerScopes({ insideIdentity, outside }: NonNullable<OwnerQueryFixture["scope"]>) {
-  const inside = needed(
-    insideIdentity,
-    reason.fixture(
-      "independently-seeded-identity-scope-owner",
-      "Independently seeded identity of the in-scope owner record"
-    )
-  );
-  const axes = ["subject", "source", "connection"] as const;
-  for (const axis of axes) {
-    const partner = outside.find(({ boundary }) => boundary === axis)?.identity;
-    established(
-      partner && axes.every((dimension) => (partner[dimension] !== inside[dimension]) === (dimension === axis)),
-      reason.fixture("seeded-owner-witness-differs-only", `A seeded owner witness that differs only in ${axis}`)
-    );
-  }
-  return outside;
-}
-
 // Core 2236: subject, source and connection scope are enforced independently. Each scope the target arranged is
 // judged; a product that mints one owner subject has no second subject to name, and its recorded owner-credential
 // exchange stands for that leg (the same single-owner-subject rule as the owner blob and authenticated-scope cases).
-const ownerScope: Inspect = async (probe) => {
-  const { stream, inside, insideIdentity, insideToken, outside } = probe.scope;
+/**
+ * The scopes the target arranged, checked to differ from the in-scope owner in one axis each. An axis the target cannot
+ * arrange (a product that mints one owner subject has no second subject to name) is cited from the recorded
+ * owner-credential exchange, which shows the owner has no second subject.
+ */
+async function arrangedOwnerScopes(probe: OwnerProbe) {
+  const { insideIdentity, outside } = probe.scope;
   const own = needed(
     insideIdentity,
     reason.fixture(
@@ -447,6 +433,12 @@ const ownerScope: Inspect = async (probe) => {
       ""
     );
   }
+  return outside;
+}
+
+const ownerScope: Inspect = async (probe) => {
+  const { stream, inside, insideToken, outside } = probe.scope;
+  await arrangedOwnerScopes(probe);
   const local = await probe.list(stream, {}, insideToken);
   const controls = await Promise.all(
     outside.map(async ({ token, id, boundary, stream: own }) => ({
@@ -758,7 +750,7 @@ function relationship(check: ExpansionCheck): Inspect {
           "an expansion confined to the parent record's instance"
         );
       } else {
-        const witnesses = isolatedOwnerScopes(probe.scope);
+        const witnesses = await arrangedOwnerScopes(probe);
         const ids: string[] = [];
         for (const { token, boundary, expansionId } of witnesses) {
           const id = needed(

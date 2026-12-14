@@ -10,6 +10,7 @@ import { test } from "node:test";
 import type { ResourceFault } from "../src/harness/families/resources.ts";
 import type { FamilyCase } from "../src/harness/runner.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
+import { requestCore } from "../src/harness/http.ts";
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { OWNER_QUERY_CASES } from "../src/tests/resource-family-owner-query.ts";
 import { behind, json, resourceFront } from "./fixtures/resource-front.ts";
@@ -111,6 +112,35 @@ test("a target that answers a has-many expansion as a list envelope is judged li
     }
   } finally {
     await front.close();
+    await peer.close();
+  }
+});
+
+test("the expansion scope rule is judged on the axes a one-subject target arranges, citing the owner credential exchange for the subject", async () => {
+  const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2259c"));
+  assert.ok(testCase);
+  const peer = await startResourceStandIn();
+  try {
+    const { ownerQuery } = peer.fixture;
+    const scope = ownerQuery?.scope;
+    assert.ok(ownerQuery && scope);
+    const family = {
+      ...peer,
+      fixture: {
+        ...peer.fixture,
+        ownerQuery: {
+          ...ownerQuery,
+          scope: { ...scope, outside: scope.outside.filter(({ boundary }) => boundary !== "subject") },
+          // The product's own owner-credential route, which names a source and returns one bearer.
+          ownerSubjectExchange: async () => {
+            await requestCore(peer.queryBase, `${peer.queryBase}/streams`, { token: peer.ownerToken ?? "" });
+          },
+        },
+      },
+    };
+    const [result] = await runFamilyAssertions(testCase, { families: { resources: family } });
+    assert.equal(result?.outcome, "pass", JSON.stringify(result).slice(0, 600));
+  } finally {
     await peer.close();
   }
 });
