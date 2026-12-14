@@ -51,10 +51,11 @@ export const PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "AS-53/minimum-time-window-requires-declared-time-field",
 ]);
 
-/** Lifecycle cases whose linked records state different Core conditions: AS-46a (Core 2777) and 7.15-4 (Core 1572). A
- * declared absent security ending settles only the first. */
+/** Lifecycle cases that give each linked record its own verdict. AS-46a (Core 2777) and 7.15-4 (Core 1572) state different
+ * Core conditions, so each has its own case: a declared absent security ending settles only the first. */
 export const LIFECYCLE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "AS-46/P7-security-revocation-offers-later-disposition",
+  "AS-46/P7-ending-not-asked-for-shows-reason-and-offers-disposition",
 ]);
 
 /** These resource cases split related wire observations without running a destructive fixture again. */
@@ -124,7 +125,7 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   // AS-initiated security ending, Core 2777), AS-46b by the decommission cases, AS-46d by the keep-then-erasure case that
   // also decides its Core 1578 twin, 7.15-17.
   "AS-46a": { caseIds: ["AS-46/P7-security-revocation-offers-later-disposition"] },
-  "7.15-4": { caseIds: ["AS-46/P7-security-revocation-offers-later-disposition"] },
+  "7.15-4": { caseIds: ["AS-46/P7-ending-not-asked-for-shows-reason-and-offers-disposition"] },
   "AS-46b": {
     caseIds: [
       "AS-46/P9-decommission-shows-undelivered-erasure",

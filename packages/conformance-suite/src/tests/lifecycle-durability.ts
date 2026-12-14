@@ -58,7 +58,7 @@ import {
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
-import { forRecord, forRecords } from "./lifecycle-record-verdict.ts";
+import { forRecord, onlyRecord } from "./lifecycle-record-verdict.ts";
 import { isPerReplyIdHeader } from "./per-reply-headers.ts";
 import { outageWarning } from "./owner-notice-observation.ts";
 import { missingLifetime } from "./real-lifetime.ts";
@@ -824,12 +824,13 @@ function ownerEndingRecord(legacy: CaseVerdict, exact?: CaseVerdict): CaseVerdic
   };
 }
 
-const securityRevocation = lifecycleCase(
-  "AS-46",
-  "P7-security-revocation-offers-later-disposition",
-  "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
-  "adapter-observed",
-  forRecords(["AS-46a", "7.15-4"], async (fixture, query, _deployment, _metadata, adapter) => {
+/**
+ * One security ending and what follows it, judged for two records under two Core conditions: AS-46a (2777, an AS-initiated
+ * security ending) and 7.15-4 (1572, any ending the owner did not ask for). Each record has its own case, so a declaration
+ * about the first never reaches the second. The scenario returns a verdict for each (`byRecord["7.15-4"]`); `onlyRecord`
+ * hands each case its own.
+ */
+const securityRevocationScenario: LifecycleScenario = async (fixture, query, _deployment, _metadata, adapter) => {
     // Core 2777: the AS MAY end a grant for a security reason. A digest-matched declaration that this deployment never does
     // leaves nothing for P7 to describe; a declaration the run contradicts, or one that cannot be read, decides nothing.
     const declared = securityEndingDecision(adapter.applicability?.securityEnding);
@@ -902,7 +903,22 @@ const securityRevocation = lifecycleCase(
     }
     // An independent erase request succeeding does not prove the earlier owner's disposition offer continued.
     return ownerEndingRecord(legacy);
-  })
+};
+
+const securityRevocation = lifecycleCase(
+  "AS-46",
+  "P7-security-revocation-offers-later-disposition",
+  "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
+  "adapter-observed",
+  onlyRecord("AS-46a", securityRevocationScenario)
+);
+
+const unrequestedEndingShowsReason = lifecycleCase(
+  "AS-46",
+  "P7-ending-not-asked-for-shows-reason-and-offers-disposition",
+  "P7. An ending the owner did not ask for shows the owner that the grant ended and why, and offers the disposition until the owner chooses.",
+  "adapter-observed",
+  onlyRecord("7.15-4", securityRevocationScenario)
 );
 
 const refreshReplay = lifecycleCase(
@@ -2440,6 +2456,7 @@ export const LIFECYCLE_DURABILITY_CASES = [
   tokenRevocation("family-access"),
   tokenRevocation("standalone-access"),
   securityRevocation,
+  unrequestedEndingShowsReason,
   refreshReplay,
   decommission,
   decommissionStages,

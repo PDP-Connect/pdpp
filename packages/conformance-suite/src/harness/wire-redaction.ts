@@ -70,9 +70,21 @@ function memberString(name: string, value: string, keep: ReadonlySet<string>): s
   return keep.has(name.toLowerCase()) ? value : cleanString(value, keep);
 }
 
-/** A header value: the whole value goes for a credential header, credential shapes go from any other. */
+/**
+ * Query parameters of a signed (pre-authorised) URL such as a `Location` to a storage object: whoever holds the URL
+ * holds the access, so the value is a credential even though the name does not say token or secret.
+ */
+const SIGNED_URL_PARAMETER =
+  /(?<lead>[?&])(?<name>sig|signature|x-amz-signature|x-amz-credential|x-amz-security-token|x-goog-signature|x-goog-credential)=[^&#\s"']*/giu;
+
+/** A header value: the whole value goes for a credential header, credential shapes and signed-URL parameters go from any other. */
 export function wireHeaderValue(name: string, value: string, keep: ReadonlySet<string> = KEEP_NONE): string {
-  return wireCredentialName(name, keep) ? WIRE_REDACTED : cleanString(value, keep);
+  return wireCredentialName(name, keep)
+    ? WIRE_REDACTED
+    : cleanString(value, keep).replace(
+        SIGNED_URL_PARAMETER,
+        (_whole, lead: string, parameter: string) => `${lead}${parameter}=${JSON_REDACTED}`
+      );
 }
 
 /** A request target (path and query) with credential parameters hidden and everything else as sent. */

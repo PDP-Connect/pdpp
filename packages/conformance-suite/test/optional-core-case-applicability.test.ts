@@ -139,11 +139,22 @@ test("P7-1 gates only on a digest-matched captured declaration, never an exercis
     (await outcomesOf(securityEnding)).find(({ caseId }) => caseId.endsWith("@P7-1"));
   // A declared absence is not an observation: every record of Core's P7 row is Not run with that reason.
   const everyRecord = await outcomesOf(asCaptured(false, false));
-  for (const id of ["P7-1", "P7-2", "7.15-4b", "P7-3"]) {
+  for (const id of ["P7-1", "P7-2", "P7-3"]) {
     const outcome = everyRecord.find(({ caseId }) => caseId.endsWith(`@${id}`));
     assert.equal(outcome?.outcome, "not-run", id);
     if (outcome?.outcome === "not-run") assert.equal(outcome.reason.code, "input:capability:security-ending", id);
   }
+  // 7.15-4b (Core 1572, any ending the owner did not ask for) has a case of its own, so a declaration about the security reason
+  // never reaches it: the same declared absence leaves it Not run too, with the same reason, and never as a pass.
+  const unrequested = OWNER_ENDING_CASES.find(({ caseId }) => caseId.startsWith("7.15-4b/"));
+  assert.ok(unrequested);
+  const unrequestedOutcomes = await runFamilyAssertions(unrequested, {
+    families: { tokens: family },
+    applicability: { securityEnding: asCaptured(false, false) },
+  });
+  assert.equal(unrequestedOutcomes.length, 1);
+  assert.equal(unrequestedOutcomes[0]?.outcome, "not-run");
+  assert.equal(opened, 0);
   assert.equal((await checked({ ...asCaptured(false, false), source: "" }))?.outcome, "not-run");
   assert.equal((await checked({ ...asCaptured(false, false), sha256: "0".repeat(64) }))?.outcome, "not-run");
   assert.equal((await checked(asCaptured(false, true)))?.outcome, "fail");

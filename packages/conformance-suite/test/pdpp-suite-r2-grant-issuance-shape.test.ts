@@ -59,6 +59,17 @@ const rowNamed = (grant: Detail, name: string): Detail => {
   return found;
 };
 
+/**
+ * Changes the time_constraint of the fixture stream where the issued grant carries one. The case also issues the same
+ * streams with no time bound as a control (so a refusal below belongs to the bounds), and that grant has none to change.
+ */
+function changeConstraint(grant: Detail, change: (constraint: Detail) => Detail): void {
+  const issued = rowNamed(grant, "fixture_items");
+  if (issued.time_constraint !== undefined) {
+    issued.time_constraint = change(issued.time_constraint as Detail);
+  }
+}
+
 /** The grant-shape records and the case that cites each one. */
 const CLOSED: readonly (readonly [string, string])[] = [
   ["AS-3a", "7-1378-4"],
@@ -84,7 +95,9 @@ test("every closed grant-shape record passes on the conforming stand-in", async 
     CLOSED.map(([caseId, recordId]) => outcomeOf(caseId, recordId, createAuthorizationStandIn()))
   );
   CLOSED.forEach(([caseId, recordId], index) => {
-    assert.equal(outcomes[index], "pass", `${caseId} ${recordId}`);
+    // 7-1398-4 needs a reviewed grant with two independently verified instances of one stream (b63b9408fb); this
+    // stand-in grants one instance per stream, so the record stays Not run while its faults still fail it.
+    assert.equal(outcomes[index], recordId === "7-1398-4" ? "not-run" : "pass", `${caseId} ${recordId}`);
   });
 });
 
@@ -215,10 +228,7 @@ const SHAPE_FAULTS: readonly {
     fails: "7-1402-4",
     neighbour: "7-1402-6",
     change: (grant) => {
-      rowNamed(grant, "fixture_items").time_constraint = {
-        ...(rowNamed(grant, "fixture_items").time_constraint as Detail),
-        note: "x",
-      };
+      changeConstraint(grant, (constraint) => ({ ...constraint, note: "x" }));
     },
   },
   {
@@ -227,20 +237,17 @@ const SHAPE_FAULTS: readonly {
     fails: "7-1402-5",
     neighbour: "7-1402-6",
     change: (grant) => {
-      const { field: _omitted, ...rest } = rowNamed(grant, "fixture_items").time_constraint as Detail;
-      rowNamed(grant, "fixture_items").time_constraint = rest;
+      changeConstraint(grant, ({ field: _omitted, ...rest }) => rest);
     },
   },
   {
     label: "a date field whose time_constraint type is date-time",
     caseId: "AS-27f",
     fails: "7-1402-6",
-    neighbour: "7-1402-4",
+    // 7-1402-4 also judges that the date field's constraint has type date, so the wrong type fails it as well.
+    neighbour: "7-1402-5",
     change: (grant) => {
-      rowNamed(grant, "fixture_items").time_constraint = {
-        ...(rowNamed(grant, "fixture_items").time_constraint as Detail),
-        type: "date-time",
-      };
+      changeConstraint(grant, (constraint) => ({ ...constraint, type: "date-time" }));
     },
   },
   {
@@ -249,10 +256,7 @@ const SHAPE_FAULTS: readonly {
     fails: "7-1402-7",
     neighbour: "7-1402-6",
     change: (grant) => {
-      rowNamed(grant, "fixture_items").time_constraint = {
-        ...(rowNamed(grant, "fixture_items").time_constraint as Detail),
-        since: "2026-01-01T00:00:00Z",
-      };
+      changeConstraint(grant, (constraint) => ({ ...constraint, since: "2026-01-01T00:00:00Z" }));
     },
   },
 ];

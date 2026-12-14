@@ -50,6 +50,8 @@ const WRAPPER_PROVEN = ["AS-8/signed-token-status-inactive-after-revocation-befo
 // Decided by reading the served page: the proof is that a reader who finds the contradicting words fails the case, in
 // the named test file, not a seeded defect of this fixture. This fixture serves no page, so these read Not run here.
 const READING_PROVEN = [
+  // Decided from the served durability statement and a reader's verdict on it (a6709edf5e); prose-reading-lifecycle.test.ts.
+  "AS-44/D4-owner-discloses-durability-and-cache-limits",
   "AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim",
   "AS-44/D4-owner-explains-read-propagation-while-history-unavailable",
   "AS-44/D4-owner-notice-states-pending-and-no-authority",
@@ -79,6 +81,11 @@ const NEVER_PASSES = ["/D1a-package-request-refused-so-no-fan-out"];
 // This case decides only through kills on a server that reports the run's declared build, which this fixture has not: its
 // own test is "the consumed-grant case decides S10-revocation-16 ..." below.
 const BUILD_BOUND = ["/P4-consumed-grant-delete-survives-in-request-kill"];
+// Core 1572 (7.15-4): an ending the owner did not ask for. Its verdict is the record's own, and the record is judged only on an
+// independently captured owner answer, which this fixture does not serve (its owner review is a function call, not a wire reply).
+// So it is Not run on a passing fixture and on a defective one alike, and never a pass or a fail from the AS-46a observation;
+// test/security-ending-record-split-1214.test.ts and test/p7-715-4-not-run-reason-1212.test.ts hold the reasons.
+const RECORD_NEEDS_CAPTURED_OWNER_ANSWER = "/P7-ending-not-asked-for-shows-reason-and-offers-disposition";
 for (const scenario of [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
@@ -103,6 +110,13 @@ for (const scenario of [
     if ((READING_PROVEN as readonly string[]).includes(scenario.caseId)) {
       const normal = await runCase(scenario, makeContext(createTarget(), []));
       assert.notEqual(legacyOutcomeName(normal.outcome), "fail", legacyDetail(normal));
+      return;
+    }
+    if (scenario.caseId.endsWith(RECORD_NEEDS_CAPTURED_OWNER_ANSWER)) {
+      for (const defect of [undefined, "security-revocation-hides-reason"] as const) {
+        const result = await runCase(scenario, makeContext(createTarget(defect), []));
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+      }
       return;
     }
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));

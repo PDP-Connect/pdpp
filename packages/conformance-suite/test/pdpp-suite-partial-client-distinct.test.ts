@@ -12,6 +12,9 @@ import { CLIENT_CASES } from "../src/tests/client.ts";
 import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 const PRIVATE_EXCHANGE_VALUES = /Notebook|row-a|Bearer/u;
+// The `wire` copy of an exchange is the private record (a87682c53f); every public view drops it, so the leak check reads the rest.
+const withoutWire = (value: unknown) => JSON.stringify(value, (key, member: unknown) => (key === "wire" ? undefined : member));
+const HIDDEN_OR_PLAIN = new Set(["<redacted>", "application/json"]);
 
 it("attributes CL-33b only to an observable required-field decision", async () => {
   const caseId = "CL-33/required-fields-follow-the-result-and-allow-stored-absence";
@@ -33,9 +36,11 @@ it("attributes CL-33b only to an observable required-field decision", async () =
     assert.equal(legacyOutcomeName(clean.outcome), "pass", legacyDetail(clean));
     assert.ok((clean.evidence?.length ?? 0) >= 4);
     for (const evidence of clean.evidence ?? []) {
-      assert.deepEqual(evidence.request.headers, {});
-      assert.deepEqual(evidence.response?.headers, {});
-      assert.doesNotMatch(JSON.stringify(evidence), PRIVATE_EXCHANGE_VALUES);
+      // Header names stay so a reader sees what was sent; every value is hidden, bar the plain content type.
+      for (const headers of [evidence.request.headers, evidence.response?.headers ?? {}]) {
+        assert.ok(Object.values(headers).every((value) => HIDDEN_OR_PLAIN.has(value)), JSON.stringify(headers));
+      }
+      assert.doesNotMatch(withoutWire(evidence), PRIVATE_EXCHANGE_VALUES);
     }
     for (const defect of [
       "reject-absent-required-field",

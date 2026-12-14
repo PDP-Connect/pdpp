@@ -65,6 +65,8 @@ import {
 } from "./requester-presentation-evidence.ts";
 import { retainedViewName } from "./retained-selection-names.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
+import type { PageReadingKind } from "./reading-statement.ts";
+import { joinWithReadings, PAGE_READING_SECTIONS, pageReadingText, readingPending } from "./reading-statement.ts";
 import {
   BOUND_THEN_DELETE,
   BOUND_THEN_OTHER,
@@ -1172,6 +1174,22 @@ export function unapprovedLogoVerdict(
   );
 }
 
+/** The page's own words for one question, left for a statement; the page's absence of the section is a fixture gap. */
+function pendingPageReading(
+  kind: PageReadingKind,
+  html: string | undefined,
+  requesterLabel: string | null | undefined,
+  asks: string
+): AssertionOutcome {
+  const text = pageReadingText(kind, html, requesterLabel);
+  return text === undefined
+    ? notRunFixture(
+        "rendered-owner-review",
+        `A real rendered final-review capture with the ${PAGE_READING_SECTIONS[kind].join(", ")} section${PAGE_READING_SECTIONS[kind].length > 1 ? "s" : ""} to read.`
+      )
+    : readingPending({ kind: `final owner review, ${kind}`, text, asks });
+}
+
 /**
  * Core 1051: distinct adapter treatment labels do not prove the owner saw different semantic categories. Only an
  * independent reading of one genuine final review decides whether attributed claims were shown apart from
@@ -1180,7 +1198,8 @@ export function unapprovedLogoVerdict(
 export function claimRegisterVerdict(
   html: string | undefined,
   claimsShown: boolean,
-  reading: "enforcement" | "separate" | null | undefined
+  reading: "enforcement" | "separate" | null | undefined,
+  requesterLabel?: string | null
 ): AssertionOutcome {
   if (!html?.trim() || !claimsShown) {
     return notRunFixture(
@@ -1189,13 +1208,12 @@ export function claimRegisterVerdict(
     );
   }
   if (reading === undefined || reading === null) {
-    return {
-      outcome: "not-run",
-      reason: reason.input(
-        INPUT.review("human-reading-of-claim-register"),
-        "Independent reading of the final review: whether the attributed client claims are shown apart from protocol-enforced terms is read from the page capture, not judged from distinct presentation-treatment labels."
-      ),
-    };
+    return pendingPageReading(
+      "claim-register",
+      html,
+      requesterLabel,
+      "whether the attributed client claims are shown apart from the protocol-enforced terms (Core 1051)"
+    );
   }
   return observed(
     "Final owner review, independently read",
@@ -1213,19 +1231,19 @@ export function claimRegisterVerdict(
  */
 export function dataContainerVerdict(
   html: string | undefined,
-  reading: "distinct" | "merged" | null | undefined
+  reading: "distinct" | "merged" | null | undefined,
+  requesterLabel?: string | null
 ): AssertionOutcome {
   if (!html?.trim()) {
     return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the data container.");
   }
   if (reading === undefined || reading === null) {
-    return {
-      outcome: "not-run",
-      reason: reason.input(
-        INPUT.review("human-reading-of-data-container"),
-        "Human reading of data container: whether the final owner review keeps the data container distinct from the other categories is read from the page capture (the final review page in the run's pages folder), not judged from a difference between HTML elements."
-      ),
-    };
+    return pendingPageReading(
+      "data-container",
+      html,
+      requesterLabel,
+      "whether the final owner review keeps the data container distinct from the other consent categories (Core 1069)"
+    );
   }
   return observed(
     "Final owner review, independently read",
@@ -1242,19 +1260,19 @@ export function dataContainerVerdict(
  */
 export function policyRegisterVerdict(
   html: string | undefined,
-  reading: "enforcement" | "separate" | null | undefined
+  reading: "enforcement" | "separate" | null | undefined,
+  requesterLabel?: string | null
 ): AssertionOutcome {
   if (!html?.trim()) {
     return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the policy declarations.");
   }
   if (reading === undefined || reading === null) {
-    return {
-      outcome: "not-run",
-      reason: reason.input(
-        INPUT.review("human-reading-of-policy-register"),
-        "Human reading of policy register: whether the final owner review keeps the client's structured policy declarations apart from the protocol-enforced terms is read from the page capture, not judged from a difference between HTML elements."
-      ),
-    };
+    return pendingPageReading(
+      "policy-register",
+      html,
+      requesterLabel,
+      "whether the final owner review keeps the client's structured policy declarations apart from the protocol-enforced terms (Core 1069)"
+    );
   }
   return observed(
     "Final owner review, independently read",
@@ -1271,19 +1289,19 @@ export function policyRegisterVerdict(
  */
 export function identityPolicyClaimsVerdict(
   html: string | undefined,
-  reading: "distinct" | "merged" | null | undefined
+  reading: "distinct" | "merged" | null | undefined,
+  requesterLabel?: string | null
 ): AssertionOutcome {
   if (!html?.trim()) {
     return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the requester, the policy declarations and the claims.");
   }
   if (reading === undefined || reading === null) {
-    return {
-      outcome: "not-run",
-      reason: reason.input(
-        INPUT.review("human-reading-of-identity-policy-claims"),
-        "Human reading of identity, policy and claims: whether the final owner review keeps requester identity metadata, the client's structured policy declarations and its claims apart from each other is read from the page capture, not judged from a difference between HTML elements."
-      ),
-    };
+    return pendingPageReading(
+      "identity-policy-claims",
+      html,
+      requesterLabel,
+      "whether the final owner review keeps requester identity metadata, the client's structured policy declarations and its claims apart from each other (Core 2520)"
+    );
   }
   return observed(
     "Final owner review, independently read",
@@ -1393,13 +1411,11 @@ export function noTechnicalPreventionVerdict(
     );
   }
   if (!reading?.restrictionShown) {
-    return {
-      outcome: "not-run",
-      reason: reason.input(
-        INPUT.review("semantic-reading-of-independent-recipient-disclosure"),
-        "Independent semantic review of the complete associated disclosure text: that the independent-recipient restriction is positively shown and does not promise technical prevention, recording paraphrases and negation."
-      ),
-    };
+    return readingPending({
+      kind: "independent-recipient-restriction",
+      text: completeText,
+      asks: "that the independent-recipient restriction is positively shown and the text does not promise technical prevention (Core 2572 item 56)",
+    });
   }
   return observed(
     "Final owner review for ordinary access, independently read",
@@ -2255,7 +2271,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
     // Whether the page keeps the data container apart from the other categories is a person's reading of the page, not a
     // difference between HTML elements. Without that reading the record is Not run.
-    const dataContainerReading = dataContainerVerdict(review.renderedHtml, review.semanticReview?.dataContainer);
+    const dataContainerReading = dataContainerVerdict(
+      review.renderedHtml,
+      review.semanticReview?.dataContainer,
+      shown?.requesterLabel
+    );
     const source = "Final owner consent, approval artifact and retained record";
     const judge = (conditions: readonly Condition[], success: string) =>
       verdictOver(source, conditions, success, {
@@ -2284,19 +2304,21 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "6.R1051-2": claimRegisterVerdict(
           review.renderedHtml,
           shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
-          review.semanticReview?.claimRegister
+          review.semanticReview?.claimRegister,
+          shown?.requesterLabel
         ),
         // Core 1069 names four categories. The data-container reading keeps the data descriptions apart from the other
         // three, the claim-register reading keeps the client's claims apart from the enforced terms, the grant reads show
         // the claims were not made enforced terms, and the policy-register reading covers the last pair.
-        "6.R1069-1": joinOutcomes([
+        "6.R1069-1": joinWithReadings([
           dataContainerReading,
           claimRegisterVerdict(
             review.renderedHtml,
             shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
-            review.semanticReview?.claimRegister
+            review.semanticReview?.claimRegister,
+          shown?.requesterLabel
           ),
-          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister),
+          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister, shown?.requesterLabel),
           judge(
             [
               claimsAbsentFrom("resolved grant (token response authorization_details)", grant, claims),
@@ -2388,19 +2410,24 @@ export const AUTHORIZATION_REVIEW_CASES = [
         // descriptions apart from the other three; the identity-policy-claims reading keeps those three apart from each other;
         // the claim and policy registers keep the client's statements apart from the enforced terms. The logo and trust
         // indicator are how the requester identity is rendered under the AS's own trust policy.
-        "AS-7a": joinOutcomes([
+        "AS-7a": joinWithReadings([
           judge(
             [logo, noIndicator, ...verifiedIndicator],
             "No remote logo was rendered and the trust indicator followed verification."
           ),
           dataContainerReading,
-          identityPolicyClaimsVerdict(review.renderedHtml, review.semanticReview?.identityPolicyClaims),
+          identityPolicyClaimsVerdict(
+            review.renderedHtml,
+            review.semanticReview?.identityPolicyClaims,
+            shown?.requesterLabel
+          ),
           claimRegisterVerdict(
             review.renderedHtml,
             shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
-            review.semanticReview?.claimRegister
+            review.semanticReview?.claimRegister,
+          shown?.requesterLabel
           ),
-          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister),
+          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister, shown?.requesterLabel),
         ]),
         "6.R1034-2": unapprovedLogoVerdict(review.renderedHtml, logoUri, review.assetTrace),
         "AS-7d": retainedLinksVerdict({

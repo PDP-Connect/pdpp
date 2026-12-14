@@ -20,7 +20,8 @@ const capabilities: TargetCapabilities = {
   views: false,
 };
 
-export const CLOCK = Date.parse("2026-12-01T00:00:00Z");
+// The peer keeps real time: the expiry case waits past a grant ending on the wall clock (AS-44c), which a fixed peer
+// clock would never reach.
 export const SUBJECT_PINS = {
   party: { id: "operator-app" },
   artifactSha256: ["a".repeat(64)],
@@ -39,12 +40,11 @@ export default function target(): TargetAdapter {
     async setup() {
       peer = await startClientFixture(
         undefined,
-        { clientId: "fixture-client", clientSecret: "synthetic + secret" },
+        // A public client: S10-revocation-19 (Core 2783) is judged on the refresh token a retry presents, and a
+        // confidential client's own authentication would make the stand-in record a new disposition from the retry.
+        { clientId: "fixture-client" },
         undefined,
-        undefined,
-        {
-          clock: () => CLOCK,
-        }
+        undefined
       );
       peer.tokenLifecycle.fault(process.env.PDPP_TEST_FAULT as TokenLifecycleFault | undefined);
       adapter.families = { tokens: peer.tokenLifecycle };

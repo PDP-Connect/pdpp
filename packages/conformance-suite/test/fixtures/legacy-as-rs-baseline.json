@@ -199,6 +199,7 @@
     "AS-45/retained-versioned-recipient-terms": "not-verified",
     "AS-45/unrepresented-owner-condition-is-not-a-core-term": "not-verified",
     "AS-46/P3-narrowing-erases-old-grant-and-binds-new-fields": "not-verified",
+    "AS-46/P7-ending-not-asked-for-shows-reason-and-offers-disposition": "not-verified",
     "AS-46/P7-security-revocation-offers-later-disposition": "not-verified",
     "AS-46/P9-decommission-distinguishes-four-disposition-stages": "not-verified",
     "AS-46/P9-decommission-shows-undelivered-erasure": "not-verified",

@@ -1480,6 +1480,11 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
     proof: "blob-boundary.test.ts: ignores an owner filter or widens an empty match to the whole read",
   },
   { caseId: "RS-1/blob-unauthenticated-refused", proof: "oracle-discrimination.test.ts: leaks-unauthenticated" },
+  {
+    caseId: "RS-20/overwrite-after-first-page-keeps-horizon-or-expires",
+    proof:
+      "sync-horizon-overwrite-446.test.ts: a page two that serves the overwritten record, in either the owner or the client session, or answers with another refusal, fails the case",
+  },
 ];
 
 /**

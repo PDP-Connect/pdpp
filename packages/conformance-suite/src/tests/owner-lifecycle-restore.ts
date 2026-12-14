@@ -20,7 +20,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { entry, object } from "./lifecycle-case.ts";
-import { judgeProseReading, proseOutcome, type ProseReading } from "./prose-reading.ts";
+import { joinWithReadings, readingPending, waitsForReading } from "./reading-statement.ts";
 import { detectedRestoreWording, wholeDirectoryWording } from "./restore-wording-evidence.ts";
 import { tokenDecision } from "./lifecycle-issuance.ts";
 import { processingInventory } from "./owner-processing-kit.ts";
@@ -305,13 +305,16 @@ const worst = (...parts: readonly AssertionOutcome[]): AssertionOutcome =>
   parts.find(({ outcome }) => outcome !== "pass") ??
   pass(...(parts.flatMap((part) => (part.outcome === "pass" ? part.evidence.map(({ observation }) => observation) : [])) as [string, ...string[]]));
 
+/** `worst`, except that a part waiting for a reading is kept beside the passes it waits with. */
+const worstWithReadings = (...parts: readonly AssertionOutcome[]): AssertionOutcome =>
+  parts.some(waitsForReading) ? joinWithReadings(parts) : worst(...parts);
+
 const historyNotCurrent = (restored: Restored): AssertionOutcome =>
   restored.history.notCurrent
     ? pass(`After the restore the owner's history read answered 200 with current=false and the reason "${restored.history.reason}".`)
     : fail(`After the restore the owner's history read did not say the history is not current (HTTP ${restored.history.status}).`);
 
 const DURABILITY = "durability-statement";
-const durabilitySource = "The owner's published durability statement";
 
 /** The statement as the owner route served it, or the outcome that says it could not be read. */
 async function servedDurabilityStatement(
@@ -335,15 +338,22 @@ async function servedDurabilityStatement(
   };
 }
 
-/** A reader's verdict on stated clauses of the served durability statement, as one record's outcome. */
+/**
+ * The served durability statement, left for a person's statement. A reader's verdict a deployment supplies for these words
+ * decides nothing here: a judged reading of the product's own text is a statement, which a signer binds to the digest of
+ * the exact words (reading-statement.ts), never an observation of the product.
+ */
 function statementReading(
-  fixture: OwnerLifecycleFixture,
+  _fixture: OwnerLifecycleFixture,
   lines: readonly string[],
   core: string,
   clauses: readonly { readonly id: string; readonly text: string }[]
 ): AssertionOutcome {
-  const reading: ProseReading | undefined = fixture.proseReadings?.[DURABILITY];
-  return proseOutcome(judgeProseReading({ name: DURABILITY, core, lines, reading, clauses }), durabilitySource);
+  return readingPending({
+    kind: DURABILITY,
+    text: lines.join("\n"),
+    asks: `${core}: the product's published durability statement ${clauses.map((clause) => clause.text).join("; ")}`,
+  });
 }
 
 const CLAUSES = {
@@ -359,6 +369,36 @@ const CLAUSES = {
   placement: { id: "history-disk-placement-stated", text: "states which disk or disks hold the history" },
   noClaim: { id: "no-disk-loss-survival-claim", text: "makes no claim that the record survives loss of a single disk that holds it" },
 } as const;
+
+/**
+ * D4-10: after the whole-directory restore the product's own history read answered current=true, on a path the deployment
+ * does not declare detected (Core 2689, "requires no outside witness"). Nothing here is read by a person.
+ */
+export function judgeUndetectedRestore(
+  declared: readonly string[] | undefined,
+  history: { readonly current: boolean; readonly status: number },
+  observation: string
+): AssertionOutcome {
+  if (!declared) {
+    return notRun("detected-restore-paths", "The restore paths the deployment declares its mechanism detects");
+  }
+  if (declared.includes("backup")) {
+    return notRun(
+      "whole-directory-restore-declared-detected",
+      "The deployment declares the whole-directory restore detected, and the product's history read did not show it."
+    );
+  }
+  if (!history.current) {
+    return notRun(
+      "whole-directory-restore-history-current",
+      `After the whole data directory was restored the product's history read did not answer current=true (HTTP ${history.status}).`
+    );
+  }
+  return pass(
+    `The deployment does not declare the whole-directory restore detected (declared: ${declared.join(", ")}); after it the product's history read answered current=true.`,
+    observation
+  );
+}
 
 /**
  * The fourth variant (Core 2689): the whole data directory, database and anchor together, is put back from a copy taken
@@ -380,10 +420,8 @@ async function fourthVariant(
       reason: control("wholeStore", "The operator's copy and restore of the whole data directory of the disposable deployment"),
     });
   }
+  // D4-10 needs no reading of the statement, so a statement that could not be read stops D4-9 only.
   const statement = await servedDurabilityStatement(fixture);
-  if ("stopped" in statement) {
-    return stopped(statement.stopped);
-  }
   const grant = await issue(fixture, { refresh: true });
   established(
     typeof grant.refreshToken === "string" && object(await fixture.introspect?.(grant.accessToken)).active === true,
@@ -410,34 +448,28 @@ async function fourthVariant(
   const revival = staleAuthority(after);
   const observation = `Isolated control: ${labelled}; before the restore the ended grant answered ${staleAuthority(ended) ?? "no positive answer"}; after it ${revival ?? "no stale answer"}.`;
   const declared = fixture.detectedRestorePaths;
-  const reading = statementReading(fixture, statement.lines, "Core 1814 and 2689", [
-    CLAUSES.paths,
-    CLAUSES.limitation,
-    wholeDirectoryWording,
-  ]);
+  const reading =
+    "stopped" in statement
+      ? statement.stopped
+      : statementReading(fixture, statement.lines, "Core 1814 and 2689", [
+          CLAUSES.paths,
+          CLAUSES.limitation,
+          wholeDirectoryWording,
+        ]);
+  const restoreRow = { source: "Whole-directory restore (isolated control)", observation };
   const attach = (outcome: AssertionOutcome): AssertionOutcome =>
     outcome.outcome === "pass"
-      ? { ...outcome, evidence: [...outcome.evidence, { source: "Whole-directory restore (isolated control)", observation }] }
+      ? { ...outcome, evidence: [...outcome.evidence, restoreRow] }
       : outcome.outcome === "fail"
         ? { ...outcome, detail: `Isolated control: ${labelled}. ${outcome.detail}` }
-        : outcome;
+        : outcome.outcome === "not-run" && "readings" in outcome
+          ? { ...outcome, evidence: [...(outcome.evidence ?? []), restoreRow] }
+          : outcome;
   // D4-10 claims the history read said current: that is the product's own answer (current=true), not merely the absence of
-  // current=false. The path counts as undeclared only where the product's own durability statement names it undetected
-  // (the D4-9 reading, which requires the whole-directory wording), not on the deployment's list alone.
-  const undeclared: AssertionOutcome = !declared
-    ? notRun("detected-restore-paths", "The restore paths the deployment declares its mechanism detects")
-    : declared.includes("backup")
-      ? notRun("whole-directory-restore-declared-detected", "The deployment declares the whole-directory restore detected, and the product's history read did not show it.")
-      : !history.current
-        ? notRun(
-            "whole-directory-restore-history-current",
-            `After the whole data directory was restored the product's history read did not answer current=true (HTTP ${history.status}).`
-          )
-        : pass(
-            `The deployment does not declare the whole-directory restore detected (declared: ${declared.join(", ")}); after it the product's history read answered current=true.`,
-            observation
-          );
-  return { "D4-9": attach(reading), "D4-10": worst(undeclared, reading) };
+  // current=false, and Core 2689 says it "requires no outside witness". It rests on that answer and on the deployment's own list
+  // of the paths it declares detected, not on a reading of the statement: whether the statement names the path is D4-9's.
+  const undeclared = judgeUndetectedRestore(declared, history, observation);
+  return { "D4-9": attach(reading), "D4-10": undeclared };
 }
 
 const restoredHistory = open(
@@ -465,7 +497,7 @@ const restoredHistory = open(
       "AS-44a": worst(keptClosed, erasedClosed, current, evidence),
       // Core 2560 carves out the restore or rollback paths the AS discloses as undetected. The path restored here is one it
       // declares detected; the disclosure that bounds the exception is the product's own statement, read for D4-9.
-      "AS-44d": worst(keptClosed, erasedClosed, current, fourth["D4-9"] ?? notRun("durability-statement", "The product's disclosure of its undetected restore paths")),
+      "AS-44d": worstWithReadings(keptClosed, erasedClosed, current, fourth["D4-9"] ?? notRun("durability-statement", "The product's disclosure of its undetected restore paths")),
       "AS-44e": worst(keptClosed, current),
       "D4-1": current,
       // Token (refresh and a new code exchange), active introspection, processing authority and positive assessment, for both grants.
@@ -714,7 +746,7 @@ const statementMatchesExercise = open(
     const limitation = read([CLAUSES.limitation]);
     const credentials = read([CLAUSES.credentials]);
     return {
-      "D4-2": worst(closed, placement, limitation, credentials, read(detectedRestoreWording(declared ?? []))),
+      "D4-2": worstWithReadings(closed, placement, limitation, credentials, read(detectedRestoreWording(declared ?? []))),
       "7.23-2": closed,
       "7.23-30": placement,
       "7.23-31": limitation,

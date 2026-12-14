@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Whether a target offers owner filters (Core 2234: "Owner-token current-capability reads MAY accept exact filters
-// ..."). One valid exact owner filter is sent as a probe. A 4xx refusal that serves no data shows the target does not
-// offer the optional capability, so every duty that conditions on it has no trigger. The probe is measured once per
-// family run and shared by the whole owner-filter group; a served filter leaves each case to judge the behavior.
+// on declared top-level scalar fields and range filters explicitly declared by current serving metadata"). Two
+// observations make the absence. One valid exact owner filter is sent as a probe, and a 4xx refusal that serves no
+// data shows exact filters are not offered. The owner metadata of every stream the fixture holds is then read: a
+// stream that declares `query.range_filters` there offers range filters, whatever the exact probe showed, so the
+// duties that condition on the capability stay with the cases to judge (a product that publishes a range filter
+// and refuses it fails them). The probe is measured once per family run and shared by the whole owner-filter group;
+// a served filter or an advertised range leaves each case to judge the behavior.
 
 import type { ResourcesFamily } from "../harness/families/resources.ts";
 import type { PdppResponse } from "../harness/http.ts";
@@ -32,8 +36,20 @@ export const OWNER_FILTERS_CONDITION = {
 } as const;
 
 export type OwnerFilterOffer =
-  | { readonly kind: "not-offered"; readonly refusal: PdppResponse; readonly unfiltered: PdppResponse }
+  | {
+      readonly kind: "not-offered";
+      readonly refusal: PdppResponse;
+      readonly unfiltered: PdppResponse;
+      readonly metadata: readonly PdppResponse[];
+    }
   | { readonly kind: "offered-or-undecided" };
+
+/** Whether owner stream metadata publishes a range operator for at least one field (`query.range_filters`). */
+export function declaresRangeFilter(metadata: PdppResponse): boolean {
+  return Object.values(object(object(object(metadata.json).query).range_filters)).some(
+    (operators) => rows(operators).length > 0
+  );
+}
 
 /** The Core 2257 refusal codes for a filter the owner read does not accept. */
 const FILTER_REFUSAL_CODES: ReadonlySet<unknown> = new Set(["invalid_request", "unknown_field"]);
@@ -77,12 +93,25 @@ async function probeOwnerFilterOffer(family: ResourcesFamily, owner: string): Pr
     token: owner,
     query: { limit: "100", "filter[title]": titles.sharedFirst },
   });
-  return ownerFilterRefused(refusal) ? { kind: "not-offered", refusal, unfiltered } : { kind: "offered-or-undecided" };
+  if (!ownerFilterRefused(refusal)) {
+    return { kind: "offered-or-undecided" };
+  }
+  const metadata: PdppResponse[] = [];
+  for (const { name } of family.fixture.streams) {
+    // biome-ignore lint/performance/noAwaitInLoops: one owner metadata document per stream, in order.
+    const reply = await seen.get(family, `/streams/${encodeURIComponent(name)}`, { token: owner });
+    // An unreadable document leaves the capability undecided: the absence cannot rest on a reply that was not read.
+    if (reply.status !== 200 || object(reply.json).name !== name || declaresRangeFilter(reply)) {
+      return { kind: "offered-or-undecided" };
+    }
+    metadata.push(reply);
+  }
+  return { kind: "not-offered", refusal, unfiltered, metadata };
 }
 
 /** The measured answer as evidence, in the words of the refusal the product gave. */
 export function ownerFilterEvidence(offer: Extract<OwnerFilterOffer, { kind: "not-offered" }>) {
-  const { refusal, unfiltered } = offer;
+  const { refusal, unfiltered, metadata } = offer;
   const { code } = errorOf(refusal);
   return {
     evidence: [
@@ -90,14 +119,18 @@ export function ownerFilterEvidence(offer: Extract<OwnerFilterOffer, { kind: "no
         source: `${unfiltered.evidence.request.method} ${unfiltered.evidence.request.url} (owner token)`,
         observation: "The unfiltered owner read answered 200 with the fixture records.",
       },
+      ...metadata.map((reply) => ({
+        source: `${reply.evidence.request.method} ${reply.evidence.request.url} (owner token)`,
+        observation: "The owner stream metadata declared no range filter under `query.range_filters`.",
+      })),
       {
         source: `${refusal.evidence.request.method} ${refusal.evidence.request.url} (owner token)`,
         observation: `A valid exact owner filter on a declared scalar field was refused with HTTP ${refusal.status}${
           typeof code === "string" ? ` ${code}` : ""
-        } and served no records: owner filters not offered (measured).`,
+        } and served no records: exact owner filters not offered (measured).`,
       },
     ] as const,
-    exchanges: [unfiltered.evidence, refusal.evidence],
+    exchanges: [unfiltered.evidence, ...metadata.map((reply) => reply.evidence), refusal.evidence],
   };
 }
 

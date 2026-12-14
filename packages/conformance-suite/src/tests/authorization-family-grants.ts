@@ -35,6 +35,7 @@ import { type IdentifierArm, pairwiseNotReversed } from "./pairwise-reversal-out
 import { joinOutcomes } from "./resource-family-kit.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
+import { joinWithReadings, maskedText, readingPending } from "./reading-statement.ts";
 import {
   affirmsDisclosure,
   callback,
@@ -553,13 +554,26 @@ export function relativeLabelVerdict(ownerShown: string, source: string): Assert
       ),
     };
   }
-  return observed(
-    source,
-    true,
-    "The owner-visible time wording and rendered review carry no relative label for the bounds, so none was shown unverified.",
-    ""
-  );
+  // The duty binds an AS that shows a relative label (Core 2544). A review whose captured page carries none never made
+  // the duty arise, so this is an observed absence of the condition, not a pass.
+  return {
+    outcome: "not-applicable" as const,
+    condition: RELATIVE_LABEL_CONDITION,
+    evidence: [
+      {
+        source,
+        observation:
+          "The owner-visible time wording and the captured rendered review carry no relative label for the bounds, so the AS showed none to verify (measured on the page it rendered).",
+      },
+    ],
+  };
 }
+
+/** The Core 2544 condition AS-28b is tied to: the duty arises only when a relative label is shown. */
+export const RELATIVE_LABEL_CONDITION = {
+  coreLine: 2544,
+  condition: "The AS shows a relative label for the time bounds",
+} as const;
 
 /** One fact a per-record case reads: it holds, fails, or cannot be read for want of an input. */
 type Part = { readonly ok: boolean; readonly name?: string } | { readonly missing: string };
@@ -2470,6 +2484,12 @@ export function independentDispositionJudgement(rendered: string, reviewed: bool
   return rendered.trim() ? reviewed : false;
 }
 
+const NARROWING_ASKS: Readonly<Record<NarrowingOption, string>> = {
+  delete:
+    "whether the owner's review before the final step states that delete makes the client delete its copy from the old grant, subject to the exclusions in Erasure (Core 1530)",
+  keep: "whether the owner's review before the final step states that keep leaves the client's existing copy usable under the old grant's surviving-use terms, including data the new grant does not cover (Core 1530)",
+};
+
 async function assessNarrowingDisclosure(
   family: AuthorizationFamily,
   grantId: string,
@@ -2497,15 +2517,20 @@ async function assessNarrowingDisclosure(
       `The owner review omitted or contradicted the ${failed.option} consequence.${noted ? ` ${noted}` : ""}`
     );
   }
-  const unreviewed = reviews.find(({ complete }) => complete !== true);
-  if (unreviewed) {
-    return {
-      outcome: "not-run" as const,
-      reason: reason.input(
-        "review:grant-disposition",
-        `Independent review of the full owner-visible ${unreviewed.option} disclosure before confirmation`
-      ),
-    };
+  if (reviews.some(({ complete }) => complete !== true)) {
+    // The owner-visible words are a person's to read: each option no supplied reading decided waits for a statement bound
+    // to those exact words. The options a reading did decide stay passes beside it.
+    return joinWithReadings(
+      reviews.map(({ option, complete }) =>
+        complete === true
+          ? observed(source, true, `The owner review stated the ${option} consequence.`, "")
+          : readingPending({
+              kind: `owner narrowing disclosure, ${option}`,
+              text: maskedText(view[option]),
+              asks: NARROWING_ASKS[option],
+            })
+      )
+    );
   }
   return observed(source, true, `The owner review stated the required consequences.${noted ? ` ${noted}` : ""}`, "");
 }
@@ -5114,7 +5139,23 @@ export const AUTHORIZATION_GRANT_CASES = [
         );
       }
       const disclosure = await assessNarrowingDisclosure(family, oldId, interfaceReview, ["keep", "delete"]);
-      return withExchangeEvidence(disclosure, await exchangeEvidence(old.response, reissued.response));
+      const exchanges = await exchangeEvidence(old.response, reissued.response);
+      // A disclosure left for a statement keeps what the run did observe: the old token was active, the owner's keep ended
+      // it, a distinct narrower grant was issued, and no disposition was preselected.
+      return disclosure.outcome === "not-run" && "readings" in disclosure
+        ? joinWithReadings([
+            withExchangeEvidence(
+              observed(
+                "Owner disposition, old grant enforcement and distinct reissued grant",
+                true,
+                "The old grant was active, the owner's keep ended it, a distinct narrower grant was issued, and no disposition was preselected.",
+                ""
+              ),
+              exchanges
+            ),
+            disclosure,
+          ])
+        : withExchangeEvidence(disclosure, exchanges);
     }
   ),
 
