@@ -5338,15 +5338,6 @@ const changedRetry = defineCase(
   async (family) => {
     // Core 2781-2783: a disposition is recorded only under current client authentication (for a public client, its
     // current refresh token), and a retry with that now-revoked credential MUST NOT authorize a new disposition.
-    // A confidential client's retry carries its own current client authentication, which Core 2781 accepts for a
-    // disposition, so the retried delete is then a new request and not a use of the revoked credential.
-    established(
-      family.client.authentication === "public",
-      reason.fixture(
-        "public-client",
-        "A registered public client, whose current refresh token is the credential a retry presents"
-      )
-    );
     const as = await oauth(family);
     const first = await issue(family, as);
     const refresh = needed(first.refresh, reason.fixture("first-refresh-credential", "First refresh credential"));
