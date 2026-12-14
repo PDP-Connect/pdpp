@@ -89,7 +89,7 @@ function predicates(query: URLSearchParams, stream: OwnerStream, fault: Resource
     if (!key.startsWith("filter[")) {
       continue;
     }
-    if (fault === "owner-filters-not-offered") {
+    if (fault === "owner-filters-not-offered" || fault === "owner-range-filters-advertised-not-served") {
       throw new QueryError("invalid_request", key);
     }
     const match = FILTER.exec(key)?.groups;
@@ -610,11 +610,14 @@ export function ownerReads(
       const pool = fault === "8.L2236a" && path.name === scopeProbeStream ? records : scoped;
       const rows = pool.filter(({ stream: name }) => name === path.name);
       if (path.kind === "stream") {
-        const { expand: _declared, ...query } = stream.query;
+        const { expand: _declared, ...withoutExpansion } = stream.query;
+        const { range_filters: _ranges, ...withoutRanges } = stream.query;
         return ok({
           object: "stream_metadata",
           ...stream,
-          ...(fault === "owner-expansions-not-offered" && { query }),
+          ...(fault === "owner-expansions-not-offered" && { query: withoutExpansion }),
+          // A target that offers no owner filters declares no range filter; the other fault keeps the declaration.
+          ...(fault === "owner-filters-not-offered" && { query: withoutRanges }),
           primary_key: ["id"],
           selection: { fields: true, resources: false },
         });

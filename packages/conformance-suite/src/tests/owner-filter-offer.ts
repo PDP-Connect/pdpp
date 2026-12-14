@@ -119,18 +119,18 @@ export function ownerFilterEvidence(offer: Extract<OwnerFilterOffer, { kind: "no
         source: `${unfiltered.evidence.request.method} ${unfiltered.evidence.request.url} (owner token)`,
         observation: "The unfiltered owner read answered 200 with the fixture records.",
       },
+      ...metadata.map((reply) => ({
+        source: `${reply.evidence.request.method} ${reply.evidence.request.url} (owner token)`,
+        observation: "The owner stream metadata declared no range filter under `query.range_filters`.",
+      })),
       {
         source: `${refusal.evidence.request.method} ${refusal.evidence.request.url} (owner token)`,
         observation: `A valid exact owner filter on a declared scalar field was refused with HTTP ${refusal.status}${
           typeof code === "string" ? ` ${code}` : ""
         } and served no records: exact owner filters not offered (measured).`,
       },
-      ...metadata.map((reply) => ({
-        source: `${reply.evidence.request.method} ${reply.evidence.request.url} (owner token)`,
-        observation: "The owner stream metadata declared no range filter under `query.range_filters`.",
-      })),
     ] as const,
-    exchanges: [unfiltered.evidence, refusal.evidence, ...metadata.map((reply) => reply.evidence)],
+    exchanges: [unfiltered.evidence, ...metadata.map((reply) => reply.evidence), refusal.evidence],
   };
 }
 

@@ -30,6 +30,8 @@ const UNDECIDED_FAULTS: readonly ResourceFault[] = [
   "serves-unknown-kind-without-decision-record",
   // A conformant target that offers no owner filters: pdpp-suite-owner-query.test.ts proves the owner-filter cases report it.
   "owner-filters-not-offered",
+  // A target that publishes a range filter and refuses it: pdpp-suite-owner-filter-offer.test.ts proves the range cases fail.
+  "owner-range-filters-advertised-not-served",
   // Likewise for owner expansion: pdpp-suite-owner-expansion-offer.test.ts proves the expansion cases report it.
   "owner-expansions-not-offered",
 ];

@@ -52,6 +52,22 @@ test("a target that refuses a valid exact owner filter is Not applicable on each
   }
 });
 
+test("a target that publishes a range filter in owner metadata and refuses it fails the range records", async () => {
+  const outcomes: Record<string, { outcome: string }> = {};
+  for (const testCase of OWNER_QUERY_CASES) {
+    for (const result of await run(testCase, "owner-range-filters-advertised-not-served")) {
+      outcomes[result.caseId.split("@")[1] ?? result.caseId.split("/")[0] ?? result.caseId] = result;
+    }
+  }
+  // Exact owner filters are refused, but a range filter is declared: the capability is offered, so no record excuses itself.
+  for (const id of ["8.L2241a", "8.L2241b", "RS-22d"]) {
+    assert.equal(outcomes[id]?.outcome, "fail", `${id}: ${JSON.stringify(outcomes[id])}`);
+  }
+  for (const id of OWNER_FILTER_RECORDS) {
+    assert.notEqual(outcomes[id]?.outcome, "not-applicable", id);
+  }
+});
+
 test("a refusal of the owner read itself does not show owner filters are not offered", async () => {
   const testCase = OWNER_QUERY_CASES.find(({ requirements }) => requirements.some(({ id }) => id === "8.L2241a"));
   assert.ok(testCase);
