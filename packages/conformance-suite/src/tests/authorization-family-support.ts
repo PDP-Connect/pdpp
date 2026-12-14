@@ -196,6 +196,11 @@ export interface OwnerDecisionReply {
   readonly location?: string;
   /** The JSON member of the reply that names the app's redirect, when the product's reply is not a redirect. Default `redirect_uri`. */
   readonly redirectMember?: string;
+  /**
+   * Set when the product sent the owner's browser to the app without a reply of its own to cite (its page took the
+   * browser there): `location` is the address the browser requested, and `status` and `body` are not a reply.
+   */
+  readonly navigation?: true;
 }
 
 const ownerDecisionReplies = new WeakMap<Response, OwnerDecisionReply>();
@@ -219,6 +224,26 @@ async function keptDecisionExchange(
   kept: OwnerDecisionReply,
   client: AuthorizationFamily["client"]
 ): Promise<CapturedAuthorizationExchange> {
+  if (kept.navigation) {
+    // No HTTP reply exists to cite: the product's page took the owner's browser to the app, and the request the browser
+    // made at the app's callback is what was observed. It says so, and carries no status.
+    const callback = kept.location === undefined ? [] : callbackFacts(kept.location, client, undefined, "Location");
+    const handed = handoff.headers.get("location");
+    const agrees = kept.location !== undefined && handed !== null && URL.parse(handed)?.href === URL.parse(kept.location)?.href;
+    return {
+      source: kept.source,
+      observation: [
+        "the owner's browser requested the app's callback (no HTTP reply of the product's carried it)",
+        ...callback,
+        ...(agrees ? [] : ["the redirect handed to the case differs from the address the browser requested"]),
+      ].join("; "),
+      unavailableEntry: false,
+      decisive:
+        agrees &&
+        callback.includes("registered callback") &&
+        (callback.includes("callback code present") || callback.includes("callback error present")),
+    };
+  }
   const replay = new Response([204, 205, 304].includes(kept.status) ? null : kept.body, {
     status: kept.status,
     headers: kept.contentType === undefined ? {} : { "content-type": kept.contentType },

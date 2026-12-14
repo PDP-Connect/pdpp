@@ -13,7 +13,13 @@ const ACCOUNT_APPROVE = "Account owner approval (POST /api/pdpp-consent/{session
 const DECISION = "Authenticated owner decision response";
 
 /** A deployment whose owner decides on a page: the adapter hands the case a redirect, and the page's request got a JSON reply. */
-function pageDecided(replyLocation?: (handoff: string) => string, member = "redirect_uri"): AuthorizationFamily {
+const PAGE_NAVIGATION = "Account page: the owner's browser sent to the app (request at the callback)";
+
+function pageDecided(
+  replyLocation?: (handoff: string) => string,
+  member = "redirect_uri",
+  navigated?: (handoff: string) => string
+): AuthorizationFamily {
   const standIn = createAuthorizationStandIn();
   const { review } = standIn;
   assert.ok(review);
@@ -28,6 +34,9 @@ function pageDecided(replyLocation?: (handoff: string) => string, member = "redi
           const handoff = await reviewed.finish(decision, revision);
           const handed = handoff.headers.get("location");
           if (handed === null) return handoff;
+          if (navigated) {
+            return keepOwnerDecisionReply(handoff, { source: PAGE_NAVIGATION, status: 0, body: "", location: navigated(handed), navigation: true });
+          }
           return keepOwnerDecisionReply(handoff, {
             source: ACCOUNT_APPROVE,
             status: 200,
@@ -87,4 +96,22 @@ test("with no reply kept for the decision, the redirect the adapter handed on is
   const decisions = result.evidence.filter(({ source }) => source === DECISION);
   assert.ok(decisions.length >= 1, JSON.stringify(result.evidence));
   assert.ok(decisions.every(({ observation }) => observation.startsWith("HTTP 302;")), JSON.stringify(decisions));
+});
+
+test("a browser sent to the app by the product's page is cited as that, with no HTTP status", async () => {
+  const result = await oneSelectionForm(pageDecided(undefined, "redirect_uri", (handed) => handed));
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  const rows = result.evidence.filter(({ source }) => source === PAGE_NAVIGATION);
+  assert.ok(rows.length >= 1, JSON.stringify(result.evidence));
+  for (const { observation } of rows) {
+    assert.ok(observation.startsWith("the owner's browser requested the app's callback"), observation);
+    assert.ok(observation.includes("registered callback") && observation.includes("callback code present"), observation);
+    assert.ok(!/HTTP \d/u.test(observation), observation);
+  }
+  assert.deepEqual(result.evidence.filter(({ source }) => source === DECISION), []);
+});
+
+test("an address the browser requested that is not the one handed to the case decides nothing", async () => {
+  const result = await oneSelectionForm(pageDecided(undefined, "redirect_uri", (handed) => `${handed}&elsewhere=1`));
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
 });
