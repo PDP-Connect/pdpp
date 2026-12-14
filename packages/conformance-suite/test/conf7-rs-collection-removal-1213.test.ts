@@ -25,11 +25,11 @@ const collection = { provenance: "independent-authorized-capture", before: arm("
   after: arm("after", 4, "complete") } as const;
 const never = () => { throw new Error("offline receipt cases must not run target setup or network controls"); };
 const disposableTarget = { matches: never, open: never };
-async function minimumOutcome(receipt: unknown) {
+async function minimumOutcome(receipt: unknown, capture?: unknown) {
   const probe = FAMILY_CASES.authorization?.find(({ caseId }) =>
     caseId === "6.15-18/minimum-independent-of-captured-collection-state");
   assert.ok(probe);
-  const authorization = { minimumCollectionEvidence: receipt, beforeCase: never } as unknown as AuthorizationFamily;
+  const authorization = { minimumCollectionEvidence: receipt, minimumCollectionCapture: capture, beforeCase: never } as unknown as AuthorizationFamily;
   const [row] = await runFamilyAssertions(probe, { families: { authorization }, disposableTarget });
   assert.ok(row);
   return row;
@@ -52,6 +52,50 @@ test("an independently matched approval that changes the minimum fails", async (
   assert.equal((await minimumOutcome({ ...collection, after: {
     ...after, approval: { ...after.approval, grantedMinimumDigest: sha("a") },
   } })).outcome, "fail");
+});
+
+const recordingBinding = { ...key, captureDigest: sha("b"), anchorAlias: "fixture-independent-comparison", requestDigest: request, minimumDigest: minimum };
+const recordingLegs = (phase: "before" | "after", group: typeof collection.before | typeof collection.after, offset: number) =>
+  Object.entries(group).map(([kind, observation], index) => ({
+    ...observation, phase, observerAlias: "fixture-independent-" + kind,
+    captureDigest: recordingBinding.captureDigest, receiptDigest: sha("cdefab"[offset + index] as string),
+  }));
+const minimumRecording = {
+  provenance: "approved-minimum-collection-recording",
+  binding: recordingBinding,
+  observations: [...recordingLegs("before", collection.before, 0), ...recordingLegs("after", collection.after, 3)].reverse(),
+};
+
+test("the native minimum recorder binds independently captured empty reads, declarations and approvals", async () => {
+  assert.equal((await minimumOutcome(undefined, minimumRecording)).outcome, "pass");
+});
+
+test("the native minimum recorder refuses incomplete, unbound or reused observations without legacy fallback", async () => {
+  const { observations } = minimumRecording;
+  const [afterApproval, afterDeclaration, afterOwner] = observations;
+  assert.ok(afterApproval && afterDeclaration && afterOwner);
+  for (const malformed of [
+    { ...minimumRecording, observations: observations.slice(1) },
+    { ...minimumRecording, binding: { ...recordingBinding, build: "other-fictional-release" } },
+    { ...minimumRecording, binding: { ...recordingBinding, requestDigest: sha("7") } },
+    { ...minimumRecording, observations: observations.map((item) => item === afterOwner ? { ...item, complete: false } : item) },
+    { ...minimumRecording, observations: observations.map((item) => item === afterOwner ? { ...item, streamDigest: sha("7") } : item) },
+    { ...minimumRecording, observations: observations.map((item) => item === afterDeclaration ? { ...item, observerAlias: afterOwner.observerAlias } : item) },
+    { ...minimumRecording, observations: observations.map((item) => item === afterDeclaration ? { ...item, receiptDigest: afterOwner.receiptDigest } : item) },
+    { ...minimumRecording, observations: observations.map((item) => item === afterDeclaration ? { ...item, captureDigest: sha("7") } : item) },
+  ]) assert.equal((await minimumOutcome(collection, malformed)).outcome, "not-run");
+});
+
+test("the native minimum recorder preserves adverse matched approvals and does not decide on silence", async () => {
+  const withAfterApproval = (outcome: string, grantedMinimumDigest: string | null) => ({
+    ...minimumRecording,
+    observations: minimumRecording.observations.map((item) => item.phase === "after" && item.provenance === "observed-authorization-approval"
+      ? { ...item, outcome, grantedMinimumDigest }
+      : item),
+  });
+  assert.equal((await minimumOutcome(collection, withAfterApproval("refused", null))).outcome, "fail");
+  assert.equal((await minimumOutcome(collection, withAfterApproval("issued", sha("7")))).outcome, "fail");
+  assert.equal((await minimumOutcome(collection, withAfterApproval("non-decision", null))).outcome, "not-run");
 });
 
 const record = sha("6"), control = sha("7"), instance = sha("8"), query = sha("9");
