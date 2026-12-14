@@ -254,6 +254,10 @@ for (const fault of OWNER_QUERY_FAULTS) {
     if (fault === "8.L2251c") {
       expected[cursorPrivacy] = "not-verified";
     }
+    if (fault === "8.L2259b") {
+      // The legacy unknown-parameter case reads the same refusal of an undeclared relation.
+      expected["RS-10/unknown-parameters-and-shapes-rejected@8.L2334c"] = "fail";
+    }
     assert.deepEqual(await existingOutcomes(fault), expected);
   });
 }
