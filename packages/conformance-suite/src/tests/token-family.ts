@@ -5303,7 +5303,9 @@ const receiptTimeView = defineCase(
         `HTTP 200 on the revocation and the lifecycle answer; the owner view records no receipt (stage ${none?.stage}) and shows no deletion date.`,
         `The owner view of the grant whose revocation reported no choice time shows stage ${none?.stage}, receipt ${none?.receiptAt}, deletion date ${none?.deletionDate}; the AS derived a receipt or a deletion date from the request's arrival.`
       );
-    const arrivalRecord =
+    // "No receipt shown" decides nothing from a view that never shows one: the reported arm, read through the same
+    // view, is the positive control, and without it the omitted arm rests on an absence the view cannot display.
+    const arrivalObserved =
       omittedStop ??
       observed(
         omittedSource,
@@ -5311,6 +5313,13 @@ const receiptTimeView = defineCase(
         `HTTP 200 on the revocation and the lifecycle answer; the instruction was accepted on arrival, and the owner view records no first receipt from it (stage ${none?.stage}).`,
         `The owner view of the grant whose revocation reported no choice time records a first receipt (stage ${none?.stage}, receipt ${none?.receiptAt}) that only the request's arrival could supply.`
       );
+    const arrivalRecord =
+      arrivalObserved.outcome === "pass" && receiptRecord.outcome !== "pass"
+        ? unresolved(
+            omittedSource,
+            "The same owner view showing the reported choice time as a receipt, the control that shows it can display one"
+          )
+        : arrivalObserved;
     return {
       byRecord: {
         "P4-3": capture.attach(receiptRecord, "case", PASS_ROUTES["P4-3"]),
