@@ -12,6 +12,7 @@ import type {
   AuthorizationPrivacyStatusCapture,
   AuthorizationPrivacyStatusInventory,
   AuthorizationPrivacyStatusRead,
+  AuthorizationReview,
   AuthorizationReviewTerms,
   OwnerEligibility,
 } from "../harness/families/authorization.ts";
@@ -48,6 +49,8 @@ import {
 } from "./authorization-family-support.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import { dataAccessGrant } from "./authorization-server.ts";
+import { judgeDeclarationDisplayBinding } from "../harness/declaration-display-binding.ts";
+import type { DeclarationDisplayFrame, DeclarationDisplayPair, DeclarationDisplayValueChange } from "../harness/declaration-display-binding.ts";
 import type { ReviewWording } from "./consent-artifact.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
 import { observeConsentUiLocale, observeEnglishOnlyConsent } from "./consent-ui-locale.ts";
@@ -2316,6 +2319,12 @@ export const AUTHORIZATION_REVIEW_CASES = [
 
   defineAuthorizationCase(LOCALIZED_DISPLAY_RECORDS, "localized-display-binding", async (family) => {
     const client = await oauth(family);
+    const setDisplayValue = family.controls?.setDeclarationDisplayValue;
+    const missingDisplayFrame = (): DeclarationDisplayFrame => ({ binding: null, renderedHtml: undefined });
+    const readDeclarationDisplayFrame = async (review: AuthorizationReview): Promise<DeclarationDisplayFrame> => ({
+      binding: await Promise.resolve().then(() => review.declarationDisplayBinding?.()).catch(() => null) ?? null,
+      renderedHtml: review.renderedHtml,
+    });
     // The declaration publisher supplies the language versions this case reads back.
     await family.controls?.setLocalizedDeclarationName?.(
       { en: "Fixture library", es: "Biblioteca de prueba", FR: "Bibliothèque de test" },
@@ -2358,6 +2367,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
           ownerLanguage: vector.language,
           renderedHtml: review.renderedHtml,
           revision: review.revision,
+          readBinding: accepted && setDisplayValue ? () => readDeclarationDisplayFrame(review) : undefined,
           declarationText: review.semanticReview?.declarationText,
           locale: vector.locale,
           entryRefusals: review.entryRefusals ?? [],
@@ -2493,7 +2503,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 "Human reading of each approved final review page (the run's pages folder): whether it shows declaration-authored text other than the source's display name. The source's name is the only value these vectors change."
               ),
             };
-    const revisionBinding: AssertionOutcome =
+    const legacyRevisionBinding: AssertionOutcome =
       binding.outcome !== "pass"
         ? binding
         : sharedRevision.length > 0
@@ -2509,6 +2519,65 @@ export const AUTHORIZATION_REVIEW_CASES = [
                 reason: reason.rerun("Approvals under two different chosen labels are needed to see the review revision bind the label."),
               }
             : eachShownValue(accepting.map(({ declarationText }) => declarationText));
+    // Only the additional AS-34c record uses these optional disposable controls. The
+    // localization, direction and retained-name records keep their own observations.
+    let revisionBinding = legacyRevisionBinding;
+    if (binding.outcome === "pass" && sharedRevision.length === 0 && labelsApproved >= 2 &&
+      accepting.some(({ declarationText }) => declarationText === "more-shown") && setDisplayValue) {
+      const localized = await Promise.all(
+        accepting.filter(({ declarationText }) => declarationText !== "name-only")
+          .map(async ({ readBinding }) => await readBinding?.() ?? missingDisplayFrame())
+      );
+      const published = new Set<string>();
+      const capture = async (change: DeclarationDisplayValueChange): Promise<DeclarationDisplayFrame> => {
+        // Publication arranges a fixture. It is never a deciding observation of the final owner page.
+        const accepted = await Promise.resolve().then(() => setDisplayValue.call(family.controls, change)).catch(() => null);
+        if (!accepted || typeof accepted.version !== "string" || !accepted.version ||
+          typeof accepted.digest !== "string" || !accepted.digest || published.has(accepted.version))
+          return missingDisplayFrame();
+        published.add(accepted.version);
+        return await decidingRun(async () => {
+          const request = await client.direct([selection()], { ui_locales: "en" });
+          const review = await reviewFrom(family, request, {});
+          if (!review.declarationDisplayBinding) return missingDisplayFrame();
+          const finished = await review.finish("approve", review.revision);
+          return callback(finished, family.client)?.get("code")
+            ? readDeclarationDisplayFrame(review)
+            : missingDisplayFrame();
+        }).catch(() => missingDisplayFrame());
+      };
+      const changes: readonly (readonly [DeclarationDisplayValueChange, DeclarationDisplayValueChange])[] = [
+        [{ kind: "stream-label", text: "Fixture records" }, { kind: "stream-label", text: "Fixture entries" }],
+        [{ kind: "field-label", field: FIXTURE.minimum, text: "Fixture title" },
+          { kind: "field-label", field: FIXTURE.minimum, text: "Fixture heading" }],
+      ];
+      const pairs: DeclarationDisplayPair[] = [];
+      // One suite source is revised between approvals. Do not parallelize A and B, or two pairs.
+      for (const [baseline, varied] of changes) {
+        const before = await capture(baseline);
+        const after = await capture(varied);
+        pairs.push({ baseline: { change: baseline, frame: before }, varied: { change: varied, frame: after } });
+      }
+      const result = judgeDeclarationDisplayBinding(localized, pairs, FIXTURE.stream);
+      if (result === "bound") {
+        revisionBinding = observed("One-value declaration approval comparisons", true,
+          "Each independently observed declaration value was bound to its approved revision and separately retained consent record.", "");
+      } else if (result === "page-or-record-unobserved" || result === "shown-value-unmeasured") {
+        revisionBinding = {
+          outcome: "not-run",
+          reason: reason.fixture("declaration-display-values",
+            "Complete independent final-page readings and one-value approval pairs with independently retained values for every declaration-authored value shown."),
+        };
+      } else {
+        const contrasts = {
+          "approved-value-differs": "An approved artifact did not bind a declaration value independently observed on its final page.",
+          "retained-value-differs": "The exact grant's retained record did not bind a declaration value independently observed on its final page.",
+          "retained-revision-differs": "The owner's retained record identified a different approval revision.",
+          "unchanged-review-revision": "The review revision stayed the same when exactly one visible declaration value changed.",
+        } as const;
+        revisionBinding = observed("One-value declaration approval comparisons", false, "", contrasts[result]);
+      }
+    }
     // Core 2550: the AS does not reject a request solely because a requested language is unsupported. An entry that
     // refused a request whose tags are all well formed refused it for its language. An entry's refusal of a malformed tag
     // falls under Core 1073 ("The AS ignores each tag it cannot parse"), which has no numbered record: it is kept as

@@ -15,7 +15,8 @@ export function observeOwnerRemoval(
   const [row] = rows;
   const identityMatches = rows.length === 1 && typeof expected.id === "string" &&
     row?.id === expected.id && row.instance_id === expected.instanceId && row.stream === expected.stream;
-  const removed = row?.object === "record" && row.deleted === true && row.removal === branch && !Object.hasOwn(row, "data");
+  const removed = row?.object === "record" && row.deleted === true && row.removal === branch &&
+    !Object.hasOwn(row, "data") && !Object.hasOwn(row, "evidence");
   const hasDeletedAt = row !== undefined && Object.hasOwn(row, "deleted_at");
   const hasEmittedAt = row !== undefined && Object.hasOwn(row, "emitted_at");
   const timestampsMatch = branch === "deleted"

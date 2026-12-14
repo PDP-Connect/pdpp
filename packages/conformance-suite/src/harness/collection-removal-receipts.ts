@@ -84,6 +84,8 @@ interface RemovalTrial {
   /** Ordinary query omission must never be repurposed as an authoritative live-store readback. */
   readonly store?: RemovalObservation & {
     readonly provenance: "authoritative-live-store-readback";
+    /** Independently captured outside the product with the scoped store opened read-only. */
+    readonly access?: "outside-product-read-only";
     readonly recordDigests: readonly string[];
   };
   /** Identity strings are digests; the same identifiers bind the action, live readback, and owner tombstone. */
@@ -247,7 +249,8 @@ function checkedTrial(trial: RemovalTrial | undefined, cause: RemovalReason): Ch
   const store = trial?.store;
   const readback = trial?.tombstones;
   const query = after?.provenance === "owner-query-readback" && accepted(after) ? membership(after.recordDigests) : undefined;
-  const liveStore = store?.provenance === "authoritative-live-store-readback" && accepted(store)
+  const liveStore = store?.provenance === "authoritative-live-store-readback" &&
+    store.access === "outside-product-read-only" && accepted(store)
     ? membership(store.recordDigests) : undefined;
   const omitted = query === undefined ? undefined : !query.has(action.recordDigest);
   const live = liveStore === undefined ? undefined : liveStore.has(action.recordDigest);

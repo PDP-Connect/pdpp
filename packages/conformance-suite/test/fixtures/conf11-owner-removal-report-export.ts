@@ -40,7 +40,7 @@ function removalArm(cause: "deleted" | "left_query", order: number) {
     before: { ...at("query-before", 0), provenance: "owner-query-readback", recordDigests: [target.recordDigest, target.controlDigest] },
     action: { ...at("independent-reason", 1), provenance: "independent-owner-change", cause, accepted: true },
     after: { ...at("query-after", 2), provenance: "owner-query-readback", recordDigests: [target.controlDigest] },
-    store: { ...at("live-store", 3), provenance: "authoritative-live-store-readback",
+    store: { ...at("live-store", 3), provenance: "authoritative-live-store-readback", access: "outside-product-read-only",
       recordDigests: cause === "left_query" ? [target.recordDigest, target.controlDigest] : [target.controlDigest] },
     tombstones: { ...at("owner-tombstone", 4), provenance: "ordinary-owner-tombstone-readback", rows: [{
       object: "record", id: target.recordDigest, stream: target.streamDigest, instance_id: target.instanceDigest,

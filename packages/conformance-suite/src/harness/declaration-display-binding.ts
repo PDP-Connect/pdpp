@@ -1,0 +1,184 @@
+// SPDX-License-Identifier: Apache-2.0
+
+import { createHash } from "node:crypto";
+import type { DeclarationLabel } from "./selection-fixture.ts";
+
+export type DeclarationDisplayValueChange =
+  | { readonly kind: "stream-label"; readonly text: string }
+  | { readonly kind: "field-label"; readonly field: string; readonly text: string };
+
+export type VisibleDeclarationValue = DeclarationLabel & {
+  readonly kind: "source-name" | "stream-label" | "field-label" | "preset-label" | "view-label" | "meaning" | "other";
+  readonly stream?: string;
+  readonly field?: string;
+};
+
+interface DisplayValueRead {
+  readonly revision: string;
+  readonly values: readonly DeclarationLabel[] | null;
+}
+
+/** Optional paired kit surfaces for one completed approval, never reconstructed from the publication input. */
+export interface DeclarationDisplayBinding {
+  /** This one response provides both the actually approved artifact and its review revision. */
+  readonly approvedReview: DisplayValueRead & { readonly provenance: "approved-owner-review-response" };
+  /** A separate owner read for the grant from this approval, not the grant or a copy of the review. */
+  readonly retained: (DisplayValueRead & { readonly provenance: "independent-owner-readback" }) | null;
+  /**
+   * An independent reader's complete authored-display inventory of the exact final owner page. A binary
+   * name-only/more-shown classification or a list derived from approvedReview is not this inventory.
+   * The digest covers the exact UTF-8 captured page, not the response JSON.
+   */
+  readonly finalPage?: {
+    readonly provenance: "independent-final-owner-page";
+    readonly complete: true;
+    readonly revision: string;
+    readonly htmlSha256: string;
+    readonly values: readonly VisibleDeclarationValue[];
+  } | null;
+}
+
+export interface DeclarationDisplayFrame {
+  readonly binding: DeclarationDisplayBinding | null;
+  readonly renderedHtml: string | undefined;
+}
+
+export interface DeclarationDisplayPair {
+  readonly baseline: { readonly change: DeclarationDisplayValueChange; readonly frame: DeclarationDisplayFrame };
+  readonly varied: { readonly change: DeclarationDisplayValueChange; readonly frame: DeclarationDisplayFrame };
+}
+
+export type DeclarationDisplayVerdict =
+  | "bound"
+  | "page-or-record-unobserved"
+  | "shown-value-unmeasured"
+  | "approved-value-differs"
+  | "retained-value-differs"
+  | "retained-revision-differs"
+  | "unchanged-review-revision";
+
+const sourceName = "display.name";
+const visibleKinds: ReadonlySet<string> = new Set(["source-name", "stream-label", "field-label", "preset-label", "view-label", "meaning", "other"]);
+const bounded = (value: unknown, length: number): value is string =>
+  typeof value === "string" && value.length > 0 && value.length <= length;
+
+function labels<T extends DeclarationLabel>(rows: readonly T[] | null | undefined): ReadonlyMap<string, T> | null {
+  if (!Array.isArray(rows) || rows.length > 200) return null;
+  const values = new Map<string, T>();
+  for (const row of rows as readonly T[]) {
+    if (!row || !bounded(row.member, 256) || typeof row.text !== "string" || row.text.length > 2048 ||
+      (row.language !== null && !bounded(row.language, 64)) || values.has(row.member)) return null;
+    values.set(row.member, row);
+  }
+  return values;
+}
+
+interface EligibleDisplayFrame {
+  readonly visible: ReadonlyMap<string, VisibleDeclarationValue>;
+  readonly approved: ReadonlyMap<string, DeclarationLabel> | null;
+  readonly retained: ReadonlyMap<string, DeclarationLabel> | null;
+  readonly revision: string;
+  readonly retainedRevision: string | null;
+}
+
+function eligible({ binding, renderedHtml }: DeclarationDisplayFrame): EligibleDisplayFrame | null {
+  const approved = binding?.approvedReview;
+  const page = binding?.finalPage;
+  if (!approved || approved.provenance !== "approved-owner-review-response" || !bounded(approved.revision, 128) ||
+    !page || page.provenance !== "independent-final-owner-page" || page.complete !== true ||
+    page.revision !== approved.revision || !bounded(renderedHtml, 2_000_000) ||
+    createHash("sha256").update(renderedHtml, "utf8").digest("hex") !== page.htmlSha256) return null;
+  const visible = labels(page.values);
+  if (!visible || visible.size === 0) return null;
+  for (const value of visible.values()) {
+    if (!visibleKinds.has(value.kind) || (value.kind === "source-name") !== (value.member === sourceName) ||
+      (value.stream !== undefined && !bounded(value.stream, 128)) ||
+      (value.field !== undefined && !bounded(value.field, 128)) ||
+      (value.kind === "stream-label" && value.stream === undefined) ||
+      (value.kind === "field-label" && (value.stream === undefined || value.field === undefined))) return null;
+  }
+  const retained = binding?.retained;
+  const hasRetained = retained?.provenance === "independent-owner-readback" && bounded(retained.revision, 128);
+  return {
+    visible,
+    approved: labels(approved.values),
+    retained: hasRetained ? labels(retained.values) : null,
+    revision: approved.revision,
+    retainedRevision: hasRetained ? retained.revision : null,
+  };
+}
+
+function same(left: DeclarationLabel, right: DeclarationLabel | undefined): boolean {
+  return right !== undefined && left.member === right.member && left.text === right.text && left.language === right.language;
+}
+
+function intermediate(frame: EligibleDisplayFrame): DeclarationDisplayVerdict {
+  if (frame.approved !== null && [...frame.visible.values()].some((value) => !same(value, frame.approved?.get(value.member))))
+    return "approved-value-differs";
+  if (frame.retainedRevision !== null && frame.revision !== frame.retainedRevision) return "retained-revision-differs";
+  if (frame.retained !== null && [...frame.visible.values()].some((value) => !same(value, frame.retained?.get(value.member))))
+    return "retained-value-differs";
+  return frame.approved === null || frame.retained === null ? "page-or-record-unobserved" : "bound";
+}
+
+function target(frame: EligibleDisplayFrame, change: DeclarationDisplayValueChange, stream: string): VisibleDeclarationValue | undefined {
+  const matches = [...frame.visible.values()].filter((value) =>
+    value.kind === change.kind && value.stream === stream && (change.kind !== "field-label" || value.field === change.field));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function sameOtherValues(left: EligibleDisplayFrame, right: EligibleDisplayFrame, member: string): boolean {
+  return left.visible.size === right.visible.size && [...left.visible.values()].every((value) => {
+    if (value.member === member) return true;
+    const other = right.visible.get(value.member);
+    return other !== undefined && same(value, other) &&
+      value.kind === other.kind && value.stream === other.stream && value.field === other.field;
+  });
+}
+
+/**
+ * Evaluate only already captured pages, approval responses and owner readbacks. Localized pages whose
+ * independent reading was name-only need no entry; all other approved localized pages are supplied
+ * here, including a null capture when missing. No label, input text, digest or page enters the verdict.
+ */
+export function judgeDeclarationDisplayBinding(
+  localized: readonly DeclarationDisplayFrame[],
+  pairs: readonly DeclarationDisplayPair[],
+  stream: string
+): DeclarationDisplayVerdict {
+  const shown = new Set<string>(), measured = new Set<string>();
+  let missing = false;
+  let adverse: DeclarationDisplayVerdict | undefined;
+  const collect = (frame: EligibleDisplayFrame | null): void => {
+    if (frame === null) { missing = true; return; }
+    for (const member of frame.visible.keys()) if (member !== sourceName) shown.add(member);
+    const result = intermediate(frame);
+    if (result === "page-or-record-unobserved") missing = true;
+    else if (result !== "bound") adverse ??= result;
+  };
+  for (const frame of localized) {
+    const observed = eligible(frame);
+    // The additional path is entered only if a localized page was independently read as
+    // showing more. The full inventory for each non-name-only page must substantiate that.
+    if (observed !== null && ![...observed.visible.keys()].some((key) => key !== sourceName)) missing = true;
+    collect(observed);
+  }
+  for (const pair of pairs) {
+    const baseline = eligible(pair.baseline.frame), varied = eligible(pair.varied.frame);
+    collect(baseline);
+    collect(varied);
+    if (baseline === null || varied === null) continue;
+    const [from, to] = [pair.baseline.change, pair.varied.change];
+    if (from.kind !== to.kind || from.text === to.text ||
+      (from.kind === "field-label" && (to.kind !== "field-label" || from.field !== to.field))) continue;
+    const before = target(baseline, from, stream), after = target(varied, to, stream);
+    if (!before || !after || before.member !== after.member || before.text !== from.text || after.text !== to.text ||
+      before.language !== null || after.language !== null || !sameOtherValues(baseline, varied, before.member)) continue;
+    if (baseline.revision === varied.revision) adverse ??= "unchanged-review-revision";
+    else measured.add(before.member);
+  }
+  if (adverse !== undefined) return adverse;
+  if (missing) return "page-or-record-unobserved";
+  if (shown.size === 0 || [...shown].some((member) => !measured.has(member))) return "shown-value-unmeasured";
+  return "bound";
+}

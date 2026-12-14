@@ -108,7 +108,7 @@ function removal(cause: "deleted" | "left_query", selected = binding) {
     action: { ...at("action", 2), provenance: "independent-owner-change", cause, accepted: true },
     before: { ...at("before", 1), provenance: "owner-query-readback", recordDigests: [record, control] },
     after: { ...at("after", 3), provenance: "owner-query-readback", recordDigests: [control] },
-    store: { ...at("store", 4), provenance: "authoritative-live-store-readback",
+    store: { ...at("store", 4), provenance: "authoritative-live-store-readback", access: "outside-product-read-only",
       recordDigests: cause === "deleted" ? [control] : [record, control] },
     tombstones: { ...at("tombstones", 5), provenance: "ordinary-owner-tombstone-readback", rows: [
       { object: "record", id: record, instance_id: instance, stream: key.streamDigest, deleted: true, removal: cause,
@@ -167,6 +167,55 @@ test("query omission never proves store removal or a correct owner-tombstone rea
     ...captured.deleted.store, recordDigests: [record, control],
   } } });
   assert.equal(retained["8.14-3"]?.outcome, "fail");
+});
+
+test("a membership list without independently qualified read-only access cannot decide either removal rule", async () => {
+  for (const access of [undefined, "product-api", "outside-product-writable"]) {
+    const deleted = await resourceOutcomes({ ...captured, deleted: { ...captured.deleted,
+      store: { ...captured.deleted.store, access },
+    } });
+    assert.equal(deleted["RS-20d"]?.outcome, "not-run");
+    const unobserved = deleted["8.14-3"];
+    assert.ok(unobserved?.outcome === "not-run" && !("observedPass" in unobserved));
+
+    const left = await resourceOutcomes({ ...captured, leftQuery: { ...captured.leftQuery,
+      store: { ...captured.leftQuery.store, access },
+    } });
+    assert.equal(left["RS-20d"]?.outcome, "not-run");
+    const separatelyObserved = left["8.14-3"];
+    assert.ok(separatelyObserved?.outcome === "not-run" &&
+      "observedPass" in separatelyObserved && separatelyObserved.observedPass === true);
+  }
+});
+
+test("the ordinary left-query row is required only after the record is observed to remain in the store", async () => {
+  const left = captured.leftQuery;
+  const emptiedReadback = await resourceOutcomes({ ...captured, leftQuery: { ...left,
+    tombstones: { ...left.tombstones, rows: [] },
+  } });
+  assert.equal(emptiedReadback["RS-20d"]?.outcome, "fail");
+
+  const missingStoreWitness = await resourceOutcomes({ ...captured, leftQuery: { ...left,
+    store: { ...left.store, recordDigests: [control] },
+  } });
+  assert.equal(missingStoreWitness["RS-20d"]?.outcome, "not-run");
+
+  const falseDeletion = await resourceOutcomes({ ...captured, leftQuery: { ...left,
+    tombstones: { ...left.tombstones, rows: [{ ...left.tombstones.rows[0],
+      removal: "deleted", deleted_at: "2026-01-01T00:00:00Z", emitted_at: "2026-01-01T00:00:01Z",
+    }] },
+  } });
+  assert.equal(falseDeletion["RS-20d"]?.outcome, "fail");
+});
+
+test("neither ordinary owner tombstone may carry evidence, even an empty member", async () => {
+  for (const arm of ["deleted", "leftQuery"] as const) {
+    const trial = captured[arm];
+    const result = await resourceOutcomes({ ...captured, [arm]: { ...trial,
+      tombstones: { ...trial.tombstones, rows: [{ ...trial.tombstones.rows[0], evidence: [] }] },
+    } });
+    assert.equal(result["RS-20d"]?.outcome, "fail");
+  }
 });
 
 test("a tombstone for the wrong record is foreign and matched wrong reason or deletion times fail", async () => {

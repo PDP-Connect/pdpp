@@ -5,6 +5,7 @@ import type { AuthorizationPrivacyTranscript, PrivateSelectionVariant } from "..
 import type { IdentifierElectionReceipt } from "../identifier-election-receipt.ts";
 import type { ClientFixtureOwnerChoice, FixtureStreamGrant } from "../client-selection.ts";
 import type { MinimumCollectionCapture, MinimumCollectionReceipt } from "../collection-removal-receipts.ts";
+import type { DeclarationDisplayBinding, DeclarationDisplayValueChange } from "../declaration-display-binding.ts";
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PairwiseEntityTable } from "../pairwise-entity-table.ts";
 import type { SentParameters } from "../product-answer.ts";
@@ -119,6 +120,8 @@ export interface AuthorizationReview {
    * this in place of `retained`, which carries whole review terms the read does not supply.
    */
   readonly retainedDisplay?: () => Promise<readonly DeclarationLabel[] | null>;
+  /** Exact completed-approval display values, with an optional independent final-page inventory. */
+  readonly declarationDisplayBinding?: () => Promise<DeclarationDisplayBinding | null>;
   readonly revision: string;
   /** A missing disclosureStatements projection means it was not observed. An empty array records an observed absence. */
   readonly shown: AuthorizationReviewTerms | null;
@@ -192,6 +195,11 @@ export interface AuthorizationControls extends FamilyControls {
    * supplies them (Core "Display language"). A target without it is judged on the declaration it already carries.
    */
   readonly setLocalizedDeclarationName?: (names: Readonly<Record<string, string>>, defaultLanguage: string) => Promise<void>;
+  /** Opt in only on a dedicated disposable fixture; the acknowledgment describes publication, not the shown label. */
+  readonly setDeclarationDisplayValue?: (change: DeclarationDisplayValueChange) => Promise<{
+    readonly version: string;
+    readonly digest: string;
+  }>;
   readonly setEligibility: (eligibility: OwnerEligibility) => Promise<void>;
   readonly setIdentifierElection?: (clientId: string, election: IdentifierElection) => Promise<boolean>;
   /**
