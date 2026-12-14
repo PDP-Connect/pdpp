@@ -1943,49 +1943,62 @@ export const SELECTION_RESOLUTION_CASES = [
     "grant-carries-reviewed-expiry",
     "The expiry the product issued on the grant appears on final owner review and in the approval artifact, revision and retained consent.",
     async (fixture) => {
-      const result = await finish(await select(fixture, plainRequest, undefined));
-      if ("verdict" in result) {
-        return result.verdict;
-      }
-      const grant = grantFrom(result.decision);
-      if (!(result.review && grant)) {
-        return notRun(
-          reason.fixture("review-and-issued-grant", "Requires final review and the issued grant to compare expiries.")
+      // Undefined when the issued grant carries no expiry and no surface shows one.
+      const exercise = async (client: SelectionFixture): Promise<CaseVerdict | undefined> => {
+        const result = await finish(await select(client, plainRequest, undefined));
+        if ("verdict" in result) {
+          return result.verdict;
+        }
+        const grant = grantFrom(result.decision);
+        if (!(result.review && grant)) {
+          return notRun(
+            reason.fixture("review-and-issued-grant", "Requires final review and the issued grant to compare expiries.")
+          );
+        }
+        const { shown, artifact, revision } = result.review;
+        // Core 1282 compares the review with the grant. The artifact, revision and retained evidence are checked when the
+        // adapter read them, and an unread one leaves the verdict alone.
+        const surfaces = [
+          ["final owner review", shown.expiresAt === undefined ? undefined : shown],
+          ...(
+            [
+              ["approval artifact", artifact],
+              ["review revision", revision],
+              ["retained consent evidence", result.decision.retained],
+            ] as const
+          ).filter(([, terms]) => terms !== undefined),
+        ] as const;
+        // Core 1280 lets the AS choose the expiry, so the product's own issued expiry is the reference. Core 1282 owes the
+        // grant whatever expiry the review carries, and the review whatever expiry the grant carries.
+        const issued = grant.expires_at;
+        if (typeof issued !== "string") {
+          const shownOnly = surfaces.find(([, terms]) => typeof terms?.expiresAt === "string");
+          return shownOnly ? fail(`The ${shownOnly[0]} carried an expiry that the issued grant omitted.`) : undefined;
+        }
+        return (
+          checkCapturedTerms(
+            surfaces,
+            (terms) => compareConsentTimes(terms.expiresAt, issued, "date-time") === 0,
+            "the grant's issued expiry"
+          ) ?? pass(decisive(result.decision.outcome))
         );
+      };
+      const first = await exercise(fixture);
+      if (first) {
+        return first;
       }
-      const { shown, artifact, revision } = result.review;
-      // Core 1282 compares the review with the grant. The artifact, revision and retained evidence are checked when the
-      // adapter read them, and an unread one leaves the verdict alone.
-      const surfaces = [
-        ["final owner review", shown.expiresAt === undefined ? undefined : shown],
-        ...(
-          [
-            ["approval artifact", artifact],
-            ["review revision", revision],
-            ["retained consent evidence", result.decision.retained],
-          ] as const
-        ).filter(([, terms]) => terms !== undefined),
-      ] as const;
-      // Core 1280 lets the AS choose the expiry, so the product's own issued expiry is the reference. Core 1282 owes the
-      // grant whatever expiry the review carries, and the review whatever expiry the grant carries.
-      const issued = grant.expires_at;
-      if (typeof issued !== "string") {
-        const shownOnly = surfaces.find(([, terms]) => typeof terms?.expiresAt === "string");
-        return shownOnly
-          ? fail(`The ${shownOnly[0]} carried an expiry that the issued grant omitted.`)
-          : notRun(
-              reason.fixture(
-                "issued-grant-expiry",
-                "The issued grant carries no expiry and no surface shows one, so no specified expiry was observed."
-              )
-            );
-      }
+      // Vana as shipped gives no app a grant lifetime, so an app's grant has no expiry to compare. The same exchange as a
+      // client the operator gave a lifetime shows the expiry the product itself assigns; only that decides this record.
+      const lifetime = await fixture.withGrantLifetime?.();
+      const second = lifetime ? await exercise(lifetime) : undefined;
       return (
-        checkCapturedTerms(
-          surfaces,
-          (terms) => compareConsentTimes(terms.expiresAt, issued, "date-time") === 0,
-          "the grant's issued expiry"
-        ) ?? pass(decisive(result.decision.outcome))
+        second ??
+        notRun(
+          reason.fixture(
+            "issued-grant-expiry",
+            "The issued grant carries no expiry and no surface shows one, so no specified expiry was observed."
+          )
+        )
       );
     }
   ),

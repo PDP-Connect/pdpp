@@ -432,6 +432,12 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
   }>;
   readonly otherClient?: AuthorizationFamily["client"];
   /**
+   * A client the deployment's operator has given a grant lifetime, offered only by a target whose ordinary `client` has
+   * none (a real app is never given one). The cases whose subject is an expiry the AS assigns repeat their exchange as
+   * this client when the ordinary client's grant carries no expiry, and say so in their result.
+   */
+  readonly lifetimeClient?: AuthorizationFamily["client"];
+  /**
    * Set when the deployment's client-facing authorization entry is outside the assessed deployment and the
    * adapter plays that step through `request`. `exchangeOf` names the exchange really sent for a response of
    * the played step (undefined for any other response), so evidence never calls it the advertised endpoint.
