@@ -54,7 +54,7 @@ import { judgeDeclarationDisplayBinding } from "../harness/declaration-display-b
 import type { DeclarationDisplayFrame, DeclarationDisplayPair, DeclarationDisplayValueChange } from "../harness/declaration-display-binding.ts";
 import type { ReviewWording } from "./consent-artifact.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
-import { observeConsentUiLocale, observeEnglishOnlyConsent } from "./consent-ui-locale.ts";
+import { observeConsentUiLocale, observeEnglishOnlyConsent, screenLanguage } from "./consent-ui-locale.ts";
 import {
   pagePresents,
   requesterGrantLinks,
@@ -1306,6 +1306,12 @@ export function uiLocalesSupportedVerdict(
     readonly language: string | null;
     readonly shown: { readonly language: string | null } | undefined;
     readonly matched: boolean;
+    /**
+     * The language the AS marks on its own page for this request (the root `lang`), when it marks one. The label's
+     * language is a declaration display value chosen by the priority list (Core 1079); the page's language is the
+     * "language of its user interface" Core 1075 asks the AS to list. Absent: the label's language stands in for it.
+     */
+    readonly interfaceLanguage?: string | undefined;
   }[],
   defaultLanguage: string,
   listed: unknown
@@ -1314,7 +1320,9 @@ export function uiLocalesSupportedVerdict(
   const asked = rows.filter(({ accepted, locale, language }) => accepted && locale !== "" && language !== null && language !== defaultLanguage);
   const honoured = asked.filter(({ matched, language, shown }) => matched && shown?.language === language);
   if (honoured.length > 0) {
-    const languages = [...new Set(honoured.map(({ language }) => String(language)))];
+    const languages = [
+      ...new Set(honoured.map(({ language, interfaceLanguage }) => String(interfaceLanguage ?? language))),
+    ];
     const published = Array.isArray(listed) ? listed.filter((tag): tag is string => typeof tag === "string") : undefined;
     const names = (tag: string) => published?.some((entry) => entry.toLowerCase().split("-")[0] === tag.toLowerCase().split("-")[0]) === true;
     if (published === undefined || published.length === 0) {
@@ -2712,13 +2720,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // request whose preference list names a language other than the default moved the shown label to that language.
     const uiLocalesVerdict = uiLocalesSupportedVerdict(
       // A vector that also carries an owner language choice cannot show the ui_locales parameter's own effect.
-      results.filter(({ ownerLanguage }) => ownerLanguage === undefined).map(({ accepted, locale, expected, surfaces }) => ({
+      results.filter(({ ownerLanguage }) => ownerLanguage === undefined).map(({ accepted, locale, expected, surfaces, renderedHtml }) => ({
         accepted,
         locale,
         language: expected.language,
         // The language the AS chose is the tag on the label its review states (the artifact); the owner page marks no language
         // of its own, so the page supplies the text the owner was shown, which must be that label's text.
         shown: surfaces?.artifact,
+        interfaceLanguage: screenLanguage(renderedHtml),
         matched:
           surfaces !== undefined &&
           isDeepStrictEqual(surfaces.artifact, expected) &&
