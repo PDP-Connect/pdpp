@@ -43,3 +43,15 @@ test("every record the security-only cases cite is conditioned on the security-e
     assert.equal("capability" in record.trigger ? record.trigger.capability : undefined, SECURITY, record.id);
   }
 });
+
+test("the cases for 7.15-4 and 7.15-4b rest on a condition no security-ending declaration decides", () => {
+  const linked = legacyLinkedRecords(["authorization-server"]);
+  const cited = [
+    ...(linked.get("AS-46/P7-ending-not-asked-for-shows-reason-and-offers-disposition") ?? []),
+    ...(registeredFamilyCaseList().find(({ caseId }) => caseId.startsWith("7.15-4b/"))?.requirements ?? []),
+  ];
+  assert.deepEqual(ids(cited), ["7.15-4", "7.15-4b"]);
+  for (const record of cited) {
+    assert.notEqual(record.trigger.kind, "optional-capability", record.id);
+  }
+});

@@ -31,18 +31,3 @@ export function forRecords(recordIds: readonly string[], scenario: LifecycleScen
     };
   };
 }
-
-/**
- * A case that is cited for exactly one record of a scenario that judges several: the record's own verdict (the scenario's
- * `byRecord` entry, else its single verdict) is the case's verdict and its only per-record entry. The scenario runs in full,
- * so each such case is complete on its own, and a test never cites a record that another Core condition governs.
- */
-export function onlyRecord(recordId: string, scenario: LifecycleScenario): LifecycleScenario {
-  return async (...args): Promise<CaseVerdict> => {
-    const verdict = await scenario(...args);
-    const { byRecord: own, ...single } = verdict;
-    const decided = (own?.[recordId] ?? single) as CaseVerdict;
-    const { byRecord: _nested, ...flat } = decided;
-    return { ...flat, byRecord: { [recordId]: flat as CaseVerdict } } as CaseVerdict;
-  };
-}

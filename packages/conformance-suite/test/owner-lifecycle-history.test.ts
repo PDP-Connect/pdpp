@@ -89,7 +89,7 @@ const mutations: readonly {
     fault: "malformed-owner-review",
     // A review answer that is not the built-in shape and has no declared decoder is Not run, naming ownerLifecycleView.
     fails: [],
-    unverified: ["P1-1", "7.15-11", "7.15-12", "AS-41b", "AS-43a"],
+    unverified: ["P1-1", "7.15-11", "7.15-12", "AS-41b", "AS-43a", "7.15-4b"],
   },
   { fault: "preselect-disposition", fails: ["P1-1", "AS-41b", "P7-2", "7.15-4b", "P9-1"] },
   // A live grant shown as an ended one (Core 1566): the affected set names the wrong role.
@@ -101,9 +101,11 @@ const mutations: readonly {
   { fault: "omit-delete-scope", fails: [], unverified: ["7.15-12", "AS-43a"] },
   { fault: "apply-one-choice-to-all", fails: ["7.15-9b", "AS-41a", "P1-2", "P1-3", "AS-41b"], unverified: ["P1-5"] },
   { fault: "ignore-erasure-after-keep", fails: ["P1-5"] },
-  { fault: "hide-security-reason", fails: ["7.15-4b", "P7-2"] },
+  { fault: "hide-security-reason", fails: ["P7-2"] },
+  // 7.15-4b is judged on the ending the client makes by revoking its own credential, not on the security ending.
+  { fault: "hide-client-ending-reason", fails: ["7.15-4b"] },
   // P7-3 no longer fails here: it decided from a clock moved between the ending and the choice, which the case no longer does.
-  { fault: "security-ending-erases", fails: ["P7-1", "P7-2", "7.15-4b"] },
+  { fault: "security-ending-erases", fails: ["P7-1", "P7-2"] },
   { fault: "ignore-security-delete", fails: ["P7-3"] },
   { fault: "omit-decommission-grant", fails: ["P9-1", "P9-2"] },
   { fault: "omit-decommission-warning", fails: ["P9-2"] },

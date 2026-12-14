@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { measuredCoLocation } from "./resource-family-introspection.ts";
 import { localFrozenFloor } from "./separated-local-sepb.ts";
 import { isDeepStrictEqual } from "node:util";
 import type { TargetAdapter } from "../harness/adapter.ts";
@@ -147,6 +148,19 @@ function declaresColocation(adapter: TargetAdapter, cite: CoreCondition | undefi
   return topologyDecision("separated-deployment", target, cite).outcome === "not-applicable";
 }
 
+/**
+ * A co-located resource server shown by measurement rather than by a manifest: the target runs this case on a server whose
+ * outbound connections were traced, and while it decided client reads it opened none, so it asked no authorization server
+ * (resource-family-introspection.ts, measuredCoLocation). Nothing is taken from the target's word.
+ */
+async function measuredLocalRoute(adapter: TargetAdapter): Promise<boolean> {
+  const family = adapter.families?.resources;
+  if (!family || family.openSeparatedResources || family.resourceTopology === "separated") {
+    return false;
+  }
+  return family.introspection?.localEquivalent === true && (await measuredCoLocation(family)) !== undefined;
+}
+
 function separatedCase(
   scope: CaseScope,
   slug: string,
@@ -167,7 +181,7 @@ function separatedCase(
     assertion,
     observation: { kind: "adapter-observed" },
     async run({ adapter }) {
-      if (local && declaresColocation(adapter, cite)) {
+      if (local && (declaresColocation(adapter, cite) || (await measuredLocalRoute(adapter)))) {
         return local(adapter);
       }
       // A duty that Core states only for a separated deployment (it cites a condition) is Not applicable on a target

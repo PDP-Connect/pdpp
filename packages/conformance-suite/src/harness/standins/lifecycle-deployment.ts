@@ -32,6 +32,7 @@ export type LifecycleDefect =
   | "single-use-token-ends-with-grant"
   | "preselect-disposition"
   | "ended-grant-shown-as-ending"
+  | "client-ending-hides-reason"
   | "default-omitted-disposition"
   | "withdrawal-erases"
   | "expiry-erases"
@@ -134,6 +135,8 @@ type Grant = LifecycleGrantFixture & {
   retentionDays?: number;
   ended?: number;
   securityReason?: string;
+  /** Why an ending the owner did not ask for happened, when the client revoked its own credential. */
+  clientEndReason?: string;
   accessDisabled?: boolean;
   familyAccess?: string[];
   familyRevoked?: boolean;
@@ -380,6 +383,9 @@ export function createLifecycleDeployment(
       let childWriteInterruption: Awaited<ReturnType<NonNullable<LifecycleFixture["observeChildWriteInterruption"]>>> =
         null;
       let pauseRevocation = false;
+      // The in-request kill: at 0 ms it lands before any effect (as pauseRevocation); later it lands after the effect
+      // and only cuts the answer.
+      let loseRevocationAnswer = false;
       let restarted = false;
       const retainedRevocations = new Map<string, RevocationOptions>();
       const positiveCache = new Map<
@@ -933,6 +939,9 @@ export function createLifecycleDeployment(
               if (action === "disconnect" && grant.ended !== undefined) {
                 stage = "recorded";
               }
+              if (action === "ending" && grant.ended !== undefined) {
+                stage = "offered";
+              }
               if (erasure) {
                 stage = "recorded";
                 if (erasure.sent) {
@@ -971,6 +980,9 @@ export function createLifecycleDeployment(
                   ...(incorrectlyShowsDate ? { deletionDate: erasure.accepted + 30 * DAY } : {}),
                   ...(grant.securityReason && defect !== "security-revocation-hides-reason"
                     ? { reason: grant.securityReason }
+                    : {}),
+                  ...(action === "ending" && grant.clientEndReason && defect !== "client-ending-hides-reason"
+                    ? { reason: grant.clientEndReason }
                     : {}),
                   ...(decommission ? { stage: decommissionStage } : {}),
                   ...(decommission && erasure && erasure.receipt === undefined && defect !== "decommission-no-warning"
@@ -1436,6 +1448,9 @@ export function createLifecycleDeployment(
             grant.accessDisabled = true;
             const revokesFamily = hint === "refresh_token" || defect === "family-access-ends-grant";
             if (revokesFamily || (!grant.refreshToken && defect !== "standalone-access-keeps-grant")) {
+              if (grant.ended === undefined) {
+                grant.clientEndReason = "client_revocation";
+              }
               grant.ended ??= now;
             }
             if (defect === "token-revocation-erases" || validDisposition) {
@@ -1448,13 +1463,25 @@ export function createLifecycleDeployment(
             durable.set(grant.grantId, copyGrant(grant));
             retainedRevocations.delete(token);
           }
+          if (loseRevocationAnswer) {
+            loseRevocationAnswer = false;
+            return null;
+          }
           return 200;
         },
         async crashAfterRetainingRevocation() {
           pauseRevocation = true;
         },
+        async crashDuringRevocation(afterMs) {
+          if (afterMs === 0) {
+            pauseRevocation = true;
+          } else {
+            loseRevocationAnswer = true;
+          }
+        },
         async restartAfterRevocationCrash() {
           restarted = true;
+          loseRevocationAnswer = false;
           if (defect === "discard-retained-request-on-restart") {
             retainedRevocations.clear();
           }
