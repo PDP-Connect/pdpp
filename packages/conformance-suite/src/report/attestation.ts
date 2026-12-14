@@ -280,6 +280,9 @@ function malformed(s: AttestedStatement): Refusal | null {
   if (typeof s.subjectSha256 !== "string" || !SHA256.test(s.subjectSha256)) {
     return { reason: "malformed", detail: "The subject digest must be a lowercase SHA-256." };
   }
+  if (s.readings !== undefined && !(Array.isArray(s.readings) && s.readings.every((digest) => typeof digest === "string" && SHA256.test(digest)))) {
+    return { reason: "malformed", detail: "The readings a statement names must be lowercase SHA-256 digests." };
+  }
   if (Number.isNaN(instant(s.issuedAt)) || Number.isNaN(instant(s.expiresAt))) {
     return { reason: "malformed", detail: "Issue and expiry need real UTC date-times (YYYY-MM-DDTHH:MM:SSZ)." };
   }

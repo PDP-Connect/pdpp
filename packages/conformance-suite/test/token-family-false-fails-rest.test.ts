@@ -165,7 +165,7 @@ test("owner wording with equivalent durations can be reviewed without treating u
   assert.equal((await check({ ...sections, deletion: "The app need not delete the data." }))?.outcome, "fail");
   const unknown = await check({ ...sections, proof: "See the explanation." });
   assert.equal(unknown?.outcome, "not-run");
-  assert.ok(lacking(unknown).includes("needs review of the captured page"));
-  assert.ok(unknown && "reason" in unknown && unknown.reason.code === "input:review:owner-notice");
+  assert.ok(lacking(unknown).includes("person's reading of the captured"));
+  assert.ok(unknown && "reason" in unknown && unknown.reason.code === "input:statement-list");
   assert.equal((await check({ ...sections, scope: "" }))?.outcome, "fail");
 });

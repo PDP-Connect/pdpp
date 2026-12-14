@@ -41,6 +41,7 @@ import {
   undeclaredView,
 } from "./owner-lifecycle-kit.ts";
 import { deleteNotice, deleteNoticeReviewed, outageWarning } from "./owner-notice-observation.ts";
+import { joinWithReadings, withoutReading } from "./reading-statement.ts";
 import {
   absentProcessingArm,
   acquiredRecord,
@@ -238,7 +239,7 @@ const ownerChoices = ownerCase(
               outcome: "not-run",
               reason: reason.fixture("bound-owner-delete-review", "A decoded, bound owner delete review."),
             } as const)
-          : joinOwnerOutcomes([
+          : joinWithReadings([
               await deleteNoticeReviewed(
                 a.delete,
                 active.grantId,
@@ -383,7 +384,7 @@ const choices = {
     }
     return {
       byRecord: {
-        "7.15-12": joinOwnerOutcomes(
+        "7.15-12": joinWithReadings(
           pages.map(({ sections, grantId, structured }) => deleteNotice(sections, grantId, structured))
         ),
       },
@@ -754,7 +755,11 @@ const disclosure = ownerCase("owner-erasure-discloses-processing-stop-time", ["A
   const notice: AssertionOutcome =
     undeclaredView([response], "the owner's delete disclosure") ??
     (decodedOwner(response) && !unboundCapture(response)
-      ? deleteNotice(row.delete, grant.grantId, await fixture.erasureEvidence?.ownerNotice?.(grant.grantId))
+      ? withoutReading(
+          deleteNotice(row.delete, grant.grantId, await fixture.erasureEvidence?.ownerNotice?.(grant.grantId)),
+          "owner-notice",
+          "Owner notice needs review of the captured page."
+        )
       : {
           outcome: "not-run",
           reason: reason.fixture("bound-owner-delete-review", "A decoded, bound owner delete review."),

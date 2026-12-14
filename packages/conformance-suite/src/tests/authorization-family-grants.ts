@@ -34,6 +34,7 @@ import { pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
+import { joinWithReadings, maskedText, readingPending } from "./reading-statement.ts";
 import {
   affirmsDisclosure,
   callback,
@@ -2392,6 +2393,12 @@ export function independentDispositionJudgement(rendered: string, reviewed: bool
   return rendered.trim() ? reviewed : false;
 }
 
+const NARROWING_ASKS: Readonly<Record<NarrowingOption, string>> = {
+  delete:
+    "whether the owner's review before the final step states that delete makes the client delete its copy from the old grant, subject to the exclusions in Erasure (Core 1530)",
+  keep: "whether the owner's review before the final step states that keep leaves the client's existing copy usable under the old grant's surviving-use terms, including data the new grant does not cover (Core 1530)",
+};
+
 async function assessNarrowingDisclosure(
   family: AuthorizationFamily,
   grantId: string,
@@ -2419,15 +2426,20 @@ async function assessNarrowingDisclosure(
       `The owner review omitted or contradicted the ${failed.option} consequence.${noted ? ` ${noted}` : ""}`
     );
   }
-  const unreviewed = reviews.find(({ complete }) => complete !== true);
-  if (unreviewed) {
-    return {
-      outcome: "not-run" as const,
-      reason: reason.input(
-        "review:grant-disposition",
-        `Independent review of the full owner-visible ${unreviewed.option} disclosure before confirmation`
-      ),
-    };
+  if (reviews.some(({ complete }) => complete !== true)) {
+    // The owner-visible words are a person's to read: each option no supplied reading decided waits for a statement bound
+    // to those exact words. The options a reading did decide stay passes beside it.
+    return joinWithReadings(
+      reviews.map(({ option, complete }) =>
+        complete === true
+          ? observed(source, true, `The owner review stated the ${option} consequence.`, "")
+          : readingPending({
+              kind: `owner narrowing disclosure, ${option}`,
+              text: maskedText(view[option]),
+              asks: NARROWING_ASKS[option],
+            })
+      )
+    );
   }
   return observed(source, true, `The owner review stated the required consequences.${noted ? ` ${noted}` : ""}`, "");
 }
@@ -5000,7 +5012,23 @@ export const AUTHORIZATION_GRANT_CASES = [
         );
       }
       const disclosure = await assessNarrowingDisclosure(family, oldId, interfaceReview, ["keep", "delete"]);
-      return withExchangeEvidence(disclosure, await exchangeEvidence(old.response, reissued.response));
+      const exchanges = await exchangeEvidence(old.response, reissued.response);
+      // A disclosure left for a statement keeps what the run did observe: the old token was active, the owner's keep ended
+      // it, a distinct narrower grant was issued, and no disposition was preselected.
+      return disclosure.outcome === "not-run" && "readings" in disclosure
+        ? joinWithReadings([
+            withExchangeEvidence(
+              observed(
+                "Owner disposition, old grant enforcement and distinct reissued grant",
+                true,
+                "The old grant was active, the owner's keep ended it, a distinct narrower grant was issued, and no disposition was preselected.",
+                ""
+              ),
+              exchanges
+            ),
+            disclosure,
+          ])
+        : withExchangeEvidence(disclosure, exchanges);
     }
   ),
 
