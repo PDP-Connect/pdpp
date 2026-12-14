@@ -5,10 +5,11 @@ import type { DeclarationLabel } from "./selection-fixture.ts";
 
 export type DeclarationDisplayValueChange =
   | { readonly kind: "stream-label"; readonly text: string }
-  | { readonly kind: "field-label"; readonly field: string; readonly text: string };
+  | { readonly kind: "field-label"; readonly field: string; readonly text: string }
+  | { readonly kind: "stream-description"; readonly text: string };
 
 export type VisibleDeclarationValue = DeclarationLabel & {
-  readonly kind: "source-name" | "stream-label" | "field-label" | "preset-label" | "view-label" | "meaning" | "other";
+  readonly kind: "source-name" | "stream-label" | "stream-description" | "field-label" | "preset-label" | "view-label" | "meaning" | "other";
   readonly stream?: string;
   readonly field?: string;
 };
@@ -58,7 +59,7 @@ export type DeclarationDisplayVerdict =
   | "unchanged-review-revision";
 
 const sourceName = "display.name";
-const visibleKinds: ReadonlySet<string> = new Set(["source-name", "stream-label", "field-label", "preset-label", "view-label", "meaning", "other"]);
+const visibleKinds: ReadonlySet<string> = new Set(["source-name", "stream-label", "stream-description", "field-label", "preset-label", "view-label", "meaning", "other"]);
 const bounded = (value: unknown, length: number): value is string =>
   typeof value === "string" && value.length > 0 && value.length <= length;
 
@@ -94,7 +95,7 @@ function eligible({ binding, renderedHtml }: DeclarationDisplayFrame): EligibleD
     if (!visibleKinds.has(value.kind) || (value.kind === "source-name") !== (value.member === sourceName) ||
       (value.stream !== undefined && !bounded(value.stream, 128)) ||
       (value.field !== undefined && !bounded(value.field, 128)) ||
-      (value.kind === "stream-label" && value.stream === undefined) ||
+      ((value.kind === "stream-label" || value.kind === "stream-description") && value.stream === undefined) ||
       (value.kind === "field-label" && (value.stream === undefined || value.field === undefined))) return null;
   }
   const retained = binding?.retained;

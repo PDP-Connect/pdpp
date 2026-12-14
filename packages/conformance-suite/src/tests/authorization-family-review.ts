@@ -2491,7 +2491,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
             outcome: "not-run" as const,
             reason: reason.fixture(
               "declaration-display-values",
-              "Approvals that each change one other declaration display value the final review shows (stream, field, preset or view label or meaning), to see that value bound into the artifact, the review revision and the retained evidence; these vectors change only the source's name."
+              "Approvals that each change one other declaration display value the final review shows (stream or field label, stream description, preset or view label or meaning), to see that value bound into the artifact, the review revision and the retained evidence; these vectors change only the source's name."
             ),
           }
         : readings.every((value) => value === "name-only")
@@ -2550,6 +2550,8 @@ export const AUTHORIZATION_REVIEW_CASES = [
         [{ kind: "stream-label", text: "Fixture records" }, { kind: "stream-label", text: "Fixture entries" }],
         [{ kind: "field-label", field: FIXTURE.minimum, text: "Fixture title" },
           { kind: "field-label", field: FIXTURE.minimum, text: "Fixture heading" }],
+        // The stream description the final review shows is a declaration display value too, so it needs its own one-value pair.
+        [{ kind: "stream-description", text: "Fixture notes" }, { kind: "stream-description", text: "Fixture memo" }],
       ];
       const pairs: DeclarationDisplayPair[] = [];
       // One suite source is revised between approvals. Do not parallelize A and B, or two pairs.

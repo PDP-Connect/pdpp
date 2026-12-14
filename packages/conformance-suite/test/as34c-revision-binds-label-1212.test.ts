@@ -79,12 +79,13 @@ const fixture = {
 } as const;
 const streamMember = "streams[fixture_items].display.label";
 const fieldMember = "streams[fixture_items].display.fields[title].label";
+const descriptionMember = "streams[fixture_items].description";
 
 function distinctFrame(
   revision: string,
   stream: string,
   field: string,
-  options: { readonly name?: DeclarationLabel; readonly preset?: boolean } = {}
+  options: { readonly name?: DeclarationLabel; readonly preset?: boolean; readonly description?: string } = {}
 ): DeclarationDisplayFrame {
   const labels: VisibleDeclarationValue[] = [
     { ...(options.name ?? fixture.name), kind: "source-name" },
@@ -92,6 +93,8 @@ function distinctFrame(
     { member: fieldMember, text: field, language: null, kind: "field-label", stream: fixture.stream, field: fixture.field },
   ];
   if (options.preset) labels.push({ member: "preset.fixture", text: "Fixture preset", language: null, kind: "preset-label" });
+  if (options.description !== undefined)
+    labels.push({ member: descriptionMember, text: options.description, language: null, kind: "stream-description", stream: fixture.stream });
   const values = labels.map(({ member, text, language }) => ({ member, text, language }));
   // The bank of inputs is fictional. Production supplies the browser page, its independent reading and the owner GET.
   const renderedHtml = `<section>${labels.map(({ text }) => `<p>${text}</p>`).join("")}</section>`;
@@ -169,11 +172,48 @@ test("AS-34c never fills in omitted page, owner evidence, unobserved stimulus or
     "shown-value-unmeasured");
 });
 
-test("localized AS-34c uses four separate opt-in approvals and leaves the name record untouched", async () => {
+function describedPairs(describe: (revision: string, description: string) => DeclarationDisplayFrame): readonly DeclarationDisplayPair[] {
+  return [
+    ...displayPairs().map((pair, index) => ({
+      baseline: { ...pair.baseline, frame: describe(`review-${"ac"[index]}`, "Notes") },
+      varied: { ...pair.varied, frame: describe(`review-${"bd"[index]}`, "Notes") },
+    })),
+    {
+      baseline: { change: { kind: "stream-description" as const, text: "Notes" }, frame: describe("review-e", "Notes") },
+      varied: { change: { kind: "stream-description" as const, text: "Memo" }, frame: describe("review-f", "Memo") },
+    },
+  ];
+}
+
+test("AS-34c measures a shown stream description by its own one-value pair, and not by the label pairs", () => {
+  const framed = (revision: string, description: string) => {
+    const moved = ["review-b", "review-c", "review-d", "review-e", "review-f"].includes(revision);
+    return distinctFrame(revision, moved ? "Entries" : "Records", revision === "review-d" ? "Heading" : "Title", { description });
+  };
+  const local = [distinctFrame("local", "Original", "Title", { description: "Notes" })];
+  const [stream, field, described] = describedPairs(framed) as [DeclarationDisplayPair, DeclarationDisplayPair, DeclarationDisplayPair];
+  assert.equal(judgeDeclarationDisplayBinding(local, [stream, field, described], fixture.stream), "bound");
+  assert.equal(judgeDeclarationDisplayBinding(local, [stream, field], fixture.stream), "shown-value-unmeasured",
+    "a shown description that no pair changes is not measured by the label pairs");
+  const sameRevision = { ...described, varied: { ...described.varied, frame: framed("review-e", "Memo") } };
+  assert.equal(judgeDeclarationDisplayBinding(local, [stream, field, sameRevision], fixture.stream), "unchanged-review-revision",
+    "the review revision must move when only the description changed");
+  const served = described.varied.frame.binding;
+  assert.ok(served);
+  const staleDescription = {
+    ...served,
+    approvedReview: { ...served.approvedReview, values: served.approvedReview.values?.map((value) =>
+      value.member === descriptionMember ? { ...value, text: "Notes" } : value) ?? null },
+  };
+  const stale = { ...described, varied: { ...described.varied, frame: { ...described.varied.frame, binding: staleDescription } } };
+  assert.equal(judgeDeclarationDisplayBinding(local, [stream, field, stale], fixture.stream), "approved-value-differs");
+});
+
+test("localized AS-34c uses six separate opt-in approvals and leaves the name record untouched", async () => {
   const target = createAuthorizationStandIn(), { review, controls } = target;
   assert.ok(review && controls);
   const events: string[] = [];
-  let publication = 0, stream = "Original fixture records", field = "Original fixture title";
+  let publication = 0, stream = "Original fixture records", field = "Original fixture title", description = "Original fixture notes";
   const fitted: AuthorizationFamily = {
     ...target,
     controls: {
@@ -181,7 +221,8 @@ test("localized AS-34c uses four separate opt-in approvals and leaves the name r
       async setDeclarationDisplayValue(change) {
         events.push(`publish:${change.kind}`);
         if (change.kind === "stream-label") stream = change.text;
-        else field = change.text;
+        else if (change.kind === "field-label") field = change.text;
+        else description = change.text;
         publication++;
         return { version: `fixture-version-${publication}`, digest: "fixture-declaration-ack" };
       },
@@ -191,7 +232,7 @@ test("localized AS-34c uses four separate opt-in approvals and leaves the name r
       const name = ordinary?.artifact?.declarationLabel;
       if (!ordinary || !name) return ordinary;
       const step = publication, revision = step === 0 ? ordinary.revision : `fixture-approval-${step}`;
-      const captured = distinctFrame(revision, stream, field, { name });
+      const captured = distinctFrame(revision, stream, field, { name, description });
       let completed = false;
       return {
         ...ordinary,
@@ -210,5 +251,6 @@ test("localized AS-34c uses four separate opt-in approvals and leaves the name r
   };
   assert.deepEqual(await outcomes(fitted), { "AS-34c": "pass", "7.2-12": "pass" });
   assert.deepEqual(events, ["publish:stream-label", "approve:1", "publish:stream-label", "approve:2",
-    "publish:field-label", "approve:3", "publish:field-label", "approve:4"]);
+    "publish:field-label", "approve:3", "publish:field-label", "approve:4",
+    "publish:stream-description", "approve:5", "publish:stream-description", "approve:6"]);
 });
