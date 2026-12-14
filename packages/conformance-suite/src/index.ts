@@ -470,6 +470,7 @@ export type { OwnerDecisionReply } from "./tests/authorization-family-support.ts
 export {
   keepOwnerDecisionReply,
   oauth as authorizationFamilyClient,
+  ownerDecisionReplyOf,
   reviewFrom as authorizationFamilyReview,
   selection as authorizationFamilySelection,
 } from "./tests/authorization-family-support.ts";

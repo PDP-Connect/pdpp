@@ -207,6 +207,11 @@ export function keepOwnerDecisionReply(handoff: Response, reply: OwnerDecisionRe
   return handoff;
 }
 
+/** The product's reply kept for a hand-off, for a target's own tests of what it ties. */
+export function ownerDecisionReplyOf(handoff: Response): OwnerDecisionReply | undefined {
+  return ownerDecisionReplies.get(handoff);
+}
+
 async function keptDecisionExchange(
   handoff: Response,
   kept: OwnerDecisionReply,
