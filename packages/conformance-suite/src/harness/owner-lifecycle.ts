@@ -7,7 +7,12 @@ import type { OwnerViewDeclaration } from "./owner-view-decoder.ts";
 import type { LifecycleProcessingProfile } from "./processing-lifecycle.ts";
 
 export type OwnerEndingScope = { readonly grantId: string } | { readonly clientId: string };
-export type OwnerHistoryView = "ending" | "erasure" | "security" | "decommission";
+/**
+ * `unrequested` is the owner's display of the grants the owner has, read after an ending the owner did not ask for (the
+ * ended grant, why, and whether the choice is offered). `offer` is the owner's review of what a disposition would record
+ * for one named grant (the choices it shows and whether any is preselected).
+ */
+export type OwnerHistoryView = "ending" | "erasure" | "security" | "decommission" | "unrequested" | "offer";
 
 /**
  * Target-owned JSON capture contracts for the disposable namespace. These fields are a suite
@@ -30,6 +35,7 @@ export interface OwnerLifecycleCapture {
         | "issuance"
         | "introspection"
         | "securityEnd"
+        | "unrequestedEnd"
         | "read"
         | Exclude<OwnerHistoryView, "ending">,
         string
@@ -215,10 +221,16 @@ export interface OwnerLifecycleHistory {
   reopenInstructions?: () => Promise<void>;
   /** Exercise a security ending with the supplied operator reason. */
   securityEnd: (grantId: string, reason: string) => Promise<PdppResponse>;
+  /**
+   * End a grant the owner did not ask to end (Core 1572), through the ordinary route the deployment offers for it: the
+   * grant's own client revokes its credential, with no disposition and no owner direction. Absent when the deployment
+   * has no such route. The suite then stops with this control named; nothing answers in the product's place.
+   */
+  unrequestedEnd?: (grant: LifecycleGrantFixture) => Promise<PdppResponse>;
   /** An unissued credential using the same syntax as the issuer’s ordinary tokens. */
   unknownToken?: () => Promise<string>;
   /** Capture actual owner-visible content after independently performing the action. */
-  view: (view: Exclude<OwnerHistoryView, "ending">) => Promise<PdppResponse>;
+  view: (view: Exclude<OwnerHistoryView, "ending">, grantId?: string) => Promise<PdppResponse>;
 }
 
 /**

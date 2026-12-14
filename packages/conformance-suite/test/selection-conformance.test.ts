@@ -442,7 +442,7 @@ function fixture(defect?: string): SelectionFixture {
           review: {
             shown: {
               ...terms,
-              ...(defect !== "unread-shown-expiry" && {
+              ...(defect !== "unread-shown-expiry" && defect !== "no-policy-expiry" && {
                 expiresAt: defect === "omit-shown-expiry" ? null : authority.expiresAt,
               }),
               ...(defect === "show-preview-scope-on-final-review" && { streams: [...streams, optional] }),
@@ -461,13 +461,14 @@ function fixture(defect?: string): SelectionFixture {
                   ...(defect === "artifact-extra-display" && {
                     clientDisplay: { ...clientDisplay, tos_uri: options?.clientDisplay?.tos_uri },
                   }),
-                  ...(defect !== "omit-artifact-expiry" && { expiresAt: authority.expiresAt }),
+                  ...(defect !== "omit-artifact-expiry" &&
+                    defect !== "no-policy-expiry" && { expiresAt: authority.expiresAt }),
                   ...(defect === "artifact-includes-declined-stream" && { streams: [...streams, optional] }),
                 },
               }),
             revision: {
               ...terms,
-              expiresAt: authority.expiresAt,
+              ...(defect !== "no-policy-expiry" && { expiresAt: authority.expiresAt }),
               ...(twoStreamApproval &&
                 (defect === "replace-floor-with-minimum" || defect === "missing-artifact-wrong-floor") && {
                   streams: streams.map((stream) =>
@@ -513,7 +514,7 @@ function fixture(defect?: string): SelectionFixture {
               if (defect === "ignore-ineligible" && requestedOptional && !optionalEligible) {
                 result = grant([row, optional]);
               }
-              result = { ...result, ...(defect === "omit-issued-expiry" ? {} : { expires_at: authority.expiresAt }) };
+              result = { ...result, ...(defect === "omit-issued-expiry" || defect === "no-policy-expiry" ? {} : { expires_at: authority.expiresAt }) };
               return {
                 outcome:
                   defect === "unread-issued-grant" ? { status: 200, body: {}, request: TOKEN } : oauthSuccess(result),
@@ -531,7 +532,9 @@ function fixture(defect?: string): SelectionFixture {
                 ...(defect !== "unread-retained-evidence" && {
                   retained: {
                     ...terms,
-                    expiresAt: defect === "change-retained-expiry" ? "2028-02-01T00:00:00Z" : authority.expiresAt,
+                    ...(defect !== "no-policy-expiry" && {
+                      expiresAt: defect === "change-retained-expiry" ? "2028-02-01T00:00:00Z" : authority.expiresAt,
+                    }),
                     ...(defect === "retain-preview-scope" && { streams: [...streams, optional] }),
                     ...(defect === "change-retained-instant-until" && {
                       streams: [
@@ -1526,6 +1529,43 @@ it("AS-45 expiry compares the surfaces to the expiry the product issued, not to 
   });
   const result = await runCase(caseUnderTest, makeContext(adapter, []));
   assert.equal(legacyOutcomeName(result.outcome), "pass", legacyDetail(result));
+});
+
+it("AS-45 repeats as a client with a grant lifetime when the ordinary client's grant has no expiry", async () => {
+  const caseUnderTest = SELECTION_RESOLUTION_CASES.find(({ caseId }) =>
+    caseId.endsWith("grant-carries-reviewed-expiry")
+  );
+  assert.ok(caseUnderTest);
+  const ordinary = fixture("no-policy-expiry");
+  const without: TargetAdapter = new SelfTestAdapter();
+  without.selectionFixture = async () => ordinary;
+  const none = await runCase(caseUnderTest, makeContext(without, []));
+  assert.equal(legacyOutcomeName(none.outcome), "not-verified", legacyDetail(none));
+  const lifetimeClient: TargetAdapter = new SelfTestAdapter();
+  let asked = 0;
+  lifetimeClient.selectionFixture = async () => ({
+    ...ordinary,
+    withGrantLifetime: async () => {
+      asked += 1;
+      return fixture();
+    },
+  });
+  const found = await runCase(caseUnderTest, makeContext(lifetimeClient, []));
+  assert.equal(legacyOutcomeName(found.outcome), "pass", legacyDetail(found));
+  assert.equal(asked, 1);
+  // A client with a lifetime is asked for only when the ordinary one showed no expiry.
+  const expiring: TargetAdapter = new SelfTestAdapter();
+  let askedAgain = 0;
+  expiring.selectionFixture = async () => ({
+    ...fixture(),
+    withGrantLifetime: async () => {
+      askedAgain += 1;
+      return fixture("omit-issued-expiry");
+    },
+  });
+  const ordinaryPass = await runCase(caseUnderTest, makeContext(expiring, []));
+  assert.equal(legacyOutcomeName(ordinaryPass.outcome), "pass", legacyDetail(ordinaryPass));
+  assert.equal(askedAgain, 0);
 });
 
 it("AS-45 compares the review with the grant, and an unread approval artifact does not make it not verified", async () => {

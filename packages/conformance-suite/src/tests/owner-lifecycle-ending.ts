@@ -595,10 +595,8 @@ const afterEnding = ownerCase(
 );
 
 /**
- * An AS-initiated security ending, and what the owner is shown after it. Two cases use it so that no case cites records under
- * two different Core conditions: P7-1, P7-2 and P7-3 are conditioned on an AS-initiated security ending (Core 2777, a MAY),
- * and 7.15-4b on any ending the owner did not ask for (Core 1572). A declaration for one of those conditions can then
- * close a case without touching the other.
+ * An AS-initiated security ending, and what the owner is shown after it. P7-1, P7-2 and P7-3 are conditioned on that ending
+ * (Core 2777, a MAY); 7.15-4b has its own case (below), so a declaration about the security ending never closes it.
  */
 async function endBySecurity(fixture: OwnerHistoryFixture) {
   const grant = await issue(fixture);
@@ -663,13 +661,43 @@ const securityEnding = ownerCase(
   }
 );
 
-/** 7.15-4b: the owner is shown that the grant ended and why, with the disposition on offer (Core 1572: any ending the owner did not ask for). */
+/**
+ * 7.15-4b (Core 1572): the AS ends a grant the owner did not ask to end, and must show the owner that it ended and why, and offer
+ * the disposition until the owner chooses. The ending is the one a client makes by revoking its own access with no owner
+ * direction (spec-core "Ending paths" table, row "Client-initiated token revocation without a disposition"; the product ends the
+ * grant, not only the token, when the credential is the refresh token). The owner's display of it and the disposition review are each read from the product's own reply.
+ */
 const unrequestedEnding = ownerCase(
-  "security-ending-shows-owner-why-and-choice",
+  "unrequested-ending-shows-owner-why-and-choice",
   ["7.15-4b"],
   async (fixture) => {
-    const { grant, ended } = await endBySecurity(fixture);
-    return { "7.15-4b": (await ownerSeesEnding(fixture, grant, ended)).outcome };
+    const end = needOwnerEvidence(
+      fixture.ownerHistory.unrequestedEnd,
+      reason.control(
+        "tokens.openOwnerLifecycle.ownerHistory.unrequestedEnd",
+        "A route that ends a grant the owner did not ask to end, such as its client revoking its own access"
+      )
+    );
+    const grant = await issue(fixture);
+    const ended = await end(grant);
+    const display = await fixture.ownerHistory.view("unrequested");
+    const review = await fixture.ownerHistory.view("offer", grant.grantId);
+    const shown = ownerRow(display, grant.grantId);
+    const offered = ownerRow(review, grant.grantId);
+    return {
+      "7.15-4b": observed(
+        ended.status === 200 &&
+          shown.readState === "revoked" &&
+          typeof shown.reason === "string" &&
+          shown.reason.trim() !== "" &&
+          // A display that names a stage must name the offer; one that names none (no erasure exists) shows the offer in review.
+          (shown.stage === undefined || stage(shown.stage) === "offered") &&
+          hasChoices(offered),
+        "The owner sees that a grant its client ended has ended, and why, with keep and delete on offer and none chosen",
+        [ended, display, review],
+        available(ended) && decodedOwner(display) && decodedOwner(review)
+      ),
+    };
   }
 );
 
@@ -944,7 +972,7 @@ export const OWNER_ENDING_CASES = [
   noDefault,
   afterEnding,
   withSecurityEndingApplicability(securityEnding, ["P7-1", "P7-2", "P7-3"]),
-  withSecurityEndingApplicability(unrequestedEnding, ["7.15-4b"]),
+  unrequestedEnding,
   immediate,
   disclosure,
   decommission,

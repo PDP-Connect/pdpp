@@ -258,14 +258,21 @@ function bindOwnerCapture(history: OwnerLifecycleHistory): OwnerLifecycleHistory
     }),
     read: (grant) =>
       captured(history.read(grant), endpoints?.read, "GET", "ordinary protected read", { bearer: grant.accessToken }),
-    view: (view) =>
-      captured(history.view(view), endpoints?.[view], "GET", `owner ${view} display`, { decodable: true }),
+    view: (view, grantId) =>
+      captured(history.view(view, grantId), endpoints?.[view], "GET", `owner ${view} display`, { decodable: true }),
     instruction: (id) =>
       captured(history.instruction(id), endpoints?.instruction, "GET", "independent stored instruction history", {
         grantId: id,
         decodable: true,
       }),
     securityEnd: (id, why) => captured(history.securityEnd(id, why), endpoints?.securityEnd, "POST", "security ending"),
+    ...(history.unrequestedEnd && {
+      unrequestedEnd: (grant) =>
+        captured(history.unrequestedEnd!(grant), endpoints?.unrequestedEnd, "POST", "client revocation", {
+          matches: (reply) =>
+            requestFieldOnWire(reply.evidence, "token") === (grant.refreshToken ?? grant.accessToken),
+        }),
+    }),
   };
 }
 

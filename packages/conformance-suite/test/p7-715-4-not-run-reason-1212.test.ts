@@ -1,10 +1,10 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 //
-// AS-46 P7 judges AS-46a (Core 2777) and the matrix links it to 7.15-4 (Core 1572) as well. When the deployment's
-// digest-matched declaration says it never ends a grant for a security reason, neither condition was observed absent: both
-// records are Not run, and 7.15-4's assertion carries that reason. It is never a suite error that only says a Not applicable
-// lacked its evidence.
+// AS-46a (Core 2777) is the AS's optional security ending; 7.15-4 (Core 1572) is any ending the owner did not ask for. They
+// are judged by separate cases. When the deployment's digest-matched declaration says it never ends a grant for a security
+// reason, AS-46a is Not run with that reason, and 7.15-4 is judged on the ending its own case makes (the client revoking its
+// credential), so the declaration does not decide it.
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -39,8 +39,7 @@ const declaredAbsent = () => {
   };
 };
 
-test("7.15-4 is Not run with its reason when the 2777 security ending is declared absent", async () => {
-  assert.ok(scenario);
+test("a declared-absent security ending leaves AS-46a Not run with its reason and 7.15-4 judged on its own ending", async () => {
   const target = lifecycleTarget(() => ({}));
   const context = () => makeContext({ ...target, applicability: { securityEnding: declaredAbsent() } }, []);
   const result = (await runCase(scenario, context())) as unknown as CaseResult;
@@ -51,18 +50,12 @@ test("7.15-4 is Not run with its reason when the 2777 security ending is declare
     records: ["AS-46a", "7.15-4"].map(requirementRecord),
   });
   const assertions = legacyAssertionResults(plan, [result, endingResult]);
-  const own = assertions.find(({ caseId }) => caseId.endsWith("@7.15-4"));
-  assert.ok(own, JSON.stringify(assertions));
-  assert.equal(own.outcome, "not-run", JSON.stringify(own));
-  assert.ok("reason" in own && own.reason, JSON.stringify(own));
-  assert.match(own.reason.text, /security/u, JSON.stringify(own));
   const parent = assertions.find(({ caseId }) => caseId.endsWith("@AS-46a"));
   assert.equal(parent?.outcome, "not-run", JSON.stringify(parent));
+  assert.ok(parent && "reason" in parent && /security/u.test(parent.reason.text), JSON.stringify(parent));
+  const own = assertions.find(({ caseId }) => caseId.endsWith("@7.15-4"));
+  assert.equal(own?.outcome, "pass", JSON.stringify(own));
   const report = assessPlan({ subject, plan, results: assertions, suite });
   const row = report.records.find(({ record }) => record.id === "7.15-4");
-  assert.ok(row?.state === "selected" && row.verdict === "not-run", JSON.stringify(row));
-  assert.ok(
-    "reasons" in row && row.reasons?.some(({ text }) => /security/u.test(text)),
-    `the record carries the reason: ${JSON.stringify(row)}`
-  );
+  assert.ok(row?.state === "selected" && row.verdict === "pass", JSON.stringify(row));
 });

@@ -523,6 +523,12 @@ export interface SelectionFixture {
    * declaration. Null when the field has no declared meaning. Omit when the declaration is unobserved. */
   readonly budgetDateMeaning?: string | null;
   readonly clientId: string;
+  /**
+   * The same fixture acting as a client the operator gave a grant lifetime, offered only by a target whose ordinary
+   * client has none (a real app is never given one). A case whose subject is the expiry the AS assigns repeats as this
+   * client when the ordinary client's grant carries no expiry.
+   */
+  readonly withGrantLifetime?: () => Promise<SelectionFixture | undefined>;
   /** Whether the synthetic client offers deletion inside the client, when independently known. */
   readonly clientOffersDeletion?: boolean;
   /** One real seed with a two-string key in the fixture's sole eligible instance, and its public declaration key. */
