@@ -127,7 +127,7 @@ function callbackFacts(
   location: string | null,
   client: AuthorizationFamily["client"],
   base: string | undefined,
-  noun: "Location" | "redirect_uri"
+  noun: string
 ): string[] {
   if (location === null) {
     return [`${noun} absent`];
@@ -194,6 +194,8 @@ export interface OwnerDecisionReply {
   readonly contentType?: string;
   /** The Location the product sent, when its reply was itself a redirect. */
   readonly location?: string;
+  /** The JSON member of the reply that names the app's redirect, when the product's reply is not a redirect. Default `redirect_uri`. */
+  readonly redirectMember?: string;
 }
 
 const ownerDecisionReplies = new WeakMap<Response, OwnerDecisionReply>();
@@ -223,15 +225,16 @@ async function keptDecisionExchange(
   });
   const decoded = await jsonFacts(replay);
   const parsed = object(await replay.clone().json().catch(() => undefined));
-  const redirectUri = typeof parsed?.redirect_uri === "string" ? parsed.redirect_uri : undefined;
+  const member = kept.redirectMember ?? "redirect_uri";
+  const redirectUri = typeof parsed?.[member] === "string" ? (parsed[member] as string) : undefined;
   const linked = kept.location ?? redirectUri;
-  const callback = linked === undefined ? [] : callbackFacts(linked, client, undefined, kept.location === undefined ? "redirect_uri" : "Location");
+  const callback = linked === undefined ? [] : callbackFacts(linked, client, undefined, kept.location === undefined ? member : "Location");
   // The Location the case is handed must be the one the product's reply named, or the case follows something else.
   const handed = handoff.headers.get("location");
   const agrees = linked === undefined || handed === null || URL.parse(handed)?.href === URL.parse(linked)?.href;
   const facts = [
     `HTTP ${kept.status}`,
-    ...(redirectUri === undefined ? [] : ["redirect_uri member present"]),
+    ...(redirectUri === undefined ? [] : [`${member} member present`]),
     ...callback,
     ...(agrees ? [] : ["the redirect handed to the case differs from the one the reply named"]),
     ...decoded,

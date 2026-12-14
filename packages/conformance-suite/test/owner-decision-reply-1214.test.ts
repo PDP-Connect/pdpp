@@ -13,7 +13,7 @@ const ACCOUNT_APPROVE = "Account owner approval (POST /api/pdpp-consent/{session
 const DECISION = "Authenticated owner decision response";
 
 /** A deployment whose owner decides on a page: the adapter hands the case a redirect, and the page's request got a JSON reply. */
-function pageDecided(replyLocation?: (handoff: string) => string): AuthorizationFamily {
+function pageDecided(replyLocation?: (handoff: string) => string, member = "redirect_uri"): AuthorizationFamily {
   const standIn = createAuthorizationStandIn();
   const { review } = standIn;
   assert.ok(review);
@@ -32,7 +32,8 @@ function pageDecided(replyLocation?: (handoff: string) => string): Authorization
             source: ACCOUNT_APPROVE,
             status: 200,
             contentType: "application/json",
-            body: JSON.stringify({ redirect_uri: replyLocation?.(handed) ?? handed, grant_id: "grant-1" }),
+            body: JSON.stringify({ [member]: replyLocation?.(handed) ?? handed, grant_id: "grant-1" }),
+            ...(member === "redirect_uri" ? {} : { redirectMember: member }),
           });
         },
       };
@@ -64,6 +65,14 @@ test("an owner's decision on the product's page is cited by the product's reply,
     result.evidence.filter(({ source }) => source === DECISION),
     []
   );
+});
+
+test("a reply that names the app's redirect in another member is read by the member the adapter names", async () => {
+  const result = await oneSelectionForm(pageDecided(undefined, "redirect_to"));
+  assert.equal(result.outcome, "pass", JSON.stringify(result));
+  const decisions = result.evidence.filter(({ source }) => source === ACCOUNT_APPROVE);
+  assert.ok(decisions.length >= 1, JSON.stringify(result.evidence));
+  assert.ok(decisions.every(({ observation }) => observation.includes("redirect_to member present") && observation.includes("callback code present")), JSON.stringify(decisions));
 });
 
 test("a reply that names a different redirect than the case was handed decides nothing", async () => {
