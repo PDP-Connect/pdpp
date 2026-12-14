@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import {
   joinOrdinaryPushedConsent,
   type OrdinaryPushedConsentJoinSubject,
@@ -8,8 +9,19 @@ import {
 } from "../../src/harness/ordinary-pushed-consent-receipt.ts";
 
 type MissingReason = "stage-count" | "malformed-record" | "unbound-or-unordered-stages";
+interface SyntheticSourceFile {
+  readonly kind: OrdinaryPushedConsentObservation["kind"];
+  readonly order: number;
+  readonly byteLength: number;
+  readonly sha256: string;
+}
+
 type Intake = { readonly status: "missing"; readonly reason: MissingReason } |
-  { readonly status: "synthetic-fixture"; readonly fixture: NonNullable<ReturnType<typeof joinOrdinaryPushedConsent>> };
+  { readonly status: "synthetic-fixture";
+    readonly fixture: NonNullable<ReturnType<typeof joinOrdinaryPushedConsent>>;
+    /** Exact UTF-8 of the supplied test strings, not a source identity or a verdict. */
+    readonly sourceFiles: readonly SyntheticSourceFile[] };
+
 
 const record = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -46,11 +58,25 @@ export function intakeOrdinaryConsentArchive(
   redactedStageFiles: readonly string[],
 ): Intake {
   if (redactedStageFiles.length !== 3) return { status: "missing", reason: "stage-count" };
-  const decoded = redactedStageFiles.map(decode);
-  if (decoded.some(stage => stage === null)) return { status: "missing", reason: "malformed-record" };
-  const stages = decoded.filter((stage): stage is OrdinaryPushedConsentObservation => stage !== null);
+  const stages: OrdinaryPushedConsentObservation[] = [];
+  const sourceByKind = new Map<OrdinaryPushedConsentObservation["kind"], string>();
+  for (const input of redactedStageFiles) {
+    const stage = decode(input);
+    if (!stage) return { status: "missing", reason: "malformed-record" };
+    stages.push(stage);
+    sourceByKind.set(stage.kind, input);
+  }
   const fixture = joinOrdinaryPushedConsent(subject, stages);
-  return fixture
-    ? { status: "synthetic-fixture", fixture }
-    : { status: "missing", reason: "unbound-or-unordered-stages" };
+  if (!fixture) return { status: "missing", reason: "unbound-or-unordered-stages" };
+
+  // Only the canonical join determines order and confirms that each kind has
+  // one input. Keep these fingerprints beside, not inside, its receipt.
+  const sourceFiles: SyntheticSourceFile[] = [];
+  for (const { kind, order } of fixture.receipt.events) {
+    const input = sourceByKind.get(kind);
+    if (input === undefined) return { status: "missing", reason: "unbound-or-unordered-stages" };
+    sourceFiles.push({ kind, order, byteLength: Buffer.byteLength(input, "utf8"),
+      sha256: createHash("sha256").update(input, "utf8").digest("hex") });
+  }
+  return { status: "synthetic-fixture", fixture, sourceFiles };
 }
