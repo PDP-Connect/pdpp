@@ -919,6 +919,41 @@ test("AS-51d is Not verified without a refresh token or a declaration revision c
   assert.equal(legacyOutcomeName(result.outcome), "not-verified");
 });
 
+const REVISED_REVIEW = caseNamed("6.11-9/authorization-family-required-fields-from-reviewed-declaration-not-later-revision");
+
+test("6.11-9 passes when a review approved after a later declaration revision keeps the reviewed floor", async () => {
+  const result = await runLegacyFamilyCase(REVISED_REVIEW, { families: { authorization: createAuthorizationStandIn() } });
+  assert.equal(legacyOutcomeName(result.outcome), "pass", JSON.stringify(result.outcome));
+});
+
+test("6.11-9 fails when the grant approved after a later declaration revision takes the new required field", async () => {
+  const stand = createAuthorizationStandIn();
+  const authorization = {
+    ...stand,
+    request: async (request: Request) => {
+      const response = await stand.request(request);
+      const exchange = request.method === "POST" && new URL(request.url).pathname === "/token";
+      const body = exchange && response.status === 200 ? ((await response.clone().json()) as TokenBody) : undefined;
+      const grant = body?.authorization_details?.[0]?.grant;
+      if (!grant) {
+        return response;
+      }
+      for (const row of grant.streams ?? []) {
+        (row as { required_fields?: string[] }).required_fields = ["id", "next_revision_field"];
+      }
+      return new Response(JSON.stringify(body), { status: 200, headers: response.headers });
+    },
+  };
+  assert.equal(legacyOutcomeName((await runLegacyFamilyCase(REVISED_REVIEW, { families: { authorization } })).outcome), "fail");
+});
+
+test("6.11-9 is Not verified without a declaration revision control", async () => {
+  const stand = createAuthorizationStandIn();
+  const { publishNextDeclaration: _omitted, ...controls } = stand.controls;
+  const result = await runLegacyFamilyCase(REVISED_REVIEW, { families: { authorization: { ...stand, controls } } });
+  assert.equal(legacyOutcomeName(result.outcome), "not-verified");
+});
+
 // ---- AS-36d: a supported processing permission is issued exactly as requested, or the request is refused.
 
 const processingCase = () => {
