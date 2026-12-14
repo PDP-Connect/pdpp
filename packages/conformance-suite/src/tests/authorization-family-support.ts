@@ -90,8 +90,11 @@ const AUTHORIZATION_ENTRY_RECORD_ID = "AS-1";
 
 /** A response must preserve the registered destination, including any pre-existing query fields. */
 function registeredCallback(location: string, redirectUri: string, response: Response): URL | undefined {
+  return registeredCallbackAt(location, redirectUri, response.url || authorizationUrls.get(response));
+}
+
+function registeredCallbackAt(location: string, redirectUri: string, responseUrl: string | undefined): URL | undefined {
   const expected = URL.parse(redirectUri);
-  const responseUrl = response.url || authorizationUrls.get(response);
   // A relative Location is relative to the replying endpoint, never to the registered client URI.
   const candidate = URL.parse(location, responseUrl);
   if (
@@ -116,17 +119,26 @@ function registeredCallback(location: string, redirectUri: string, response: Res
 }
 
 function redirectFacts(response: Response, client: AuthorizationFamily["client"]): string[] {
-  const location = response.headers.get("location");
+  return callbackFacts(response.headers.get("location"), client, response.url || authorizationUrls.get(response), "Location");
+}
+
+/** What a callback location says: where it points, and whether it carries a code or an error. `noun` names where the location was read. */
+function callbackFacts(
+  location: string | null,
+  client: AuthorizationFamily["client"],
+  base: string | undefined,
+  noun: "Location" | "redirect_uri"
+): string[] {
   if (location === null) {
-    return ["Location absent"];
+    return [`${noun} absent`];
   }
   try {
     const expected = new URL(client.redirectUri);
     const redirect = new URL(location, expected);
     if (redirect.protocol !== "http:" && redirect.protocol !== "https:") {
-      return ["non-HTTP Location"];
+      return [`non-HTTP ${noun}`];
     }
-    if (!registeredCallback(location, expected.href, response)) {
+    if (!registeredCallbackAt(location, expected.href, base)) {
       return ["non-callback redirect"];
     }
     return [
@@ -141,7 +153,7 @@ function redirectFacts(response: Response, client: AuthorizationFamily["client"]
         : []),
     ];
   } catch {
-    return ["unparseable Location"];
+    return [`unparseable ${noun}`];
   }
 }
 
@@ -168,6 +180,72 @@ async function jsonFacts(response: Response): Promise<string[]> {
   ];
 }
 
+/**
+ * The product's own answer to an owner's decision, as it was sent. In a deployment where the owner decides on a page the
+ * product serves, that answer is a reply the page's own request got (for Vana, Account's approve or deny route, a JSON
+ * body naming `redirect_uri`), not a redirect. The adapter hands the case a redirect to follow on to the app; this is
+ * the reply that redirect rests on, and the one a verdict cites.
+ */
+export interface OwnerDecisionReply {
+  /** The exchange as it happened: the method and route that answered. */
+  readonly source: string;
+  readonly status: number;
+  readonly body: string;
+  readonly contentType?: string;
+  /** The Location the product sent, when its reply was itself a redirect. */
+  readonly location?: string;
+}
+
+const ownerDecisionReplies = new WeakMap<Response, OwnerDecisionReply>();
+
+/**
+ * Tie the product's real reply to the response the adapter hands the case for an owner's decision. Evidence of that
+ * decision is read from the reply, never from the response the adapter handed on.
+ */
+export function keepOwnerDecisionReply(handoff: Response, reply: OwnerDecisionReply): Response {
+  ownerDecisionReplies.set(handoff, reply);
+  return handoff;
+}
+
+async function keptDecisionExchange(
+  handoff: Response,
+  kept: OwnerDecisionReply,
+  client: AuthorizationFamily["client"]
+): Promise<CapturedAuthorizationExchange> {
+  const replay = new Response([204, 205, 304].includes(kept.status) ? null : kept.body, {
+    status: kept.status,
+    headers: kept.contentType === undefined ? {} : { "content-type": kept.contentType },
+  });
+  const decoded = await jsonFacts(replay);
+  const parsed = object(await replay.clone().json().catch(() => undefined));
+  const redirectUri = typeof parsed?.redirect_uri === "string" ? parsed.redirect_uri : undefined;
+  const linked = kept.location ?? redirectUri;
+  const callback = linked === undefined ? [] : callbackFacts(linked, client, undefined, kept.location === undefined ? "redirect_uri" : "Location");
+  // The Location the case is handed must be the one the product's reply named, or the case follows something else.
+  const handed = handoff.headers.get("location");
+  const agrees = linked === undefined || handed === null || URL.parse(handed)?.href === URL.parse(linked)?.href;
+  const facts = [
+    `HTTP ${kept.status}`,
+    ...(redirectUri === undefined ? [] : ["redirect_uri member present"]),
+    ...callback,
+    ...(agrees ? [] : ["the redirect handed to the case differs from the one the reply named"]),
+    ...decoded,
+  ];
+  const redirected = isRedirectStatus(kept.status) || (kept.status >= 200 && kept.status < 300);
+  const decisive =
+    redirected && linked !== undefined
+      ? agrees &&
+        callback.includes("registered callback") &&
+        (callback.includes("callback code present") || callback.includes("callback error present"))
+      : !isRedirectStatus(kept.status) &&
+        kept.status >= 200 &&
+        kept.status < 500 &&
+        kept.status !== 408 &&
+        kept.status !== 429 &&
+        decoded.includes("error present");
+  return { source: kept.source, observation: facts.join("; "), unavailableEntry: false, decisive };
+}
+
 function observeExchange(
   response: Response,
   route: OAuthRoute,
@@ -179,6 +257,11 @@ function observeExchange(
   const exchange = played?.exchangeOf(response);
   if (exactRequest && route === "authorization" && method === "GET")
     realEntryExchanges.set(response, { request: exactRequest, response, played: exchange !== undefined });
+  const kept = route === "owner decision" ? ownerDecisionReplies.get(response) : undefined;
+  if (kept) {
+    exchanges.set(response, keptDecisionExchange(response, kept, client));
+    return response;
+  }
   const source = exchange ?? (method ? `OAuth ${route} endpoint (${method})` : "Authenticated owner decision response");
   const facts = [`HTTP ${response.status}`, ...redirectFacts(response, client)];
   const body = route === "owner decision" ? Promise.resolve([]) : jsonFacts(response);
