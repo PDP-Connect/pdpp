@@ -16,6 +16,7 @@ import type { AssertionOutcome } from "../report/result.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
 import { isConsentTimeValue } from "../source/consent-time.ts";
 import { CLIENT_ORDER_CASE } from "./resource-family-client-order.ts";
+import { isPerReplyIdHeader } from "./per-reply-headers.ts";
 import {
   rows as arrayRows,
   clientInstanceQuery,
@@ -1168,7 +1169,7 @@ const sameRefusal = defineCase("existing-and-invented-names-refused-alike", ["RS
     const varyingHeaders = new Set(["content-length", "date", "request-id", "x-envoy-upstream-service-time"]);
     const headers = Object.fromEntries(
       [...response.headers.entries()]
-        .filter(([name]) => !varyingHeaders.has(name.toLowerCase()))
+        .filter(([name]) => !(varyingHeaders.has(name.toLowerCase()) || isPerReplyIdHeader(name)))
         .map(([name, value]) => [name.toLowerCase(), value])
     );
     return { status: response.status, headers, body: { ...body, error } };
