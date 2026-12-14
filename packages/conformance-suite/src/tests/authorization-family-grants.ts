@@ -3646,6 +3646,16 @@ export const AUTHORIZATION_GRANT_CASES = [
         control.issued && Object.keys(control.grant).length > 0 ? control.grant : undefined
       );
     let result = compare();
+    // Vana as shipped gives no app a grant lifetime, so an app's grant has no expiry to compare. The same exchange as a
+    // client the operator gave a lifetime shows the expiry the product itself assigns. Only that second configuration
+    // decides these records, and the result says so.
+    let lifetimeNote = "";
+    const noExpiryShown = () => result.review === "not-applicable" || result.review === "unobserved";
+    if (noExpiryShown() && family.ownerExpiryChoice?.() === undefined && family.lifetimeClient) {
+      control = await exchangeGrant(family, detail, undefined, family.lifetimeClient);
+      result = compare();
+      lifetimeNote = " The ordinary client's grant has no expiry; this is a client with an operator-given grant lifetime.";
+    }
     if (result.review === "not-applicable") {
       const ownerExpiry = family.ownerExpiryChoice?.();
       if (ownerExpiry !== undefined) {
@@ -3687,13 +3697,13 @@ export const AUTHORIZATION_GRANT_CASES = [
         "6.16-21": verdict(
           "6.16-21",
           result.review,
-          "The final owner review shows the specified grant expiry.",
+          `The final owner review shows the specified grant expiry.${lifetimeNote}`,
           "The final owner review omitted a specified grant expiry or showed an invalid expiry."
         ),
         "6.16-13": verdict(
           "6.16-13",
           result.grant,
-          "The issued grant carries the same expiry instant as the final owner review.",
+          `The issued grant carries the same expiry instant as the final owner review.${lifetimeNote}`,
           "The issued grant omitted or changed the expiry shown in final owner review."
         ),
       },
