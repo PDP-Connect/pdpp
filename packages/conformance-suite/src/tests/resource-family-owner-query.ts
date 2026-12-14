@@ -687,8 +687,15 @@ const typedRange: Inspect = async (probe) => {
   }
 };
 
+/**
+ * The records an expanded has-many relation holds. Core fixes only that expansions appear under the parent's `expanded`
+ * key (Core 2224), not the value's shape, so both an array of records and a list envelope (`{ object: "list", data }`)
+ * are read.
+ */
+const expandedRows = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : rows(object(value).data));
+
 const expandedIds = (response: PdppResponse, parent: string, relation: string) =>
-  rows(object(rowWith(response, parent)?.expanded)[relation]).map((row) => object(row).id);
+  expandedRows(object(rowWith(response, parent)?.expanded)[relation]).map((row) => object(row).id);
 
 type ExpansionCheck = "structural" | "limit" | "instance" | "undeclared" | "scope";
 
@@ -735,10 +742,10 @@ function relationship(check: ExpansionCheck): Inspect {
           "a related witness visible directly in another instance",
           visible
         );
-        const expandedRows = rows(object(parentRow?.expanded)[many]).map(object);
+        const joinedRows = expandedRows(object(parentRow?.expanded)[many]).map(object);
         probe.decision(
           expanded,
-          expansionStaysInParentInstance(parentRow?.instance_id, expandedRows),
+          expansionStaysInParentInstance(parentRow?.instance_id, joinedRows),
           "an expansion confined to the parent record's instance"
         );
       } else {
