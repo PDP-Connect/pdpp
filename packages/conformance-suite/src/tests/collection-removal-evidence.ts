@@ -21,7 +21,6 @@ export const CAPTURED_MINIMUM_COLLECTION_CASE: FamilyCase<"authorization"> = {
 export const CAPTURED_OWNER_REMOVAL_CASE: FamilyCase<"resources"> = {
   caseId: "RS-20d/captured-owner-removal-reasons",
   family: "resources",
-  receiptOnly: true,
   requirements: requirementRecords(["RS-20d", "8.14-3"]),
   verdict: "per-record",
   run: (family) => Promise.resolve({ byRecord: judgeOwnerRemoval(family.reviewReceipts?.ownerRemoval) }),

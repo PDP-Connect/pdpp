@@ -3,9 +3,12 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { TargetAdapter } from "../src/harness/adapter.ts";
+import type { OwnerRemovalReceipt } from "../src/harness/collection-removal-receipts.ts";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import type { ResourcesFamily } from "../src/harness/families/resources.ts";
 import { runFamilyAssertions } from "../src/harness/runner.ts";
+import type { AssertionResult } from "../src/report/result.ts";
 import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 
 const sha = (digit: string) => digit.repeat(64);
@@ -118,13 +121,120 @@ function removal(cause: "deleted" | "left_query", selected = binding) {
 }
 const captured = { provenance: "independent-authorized-capture", deleted: removal("deleted"),
   leftQuery: removal("left_query") } as const;
-async function resourceOutcomes(receipt: unknown) {
-  const probe = FAMILY_CASES.resources?.find(({ caseId }) => caseId === "RS-20d/captured-owner-removal-reasons");
+const ownerRemovalCaseId = "RS-20d/captured-owner-removal-reasons";
+function ownerRemovalCase() {
+  const probe = FAMILY_CASES.resources?.find(({ caseId }) => caseId === ownerRemovalCaseId);
   assert.ok(probe);
-  const resources = { reviewReceipts: { ownerRemoval: receipt }, beforeCase: never } as unknown as ResourcesFamily;
-  return Object.fromEntries((await runFamilyAssertions(probe, { families: { resources }, disposableTarget }))
-    .map((row) => [row.caseId.split("@").at(-1) ?? row.caseId, row] as const));
+  return probe;
 }
+const receiptFamily = (receipt: unknown, beforeCase?: () => Promise<void>) =>
+  ({ reviewReceipts: { ownerRemoval: receipt }, beforeCase }) as unknown as ResourcesFamily;
+async function resourceOutcomes(receipt: unknown) {
+  const measured = receiptFamily(receipt);
+  return Object.fromEntries((await runFamilyAssertions(ownerRemovalCase(), {
+    families: { resources: measured },
+    disposableTarget: { matches: () => false, open: never },
+  })).map((row) => [row.caseId.split("@").at(-1) ?? row.caseId, row] as const));
+}
+
+const narrowing: NonNullable<OwnerRemovalReceipt["ownerQueryNarrowing"]> = {
+  ...clock("independent-owner-metadata", 6), provenance: "owner-stream-metadata-readback", rangeFilterFields: [],
+};
+const deletionWithNarrowing: OwnerRemovalReceipt = {
+  provenance: "independent-authorized-capture", deleted: captured.deleted, ownerQueryNarrowing: narrowing,
+};
+
+function assertPermanenceStillNeedsStatement(row: AssertionResult | undefined): void {
+  assert.ok(row?.outcome === "not-run");
+  assert.ok("observedPass" in row && row.observedPass === true);
+  assert.equal(row.reason.code, "input:statement-list");
+  assert.ok(row.evidence?.some(({ source }) => source === "Independent live-store readback"));
+}
+
+test("a passed deletion plus independent no-range metadata leaves only the left-query statement", async () => {
+  const rows = await resourceOutcomes(deletionWithNarrowing);
+  const owner = rows["RS-20d"];
+  assert.ok(owner?.outcome === "not-run");
+  assert.ok("observedPass" in owner && owner.observedPass === true);
+  assert.equal(owner.reason.code, "input:statement-list");
+  assert.match(owner.reason.text, /left_query/u);
+  assert.ok(owner.evidence?.some(({ source, observation }) =>
+    source === "Owner stream metadata readback" && /declared no range filter/u.test(observation)));
+  assertPermanenceStillNeedsStatement(rows["8.14-3"]);
+});
+
+test("range metadata only qualifies the exact complete deletion binding with its own later observation", async () => {
+  const gaps: readonly (readonly [string, Partial<typeof narrowing>])[] = [
+    ["range filter declared", { rangeFilterFields: ["fixture-time-field"] }],
+    ["before the deletion", { order: 0 }],
+    ["reused alias", { alias: captured.deleted.store.alias }],
+    ["another build", { build: "unrelated-build" }],
+    ["another source", { sourceDigest: sha("a") }],
+    ["another stream", { streamDigest: sha("a") }],
+    ["another owner scope", { ownerScopeDigest: sha("a") }],
+  ];
+  for (const [label, mismatch] of gaps) {
+    const rows = await resourceOutcomes({
+      ...deletionWithNarrowing, ownerQueryNarrowing: { ...narrowing, ...mismatch },
+    });
+    const owner = rows["RS-20d"];
+    assert.ok(owner?.outcome === "not-run", label);
+    assert.equal(owner.reason.code, "control:resources.reviewReceipts.ownerRemoval", label);
+    assert.notEqual("observedPass" in owner && owner.observedPass, true, label);
+    assertPermanenceStillNeedsStatement(rows["8.14-3"]);
+  }
+});
+
+test("no-range metadata cannot promote a contradicted deletion tombstone", async () => {
+  const deleted = captured.deleted;
+  const rows = await resourceOutcomes({
+    ...deletionWithNarrowing,
+    deleted: { ...deleted, tombstones: {
+      ...deleted.tombstones, rows: [{ ...deleted.tombstones.rows[0], removal: "left_query" }],
+    } },
+  });
+  const owner = rows["RS-20d"];
+  assert.ok(owner?.outcome === "fail");
+  assert.ok(owner.evidence?.some(({ source }) => source === "Ordinary owner tombstone readback"));
+  assertPermanenceStillNeedsStatement(rows["8.14-3"]);
+});
+
+test("owner removal uses the measured family without a match and only the disposable family with a match", async () => {
+  const events: string[] = [];
+  const measured = receiptFamily(captured, async () => { events.push("measured"); });
+  const disposable = receiptFamily(deletionWithNarrowing, async () => { events.push("disposable"); });
+  const probe = ownerRemovalCase();
+  const [measuredOwner] = await runFamilyAssertions(probe, {
+    families: { resources: measured },
+    disposableTarget: {
+      matches: (caseId) => { assert.equal(caseId, ownerRemovalCaseId); events.push("no-match"); return false; },
+      open: never,
+    },
+  });
+  assert.equal(measuredOwner?.outcome, "pass");
+  assert.deepEqual(events, ["no-match", "measured"]);
+  events.length = 0;
+  const [isolatedOwner] = await runFamilyAssertions(probe, {
+    families: { resources: measured },
+    disposableTarget: {
+      matches: (caseId) => { assert.equal(caseId, ownerRemovalCaseId); events.push("match"); return true; },
+      open: async (caseId) => {
+        assert.equal(caseId, ownerRemovalCaseId);
+        events.push("open");
+        return {
+          adapter: { families: { resources: disposable } } as unknown as TargetAdapter,
+          streams: [],
+          arrange: async () => { events.push("arrange"); return []; },
+          close: async () => { events.push("close"); },
+        };
+      },
+    },
+  });
+  assert.ok(isolatedOwner?.outcome === "not-run");
+  assert.ok("observedPass" in isolatedOwner && isolatedOwner.observedPass === true);
+  assert.equal(isolatedOwner.reason.code, "input:statement-list");
+  assert.deepEqual(events, ["match", "open", "arrange", "disposable", "close"]);
+});
 
 test("no saved owner removal receipt leaves each exact row without its required control", async () => {
   const rows = await resourceOutcomes(undefined);

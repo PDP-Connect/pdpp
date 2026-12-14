@@ -114,8 +114,9 @@ function refusesClientFanIn(capture: LookupOrderCapture): boolean {
   return (
     refusal !== undefined &&
     refusal.buildAlias === capture.buildAlias &&
-    Boolean(refusal.requestAlias) &&
-    Boolean(refusal.code) &&
+    typeof refusal.requestAlias === "string" && refusal.requestAlias.trim().length > 0 &&
+    typeof refusal.code === "string" && refusal.code.trim().length > 0 &&
+    Number.isInteger(refusal.status) &&
     refusal.status >= 400 &&
     refusal.status < 500
   );
@@ -155,7 +156,9 @@ export function judgeFirstLookupOrder(
   }
   // A client selector leg that cannot exist because the product refuses the two-handle grant it needs is not a gap.
   const waived = (category: LookupCategory) =>
-    category === "client-detail-missing-instance" && matchingLeg(capture, category) === undefined && refusesClientFanIn(capture);
+    category === "client-detail-missing-instance" &&
+    !capture.legs.some((leg) => leg?.category === category) &&
+    refusesClientFanIn(capture);
   const required = [...new Set(categories)].filter((category) => !waived(category));
   if (required.length === 0) {
     return { outcome: "not-run", reason: need };
