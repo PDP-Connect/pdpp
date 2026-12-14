@@ -2619,18 +2619,29 @@ export const AUTHORIZATION_GRANT_CASES = [
       streams: [{ ...plain, resources: [key], time_range: DATE_RANGE }],
     });
     let reviewedVersion: string | undefined;
-    const reviewAnswer = family.review;
-    const observedFamily = reviewAnswer
-      ? {
-          ...family,
-          review: async (...args: Parameters<typeof reviewAnswer>) => {
-            const captured = await withExchangeLog(() => reviewAnswer.call(family, ...args));
-            reviewedVersion = reviewedDeclarationRevision(captured.exchanges);
-            return captured.value;
-          },
-        }
-      : family;
-    const { grant, review, issued } = await decidingRun(() => issue(observedFamily, detail));
+    const attempt = async (as: AuthorizationFamily) => {
+      reviewedVersion = undefined;
+      const reviewAnswer = as.review;
+      const observedFamily = reviewAnswer
+        ? {
+            ...as,
+            review: async (...args: Parameters<typeof reviewAnswer>) => {
+              const captured = await withExchangeLog(() => reviewAnswer.call(as, ...args));
+              reviewedVersion = reviewedDeclarationRevision(captured.exchanges);
+              return captured.value;
+            },
+          }
+        : as;
+      return await decidingRun(() => issue(observedFamily, detail));
+    };
+    let { grant, review, issued } = await attempt(family);
+    let expiry = observeGrantExpiry(review.shown?.expiresAt, grant);
+    // An ordinary app is given no grant lifetime, so its review has no expiry to compare; the grant's expiry is then
+    // read from a client the operator gave a grant lifetime, as 6.16-21 does.
+    if (expiry.grant === "unobserved" && family.ownerExpiryChoice?.() === undefined && family.lifetimeClient) {
+      ({ grant, review, issued } = await attempt({ ...family, client: family.lifetimeClient }));
+      expiry = observeGrantExpiry(review.shown?.expiresAt, grant);
+    }
     if (reviewedVersion === undefined) {
       return {
         outcome: "not-run",
@@ -2644,7 +2655,6 @@ export const AUTHORIZATION_GRANT_CASES = [
       issued || undefined,
       reason.fixture("issued-grant-observation", "A completed exchange carrying the issued grant.")
     );
-    const expiry = observeGrantExpiry(review.shown?.expiresAt, grant);
     const row = stream(grant);
     const terms: Readonly<Record<string, boolean>> = {
       "source provenance": record(grant.source).id === record(detail.source).id,
