@@ -570,6 +570,13 @@ test("6.5-2: ui_locales support is the observed effect on the shown label, and d
   assert.equal(uiLocalesSupportedVerdict(honoured, "FR", []).outcome, "fail");
   assert.equal(uiLocalesSupportedVerdict(honoured, "FR", ["en", "fr"]).outcome, "fail");
   assert.equal(uiLocalesSupportedVerdict(honoured, "FR", ["es", "fr-FR"]).outcome, "pass");
+  // The label is a declaration display value; the list is of the AS's own interface (Core 1075), read from its page.
+  const englishPage = honoured.map((row) => ({ ...row, interfaceLanguage: "en" }));
+  assert.equal(uiLocalesSupportedVerdict(englishPage, "FR", ["en"]).outcome, "pass");
+  assert.equal(uiLocalesSupportedVerdict(englishPage, "FR", undefined).outcome, "fail");
+  assert.equal(uiLocalesSupportedVerdict(englishPage, "FR", ["fr"]).outcome, "fail");
+  const spanishPage = honoured.map((row) => ({ ...row, interfaceLanguage: "es" }));
+  assert.equal(uiLocalesSupportedVerdict(spanishPage, "FR", ["en"]).outcome, "fail");
   const ignored = [{ accepted: true, locale: "eo es-MX en-US", language: "es", shown: label("FR"), matched: false }];
   assert.equal(uiLocalesSupportedVerdict(ignored, "FR", undefined).outcome, "not-applicable");
   assert.equal(uiLocalesSupportedVerdict([], "FR", undefined).outcome, "not-run");
