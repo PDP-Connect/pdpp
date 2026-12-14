@@ -144,6 +144,11 @@ export function PdppConceptFooter() {
                     Is your app on PDPP?
                   </Link>
                 </div>
+                <div>
+                  <Link className={footerLinkClassName} href="/conformance">
+                    Test your implementation
+                  </Link>
+                </div>
               </div>
             </div>
           </div>

@@ -9,6 +9,8 @@ Run the source suite against an authorized deployment with synthetic or explicit
 
 ## Run it
 
+<!-- conformance-setup:source -->
+
 1. Prepare the deployment and owner credential. Use a test account with at least one full record in every stream. Obtain a source-scoped **owner** token through the deployment's normal flow. Export it as `PDPP_SOURCE_OWNER_TOKEN`.
 2. Save a local manifest like the one below. Set the digest to the SHA-256 of the exact, approved declaration file bytes and use the absolute URL for the deployment's advertised Core query base. Pin the manifest to the deployment revision you intend to test.
 3. Write the report to a local file.
@@ -47,6 +49,8 @@ Save the exact published declaration bytes as `declaration.json`. Put the SHA-25
 ```sh
 node --input-type=module -e 'import {createHash} from "node:crypto"; import {readFileSync} from "node:fs"; console.log(createHash("sha256").update(readFileSync(process.argv[1])).digest("hex"))' declaration.json
 ```
+
+<!-- /conformance-setup:source -->
 
 Open the JSON result in the conformance preview from the same suite revision. The Source card separates the declaration, endpoint inventory and full-record observations. For a repeat run, keep the original report and use a new output file. Compare the declaration and normalized manifest digests before deciding whether the observations describe the same fixture.
 
