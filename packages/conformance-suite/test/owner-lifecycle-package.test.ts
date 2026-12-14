@@ -52,6 +52,11 @@ for (const [fault, fails] of packageMutations) {
       );
       const main = await runFamilyAssertions(scenario, { families: { tokens } });
       assert.ok(main.every((item) => item.outcome === "not-applicable" && item.condition.coreLine === 2660));
+      // Each rests on the metadata reply that omits the package disconnect endpoint.
+      assert.ok(
+        main.every((item) => item.outcome === "not-applicable" && item.exchanges?.some(({ response }) => response.status === 200)),
+        JSON.stringify(main)
+      );
     }
   });
 }

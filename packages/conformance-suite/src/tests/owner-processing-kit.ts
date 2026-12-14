@@ -64,6 +64,8 @@ export function noProcessing(recordId: string, metadata: PdppResponse): Assertio
           "The issuer's RFC 8414 reply advertises no processing permissions. Core 1144 treats absence or an empty array as no support.",
       },
     ],
+    // The metadata reply itself, so the absence rests on the product's recorded answer.
+    exchanges: [metadata.evidence],
   };
 }
 

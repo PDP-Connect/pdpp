@@ -651,6 +651,8 @@ function refusedClientCondition(
         },
         { source: "Core 0.1", observation: exclusion },
       ],
+      // The two replies the absence rests on, so each cited status has its recorded exchange.
+      exchanges: [control.evidence, probe.evidence],
     };
   });
 }

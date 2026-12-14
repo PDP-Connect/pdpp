@@ -289,7 +289,9 @@ async function assessAdvertisedProfiles(
           condition: absent.condition,
           evidence: absent.evidence,
           recordEvidenceGap: `A deciding observation for the other records this case reports under; the absent advertisement answers only the condition of ${recordId}.`,
-        }
+        },
+        // The metadata reply the absence rests on, so the verdict cites the product's own answer.
+        [metadataResponse.evidence]
       );
     }
   }

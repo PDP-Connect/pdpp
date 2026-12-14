@@ -180,6 +180,9 @@ for (const [id, coreLine, prohibition] of [
     if (result.outcome === "not-applicable") {
       assert.equal(result.condition.coreLine, coreLine);
       assert.ok(result.evidence.some(({ observation }) => prohibition.test(observation)));
+      // The control read and the refused client request are the product replies the absence rests on.
+      const statuses = (result.exchanges ?? []).map(({ response }) => response.status);
+      assert.deepEqual(statuses, [200, 400], JSON.stringify(result.exchanges));
     }
 
     // A grant control that throws is the adapter's error, not a missing input.
