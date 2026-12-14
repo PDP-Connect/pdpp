@@ -10,10 +10,11 @@ import { judgeEvidenceProjection, type EvidenceProjectionReceipt } from "../harn
 import type { PdppResponse } from "../harness/http.ts";
 import { errorBody, isNonDecision, requestCore, requestCoreBytes } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
-import { fail, inconclusive, notRun, pass, suiteError } from "../harness/runner.ts";
+import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
 import { cannotDecideFromWire } from "../harness/verdict-policy.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import { requirementRecord } from "../requirements/records/index.ts";
 
 type JsonObject = Record<string, unknown>;
 
@@ -99,6 +100,33 @@ export function evidenceFault(record: JsonObject): string | undefined {
 export const deliversEvidenceItem = (row: Readonly<Record<string, unknown>>): boolean =>
   Object.hasOwn(row, "evidence") && !(Array.isArray(row.evidence) && row.evidence.length === 0);
 
+/**
+ * Core 416 lets a served record carry an `evidence` member, and the item rules below bind an item that is delivered. When
+ * every client list and detail read this run decoded carried no item (an empty array reads as none), the condition did
+ * not arise in the sampled replies: Not applicable, citing those reads. It says nothing about records the run did not
+ * read, so any delivered item, or a read that did not decide, leaves the rule to be measured.
+ */
+function evidenceNotInSample(recordId: string, exchanges: readonly Evidence[]): CaseVerdict {
+  const { trigger } = requirementRecord(recordId);
+  if (trigger.kind === "unconditional") {
+    throw new Error(`${recordId} binds every record, so a record without evidence cannot make it Not applicable.`);
+  }
+  return notApplicable(
+    "The condition did not arise in the sampled replies: no sampled record carried an evidence item.",
+    {
+      condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+      evidence: [
+        {
+          source: "Sampled client list and detail reads",
+          observation:
+            "The decoded list read and the single-record read carried no evidence item (an empty array reads as none, Core 416), so no item was delivered in the sample.",
+        },
+      ],
+    },
+    exchanges
+  );
+}
+
 /** Observe item-local rules without awarding profile validation from the served JSON shape. */
 function evidenceMemberResult(
   overall: CaseVerdict,
@@ -147,7 +175,11 @@ function evidenceMemberResult(
         return [data ? judgeEvidenceProjection(index === records.length - 1 ? "detail" : "list", record, data, receipts) : "not-run"];
       })
     : [];
-  const decided = (available: boolean, violated: boolean, missing: string, failure: string) => {
+  const noneDelivered = readsDecided && !records.some(deliversEvidenceItem);
+  const decided = (available: boolean, violated: boolean, missing: string, failure: string, recordId: string) => {
+    if (noneDelivered) {
+      return evidenceNotInSample(recordId, exchanges);
+    }
     if (!available) {
       return notRun(reason.fixture("evidence-record", missing), exchanges);
     }
@@ -160,21 +192,26 @@ function evidenceMemberResult(
         ids.length > 0,
         ids.some((id) => URI_SCHEME.test(id)),
         "A delivered evidence item with its optional identifier present.",
-        "An evidence item used an absolute URI identifier."
+        "An evidence item used an absolute URI identifier.",
+        "4.7-2"
       ),
       "4.7-4": decided(
         allClaims.length > 0,
         allClaims.some((claim) => Object.keys(claim).some((key) => !EVIDENCE_MEMBERS.has(key))),
         "A delivered evidence item to inspect for added top-level members.",
-        "The resource server delivered an evidence item with an added top-level member."
+        "The resource server delivered an evidence item with an added top-level member.",
+        "4.7-4"
       ),
       "4.7-11": decided(
         local.length > 0,
         local.some((present) => !present),
         "A delivered evidence item with a local reference.",
-        "A delivered local reference did not resolve within its own evidence array."
+        "A delivered local reference did not resolve within its own evidence array.",
+        "4.7-11"
       ),
-      "4.7-24": leakedCoveredField || decisions.includes("fail")
+      "4.7-24": noneDelivered
+        ? evidenceNotInSample("4.7-24", exchanges)
+        : leakedCoveredField || decisions.includes("fail")
         ? fail("Delivered evidence disclosed data outside the served projection.", exchanges)
         : decisions.length > 0 && decisions.every((result) => result === "pass")
           ? pass(exchanges)
