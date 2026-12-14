@@ -8,6 +8,7 @@ import { isCoreRole, SPEC_SOURCE } from "../requirements/catalog.ts";
 import { inapplicabilityProblem } from "../requirements/declared-outcomes.ts";
 import { clauseById } from "../requirements/matrix.ts";
 import { sourceDeclarationSlotReason } from "../source/family-statements.ts";
+import { registeredFamilyCases } from "../tests/family-registry.ts";
 import type { AttestationContext, AttestedStatement } from "./attestation.ts";
 import { isStatementResidueOnly, screenAttestations, statementSha256, subjectSha256 } from "./attestation.ts";
 import type { AssessmentPlan, PlannedRecord } from "./plan.ts";
@@ -847,7 +848,14 @@ export function assessAdmissions(
   const roles: readonly ClauseRole[] = intake.roles;
   const plan =
     options.plan ??
-    buildAssessmentPlan({ roles, artifacts: roles.includes("source-declaration") ? ["source-declaration"] : [] });
+    buildAssessmentPlan({
+      roles,
+      artifacts: roles.includes("source-declaration") ? ["source-declaration"] : [],
+      // A confirmation-only case is in the plan when the report carries a result for it.
+      cases: registeredFamilyCases(
+        new Set([...report.required, ...report.should, ...report.may].map(({ caseId }) => caseId))
+      ),
+    });
   const byCase = indexedAssertions(report);
   const screened = screenedSlots(report, intake, options);
   const actualReportSha256 =
