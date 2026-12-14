@@ -31,10 +31,11 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "The PDP-Connect Contributors"
 SPDX-License-Identifier = "CC0-1.0"
 
-# The Community Specification Governance Policy is copied unchanged from the
-# Joint Development Foundation's template; the copyright is theirs.
+# The Community Specification Governance and Contribution Policies are copied
+# unchanged from the Joint Development Foundation's template; the copyright is
+# theirs.
 [[annotations]]
-path = "community-specification/05-governance.md"
+path = ["community-specification/05-governance.md", "community-specification/06-contributing.md"]
 precedence = "override"
 SPDX-FileCopyrightText = "2020 Joint Development Foundation"
 SPDX-License-Identifier = "CC-BY-4.0"

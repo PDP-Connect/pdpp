@@ -148,5 +148,5 @@ Third-party files carrying their own file-local license notice are governed by
 that notice.
 
 The specification is developed through the Community Specification process.
-Its scope, notices, and governance policy are in
+Its scope, notices, governance policy, and contribution policy are in
 [`community-specification/`](community-specification/).

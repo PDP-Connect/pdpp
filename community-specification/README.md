@@ -12,9 +12,12 @@ file names and numbers follow the upstream template.
 | [`03-notices.md`](03-notices.md) | Code of Conduct contacts, license acceptances, withdrawals, and patent exclusion notices. |
 | [`04-license.md`](04-license.md) | Which license covers specification text, source code, and documentation. |
 | [`05-governance.md`](05-governance.md) | The Community Specification Governance Policy 1.0: roles, consensus, appeals, and due process. |
+| [`06-contributing.md`](06-contributing.md) | The Community Specification Contribution Policy 1.0: issues, pull requests, review, and merge. |
 
-`05-governance.md` is copied unchanged from the upstream template. The other
-files are filled in for PDPP.
+`05-governance.md` and `06-contributing.md` are copied unchanged from the
+upstream template. The other files are filled in for PDPP. The license text
+itself is in [`LICENSE-specs`](../LICENSE-specs), and the Code of Conduct is
+[`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md).
 
 ## How the roles map to this repository
 
@@ -29,5 +32,7 @@ files are filled in for PDPP.
 - [`GOVERNANCE.md`](../GOVERNANCE.md) governs the PDP-Connect programme around
   the specification, not the protocol itself. It states that approved
   specification text is published through the Community Specification process.
-- [`CONTRIBUTING.md`](../CONTRIBUTING.md) gives the contribution workflow and
-  the Developer Certificate of Origin sign-off that every commit carries.
+- [`CONTRIBUTING.md`](../CONTRIBUTING.md) is this repository's additional
+  contribution policy, which `06-contributing.md` allows a Working Group to
+  adopt. It gives the spec-first workflow, test expectations, and the Developer
+  Certificate of Origin sign-off that every commit carries.

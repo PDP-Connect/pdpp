@@ -40,4 +40,16 @@ The Scope does not include:
 - The PDP-Connect programme governance, membership, and conformance assessment
   described in [`GOVERNANCE.md`](../GOVERNANCE.md).
 
+## Deliverables
+
+- The PDPP Core specification ([`spec-core.md`](../spec-core.md)).
+- Extension profiles of Core, currently the PDPP Access Extension
+  ([`spec-access-extension.md`](../spec-access-extension.md)) and the PDPP MCP
+  Profile ([`spec-mcp-profile.md`](../spec-mcp-profile.md)).
+- Informative documents that explain or illustrate these specifications. Each
+  root `spec-*.md` file states its status in its header.
+
+Meetings, the mailing list, and other channels are listed under "Participate"
+in the repository [`README.md`](../README.md#participate).
+
 Any changes of Scope are not retroactive.
