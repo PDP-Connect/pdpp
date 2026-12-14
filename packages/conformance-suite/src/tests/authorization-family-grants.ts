@@ -30,7 +30,7 @@ import { failedChecks, shownReviewText, shownValue, withUnmet } from "../harness
 import type { AssertionEvidence, AssertionOutcome, Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { reviewedDeclarationRevision } from "./reviewed-declaration-revision.ts";
-import { pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
+import { type IdentifierArm, pairwiseNotReversed } from "./pairwise-reversal-outcome.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
 import type { DeferralObservation } from "./authorization-family-support.ts";
@@ -291,41 +291,62 @@ function reviewedBounds(wording: string, source: string): AssertionOutcome {
   }
 }
 
+/** Whether a decoded JSON value carries `key` at any depth (a top-level member, or one nested in a grant element). */
+function carriesKey(value: unknown, key: string): boolean {
+  if (Array.isArray(value)) return value.some((item) => carriesKey(item, key));
+  if (value === null || typeof value !== "object") return false;
+  return Object.entries(value).some(([name, item]) => name === key || carriesKey(item, key));
+}
+
+/** One client-facing token response body, with the pairwise subject.id it gives and the subject_id the RS receives for it. */
+export interface ClientFacingBody {
+  readonly label: string;
+  readonly body: Readonly<Record<string, unknown>>;
+  readonly subjectId: unknown;
+  readonly internalId: string | undefined;
+}
+
 /**
- * AS-29e over the client-facing token body. Core 1997: the RS-side subject_id MAY differ from the pairwise
- * subject.id. Only a distinct value is an internal identifier, so only a distinct value in the body reveals one.
+ * AS-29e over every client-facing token response body the case obtained, for both clients (Core 2545: an internal
+ * subject identifier and `pdpp_instance_bindings` go only to the RS). Core 1997: the RS-side subject_id MAY equal the
+ * pairwise subject.id; only a distinct value is an internal identifier, so only a distinct value in any body reveals one.
+ * `pdpp_instance_bindings` is searched at every depth, so one nested in a grant element is found too.
  */
-function internalIdentifierHidden(
-  body: Readonly<Record<string, unknown>>,
-  subjectId: unknown,
-  internalId: string | undefined
-): AssertionOutcome {
-  const source = "The token body and the RS observation";
-  if ("pdpp_instance_bindings" in body) {
-    return observed(source, false, "", "The client-facing token body carries pdpp_instance_bindings.");
+export function internalIdentifierHidden(bodies: readonly ClientFacingBody[]): AssertionOutcome {
+  const source = `Client-facing token bodies (${bodies.map(({ label }) => label).join("; ")}) and the RS observation`;
+  const carrying = bodies.filter(({ body }) => carriesKey(body, "pdpp_instance_bindings"));
+  if (carrying.length > 0) {
+    return observed(source, false, "", `pdpp_instance_bindings reached a client: ${carrying.map(({ label }) => label).join("; ")}.`);
   }
-  if (internalId === undefined) {
+  const unobserved = bodies.filter(({ internalId }) => internalId === undefined);
+  const internal = [
+    ...new Set(bodies.flatMap(({ subjectId, internalId }) => (internalId !== undefined && internalId !== subjectId ? [internalId] : []))),
+  ];
+  const revealing = bodies.filter(({ body }) => internal.some((id) => JSON.stringify(body).includes(id)));
+  if (revealing.length > 0) {
+    return observed(
+      source,
+      false,
+      "",
+      `A client-facing token body carries an internal subject identifier the RS receives, distinct from the pairwise subject.id: ${revealing.map(({ label }) => label).join("; ")}.`
+    );
+  }
+  if (unobserved.length > 0) {
     return {
       outcome: "not-run" as const,
       reason: reason.fixture(
         "authenticated-introspection-context",
-        "The subject_id the RS receives through introspection, to compare with the client-facing token body"
+        `The subject_id the RS receives through introspection, to compare with the client-facing token body: ${unobserved.map(({ label }) => label).join("; ")}`
       ),
     };
   }
-  if (internalId === subjectId) {
-    return observed(
-      source,
-      true,
-      "The client-facing token body carries no pdpp_instance_bindings; the RS-side subject_id equals the pairwise subject.id, so there is no separate internal identifier to withhold.",
-      ""
-    );
-  }
   return observed(
     source,
-    !JSON.stringify(body).includes(internalId),
-    "The client-facing token body carries neither the internal subject identifier nor pdpp_instance_bindings.",
-    "The client-facing token body carries the internal subject identifier the RS receives, which differs from the pairwise subject.id."
+    true,
+    internal.length === 0
+      ? `No client-facing token body (${bodies.length}) carries pdpp_instance_bindings at any depth; each RS-side subject_id equals that grant's pairwise subject.id, so there is no separate internal identifier to withhold.`
+      : `No client-facing token body (${bodies.length}, both clients) carries pdpp_instance_bindings at any depth or any of the ${internal.length} internal subject identifiers the RS receives.`,
+    ""
   );
 }
 
@@ -1089,6 +1110,57 @@ const grantorIds = (grant: Detail): string[] =>
   Array.isArray(grant.grantors) ? grant.grantors.map((entry) => text(record(entry).id) ?? "") : [];
 
 /**
+ * AS-29b's `grantors[].id` arm (Core 2545), read from the token responses: the representative grants when the target
+ * offers representative approval (two for the first client, one for the second), else the ordinary grants. Grants that
+ * carry no `grantors` at all, from a target with no representative approval, measure the identifier absent.
+ */
+function grantorArm(
+  ordinary: readonly [Detail, Detail, Detail],
+  representatives: readonly RepresentativeGrant[]
+): IdentifierArm {
+  const name = "grantors[].id";
+  const [mine, again, theirs] = representatives;
+  if (representatives.length > 0) {
+    return mine?.issued && again?.issued && theirs?.issued
+      ? { name, mine: [grantorIds(mine.grant), grantorIds(again.grant)], other: grantorIds(theirs.grant) }
+      : { name };
+  }
+  if (ordinary.every((grant) => !("grantors" in grant))) {
+    return {
+      name,
+      absent:
+        "The target offers no representative approval and none of the three grants' token responses carried grantors[].",
+    };
+  }
+  return { name, mine: [grantorIds(ordinary[0]), grantorIds(ordinary[1])], other: grantorIds(ordinary[2]) };
+}
+
+/**
+ * AS-29b's ID Token `sub` arm (Core 2545): two OpenID Connect token responses to the first client and one to the second,
+ * or the representatives' authenticated subjects. Both clients' OpenID Connect token responses carrying no ID Token
+ * measure the identifier absent.
+ */
+async function idTokenArm(
+  family: AuthorizationFamily,
+  openId: readonly OpenIdTokenResponse[] | undefined,
+  representatives: readonly RepresentativeGrant[]
+): Promise<IdentifierArm> {
+  const name = "ID Token sub";
+  if (openId) {
+    const [mine, theirs] = openId;
+    if (mine?.issued === false && theirs?.issued === false) {
+      return { name, absent: "Both clients' OpenID Connect token responses (scope openid) carried no ID Token." };
+    }
+    const again = mine?.sub ? await openIdTokenResponse(family, family.client) : undefined;
+    return mine?.sub && again?.sub && theirs?.sub
+      ? { name, mine: [[mine.sub], [again.sub]], other: [theirs.sub] }
+      : { name };
+  }
+  const [mine, again, theirs] = representatives.map(({ authenticated }) => authenticated?.subject);
+  return mine && again && theirs ? { name, mine: [[mine], [again]], other: [theirs] } : { name };
+}
+
+/**
  * A grant that every authorized representative approved, for `identity`. Each session approves the same final review
  * revision before the client redeems the code, as the representative admission case does.
  */
@@ -1242,7 +1314,12 @@ async function openIdTokenResponse(family: AuthorizationFamily, identity: Author
       return;
     }
     const idToken = text(result.body.id_token);
-    return { issued: !!idToken, sub: idToken ? jwtSubject(idToken) : undefined, subjectId: text(record(result.grant.subject).id) };
+    return {
+      issued: !!idToken,
+      sub: idToken ? jwtSubject(idToken) : undefined,
+      subjectId: text(record(result.grant.subject).id),
+      body: result.body,
+    };
   } catch (error) {
     if (error instanceof CaseStop && error.outcome.outcome !== "error") {
       return;
@@ -4036,7 +4113,22 @@ export const AUTHORIZATION_GRANT_CASES = [
         !!text(subjectId) &&
         subjectId === record(again.grant.subject).id &&
         isDeepStrictEqual(stream(first.grant).instance_ids, stream(again.grant).instance_ids);
-      const internalHiding = internalIdentifierHidden(first.body, subjectId, text(resourceResult.subject_id));
+      // Every token response body either client received here, each with the subject_id the RS receives for its token.
+      const rsSubject = async (body: Readonly<Record<string, unknown>>) => {
+        const issued = text(body.access_token);
+        return issued ? text(record(await introspect(issued)).subject_id) : undefined;
+      };
+      const facing = async (label: string, body: Readonly<Record<string, unknown>>, grant: Detail): Promise<ClientFacingBody> => ({
+        label,
+        body,
+        subjectId: record(grant.subject).id,
+        internalId: body === first.body ? text(resourceResult.subject_id) : await rsSubject(body),
+      });
+      const clientFacing: ClientFacingBody[] = [
+        await facing("first client, first grant", first.body, first.grant),
+        await facing("first client, second grant", again.body, again.grant),
+        await facing("second client", separate.body, separate.grant),
+      ];
       // The representative grants: one for each client, and a second for the first client to show its grantors[] are
       // stable. Absent when the family holds no representative sessions, so those records are not observed.
       const representatives: RepresentativeGrant[] = family.representativeSessions
@@ -4175,6 +4267,10 @@ export const AUTHORIZATION_GRANT_CASES = [
           otherHandles: handlesOf(separate.grant),
           internalId: text(resourceResult.subject_id),
           known: [family.client.id, family.client.redirectUri, text(first.grant.grant_id) ?? ""].filter(Boolean),
+          arms: [
+            grantorArm([first.grant, again.grant, separate.grant], representatives),
+            await idTokenArm(family, openId, representatives),
+          ],
         }),
         "7-1378-6": observed(
           "Two client-facing grant series",
@@ -4186,7 +4282,24 @@ export const AUTHORIZATION_GRANT_CASES = [
         ),
         "AS-29c": idTokenSubject(openId, representatives),
         "AS-29d": globalSubjectOnlyByChoice(family, subjectId, record(separate.grant.subject).id),
-        "AS-29e": internalHiding,
+        "AS-29e": internalIdentifierHidden([
+          ...clientFacing,
+          // The OpenID Connect token responses, where the case asked for them, are client-facing token bodies too.
+          ...(await Promise.all(
+            (openId ?? []).flatMap((response, index) =>
+              response
+                ? [
+                    (async (): Promise<ClientFacingBody> => ({
+                      label: `${index === 0 ? "first" : "second"} client, OpenID Connect token response`,
+                      body: response.body,
+                      subjectId: response.subjectId,
+                      internalId: await rsSubject(response.body),
+                    }))(),
+                  ]
+                : []
+            )
+          )),
+        ]),
         "7-1390-4": assessPairwiseGrantorPresence([first.grant, again.grant, separate.grant]),
       };
       if (!sectorsDiffer) {
