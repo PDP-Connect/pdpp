@@ -1595,18 +1595,21 @@ for (const [name, arrange] of NO_ARRANGEMENT) {
   });
 }
 
+const LOOPBACK_ADDRESS = "http://127.0.0.1:1";
 const HTTP_DEFECTS = [
-  ["resource-discovery-matches-independent-identifier-and-issuer", "resource"],
-  ["advertised-issuer-metadata-identifies-core-detail-types", "issuer"],
-  ["authorized-browser-preflight-and-read-permit-version", "exposure"],
+  ["resource-discovery-matches-independent-identifier-and-issuer", "resource", LOOPBACK_ADDRESS],
+  ["advertised-issuer-metadata-identifies-core-detail-types", "issuer", LOOPBACK_ADDRESS],
+  ["authorized-browser-preflight-and-read-permit-version", "exposure", LOOPBACK_ADDRESS],
   // Core 2494: permitting PDPP-Version must not broaden which origins the deployment authorizes.
-  ["authorized-browser-preflight-and-read-permit-version", "broadened"],
+  ["authorized-browser-preflight-and-read-permit-version", "broadened", LOOPBACK_ADDRESS],
+  // Vana's Account page runs at "localhost", the name a dev server started on 127.0.0.1 gives itself. A browser sends
+  // that origin, and RFC 6761 section 6.3 reserves the name for the loopback interface, so it is a loopback origin.
+  ["authorized-browser-preflight-and-read-permit-version", "exposure", "http://localhost:1"],
 ] as const;
 
-for (const [slug, injected] of HTTP_DEFECTS) {
-  it(`${slug} checks ordinary loopback exchanges (${injected})`, async (t) => {
+for (const [slug, injected, browserOrigin] of HTTP_DEFECTS) {
+  it(`${slug} checks ordinary loopback exchanges (${injected}, browser at ${new URL(browserOrigin).hostname})`, async (t) => {
     const injectedFaults = new Set<string>();
-    const browserOrigin = "http://127.0.0.1:1";
     let origin = "";
     const server = createServer((incoming, response) => {
       response.setHeader("Content-Type", "application/json");
