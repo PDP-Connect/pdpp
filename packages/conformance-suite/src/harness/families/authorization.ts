@@ -8,6 +8,7 @@ import type { MinimumCollectionCapture, MinimumCollectionReceipt } from "../coll
 import type { ConformanceFamily, FamilyControls, StandInFamily } from "../family.ts";
 import type { PairwiseEntityTable } from "../pairwise-entity-table.ts";
 import type { SentParameters } from "../product-answer.ts";
+import type { RealClientEntryCapture } from "../real-client-entry.ts";
 import type { GrantorBinding } from "../representative-approval.ts";
 import type { ConsentBindingReceipt, ExpectedTerms } from "../retained-consent-binding.ts";
 import type {
@@ -440,6 +441,8 @@ export interface AuthorizationFamily extends ConformanceFamily<"authorization", 
      */
     readonly sentParameters?: (response: Response) => SentParameters | undefined;
   };
+  /** Independent signed-out client-wire intake for the exact original response, not a new probe or played step. */
+  readonly realClientEntry?: (response: Response) => Promise<readonly RealClientEntryCapture[] | null>;
   readonly privacyReport?: () => Promise<readonly AuthorizationPrivacyFinding[]>;
   readonly privacyStatusChannels?: AuthorizationPrivacyStatusInventory;
   /**

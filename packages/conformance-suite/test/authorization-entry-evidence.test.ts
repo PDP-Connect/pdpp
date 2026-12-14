@@ -9,6 +9,12 @@ import {
   type AuthorizationEntryInventory,
   summarizeSyntheticAuthorizationEntries,
 } from "../src/harness/authorization-entry-evidence.ts";
+import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
+import { clientEntryExpected, entryParametersSha256, judgeRealClientEntry } from "../src/harness/real-client-entry.ts";
+import type { ClientEntryExpected, RealClientEntryCapture } from "../src/harness/real-client-entry.ts";
+import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
+import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const release = "fictional-suite-release";
 const entries = [
@@ -140,4 +146,104 @@ test("an independently named route with repeated identity is not an exhaustive i
   assert.equal(result.status, "open");
   assert.equal(result.reason, "invalid-inventory");
   assert.deepEqual(result.entries, []);
+});
+
+
+const wireRequest = new Request("https://fixture.invalid/entry?fixture=b&sample=two&sample=one", { redirect: "manual" });
+const fixtureContinuation = entryParametersSha256(new URLSearchParams("sample=two&sample=one&fixture=b"));
+
+function fictionalEntry(expect: ClientEntryExpected, surface: RealClientEntryCapture["surface"]): RealClientEntryCapture {
+  return {
+    provenance: "independent-signed-out-client-entry", method: "GET", requestSha256: expect.requestSha256,
+    status: expect.status, responseSha256: expect.responseSha256, locationSha256: expect.locationSha256,
+    surface, parametersExposure: "none", dataExposure: "none",
+    continuation: { mode: "retained-reference", parametersSha256: fixtureContinuation },
+  };
+}
+
+test("a separately observed ordinary sign-in redirect or authorization page can qualify", async () => {
+  const redirect = new Response(null, { status: 302, headers: { location: "/fixture-sign-in" } });
+  const redirected = await clientEntryExpected(wireRequest, redirect);
+  assert.ok(redirected);
+  const entered = fictionalEntry(redirected, "sign-in-redirect");
+  assert.equal(judgeRealClientEntry(redirected, [entered]), "qualified");
+  assert.equal(judgeRealClientEntry(redirected, [{ ...entered, continuation: null }]), "incomplete");
+  const page = new Response("<main>Fictional authorization page</main>", { headers: { "content-type": "text/html" } });
+  const rendered = await clientEntryExpected(wireRequest, page);
+  assert.ok(rendered);
+  const observed = fictionalEntry(rendered, "authorization-page");
+  assert.equal(judgeRealClientEntry(rendered, [observed]), "qualified");
+  assert.equal(judgeRealClientEntry(rendered, [{ ...observed, surface: "unrecognized" }]), "incomplete");
+  assert.equal(judgeRealClientEntry(rendered, [{ ...observed, parametersExposure: "unobserved" }]), "incomplete");
+  assert.equal(await page.text(), "<main>Fictional authorization page</main>", "only the clone was read");
+});
+
+test("absent, unrelated, ambiguous, or changed response rows cannot qualify an exact GET", async () => {
+  const response = new Response(null, { status: 302, headers: { location: "/fixture-sign-in" } });
+  const expected = await clientEntryExpected(wireRequest, response);
+  assert.ok(expected);
+  const match = fictionalEntry(expected, "sign-in-redirect");
+  const unrelated = { ...match, requestSha256: "a".repeat(64) };
+  assert.equal(judgeRealClientEntry(expected, null), "unjoined");
+  assert.equal(judgeRealClientEntry(expected, [unrelated]), "unjoined");
+  assert.equal(judgeRealClientEntry(expected, [unrelated, match]), "qualified");
+  assert.equal(judgeRealClientEntry(expected, [match, match]), "ambiguous");
+  assert.equal(judgeRealClientEntry(expected, [{ ...match, responseSha256: "b".repeat(64) }]), "unjoined");
+  assert.equal(judgeRealClientEntry(expected, [{ ...match, locationSha256: null }]), "unjoined");
+  assert.equal(await clientEntryExpected(new Request(wireRequest.url, { method: "POST", redirect: "manual" }), response), null);
+  assert.equal(await clientEntryExpected(wireRequest, new Response("x".repeat(256 * 1024 + 1))), null);
+});
+
+test("only a bound entry 5xx, data disclosure, parameter disclosure or changed continuation decides adversely", async () => {
+  const failed = await clientEntryExpected(wireRequest, new Response(null, { status: 502 }));
+  assert.ok(failed);
+  const errorEntry = fictionalEntry(failed, "unrecognized");
+  assert.equal(judgeRealClientEntry(failed, [{ ...errorEntry, parametersExposure: "unobserved",
+    dataExposure: "unobserved", continuation: null }]), "entry-error");
+  assert.equal(judgeRealClientEntry(failed, []), "unjoined");
+  const redirected = await clientEntryExpected(wireRequest, new Response(null, { status: 302, headers: { location: "/fixture-sign-in" } }));
+  assert.ok(redirected);
+  const entered = fictionalEntry(redirected, "sign-in-redirect");
+  assert.equal(judgeRealClientEntry(redirected, [{ ...entered, dataExposure: "present" }]), "data-exposed");
+  assert.equal(judgeRealClientEntry(redirected, [{ ...entered, parametersExposure: "present" }]), "parameters-exposed");
+  assert.equal(judgeRealClientEntry(redirected, [{ ...entered, continuation: { mode: "next-hop",
+    parametersSha256: entryParametersSha256(new URLSearchParams("fixture=b&sample=one&sample=two")) } }]), "parameters-replaced");
+});
+
+test("the opt-in case reads only the original direct control and never substitutes for 8.4-3", async () => {
+  const picked = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-rar-envelope"));
+  assert.ok(picked);
+  for (const mode of ["unplayed", "played", "absent"] as const) {
+    const standIn = createAuthorizationStandIn(undefined, { pushedRequests: false });
+    const requests = new WeakMap<Response, Request>();
+    let reads = 0;
+    const family: AuthorizationFamily = {
+      ...standIn,
+      async request(request) {
+        const response = await standIn.request(request);
+        if (request.method === "GET" && request.url !== standIn.metadataUrl) requests.set(response, request);
+        return response;
+      },
+      ...(mode === "played" ? { playedEntry: {
+        exchangeOf: (response: Response) => requests.has(response) ? "Fictional played step" : undefined,
+        missing: "The actual signed-out client entry",
+      } } : {}),
+      async realClientEntry(response) {
+        reads++;
+        const sent = requests.get(response);
+        assert.ok(sent, "only the original response from the ordinary simulated GET is eligible");
+        if (mode === "absent") return null;
+        const expected = await clientEntryExpected(sent, response);
+        assert.ok(expected);
+        return [{ ...fictionalEntry(expected, "sign-in-redirect"), continuation: {
+          mode: "next-hop", parametersSha256: expected.parametersSha256,
+        } }];
+      },
+    };
+    const result: Awaited<ReturnType<typeof runLegacyFamilyAssertions>> = await runLegacyFamilyAssertions(picked, { families: { ["authorization"]: family } });
+    const expected = mode === "unplayed" ? ("pass") : ("not-verified");
+    assert.equal(result.find(({ caseId }) => caseId.endsWith("@AS-1"))?.outcome, expected);
+    assert.equal(result.find(({ caseId }) => caseId.endsWith("@8.4-3"))?.outcome, "pass");
+    assert.equal(reads, mode === "played" ? 0 : 1);
+  }
 });

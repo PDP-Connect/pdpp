@@ -17,6 +17,7 @@ import type {
 } from "../harness/families/authorization.ts";
 import type { AnswerAttributionReceipt, SentParameters } from "../harness/product-answer.ts";
 import { isProductAnswerNonDecision, ProductAnswer } from "../harness/product-answer.ts";
+import { clientEntryExpected, judgeRealClientEntry } from "../harness/real-client-entry.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { DeclarationAcceptance } from "../harness/selection-fixture.ts";
 import {
@@ -172,9 +173,12 @@ function observeExchange(
   route: OAuthRoute,
   method: "GET" | "POST" | undefined,
   client: AuthorizationFamily["client"],
-  played?: AuthorizationFamily["playedEntry"]
+  played?: AuthorizationFamily["playedEntry"],
+  exactRequest?: Request,
 ): Response {
   const exchange = played?.exchangeOf(response);
+  if (exactRequest && route === "authorization" && method === "GET" && exchange === undefined)
+    realEntryExchanges.set(response, { request: exactRequest, response });
   const source = exchange ?? (method ? `OAuth ${route} endpoint (${method})` : "Authenticated owner decision response");
   const facts = [`HTTP ${response.status}`, ...redirectFacts(response, client)];
   const body = route === "owner decision" ? Promise.resolve([]) : jsonFacts(response);
@@ -203,6 +207,40 @@ function observeExchange(
     }))
   );
   return response;
+}
+
+
+/** For the opt-in AS-1 check only: the normal direct request we already made, and that same unplayed response. */
+const realEntryExchanges = new WeakMap<Response, { readonly request: Request; readonly response: Response }>();
+
+async function realClientEntryOutcome(
+  family: AuthorizationFamily,
+  controls: readonly Sent[]
+): Promise<AssertionOutcome> {
+  const missing = (): AssertionOutcome => ({
+    outcome: "not-run",
+    reason: reason.fixture("real-signed-out-client-entry",
+      "A unique independently observed, unplayed authorization GET and exact response, with the signed-out surface and unchanged parameters of its real continuation."),
+  });
+  const direct = controls.filter(({ entry }) => !entry.viaPar);
+  const [original] = direct;
+  if (direct.length !== 1 || !original || !family.realClientEntry) return missing();
+  const exchange = realEntryExchanges.get(original.response);
+  if (!exchange) return missing();
+  const expected = await clientEntryExpected(exchange.request, exchange.response);
+  if (!expected) return missing();
+  const captured = await Promise.resolve().then(() => family.realClientEntry?.(exchange.response)).catch(() => null);
+  const verdict = judgeRealClientEntry(expected, captured ?? null);
+  if (verdict === "qualified") return observed("Captured ordinary signed-out authorization entry", true,
+    "The real entry reached sign-in or the authorization page and preserved the actual client parameters without exposing data or parameters.", "");
+  if (verdict === "unjoined" || verdict === "ambiguous" || verdict === "incomplete") return missing();
+  const problems = {
+    "entry-error": "The exact client-reachable entry answered with an error.",
+    "data-exposed": "The exact signed-out entry response exposed data.",
+    "parameters-exposed": "The exact signed-out entry exposed client parameters outside their authorized continuation.",
+    "parameters-replaced": "The observed continuation did not preserve the actual client parameters.",
+  } as const;
+  return observed("Captured ordinary signed-out authorization entry", false, "", problems[verdict]);
 }
 
 /** The authorization-endpoint URL each direct request was sent to, so an inline sign-in page can be followed. */
@@ -420,12 +458,14 @@ export async function oauth(
   const authorize = async (query: URLSearchParams, built: BuiltRequest["request"] | null = null) => {
     const location = endpoint("authorization_endpoint");
     location.search = query.toString();
+    const request = new Request(location, { redirect: "manual" });
     const response = observeExchange(
-      await family.request(new Request(location, { redirect: "manual" })),
+      await family.request(request),
       "authorization",
       "GET",
       client,
-      family.playedEntry
+      family.playedEntry,
+      family.realClientEntry ? request : undefined
     );
     authorizationUrls.set(response, location.href);
     return recorded(response, query, built);
@@ -524,6 +564,8 @@ export async function oauth(
     if (capture) {
       exchanges.set(shaped, capture);
     }
+    const exactEntry = realEntryExchanges.get(response);
+    if (exactEntry) realEntryExchanges.set(shaped, exactEntry);
     const asked = builtRequests.get(response);
     if (asked) {
       builtRequests.set(shaped, asked);
@@ -2373,6 +2415,9 @@ export function shapeCase(
     const sendEach = (value: readonly unknown[]) =>
       Promise.all(entryPoints.map((entry) => sendOn(client, entry, value)));
     const sentControls = await Promise.all(controls.map(sendEach));
+    const entryOutcome = entryRequirement === AUTHORIZATION_ENTRY_RECORD_ID && family.realClientEntry
+      ? await realClientEntryOutcome(family, sentControls.flat())
+      : undefined;
     const sentInvalid = await Promise.all(invalid.map(sendEach));
 
     // A declaration-dependent request is observed through its review before the decisions read the responses' bodies.
@@ -2461,6 +2506,7 @@ export function shapeCase(
     }
     const entries = await Promise.all(
       Object.entries(bindings).map(async ([id, binding]): Promise<[string, AssertionOutcome]> => {
+        if (id === AUTHORIZATION_ENTRY_RECORD_ID && entryOutcome !== undefined) return [id, entryOutcome];
         if (typeof binding === "string") {
           return [id, { outcome: "error" as const, reason: reason.suiteError(binding) }];
         }
