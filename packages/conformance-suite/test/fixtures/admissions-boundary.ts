@@ -24,7 +24,7 @@ export function admissionsBoundaryFixture() {
   const saved = [
     {
       ...base,
-      caseId: "AS-46/P7-security-revocation-offers-later-disposition",
+      caseId: "AS-46/P7-ending-not-asked-for-shows-reason-and-offers-disposition",
       requirementId: "AS-46",
       byRecord: {
         "7.15-4": {
