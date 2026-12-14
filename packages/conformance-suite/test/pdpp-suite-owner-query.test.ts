@@ -254,6 +254,10 @@ for (const fault of OWNER_QUERY_FAULTS) {
     if (fault === "8.L2251c") {
       expected[cursorPrivacy] = "not-verified";
     }
+    if (fault === "8.L2259b") {
+      // The legacy unknown-parameter case reads the same refusal of an undeclared relation.
+      expected["RS-10/unknown-parameters-and-shapes-rejected@8.L2334c"] = "fail";
+    }
     assert.deepEqual(await existingOutcomes(fault), expected);
   });
 }
@@ -334,7 +338,7 @@ test("the default owner cursor sort is observed independently of explicit asc an
   );
 });
 
-test("a target supplying only view, changeView and order gets verdicts for sort and view binding and a named not-run for expansion", async () => {
+test("a target supplying only view, changeView and order gets verdicts for sort and view binding and Not applicable for an expansion it does not declare", async () => {
   const peer = await startResourceStandIn();
   try {
     const { ownerQuery } = peer.fixture;
@@ -356,8 +360,8 @@ test("a target supplying only view, changeView and order gets verdicts for sort 
     assert.equal((await observe("8.L2245a"))?.outcome, "pass");
     assert.equal((await observe("8.L2253b"))?.outcome, "pass");
     const expansion = await observe("8.L2243a");
-    assert.equal(expansion?.outcome, "not-run");
-    assert.ok(JSON.stringify(expansion?.reason).includes("owner-query-expansion-fixture"));
+    // No cast stream declares expansion and expand[] is refused 400, so the offer probe measures "not offered".
+    assert.equal(expansion?.outcome, "not-applicable");
   } finally {
     await peer.close();
   }
