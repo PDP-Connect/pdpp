@@ -68,8 +68,10 @@ test("Core 1031 obligation 3 is judged in two halves: the page links are a SHOUL
   assert.equal(requesterLinks(noLinks, links).outcome, "fail");
   assert.equal(requesterLinks({ shown: withBoth.shown }, links).outcome, "not-run");
   // MUST half, same page that omitted both: a grant that omits both is correct, so the omission alone never fails it.
-  assert.equal(requesterGrantLinks(noLinks, {}, links).outcome, "pass");
-  assert.equal(requesterGrantLinks(noLinks, { name: "Fixture Reader" }, links).outcome, "pass");
+  // With no URI on the page and none on the grant the clause is undecided (875e917536): any grant satisfies "exactly
+  // the URIs presented", so a Pass would rest on nothing.
+  assert.equal(requesterGrantLinks(noLinks, {}, links).outcome, "not-run");
+  assert.equal(requesterGrantLinks(noLinks, { name: "Fixture Reader" }, links).outcome, "not-run");
   // A grant URI the page did not present, or that differs from the presented one, fails.
   assert.equal(requesterGrantLinks(noLinks, { policy_uri: links.policy_uri }, links).outcome, "fail");
   assert.equal(requesterGrantLinks(withBoth, { ...links, tos_uri: `${links.tos_uri}/other` }, links).outcome, "fail");

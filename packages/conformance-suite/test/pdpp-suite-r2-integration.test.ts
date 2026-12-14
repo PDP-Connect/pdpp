@@ -64,10 +64,12 @@ for (const [id, prefixes] of Object.entries(SHARED)) {
 // unchanged, so AS-3a passes while AS-7a fails, and the record still fails.
 for (const fault of ["7-1379-5", "7-1379-7"] as const) {
   test(`the ${fault} fault fails AS-7a, leaves AS-3a passing, and the report fails ${fault}`, async () => {
-    const authorization = createAuthorizationStandIn();
-    authorization.fault(fault);
     const results: AssertionResult[] = [];
     for (const prefix of ["AS-3a/", "AS-7a/"]) {
+      // One stand-in per case: the stand-in keeps the identity and approval state of the case before, so AS-7a read
+      // after AS-3a on the same stand-in no longer starts from the fixture it was written against.
+      const authorization = createAuthorizationStandIn();
+      authorization.fault(fault);
       const testCase = AUTHORIZATION_CASES.find(({ caseId }) => caseId.startsWith(prefix));
       assert.ok(testCase);
       // biome-ignore lint/performance/noAwaitInLoops: one case at a time against one stand-in
