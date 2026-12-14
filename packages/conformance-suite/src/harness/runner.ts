@@ -80,6 +80,8 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
   readonly family: Kind;
   /** This case reads previously captured evidence; never open or arrange a target for it. */
   readonly receiptOnly?: true;
+  /** This case may read a selection fixture only from its matched disposable target. */
+  readonly usesDisposableSelectionFixture?: true;
   /**
    * Records in `unjudged` that stay Not run until the TARGET exposes an input the suite cannot supply itself (a
    * fixture, a trace, a second subject), each with the typed need that says what to supply. A record only in
@@ -93,7 +95,11 @@ export interface FamilyCase<Kind extends keyof FamilyAdapters> {
    */
   readonly statementResidue?: readonly string[];
   readonly requirements: CaseRecords;
-  run: (family: FamilyAdapters[Kind], context?: FamilyRunContext) => Promise<AssertionOutcome | PerRecordOutcomes>;
+  run: (
+    family: FamilyAdapters[Kind],
+    context?: FamilyRunContext,
+    disposableSelectionFixture?: TargetAdapter["selectionFixture"]
+  ) => Promise<AssertionOutcome | PerRecordOutcomes>;
   /** Bound the credit a successful oracle earns for an individual record. */
   readonly scopePass?: (
     record: RequirementRecord,
@@ -197,7 +203,10 @@ function runRecordedFamilyCase<Kind extends keyof FamilyAdapters>(
         if ("beforeCase" in used && typeof used.beforeCase === "function") {
           await used.beforeCase();
         }
-        return await testCase.run(used, opened ? opened.adapter : context);
+        const disposableSelectionFixture = opened && testCase.usesDisposableSelectionFixture
+          ? opened.adapter.selectionFixture?.bind(opened.adapter)
+          : undefined;
+        return await testCase.run(used, opened ? opened.adapter : context, disposableSelectionFixture);
       });
     } finally {
       limit.end();

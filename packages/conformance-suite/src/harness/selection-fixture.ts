@@ -506,7 +506,19 @@ export function selectionSubmissionOutcome({ outcome, sent }: SelectionSubmissio
   return outcome.request !== undefined || sent === undefined ? outcome : { ...outcome, request: sent };
 }
 
+export interface ApprovalLinkRead {
+  readonly requestDigest: string;
+  readonly reviewDigest: string;
+  readonly approvedMinimum: readonly {
+    readonly stream: string;
+    readonly requiredFields: readonly string[] | null;
+    readonly window: { readonly type?: "date" | "date-time"; readonly since?: string; readonly until?: string } | null;
+  }[] | null;
+}
+
 export interface SelectionFixture {
+  /** Independently read the retained approval of this exact grant; null when the product reports no link. */
+  readonly approvalLink?: (grantId: string) => Promise<ApprovalLinkRead | null>;
   /** Meaning of the fixture's declared consent-time date field, independently read from the retained
    * declaration. Null when the field has no declared meaning. Omit when the declaration is unobserved. */
   readonly budgetDateMeaning?: string | null;
@@ -663,7 +675,12 @@ export interface SelectionFixture {
    */
   readonly submit: (
     details: readonly unknown[],
-    options?: { readonly clientDisplay?: Readonly<Record<string, string>>; readonly clientId?: string }
+    options?: {
+      readonly clientDisplay?: Readonly<Record<string, string>>;
+      readonly clientId?: string;
+      /** Equal keys repeat the same request body in fresh transactions of this disposable fixture only. */
+      readonly repeatKey?: string;
+    }
   ) => Promise<SelectionSubmission | null>;
   readonly supportsFixtureStatement?: boolean;
   /** Exact declarations installed through the ordinary path, read back independently of the rendered approval. */
