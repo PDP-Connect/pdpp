@@ -40,7 +40,9 @@ export default function target(): TargetAdapter {
     async setup() {
       peer = await startClientFixture(
         undefined,
-        { clientId: "fixture-client", clientSecret: "synthetic + secret" },
+        // A public client: S10-revocation-19 (Core 2783) is judged on the refresh token a retry presents, and a
+        // confidential client's own authentication would make the stand-in record a new disposition from the retry.
+        { clientId: "fixture-client" },
         undefined,
         undefined
       );
