@@ -143,10 +143,23 @@ export function registeredFamilyCaseList(): readonly FamilyCase<keyof FamilyAdap
   return flattenFamilyCases(FAMILY_CASES).map(withTargetInputs);
 }
 
-/** The plan's assertions: one per record each registered case cites. */
-export function registeredFamilyCases(): readonly AssertionPlanItem[] {
+/**
+ * Cases that confirm a measurement the plan already holds by another case, so slow that a run takes them only when it
+ * asks for them: the plan lists one only when a group names it or an earlier result for it is carried. Without that,
+ * the record is judged on the other case alone, and a confirmation that did not run is not a suite error.
+ * 7.21-21b: the real one-hour wait confirms the moved-clock case of the same record (owner-quota-movable-clock.ts),
+ * which passes in every run in seconds. The real-wait case itself is unchanged and runs by its id.
+ */
+export const CONFIRMATION_ONLY_CASES: ReadonlySet<string> = new Set([
+  "7.21-21b/lifecycle-query-quota-admits-one-per-client-and-grant",
+]);
+
+/** The plan's assertions: one per record each registered case cites. `asked` names the confirmation-only cases to plan. */
+export function registeredFamilyCases(asked: ReadonlySet<string> = new Set()): readonly AssertionPlanItem[] {
   const scoped = new Set(HOSTED_CLIENT_PROTOCOL_CASES.map(({ caseId }) => caseId));
-  return registeredFamilyCaseList().flatMap((testCase) =>
-    familyPlanItems(testCase).map((item) => (scoped.has(testCase.caseId) ? { ...item, hostedClientOnly: true } : item))
-  );
+  return registeredFamilyCaseList()
+    .filter(({ caseId }) => !CONFIRMATION_ONLY_CASES.has(caseId) || asked.has(caseId))
+    .flatMap((testCase) =>
+      familyPlanItems(testCase).map((item) => (scoped.has(testCase.caseId) ? { ...item, hostedClientOnly: true } : item))
+    );
 }

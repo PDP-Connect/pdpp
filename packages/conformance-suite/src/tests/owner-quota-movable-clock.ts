@@ -10,7 +10,8 @@ import { OWNER_LIFECYCLE_AUTHORITY_CASES } from "./owner-lifecycle-authority.ts"
 import { needOwnerEvidence } from "./owner-lifecycle-kit.ts";
 
 // The same lifecycle query quota case (7.21-21b) on a throwaway server whose clock is moved forward inside its own
-// process, so the next retry interval is reached without the real one-hour wait. The real-wait case stays as it is.
+// process, so the next retry interval is reached without the real one-hour wait. The real-wait case stays as it is; it is
+// a confirmation a run takes only when it names it (confirmationOnly), so this case decides the record in an ordinary run.
 // All logic sits in function bodies: nothing here runs when the file is imported.
 
 const REAL_WAIT_CASE = "7.21-21b/lifecycle-query-quota-admits-one-per-client-and-grant";
@@ -56,7 +57,7 @@ async function runMovableClockQuota(family: TokensFamily): Promise<CaseResult> {
   // The label is the one the isolated-control cases carry (lifecycle-durability.ts); its fields are shared by both shapes.
   return labelHistoryLossVerdict(
     movedClockWording(verdict) as unknown as CaseVerdict,
-    `movable clock (${control})`
+    `movable clock (${control}); measured with the server's clock moved forward, the real one-hour wait is a separate confirmation run`
   ) as unknown as CaseResult;
 }
 
