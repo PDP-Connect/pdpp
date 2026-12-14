@@ -9,6 +9,8 @@ import type { AssertionResult } from "../src/report/result.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 
 const RECORD = "8.L2255b";
+// The `wire` copy of an exchange is the private record (a87682c53f); every public view drops it, so the leak check reads the rest.
+const withoutWire = (value: unknown) => JSON.stringify(value, (key, member: unknown) => (key === "wire" ? undefined : member));
 const CONTINUATION_CAPTURE = /cursor present: true/u;
 const NEXT_SESSION_OBSERVED = /The next session surfaced/u;
 
@@ -29,7 +31,7 @@ test("late inserts are held until the next sync and a synthetic early insert fai
       const result = results.find(({ caseId }) => caseId.endsWith(`@${RECORD}`));
       assert.equal(result?.outcome, fault ? "fail" : "pass");
       assert.match(JSON.stringify(result), CONTINUATION_CAPTURE);
-      assert.ok(!JSON.stringify(result).includes("synthetic write after page one"));
+      assert.ok(!withoutWire(result).includes("synthetic write after page one"));
       if (fault === undefined) {
         assert.match(JSON.stringify(result), NEXT_SESSION_OBSERVED);
       }

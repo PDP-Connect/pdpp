@@ -825,18 +825,24 @@ const snapshotCase: FamilyCase<"resources"> = {
     const decoded = (response: PdppResponse) => response.status === 200 && Array.isArray(object(response.json).data);
     const firstFreshness = object(first.json).freshness;
     if (decoded(first) && firstFreshness === undefined) {
-      // Core 2175: the resource server MAY attach freshness to a record-list response, and Core 2197 binds the
-      // session's pages only to a snapshot it took. A decoded first page without the array has none to repeat.
-      return whenFreshnessAbsent(SNAPSHOT_RECORDS, {
-        outcome: "not-applicable",
-        evidence: [
-          {
-            source: "The first page of a client sync session",
-            observation: "The first sync page returned 200 with a data array and no `freshness` member.",
-          },
-        ],
-        exchanges: [first.evidence],
-      });
+      // Core 2175: the resource server MAY attach freshness, and Core 2197 binds the session's pages only to a snapshot
+      // it took. A first page without the array shows the duty does not apply only when no other surface carries
+      // freshness either; a server that attaches it elsewhere and drops it from the session's first page has not
+      // shown it takes no snapshot, so that page leaves the records unverified.
+      const listing = await fetched.get(family, "/streams", { token });
+      const metadata = await fetched.get(family, `/streams/${names.primary}`, { token });
+      const plain = await fetched.get(family, path, { token, query: { limit: "1" } });
+      const carried = carriedOn(listing, names.primary, [
+        ["the stream metadata", metadata],
+        ["the records page", plain],
+      ]);
+      if (carried.length === 0) {
+        return freshnessNotAttached(fetched, SNAPSHOT_RECORDS, names.primary, [
+          ["the stream listing", listing],
+          ["the stream metadata", metadata],
+          ["the records page", plain],
+        ]);
+      }
     }
     const opened = judge("The first page of a sync session", fetched, [first]);
     if (decoded(first) && firstFreshness !== undefined) {

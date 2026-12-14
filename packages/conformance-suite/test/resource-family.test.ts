@@ -48,7 +48,8 @@ test("every fault keys a case and every case cites a fault", () => {
   }
   for (const { caseId, receiptOnly, requirements } of RESOURCE_CASES) {
     if (caseId === OWNER_REMOVAL_STAND_IN_GAP[0]) {
-      assert.equal(receiptOnly, true);
+      // 7a32a07bb3: the case also runs on a disposable server when the target offers one, so it is not receipt-only.
+      assert.equal(receiptOnly, undefined);
       assert.deepEqual(requirements.map(({ id }) => id), ["RS-20d", "8.14-3"]);
       continue;
     }
