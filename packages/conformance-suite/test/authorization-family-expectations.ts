@@ -138,6 +138,9 @@ export const READS_ANOTHER_SURFACE: Readonly<Record<string, readonly string[]>> 
   "5.10-8": ["5.10-8/authorization-family-inert-client-review-text"],
   // The fault removes the declared wording; 5.R879-1 cannot tell that from other words, so it is listed unobservable below.
   "5.R879-1": ["5.R879-1/authorization-family-consent-time-meaning-rendered"],
+  // The seeded fault changes the floor only on the minimum-fixture exchange; this case approves a plain request after a
+  // declaration revision, and its own fault test is "6.11-9 fails when the grant approved after a later declaration revision".
+  "6.11-9": ["6.11-9/authorization-family-required-fields-from-reviewed-declaration-not-later-revision"],
 };
 
 // AS-3a judges the issued grant for a purpose code outside Appendix A (7-1383-5). Under AS-6a the server issues no such

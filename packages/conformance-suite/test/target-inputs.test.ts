@@ -115,12 +115,7 @@ describe("target inputs", () => {
 
   it("names the adapter member that supplies each adapter-observed input, or says the suite defines none", () => {
     // Core 2658 covers held-data assertions only, so it is not cited for lookup order, collection timing or introspection.
-    const observed = [
-      "8.L2184a",
-      "8.10-8",
-      "8.L2195f",
-      "AS-18a",
-    ];
+    const observed = ["8.L2184a", "8.10-8", "8.L2195f", "AS-18a"];
     const inputs = new Map([
       ...Object.values(TARGET_INPUTS).flatMap((entries) =>
         Object.entries(entries).map(([id, need]) => [id, need.text] as const)
@@ -164,11 +159,18 @@ describe("target inputs", () => {
     }
   });
 
-  it("routes the crash records to the one case that reads the lifecycle crash seams", () => {
+  it("routes the crash records to the lifecycle cases that read the crash seams", () => {
     // Only AS-44/P4-revocation-completes-after-durable-request-crash reads crashAfterRetainingRevocation and
-    // restartAfterRevocationCrash, so no family case cites these records and none leaves them unjudged.
-    for (const id of ["S10-revocation-16", "S10-revocation-17", "P4-7"]) {
-      assert.deepEqual(LEGACY_RECORD_CASES[id]?.caseIds, ["AS-44/P4-revocation-completes-after-durable-request-crash"]);
+    // restartAfterRevocationCrash, and S10-revocation-16's consumed-grant arm is the in-request kill case beside it, so
+    // no family case cites these records and none leaves them unjudged.
+    const crash = "AS-44/P4-revocation-completes-after-durable-request-crash";
+    const expected: Record<string, readonly string[]> = {
+      "S10-revocation-16": [crash, "AS-44/P4-consumed-grant-delete-survives-in-request-kill"],
+      "S10-revocation-17": [crash],
+      "P4-7": [crash],
+    };
+    for (const [id, caseIds] of Object.entries(expected)) {
+      assert.deepEqual(LEGACY_RECORD_CASES[id]?.caseIds, caseIds);
       assert.ok(
         ![...cases.values()].some((testCase) => testCase.requirements.some((entry) => entry.id === id)),
         `${id} is still cited by a family case`
