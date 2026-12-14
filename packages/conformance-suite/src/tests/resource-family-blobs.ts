@@ -27,6 +27,7 @@ import {
   servedHandle,
 } from "./resource-family-kit.ts";
 import { observeSubjectPrivacy, subjectOfGrant } from "./resource-family-subject.ts";
+import { isPerReplyIdHeader } from "./per-reply-headers.ts";
 
 /**
  * Runs a case body and lets a failure it already observed win over an input the body then found missing: a
@@ -75,7 +76,7 @@ const REFUSAL_EXCHANGE_HEADERS = new Set(["date", "request-id", "content-length"
 function comparableBlobRefusal(response: PdppResponse) {
   const { error, ...body } = object(response.json);
   const { request_id: _id, ...classification } = object(error);
-  const headers = Object.fromEntries([...response.headers].filter(([name]) => !REFUSAL_EXCHANGE_HEADERS.has(name)));
+  const headers = Object.fromEntries([...response.headers].filter(([name]) => !(REFUSAL_EXCHANGE_HEADERS.has(name) || isPerReplyIdHeader(name))));
   return { status: response.status, headers, body: { ...body, error: classification } };
 }
 

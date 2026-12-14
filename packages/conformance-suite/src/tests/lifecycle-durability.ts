@@ -59,6 +59,7 @@ import {
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
 import { forRecord } from "./lifecycle-record-verdict.ts";
+import { isPerReplyIdHeader } from "./per-reply-headers.ts";
 import { outageWarning } from "./owner-notice-observation.ts";
 import { missingLifetime } from "./real-lifetime.ts";
 
@@ -983,7 +984,7 @@ const TRANSPORT_VOLATILE_HEADERS = new Set([
  */
 function deniedReplyShape(response: PdppResponse, grantId: string): { status: number; headers: string[]; body: string } {
   const headers = [...response.headers.entries()]
-    .filter(([name]) => !TRANSPORT_VOLATILE_HEADERS.has(name.toLowerCase()))
+    .filter(([name]) => !(TRANSPORT_VOLATILE_HEADERS.has(name.toLowerCase()) || isPerReplyIdHeader(name)))
     .map(([name, value]) => `${name.toLowerCase()}: ${value}`)
     .sort();
   return { status: response.status, headers, body: response.text.split(grantId).join("<grant_id>") };

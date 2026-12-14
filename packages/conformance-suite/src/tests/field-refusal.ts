@@ -10,6 +10,7 @@ import type { CaseContext, CaseVerdict, ConformanceCase } from "../harness/runne
 import { arrange, fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
+import { isPerReplyIdHeader } from "./per-reply-headers.ts";
 import { object, rows } from "./record-wire.ts";
 
 const FIXTURE_FIELD = /^pdpp_fixture_[a-z0-9_]+$/u;
@@ -40,7 +41,7 @@ const VOLATILE_REPLY_HEADERS = new Set([
 ]);
 
 export function refusalHeaders(response: PdppResponse): Record<string, string> {
-  return Object.fromEntries([...response.headers.entries()].filter(([name]) => !VOLATILE_REPLY_HEADERS.has(name)));
+  return Object.fromEntries([...response.headers.entries()].filter(([name]) => !(VOLATILE_REPLY_HEADERS.has(name) || isPerReplyIdHeader(name))));
 }
 
 const PAYLOAD_MEMBERS = new Set(["data", "records", "record", "items", "results", "evidence"]);
