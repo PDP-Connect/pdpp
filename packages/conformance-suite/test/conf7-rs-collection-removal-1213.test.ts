@@ -32,8 +32,11 @@ async function minimumOutcome(receipt: unknown, capture?: unknown) {
   const probe = FAMILY_CASES.authorization?.find(({ caseId }) =>
     caseId === "6.15-18/minimum-independent-of-captured-collection-state");
   assert.ok(probe);
-  const authorization = { minimumCollectionEvidence: receipt, minimumCollectionCapture: capture, beforeCase: never } as unknown as AuthorizationFamily;
-  const [row] = await runFamilyAssertions(probe, { families: { authorization }, disposableTarget });
+  const authorization = { minimumCollectionEvidence: receipt, minimumCollectionCapture: capture } as unknown as AuthorizationFamily;
+  const [row] = await runFamilyAssertions(probe, {
+    families: { ["authorization"]: authorization },
+    disposableTarget: { matches: () => false, open: never },
+  });
   assert.ok(row);
   return row;
 }

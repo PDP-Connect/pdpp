@@ -247,3 +247,83 @@ test("the opt-in case reads only the original direct control and never substitut
     assert.equal(reads, mode === "played" ? 0 : 1);
   }
 });
+
+for (const mode of ["qualified", "missing", "different-client", "different-continuation", "thrown"] as const) {
+  test(`AS-1 judges a target-supplied ordinary entry after a played step: ${mode}`, async () => {
+    const probe = AUTHORIZATION_CASES.find(({ caseId }) => caseId.endsWith("-rar-envelope"));
+    assert.ok(probe);
+    const standIn = createAuthorizationStandIn(undefined, { pushedRequests: false });
+    const playedRequests = new WeakMap<Response, Request>();
+    const handed: Request[] = [];
+    const captureReads: Response[] = [];
+    let actual: { request: Request; response: Response } | undefined;
+    const family: AuthorizationFamily = {
+      ...standIn,
+      async request(request) {
+        const response = await standIn.request(request);
+        if (request.method === "GET" && request.url !== standIn.metadataUrl) playedRequests.set(response, request);
+        return response;
+      },
+      playedEntry: {
+        exchangeOf: (response) => playedRequests.has(response) ? "Fictional played step" : undefined,
+        missing: "The actual signed-out client entry",
+      },
+      async clientEntry(request) {
+        handed.push(request);
+        if (mode === "missing") return null;
+        if (mode === "thrown") throw new Error("The fictional entry is unavailable");
+        const originalId = new URL(request.url).searchParams.get("client_id") ?? "";
+        const query = new URLSearchParams({
+          client_id: mode === "different-client" ? "a-different-fictional-client" : originalId,
+          request_uri: "urn:example:fictional-pushed-request",
+        });
+        // These are Request/Response values only: no network request, cookies, sign-in, or redirect follow.
+        actual = {
+          request: new Request(`https://fictional.invalid/authorization?${query}`, { redirect: "manual" }),
+          response: new Response(null, { status: 307, headers: { location: "/login?resume=fictional" } }),
+        };
+        return actual;
+      },
+      async realClientEntry(response) {
+        captureReads.push(response);
+        if (!actual || response !== actual.response) return null;
+        const expected = await clientEntryExpected(actual.request, response);
+        if (!expected) return null;
+        return [{ ...fictionalEntry(expected, "sign-in-redirect"), continuation: {
+          mode: "next-hop",
+          parametersSha256: mode === "different-continuation"
+            ? entryParametersSha256(new URLSearchParams("client_id=a-fixture&request_uri=urn:example:other-reference"))
+            : entryParametersSha256(new URL(actual.request.url).searchParams),
+        } }];
+      },
+    };
+
+    const result = await runLegacyFamilyAssertions(probe, { families: { ["authorization"]: family } });
+    const as1 = result.find(({ caseId }) => caseId.endsWith("@AS-1"));
+    assert.ok(as1);
+    assert.equal(result.find(({ caseId }) => caseId.endsWith("@8.4-3"))?.outcome, "pass",
+      "AS-1 must not replace the original played exchange used by 8.4-3");
+    assert.equal(handed.length, 1);
+    const [asked] = handed;
+    assert.ok(asked);
+    assert.equal(asked.method, "GET");
+    assert.equal(new URL(asked.url).searchParams.get("client_id"), standIn.client.id);
+    if (mode === "qualified") {
+      assert.equal(as1.outcome, "pass");
+    } else if (mode === "different-continuation") {
+      assert.ok(as1.outcome === "fail");
+      assert.match(as1.detail, /did not preserve/u);
+    } else {
+      assert.ok(as1.outcome === "not-verified");
+      assert.match(as1.missingInput, mode === "different-client"
+        ? /does not name the client/u : /handed the client's request to no real entry/u);
+    }
+    if (mode === "qualified" || mode === "different-continuation") {
+      assert.ok(actual);
+      assert.deepEqual(captureReads, [actual.response]);
+      assert.equal(playedRequests.has(actual.response), false);
+    } else {
+      assert.deepEqual(captureReads, []);
+    }
+  });
+}

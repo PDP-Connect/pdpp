@@ -8,7 +8,6 @@ import { requirementRecords } from "../requirements/records/index.ts";
 export const CAPTURED_MINIMUM_COLLECTION_CASE: FamilyCase<"authorization"> = {
   caseId: "6.15-18/minimum-independent-of-captured-collection-state",
   family: "authorization",
-  receiptOnly: true,
   requirements: requirementRecords(["6.15-18"]),
   run: (family) => {
     const capture = family.minimumCollectionCapture;

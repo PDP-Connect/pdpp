@@ -130,8 +130,8 @@ test("every authorization case passes clean and contributes to the scoped report
   }
   for (const testCase of AUTHORIZATION_CASES) {
     if (testCase.caseId === MINIMUM_COLLECTION_STAND_IN_GAP) {
-      // This one case only consumes already-recorded evidence; it is not an injected stand-in fault.
-      assert.equal(testCase.receiptOnly, true);
+      // A matching disposable can arrange the capture; the stand-in still has no evidence or injected fault.
+      assert.equal(testCase.receiptOnly, undefined);
       assert.deepEqual(testCase.requirements.map(({ id }) => id), ["6.15-18"]);
       continue;
     }
