@@ -892,7 +892,7 @@ export const BESPOKE_PROOFS: readonly { readonly caseId: string; readonly proof:
   {
     caseId: "AS-47/recovery-review-shows-each-grants-facts",
     proof:
-      "recovery-review-grant-facts.test.ts: a review that omits a requested grant, or shows another purpose for it, fails the case",
+      "recovery-review-grant-facts.test.ts: a review that omits a requested grant, or shows another purpose for it, fails the case; recovery-page-reading.test.ts: a page that shows another source name or day than the server holds fails it",
   },
   {
     caseId: "AS-15/rendered-client-claims-bound-with-attribution",
