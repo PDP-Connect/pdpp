@@ -140,7 +140,7 @@ test("without an evidence profile the delivery duties are Not applicable from ob
 // under that condition, not Not verified for a mismatched citation.
 test("8.3-10 is Not applicable on a co-located deployment, citing the target's topology evidence", async () => {
   const separated = SEPARATED_INTROSPECTION_CASES.find(
-    ({ caseId }) => caseId === "RS-30/separated-sparse-read-follows-frozen-introspected-floor"
+    ({ caseId }) => caseId === "RS-30/separated-sparse-read-takes-the-floor-only-from-the-introspected-grant"
   );
   assert.ok(separated);
   const sha256 = "a".repeat(64);
@@ -161,8 +161,8 @@ test("8.3-10 is Not applicable on a co-located deployment, citing the target's t
     },
   } as unknown as TargetAdapter;
   const legacy = await runCase(separated, makeContext(adapter, []));
-  // Since 1bd3341d8e the co-located route measures the other records itself; 8.3-10 keeps its own Not applicable.
-  assert.equal(legacy.byRecord?.["8.3-10"]?.outcome, "not-applicable", JSON.stringify(legacy));
+  // The case cites 8.3-10 alone (8.3-16, which every deployment owes, has its own case), so its verdict is 8.3-10's.
+  assert.equal(legacyOutcomeName(legacy.outcome), "not-applicable", JSON.stringify(legacy));
   const plan = buildAssessmentPlan({ roles: ["resource-server"] });
   const results = legacyAssertionResults(plan, [legacy]);
   const result = results.find(({ caseId }) => caseId === `${separated.caseId}@8.3-10`);
@@ -174,7 +174,7 @@ test("8.3-10 is Not applicable on a co-located deployment, citing the target's t
 
 test("8.3-10 stays Not verified when the co-located claim has no topology evidence", async () => {
   const separated = SEPARATED_INTROSPECTION_CASES.find(
-    ({ caseId }) => caseId === "RS-30/separated-sparse-read-follows-frozen-introspected-floor"
+    ({ caseId }) => caseId === "RS-30/separated-sparse-read-takes-the-floor-only-from-the-introspected-grant"
   );
   assert.ok(separated);
   const adapter = { capabilities: { separatedDeployment: false } } as unknown as TargetAdapter;

@@ -11,7 +11,7 @@ const controls = [
   ["8.L2416a", "8.L2416a/owner-current-field-error", "8.L2416a"],
   ["8.L2416b", "8.L2416b/client-field-errors", "8.L2416b"],
   ["8.L2420a", "8.L2416b/client-field-errors", "8.L2420a"],
-  ["8.L2426a", "8.L2006b/rs-enforces-the-grant-context-from-the-answer", "8.3-14"],
+  ["8.L2426a", "8.L2014b/rs-refuses-an-invalid-grant-context", "8.3-14"],
 ] as const;
 
 for (const [id, caseId, fault] of controls) {

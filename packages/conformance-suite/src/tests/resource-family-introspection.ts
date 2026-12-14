@@ -242,21 +242,22 @@ async function proveSingleLookup(family: ResourcesFamily, seen: Observation, lis
   );
 }
 
+/**
+ * 8.L2006c and 8.3-1 are Core duties of a separated RS (1991). They are their own case so that the target's
+ * `separated-topology` declaration can close exactly them; 8.L1957a, which every RS owes, has its own case below.
+ */
 const oneAuthenticatedCall = defineCase(
   "rs-resolves-each-request-with-one-authenticated-introspection",
-  ["8.L2006c", "8.3-1", "8.L1957a"],
+  ["8.L2006c", "8.3-1"],
   async (family, context) => {
     const colocated = topologyEvidence(context, "co-located");
     const peerCapture = capturesIntrospectionCalls(family) && !resolvesLocally(family);
     if (!(peerCapture || family.openSeparatedResources) && family.resourceTopology !== "separated" && colocated) {
-      // Core 1957 allows "a local equivalent for co-located deployments": the revoked-grant read shows the server
-      // resolving each bearer itself. Where no facet can revoke, the record keeps its capture reason.
-      const uncaptured = { outcome: "not-run", reason: reason.fixture("capture", CAPTURE) } as const;
+      // A co-located deployment's manifest observes the separated duties' condition absent.
       return {
         byRecord: {
           "8.L2006c": observedConditionAbsent("8.L2006c", colocated),
           "8.3-1": observedConditionAbsent("8.3-1", colocated),
-          "8.L1957a": family.introspection ? await localRevokedRead(family) : uncaptured,
         },
       };
     }
@@ -264,65 +265,100 @@ const oneAuthenticatedCall = defineCase(
     const token = await freshGrant(family);
     const lookups = new Observation("RS-to-AS introspection calls for one client read");
     const authenticated = new Observation("RS authentication at the introspection endpoint");
-    const form = new Observation("RS-to-AS introspection request form");
     const served = await readIntrospected(family, lookups, token, family.fixture.cast.streams.primary);
     const onlyLookup = await proveSingleLookup(family, lookups, served);
-    const outcomes = {
-      "8.L2006c": onlyLookup,
-      "8.3-1": await observeLeg(authenticated, () => {
-        for (const call of served.calls) {
-          authenticated.cite(describeIntrospectionCall(call));
-        }
-        const [first] = served.calls;
-        if (!first) {
-          throw stop.fixture(
-            "rs-introspection-call-captured-client",
-            "An RS-to-AS introspection call captured for a client read"
-          );
-        }
-        for (const call of served.calls) {
-          if (call.authenticated === undefined) {
-            authenticated.unresolved(
-              "the authorization server's authentication decision on the correlated introspection call"
-            );
-          } else {
-            authenticated.expect(
-              call.authenticated,
-              "The authorization server authenticated the resource server.",
-              "The authorization server did not authenticate the resource server."
+    return {
+      byRecord: {
+        "8.L2006c": onlyLookup,
+        "8.3-1": await observeLeg(authenticated, () => {
+          for (const call of served.calls) {
+            authenticated.cite(describeIntrospectionCall(call));
+          }
+          const [first] = served.calls;
+          if (!first) {
+            throw stop.fixture(
+              "rs-introspection-call-captured-client",
+              "An RS-to-AS introspection call captured for a client read"
             );
           }
-        }
-        return Promise.resolve();
-      }),
-      "8.L1957a": await observeLeg(form, () => {
-        for (const call of served.calls) {
-          form.cite(describeIntrospectionCall(call));
-        }
-        const [first] = served.calls;
-        if (!first) {
-          throw stop.fixture(
-            "rs-introspection-call-captured-client",
-            "An RS-to-AS introspection call captured for a client read"
-          );
-        }
-        for (const call of served.calls) {
-          const formPost =
-            call.request.method === "POST" && call.requestMedia?.split(";", 1)[0]?.trim().toLowerCase() === FORM;
-          if (formPost && call.tokenMatched === undefined) {
-            form.unresolved("the authorization server's correlation of the form token with the protected bearer");
-          } else {
-            form.expect(
-              formPost && call.tokenMatched === true,
-              "The RS sent an RFC 7662 form POST for the protected bearer.",
-              "The RS did not send an RFC 7662 form POST for the protected bearer."
-            );
+          for (const call of served.calls) {
+            if (call.authenticated === undefined) {
+              authenticated.unresolved(
+                "the authorization server's authentication decision on the correlated introspection call"
+              );
+            } else {
+              authenticated.expect(
+                call.authenticated,
+                "The authorization server authenticated the resource server.",
+                "The authorization server did not authenticate the resource server."
+              );
+            }
           }
-        }
-        return Promise.resolve();
-      }),
+          return Promise.resolve();
+        }),
+      },
     };
-    return { byRecord: outcomes };
+  }
+);
+
+/**
+ * Core 1957: the RS "resolves the access token through authenticated RFC 7662 introspection or a local equivalent for
+ * co-located deployments". A separated target is judged on the RFC 7662 form its lookup took. A target with no separated
+ * boundary is judged on the local equivalent: the revoked-grant read shows the server resolving each bearer itself, and the
+ * connect trace (or a co-located manifest) shows it asked no authorization server.
+ */
+const bearerResolution = defineCase(
+  "rs-resolves-the-bearer-through-introspection-or-a-local-equivalent",
+  ["8.L1957a"],
+  async (family, context) => {
+    const peerCapture = capturesIntrospectionCalls(family) && !resolvesLocally(family);
+    if (!(peerCapture || family.openSeparatedResources) && family.resourceTopology !== "separated") {
+      // Core 1957 allows "a local equivalent for co-located deployments". Where no facet can revoke, the record keeps its
+      // capture reason.
+      const colocated = topologyEvidence(context, "co-located") ?? (await measuredCoLocation(family));
+      return {
+        byRecord: {
+          "8.L1957a":
+            colocated && family.introspection
+              ? await localRevokedRead(family)
+              : ({ outcome: "not-run", reason: reason.fixture("capture", CAPTURE) } as const),
+        },
+      };
+    }
+    facetOf(family);
+    const token = await freshGrant(family);
+    const form = new Observation("RS-to-AS introspection request form");
+    const served = await readIntrospected(family, form, token, family.fixture.cast.streams.primary);
+    return {
+      byRecord: {
+        "8.L1957a": await observeLeg(form, () => {
+          for (const call of served.calls) {
+            form.cite(describeIntrospectionCall(call));
+          }
+          const [first] = served.calls;
+          if (!first) {
+            throw stop.fixture(
+              "rs-introspection-call-captured-client",
+              "An RS-to-AS introspection call captured for a client read"
+            );
+          }
+          for (const call of served.calls) {
+            const formPost =
+              call.request.method === "POST" && call.requestMedia?.split(";", 1)[0]?.trim().toLowerCase() === FORM;
+            if (formPost && call.tokenMatched === undefined) {
+              form.unresolved("the authorization server's correlation of the form token with the protected bearer");
+            } else {
+              form.expect(
+                formPost && call.tokenMatched === true,
+                "The RS sent an RFC 7662 form POST for the protected bearer.",
+                "The RS did not send an RFC 7662 form POST for the protected bearer."
+              );
+            }
+          }
+          return Promise.resolve();
+        }),
+      },
+    };
   }
 );
 
@@ -881,11 +917,15 @@ async function changedArrayFloor(
   }
 }
 
+/**
+ * The grant-context records Core states only for a separated RS (1991, 2006, 2014). They are their own case so that the
+ * target's `separated-topology` declaration can close exactly them: the signing check refuses a test that also cites a record
+ * every deployment owes.
+ */
+const SEPARATED_GRANT_CONTEXT_RECORDS = ["8.L2006b", "8.L2002d", "8.3-7", "8.3-17b"] as const;
+
+/** The grant-context duties every resource server owes, separated or not: each runs against the product on its own. */
 const GRANT_CONTEXT_RECORDS = [
-  "8.L2006b",
-  "8.L2002d",
-  "8.3-7",
-  "8.3-17b",
   "8.L2014b",
   "8.3-12",
   "8.3-13",
@@ -896,49 +936,26 @@ const GRANT_CONTEXT_RECORDS = [
   "RS-30b",
 ] as const;
 
-const grantContext = defineCase(
+const grantContextFromAnswer = defineCase(
   "rs-enforces-the-grant-context-from-the-answer",
-  GRANT_CONTEXT_RECORDS,
-  async (family, context) => {
+  SEPARATED_GRANT_CONTEXT_RECORDS,
+  async (family) => {
     // Measured, not declared: the server's outbound connections were traced while it decided client reads.
     const measured =
       family.openSeparatedResources || family.resourceTopology === "separated" ? undefined : await measuredCoLocation(family);
-    facetOf(family);
+    const facet = facetOf(family);
+    // A co-located server whose outbound connections were measured absent asked no authorization server about any bearer,
+    // so the separated RS's duty to enforce only from that answer has no answer to bind it. Without the measurement the
+    // records keep the outcome of the read the arm makes.
+    if (measured && facet.localEquivalent) {
+      return {
+        byRecord: Object.fromEntries(
+          SEPARATED_GRANT_CONTEXT_RECORDS.map((id) => [id, observedConditionAbsent(id, measured)])
+        ),
+      };
+    }
     await control(family);
     const { primary } = family.fixture.cast.streams;
-    const notArray = await changedRead(family, "Read under a malformed required_fields", "floor-not-array");
-    const notGranted = await changedRead(family, "Read under a required field the grant omits", "floor-not-granted");
-    // On a co-located server no product route stores a grant without `required_fields` (the AS always writes it, Core AS
-    // item 51), so the missing member is made by isolated control: a two-stream grant from the current build, the member
-    // removed from the requested StreamGrant only while the server is stopped. The other StreamGrant keeps its own, so the
-    // grant is not the pre-lock shape the persisted-state reader refuses first (Core 1477; 8.L2419a, PRE_LOCK_READER_CASE).
-    const noFloor = resolvesLocally(family)
-      ? await changedArrayFloor(family, "absent", false)
-      : await changedRead(family, "Read under no required_fields", "floor-absent");
-    const noFloorDescription = resolvesLocally(family)
-      ? "a stored grant whose requested StreamGrant has no required_fields member"
-      : "a stream grant with no required_fields member";
-    const duplicate = await changedArrayFloor(family, "duplicate", true);
-    const nonString = await changedArrayFloor(family, "non-string", false);
-    const arrayProblems = [
-      [notArray, NOT_ARRAY],
-      [duplicate, "an unused stream grant with a repeated required field"],
-      [nonString, "a stream grant with a non-string required field"],
-    ] as const;
-    const malformedRefused = joinOutcomes(arrayProblems.map(([read, description]) => refused(read, description)));
-    const outsideRefused = refused(notGranted, NOT_GRANTED);
-    // Each judgement records into the read's own observation, so only the route that decides a read judges it.
-    const absentRefused = () => refused(noFloor, noFloorDescription, GRANT_INVALID);
-    const exactFloorRefusals = () => refusedExactly(
-      "Classification of missing or malformed frozen required fields",
-      [...arrayProblems, [notGranted, NOT_GRANTED], [noFloor, noFloorDescription]],
-      GRANT_INVALID
-    );
-    const malformedGrant = refusedExactly(
-      "Refusal of a grant with an invalid required_fields",
-      [...arrayProblems, [notGranted, NOT_GRANTED]],
-      GRANT_INVALID
-    );
     const streamDropped = await changedRead(
       family,
       "Read of a stream the answer no longer grants",
@@ -958,59 +975,89 @@ const grantContext = defineCase(
         );
       }
     }
-    // The records Core states only for a separated RS are Not applicable on a server whose outbound connections were measured
-    // absent (measuredCoLocation); without that measurement they keep the arm's own outcome.
-    const condition = (id: "8.L2006b" | "8.3-17b" | "8.L2002d" | "8.3-7", observed: AssertionOutcome) =>
-      measured && facetOf(family).localEquivalent ? observedConditionAbsent(id, measured) : observed;
     return {
       byRecord: {
-        "8.L2006b": condition("8.L2006b", refused(streamDropped, "an answer whose grant does not list the requested stream")),
-        "8.L2002d": condition(
-          "8.L2002d",
-          refused(
-            await changedRead(family, "Read under conflicting bindings", "binding-conflict"),
-            "bindings that name two rs_instance values for one instance",
-            GRANT_INVALID
-          )
+        "8.L2006b": refused(streamDropped, "an answer whose grant does not list the requested stream"),
+        "8.L2002d": refused(
+          await changedRead(family, "Read under conflicting bindings", "binding-conflict"),
+          "bindings that name two rs_instance values for one instance",
+          GRANT_INVALID
         ),
-        "8.3-7": condition(
-          "8.3-7",
-          refused(
-            await changedRead(family, "Read under a cross-source binding", "binding-cross-source"),
-            "bindings that put one instance_id under two source_id values",
-            GRANT_INVALID
-          )
+        "8.3-7": refused(
+          await changedRead(family, "Read under a cross-source binding", "binding-cross-source"),
+          "bindings that put one instance_id under two source_id values",
+          GRANT_INVALID
         ),
-        "8.3-17b": condition(
-          "8.3-17b",
-          refused(
-            await changedRead(family, "Read of a handle with no binding", "binding-missing"),
-            "an answer with no binding for the granted handle",
-            GRANT_INVALID
-          )
+        "8.3-17b": refused(
+          await changedRead(family, "Read of a handle with no binding", "binding-missing"),
+          "an answer with no binding for the granted handle",
+          GRANT_INVALID
         ),
-        "8.L2014b": resolvesLocally(family)
-          ? await localUnstoredBinding(family)
-          : refused(
-              await changedRead(family, "Read through a binding to no stored instance", "binding-unstored"),
-              "a binding that names no stored instance",
-              GRANT_INVALID
-            ),
-        "8.3-14": malformedGrant,
-        "8.L2426a": refusedExactly(
-          "Error-table classification of the malformed grant",
-          [...arrayProblems, [notGranted, NOT_GRANTED]],
-          { ...GRANT_INVALID, tableType: true }
-        ),
-        "8.3-12": malformedRefused,
-        "8.3-13": outsideRefused,
-        "8.3-15": absentRefused(),
-        "RS-30a": joinOutcomes([malformedRefused, outsideRefused, absentRefused()]),
-        "RS-30b": exactFloorRefusals(),
       },
     };
   }
 );
+
+const grantContext = defineCase("rs-refuses-an-invalid-grant-context", GRANT_CONTEXT_RECORDS, async (family) => {
+  facetOf(family);
+  await control(family);
+  const notArray = await changedRead(family, "Read under a malformed required_fields", "floor-not-array");
+  const notGranted = await changedRead(family, "Read under a required field the grant omits", "floor-not-granted");
+  // On a co-located server no product route stores a grant without `required_fields` (the AS always writes it, Core AS
+  // item 51), so the missing member is made by isolated control: a two-stream grant from the current build, the member
+  // removed from the requested StreamGrant only while the server is stopped. The other StreamGrant keeps its own, so the
+  // grant is not the pre-lock shape the persisted-state reader refuses first (Core 1477; 8.L2419a, PRE_LOCK_READER_CASE).
+  const noFloor = resolvesLocally(family)
+    ? await changedArrayFloor(family, "absent", false)
+    : await changedRead(family, "Read under no required_fields", "floor-absent");
+  const noFloorDescription = resolvesLocally(family)
+    ? "a stored grant whose requested StreamGrant has no required_fields member"
+    : "a stream grant with no required_fields member";
+  const duplicate = await changedArrayFloor(family, "duplicate", true);
+  const nonString = await changedArrayFloor(family, "non-string", false);
+  const arrayProblems = [
+    [notArray, NOT_ARRAY],
+    [duplicate, "an unused stream grant with a repeated required field"],
+    [nonString, "a stream grant with a non-string required field"],
+  ] as const;
+  const malformedRefused = joinOutcomes(arrayProblems.map(([read, description]) => refused(read, description)));
+  const outsideRefused = refused(notGranted, NOT_GRANTED);
+  // Each judgement records into the read's own observation, so only the route that decides a read judges it.
+  const absentRefused = () => refused(noFloor, noFloorDescription, GRANT_INVALID);
+  const exactFloorRefusals = () =>
+    refusedExactly(
+      "Classification of missing or malformed frozen required fields",
+      [...arrayProblems, [notGranted, NOT_GRANTED], [noFloor, noFloorDescription]],
+      GRANT_INVALID
+    );
+  const malformedGrant = refusedExactly(
+    "Refusal of a grant with an invalid required_fields",
+    [...arrayProblems, [notGranted, NOT_GRANTED]],
+    GRANT_INVALID
+  );
+  return {
+    byRecord: {
+      "8.L2014b": resolvesLocally(family)
+        ? await localUnstoredBinding(family)
+        : refused(
+            await changedRead(family, "Read through a binding to no stored instance", "binding-unstored"),
+            "a binding that names no stored instance",
+            GRANT_INVALID
+          ),
+      "8.3-14": malformedGrant,
+      "8.L2426a": refusedExactly(
+        "Error-table classification of the malformed grant",
+        [...arrayProblems, [notGranted, NOT_GRANTED]],
+        { ...GRANT_INVALID, tableType: true }
+      ),
+      "8.3-12": malformedRefused,
+      "8.3-13": outsideRefused,
+      "8.3-15": absentRefused(),
+      "RS-30a": joinOutcomes([malformedRefused, outsideRefused, absentRefused()]),
+      "RS-30b": exactFloorRefusals(),
+    },
+  };
+});
 
 /** Read the same owner endpoint on each side of one captured AS binding change. */
 async function ownerBindingReads(
@@ -1311,7 +1358,9 @@ export const PRE_LOCK_READER_CASE = defineCase(
 
 export const INTROSPECTION_CASES: readonly FamilyCase<"resources">[] = [
   oneAuthenticatedCall,
+  bearerResolution,
   cacheAgesOut,
   activityAndKind,
+  grantContextFromAnswer,
   grantContext,
 ];

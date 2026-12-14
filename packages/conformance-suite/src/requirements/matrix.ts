@@ -6176,11 +6176,9 @@ const SECTION_7: readonly ClauseEntry[] = [
     caseIds: [
       "AS-32/token-response-carries-granted-authorization-details",
       "AS-32/refresh-result-preserves-immutable-grant",
-      "AS-32/package-token-result-contains-distinct-immutable-grants",
-      "AS-32/package-refresh-preserves-distinct-immutable-grants",
     ],
     gapNote:
-      "Compares all observed immutable facts and independently scoped package fields, instances and resources. Terms absent from the issued grants, such as processing or selected temporal constraints, remain unverified.",
+      "Compares all observed immutable facts. Terms absent from the issued grants, such as processing or selected temporal constraints, remain unverified. The package exchanges are cited by 7.3-9 and 7.3-10 alone, which Core states only for a credential that covers several grants.",
   },
   {
     clauseId: "7.3-5",
@@ -10337,7 +10335,7 @@ const SECTION_8: readonly ClauseEntry[] = [
           "Same sourcing rule for the required-fields set; other surfaces and fallback inputs are more instances.",
       },
     },
-    caseIds: ["RS-30/separated-sparse-read-follows-frozen-introspected-floor"],
+    caseIds: ["RS-30/separated-sparse-read-takes-the-floor-only-from-the-introspected-grant"],
     gapNote:
       "Checks an independently changed current schema on a sparse separated list read. Other fallback inputs, current declaration changes and read surfaces need separate evidence.",
   },
