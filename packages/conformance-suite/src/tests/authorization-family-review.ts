@@ -2798,6 +2798,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       Array.isArray(metadata.prompt_values_supported) && metadata.prompt_values_supported.includes("none");
     let matchedEntries = true;
     let unproven = false;
+    const entryAnswers: string[] = [];
     for (const entry of entries) {
       // biome-ignore lint/performance/noAwaitInLoops: The paired exchanges share one owner fixture.
       const { first: trial, mask } = await decidingRun(() => controlPair(family, entry, matchDetail));
@@ -2805,6 +2806,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
         comparison(family, "no-instance", entry, matchDetail, false, undefined, true)
       );
       unproven ||= !mask.stable;
+      // What the entry answered at each step, for the owner whose state is ordinary and for the one with no eligible
+      // instance: the reason a mismatch is reported names these, so a failure is read from the replies.
+      const steps = (pre: typeof trial.pre) =>
+        `PAR ${pre.receipt?.status ?? "-"}, open ${pre.prior.status}${pre.prior.headers.location ? ` -> ${pre.prior.headers.location.slice(0, 60)}` : ""}, reopen ${pre.consumed?.status ?? "-"}`;
+      entryAnswers.push(`${entry}: ordinary owner ${steps(trial.pre)}; no eligible instance ${steps(ineligible.pre)}`);
       matchedEntries &&=
         trial.pre.prior.status === 302 &&
         (entry === "direct" || (trial.pre.receipt?.status === 201 && trial.pre.consumed?.status === 400)) &&
@@ -2878,7 +2884,7 @@ export const AUTHORIZATION_REVIEW_CASES = [
       source,
       matchedEntries,
       "The ordinary entries matched.",
-      "Protected state changed an ordinary entry exchange."
+      `Protected state changed an ordinary entry exchange, or an entry answered other than expected (${entryAnswers.join("; ")}).`
     );
     const promptSupported = declaresNoninteractive || noninteractive.some(({ interaction }) => interaction);
     // Core 1236 binds "every supported entry point"; prompt=none is not required (metadata publishes no
