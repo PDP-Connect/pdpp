@@ -1066,7 +1066,7 @@ function issuedBodyArtifact(fields: Detail): IssuedArtifact | undefined {
  * method to the AS ("any other method available via the user-agent ... is allowed"), and Core 1419 makes the actual status
  * authoritative for redirection, so an authorization answer is a redirect by its status class, not only by 302.
  */
-function isRedirectStatus(status: number): boolean {
+export function isRedirectStatus(status: number): boolean {
   return status === 301 || status === 302 || status === 303 || status === 307 || status === 308;
 }
 

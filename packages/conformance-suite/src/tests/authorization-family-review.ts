@@ -35,6 +35,7 @@ import {
   entryArms,
   entryPointsOf,
   exchangeEvidence,
+  isRedirectStatus,
   oauth,
   observed,
   record,
@@ -2811,9 +2812,15 @@ export const AUTHORIZATION_REVIEW_CASES = [
       const steps = (pre: typeof trial.pre) =>
         `PAR ${pre.receipt?.status ?? "-"}, open ${pre.prior.status}${pre.prior.headers.location ? ` -> ${pre.prior.headers.location.slice(0, 60)}` : ""}, reopen ${pre.consumed?.status ?? "-"}`;
       entryAnswers.push(`${entry}: ordinary owner ${steps(trial.pre)}; no eligible instance ${steps(ineligible.pre)}`);
+      // The rule is equivalence across owner states (Core 1236: "equivalent pre-authentication status, response structure,
+      // redirects, headers, and transaction-state behavior"), which `samePre` compares for every step, the reopen
+      // included. What it needs besides is an entry that sends the owner on: any redirect status (RFC 9110 section 15.4;
+      // Account's sign-in page answers 307), and for PAR the 201 the pushed-request binding requires. Core states no
+      // single-use rule for a request URI, so a reopen answering 400 is not required: an owner who reloads the page
+      // before deciding must still be sent on.
       matchedEntries &&=
-        trial.pre.prior.status === 302 &&
-        (entry === "direct" || (trial.pre.receipt?.status === 201 && trial.pre.consumed?.status === 400)) &&
+        isRedirectStatus(trial.pre.prior.status) &&
+        (entry === "direct" || trial.pre.receipt?.status === 201) &&
         samePre(mask, trial, ineligible);
     }
     const setEligibility = requiredObservation(
