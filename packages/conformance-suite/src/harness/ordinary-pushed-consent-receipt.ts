@@ -1,6 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
+import { createHash } from "node:crypto";
 import type { AssertionOutcome } from "../report/result.ts";
 import { type NeedCode, type Reason, reason } from "../report/verdict.ts";
 
@@ -163,5 +164,200 @@ export function joinOrdinaryPushedConsent(
   return {
     subject: pin,
     receipt: { ...pin, provenance: "independent-authorized-pushed-capture", complete: true, events: [accepted, authenticated, resolved] },
+  };
+}
+
+/** Registered evidence labels only; no URL, owner data or protocol payload belongs in this receipt. */
+export type ConsentEntryBinding = "interactive" | "pushed" | "noninteractive";
+
+export interface PassiveConsentEntry {
+  readonly entryAlias: string;
+  readonly routedFormAlias: string;
+  readonly binding: ConsentEntryBinding;
+  readonly support: "supported" | "explicitly-unsupported";
+}
+
+interface ConsentInventoryContent {
+  readonly releaseDigest: string;
+  readonly logicalScopeDigest: string;
+  readonly entries: readonly PassiveConsentEntry[];
+}
+
+export interface PassiveConsentEntryInventory extends ConsentInventoryContent {
+  readonly provenance: "independent-authorization-entry-inventory";
+  readonly complete: boolean;
+  readonly observerAlias: string;
+}
+
+export interface OrdinaryPushedBoundaryPin extends OrdinaryPushedConsentJoinSubject {
+  /** Supplied by the authorized same-release catalogue reader, not derived from the candidate capture. */
+  readonly inventoryDigest: string;
+  readonly inventoryObserverAlias: string;
+  readonly entryAlias: string;
+  readonly routedFormAlias: string;
+}
+
+const BOUNDARY_STAGES = {
+  "deferred-protected-validation": { role: "public-validation-observer", actorContext: "client-before-owner-review" },
+  "authenticated-protected-validation": { role: "authenticated-validation-observer", actorContext: "authenticated-owner-review" },
+  "first-owner-eligibility-resolution": { role: "eligibility-boundary-observer", actorContext: "authenticated-owner-review" },
+} as const;
+
+type BoundaryStageKind = keyof typeof BOUNDARY_STAGES;
+
+export interface PassivePushedBoundaryObservation extends OrdinaryPushedConsentJoinSubject {
+  readonly entryAlias: string;
+  readonly routedFormAlias: string;
+  readonly kind: BoundaryStageKind;
+  readonly actorContext: (typeof BOUNDARY_STAGES)[BoundaryStageKind]["actorContext"];
+  readonly order: number;
+  readonly origin: {
+    readonly alias: string;
+    readonly role: (typeof BOUNDARY_STAGES)[BoundaryStageKind]["role"];
+  };
+}
+
+export interface PassivePushedBoundaryCapture {
+  readonly provenance: "independent-authorization-boundary-sequence";
+  /** The separately attributed sequence covers defer, authenticated validation and the first resolution. */
+  readonly complete: boolean;
+  readonly stages: readonly OrdinaryPushedConsentObservation[];
+  readonly boundary: readonly PassivePushedBoundaryObservation[];
+}
+
+type BoundaryAdmission =
+  | {
+      readonly status: "ready-for-authorized-assessment";
+      readonly coverage: "one-ordinary-pushed-entry";
+      readonly otherSupportedEntryCount: number;
+      readonly explicitlyUnsupportedEntryCount: number;
+      readonly order: {
+        readonly deferred: number;
+        readonly pushedAcceptance: number;
+        readonly ownerAuthentication: number;
+        readonly authenticatedValidation: number;
+        readonly firstOwnerEligibility: number;
+        readonly ownerDecision: number;
+      };
+    }
+  | {
+      readonly status: "not-run";
+      readonly reason: "missing-pin" | "unbound-inventory" | "uncatalogued-pushed-entry" |
+        "unbound-ordinary-stages" | "unbound-boundary" | "sequence-not-established";
+    };
+
+const entryKey = (entry: Pick<PassiveConsentEntry, "entryAlias" | "routedFormAlias">) =>
+  JSON.stringify([entry.entryAlias, entry.routedFormAlias]);
+
+/** Canonical fingerprint of the redacted inventory, not proof that its producer observed the complete release. */
+export function fingerprintConsentEntryInventory(inventory: ConsentInventoryContent | null | undefined): string | null {
+  if (!inventory || !joinDigest(inventory.releaseDigest) || !joinDigest(inventory.logicalScopeDigest) ||
+      !Array.isArray(inventory.entries) || inventory.entries.length < 3 || inventory.entries.length > 48) {
+    return null;
+  }
+  const seen = new Set<string>();
+  const forms = new Set<ConsentEntryBinding>();
+  const rows: [string, string, ConsentEntryBinding, PassiveConsentEntry["support"]][] = [];
+  for (const entry of inventory.entries) {
+    if (!entry || !joinAlias(entry.entryAlias) || !joinAlias(entry.routedFormAlias) ||
+        (entry.binding !== "interactive" && entry.binding !== "pushed" && entry.binding !== "noninteractive") ||
+        (entry.support !== "supported" && entry.support !== "explicitly-unsupported")) {
+      return null;
+    }
+    const key = entryKey(entry);
+    if (seen.has(key)) return null;
+    seen.add(key);
+    forms.add(entry.binding);
+    rows.push([entry.entryAlias, entry.routedFormAlias, entry.binding, entry.support]);
+  }
+  // An uncatalogued form must not be mistaken for one explicitly shown unsupported.
+  if (forms.size !== 3) return null;
+  rows.sort((a, b) => {
+    const left = JSON.stringify(a);
+    const right = JSON.stringify(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+  return createHash("sha256")
+    .update(JSON.stringify(["pdpp-authorization-entry-inventory/v1", inventory.releaseDigest, inventory.logicalScopeDigest, rows]))
+    .digest("hex");
+}
+
+const isBoundaryStage = (kind: unknown): kind is BoundaryStageKind =>
+  typeof kind === "string" && Object.hasOwn(BOUNDARY_STAGES, kind);
+
+/**
+ * Compose already-attributed, authorized observations. This check cannot authenticate an observer
+ * or infer a missing observation from a label, and does not issue a rule verdict or attest any
+ * other supported entry. The existing three-stage judge remains independent.
+ * An incomplete admission is not authority to suppress a separately captured adverse result.
+ */
+export function recordPassivePushedBoundary(
+  pin: OrdinaryPushedBoundaryPin | null | undefined,
+  inventory: PassiveConsentEntryInventory | null | undefined,
+  capture: PassivePushedBoundaryCapture | null | undefined,
+): BoundaryAdmission {
+  if (!pin || !joinDigest(pin.releaseDigest) || !joinDigest(pin.logicalScopeDigest) || !joinDigest(pin.inventoryDigest) ||
+      !joinAlias(pin.captureAlias) || !joinAlias(pin.transactionAlias) || !joinAlias(pin.inventoryObserverAlias) ||
+      !joinAlias(pin.entryAlias) || !joinAlias(pin.routedFormAlias)) {
+    return { status: "not-run", reason: "missing-pin" };
+  }
+  if (inventory?.provenance !== "independent-authorization-entry-inventory" || inventory.complete !== true ||
+      inventory.releaseDigest !== pin.releaseDigest || inventory.logicalScopeDigest !== pin.logicalScopeDigest ||
+      inventory.observerAlias !== pin.inventoryObserverAlias || fingerprintConsentEntryInventory(inventory) !== pin.inventoryDigest) {
+    return { status: "not-run", reason: "unbound-inventory" };
+  }
+  const selected = inventory.entries.find((entry) => entryKey(entry) === entryKey(pin));
+  if (selected?.binding !== "pushed" || selected.support !== "supported") {
+    return { status: "not-run", reason: "uncatalogued-pushed-entry" };
+  }
+  if (capture?.provenance !== "independent-authorization-boundary-sequence" || capture.complete !== true) {
+    return { status: "not-run", reason: "unbound-boundary" };
+  }
+  const joint = joinOrdinaryPushedConsent(pin, capture.stages);
+  if (!joint) return { status: "not-run", reason: "unbound-ordinary-stages" };
+  if (!hasThree(capture.boundary)) return { status: "not-run", reason: "unbound-boundary" };
+  const [accepted, owner, decision] = joint.receipt.events;
+  if (!accepted || !owner || !decision) return { status: "not-run", reason: "unbound-ordinary-stages" };
+  const observers = new Set(capture.stages.map(({ origin }) => origin.alias));
+  if (observers.has(inventory.observerAlias)) return { status: "not-run", reason: "unbound-inventory" };
+  observers.add(inventory.observerAlias);
+  const orders = new Set(joint.receipt.events.map(({ order }) => order));
+  const observed = new Map<BoundaryStageKind, number>();
+  for (const observation of capture.boundary) {
+    if (!observation || !isBoundaryStage(observation.kind) || observed.has(observation.kind) ||
+        observation.releaseDigest !== pin.releaseDigest || observation.logicalScopeDigest !== pin.logicalScopeDigest ||
+        observation.captureAlias !== pin.captureAlias || observation.transactionAlias !== pin.transactionAlias ||
+        observation.entryAlias !== pin.entryAlias || observation.routedFormAlias !== pin.routedFormAlias ||
+        observation.actorContext !== BOUNDARY_STAGES[observation.kind].actorContext ||
+        observation.origin?.role !== BOUNDARY_STAGES[observation.kind].role ||
+        !joinAlias(observation.origin.alias) || observers.has(observation.origin.alias) ||
+        !Number.isSafeInteger(observation.order) || observation.order < 0 || orders.has(observation.order)) {
+      return { status: "not-run", reason: "unbound-boundary" };
+    }
+    observers.add(observation.origin.alias);
+    orders.add(observation.order);
+    observed.set(observation.kind, observation.order);
+  }
+  const deferred = observed.get("deferred-protected-validation");
+  const performed = observed.get("authenticated-protected-validation");
+  const first = observed.get("first-owner-eligibility-resolution");
+  if (deferred === undefined || performed === undefined || first === undefined ||
+      !(deferred < owner.order && owner.order < performed && performed < decision.order &&
+        owner.order < first && first < decision.order)) {
+    return { status: "not-run", reason: "sequence-not-established" };
+  }
+  return {
+    status: "ready-for-authorized-assessment",
+    coverage: "one-ordinary-pushed-entry",
+    otherSupportedEntryCount: inventory.entries.filter((entry) => entry.support === "supported").length - 1,
+    explicitlyUnsupportedEntryCount: inventory.entries.filter((entry) => entry.support === "explicitly-unsupported").length,
+    order: {
+      deferred,
+      pushedAcceptance: accepted.order,
+      ownerAuthentication: owner.order,
+      authenticatedValidation: performed,
+      firstOwnerEligibility: first,
+      ownerDecision: decision.order,
+    },
   };
 }
