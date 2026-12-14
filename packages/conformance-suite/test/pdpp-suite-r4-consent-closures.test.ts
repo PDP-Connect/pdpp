@@ -23,6 +23,8 @@ function standIn(fault?: AuthorizationFault, supportsProcessingPermission = fals
     // The grant's expiry is the AS's own policy, so the expiry records have one to compare.
     policyExpiry: true,
     offersOwnerExpiry: false,
+    // 7.3-4 compares the grant's declaration revision with the one the owner's review reported (59166fe540).
+    reportsReviewedRevision: true,
   });
   family.fault(fault);
   return family;
@@ -50,6 +52,19 @@ test("a review revision that does not move with the claims fails 7.2-10 and no s
   const out = await outcomes(CLAIMS_CASE, standIn("7.2-10"));
   assert.equal(out["7.2-10"]?.outcome, "fail", JSON.stringify(out["7.2-10"]));
   for (const id of SIBLINGS) {
+    if (id === CLAIMS_CASE) {
+      // AS-7a also rests on the data-container reading of the page capture (59fd9f3ba1), which a stand-in cannot give:
+      // it stays Not verified, and the claim fault must not fail it.
+      assert.notEqual(out[id]?.outcome, "fail", `${id}: ${JSON.stringify(out[id])}`);
+      continue;
+    }
+    if (id === "6.R1053-1") {
+      // 6.R1053-1 counts the exact claim binding only beside the changed-claims revision witness (withClaimRevisionEvidence,
+      // 59fd9f3ba1), so a revision that does not move fails it as well, naming the revision.
+      assert.equal(out[id]?.outcome, "fail", `${id}: ${JSON.stringify(out[id])}`);
+      assert.match(out[id]?.detail ?? "", /review revision after only the claims changed/u);
+      continue;
+    }
     assert.equal(out[id]?.outcome, "pass", `${id}: ${JSON.stringify(out[id])}`);
   }
 });

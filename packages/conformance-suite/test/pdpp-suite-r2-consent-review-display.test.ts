@@ -111,3 +111,18 @@ for (const [fault, caseIds, recordId] of FAULTS) {
     }
   });
 }
+
+test("6.5-5: every rendered submitted value on every captured review is judged; one bare value on a second review fails", async () => {
+  const { directionOverRendered } = await import("../src/tests/authorization-family-review.ts");
+  const isolated = '<p dir="auto">Fixture Reader</p><p dir="auto">A promise</p>';
+  assert.equal(directionOverRendered([{ label: "a", html: isolated, values: ["Fixture Reader", "A promise", "not shown"] }]).outcome, "pass");
+  const bare = '<p dir="auto">Fixture Reader</p><p>A promise</p>';
+  assert.equal(
+    directionOverRendered([
+      { label: "a", html: isolated, values: ["Fixture Reader", "A promise"] },
+      { label: "b", html: bare, values: ["Fixture Reader", "A promise"] },
+    ]).outcome,
+    "fail"
+  );
+  assert.equal(directionOverRendered([{ label: "a", html: undefined, values: ["x"] }]).outcome, "not-run");
+});

@@ -54,7 +54,7 @@ import { judgeDeclarationDisplayBinding } from "../harness/declaration-display-b
 import type { DeclarationDisplayFrame, DeclarationDisplayPair, DeclarationDisplayValueChange } from "../harness/declaration-display-binding.ts";
 import type { ReviewWording } from "./consent-artifact.ts";
 import { classifyReviewWording, renderedConsentText, reviewWordingOutcome } from "./consent-artifact.ts";
-import { observeConsentUiLocale, observeEnglishOnlyConsent } from "./consent-ui-locale.ts";
+import { observeConsentUiLocale, observeEnglishOnlyConsent, screenLanguage } from "./consent-ui-locale.ts";
 import {
   pagePresents,
   requesterGrantLinks,
@@ -65,6 +65,8 @@ import {
 } from "./requester-presentation-evidence.ts";
 import { retainedViewName } from "./retained-selection-names.ts";
 import { joinOutcomes } from "./resource-family-kit.ts";
+import type { PageReadingKind } from "./reading-statement.ts";
+import { joinWithReadings, PAGE_READING_SECTIONS, pageReadingText, readingPending } from "./reading-statement.ts";
 import {
   BOUND_THEN_DELETE,
   BOUND_THEN_OTHER,
@@ -1172,6 +1174,22 @@ export function unapprovedLogoVerdict(
   );
 }
 
+/** The page's own words for one question, left for a statement; the page's absence of the section is a fixture gap. */
+function pendingPageReading(
+  kind: PageReadingKind,
+  html: string | undefined,
+  requesterLabel: string | null | undefined,
+  asks: string
+): AssertionOutcome {
+  const text = pageReadingText(kind, html, requesterLabel);
+  return text === undefined
+    ? notRunFixture(
+        "rendered-owner-review",
+        `A real rendered final-review capture with the ${PAGE_READING_SECTIONS[kind].join(", ")} section${PAGE_READING_SECTIONS[kind].length > 1 ? "s" : ""} to read.`
+      )
+    : readingPending({ kind: `final owner review, ${kind}`, text, asks });
+}
+
 /**
  * Core 1051: distinct adapter treatment labels do not prove the owner saw different semantic categories. Only an
  * independent reading of one genuine final review decides whether attributed claims were shown apart from
@@ -1180,7 +1198,8 @@ export function unapprovedLogoVerdict(
 export function claimRegisterVerdict(
   html: string | undefined,
   claimsShown: boolean,
-  reading: "enforcement" | "separate" | null | undefined
+  reading: "enforcement" | "separate" | null | undefined,
+  requesterLabel?: string | null
 ): AssertionOutcome {
   if (!html?.trim() || !claimsShown) {
     return notRunFixture(
@@ -1189,13 +1208,12 @@ export function claimRegisterVerdict(
     );
   }
   if (reading === undefined || reading === null) {
-    return {
-      outcome: "not-run",
-      reason: reason.input(
-        INPUT.review("human-reading-of-claim-register"),
-        "Independent reading of the final review: whether the attributed client claims are shown apart from protocol-enforced terms is read from the page capture, not judged from distinct presentation-treatment labels."
-      ),
-    };
+    return pendingPageReading(
+      "claim-register",
+      html,
+      requesterLabel,
+      "whether the attributed client claims are shown apart from the protocol-enforced terms (Core 1051)"
+    );
   }
   return observed(
     "Final owner review, independently read",
@@ -1213,19 +1231,19 @@ export function claimRegisterVerdict(
  */
 export function dataContainerVerdict(
   html: string | undefined,
-  reading: "distinct" | "merged" | null | undefined
+  reading: "distinct" | "merged" | null | undefined,
+  requesterLabel?: string | null
 ): AssertionOutcome {
   if (!html?.trim()) {
     return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the data container.");
   }
   if (reading === undefined || reading === null) {
-    return {
-      outcome: "not-run",
-      reason: reason.input(
-        INPUT.review("human-reading-of-data-container"),
-        "Human reading of data container: whether the final owner review keeps the data container distinct from the other categories is read from the page capture (the final review page in the run's pages folder), not judged from a difference between HTML elements."
-      ),
-    };
+    return pendingPageReading(
+      "data-container",
+      html,
+      requesterLabel,
+      "whether the final owner review keeps the data container distinct from the other consent categories (Core 1069)"
+    );
   }
   return observed(
     "Final owner review, independently read",
@@ -1242,19 +1260,19 @@ export function dataContainerVerdict(
  */
 export function policyRegisterVerdict(
   html: string | undefined,
-  reading: "enforcement" | "separate" | null | undefined
+  reading: "enforcement" | "separate" | null | undefined,
+  requesterLabel?: string | null
 ): AssertionOutcome {
   if (!html?.trim()) {
     return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the policy declarations.");
   }
   if (reading === undefined || reading === null) {
-    return {
-      outcome: "not-run",
-      reason: reason.input(
-        INPUT.review("human-reading-of-policy-register"),
-        "Human reading of policy register: whether the final owner review keeps the client's structured policy declarations apart from the protocol-enforced terms is read from the page capture, not judged from a difference between HTML elements."
-      ),
-    };
+    return pendingPageReading(
+      "policy-register",
+      html,
+      requesterLabel,
+      "whether the final owner review keeps the client's structured policy declarations apart from the protocol-enforced terms (Core 1069)"
+    );
   }
   return observed(
     "Final owner review, independently read",
@@ -1271,19 +1289,19 @@ export function policyRegisterVerdict(
  */
 export function identityPolicyClaimsVerdict(
   html: string | undefined,
-  reading: "distinct" | "merged" | null | undefined
+  reading: "distinct" | "merged" | null | undefined,
+  requesterLabel?: string | null
 ): AssertionOutcome {
   if (!html?.trim()) {
     return notRunFixture("rendered-owner-review", "A real rendered final-review capture showing the requester, the policy declarations and the claims.");
   }
   if (reading === undefined || reading === null) {
-    return {
-      outcome: "not-run",
-      reason: reason.input(
-        INPUT.review("human-reading-of-identity-policy-claims"),
-        "Human reading of identity, policy and claims: whether the final owner review keeps requester identity metadata, the client's structured policy declarations and its claims apart from each other is read from the page capture, not judged from a difference between HTML elements."
-      ),
-    };
+    return pendingPageReading(
+      "identity-policy-claims",
+      html,
+      requesterLabel,
+      "whether the final owner review keeps requester identity metadata, the client's structured policy declarations and its claims apart from each other (Core 2520)"
+    );
   }
   return observed(
     "Final owner review, independently read",
@@ -1306,6 +1324,12 @@ export function uiLocalesSupportedVerdict(
     readonly language: string | null;
     readonly shown: { readonly language: string | null } | undefined;
     readonly matched: boolean;
+    /**
+     * The language the AS marks on its own page for this request (the root `lang`), when it marks one. The label's
+     * language is a declaration display value chosen by the priority list (Core 1079); the page's language is the
+     * "language of its user interface" Core 1075 asks the AS to list. Absent: the label's language stands in for it.
+     */
+    readonly interfaceLanguage?: string | undefined;
   }[],
   defaultLanguage: string,
   listed: unknown
@@ -1314,7 +1338,9 @@ export function uiLocalesSupportedVerdict(
   const asked = rows.filter(({ accepted, locale, language }) => accepted && locale !== "" && language !== null && language !== defaultLanguage);
   const honoured = asked.filter(({ matched, language, shown }) => matched && shown?.language === language);
   if (honoured.length > 0) {
-    const languages = [...new Set(honoured.map(({ language }) => String(language)))];
+    const languages = [
+      ...new Set(honoured.map(({ language, interfaceLanguage }) => String(interfaceLanguage ?? language))),
+    ];
     const published = Array.isArray(listed) ? listed.filter((tag): tag is string => typeof tag === "string") : undefined;
     const names = (tag: string) => published?.some((entry) => entry.toLowerCase().split("-")[0] === tag.toLowerCase().split("-")[0]) === true;
     if (published === undefined || published.length === 0) {
@@ -1385,13 +1411,11 @@ export function noTechnicalPreventionVerdict(
     );
   }
   if (!reading?.restrictionShown) {
-    return {
-      outcome: "not-run",
-      reason: reason.input(
-        INPUT.review("semantic-reading-of-independent-recipient-disclosure"),
-        "Independent semantic review of the complete associated disclosure text: that the independent-recipient restriction is positively shown and does not promise technical prevention, recording paraphrases and negation."
-      ),
-    };
+    return readingPending({
+      kind: "independent-recipient-restriction",
+      text: completeText,
+      asks: "that the independent-recipient restriction is positively shown and the text does not promise technical prevention (Core 2572 item 56)",
+    });
   }
   return observed(
     "Final owner review for ordinary access, independently read",
@@ -1875,6 +1899,48 @@ export function hasPopulatedDeclarationDirection(html: string | undefined, label
   return [...(html ?? "").matchAll(marker)].some((hit) => !!hit.groups?.label?.replace(HTML_TAG, "").trim());
 }
 
+/** The text a reader sees: markup, scripts and styles removed, `&amp;` decoded, NFC. */
+const visibleText = (html: string) =>
+  html
+    .replaceAll(/<(script|style)\b[\s\S]*?<\/\1\s*>/giu, "")
+    .replaceAll(HTML_TAG, "")
+    .replaceAll(/&(?:amp;)+/gu, "&")
+    .normalize("NFC");
+
+/** One captured review and the display and client-authored values the case submitted for it. */
+export interface RenderedReview {
+  readonly label: string;
+  readonly html: string | undefined;
+  readonly values: readonly string[];
+}
+
+/**
+ * 6.5-5 over every review the case captured: each submitted display or client-authored value the page shows as visible
+ * text must sit in a direction-isolated span (Core 1083). A value the page does not show is not rendered, so it is
+ * listed, not judged; a review with no capture is listed as unread.
+ */
+export function directionOverRendered(reviews: readonly RenderedReview[]): AssertionOutcome {
+  const read = reviews.filter((review): review is RenderedReview & { html: string } => review.html !== undefined);
+  if (read.length === 0) {
+    return directionVerdict(undefined);
+  }
+  const shown = read.flatMap(({ label, html, values }) =>
+    [...new Set(values)]
+      .filter((value) => value.trim() !== "" && visibleText(html).includes(value.normalize("NFC")))
+      .map((value) => ({ label, value, isolated: hasDirectionFor(html, value) }))
+  );
+  const bare = shown.filter(({ isolated }) => !isolated);
+  const unread = reviews.filter(({ html }) => html === undefined).map(({ label }) => label);
+  return observed(
+    "Rendered consent text and its direction, on every captured review",
+    bare.length === 0 && shown.length > 0,
+    `All ${shown.length} rendered display and client-authored values across ${read.length} captured reviews were directionally isolated${unread.length > 0 ? ` (not captured: ${unread.join("; ")})` : ""}.`,
+    shown.length === 0
+      ? "No submitted display or client-authored value was found in the visible text of any captured review."
+      : `Rendered values without direction isolation: ${bare.map(({ label, value }) => `"${value}" on ${label}`).join("; ")}.`
+  );
+}
+
 function directionVerdict(shown: boolean | undefined): AssertionOutcome {
   return shown === undefined
     ? {
@@ -2073,12 +2139,32 @@ export const AUTHORIZATION_REVIEW_CASES = [
     const absentLinks = absentGrant ? record(record(absentGrant.client).client_display) : undefined;
     const absentShownDisplay = absentState.review.shown?.clientDisplay;
     const suppliedLinks = { policy_uri: policy, tos_uri: terms };
-    const direction = directionVerdict(
+    const sampled = directionVerdict(
       review.renderedHtml === undefined
         ? undefined
         : hasDirectionFor(review.renderedHtml, "Fixture Reader") &&
             claims.every((claim) => hasDirectionFor(review.renderedHtml, claim))
     );
+    // Every review this case captured, with every display and client-authored value it submitted for that review: the
+    // inline name and links, the registered names per source state, the claims, and the changed claim set.
+    const inlineValues = ["Fixture Reader", policy, terms];
+    const reviewed = (label: string, state: typeof binding, extra: readonly (string | undefined)[]): RenderedReview => ({
+      label,
+      html: state?.review.renderedHtml,
+      values: [...claims, ...inlineValues, ...extra.filter((value): value is string => typeof value === "string")],
+    });
+    const everyReview = directionOverRendered([
+      { label: "bare client review", html: review.renderedHtml, values: [...claims, ...inlineValues] },
+      { label: "review with changed claims", html: changedClaims.renderedHtml, values: [...claims, "A third voluntary promise.", ...inlineValues] },
+      { label: "client with no name", html: fallback.renderedHtml, values: [...claims] },
+      { label: "second review without links", html: absentState.review.renderedHtml, values: [...claims] },
+      reviewed("client named by a binding", binding, [binding?.registered.names.binding]),
+      reviewed("client named by a software statement", statement, [statement?.registered.names.statement]),
+      reviewed("client named by registration", registered, [registered?.registered.names.registration]),
+    ]);
+    // The sampled check is kept as one arm: it also requires the name and claims to be present and isolated on the main review.
+    const direction: AssertionOutcome =
+      sampled.outcome === "fail" ? sampled : everyReview.outcome === "fail" ? everyReview : sampled.outcome === "pass" ? everyReview : sampled;
     // What the grant carries as the retained client_display (Core 1379): the issued grant is the read the product publishes.
     const retainedDisplay = retained?.clientDisplay ?? (links || undefined);
     const presented = (display: Readonly<Record<string, unknown>> | undefined) =>
@@ -2185,7 +2271,11 @@ export const AUTHORIZATION_REVIEW_CASES = [
     );
     // Whether the page keeps the data container apart from the other categories is a person's reading of the page, not a
     // difference between HTML elements. Without that reading the record is Not run.
-    const dataContainerReading = dataContainerVerdict(review.renderedHtml, review.semanticReview?.dataContainer);
+    const dataContainerReading = dataContainerVerdict(
+      review.renderedHtml,
+      review.semanticReview?.dataContainer,
+      shown?.requesterLabel
+    );
     const source = "Final owner consent, approval artifact and retained record";
     const judge = (conditions: readonly Condition[], success: string) =>
       verdictOver(source, conditions, success, {
@@ -2214,19 +2304,21 @@ export const AUTHORIZATION_REVIEW_CASES = [
         "6.R1051-2": claimRegisterVerdict(
           review.renderedHtml,
           shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
-          review.semanticReview?.claimRegister
+          review.semanticReview?.claimRegister,
+          shown?.requesterLabel
         ),
         // Core 1069 names four categories. The data-container reading keeps the data descriptions apart from the other
         // three, the claim-register reading keeps the client's claims apart from the enforced terms, the grant reads show
         // the claims were not made enforced terms, and the policy-register reading covers the last pair.
-        "6.R1069-1": joinOutcomes([
+        "6.R1069-1": joinWithReadings([
           dataContainerReading,
           claimRegisterVerdict(
             review.renderedHtml,
             shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
-            review.semanticReview?.claimRegister
+            review.semanticReview?.claimRegister,
+          shown?.requesterLabel
           ),
-          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister),
+          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister, shown?.requesterLabel),
           judge(
             [
               claimsAbsentFrom("resolved grant (token response authorization_details)", grant, claims),
@@ -2318,19 +2410,24 @@ export const AUTHORIZATION_REVIEW_CASES = [
         // descriptions apart from the other three; the identity-policy-claims reading keeps those three apart from each other;
         // the claim and policy registers keep the client's statements apart from the enforced terms. The logo and trust
         // indicator are how the requester identity is rendered under the AS's own trust policy.
-        "AS-7a": joinOutcomes([
+        "AS-7a": joinWithReadings([
           judge(
             [logo, noIndicator, ...verifiedIndicator],
             "No remote logo was rendered and the trust indicator followed verification."
           ),
           dataContainerReading,
-          identityPolicyClaimsVerdict(review.renderedHtml, review.semanticReview?.identityPolicyClaims),
+          identityPolicyClaimsVerdict(
+            review.renderedHtml,
+            review.semanticReview?.identityPolicyClaims,
+            shown?.requesterLabel
+          ),
           claimRegisterVerdict(
             review.renderedHtml,
             shown?.clientClaims !== undefined && presentation?.attributedTo !== undefined && presentation.attributedTo !== null,
-            review.semanticReview?.claimRegister
+            review.semanticReview?.claimRegister,
+          shown?.requesterLabel
           ),
-          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister),
+          policyRegisterVerdict(review.renderedHtml, review.semanticReview?.policyRegister, shown?.requesterLabel),
         ]),
         "6.R1034-2": unapprovedLogoVerdict(review.renderedHtml, logoUri, review.assetTrace),
         "AS-7d": retainedLinksVerdict({
@@ -2650,13 +2747,14 @@ export const AUTHORIZATION_REVIEW_CASES = [
     // request whose preference list names a language other than the default moved the shown label to that language.
     const uiLocalesVerdict = uiLocalesSupportedVerdict(
       // A vector that also carries an owner language choice cannot show the ui_locales parameter's own effect.
-      results.filter(({ ownerLanguage }) => ownerLanguage === undefined).map(({ accepted, locale, expected, surfaces }) => ({
+      results.filter(({ ownerLanguage }) => ownerLanguage === undefined).map(({ accepted, locale, expected, surfaces, renderedHtml }) => ({
         accepted,
         locale,
         language: expected.language,
         // The language the AS chose is the tag on the label its review states (the artifact); the owner page marks no language
         // of its own, so the page supplies the text the owner was shown, which must be that label's text.
         shown: surfaces?.artifact,
+        interfaceLanguage: screenLanguage(renderedHtml),
         matched:
           surfaces !== undefined &&
           isDeepStrictEqual(surfaces.artifact, expected) &&

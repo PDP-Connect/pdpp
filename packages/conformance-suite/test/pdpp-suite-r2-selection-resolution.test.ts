@@ -61,8 +61,16 @@ test("keeping a declined optional stream fails 4.3-6a and leaves the required re
   assert.equal(out["4.3-6b"], "pass", JSON.stringify(out));
 });
 
-test("issuing a grant after the owner declines the required stream fails 4.3-6b and leaves the optional omission 4.3-6a passing", async () => {
+// 4.3-6a, 6.11-1a and 6.11-1b each state both halves (the optional omission and the required refusal), and AS-30c and
+// 6.11-2 read the same refused-required and no-stream probes, so issuing after a required decline fails all of them. The
+// records that read neither probe (AS-30a, AS-30b) keep passing.
+test("issuing a grant after the owner declines the required stream fails the records that read that refusal and no other", async () => {
   const out = await outcomes(standIn("4.3-6b"));
-  assert.equal(out["4.3-6b"], "fail", JSON.stringify(out));
-  assert.equal(out["4.3-6a"], "pass", JSON.stringify(out));
+  const failing = ["4.3-6a", "4.3-6b", "6.11-1a", "6.11-1b", "6.11-2", "AS-30c"];
+  for (const [id, outcome] of Object.entries(out)) {
+    assert.equal(outcome, failing.includes(id) ? "fail" : "pass", `${id}: ${JSON.stringify(out)}`);
+  }
+  for (const id of failing) {
+    assert.equal(out[id], "fail", `${id}: ${JSON.stringify(out)}`);
+  }
 });

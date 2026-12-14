@@ -50,16 +50,16 @@ for (const id of records) {
   });
 }
 
-test("a product that never answers HTTP 429 in a bounded burst is Not applicable under Core 2431, not passed", async () => {
+test("a product that never answers HTTP 429 in a bounded burst is Not run under Core 2431, awaiting its declaration", async () => {
   const unlimited = await startResourceStandIn();
   try {
     for (const id of records) {
       const result = await decideTyped(id, unlimited);
-      assert.equal(result.outcome, "not-applicable", JSON.stringify(result));
-      if (result.outcome === "not-applicable") {
-        assert.equal(result.condition.coreLine, 2431);
-        assert.ok(result.evidence.some(({ observation }) => observation.includes("none was answered HTTP 429")));
-        assert.ok(result.evidence.some(({ source }) => source.startsWith("Core 1739")));
+      assert.equal(result.outcome, "not-run", JSON.stringify(result));
+      if (result.outcome === "not-run") {
+        assert.equal(result.reason.code, "control:capability:rate-limit");
+        assert.match(result.reason.text, /does not rule out a limit above 150/u);
+        assert.ok("evidence" in result && result.evidence?.some(({ observation }) => observation.includes("none was answered HTTP 429")));
       }
     }
   } finally {

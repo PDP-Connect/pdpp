@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import type { StructuredOwnerDeleteNotice } from "../harness/lifecycle-deployment.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
+import { maskedText, readingPending } from "./reading-statement.ts";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -149,7 +150,19 @@ export function deleteNotice(
         true,
         "The captured owner notice covers the applicable scope, exceptions, delivery, outage and time bounds in Core 1652."
       )
-    : absent();
+    : pendingDeleteNotice(rendered);
+}
+
+/**
+ * The words the check could not match to Core 1652 are left for a person's statement, bound to those exact words. The
+ * check has no say over what such words mean; a contradiction or a contrary period it found has already failed.
+ */
+function pendingDeleteNotice(rendered: string): AssertionOutcome {
+  return readingPending({
+    kind: "owner delete notice",
+    text: maskedText(rendered),
+    asks: "whether the notice states what Core 1652 (Erasure) requires for delete: the scope and exceptions, the delivery and outage consequences and the time bounds",
+  });
 }
 
 /** The owner's delete words as `deleteNotice` reads them: each section's text, one line per part, in the order shown. */

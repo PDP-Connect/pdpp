@@ -44,6 +44,8 @@ const WRAPPER_PROVEN = ["AS-8/signed-token-status-inactive-after-revocation-befo
 // Decided by reading the served page: the proof is that a reader who finds the contradicting words fails the case, in
 // the named test file, not a seeded defect of this fixture. This fixture serves no page, so these read Not run here.
 const READING_PROVEN = [
+  // Decided from the served durability statement and a reader's verdict on it (a6709edf5e); prose-reading-lifecycle.test.ts.
+  "AS-44/D4-owner-discloses-durability-and-cache-limits",
   "AS-44/D4-owner-durability-makes-no-disk-loss-survival-claim",
   "AS-44/D4-owner-explains-read-propagation-while-history-unavailable",
   "AS-44/D4-owner-notice-states-pending-and-no-authority",

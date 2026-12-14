@@ -1908,6 +1908,16 @@ export class SelfTestServer {
 
     // --- GET /v1/streams/{stream}/records/{id} (RS-1) ---
     if (singleMatch) {
+      // Core 2239, 2334: a client-token request with `expand[]` or `expand_limit[...]` is refused with 400
+      // `invalid_request` before any declaration lookup, whether or not the stream declares a relation.
+      if (
+        principal.kind === "client" &&
+        !this.has("accept-client-filters") &&
+        [...parsed.searchParams.keys()].some((name) => name.startsWith("expand[") || name.startsWith("expand_limit["))
+      ) {
+        error(400, "invalid_request", "invalid_request_error", "Client-token reads do not support expansion.");
+        return;
+      }
       const selectedInstance = parsed.searchParams.get("instance_id");
       const grantedInstances = grantedStream?.instanceIds;
       if (

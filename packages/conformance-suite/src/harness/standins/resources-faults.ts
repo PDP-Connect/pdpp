@@ -331,6 +331,8 @@ export const FAULTS: Readonly<Record<ResourceFault, Fault>> = {
   "8.L2222b": () => undefined,
   // A target that offers no owner filters refuses every filter key before it reaches the engine's predicates.
   "owner-filters-not-offered": () => undefined,
+  // A target that publishes a range filter in owner metadata and refuses every filter key.
+  "owner-range-filters-advertised-not-served": () => undefined,
   // A target that offers no owner expansion declares no `query.expand` and refuses every `expand[]` request.
   "owner-expansions-not-offered": () => undefined,
   "8.L2235a": () => undefined,

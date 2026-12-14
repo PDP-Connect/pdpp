@@ -21,7 +21,7 @@ function languageTag(value: unknown): string | undefined {
 }
 
 /** Read the language on the captured document, or the root of a captured consent fragment. */
-function screenLanguage(html: string | undefined): string | undefined {
+export function screenLanguage(html: string | undefined): string | undefined {
   const attributes = html === undefined ? undefined : ROOT.exec(html)?.groups?.attributes;
   if (attributes !== undefined) {
     for (const { groups } of attributes.matchAll(ATTRIBUTE)) {

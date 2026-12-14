@@ -20,10 +20,11 @@ async function observe(fault?: AuthorizationFault) {
   return Object.fromEntries(results.map(({ caseId, outcome }) => [caseId.split("@").at(-1), outcome]));
 }
 
+// The case also cites 6.5-1 (2d70eea39f), which neither fault touches, so it passes in all three runs.
 test("both consent prose records pass clean and benign faults affect their own observations", async () => {
-  assert.deepEqual(await observe(), { "6.R1057-1": "pass", "6.5-4": "pass" });
-  assert.deepEqual(await observe("6.R1057-1"), { "6.R1057-1": "fail", "6.5-4": "not-verified" });
-  assert.deepEqual(await observe("6.5-4"), { "6.R1057-1": "pass", "6.5-4": "fail" });
+  assert.deepEqual(await observe(), { "6.R1057-1": "pass", "6.5-4": "pass", "6.5-1": "pass" });
+  assert.deepEqual(await observe("6.R1057-1"), { "6.R1057-1": "fail", "6.5-4": "not-verified", "6.5-1": "pass" });
+  assert.deepEqual(await observe("6.5-4"), { "6.R1057-1": "pass", "6.5-4": "fail", "6.5-1": "pass" });
 });
 
 test("the stand-in emits real localized prose, not just language-tag metadata", async () => {

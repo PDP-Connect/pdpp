@@ -623,6 +623,12 @@ export class SelfTestAdapter implements TargetAdapter {
     if (exact) {
       return exact;
     }
+    // Owner metadata publishes `basic` (every field) for every stream (self-test-server `viewsCapability`), so a
+    // selection naming it resolves, as a view the AS publishes must.
+    const published = view === "basic" ? this.fixtures.find((fixture) => fixture.name === stream) : undefined;
+    if (published) {
+      return published.fields;
+    }
     if (!this.defects.has("resolve-view-uri-by-substring")) {
       return null;
     }

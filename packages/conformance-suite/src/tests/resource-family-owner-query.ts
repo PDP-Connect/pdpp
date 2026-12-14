@@ -11,7 +11,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { CaseStop } from "../harness/stop.ts";
 import { reason } from "../report/verdict.ts";
 import { measureOwnerExpansionOffer, whenOwnerExpansionNotOffered } from "./owner-expansion-offer.ts";
-import { measureOwnerFilterOffer, whenOwnerFiltersNotOffered } from "./owner-filter-offer.ts";
+import { measureOwnerFilterOffer, ownerFilterRefused, whenOwnerFiltersNotOffered } from "./owner-filter-offer.ts";
 import {
   dataOf,
   decodedListReply,
@@ -325,11 +325,20 @@ function invalidFilters(requireCode: boolean): Inspect {
     const unknown = "pdpp_probe_missing";
     const scalar = { "filter[title]": titles.sharedFirst };
     const accepted = await probe.list(probe.primary, scalar);
-    const candidates = [
-      [{ [`filter[${unknown}]`]: "value" }, "unknown_field"],
-      [{ "filter[folder]": "value" }, "invalid_request"],
-      [{ "filter[title][regex]": titles.sharedFirst }, "invalid_request"],
-    ] as const;
+    // A target that offers no exact owner filter refuses the exact form as an unsupported parameter whatever the field,
+    // so the field and operator shapes are sent in the range form that target does offer (Core 2234, 2241, 2257).
+    const exactRefused = ownerFilterRefused(accepted);
+    const candidates = exactRefused
+      ? ([
+          [{ [`filter[${unknown}][gte]`]: "2026-01-01T00:00:00Z" }, "unknown_field"],
+          [{ "filter[folder][gte]": "value" }, "invalid_request"],
+          [{ "filter[title][regex]": titles.sharedFirst }, "invalid_request"],
+        ] as const)
+      : ([
+          [{ [`filter[${unknown}]`]: "value" }, "unknown_field"],
+          [{ "filter[folder]": "value" }, "invalid_request"],
+          [{ "filter[title][regex]": titles.sharedFirst }, "invalid_request"],
+        ] as const);
     const refusals = await Promise.all(
       candidates.map(async ([query, code]) => ({ reply: await probe.list(probe.primary, query), code }))
     );
@@ -340,11 +349,31 @@ function invalidFilters(requireCode: boolean): Inspect {
       "declarations distinguishing scalar, non-scalar, and absent fields",
       reply
     );
-    probe.control(
-      ownerList(accepted) && hasExactlyIds(accepted, [records.shared]),
-      "the matching exact scalar filter",
-      accepted
-    );
+    if (exactRefused) {
+      // Exact owner filters are not offered (Core 2234 makes them optional). Range filters the metadata declares are
+      // a separate offer, so the refusals below are meaningful only beside a declared range filter that is served.
+      const ranges = object(object(document.query).range_filters);
+      established(
+        rows(ranges.created_at).includes("gte"),
+        reason.fixture("declared-owner-range-field", "A date-time field with a declared inclusive lower range")
+      );
+      const baseline = await probe.list(probe.primary);
+      const { lower } = established(
+        ownerRangeWitness(dataOf(baseline)),
+        reason.fixture(
+          "owner-range-baseline-instants",
+          "A complete owner baseline with distinct instance/key pairs and two distinct valid date-time instants"
+        )
+      );
+      const served = await probe.list(probe.primary, { "filter[created_at][gte]": lower });
+      probe.control(ownerList(served), "a declared range filter served beside the refused exact filter", served);
+    } else {
+      probe.control(
+        ownerList(accepted) && hasExactlyIds(accepted, [records.shared]),
+        "the matching exact scalar filter",
+        accepted
+      );
+    }
     for (const { reply: refusal, code } of refusals) {
       probe.refusal(
         refusal,
@@ -355,30 +384,16 @@ function invalidFilters(requireCode: boolean): Inspect {
   };
 }
 
-function isolatedOwnerScopes({ insideIdentity, outside }: NonNullable<OwnerQueryFixture["scope"]>) {
-  const inside = needed(
-    insideIdentity,
-    reason.fixture(
-      "independently-seeded-identity-scope-owner",
-      "Independently seeded identity of the in-scope owner record"
-    )
-  );
-  const axes = ["subject", "source", "connection"] as const;
-  for (const axis of axes) {
-    const partner = outside.find(({ boundary }) => boundary === axis)?.identity;
-    established(
-      partner && axes.every((dimension) => (partner[dimension] !== inside[dimension]) === (dimension === axis)),
-      reason.fixture("seeded-owner-witness-differs-only", `A seeded owner witness that differs only in ${axis}`)
-    );
-  }
-  return outside;
-}
-
 // Core 2236: subject, source and connection scope are enforced independently. Each scope the target arranged is
 // judged; a product that mints one owner subject has no second subject to name, and its recorded owner-credential
 // exchange stands for that leg (the same single-owner-subject rule as the owner blob and authenticated-scope cases).
-const ownerScope: Inspect = async (probe) => {
-  const { stream, inside, insideIdentity, insideToken, outside } = probe.scope;
+/**
+ * The scopes the target arranged, checked to differ from the in-scope owner in one axis each. An axis the target cannot
+ * arrange (a product that mints one owner subject has no second subject to name) is cited from the recorded
+ * owner-credential exchange, which shows the owner has no second subject.
+ */
+async function arrangedOwnerScopes(probe: OwnerProbe) {
+  const { insideIdentity, outside } = probe.scope;
   const own = needed(
     insideIdentity,
     reason.fixture(
@@ -418,6 +433,12 @@ const ownerScope: Inspect = async (probe) => {
       ""
     );
   }
+  return outside;
+}
+
+const ownerScope: Inspect = async (probe) => {
+  const { stream, inside, insideToken, outside } = probe.scope;
+  await arrangedOwnerScopes(probe);
   const local = await probe.list(stream, {}, insideToken);
   const controls = await Promise.all(
     outside.map(async ({ token, id, boundary, stream: own }) => ({
@@ -667,8 +688,15 @@ const typedRange: Inspect = async (probe) => {
   }
 };
 
+/**
+ * The records an expanded has-many relation holds. Core fixes only that expansions appear under the parent's `expanded`
+ * key (Core 2224), not the value's shape, so both an array of records and a list envelope (`{ object: "list", data }`)
+ * are read.
+ */
+const expandedRows = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : rows(object(value).data));
+
 const expandedIds = (response: PdppResponse, parent: string, relation: string) =>
-  rows(object(rowWith(response, parent)?.expanded)[relation]).map((row) => object(row).id);
+  expandedRows(object(rowWith(response, parent)?.expanded)[relation]).map((row) => object(row).id);
 
 type ExpansionCheck = "structural" | "limit" | "instance" | "undeclared" | "scope";
 
@@ -715,14 +743,14 @@ function relationship(check: ExpansionCheck): Inspect {
           "a related witness visible directly in another instance",
           visible
         );
-        const expandedRows = rows(object(parentRow?.expanded)[many]).map(object);
+        const joinedRows = expandedRows(object(parentRow?.expanded)[many]).map(object);
         probe.decision(
           expanded,
-          expansionStaysInParentInstance(parentRow?.instance_id, expandedRows),
+          expansionStaysInParentInstance(parentRow?.instance_id, joinedRows),
           "an expansion confined to the parent record's instance"
         );
       } else {
-        const witnesses = isolatedOwnerScopes(probe.scope);
+        const witnesses = await arrangedOwnerScopes(probe);
         const ids: string[] = [];
         for (const { token, boundary, expansionId } of witnesses) {
           const id = needed(

@@ -487,7 +487,11 @@ function ownerLeftQuery(
       seen.expectResponse(
         nextSession,
         isSessionList(nextSession) &&
-          observeOwnerRemoval({ id: records.blobbed, instanceId: ownerHandle, stream: streams.primary }, gone, "left_query").matches,
+          observeOwnerRemoval(
+            { id: records.blobbed, instanceId: ownerHandle, stream: streams.primary },
+            gone,
+            "left_query"
+          ).matches,
         "The owner session returned a left_query tombstone without deletion times.",
         "A record that left the unchanged owner range did not produce the required left_query tombstone.",
         "a resumed owner response under the unchanged range"
@@ -744,6 +748,39 @@ const SESSION_SHAPE_CASE = "RS-21b/session-order-expansion-and-opaque-tokens";
 const tokenSample = (token: string) =>
   `The ${token} token, read raw and through percent, base64, base64url and hex decodings, checked for the fixture's record ids, a title and the instance handle (a short one only in readable form, including an exact id and decimal position), the stored created_at instants, and a numeric ${POSITION_NAMES.join(", ")} member.`;
 
+interface ExpansionArm {
+  readonly bearer: string;
+  readonly name: string;
+  readonly since: string;
+}
+
+/** Each arm asks both expansion parameters on a changes_since request; every one must be refused with invalid_request. */
+async function refuseExpansion(
+  family: ResourcesFamily,
+  expansion: Observation,
+  path: string,
+  arms: readonly ExpansionArm[]
+): Promise<void> {
+  for (const { name, bearer, since } of arms) {
+    for (const query of [{ "expand[]": "folder" }, { "expand_limit[folder]": "1" }]) {
+      // biome-ignore lint/performance/noAwaitInLoops: keep each independent exchange in receipt order.
+      const expanded = await expansion.get(family, path, { token: bearer, query: { changes_since: since, ...query } });
+      const parameter = `${Object.keys(query).join("")} on ${name}`;
+      if (isCursorExpired(expanded) || expanded.status >= 500) {
+        expansion.unresolved(`A protocol decision for ${parameter}`);
+        continue;
+      }
+      expansion.expectResponse(
+        expanded,
+        matchesResourceError(expanded, "invalid_request"),
+        `${parameter} was refused.`,
+        `${parameter} did not return invalid_request.`,
+        `a reply to ${parameter}`
+      );
+    }
+  }
+}
+
 // One exchange, four observations: the session's order decides RS-21b; its refusal of expand[] decides
 // 8.12-27; the readable-position check on each token decides 4.4-1 and 4.4-3.
 const sessionShape: FamilyCase<"resources"> = {
@@ -789,26 +826,22 @@ const sessionShape: FamilyCase<"resources"> = {
           "A protocol decision for the session order"
         );
       }
-      for (const query of [{ "expand[]": "folder" }, { "expand_limit[folder]": "1" }]) {
-        // biome-ignore lint/performance/noAwaitInLoops: keep each independent exchange in receipt order.
-        const expanded = await expansion.get(family, `/streams/${names.primary}/records`, {
-          token,
-          query: { changes_since: "beginning", ...query },
-        });
-        const parameter = Object.keys(query).join("");
-        if (isCursorExpired(expanded) || expanded.status >= 500) {
-          expansion.unresolved(`A protocol decision for ${parameter} on changes_since`);
-          continue;
-        }
-        expansion.expectResponse(
-          expanded,
-          matchesResourceError(expanded, "invalid_request"),
-          `${parameter} on changes_since was refused.`,
-          `${parameter} on changes_since did not return invalid_request.`,
-          `a reply to ${parameter} on changes_since`
+      const resume = next(session);
+      // Core 8.12-27 refuses expand[] "for every token kind": the client's first session, the resume token the
+      // store issued, and the owner's session each get both parameters; an arm with no token to ask is not run.
+      const arms: readonly ExpansionArm[] = [
+        { name: "a client session", bearer: token, since: "beginning" },
+        ...(typeof resume === "string" ? [{ name: "an issued resume token", bearer: token, since: resume }] : []),
+        ...(family.ownerToken ? [{ name: "an owner session", bearer: family.ownerToken, since: "beginning" }] : []),
+      ];
+      if (arms.length < 3) {
+        expansion.unresolved(
+          `A client session, an issued resume token and an owner session to refuse expand[] under (had ${arms
+            .map(({ name }) => name)
+            .join(", ")})`
         );
       }
-      const resume = next(session);
+      await refuseExpansion(family, expansion, `/streams/${names.primary}/records`, arms);
       const plain = await pageCursor.get(family, `/streams/${names.primary}/records`, { token, query: { limit: "2" } });
       // The instants this store actually holds, read from what it returned: a bare year is not a disclosure.
       const stamps = [...dataOf(session), ...dataOf(plain)]
