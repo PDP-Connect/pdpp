@@ -89,9 +89,12 @@ enforces parity.
   [`pdp-connect-discuss`](https://lists.lfdecentralizedtrust.org/g/pdp-connect-discuss)
   — the public LF Decentralized Trust list for specification discussion, new
   versions, and comment periods. Reading the archive needs no subscription.
-- **Community sessions:** read the current
-  [`session reading`](docs/community/session-reading.md) and the
-  [`Session 1 notes`](docs/community/working-sessions/2026-08-06-session-1-intro-architecture.md).
+- **Community calls:** monthly, on the third Thursday at 4pm PT. The
+  [LF Decentralized Trust meeting calendar](https://www.lfdecentralizedtrust.org/meeting-calendar)
+  lists the dates. Notes and recordings of past calls are in
+  [`docs/community/working-sessions/`](docs/community/working-sessions/); new
+  participants can start with the
+  [`session reading`](docs/community/session-reading.md).
 - **Contributing:** [`CONTRIBUTING.md`](CONTRIBUTING.md) — the spec-first
   workflow, test expectations, and pull-request conventions.
 - **Build a connector:**

@@ -15,7 +15,7 @@ name: Community invite liveness
 on:
   schedule:
     # Mondays 08:00 UTC. Early in the week, so a dead invite is fixed before the
-    # fortnightly Thursday working session rather than discovered during it.
+    # monthly third-Thursday community call rather than discovered during it.
     - cron: "0 8 * * 1"
   workflow_dispatch:
   push:
