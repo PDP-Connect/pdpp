@@ -56,6 +56,7 @@ export const PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
 export const LIFECYCLE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "AS-46/P7-security-revocation-offers-later-disposition",
   "AS-46/P7-ending-not-asked-for-shows-reason-and-offers-disposition",
+  "AS-44/D1-4-stale-replica-returns-authoritative-instruction-or-unavailable",
 ]);
 
 /** These resource cases split related wire observations without running a destructive fixture again. */
@@ -136,7 +137,7 @@ export const LEGACY_RECORD_CASES: Readonly<Record<string, { caseIds: readonly st
   // Core 2686's package fan-out duty binds an AS that issues packages (Core 2660, 1987). Whether it does is measured: a
   // refused package request of two details the AS grants singly makes the record Not applicable on its own condition.
   "D1a-2": { caseIds: ["AS-44/D1a-package-request-refused-so-no-fan-out"] },
-  "D1-4": { caseIds: ["AS-44/D1-stale-replica-never-promotes-obsolete-advance-election"] },
+  "D1-4": { caseIds: ["AS-44/D1-4-stale-replica-returns-authoritative-instruction-or-unavailable"] },
   "8.L2424a": {
     caseIds: ["RS-19/expired-grant-refused"],
     sample: "Authentication error for a record list with an expired-grant bearer.",

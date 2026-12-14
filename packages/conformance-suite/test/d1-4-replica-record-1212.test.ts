@@ -12,7 +12,7 @@ import type { CaseResult } from "../src/report/result.ts";
 import { capabilityAbsent } from "../src/tests/lifecycle-case.ts";
 
 const RECORD = "D1-4";
-const CASE = "AS-44/D1-stale-replica-never-promotes-obsolete-advance-election";
+const CASE = "AS-44/D1-4-stale-replica-returns-authoritative-instruction-or-unavailable";
 const subject = { id: "fake adapter", version: "0", limits: [] };
 const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
 const deployment = {
@@ -28,7 +28,7 @@ function result(verdict: object): CaseResult {
   return { caseId: CASE, assertion: "x", evidence: [], ...verdict, byRecord: { [RECORD]: verdict } } as never;
 }
 
-test("D1-4 is planned from the stale-replica case only", () => {
+test("D1-4 is planned from its own stale-replica case, which cites no other record", () => {
   const items = plan.cases.filter(({ requirement }) => requirement.id === RECORD);
   assert.deepEqual(
     items.map(({ caseId }) => caseId),

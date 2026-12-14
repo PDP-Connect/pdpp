@@ -89,12 +89,19 @@ it("a package case reads the product's reply even when the deployment declares n
 });
 
 it("D1-4 is Not run, not Not applicable, when the deployment only declares that it keeps no replica", async () => {
-  const stale = named(LIFECYCLE_ORDERING_CASES, "D1-stale-replica-never-promotes-obsolete-advance-election");
+  const stale = named(LIFECYCLE_ORDERING_CASES, "D1-4-stale-replica-returns-authoritative-instruction-or-unavailable");
   const result = await runWithWireEdit(stale, declared(lifecycleTarget(), NO_REPLICA), noPackageEndpoint);
+  assert.equal(result.outcome, "not-run", result.detail ?? "");
   assert.equal(result.byRecord?.["D1-4"]?.outcome, "not-run", JSON.stringify(result.byRecord?.["D1-4"]));
   assert.match(JSON.stringify(result.byRecord?.["D1-4"]), /a declaration is not an observation/u);
-  // The restore half keeps its measured absent path: 7.23-14 and 7.23-16 are decided by what the case observed.
+});
+
+it("the restore rules keep their measured absent path in the stale-replica case, which no longer cites D1-4", async () => {
+  const stale = named(LIFECYCLE_ORDERING_CASES, "D1-stale-replica-never-promotes-obsolete-advance-election");
+  const result = await runWithWireEdit(stale, declared(lifecycleTarget(), NO_REPLICA), noPackageEndpoint);
+  // 7.23-14 and 7.23-16 are decided by what the case observed.
   assert.equal(result.outcome, "not-applicable", result.detail ?? "");
+  assert.equal(result.byRecord?.["D1-4"], undefined);
 });
 
 it("each separated-only record sits in a case that cites no record every deployment owes", () => {
