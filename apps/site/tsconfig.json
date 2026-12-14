@@ -49,5 +49,9 @@
     ".next-verify/types/**/*.ts",
     ".next-verify/dev/types/**/*.ts"
   ],
-  "exclude": ["node_modules"]
+  // The contract test runs the conformance suite, which is checked by its own tsconfig (a newer target, stricter flags).
+  "exclude": [
+    "node_modules",
+    "src/app/(concept)/conformance/suite-contract.test.ts"
+  ]
 }
