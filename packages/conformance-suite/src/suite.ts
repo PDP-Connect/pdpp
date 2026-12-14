@@ -49,7 +49,7 @@ import { DECLARATION_ADMISSION_CASES } from "./tests/declaration-admission.ts";
 import { DECLARATION_TRUST_CASES } from "./tests/declaration-trust.ts";
 import { DECLARATION_VALIDITY_CASES } from "./tests/declaration-validity.ts";
 import { EVIDENCE_BINDING_CASES } from "./tests/evidence-binding.ts";
-import { registeredFamilyCaseList } from "./tests/family-registry.ts";
+import { registeredFamilyCaseList, registeredFamilyCases } from "./tests/family-registry.ts";
 import { FIELD_REFUSAL_CASES } from "./tests/field-refusal.ts";
 import { GRANT_DELIVERY_CASES } from "./tests/grant-delivery.ts";
 import { GRANT_INTEGRITY_CASES } from "./tests/grant-integrity.ts";
@@ -390,10 +390,16 @@ export async function assessFamiliesObserved(
 ): Promise<{ readonly assessment: AssessmentReport; readonly family: readonly FamilyCaseResults[] }> {
   // A supplied declaration puts the source-declaration records in scope, assessed against it.
   const artifacts = adapter.families?.sourceArtifacts ? (["source-declaration"] as const) : [];
+  // A confirmation-only case is planned when the group selects it or an earlier result is carried for it.
+  const asked = new Set([
+    ...(options.group?.family ?? []),
+    ...(options.rerun?.previous ?? []).filter(({ results }) => results.length > 0).map(({ caseId }) => caseId),
+  ]);
   const makePlan = (declarations: TargetDeclarations | undefined) => {
     const full = buildAssessmentPlan({
       roles: [...roles, ...artifacts],
       artifacts,
+      cases: registeredFamilyCases(asked),
       declarations,
     });
     return options.group ? restrictToGroup(full, options.group) : full;

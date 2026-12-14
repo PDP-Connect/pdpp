@@ -407,8 +407,13 @@ function withStatementPart(outcome: AssertionOutcome, statementPart: string): As
 function ownerLeftQuery(
   family: ResourcesFamily,
   owner: string
-): Promise<{ readonly outcome: AssertionOutcome; readonly rangeAbsent: () => boolean }> {
+): Promise<{
+  readonly outcome: AssertionOutcome;
+  readonly rangeAbsent: () => boolean;
+  readonly syncRefusal: () => PdppResponse | undefined;
+}> {
   let absent = false;
+  let refused: PdppResponse | undefined;
   const { instances, records, streams } = family.fixture.cast;
   const seen = new Observation("Owner tombstone after a record leaves its original query", true);
   const write = needed(
@@ -444,6 +449,12 @@ function ownerLeftQuery(
     const at = String(original);
     const query = { "filter[created_at][gte]": at, limit: "100" };
     const start = await seen.get(family, path, { token: owner, query: { ...query, changes_since: "beginning" } });
+    // Core 2241 offers owner range filters on current-capability reads and 2588 makes them optional: the target's own
+    // invalid_request to a range filter on a sync read means no owner sync query can be narrowed, so no record can leave one.
+    if (matchesResourceError(start, "invalid_request")) {
+      refused = start;
+      return;
+    }
     const checkpoint = next(start);
     established(
       isSessionList(start) &&
@@ -500,7 +511,7 @@ function ownerLeftQuery(
       await patch(at);
     }
   });
-  return leg.then((outcome) => ({ outcome, rangeAbsent: () => absent }));
+  return leg.then((outcome) => ({ outcome, rangeAbsent: () => absent, syncRefusal: () => refused }));
 }
 
 const ownerTombstones: FamilyCase<"resources"> = {
@@ -579,21 +590,32 @@ const ownerTombstones: FamilyCase<"resources"> = {
     } else {
       clients.unresolved("A successful opening client sync page with a terminal checkpoint before deletion");
     }
+    const left = owner ? await ownerLeftQuery(family, owner) : undefined;
+    const syncRefusal = left?.syncRefusal();
+    if (syncRefusal) {
+      owned.expect(
+        true,
+        "The left_query half does not apply: the target answered invalid_request to a created_at range filter on an owner changes_since read, so no owner sync query can move a record out of its result (Core 2241, 2588).",
+        "",
+        [syncRefusal]
+      );
+    }
     const observed = owned.sampledOutcome(
       "RS-20d",
       "Owner tombstone after deletion of a record visible at the previous horizon"
     );
-    const left = owner ? await ownerLeftQuery(family, owner) : undefined;
     // The stream metadata the owner reads declares no range filter, so no ordinary change moves a record out of an owner
     // query: the left_query tombstone is not arranged, the deletion tombstone stays an observed pass, and the rest is the
     // implementer's to state.
     const ownerOutcome: AssertionOutcome = left
-      ? left.rangeAbsent()
-        ? withStatementPart(
-            observed,
-            "That a record leaving an owner query is served as a left_query tombstone without deletion times. The owner stream metadata declares no range filter, so the case could not move a record out of an owner query."
-          )
-        : joinOutcomes([observed, left.outcome])
+      ? syncRefusal
+        ? observed
+        : left.rangeAbsent()
+          ? withStatementPart(
+              observed,
+              "That a record leaving an owner query is served as a left_query tombstone without deletion times. The owner stream metadata declares no range filter, so the case could not move a record out of an owner query."
+            )
+          : joinOutcomes([observed, left.outcome])
       : { outcome: "not-run", reason: reason.fixture("owner-token-store", "Owner token for the store") };
     return { byRecord: { "RS-20d": ownerOutcome, "RS-20c": clients.outcome() } };
   }),

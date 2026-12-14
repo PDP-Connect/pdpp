@@ -173,6 +173,7 @@
     "AS-44/D1-restored-history-cannot-compute-a-positive-introspection": "not-verified",
     "AS-44/D1-stale-advance-election-never-establishes-erasure": "not-verified",
     "AS-44/D1-stale-replica-never-promotes-obsolete-advance-election": "not-verified",
+    "AS-44/D1-4-stale-replica-returns-authoritative-instruction-or-unavailable": "not-verified",
     "AS-44/D1a-no-authorization-code-issuance-from-restored-history": "not-verified",
     "AS-44/D1a-no-device-code-issuance-from-restored-history": "not-verified",
     "AS-44/D1a-no-second-code-redemption-or-single-use-window": "not-verified",

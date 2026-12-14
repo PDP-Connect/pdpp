@@ -5,13 +5,14 @@ import { measureAnsweringBuild } from "../harness/answering-build.ts";
 import type { PdppResponse } from "../harness/http.ts";
 import { isNonDecision, request } from "../harness/http.ts";
 import type { LifecycleFixture, LifecycleGrantFixture } from "../harness/lifecycle-deployment.ts";
+import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { judgeTerminalOrder, terminalGrantDigest } from "../harness/terminal-order-receipt.ts";
 import { DAY, HOUR, T0 } from "./held-data.ts";
-import type { LifecycleClient } from "./lifecycle-case.ts";
+import type { LifecycleClient, LifecycleScenario } from "./lifecycle-case.ts";
 import { replicaAbsent } from "./lifecycle-absent-path.ts";
-import { forRecord } from "./lifecycle-record-verdict.ts";
+import { onlyRecord } from "./lifecycle-record-verdict.ts";
 import type { EndWindow, LifecycleClock } from "./lifecycle-clock.ts";
 import { advance, endedAtClock, lifecycleClock } from "./lifecycle-clock.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
@@ -155,7 +156,7 @@ const inFlight = (operation: "query" | "write") =>
   );
 
 /** The stale-replica observation itself, run only on a deployment that has a replica to freeze. */
-const observeStaleReplica = forRecord("D1-4", async (fixture, query) => {
+const observeStaleReplica: LifecycleScenario = async (fixture, query) => {
     if (!fixture.freezeLifecycleReplica) {
       return notRun(
         reason.control(
@@ -214,36 +215,55 @@ const observeStaleReplica = forRecord("D1-4", async (fixture, query) => {
     return matches(actual, "revoked", "erase", effectiveAt) && tracksInstruction(actual, authority)
       ? pass()
       : fail("The stale replica exposed an obsolete or inferred erasure instruction.");
-});
+};
+
+/**
+ * The stale-replica case, cited for two kinds of record under two Core conditions: 7.23-14 and 7.23-16 (Core 1823, a
+ * restore or failover) and D1-4 (Core 1820, a replica). Each has its own case, so a statement that the deployment keeps no
+ * replica reaches only D1-4 and never the restore rules, which the restore cases decide.
+ */
+const staleReplicaScenario: LifecycleScenario = async (...inputs) => {
+  const [fixture, , deployment] = inputs;
+  const absent = await replicaAbsent(fixture, deployment);
+  if (absent) {
+    // The deployment's word that it keeps no replica is not an observation, and no ordinary request can show that none
+    // exists. The measured absent path stays beside the cases that decide the restore half of the sentence (7.23-14,
+    // 7.23-16); D1-4 itself, a duty of the replica, is Not run until a replica is frozen or a signed declaration closes
+    // the test that cites it alone (the D1-4 case below).
+    return {
+      ...absent,
+      byRecord: {
+        "D1-4": notRun(
+          reason.input(
+            INPUT.capability("lifecycle-replica"),
+            "A replica of the authorization history to freeze and query. The deployment declares it keeps none and cites product code, and its AS metadata names no replica or failover endpoint; a declaration is not an observation and no request shows that no replica exists."
+          )
+        ),
+      },
+    };
+  }
+  return observeStaleReplica(...inputs);
+};
 
 const staleReplica = lifecycleCase(
   "AS-44",
   "D1-stale-replica-never-promotes-obsolete-advance-election",
   "A replica frozen with an advance election refuses current assessment or returns the exact authoritative earlier instruction.",
   "protocol-visible",
-  // D1-4 is the D1 stale-replica variant (Core 2685): this case observes it, so its verdict is also D1-4's.
+  // Cited for the restore rules (7.23-14, 7.23-16) only: its verdict is theirs, and D1-4 has its own case below.
   async (...inputs) => {
-    const [fixture, , deployment] = inputs;
-    const absent = await replicaAbsent(fixture, deployment);
-    if (absent) {
-      // The deployment's word that it keeps no replica is not an observation, and no ordinary request can show that none
-      // exists. The measured absent path stays beside the cases that decide the restore half of the sentence (7.23-14,
-      // 7.23-16); D1-4 itself, a duty of the replica, is Not run until a replica is frozen or a signed declaration closes
-      // a test that cites it alone.
-      return {
-        ...absent,
-        byRecord: {
-          "D1-4": notRun(
-            reason.input(
-              INPUT.capability("lifecycle-replica"),
-              "A replica of the authorization history to freeze and query. The deployment declares it keeps none and cites product code, and its AS metadata names no replica or failover endpoint; a declaration is not an observation and no request shows that no replica exists."
-            )
-          ),
-        },
-      };
-    }
-    return observeStaleReplica(...inputs);
+    const { byRecord: _d14, ...verdict } = await staleReplicaScenario(...inputs);
+    return verdict as CaseVerdict;
   }
+);
+
+const staleReplicaD14 = lifecycleCase(
+  "AS-44",
+  "D1-4-stale-replica-returns-authoritative-instruction-or-unavailable",
+  "Queried after the originally scheduled time, a replica frozen with an advance election returns the authoritative effective instruction or temporarily_unavailable, never the old effective_at or stop_use_by.",
+  "protocol-visible",
+  // D1-4 alone (Core 1820 and 2685): the same scenario, handing this case its own record's verdict.
+  onlyRecord("D1-4", staleReplicaScenario)
 );
 
 const survivesReopen = lifecycleCase(
@@ -518,6 +538,7 @@ export const LIFECYCLE_ORDERING_CASES = [
   inFlight("query"),
   inFlight("write"),
   staleReplica,
+  staleReplicaD14,
   survivesReopen,
   faultBeforeAck,
   historyRetention,
