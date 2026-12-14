@@ -6,7 +6,13 @@ import { test } from "node:test";
 import type { AuthorizationFamily } from "../src/harness/families/authorization.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
-import { keepOwnerDecisionReply } from "../src/tests/authorization-family-support.ts";
+import { ProductAnswer } from "../src/harness/product-answer.ts";
+import {
+  reviewFrom as authorizationFamilyReview,
+  concludeRefusedReview,
+  exchangeEvidence,
+  keepOwnerDecisionReply,
+} from "../src/tests/authorization-family-support.ts";
 import { runLegacyFamilyAssertions } from "./legacy-outcome-kit.ts";
 
 const ACCOUNT_APPROVE = "Account owner approval (POST /api/pdpp-consent/{session}/approve)";
@@ -114,4 +120,30 @@ test("a browser sent to the app by the product's page is cited as that, with no 
 test("an address the browser requested that is not the one handed to the case decides nothing", async () => {
   const result = await oneSelectionForm(pageDecided(undefined, "redirect_uri", (handed) => `${handed}&elsewhere=1`));
   assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("a refused review ended by the page's way back is cited as the browser's request, whatever route followed it", async () => {
+  const callback = `${createAuthorizationStandIn().client.redirectUri}?error=access_denied&state=synthetic-authorization-state`;
+  const refusal = new ProductAnswer("authorization.review", { status: 400 });
+  const family = {
+    ...createAuthorizationStandIn(),
+    review: async () => {
+      throw refusal;
+    },
+    observeReviewEntry: async () =>
+      keepOwnerDecisionReply(new Response(null, { status: 302, headers: { location: callback } }), {
+        source: PAGE_NAVIGATION,
+        status: 0,
+        body: "",
+        location: callback,
+        navigation: true,
+      }),
+  };
+  await assert.rejects(authorizationFamilyReview(family, new Response(null, { status: 302, headers: { location: "https://as.example/review/1" } })));
+  const concluded = await concludeRefusedReview(family, refusal);
+  assert.ok(concluded);
+  const [evidence] = await exchangeEvidence(concluded);
+  assert.equal(evidence?.source, PAGE_NAVIGATION);
+  assert.ok(evidence.observation.includes("callback error present"), evidence.observation);
+  assert.equal(evidence.decisive, true);
 });

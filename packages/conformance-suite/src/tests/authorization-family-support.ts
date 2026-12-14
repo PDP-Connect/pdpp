@@ -290,7 +290,9 @@ function observeExchange(
   const exchange = played?.exchangeOf(response);
   if (exactRequest && route === "authorization" && method === "GET")
     realEntryExchanges.set(response, { request: exactRequest, response, played: exchange !== undefined });
-  const kept = route === "owner decision" ? ownerDecisionReplies.get(response) : undefined;
+  // A hand-off the adapter tied a reply to is an owner's decision wherever the case follows it (the terminal answer of a
+  // followed review entry is read as an authorization answer).
+  const kept = ownerDecisionReplies.get(response);
   if (kept) {
     exchanges.set(response, keptDecisionExchange(response, kept, client));
     return response;
