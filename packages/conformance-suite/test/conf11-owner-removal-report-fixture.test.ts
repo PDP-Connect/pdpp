@@ -15,7 +15,8 @@ import {
 import { ownerRemovalExport, type OwnerRemovalReportFixture } from "./fixtures/conf11-owner-removal-report-export.ts";
 
 const never = (): never => assert.fail("passive report fixtures cannot arrange, contact, or change a target");
-const disposableTarget = { matches: never, open: never };
+// The cases are no longer receipt-only: the runner asks whether a disposable server takes them, and none does here.
+const disposableTarget = { matches: () => false, open: never };
 const collectionCase = CAPTURED_MINIMUM_COLLECTION_CASE;
 const removalCase = CAPTURED_OWNER_REMOVAL_CASE;
 const plan = buildAssessmentPlan({
@@ -27,15 +28,11 @@ const plan = buildAssessmentPlan({
 
 async function readFixture(fixture: OwnerRemovalReportFixture) {
   assert.equal(fixture.scope, "synthetic-report-input");
-  assert.equal(collectionCase.receiptOnly, true);
-  assert.equal(removalCase.receiptOnly, true);
   const authorization = {
     minimumCollectionEvidence: fixture.collection,
-    beforeCase: never,
   } as unknown as AuthorizationFamily;
   const resources = {
     reviewReceipts: { ownerRemoval: fixture.removal },
-    beforeCase: never,
   } as unknown as ResourcesFamily;
   const results = [
     ...await runFamilyAssertions(collectionCase, { families: { authorization }, disposableTarget }),

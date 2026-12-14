@@ -46,10 +46,11 @@ const conditional = requireRecord((record) => isRequired(record) && record.trigg
 const unconditional = requireRecord((record) => isRequired(record) && record.trigger.kind === "unconditional");
 const aggregate = requireRecord((record) => record.evidenceMethod === "aggregate", CORE_RECORDS);
 
-test("current catalog produces 134 deterministic statement items, excluding the aggregate", () => {
+test("current catalog produces one deterministic statement item per signed-statement record, excluding the aggregate", () => {
   assert.equal(list.schemaVersion, 1);
   assert.equal(list.coreRevision, SPEC_SOURCE.revision);
-  assert.equal(list.statements.length, 134);
+  assert.ok(signed.length > 0);
+  assert.equal(list.statements.length, signed.length);
   assert.deepEqual(
     list.statements.map(({ recordId, coreLine, coreText }) => [recordId, coreLine, coreText]),
     signed.map(({ id, coreLine, text }) => [id, coreLine, text])
