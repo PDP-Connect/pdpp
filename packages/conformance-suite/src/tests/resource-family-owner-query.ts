@@ -11,7 +11,7 @@ import type { FamilyCase } from "../harness/runner.ts";
 import { CaseStop } from "../harness/stop.ts";
 import { reason } from "../report/verdict.ts";
 import { measureOwnerExpansionOffer, whenOwnerExpansionNotOffered } from "./owner-expansion-offer.ts";
-import { measureOwnerFilterOffer, whenOwnerFiltersNotOffered } from "./owner-filter-offer.ts";
+import { measureOwnerFilterOffer, ownerFilterRefused, whenOwnerFiltersNotOffered } from "./owner-filter-offer.ts";
 import {
   dataOf,
   decodedListReply,
@@ -340,11 +340,31 @@ function invalidFilters(requireCode: boolean): Inspect {
       "declarations distinguishing scalar, non-scalar, and absent fields",
       reply
     );
-    probe.control(
-      ownerList(accepted) && hasExactlyIds(accepted, [records.shared]),
-      "the matching exact scalar filter",
-      accepted
-    );
+    if (ownerFilterRefused(accepted)) {
+      // Exact owner filters are not offered (Core 2234 makes them optional). Range filters the metadata declares are
+      // a separate offer, so the refusals below are meaningful only beside a declared range filter that is served.
+      const ranges = object(object(document.query).range_filters);
+      established(
+        rows(ranges.created_at).includes("gte"),
+        reason.fixture("declared-owner-range-field", "A date-time field with a declared inclusive lower range")
+      );
+      const baseline = await probe.list(probe.primary);
+      const { lower } = established(
+        ownerRangeWitness(dataOf(baseline)),
+        reason.fixture(
+          "owner-range-baseline-instants",
+          "A complete owner baseline with distinct instance/key pairs and two distinct valid date-time instants"
+        )
+      );
+      const served = await probe.list(probe.primary, { "filter[created_at][gte]": lower });
+      probe.control(ownerList(served), "a declared range filter served beside the refused exact filter", served);
+    } else {
+      probe.control(
+        ownerList(accepted) && hasExactlyIds(accepted, [records.shared]),
+        "the matching exact scalar filter",
+        accepted
+      );
+    }
     for (const { reply: refusal, code } of refusals) {
       probe.refusal(
         refusal,
