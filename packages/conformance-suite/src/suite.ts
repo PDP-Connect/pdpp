@@ -578,6 +578,13 @@ const OBSERVABLE_ABSENCE: ReadonlySet<GuidedItem> = new Set<GuidedItem>([
   "multiple-http-contracts",
   // The published metadata of the resource and authorization server list every extension profile (Core 2056, 2896).
   "extension-profiles",
+  // The sampled client and owner reads show whether any record carries an `evidence` member (Core 416).
+  "evidence-profiles",
+  // The token reply and the introspection reply show whether a token carries `expires_in` and `exp` (Core 2000, 2736).
+  "non-expiring-tokens",
+  // The AS's own answer to a request naming two data-access details, and its metadata, are read into the Not run reason of
+  // the shared-credential rules; they decide none of them (Core 1333), so a worksheet No still leaves them Not run.
+  "multi-grant-credentials",
 ]);
 
 /** The worksheet capability that holds this record back, when only the worksheet could show it absent. */

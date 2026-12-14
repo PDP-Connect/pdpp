@@ -9,6 +9,8 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
+import { CORE_RECORDS } from "../src/requirements/records/index.ts";
+import { worksheetDeselection } from "../src/suite.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
@@ -143,4 +145,24 @@ it("3.0-1 has a case that cites it alone, so a live-passthrough declaration can 
     live.map(({ clauseId }) => clauseId),
     ["3.0-1"]
   );
+});
+
+it("a worksheet No no longer holds back the records whose cases read a reply that shows the feature absent", () => {
+  for (const [item, ids] of [
+    ["evidence-profiles", ["4.7-2", "4.7-4", "4.7-11", "4.7-24"]],
+    ["non-expiring-tokens", ["8.L2000b", "S10-token-security-8", "S10-token-security-9"]],
+    ["multi-grant-credentials", ["7.3-9", "7.3-10", "AS-26", "S10-revocation-7"]],
+  ] as const) {
+    const answers = new Proxy({}, { get: (_target, key) => key !== item }) as never;
+    for (const id of ids) {
+      const record = CORE_RECORDS.find((candidate) => candidate.id === id);
+      assert.ok(record, id);
+      assert.equal(worksheetDeselection(record, answers), undefined, `${id} is held back by a worksheet ${item} No`);
+    }
+  }
+  // A conditional record whose condition no reply shows stays held back by the worksheet.
+  const live = new Proxy({}, { get: (_target, key) => key !== "live-passthrough" }) as never;
+  const record = CORE_RECORDS.find(({ id }) => id === "3.0-1");
+  assert.ok(record);
+  assert.equal(worksheetDeselection(record, live), "live-passthrough");
 });
