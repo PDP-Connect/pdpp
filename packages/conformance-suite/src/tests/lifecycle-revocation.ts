@@ -853,7 +853,17 @@ async function inRequestEndedSweep(
   const samples: InRequestSample[] = [];
   const deciding: Evidence[][] = [];
   const sent: Evidence[] = [];
-  for (const afterMs of IN_REQUEST_KILL_MS) {
+  const points: number[] = [...IN_REQUEST_KILL_MS];
+  let refined = false;
+  for (let index = 0; ; index += 1) {
+    if (index === points.length) {
+      // As in the crash case: once, the milliseconds where the commit lies, if no unanswered kill found the delete yet.
+      if (refined) break;
+      refined = true;
+      points.push(...refineKillPoints(samples, REFINED_POINTS_ROOM));
+      if (index === points.length) break;
+    }
+    const afterMs = points[index] as number;
     const grant = await fixture.issue({ refresh: true, clientAuthentication: "confidential" });
     if (!(grant?.refreshToken && grant.lifecycleAuthentication)) {
       return shortSweep(
