@@ -18,7 +18,7 @@ import { ObservedConformanceFailure } from "../harness/observed-conformance-fail
 import { ProductAnswer } from "../harness/product-answer.ts";
 import type { CaseVerdict } from "../harness/runner.ts";
 import { fail, inconclusive, notApplicable, notRun, pass, suiteError } from "../harness/runner.ts";
-import { SECURITY_ENDING_CONDITION, securityEndingDecision } from "../requirements/applicability.ts";
+import { SECURITY_ENDING_DECLARED_NOT_OBSERVED, securityEndingDecision } from "../requirements/applicability.ts";
 import type { Evidence } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { withUnobservedRecordOutcomes } from "./case-judgements.ts";
@@ -58,7 +58,7 @@ import {
   tooSlowForShortGrant,
   waitPastEnding,
 } from "./lifecycle-real-expiry.ts";
-import { forRecord } from "./lifecycle-record-verdict.ts";
+import { forRecord, forRecords } from "./lifecycle-record-verdict.ts";
 import { isPerReplyIdHeader } from "./per-reply-headers.ts";
 import { outageWarning } from "./owner-notice-observation.ts";
 import { missingLifetime } from "./real-lifetime.ts";
@@ -829,7 +829,7 @@ const securityRevocation = lifecycleCase(
   "P7-security-revocation-offers-later-disposition",
   "P7. Security revocation presents the reason and choice, while the grant remains permitted until the owner chooses delete.",
   "adapter-observed",
-  forRecord("AS-46a", async (fixture, query, _deployment, _metadata, adapter) => {
+  forRecords(["AS-46a", "7.15-4"], async (fixture, query, _deployment, _metadata, adapter) => {
     // Core 2777: the AS MAY end a grant for a security reason. A digest-matched declaration that this deployment never does
     // leaves nothing for P7 to describe; a declaration the run contradicts, or one that cannot be read, decides nothing.
     const declared = securityEndingDecision(adapter.applicability?.securityEnding);
@@ -847,12 +847,8 @@ const securityRevocation = lifecycleCase(
       );
     }
     if (declared.kind === "absent") {
-      return ownerEndingRecord(
-        notApplicable(
-          "The deployment declares no AS-initiated security ending, so no ending exists for P7 to present or offer a disposition for.",
-          { condition: SECURITY_ENDING_CONDITION, evidence: declared.evidence }
-        )
-      );
+      // A declared absence is not an observation: AS-46a (2777) and 7.15-4 (1572) both stay Not run with this reason.
+      return notRun(reason.input(INPUT.capability("security-ending"), SECURITY_ENDING_DECLARED_NOT_OBSERVED));
     }
     if (!(fixture.securityRevoke && fixture.ownerReview)) {
       return lifecycleControlGap(

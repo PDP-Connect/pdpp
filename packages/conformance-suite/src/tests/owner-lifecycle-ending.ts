@@ -11,12 +11,7 @@ import type { LifecycleDisposition, LifecycleGrantFixture } from "../harness/lif
 import type { OwnerEndingSurface, OwnerHistoryFixture } from "../harness/owner-lifecycle.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
-import type { CoreCondition } from "../requirements/catalog.ts";
-import {
-  SECURITY_ENDING_CONDITION,
-  SECURITY_ENDING_OWNER_DISPLAY_CONDITION,
-  securityEndingDecision,
-} from "../requirements/applicability.ts";
+import { SECURITY_ENDING_DECLARED_NOT_OBSERVED, securityEndingDecision } from "../requirements/applicability.ts";
 import { expectedEffect, isLiveRoleObserved, keepTermsShown, retentionLimitShown } from "./owner-keep-terms.ts";
 import {
   answer,
@@ -671,23 +666,20 @@ function withSecurityEndingApplicability(probe: FamilyCase<"tokens">): FamilyCas
       if (decision.kind === "missing") {
         return { byRecord: { "P7-1": missing, "P7-2": missing, "7.15-4b": missing, "P7-3": missing } };
       }
-      // Every record of Core's P7 row (2673) describes what follows an AS-initiated ending, so each binds only when one exists.
-      const answer = (condition: CoreCondition): AssertionOutcome =>
+      // Every record of Core's P7 row (2673) describes what follows an AS-initiated ending. A declared absence is not an
+      // observation, so it leaves each Not run; only a contradiction decides anything.
+      const answer: AssertionOutcome =
         decision.kind === "contradicted"
           ? {
               outcome: "fail",
               detail: "The observed security-ending capability contradicts the deployment's declaration.",
               evidence: decision.evidence,
             }
-          : { outcome: "not-applicable", condition, evidence: decision.evidence };
-      return {
-        byRecord: {
-          "P7-1": answer(SECURITY_ENDING_CONDITION),
-          "P7-2": answer(SECURITY_ENDING_CONDITION),
-          "7.15-4b": answer(SECURITY_ENDING_OWNER_DISPLAY_CONDITION),
-          "P7-3": answer(SECURITY_ENDING_CONDITION),
-        },
-      };
+          : {
+              outcome: "not-run",
+              reason: reason.input(INPUT.capability("security-ending"), SECURITY_ENDING_DECLARED_NOT_OBSERVED),
+            };
+      return { byRecord: { "P7-1": answer, "P7-2": answer, "7.15-4b": answer, "P7-3": answer } };
     },
   };
 }

@@ -422,6 +422,17 @@ export function issuerBoundMetadata(metadata: Detail, metadataUrl: string): bool
   return issuer !== null && new URL(FIXTURE_AS_PATHS.metadata + issuerPath, issuer).href === metadataUrl;
 }
 
+/** The metadata exchange `discovery` recorded for `metadata`, as a citation; undefined when none was recorded. */
+export function recordedMetadataEvidence(metadata: Detail): AssertionEvidence | undefined {
+  const exchange = capturedExchangeEvidence(metadataExchanges.get(metadata));
+  return (
+    exchange && {
+      source: "RFC 8414 metadata",
+      observation: `HTTP ${exchange.response.status}; ${exchange.request.method} ${exchange.request.url}`,
+    }
+  );
+}
+
 /**
  * A pass or fail that decided on what `metadata` said, with the metadata exchange it read: an observation line, and for
  * a failure the exchange itself. Only these two outcomes are changed, and only by adding what they cite.

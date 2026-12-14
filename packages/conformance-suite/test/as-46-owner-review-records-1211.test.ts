@@ -31,12 +31,15 @@ test("a run of those cases gives every record its own verdict, never the missing
   const cases = LIFECYCLE_DURABILITY_CASES.filter(({ caseId }) => ids.has(caseId));
   assert.equal(cases.length, ids.size);
   const context = makeContext(lifecycleTarget(), []);
-  const results = [];
+  const results: Awaited<ReturnType<typeof runCase>>[] = [];
   for (const testCase of cases) {
     results.push(await runCase(testCase, context));
   }
-  for (const result of results) {
-    assert.ok(result.byRecord && Object.keys(result.byRecord).length === 1, `${result.caseId} carries one record verdict`);
+  // A case may judge more records than these three (P7 also judges 7.15-4 under its own Core condition); each of these
+  // it plans for carries its own verdict.
+  for (const { legacy, requirement } of planned) {
+    const result = results.find(({ caseId }) => caseId === legacy?.caseId);
+    assert.ok(result?.byRecord?.[requirement.id], `${legacy?.caseId} carries a verdict for ${requirement.id}`);
   }
   const decided = legacyAssertionResults(plan, results).filter(({ caseId }) => RECORDS.some((id) => caseId.endsWith(`@${id}`)));
   assert.equal(decided.length, planned.length);

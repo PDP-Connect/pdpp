@@ -27,6 +27,7 @@ const proofs: readonly {
   sibling: string;
   missing: (family: ResourcesFamily) => ResourcesFamily;
   input: RegExp;
+  absentIsDirect?: true;
 }[] = [
   {
     record: "RS-21c",
@@ -98,6 +99,8 @@ const proofs: readonly {
     sibling: "RS-18e",
     missing: ({ openSeparatedResources: _operation, ...family }) => family,
     input: /separated redirect fixture/u,
+    // Without the fixture, the ordinary authorized read is still made: its direct 200 is observed Not applicable.
+    absentIsDirect: true,
   },
   {
     record: "RS-18e",
@@ -108,7 +111,7 @@ const proofs: readonly {
   },
 ];
 
-for (const { record, fault, resourceFault, sibling, missing, input } of proofs) {
+for (const { record, fault, resourceFault, sibling, missing, input, absentIsDirect } of proofs) {
   test(`${record} passes clean traffic, discriminates one serving fault and names missing target input`, async () => {
     const clean = await startResourceStandIn();
     const faulty = await startResourceStandIn(undefined, undefined, fault === undefined ? {} : { readFault: fault });
@@ -128,9 +131,13 @@ for (const { record, fault, resourceFault, sibling, missing, input } of proofs) 
         },
       };
       const absent = await run(missingInput, record);
-      assert.equal(absent.outcome, "not-verified", JSON.stringify(absent));
-      assert.equal(absent.outcome === "not-verified" && absent.cause, "target");
-      assert.match(absent.outcome === "not-verified" ? absent.missingInput : "", input);
+      if (absentIsDirect) {
+        assert.equal(absent.outcome, "not-applicable", JSON.stringify(absent));
+      } else {
+        assert.equal(absent.outcome, "not-verified", JSON.stringify(absent));
+        assert.equal(absent.outcome === "not-verified" && absent.cause, "target");
+        assert.match(absent.outcome === "not-verified" ? absent.missingInput : "", input);
+      }
       const bad = await run(faulty, record);
       assert.equal(bad.outcome, "fail", JSON.stringify(bad));
       const isolated = await startResourceStandIn(

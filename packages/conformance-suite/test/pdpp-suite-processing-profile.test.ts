@@ -3,10 +3,17 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { FIXTURE_AS_PATHS } from "../src/harness/evidence-routes.ts";
 import { createAuthorizationStandIn } from "../src/harness/standins/authorization.ts";
 import { assessPlan, buildAssessmentPlan } from "../src/report/plan.ts";
 import { requirementRecord } from "../src/requirements/records/index.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
+import { discovery } from "../src/tests/authorization-family-support.ts";
+import {
+  PROCESSING_ABSENCE_RECORDS,
+  processingAbsenceOutcomes,
+  UNREGISTERED_PROCESSING_PERMISSION,
+} from "../src/tests/authorization-profile-absence.ts";
 import { runFamilyBoth } from "./legacy-outcome-kit.ts";
 import { legacyRecord } from "./legacy-record-kit.ts";
 
@@ -31,7 +38,7 @@ const testCase = () => {
   return value;
 };
 
-test("locked Core processing conditions are inapplicable only on decided empty inventory", async () => {
+test("locked Core processing conditions are inapplicable on a recorded empty inventory", async () => {
   const family = createAuthorizationStandIn();
   const { typed: typedOutcomes, legacy: outcomes } = await runFamilyBoth(testCase(), {
     families: { authorization: family },
@@ -102,5 +109,100 @@ test("on an empty advertisement a report judges AS-36d and 6.8-24a, and reads th
   // The suite sends a detail carrying an unsupported permission, so these are judged on its refusal, never Not applicable.
   for (const id of ["AS-36d", "6.8-24a", "6.8-24b"]) {
     assert.equal(legacyRecord(report.records.find(({ record }) => record.id === id)).outcome, "pass", id);
+  }
+});
+
+// Decision-independence: the 23 records decide from the recorded metadata reply alone.
+const ALL_23 = [
+  ...IDS,
+  "6.10-4",
+  "6.10-5",
+  "6.10-6",
+  "6.16-14",
+  "6.8-23",
+  "6.8-25",
+  "6.L1156-1",
+  "7.9-1",
+  "7.9-2",
+  "7.9-3",
+  "7.9-4",
+];
+const ISSUER = "https://as.example";
+const METADATA_URL = `${ISSUER}${FIXTURE_AS_PATHS.metadata}`;
+const metadataOf = async (status: number, body: unknown, url = METADATA_URL) =>
+  discovery({
+    metadataUrl: url,
+    request: async () => new Response(JSON.stringify(body), { status }),
+  } as never);
+
+test("the processing records are 23 and are exactly the ids this test names", () => {
+  assert.equal(new Set(ALL_23).size, 23);
+  assert.deepEqual([...PROCESSING_ABSENCE_RECORDS].sort((a, b) => a.localeCompare(b)), [...ALL_23].sort((a, b) => a.localeCompare(b)));
+});
+
+for (const [label, member] of [
+  ["absent", {}],
+  ["empty", { pdpp_processing_permissions_supported: [] }],
+] as const) {
+  test(`a recorded metadata reply with the member ${label} makes all 23 Not applicable, citing that reply`, async () => {
+    const metadata = await metadataOf(200, { issuer: ISSUER, ...member });
+    const outcomes = processingAbsenceOutcomes(metadata, METADATA_URL);
+    for (const id of ALL_23) {
+      const outcome = outcomes[id];
+      assert.ok(outcome?.outcome === "not-applicable", id);
+      assert.ok(
+        outcome.evidence.some(
+          ({ source, observation }) => source === "RFC 8414 metadata" && observation.includes(FIXTURE_AS_PATHS.metadata)
+        ),
+        id
+      );
+    }
+  });
+}
+
+test("any listed processing permission, registered or not, leaves all 23 to be measured", async () => {
+  for (const listed of [[UNREGISTERED_PROCESSING_PERMISSION], ["https://example.invalid/other"], "not-an-array"]) {
+    const metadata = await metadataOf(200, { issuer: ISSUER, pdpp_processing_permissions_supported: listed });
+    const outcomes = processingAbsenceOutcomes(metadata, METADATA_URL);
+    for (const id of ALL_23) {
+      assert.equal(outcomes[id]?.outcome, "not-run", id);
+    }
+  }
+});
+
+test("no recorded reply, or one that is not a real issuer-bound capture, is never read as absence", async () => {
+  assert.ok(Object.values(processingAbsenceOutcomes(undefined, METADATA_URL)).every((o) => o.outcome === "not-run"));
+  // A record handed over without going through discovery has no recorded exchange.
+  assert.ok(
+    Object.values(processingAbsenceOutcomes({ issuer: ISSUER }, METADATA_URL)).every((o) => o.outcome === "not-run")
+  );
+  await assert.rejects(metadataOf(404, { issuer: ISSUER }));
+  for (const body of [[], "text", null, {}, { issuer: "https://other.example" }, { issuer: 7 }]) {
+    const metadata = await metadataOf(200, body);
+    const outcomes = processingAbsenceOutcomes(metadata, METADATA_URL);
+    assert.ok(
+      Object.values(outcomes).every((o) => o.outcome === "not-run"),
+      JSON.stringify(body)
+    );
+  }
+  const wrongUrl = await metadataOf(200, { issuer: ISSUER });
+  assert.ok(
+    Object.values(processingAbsenceOutcomes(wrongUrl, `${ISSUER}/elsewhere`)).every((o) => o.outcome === "not-run")
+  );
+});
+
+test("the decision exchanges the kit played do not change the outcome", async () => {
+  // Whether the kit's decisions were decisive, refused or absent, the metadata reply alone decides the 23.
+  for (const fault of [undefined, "6.9-7"] as const) {
+    const family = createAuthorizationStandIn();
+    if (fault) {
+      family.fault(fault);
+    }
+    const { legacy: outcomes } = await runFamilyBoth(testCase(), { families: { authorization: family } });
+    for (const id of ALL_23) {
+      const outcome = outcomes.find((entry) => entry.caseId === `${CASE_ID}@${id}`)?.outcome;
+      // 6.9-7 makes the stand-in advertise the reserved profile: the metadata then lists a permission.
+      assert.equal(outcome, fault ? "not-verified" : "not-applicable", `${id} ${fault ?? ""}`);
+    }
   }
 });
