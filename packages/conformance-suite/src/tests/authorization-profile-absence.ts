@@ -5,7 +5,7 @@ import { captureBodyShape } from "../harness/http-evidence-shape.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
 import { INPUT, reason } from "../report/verdict.ts";
 import { requirementRecord } from "../requirements/records/index.ts";
-import type { CapturedAuthorizationExchange } from "./authorization-family-support.ts";
+import { issuerBoundMetadata, recordedMetadataEvidence } from "./authorization-family-support.ts";
 import { hasRegisteredProcessingPermissions, isRegisteredProcessingPermission } from "./processing-profiles.ts";
 
 // Locked Core 1119–1126, 1144–1146, 1166. Do not turn an unsupported request's
@@ -131,36 +131,43 @@ export function processingProfileDuty(
   );
 }
 
+/**
+ * The 23 processing-profile records, decided from the recorded RFC 8414 metadata reply alone. Core 1144: an absent or
+ * empty `pdpp_processing_permissions_supported` means the AS supports none, so these records have no condition to
+ * measure. The reply must be a real captured exchange bound to the assessed issuer (`issuerBoundMetadata`); with no
+ * such reply, or one that lists any permission, registered or not, the records stay to be measured. No exchange a kit
+ * played (a decision, a refusal, a redirect) is read here, so none can change the outcome.
+ */
 export function processingAbsenceOutcomes(
-  metadata: Readonly<Record<string, unknown>>,
-  decidedWithoutProcessing: boolean,
-  exchanges: readonly CapturedAuthorizationExchange[]
+  metadata: Readonly<Record<string, unknown>> | undefined,
+  metadataUrl: string
 ): Readonly<Record<string, AssertionOutcome>> {
-  const absent =
-    decidedWithoutProcessing &&
-    exchanges.length > 0 &&
-    exchanges.every(({ decisive }) => decisive) &&
-    processingAdvertisementAbsent(metadata);
-  const shape = captureBodyShape(metadata, true);
+  const recorded =
+    metadata !== undefined && issuerBoundMetadata(metadata, metadataUrl)
+      ? recordedMetadataEvidence(metadata)
+      : undefined;
+  const absent = metadata !== undefined && recorded !== undefined && processingAdvertisementAbsent(metadata);
+  const shape = metadata === undefined ? "" : captureBodyShape(metadata, true);
   return Object.fromEntries(
     Object.entries(PROCESSING_PROFILE_INPUTS).map(([id, profileInput]): [string, AssertionOutcome] => {
-      const notApplicable = absent
-        ? processingNotApplicable(
-            id,
-            {
-              source: "AS discovery and closed permission decisions (Core 1124, 1144–1146, 1166)",
-              observation: `No processing permission is registered or advertised; the ordinary control and the refusals were observed. Metadata shape: ${shape}`,
-            },
-            ...exchanges.map(({ source, observation }) => ({ source, observation }))
-          )
-        : undefined;
+      const notApplicable =
+        absent && recorded
+          ? processingNotApplicable(
+              id,
+              {
+                source: "AS discovery (Core 1124, 1144–1146)",
+                observation: `No processing permission is registered or advertised: pdpp_processing_permissions_supported is absent or empty in the recorded metadata reply. Metadata shape: ${shape}`,
+              },
+              recorded
+            )
+          : undefined;
       return [
         id,
         notApplicable ?? {
           outcome: "not-run" as const,
           reason: reason.input(
             INPUT.capability("processing-permission"),
-            `A confirmed empty permission advertisement and refusal evidence, or the following profile evidence. ${profileInput}`
+            `A recorded RFC 8414 metadata reply that lists no processing permission, or the following profile evidence. ${profileInput}`
           ),
         },
       ];

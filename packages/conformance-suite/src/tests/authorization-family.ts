@@ -908,7 +908,7 @@ export const AUTHORIZATION_CASES: readonly FamilyCase<"authorization">[] = [
               ]),
               evidence
             ),
-            ...processingAbsenceOutcomes(metadata, closed.outcome === "pass", evidence),
+            ...processingAbsenceOutcomes(metadata, family.metadataUrl),
           },
         };
       }
