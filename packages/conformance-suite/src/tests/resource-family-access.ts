@@ -874,9 +874,9 @@ const noFilters = {
     if ("byRecord" in outward) {
       return outward;
     }
-    const capture = family.reviewReceipts?.firstLookupOrder;
-    const order = capture ? joinOutcomes([outward, judgeFirstLookupOrder(LOOKUP_GROUPS.filterOrder, capture)]) : outward;
-    return { byRecord: { "RS-9a": outward, "RS-9a-lookup-order": order } };
+    // This wire case retains the measured refusal, not a first-lookup verdict.
+    // The separately attributed receipt-only case judges lookup order.
+    return { byRecord: { "RS-9a": outward, "RS-9a-lookup-order": outward } };
   },
 };
 

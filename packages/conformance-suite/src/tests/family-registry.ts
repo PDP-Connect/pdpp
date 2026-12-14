@@ -34,6 +34,7 @@ import {
   PRE_LOCK_READER_CASE,
   SEPARATED_HANDLE_CASE,
 } from "./resource-family-introspection.ts";
+import { LOOKUP_BOUNDARY_CASES, canonicalResourceLookupCases } from "./resource-lookup-boundaries.ts";
 import { OWNER_FILTER_CASE } from "./resource-family-owner-filter.ts";
 import { OWNER_QUERY_CASES } from "./resource-family-owner-query.ts";
 import { PRODUCER_CASES } from "./resource-family-producer.ts";
@@ -69,7 +70,8 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     ...OBSERVED_CLIENT_PROOF_CASES,
   ],
   resources: [
-    ...RESOURCE_CASES,
+    ...canonicalResourceLookupCases(RESOURCE_CASES),
+    ...LOOKUP_BOUNDARY_CASES,
     // The legacy live delayed-redirect probe remains a stand-in check, not admissible evidence for RS-18e.
     ...RECORD_READ_CASES.filter(({ requirements }) => !requirements.some(({ id }) => id === "RS-18e")),
     ...OWNER_QUERY_CASES,

@@ -1,7 +1,7 @@
 // Copyright The PDP-Connect Contributors
 // SPDX-License-Identifier: Apache-2.0
 
-import type { Evidence } from "../report/result.ts";
+import type { AssertionOutcome, Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import type { FieldReadEvent } from "./adapter.ts";
 import type { CaseVerdict } from "./runner.ts";
@@ -49,4 +49,90 @@ export function judgeCorrelatedFieldLookup(
     };
   }
   return { outcome: "pass", evidence };
+}
+
+interface FieldLookupContext {
+  readonly buildAlias: string;
+  readonly fixtureAlias: string;
+  readonly scopeAlias: string;
+}
+
+/** Saved observations only; the adapter correlates events to the original refusal and granted control. */
+export interface FieldLookupCapture extends FieldLookupContext {
+  readonly provenance: "independent-authorized-capture";
+  readonly refusal: { readonly requestAlias: string; readonly status: number; readonly code: string };
+  readonly trace: FieldLookupContext & {
+    readonly requestAlias: string;
+    readonly completeThroughDecision: boolean;
+    /** Ordered events witnessed through the refusal decision, possibly missing events if incomplete. */
+    readonly events: readonly FieldReadEvent[];
+  };
+  readonly control?: FieldLookupContext & {
+    readonly requestAlias: string;
+    readonly status: number;
+    readonly events: readonly FieldReadEvent[];
+  };
+}
+
+const FIELD_EVENTS = new Set<string>([...PREREQUISITES, "field-comparison", ...LOOKUP_BOUNDARIES]);
+
+function fieldEvents(value: unknown): value is readonly FieldReadEvent[] {
+  return Array.isArray(value) && value.every((entry) => typeof entry === "string" && FIELD_EVENTS.has(entry));
+}
+
+function sameFieldContext(leg: FieldLookupContext | undefined, capture: FieldLookupCapture): boolean {
+  return (
+    leg?.buildAlias === capture.buildAlias &&
+    leg.fixtureAlias === capture.fixtureAlias &&
+    leg.scopeAlias === capture.scopeAlias
+  );
+}
+
+/** The 403 field-denial instrument is separate from 400 metadata and selector captures. */
+export function reviewFieldLookupOrder(capture: FieldLookupCapture | undefined): AssertionOutcome {
+  const missing = {
+    outcome: "not-run",
+    reason: reason.control(
+      "reviewReceipts.fieldLookupOrder",
+      "A matched 403 field_not_granted trace and a distinct same-build, same-fixture, same-scope granted control observing both lookups."
+    ),
+  } as const;
+  if (
+    capture?.provenance !== "independent-authorized-capture" ||
+    !capture.buildAlias ||
+    !capture.fixtureAlias ||
+    !capture.scopeAlias
+  )
+    return missing;
+  const { refusal, trace, control } = capture;
+  if (
+    !refusal?.requestAlias ||
+    refusal.status !== 403 ||
+    refusal.code !== "field_not_granted" ||
+    trace?.requestAlias !== refusal.requestAlias ||
+    !sameFieldContext(trace, capture) ||
+    !fieldEvents(trace.events) ||
+    control?.requestAlias === refusal.requestAlias
+  )
+    return missing;
+
+  const observedControl =
+    control?.requestAlias && control.status === 200 && sameFieldContext(control, capture) && fieldEvents(control.events)
+      ? control.events
+      : undefined;
+  const evidence = [
+    {
+      source: "Independent field-denial capture",
+      observation:
+        "The correlated field-denial trace and any qualified lookup control were read from the saved receipt.",
+    },
+  ] as const;
+  // The reused oracle takes HTTP exchanges for its live callers. This passive case never fabricates one.
+  const observation = judgeCorrelatedFieldLookup(observedControl, trace.events, []);
+  if (observation.outcome === "fail") {
+    return { outcome: "fail", detail: observation.detail, evidence };
+  }
+  return trace.completeThroughDecision === true && observation.outcome === "pass"
+    ? { outcome: "pass", evidence }
+    : missing;
 }

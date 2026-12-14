@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { CORE_RECORDS, requirementRecord, requirementRecords } from "../src/requirements/records/index.ts";
+import { INPUT } from "../src/report/verdict.ts";
 import { registeredFamilyCaseList } from "../src/tests/family-registry.ts";
 import { RECORD_DISCLOSURE_CASES } from "../src/tests/record-disclosure.ts";
 
@@ -138,11 +139,24 @@ test("fx20 requirement records split duties at their evidence boundaries", () =>
   for (const id of ["RS-19-expired", "RS-19-revoked"]) {
     assert.equal(registeredRequirementIds.has(id), false, `${id} must remain unjudged until a case observes it`);
   }
-  // The views-and-query group cites these two so each reads Not verified with the clause it cannot see; no case may judge them.
-  for (const id of ["RS-9a-lookup-order"]) {
-    const citing = registeredFamilyCaseList().filter((item) => item.requirements.some((record) => record.id === id));
-    for (const item of citing) {
-      assert.ok(item.unjudged?.[id], `${id} must remain unjudged in ${item.caseId} until a case observes it`);
+  const decidingCase = "8.12-11/captured-first-lookup-order";
+  const registered = registeredFamilyCaseList();
+  for (const [lookupRow, oldWireCase] of [
+    ["8.L2234a", "RS-5b/client-request-predicates-rejected"],
+    ["RS-9a-lookup-order", "RS-9a/filter-rejected-before-declaration"],
+  ] as const) {
+    const citing = registered.filter((item) => item.requirements.some((record) => record.id === lookupRow));
+    const deciding = citing.filter((item) => item.unjudged?.[lookupRow] === undefined);
+    assert.deepEqual(deciding.map((item) => item.caseId), [decidingCase]);
+    assert.equal(deciding[0]?.receiptOnly, true);
+    assert.equal(deciding[0]?.verdict, "per-record");
+    assert.ok(!deciding[0]?.statementResidue?.includes(lookupRow));
+    const wire = citing.find((item) => item.caseId === oldWireCase);
+    assert.ok(wire, `${oldWireCase} must retain its statement-residue record`);
+    assert.deepEqual(wire.statementResidue, [lookupRow]);
+    assert.equal(wire.recordNeeds?.[lookupRow]?.code, `input:${INPUT.statementList}`);
+    for (const item of citing.filter((candidate) => candidate.caseId !== decidingCase)) {
+      assert.ok(item.unjudged?.[lookupRow], `${lookupRow} must remain unjudged in unobserving ${item.caseId}`);
     }
   }
 });

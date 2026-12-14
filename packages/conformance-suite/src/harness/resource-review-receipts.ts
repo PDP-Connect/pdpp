@@ -6,6 +6,7 @@ import type { AssertionOutcome } from "../report/result.ts";
 import type { OwnerRemovalReceipt } from "./collection-removal-receipts.ts";
 import type { BlobRangeReceipt, SeparatedSignedBlobDeadlineReceipt } from "./captured-blob-delivery.ts";
 import type { EvidenceProjectionReceipt } from "./evidence-projection-receipt.ts";
+import type { FieldLookupCapture } from "./field-lookup-trace.ts";
 import type { LookupOrderCapture } from "./first-resource-lookup.ts";
 import type { NeedCode, Reason } from "../report/verdict.ts";
 import { isUndecidedOutcome, reason } from "../report/verdict.ts";
@@ -123,6 +124,7 @@ export interface ResourceReviewReceipts {
   readonly metadataRevision?: MetadataRevisionReceipt;
   readonly readProvenance?: ResourceReadProvenance;
   readonly evidenceProjection?: readonly EvidenceProjectionReceipt[];
+  readonly fieldLookupOrder?: FieldLookupCapture;
   readonly firstLookupOrder?: LookupOrderCapture;
   readonly contractInventory?: ReleaseContractReceipt;
   readonly signedLinkExpiry?: Partial<Readonly<Record<SignedLinkBound, SignedLinkExpiryReceipt>>>;

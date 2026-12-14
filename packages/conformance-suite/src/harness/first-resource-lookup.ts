@@ -70,8 +70,9 @@ function matchingLeg(capture: LookupOrderCapture, category: LookupCategory): Loo
   if (matches.length !== 1 || !leg?.scopeAlias) {
     return;
   }
-  const { refusal, trace, control } = leg;
-  const instanceSelector = category === "client-detail-missing-instance" || category === "owner-detail-missing-instance";
+  const { refusal, trace } = leg;
+  const instanceSelector =
+    category === "client-detail-missing-instance" || category === "owner-detail-missing-instance";
   const actor = category === "owner-detail-missing-instance" ? "owner" : "client";
   const phase = instanceSelector ? "record" : "metadata";
   if (
@@ -84,21 +85,26 @@ function matchingLeg(capture: LookupOrderCapture, category: LookupCategory): Loo
     trace.buildAlias !== capture.buildAlias ||
     trace.scopeAlias !== leg.scopeAlias ||
     trace.phase !== phase ||
-    trace.completeThroughDecision !== true ||
     !natural(trace.refusalSequence) ||
-    (trace.firstLookupSequence !== null && !natural(trace.firstLookupSequence)) ||
-    !control?.requestAlias ||
-    control.requestAlias === refusal.requestAlias ||
-    control.buildAlias !== capture.buildAlias ||
-    control.fixtureAlias !== capture.fixtureAlias ||
-    control.scopeAlias !== leg.scopeAlias ||
-    control.phase !== phase ||
-    control.status !== 200 ||
-    control.observedLookup !== true
+    (trace.firstLookupSequence !== null && !natural(trace.firstLookupSequence))
   ) {
     return;
   }
   return leg;
+}
+
+function completeControl(leg: LookupOrderLeg, capture: LookupOrderCapture): boolean {
+  const { control, trace } = leg;
+  return (
+    trace.completeThroughDecision === true &&
+    Boolean(control?.requestAlias) &&
+    control.buildAlias === capture.buildAlias &&
+    control.fixtureAlias === capture.fixtureAlias &&
+    control.scopeAlias === leg.scopeAlias &&
+    control.phase === trace.phase &&
+    control.status === 200 &&
+    control.observedLookup === true
+  );
 }
 
 /** Passive readback only. An outward refusal, a foreign trace, or an unexercised lookup does not decide order. */
@@ -120,13 +126,14 @@ export function judgeFirstLookupOrder(
     return { outcome: "not-run", reason: need };
   }
   const seen = [...new Set(categories)].map((category) => matchingLeg(capture, category));
-  const requestAliases = seen.flatMap((leg) => (leg ? [leg.refusal.requestAlias, leg.control.requestAlias] : []));
-  if (new Set(requestAliases).size !== requestAliases.length) {
-    return { outcome: "not-run", reason: need };
-  }
+  const requestAliases = capture.legs
+    .flatMap((leg) => [leg?.refusal?.requestAlias, leg?.control?.requestAlias])
+    .filter((alias) => Boolean(alias));
+  const ambiguousAliases = new Set(requestAliases.filter((alias, index) => requestAliases.indexOf(alias) !== index));
   const inverted = seen.find(
     (leg) =>
       leg &&
+      !ambiguousAliases.has(leg.refusal.requestAlias) &&
       leg.trace.firstLookupSequence !== null &&
       leg.trace.firstLookupSequence <= leg.trace.refusalSequence
   );
@@ -135,7 +142,7 @@ export function judgeFirstLookupOrder(
     const detail = `The ${inverted.category} lookup occurred at or before the refusal decision.`;
     return { outcome: "fail", detail, evidence: [{ source, observation: detail }] };
   }
-  if (seen.every((leg) => leg !== undefined)) {
+  if (ambiguousAliases.size === 0 && seen.every((leg) => leg && completeControl(leg, capture))) {
     return {
       outcome: "pass",
       evidence: [{ source, observation: "The matched traces show refusal before lookup in every requested category." }],
@@ -145,7 +152,9 @@ export function judgeFirstLookupOrder(
 }
 
 /** The same captured filter decision supplies both labels; no different case or synthetic fallback is created. */
-export function reviewFirstLookupOrder(capture: LookupOrderCapture | undefined): Readonly<Record<string, AssertionOutcome>> {
+export function reviewFirstLookupOrder(
+  capture: LookupOrderCapture | undefined
+): Readonly<Record<string, AssertionOutcome>> {
   const filter = judgeFirstLookupOrder(LOOKUP_GROUPS.filterOrder, capture);
   return {
     "8.12-11": judgeFirstLookupOrder([...LOOKUP_GROUPS.listExpansion, ...LOOKUP_GROUPS.detailExpansion], capture),
