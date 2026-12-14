@@ -21,12 +21,13 @@ const TRUST_VERIFIED = /^verified (?:app|application)[.!]?$/iu;
 
 type Capture = Pick<AuthorizationReview, "renderedHtml" | "shown">;
 // A page built from elements has no line breaks of its own, so each block element ends a line: "Unverified app" is a
-// line of its own however the page is formatted.
+// line of its own however the page is formatted. The tag itself stays, so a hidden element still hides its text: a
+// status the owner cannot see is not a status the owner was shown.
 const BLOCK_TAG = /<\/?(?:address|article|aside|blockquote|br|button|dd|details|div|dl|dt|footer|form|h[1-6]|header|hr|li|main|nav|ol|p|section|summary|table|td|th|tr|ul)\b[^>]*>/giu;
 const observedLines = ({ renderedHtml }: Capture): readonly string[] =>
   renderedHtml === undefined
     ? []
-    : renderedConsentText(renderedHtml.replaceAll(BLOCK_TAG, "\n"))
+    : renderedConsentText(renderedHtml.replaceAll(BLOCK_TAG, "\n$&\n"))
         .split(/\r?\n/u)
         .map((line) => line.replaceAll(/\s+/gu, " ").trim())
         .filter(Boolean);

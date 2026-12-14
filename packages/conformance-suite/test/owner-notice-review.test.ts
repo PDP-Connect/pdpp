@@ -31,7 +31,9 @@ const reading = (verdict: boolean, patch: Record<string, unknown> = {}) => ({
 test("a delete notice the case's check cannot match is Not run without a review", async () => {
   const result = await deleteNoticeReviewed(owner, "grant-1");
   assert.equal(result.outcome, "not-run");
-  assert.equal(result.outcome === "not-run" && result.reason.code, "input:review:owner-notice");
+  // The words are a person's reading, not a test's: the record waits for a statement bound to the exact words.
+  assert.equal(result.outcome === "not-run" && result.reason.code, "input:statement-list");
+  assert.equal(result.outcome === "not-run" && "readings" in result && result.readings?.length, 1);
 });
 
 test("an independent review of the exact words decides what the check left Not run", async () => {

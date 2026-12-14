@@ -704,7 +704,8 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
     level: "normative-statement",
     role: "authorization-server",
     evidenceMethod: "exchange",
-    trigger: { kind: "unconditional" },
+    // "Shows a relative label only when it has verified it": the duty arises when a relative label is shown.
+    trigger: { kind: "core-condition", coreLine: 2544, condition: "The AS shows a relative label for the time bounds" },
     text: "Shows a relative label only when it has verified it for those bounds.",
   },
   {

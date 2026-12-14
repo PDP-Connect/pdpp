@@ -34,9 +34,12 @@ const notRunForSecurityEnding = (id: string, outcome: { outcome: string; reason?
   assert.match(outcome.reason?.text ?? "", /declar/u, id);
 };
 
-test("P7-1 family: a declared-absent security ending leaves all four records Not run, never Not applicable", async () => {
-  const probe = OWNER_ENDING_CASES.find(({ caseId }) => caseId.startsWith("P7-1/"));
-  assert.ok(probe);
+test("P7-1 and 7.15-4b families: a declared-absent security ending leaves all four records Not run, never Not applicable", async () => {
+  // Two cases: P7-1..P7-3 (Core 2777) and 7.15-4b (Core 1572) are cited apart, so a declaration can tie to the first alone.
+  const probes = [
+    { probe: OWNER_ENDING_CASES.find(({ caseId }) => caseId.startsWith("P7-1/")), ids: ["P7-1", "P7-2", "P7-3"] },
+    { probe: OWNER_ENDING_CASES.find(({ caseId }) => caseId.startsWith("7.15-4b/")), ids: ["7.15-4b"] },
+  ];
   let opened = 0;
   const family = {
     kind: "tokens",
@@ -45,38 +48,54 @@ test("P7-1 family: a declared-absent security ending leaves all four records Not
       throw new Error("Disposable fixture not included in this unit test");
     },
   } as unknown as TokenLifecycleFamily;
-  const outcomes = (securityEnding: ReturnType<typeof captured>) =>
-    runFamilyAssertions(probe, { families: { tokens: family }, applicability: { securityEnding } });
-  const absent = await outcomes(captured(false, false));
-  for (const id of ["P7-1", "P7-2", "7.15-4b", "P7-3"]) {
-    const outcome = absent.find(({ caseId }) => caseId.endsWith(`@${id}`));
-    assert.ok(outcome, id);
-    notRunForSecurityEnding(id, outcome as never);
+  for (const { probe, ids } of probes) {
+    assert.ok(probe);
+    const outcomes = (securityEnding: ReturnType<typeof captured>) =>
+      runFamilyAssertions(probe, { families: { tokens: family }, applicability: { securityEnding } });
+    const absent = await outcomes(captured(false, false));
+    for (const id of ids) {
+      // A case that cites one record names its assertion by the case id alone.
+      const named = ({ caseId }: { caseId: string }): boolean => (ids.length === 1 ? caseId === probe.caseId : caseId.endsWith(`@${id}`));
+      const outcome: unknown = absent.find(named);
+      assert.ok(outcome, id);
+      notRunForSecurityEnding(id, outcome as never);
+    }
+    const contradicted = await outcomes(captured(false, true));
+    assert.equal(
+      contradicted.find(({ caseId }) => (ids.length === 1 ? caseId === probe.caseId : caseId.endsWith(`@${ids[0]}`)))?.outcome,
+      "fail"
+    );
+    assert.equal(opened, 0);
+    await outcomes(captured(true, true));
+    assert.equal(opened, 1);
+    opened = 0;
   }
-  const contradicted = await outcomes(captured(false, true));
-  assert.equal(contradicted.find(({ caseId }) => caseId.endsWith("@P7-1"))?.outcome, "fail");
-  assert.equal(opened, 0);
-  await outcomes(captured(true, true));
-  assert.equal(opened, 1);
 });
 
 test("AS-46 P7: a declared-absent security ending leaves AS-46a and 7.15-4 Not run, never Not applicable", async () => {
-  const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
-    caseId.endsWith("/P7-security-revocation-offers-later-disposition")
-  );
-  assert.ok(scenario);
-  const run = (securityEnding: ReturnType<typeof captured>) =>
-    runCase(scenario, makeContext({ ...lifecycleTarget(() => ({})), applicability: { securityEnding } }, []));
-  const result = (await run(captured(false, false))) as unknown as {
-    byRecord?: Record<string, { outcome: string; reason?: { code: string; text: string } }>;
-  };
-  for (const id of ["AS-46a", "7.15-4"]) {
+  // AS-46a (Core 2777) and 7.15-4 (Core 1572) are cited by separate cases, so a declaration can tie to the first alone.
+  const cases = [
+    { suffix: "/P7-security-revocation-offers-later-disposition", id: "AS-46a" },
+    { suffix: "/P7-ending-not-asked-for-shows-reason-and-offers-disposition", id: "7.15-4" },
+  ];
+  for (const { suffix, id } of cases) {
+    const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith(suffix));
+    assert.ok(scenario, suffix);
+    const run = (securityEnding: ReturnType<typeof captured>) =>
+      runCase(scenario, makeContext({ ...lifecycleTarget(() => ({})), applicability: { securityEnding } }, []));
+    const result = (await run(captured(false, false))) as unknown as {
+      byRecord?: Record<string, { outcome: string; reason?: { code: string; text: string } }>;
+    };
+    assert.deepEqual(Object.keys(result.byRecord ?? {}), [id], `${suffix} cites only ${id}`);
     const outcome = result.byRecord?.[id];
     assert.ok(outcome, `${id}: ${JSON.stringify(result)}`);
     notRunForSecurityEnding(id, outcome);
   }
-  const contradicted = (await run(captured(false, true))) as unknown as {
-    byRecord?: Record<string, { outcome: string }>;
-  };
+  const first = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) => caseId.endsWith(cases[0]!.suffix));
+  assert.ok(first);
+  const contradicted = (await runCase(
+    first,
+    makeContext({ ...lifecycleTarget(() => ({})), applicability: { securityEnding: captured(false, true) } }, [])
+  )) as unknown as { byRecord?: Record<string, { outcome: string }> };
   assert.equal(contradicted.byRecord?.["AS-46a"]?.outcome, "fail");
 });

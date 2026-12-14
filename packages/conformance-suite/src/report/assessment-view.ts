@@ -300,6 +300,17 @@ function assertionView(assertion: AssessedAssertion, row: RecordResult | undefin
           assertion.outcome === "not-run" &&
           "observedPass" in assertion && { observedEvidence: evidenceView(assertion.evidence) }),
         ...(attestation && { attestation }),
+        // The digest of each text a signer must read, and what they are asked. The text itself stays in the private
+        // report (the digest is of its exact bytes; this view escapes characters). Never a verdict on it.
+        ...("readings" in assertion &&
+          assertion.readings &&
+          assertion.readings.length > 0 && {
+            readings: assertion.readings.map(({ kind, sha256, asks }) => ({
+              kind,
+              sha256,
+              asks: assessmentText(asks),
+            })),
+          }),
         ...("violation" in assertion && {
           violation: {
             recordId: assessmentText(assertion.violation.recordId),

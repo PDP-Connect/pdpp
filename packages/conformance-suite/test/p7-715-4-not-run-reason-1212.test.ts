@@ -20,6 +20,10 @@ const scenario = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
   caseId.endsWith("/P7-security-revocation-offers-later-disposition")
 );
 assert.ok(scenario);
+const ending = LIFECYCLE_DURABILITY_CASES.find(({ caseId }) =>
+  caseId.endsWith("/P7-ending-not-asked-for-shows-reason-and-offers-disposition")
+);
+assert.ok(ending);
 const subject = { id: "as", version: "1", limits: [] };
 const suite = { name: "fixture suite", version: "1", dirty: false, revision: "a".repeat(40) };
 
@@ -38,16 +42,15 @@ const declaredAbsent = () => {
 test("7.15-4 is Not run with its reason when the 2777 security ending is declared absent", async () => {
   assert.ok(scenario);
   const target = lifecycleTarget(() => ({}));
-  const result = (await runCase(
-    scenario,
-    makeContext({ ...target, applicability: { securityEnding: declaredAbsent() } }, [])
-  )) as unknown as CaseResult;
+  const context = () => makeContext({ ...target, applicability: { securityEnding: declaredAbsent() } }, []);
+  const result = (await runCase(scenario, context())) as unknown as CaseResult;
+  const endingResult = (await runCase(ending, context())) as unknown as CaseResult;
   const plan = buildAssessmentPlan({
     roles: ["authorization-server"],
     cases: [],
     records: ["AS-46a", "7.15-4"].map(requirementRecord),
   });
-  const assertions = legacyAssertionResults(plan, [result]);
+  const assertions = legacyAssertionResults(plan, [result, endingResult]);
   const own = assertions.find(({ caseId }) => caseId.endsWith("@7.15-4"));
   assert.ok(own, JSON.stringify(assertions));
   assert.equal(own.outcome, "not-run", JSON.stringify(own));

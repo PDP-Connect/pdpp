@@ -4,7 +4,7 @@
 import { stop } from "../harness/case-stop.ts";
 import { describeResourceExchange } from "../harness/families/resources.ts";
 import { requestCore } from "../harness/http.ts";
-import { requirementRecord } from "../requirements/records/index.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { defineCase, grantOf, Observation, object } from "./resource-family-kit.ts";
 
 /** The most identical protected reads one grant makes before the case reports the refusal as not exercised. */
@@ -13,8 +13,9 @@ const BURST_BOUND = 150;
 /**
  * Core's error table names the answer to "too many requests". A product that never limits reads never gives it,
  * so the case sends a bounded burst of identical reads on one disposable grant and judges the first 429 it gets.
- * A burst the read surface admits whole imposes no limit within the bound: the record's condition is then shown false and
- * the case reads Not applicable, with the bound and the surface stated. It is never a pass.
+ * A burst the read surface admits whole shows no limit within the bound and nothing beyond it: the case is Not run,
+ * with the bound stated, and waits for the declaration that the target offers no read rate limit. It is never a
+ * pass and never Not applicable.
  */
 function rateCase(record: "8.L2431a" | "8.L2431b", slug: string) {
   return defineCase(slug, [record], async (family) => {
@@ -40,30 +41,24 @@ function rateCase(record: "8.L2431a" | "8.L2431b", slug: string) {
     if (refusal.status === 200) {
       // Core 2431 is a row of Section 8's error table, which governs the resource server's read surface (Core 1951:
       // "The resource server stores records and serves them to clients filtered by grants"). Core never requires that
-      // surface to limit reads, so the answer arises only where it does. A burst admitted whole shows the read surface
-      // imposed no limit within the bound. The authorization server's grant-lifecycle query is a different surface:
-      // Core 1739 lets it answer HTTP 429 in the RFC 6749 form, "The AS MAY rate-limit the operation with HTTP 429",
-      // without this row's code, type or Retry-After, so a lifecycle 429 neither decides nor excuses this record. The
-      // bound is stated: a read limit set above it is not ruled out.
-      const { trigger } = requirementRecord(record);
-      if (trigger.kind !== "core-condition") {
-        throw new Error(`${record} no longer conditions on too many requests.`);
-      }
+      // surface to limit reads, so the answer arises only where it does. A burst admitted whole shows nothing about a
+      // limit set above the bound, so the burst never decides the rule: the case is Not run and waits for the target's
+      // declaration that it offers no read rate limit (the `rate-limit` declaration, checked against the product's code).
+      // A 429 inside the bound is still judged below. The authorization server's grant-lifecycle query is a different
+      // surface (Core 1739: "The AS MAY rate-limit the operation with HTTP 429"), so a lifecycle 429 neither decides nor
+      // excuses this record.
       return {
-        outcome: "not-applicable",
-        condition: { coreLine: trigger.coreLine, condition: trigger.condition },
+        outcome: "not-run",
+        reason: reason.control(
+          INPUT.capability("rate-limit"),
+          `${BURST_BOUND} identical reads were all admitted, which does not rule out a limit above ${BURST_BOUND}; a declaration that the target offers no read rate limit decides this record`
+        ),
         evidence: [
           {
             source: `${BURST_BOUND} identical GET ${location} reads with one client grant`,
-            observation: `Every one of the ${BURST_BOUND} reads on the Core read surface was admitted with HTTP 200 and none was answered HTTP 429, so there was no "too many requests" answer to give (measured). A read limit set above ${BURST_BOUND} reads is not ruled out.`,
-          },
-          {
-            source: "Core 1739 (grant lifecycle query)",
-            observation:
-              'This row governs the Section 8 read surface. The authorization server\'s lifecycle query is a separate surface where Core says "The AS MAY rate-limit the operation with HTTP 429", in the RFC 6749 error form; a 429 there is outside this record and was not used to decide it.',
+            observation: `Every one of the ${BURST_BOUND} reads on the Core read surface was admitted with HTTP 200 and none was answered HTTP 429 (measured). A read limit set above ${BURST_BOUND} reads is not ruled out, so this does not show the target offers none.`,
           },
         ],
-        exchanges: [control.evidence, refusal.evidence],
       };
     }
     if (refusal.status !== 429) {

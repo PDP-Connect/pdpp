@@ -103,6 +103,6 @@ test("unreviewed owner copy leaves the narrowing disclosure Not verified", async
   const verdict = await runLegacyFamilyCase(probe, { families: { authorization } });
   assert.equal(verdict.outcome, "not-verified");
   if (verdict.outcome === "not-verified") {
-    assert.ok(verdict.missingInput.includes("Independent review of the full owner-visible keep disclosure"));
+    assert.ok(verdict.missingInput.includes("person's reading of the captured"));
   }
 });

@@ -16,7 +16,7 @@ import { familyPlanItems, runFamilyAssertions } from "../src/harness/runner.ts";
 import type { AssertionResult, SignedStatement } from "../src/report/result.ts";
 import { buildAssessmentReport } from "../src/report/result.ts";
 import { reason } from "../src/report/verdict.ts";
-import { repeatPause, TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { recoveryResponseIsPositive, repeatPause, TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
 import {
   legacyAssertion,
   missingInputOf,
@@ -155,10 +155,12 @@ test("each token and lifecycle case passes clean and contributes to a complete s
   // 8.L2000b (Core 2000, introspection exp omitted for a token with no expiration) reads not-applicable on the token
   // response's expires_in, beside S10-token-security-8 and -9.
   assert.equal(clean.filter(({ outcome }) => outcome === "not-applicable").length, 4);
-  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 92);
+  // AS-25 is also judged by its refresh- and access-revocation arms in the S10-revocation-4 and -5 cases. AS-39 stays
+  // open: the stand-in registers no short-lived client for its expired-token arm.
+  assert.equal(clean.filter(({ outcome }) => outcome === "pass").length, 93);
   // P4-7, S10-revocation-16 and -17 left the AS-25 case for the lifecycle crash case that reads their seams.
   // 7.L1483-1 (the first single-use token's expiration SHOULD be short) left AS-10 for a signed statement: Core gives no bound.
-  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 9);
+  assert.equal(clean.filter(({ outcome }) => outcome === "not-verified").length, 10);
   for (const result of clean) {
     // A pass cites a captured reply with its HTTP status. Object bodies are not required: RFC 7009 acknowledges with an empty 200.
     if (result.outcome === "pass") {
@@ -917,10 +919,11 @@ test("a decoded active lifecycle answer survives a throwing refresh probe", asyn
 test("a wrong post-restart lifecycle answer fails before an interrupted retry", async () => {
   let lifecycleReads = 0;
   let revocations = 0;
+  // Read 2 follows the unauthenticated disposition probe; read 3 is the post-restart answer.
   const result = await runAS25("P4-2", async (url, _request, response) => {
     if (url.pathname === "/grant-lifecycle") {
       lifecycleReads += 1;
-      if (lifecycleReads === 2) {
+      if (lifecycleReads === 3) {
         const body = object(await response.json());
         const grant = object((Array.isArray(body.grants) ? body.grants : [])[0]);
         return new Response(JSON.stringify({ ...body, grants: [{ ...grant, read_state: "active" }] }), {
@@ -931,7 +934,8 @@ test("a wrong post-restart lifecycle answer fails before an interrupted retry", 
     }
     if (url.pathname === "/revoke") {
       revocations += 1;
-      if (revocations > 1) {
+      // Revocation 2 is the unauthenticated probe; 3 and later are the interrupted request and its retry.
+      if (revocations > 2) {
         throw new Error("retry transport failed");
       }
     }
@@ -949,7 +953,8 @@ test("an accepted disposition write remains a failure when the later held-data q
         return;
       }
       lifecycleReads += 1;
-      if (lifecycleReads === 2) {
+      // Read 1 is the superseded-token query, read 2 the revoked-token query, read 3 the write.
+      if (lifecycleReads === 3) {
         const body = object(await response.json());
         const grant = object((Array.isArray(body.grants) ? body.grants : [])[0]);
         return new Response(
@@ -963,7 +968,7 @@ test("an accepted disposition write remains a failure when the later held-data q
           }
         );
       }
-      if (lifecycleReads === 3) {
+      if (lifecycleReads === 4) {
         throw new Error("held-data query failed");
       }
       return;
@@ -1237,6 +1242,71 @@ test("a Digest challenge with a Bearer realm is not a Bearer refusal", async () 
   assert.equal(result.outcome, "fail", JSON.stringify(result));
 });
 
+test("AS-25 fails when a delete sent without client authentication is recorded as an instruction", async () => {
+  let unauthenticatedDelete = false;
+  const result = await runAS25("AS-25", async (url, request, response) => {
+    if (url.pathname === "/revoke") {
+      const form = new URLSearchParams(await request.clone().text());
+      unauthenticatedDelete = !request.headers.has("authorization") && form.get("pdpp_disposition") === "delete";
+      return;
+    }
+    if (url.pathname !== "/grant-lifecycle" || !unauthenticatedDelete) {
+      return;
+    }
+    unauthenticatedDelete = false;
+    const body = object(await response.json());
+    const grant = object((Array.isArray(body.grants) ? body.grants : [])[0]);
+    const erasure = { instruction_id: "forged", accepted_at: grant.ended_at, effective_at: grant.ended_at };
+    return new Response(JSON.stringify({ ...body, grants: [{ ...grant, held_data: "erase", erasure }] }), {
+      status: response.status,
+      headers: response.headers,
+    });
+  });
+  assert.equal(result.outcome, "fail", JSON.stringify(result));
+});
+
+test("AS-25 stays unresolved when the unauthenticated delete gets no decided reply", async () => {
+  const result = await runAS25("AS-25", (url, request, _response) => {
+    if (url.pathname === "/revoke" && !request.headers.has("authorization")) {
+      return new Response("", { status: 503 });
+    }
+    return;
+  });
+  assert.equal(result.outcome, "not-verified", JSON.stringify(result));
+});
+
+test("AS-44h fails when a grant the owner action reported recorded still reads back as active", async () => {
+  const caseId = "AS-44h/token-family-per-grant-results";
+  const results = await runWithFetchRewrite(
+    caseId,
+    async () => undefined,
+    (family) => ({
+      ...family,
+      controls: {
+        ...family.controls,
+        // A test control that reports both grants recorded without ending them, as a product with this defect would.
+        endGrants: async (grantIds) => ({
+          status: 200,
+          body: { result: { complete: true, grants: grantIds.map((grant_id) => ({ grant_id, state: "recorded" })) } },
+        }),
+      },
+    }),
+    true
+  );
+  const result = results.find((candidate) => candidate.caseId === caseId);
+  assert.equal(result?.outcome, "fail", JSON.stringify(result ?? results));
+});
+
+test("D3-3 counts a recovery reply as positive only when it returns a grant or a permitted lifecycle answer", () => {
+  assert.equal(recoveryResponseIsPositive({ access_token: "t", token_type: "Bearer" }), false);
+  assert.equal(recoveryResponseIsPositive({ authorization_details: [{ type: "https://pdpp.dev/data-access" }] }), true);
+  assert.equal(recoveryResponseIsPositive({ authorization_details: [{ type: "other", grant: { id: "g" } }] }), true);
+  assert.equal(recoveryResponseIsPositive({ authorization_details: [{ type: "other" }] }), false);
+  assert.equal(recoveryResponseIsPositive({ held_data: "permitted" }), true);
+  assert.equal(recoveryResponseIsPositive({ grants: [{ held_data: "erase" }, { held_data: "permitted" }] }), true);
+  assert.equal(recoveryResponseIsPositive({ grants: [{ held_data: "erase" }] }), false);
+});
+
 test("retry must preserve the original terminal timestamp", async () => {
   let lifecycleReads = 0;
   const result = await runAS25("P4-8", async (url, _request, response) => {
@@ -1244,7 +1314,8 @@ test("retry must preserve the original terminal timestamp", async () => {
       return;
     }
     lifecycleReads += 1;
-    if (lifecycleReads !== 3) {
+    // Read 4 follows the retry (reads 2 and 3 follow the unauthenticated probe and the restart).
+    if (lifecycleReads !== 4) {
       return;
     }
     const body = object(await response.json());

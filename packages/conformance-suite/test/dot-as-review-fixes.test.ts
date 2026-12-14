@@ -332,6 +332,9 @@ test("dot AS review fixes: a renewed grant cannot verify expiry without a succes
     assert.equal(verdict(positive[record]), "pass", record);
   }
   const nondecision = await observeRenewal({ error: "temporarily_unavailable" }, 503);
-  assert.equal(verdict(nondecision["AS-35"]), "pass", "the initial access token's expiry was observed");
-  assert.equal(verdict(nondecision["AS-35b"]), "not-verified", "renewal was not observed");
+  // AS-35 states the whole Core 2551 sentence (expiry and renewal), so an unobserved renewal leaves it Not verified
+  // too (12741e70e5), even though the initial token's own expiry was observed.
+  for (const record of ["AS-35", "AS-35b"]) {
+    assert.equal(verdict(nondecision[record]), "not-verified", `${record}: renewal was not observed`);
+  }
 });

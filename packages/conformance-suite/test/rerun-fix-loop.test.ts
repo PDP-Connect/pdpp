@@ -49,7 +49,9 @@ function cliRun(cwd: string, args: readonly string[], env: Record<string, string
   return spawnSync(process.execPath, ["--import", tsx, cli, "--quiet", ...args], {
     cwd,
     encoding: "utf8",
-    timeout: 120_000,
+    // A full run waits in real time on the cases that read a short product lifetime (55 s for one of them), so two
+    // minutes was no longer enough to finish it even on an idle machine.
+    timeout: 600_000,
     env: { ...process.env, PDPP_FIXTURE_DEFECT: "", ...env },
   });
 }

@@ -479,19 +479,25 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
     assert.equal(run.code, 1, run.stderr);
     assert.equal(run.stderr, "");
     const diagnosticText = readFileSync(privateJson, "utf8");
-    const wireOnly = new Set<string>([
-      SENTINELS.body,
-      SENTINELS.header,
-      SENTINELS.cookie,
-      SENTINELS.redirect,
-      SENTINELS.query,
-    ]);
+    // The private diagnostics file keeps each recorded exchange's `wire` copy (a87682c53f): the answer's body and
+    // headers and the request's ordinary query values as sent, with credentials removed. Those values may appear
+    // there and nowhere else in the file; a credential (a cookie, a signed Location) may appear in neither place.
+    const withoutWire = JSON.stringify(JSON.parse(diagnosticText), (key, value: unknown) =>
+      key === "wire" ? undefined : value
+    );
+    const wireCopyOnly = new Set<string>([SENTINELS.body, SENTINELS.header, SENTINELS.query]);
+    const credentials = new Set<string>([SENTINELS.cookie, SENTINELS.redirect]);
     for (const sentinel of Object.values(SENTINELS)) {
-      assert.equal(
-        diagnosticText.includes(sentinel),
-        !wireOnly.has(sentinel),
-        `Unexpected private evidence treatment: ${sentinel}`
-      );
+      if (wireCopyOnly.has(sentinel)) {
+        assert.ok(diagnosticText.includes(sentinel), `The wire copy lost ${sentinel}`);
+        assert.ok(!withoutWire.includes(sentinel), `Private evidence outside the wire copy: ${sentinel}`);
+      } else {
+        assert.equal(
+          diagnosticText.includes(sentinel),
+          !credentials.has(sentinel),
+          `Unexpected private evidence treatment: ${sentinel}`
+        );
+      }
     }
     const diagnostic: ConformanceReport & { disclosure: string } = JSON.parse(diagnosticText);
     assert.equal(diagnostic.disclosure, "private-diagnostics");
@@ -508,7 +514,7 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
     assert.ok(location, "the wire fixture must contribute the Location header");
     assert.equal(location, "<redacted>");
     assert.ok(!diagnosticText.includes(SENTINELS.redirect));
-    assert.ok(!diagnosticText.includes(SENTINELS.query), "ordinary query values must not reach private reports either");
+    assert.ok(!withoutWire.includes(SENTINELS.query), "ordinary query values stay in the wire copy only");
     // "attachment" is not suite query vocabulary, so captured evidence keeps neither its name nor its value.
     const capturedQueries = [
       ...diagnostic.requirements.flatMap((requirement) => requirement.cases),
@@ -529,7 +535,7 @@ describe("the CLI exit code distinguishes a partial run from a complete pass", (
     const texts = [
       run.stdout,
       run.stderr,
-      ...[publicJson, requirementsJson, publicMarkdown].map((file) => readFileSync(file, "utf8")),
+      ...[publicJson, requirementsJson, assessmentJson, publicMarkdown].map((file) => readFileSync(file, "utf8")),
     ];
     for (const sentinel of Object.values(SENTINELS)) {
       assert.ok(!texts.some((text) => text.includes(sentinel)), `Publication leaked ${sentinel}`);

@@ -32,7 +32,12 @@ export const OWNER = "recovery-fixture-owner";
 /** No status at all or a service failure: the server decided nothing about the request. */
 const undecided = (status: number) => status === 0 || status >= 500;
 
-/** Core 1804 and 1806 fix the error code, not the concrete client-error status. */
+/**
+ * Core 1804 and 1806 fix the error code, not the concrete client-error status, nor where the refusal reaches the app. A
+ * refusal can come as a client error to the app's own request, or as the error the owner's page sends the app to its
+ * registered callback with (a redirect, status 302 or 303, whose body is that callback's error): either way no review was
+ * reached and no approval was offered, which the checks above already require.
+ */
 export function classifyRecoveryRefusal(
   reply: { readonly status: number; readonly body: unknown; readonly approve?: unknown; readonly review?: unknown },
   named: readonly string[]
@@ -51,7 +56,8 @@ export function classifyRecoveryRefusal(
     return "undecided";
   }
   const clientError = reply.status >= 400 && reply.status < 500;
-  return clientError && wire.error === "invalid_authorization_details" ? "refused" : "wrong";
+  const redirectedToApp = reply.status === 302 || reply.status === 303;
+  return (clientError || redirectedToApp) && wire.error === "invalid_authorization_details" ? "refused" : "wrong";
 }
 
 const detail = (ids: readonly string[]) => ({ type: RECOVERY, grant_ids: ids });
