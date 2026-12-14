@@ -380,6 +380,9 @@ export function createLifecycleDeployment(
       let childWriteInterruption: Awaited<ReturnType<NonNullable<LifecycleFixture["observeChildWriteInterruption"]>>> =
         null;
       let pauseRevocation = false;
+      // The in-request kill: at 0 ms it lands before any effect (as pauseRevocation); later it lands after the effect
+      // and only cuts the answer.
+      let loseRevocationAnswer = false;
       let restarted = false;
       const retainedRevocations = new Map<string, RevocationOptions>();
       const positiveCache = new Map<
@@ -1448,13 +1451,25 @@ export function createLifecycleDeployment(
             durable.set(grant.grantId, copyGrant(grant));
             retainedRevocations.delete(token);
           }
+          if (loseRevocationAnswer) {
+            loseRevocationAnswer = false;
+            return null;
+          }
           return 200;
         },
         async crashAfterRetainingRevocation() {
           pauseRevocation = true;
         },
+        async crashDuringRevocation(afterMs) {
+          if (afterMs === 0) {
+            pauseRevocation = true;
+          } else {
+            loseRevocationAnswer = true;
+          }
+        },
         async restartAfterRevocationCrash() {
           restarted = true;
+          loseRevocationAnswer = false;
           if (defect === "discard-retained-request-on-restart") {
             retainedRevocations.clear();
           }
