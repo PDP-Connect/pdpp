@@ -572,7 +572,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       coreLine: 1333,
       condition: "A companion binding, such as a grant package, can define a credential that covers several grants",
     },
-    text: "For Core `data-access` details carried under a companion credential that covers several grants, lets the owner approve or decline each detail of a request on its own.",
+    text: "For Core `data-access` details, lets the owner approve or decline each detail of a request on its own.",
   },
   {
     id: "AS-24b-mn",
@@ -586,7 +586,7 @@ export const SEC9TO13_RECORDS: readonly RequirementRecord[] = [
       coreLine: 1333,
       condition: "A companion binding, such as a grant package, can define a credential that covers several grants",
     },
-    text: "Under a companion credential that covers several grants, issues one grant for each approved, resolved detail, covering one subject, one source, and one purpose, with its own lifecycle.",
+    text: "Issues one grant for each approved, resolved detail, covering one subject, one source, and one purpose, with its own lifecycle.",
   },
   {
     id: "AS-24c",

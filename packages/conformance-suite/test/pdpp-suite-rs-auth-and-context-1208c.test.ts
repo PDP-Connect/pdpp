@@ -8,7 +8,7 @@ import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
 
 const cache = "8.L1957b/rs-cached-introspection-ages-out";
-const grant = "8.L2006b/rs-enforces-the-grant-context-from-the-answer";
+const grant = "8.L2014b/rs-refuses-an-invalid-grant-context";
 
 for (const [caseId, fault, records] of [
   [cache, "8.L1957b", ["RS-3c", "S10-token-security-4"]],

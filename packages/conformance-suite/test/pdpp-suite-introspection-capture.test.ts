@@ -20,8 +20,10 @@ import { behind, json, parsed } from "./fixtures/resource-front.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
 test("an issuer-authenticated form POST can return inactive without failing request form", async () => {
-  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L1957a"));
+  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.3-1"));
+  const bearerCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L1957a"));
   assert.ok(testCase);
+  assert.ok(bearerCase);
   const peer = await startResourceStandIn();
   try {
     assert.ok(peer.introspection);
@@ -46,14 +48,16 @@ test("an issuer-authenticated form POST can return inactive without failing requ
     };
     const results = await runFamilyAssertions(testCase, { families: { resources: family } });
     assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.3-1"))?.outcome, "pass");
-    assert.equal(results.find(({ caseId }) => caseId.endsWith("@8.L1957a"))?.outcome, "pass");
+    // 8.L1957a has its own one-record case, so its row carries the case id alone.
+    const [bearer] = await runFamilyAssertions(bearerCase, { families: { resources: family } });
+    assert.equal(bearer?.outcome, "pass");
   } finally {
     await peer.close();
   }
 });
 
 test("header presence alone cannot verify issuer authentication", async () => {
-  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.L1957a"));
+  const testCase = cases().find(({ requirements }) => requirements.some(({ id }) => id === "8.3-1"));
   assert.ok(testCase);
   const peer = await startResourceStandIn();
   try {
@@ -167,7 +171,10 @@ async function outcomes(fault?: ResourceFault): Promise<Readonly<Record<string, 
     const seen: Record<string, string> = {};
     for (const familyCase of cases()) {
       for (const result of await runFamilyAssertions(familyCase, { families })) {
-        seen[result.caseId.split("@").at(-1) ?? ""] = result.outcome;
+        // A one-record case reports its row under the case id alone, so it is keyed by its record.
+        const [only] = familyCase.requirements;
+        const record = result.caseId.includes("@") ? (result.caseId.split("@").at(-1) ?? "") : (only?.id ?? "");
+        seen[record] = result.outcome;
       }
     }
     return seen;

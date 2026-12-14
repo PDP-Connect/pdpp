@@ -72,6 +72,7 @@ ${review.slice(exchangeEnd)}`;
     return `${withoutExchanges.slice(0, callbackBegin)}
     const declaresNoninteractive = false;
     const matchedEntries = true;
+    const entryAnswers = [];
     const unproven = false;
     const missing = { answered: false, response: { headers: {}, body: "", status: 200 }, interaction: false };
     const missingAgain = missing;

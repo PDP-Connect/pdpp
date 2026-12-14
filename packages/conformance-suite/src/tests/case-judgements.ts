@@ -69,7 +69,6 @@ export const RESOURCE_PER_RECORD_LEGACY_CASES: ReadonlySet<string> = new Set([
   "RS-22/separated-date-window-uses-introspected-constraint",
   "RS-28/served-evidence-stays-inside-record-envelope",
   "RS-16/resource-discovery-matches-independent-identifier-and-issuer",
-  "RS-30/separated-sparse-read-follows-frozen-introspected-floor",
   // Each deadline judges its RS-18 statement (Core 2597) and the 2376 sentence for the same deadline, each under its
   // own Core condition (signed-blob-expiry.ts DEADLINE_RECORDS).
   "RS-18/loopback-signed-url-expires-by-cache-deadline",
@@ -336,10 +335,6 @@ export const CASE_JUDGEMENTS: Readonly<Record<string, Readonly<Record<string, st
   // AS-20/token-family-no-single-use-refresh-token is per-record (listed in PER_RECORD_CASES): its case decides each
   // record separately and lists here only the records no exchange in the stand-in can show.
   "AS-44i/token-family-ended-grant-bindings-kept-while-erasure-is-owed": ALL,
-  "8.L1995a/token-family-introspection-response-members": {
-    "AS-18a":
-      "for a separated AS and RS the bindings come back in the resource server's authenticated introspection response; the suite has no authenticated resource-server introspection call, so that response is not observed",
-  },
   "S10-token-security-12/token-family-code-replay-refused": ALL,
   "AS-19a/token-family-concurrent-code-redemption": ALL,
   "S10-token-security-14/token-family-refresh-races-family-revocation": ALL,

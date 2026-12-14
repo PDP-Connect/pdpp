@@ -17,6 +17,11 @@ import { INPUT, reason } from "../report/verdict.ts";
 const NO_MEMBER = "The suite's target adapter defines no member for this yet";
 const SEPARATED_INTROSPECTION =
   "Authenticated resource-server introspection captures from the target adapter's separatedIntrospectionFixture member: the suite introspects as a client, which must not receive instance bindings.";
+/** What AS-18a needs from the target: the suite makes no authenticated resource-server introspection call itself. */
+export const SEPARATED_INTROSPECTION_NEED = reason.control(
+  "resources.separatedIntrospectionFixture",
+  SEPARATED_INTROSPECTION
+);
 const COLLECTION_TIMELINE =
   "The resources adapter's openCollectionTimeline member, which the RS-25 collection-freshness cases read; this case does not read it yet.";
 
@@ -56,8 +61,8 @@ export const TARGET_INPUTS: Readonly<Record<string, Readonly<Record<string, Reas
       `Two collections run in a known order. ${COLLECTION_TIMELINE}`
     ),
   },
-  "8.L1995a/token-family-introspection-response-members": {
-    "AS-18a": reason.control("resources.separatedIntrospectionFixture", SEPARATED_INTROSPECTION),
+  "AS-18a/token-family-separated-introspection-authenticates-the-rs": {
+    "AS-18a": SEPARATED_INTROSPECTION_NEED,
   },
 };
 
