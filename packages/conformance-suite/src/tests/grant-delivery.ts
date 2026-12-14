@@ -8,8 +8,9 @@ import { capturedExchanges, evidenceOf, isNonDecision } from "../harness/http.ts
 import type { LifecycleFixture, LifecyclePackageFixture } from "../harness/lifecycle-deployment.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
 import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
-import { reason } from "../report/verdict.ts";
+import { INPUT, reason } from "../report/verdict.ts";
 import { introspectByAnyRoute, normalizeGrant } from "./authorization-server.ts";
+import { packageRequestObservation } from "./lifecycle-absent-path.ts";
 import { capabilityAbsent, lifecycleCase, object, recorded } from "./lifecycle-case.ts";
 
 const DATA_ACCESS = "https://pdpp.dev/data-access";
@@ -207,12 +208,15 @@ const packageDelivery = (renew: boolean) =>
     "protocol-visible",
     async (fixture, _query, deployment) => {
       const absent = capabilityAbsent(deployment, "packages");
-      if (absent) {
-        return absent;
-      }
-      const bundle = await fixture.issuePackage?.();
+      const bundle = absent ? undefined : await fixture.issuePackage?.();
       if (!bundle || bundle.tokenResponseBody === undefined) {
-        return notRun(reason.fixture("raw-package-exchange", "No raw token result from a supported package exchange."));
+        // Core 1421 binds a credential that covers several grants. With none to read, the AS's own answer to a request for
+        // one is recorded here; it decides neither record (see packageRequestObservation), and the deployment's word that
+        // it has no packages is no observation. The signed declaration of the feature is what settles them.
+        const observation = await packageRequestObservation(fixture);
+        return notRun(
+          reason.input(INPUT.capability("packages"), `A credential that covers several grants to read. ${observation}`)
+        );
       }
       const originals = bundle.children.map((child) => child.issuedGrant);
       if (originals.some((grant) => grantSchemaViolations(grant).length)) {

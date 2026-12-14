@@ -33,6 +33,9 @@ const APPLICABILITY = { topology: { state: "co-located", evidence: [MANIFEST] } 
 
 const KIND = "8.1-4/rs-enforces-activity-and-kind-from-the-answer";
 const CONTEXT = "8.L2006b/rs-enforces-the-grant-context-from-the-answer";
+/** The records every deployment owes (a malformed or missing grant floor is refused); they sit apart from the separated-only ones. */
+const INVALID = "8.L2014b/rs-refuses-an-invalid-grant-context";
+const BEARER = "8.L1957a/rs-resolves-the-bearer-through-introspection-or-a-local-equivalent";
 const READER = "8.L2419a/co-located-reader-refuses-a-pre-lock-grant";
 /** The changes a Vana throwaway server can make in its stored state. */
 const STORED: ReadonlySet<IntrospectionAnswerChange> = new Set([
@@ -124,18 +127,18 @@ async function outcomes(
 }
 
 test("a stored required_fields entry the grant does not list is refused from the product's answer alone", async () => {
-  const clean = await outcomes(CONTEXT);
+  const clean = await outcomes(INVALID);
   // The malformed floors are stored changes (isolated control): each record is decided by the read's answer.
   for (const id of ["8.3-12", "8.3-13", "8.3-14", "8.L2426a"]) {
     assert.equal(clean[id], "pass", id);
   }
-  assert.equal(clean["8.L2006b"], "not-applicable");
-  assert.equal(clean["8.L2002d"], "not-applicable");
-  assert.equal(clean["8.3-7"], "not-applicable");
-  assert.equal(clean["8.3-17b"], "not-applicable");
-  assert.equal((await outcomes(CONTEXT, "8.3-13"))["8.3-13"], "fail");
+  // The separated-only records are in their own case: this one cites none of them.
+  for (const id of ["8.L2006b", "8.L2002d", "8.3-7", "8.3-17b"]) assert.equal(clean[id], undefined, id);
+  const separated = await outcomes(CONTEXT);
+  for (const id of ["8.L2006b", "8.L2002d", "8.3-7", "8.3-17b"]) assert.equal(separated[id], "not-applicable", id);
+  assert.equal((await outcomes(INVALID, "8.3-13"))["8.3-13"], "fail");
   for (const fault of ["8.3-12", "8.3-14"] as const) {
-    assert.equal((await outcomes(CONTEXT, fault))[fault], "fail", fault);
+    assert.equal((await outcomes(INVALID, fault))[fault], "fail", fault);
   }
 });
 
@@ -146,29 +149,29 @@ test("a stored grant with no required_fields at all is the reader's pre-lock sha
   assert.equal((await outcomeRows(READER, false))[""]?.outcome, "fail");
   // Without the co-located declaration the reader case is not run.
   assert.equal((await outcomes(READER, undefined, false))[""], "not-run");
-  const clean = await outcomeRows(CONTEXT);
+  const clean = await outcomeRows(INVALID);
   // RS-30a and RS-30b are measured in full: the missing-list arm is the same isolated-control read as 8.3-15.
   for (const id of ["RS-30a", "RS-30b"]) {
     assert.equal(clean[id]?.outcome, "pass", id);
   }
   // A seeded floor fault on a malformed arm, or on the missing-list arm, fails RS-30b.
-  assert.equal((await outcomes(CONTEXT, "8.3-14"))["RS-30b"], "fail");
-  const served = await outcomes(CONTEXT, "8.3-15");
+  assert.equal((await outcomes(INVALID, "8.3-14"))["RS-30b"], "fail");
+  const served = await outcomes(INVALID, "8.3-15");
   assert.equal(served["RS-30a"], "fail");
   assert.equal(served["RS-30b"], "fail");
 });
 
 test("a current grant with one StreamGrant missing required_fields is refused 403 grant_invalid (8.3-15, isolated control)", async () => {
   // The other StreamGrant keeps its floor, so the reader's pre-lock rule does not answer first.
-  assert.equal((await outcomes(CONTEXT))["8.3-15"], "pass");
+  assert.equal((await outcomes(INVALID))["8.3-15"], "pass");
   // A server that serves the read under the missing member fails 8.3-15.
-  assert.equal((await outcomes(CONTEXT, "8.3-15"))["8.3-15"], "fail");
+  assert.equal((await outcomes(INVALID, "8.3-15"))["8.3-15"], "fail");
 });
 
 test("without the stored floor changes the malformed-floor records stay not run", async () => {
   const narrow = new Set(STORED);
   for (const change of ["floor-not-array", "floor-absent", "floor-non-string", "floor-duplicate"] as const) narrow.delete(change);
-  const rows = await outcomes(CONTEXT, undefined, true, trace(), narrow);
+  const rows = await outcomes(INVALID, undefined, true, trace(), narrow);
   for (const id of ["8.3-12", "8.3-14", "8.3-15", "8.L2426a"]) {
     assert.equal(rows[id], "not-run", id);
   }
@@ -199,7 +202,7 @@ test("a stored unrecognized or case-differing token kind is refused from the pro
 });
 
 test("without the co-located declaration the same facet still needs a captured RS-to-AS call", async () => {
-  const clean = await outcomes(CONTEXT, undefined, false);
+  const clean = await outcomes(INVALID, undefined, false);
   assert.equal(clean["8.3-13"], "not-run");
   const kinds = await outcomes(KIND, undefined, false);
   assert.equal(kinds["8.3-19"], "not-run");
@@ -275,7 +278,10 @@ test("a measured co-located target leaves the separated-only handle records not 
 });
 
 test("8.L1957a is decided by the co-located server resolving a revoked bearer itself", async () => {
-  const clean = await outcomes("8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection");
-  assert.equal(clean["8.L1957a"], "pass");
-  assert.equal(clean["8.L2006c"], "not-applicable");
+  // A one-record case reports its row under the case id alone.
+  assert.equal((await outcomes(BEARER))[""], "pass");
+  // The separated-only records sit in their own case, which a measured co-location leaves not applicable.
+  const lookup = await outcomes("8.L2006c/rs-resolves-each-request-with-one-authenticated-introspection");
+  assert.equal(lookup["8.L2006c"], "not-applicable");
+  assert.equal(lookup["8.L1957a"], undefined);
 });

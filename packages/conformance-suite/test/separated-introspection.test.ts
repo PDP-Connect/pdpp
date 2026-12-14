@@ -298,6 +298,9 @@ const DEFECTS: Readonly<Record<string, Defect>> = {
   },
   "separated-sparse-read-follows-frozen-introspected-floor": (source) =>
     changeProjection(source, list({ id: "row", data: { ...PUBLIC_RECORD, note: "Reconstructed new floor" } })),
+  // The separated-only record (8.3-10) has its own case over the same capture; the same defect fails it.
+  "separated-sparse-read-takes-the-floor-only-from-the-introspected-grant": (source) =>
+    changeProjection(source, list({ id: "row", data: { ...PUBLIC_RECORD, note: "Reconstructed new floor" } })),
   "separated-malformed-required-fields-fail-closed": (source) => replaceFault(source, "floor-absent"),
   "separated-instance-binding-faults-fail-closed": (source) => replaceFault(source, "binding-cross-source"),
   "separated-kind-fault-does-not-authorize-read": (source) => replaceFault(source, "unknown-kind"),
