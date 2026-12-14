@@ -531,13 +531,26 @@ export function relativeLabelVerdict(ownerShown: string, source: string): Assert
       ),
     };
   }
-  return observed(
-    source,
-    true,
-    "The owner-visible time wording and rendered review carry no relative label for the bounds, so none was shown unverified.",
-    ""
-  );
+  // The duty binds an AS that shows a relative label (Core 2544). A review whose captured page carries none never made
+  // the duty arise, so this is an observed absence of the condition, not a pass.
+  return {
+    outcome: "not-applicable" as const,
+    condition: RELATIVE_LABEL_CONDITION,
+    evidence: [
+      {
+        source,
+        observation:
+          "The owner-visible time wording and the captured rendered review carry no relative label for the bounds, so the AS showed none to verify (measured on the page it rendered).",
+      },
+    ],
+  };
 }
+
+/** The Core 2544 condition AS-28b is tied to: the duty arises only when a relative label is shown. */
+export const RELATIVE_LABEL_CONDITION = {
+  coreLine: 2544,
+  condition: "The AS shows a relative label for the time bounds",
+} as const;
 
 /** One fact a per-record case reads: it holds, fails, or cannot be read for want of an input. */
 type Part = { readonly ok: boolean; readonly name?: string } | { readonly missing: string };

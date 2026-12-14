@@ -541,11 +541,10 @@ test("6.R1069: the data container is judged only from a reading of a rendered re
   assert.equal(dataContainerVerdict(html, "merged").outcome, "fail");
 });
 
-test("AS-28b: a review with no relative wording shows no relative label; relative wording goes to a reader", () => {
-  assert.equal(
-    relativeLabelVerdict("Records since 2030-01-02 (inclusive) until 2030-03-04 (exclusive). Access ends 2027-12-11T22:01:53.855Z", "review").outcome,
-    "pass"
-  );
+test("AS-28b: a review with no relative wording shows no relative label, so the duty did not arise; relative wording goes to a reader", () => {
+  const none = relativeLabelVerdict("Records since 2030-01-02 (inclusive) until 2030-03-04 (exclusive). Access ends 2027-12-11T22:01:53.855Z", "review");
+  assert.equal(none.outcome, "not-applicable");
+  assert.equal(none.outcome === "not-applicable" && none.condition.coreLine, 2544);
   for (const wording of ["Records from last month", "Records from 3 days ago", "Access ends in two weeks", "within the next 30 days"]) {
     assert.equal(relativeLabelVerdict(wording, "review").outcome, "not-run", wording);
   }
