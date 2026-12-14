@@ -875,7 +875,7 @@ const securityRevocation = lifecycleCase(
  * owner's review is then read: the grant shown as ended, why, and the choice on offer with none preselected. No security
  * ending is needed, so no declaration about the security reason reaches this case.
  */
-const unrequestedEndingScenario: LifecycleScenario = async (fixture, query) => {
+const unrequestedEndingScenario: LifecycleScenario = async (fixture) => {
   if (!(fixture.revokeToken && fixture.ownerReview)) {
     return lifecycleControlGap(
       fixture,
@@ -890,7 +890,8 @@ const unrequestedEndingScenario: LifecycleScenario = async (fixture, query) => {
   const revoked = grant.refreshToken
     ? await fixture.revokeToken(grant.refreshToken, "refresh_token")
     : await fixture.revokeToken(grant.accessToken, "access_token");
-  if (revoked !== 200 || !matches(entry(await query(grant), grant), "revoked", "permitted", T0)) {
+  // That the grant ended is read from the owner's own review below: only an ended grant has an ending to show.
+  if (revoked !== 200) {
     return notRun(
       reason.fixture(
         "unrequested-ending",
