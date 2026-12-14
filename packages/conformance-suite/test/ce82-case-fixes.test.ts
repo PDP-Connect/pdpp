@@ -13,7 +13,7 @@ import { assertionId, makeContext, runCase, runFamilyAssertions } from "../src/h
 import { startResourceStandIn } from "../src/harness/standins/resources.ts";
 import { buildAssessmentPlan, legacyAssertionResults } from "../src/report/plan.ts";
 import { RESOURCE_CASES } from "../src/tests/resource-family.ts";
-import { PROFILE_EVIDENCE_CASE } from "../src/tests/resource-family-evidence-profile.ts";
+import { runProfileEvidence } from "./fixtures/profile-evidence-both.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
 import { legacyOutcomeName } from "./legacy-outcome-kit.ts";
 
@@ -98,16 +98,13 @@ test("a server that ignores the resources filter fails 8.L1962a and leaves 8.L19
 // reads served no evidence item (Core 466); the conditions of 4.7-8a, 4.7-8b, 4.7-29a and RS-28b stay Not verified,
 // even with an empty inventory the adapter supplies.
 test("without an evidence profile the delivery duties are Not applicable from observed reads, and the other conditions stay Not verified", async () => {
-  const testCase = PROFILE_EVIDENCE_CASE;
   const peer = await startResourceStandIn();
   try {
     const { openEvidenceProfile: _open, ...rest } = peer;
     const run = async (family: ResourcesFamily) => {
-      const results = await runFamilyAssertions(testCase, { families: { resources: family } });
+      const results = await runProfileEvidence({ families: { resources: family } });
       return (id: string) => {
-        const record = testCase.requirements.find((entry) => entry.id === id);
-        assert.ok(record, id);
-        const found = results.find((entry) => entry.caseId === assertionId(testCase, record));
+        const found = results.find((entry) => entry.caseId.endsWith(`@${id}`));
         assert.ok(found, id);
         return found;
       };

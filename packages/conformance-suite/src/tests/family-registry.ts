@@ -26,7 +26,7 @@ import { AUTHENTICATED_SCOPE_CASES } from "./resource-family-authenticated-scope
 import { CAPTURED_BLOB_DELIVERY_CASES } from "./resource-family-captured-blob-delivery.ts";
 import { DECLARATION_REVISION_CASE } from "./resource-family-declaration-revision.ts";
 import { EVIDENCE_PROFILE_SHAPE_CASE } from "./resource-family-evidence.ts";
-import { PROFILE_EVIDENCE_CASE } from "./resource-family-evidence-profile.ts";
+import { PROFILE_EVIDENCE_CASE, PROFILE_EVIDENCE_CONDITIONS_CASE } from "./resource-family-evidence-profile.ts";
 import { FAILURE_PROBE_CASES } from "./resource-family-failure-probes.ts";
 import {
   CACHED_INTROSPECTION_RESTORE_CASE,
@@ -85,6 +85,7 @@ export const FAMILY_CASES: { readonly [Kind in keyof FamilyAdapters]?: readonly 
     OWNER_BINDING_LIST_CASE,
     PRE_LOCK_READER_CASE,
     PROFILE_EVIDENCE_CASE,
+    PROFILE_EVIDENCE_CONDITIONS_CASE,
     ...SEPARATED_RESOURCE_CASES,
     ...AUTHENTICATED_SCOPE_CASES,
     HELD_REVOCATION_RESPONSE_CASE,

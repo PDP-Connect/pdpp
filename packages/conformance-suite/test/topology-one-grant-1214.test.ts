@@ -9,13 +9,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import type { TargetAdapter } from "../src/harness/adapter.ts";
-import type { ConformanceCase } from "../src/harness/runner.ts";
 import { buildAssessmentPlan } from "../src/report/plan.ts";
 import { CLAUSE_MATRIX } from "../src/requirements/matrix.ts";
 import { AUTHORIZATION_CASES } from "../src/tests/authorization-family.ts";
 import { GRANT_DELIVERY_CASES } from "../src/tests/grant-delivery.ts";
 import { LIFECYCLE_ORDERING_CASES } from "../src/tests/lifecycle-ordering.ts";
+import { FAMILY_CASES } from "../src/tests/family-registry.ts";
 import { INTROSPECTION_CASES } from "../src/tests/resource-family-introspection.ts";
+import { PROFILE_EVIDENCE_CASE, PROFILE_EVIDENCE_CONDITIONS_CASE } from "../src/tests/resource-family-evidence-profile.ts";
 import { SEPARATED_RESOURCE_CASES } from "../src/tests/resource-family-separated.ts";
 import { SEPARATED_INTROSPECTION_CASES } from "../src/tests/separated-introspection.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
@@ -124,4 +125,22 @@ it("7-1390-9 stays a signed-statement slot: no exchange shows an approving perso
   const plan = buildAssessmentPlan({ roles: ["authorization-server"] });
   assert.equal(plan.entries.find(({ record }) => record.id === "7-1390-9")?.kind, "statement-slot");
   assert.equal(AUTHORIZATION_CASES.some(({ requirements }) => requirements.some(({ id }) => id === "7-1390-9")), false);
+});
+
+it("the four evidence conditions no reply shows sit in their own case, apart from RS-28d which every deployment owes", () => {
+  assert.deepEqual(recordIds(PROFILE_EVIDENCE_CONDITIONS_CASE), ["4.7-8a", "4.7-8b", "4.7-29a", "RS-28b"]);
+  const delivery = recordIds(PROFILE_EVIDENCE_CASE);
+  assert.ok(delivery.includes("RS-28d"));
+  for (const id of recordIds(PROFILE_EVIDENCE_CONDITIONS_CASE)) {
+    assert.equal(delivery.includes(id), false, `${id} is cited by both evidence cases`);
+  }
+  assert.ok(FAMILY_CASES.resources?.includes(PROFILE_EVIDENCE_CONDITIONS_CASE));
+});
+
+it("3.0-1 has a case that cites it alone, so a live-passthrough declaration can close it", () => {
+  const live = CLAUSE_MATRIX.filter(({ caseIds }) => caseIds?.includes("3.0-1/live-passthrough-stays-within-upstream-grant"));
+  assert.deepEqual(
+    live.map(({ clauseId }) => clauseId),
+    ["3.0-1"]
+  );
 });
