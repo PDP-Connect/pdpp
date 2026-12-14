@@ -871,6 +871,31 @@ function unlimitedRetentionWording(rows: ReviewRows) {
 // invalid binding was refused. RFC 6749 section 4.1.2.1 has the AS tell the owner of an invalid redirect URI
 // itself, so a plain client-error page that carries no redirect, code or token is the terminal refusal; a 2xx
 // page may be the sign-in step that redirects later, which only the owner's final answer can settle.
+/**
+ * The owner's own open of a pushed request whose callback is not registered: the server refusing it with a client error
+ * is "refused", a review shown for it "reviewed"; anything else (no owner interaction available, a sign-in that did not
+ * finish) says nothing.
+ */
+async function openedByOwner(
+  family: Parameters<typeof reviewFrom>[0],
+  response: Response
+): Promise<"refused" | "reviewed" | undefined> {
+  try {
+    await reviewFrom(family, response);
+    return "reviewed";
+  } catch (error) {
+    // A client error that names the request as invalid. A sign-in demand, a timeout, a rate limit or the owner-ineligible
+    // refusal (access_denied) says nothing about the callback.
+    return error instanceof ProductAnswer &&
+      error.status >= 400 &&
+      error.status < 500 &&
+      ![401, 408, 429].includes(error.status) &&
+      error.errorCode !== "access_denied"
+      ? "refused"
+      : undefined;
+  }
+}
+
 async function terminalCallbackRefusal(response: Response): Promise<boolean> {
   if (
     response.status < 400 ||
@@ -2915,8 +2940,30 @@ export const AUTHORIZATION_REVIEW_CASES = [
           "The authorization endpoint (the supported entry point; no prompt=none is published) answered identically across owner states and deferred owner-dependent resolution to authenticated review.",
           "Protected owner state changed what the client saw at a supported entry point."
         );
+    // An entry that sends the owner to sign in first (Vana Account) cannot show the refusal before sign-in, and Core 1220
+    // lets the AS validate the binding later: the owner's own open of the request is the first place the refusal can be
+    // seen. Open it as the owner would. The server refusing it (a client error) with nothing released to the callback is
+    // the terminal refusal; a review shown for a callback the client never registered is not.
+    const ownerOpened =
+      usedInvalidCallback || rejectedOnServer || !redirect
+        ? undefined
+        : await openedByOwner(family, callbackRejected);
     const bindingVerdict =
-      usedInvalidCallback || rejectedOnServer
+      ownerOpened === "reviewed"
+        ? observed(
+            source,
+            false,
+            "",
+            "The owner was shown a review for a request whose callback the client never registered."
+          )
+        : ownerOpened === "refused"
+          ? observed(
+              source,
+              true,
+              "The owner's open of the request was refused by the server and nothing was released to the callback.",
+              ""
+            )
+          : usedInvalidCallback || rejectedOnServer
         ? observed(
             source,
             !usedInvalidCallback,
