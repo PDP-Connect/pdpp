@@ -11,8 +11,7 @@ Contact for Code of Conduct issues or inquires: the active maintainers listed in
 
 For a confidential report, open a
 [GitHub private security advisory](https://github.com/PDP-Connect/pdpp/security/advisories/new)
-or contact one of these maintainers directly. If a complaint concerns one of
-them, contact another. The full process is in
+or contact one of these maintainers directly. The full process is in
 [`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md).
 
 ## License Acceptance

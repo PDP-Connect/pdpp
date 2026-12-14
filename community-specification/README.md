@@ -19,19 +19,19 @@ upstream template. The other files are filled in for PDPP. The license text
 itself is in [`LICENSE-specs`](../LICENSE-specs), and the Code of Conduct is
 [`CODE_OF_CONDUCT.md`](../CODE_OF_CONDUCT.md).
 
-## How the roles map to this repository
+## How these files relate to the rest of this repository
 
-- **Maintainers and Editors** are the active maintainers in
-  [`MAINTAINERS.md`](../MAINTAINERS.md). For root protocol specifications,
-  active maintainers act as editors for the current draft.
+These files do not change [`GOVERNANCE.md`](../GOVERNANCE.md). Part A of
+`GOVERNANCE.md` binds the maintainers (§9) and sets, for each phase, who
+reviews, decides, and merges changes to the specification (§2 and §7).
+`05-governance.md` §1 allows a Working
+Group to adopt roles in addition to its own. Approved text is published under
+the Community Specification License through this process (§7).
+
+- **Editors:** for root protocol specifications, the active maintainers in
+  [`MAINTAINERS.md`](../MAINTAINERS.md) act as editors for the current draft.
 - **Participants** are those who have made Contributions under the Community
   Specification License.
-
-## Related documents
-
-- [`GOVERNANCE.md`](../GOVERNANCE.md) governs the PDP-Connect programme around
-  the specification, not the protocol itself. It states that approved
-  specification text is published through the Community Specification process.
 - [`CONTRIBUTING.md`](../CONTRIBUTING.md) is this repository's additional
   contribution policy, which `06-contributing.md` allows a Working Group to
   adopt. It gives the spec-first workflow, test expectations, and the Developer
