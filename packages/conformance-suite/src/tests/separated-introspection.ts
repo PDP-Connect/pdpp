@@ -85,36 +85,6 @@ const recordCondition = (id: string): CoreCondition => {
 const separatedFloorCondition = (): CoreCondition => recordCondition("8.3-10");
 
 /**
- * The sparse-floor case cites 8.3-10, which states the separated RS only, and 8.3-16, which binds every RS. Each takes its
- * own verdict (RESOURCE_PER_RECORD_LEGACY_CASES): the measured one, except where the topology evidence leaves 8.3-10 Not
- * applicable (localSparseFloor). Without this the plan gave 8.3-10 the co-located measurement.
- */
-function perRecordSparseFloor(testCase: ConformanceCase): ConformanceCase {
-  return {
-    ...testCase,
-    async run(context) {
-      const { byRecord, ...measured } = await testCase.run(context);
-      const verdict = measured as CaseVerdict;
-      return { ...verdict, byRecord: { "8.3-10": verdict, "8.3-16": verdict, ...byRecord } };
-    },
-  };
-}
-
-/**
- * The co-located route for the sparse floor duty (8.3-16 and its siblings): the product's own answer to a sparse read under
- * a grant whose frozen floor is empty. 8.3-10 states the separated RS only, so it keeps the Not applicable the topology
- * evidence gives; every other record of the case takes the measured verdict.
- */
-async function localSparseFloor(adapter: TargetAdapter): Promise<CaseVerdict> {
-  const verdict = await localFrozenFloor(adapter);
-  const gate = separatedGate(
-    { capabilities: adapter.capabilities, ...(adapter.applicability ? { applicability: adapter.applicability } : {}) },
-    separatedFloorCondition()
-  );
-  return gate?.outcome === "not-applicable" ? { ...verdict, byRecord: { "8.3-10": gate } } : verdict;
-}
-
-/**
  * Core 2013-2015 (8.3-5, 8.3-6): handles are unique across sources, and a bindings answer never lists one instance under two
  * sources. The owner's connections in two sources are read through each source's own owner token (owner tokens are issued
  * per source); the two answers are the product's own, and the union of their bindings is what is judged.
@@ -1130,15 +1100,22 @@ export const SEPARATED_INTROSPECTION_CASES = [
           );
     }
   ),
-  perRecordSparseFloor(
-    capturedRead(
-      { requirementId: "RS-30" },
-      "separated-sparse-read-follows-frozen-introspected-floor",
-      "Sample: change the current schema's required-field floor for a sparse separated list only; the same frozen grant still governs the result. Does not test other fallback inputs or read surfaces.",
-      frozenProjection,
-      separatedFloorCondition(),
-      localSparseFloor
-    )
+  // 8.3-16 binds every RS, and a co-located RS takes the local route that measures it. 8.3-10 states the separated RS
+  // only (Core 1991), so it has its own case below and the target's `separated-topology` declaration can close exactly it.
+  capturedRead(
+    { requirementId: "RS-30" },
+    "separated-sparse-read-follows-frozen-introspected-floor",
+    "Sample: change the current schema's required-field floor for a sparse separated list only; the same frozen grant still governs the result. Does not test other fallback inputs or read surfaces.",
+    frozenProjection,
+    undefined,
+    localFrozenFloor
+  ),
+  capturedRead(
+    { requirementId: "RS-30" },
+    "separated-sparse-read-takes-the-floor-only-from-the-introspected-grant",
+    "Sample: change the current schema's required-field floor for a sparse separated list only; the separated RS still takes the floor from the grant in the authenticated introspection response. Does not test other fallback inputs or read surfaces.",
+    frozenProjection,
+    separatedFloorCondition()
   ),
   capturedRead(
     { requirementId: "RS-30" },

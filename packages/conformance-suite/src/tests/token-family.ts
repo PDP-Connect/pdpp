@@ -23,6 +23,7 @@ import type { AssertionOutcome, AssessedAssertion } from "../report/result.ts";
 import type { TestedExample } from "../report/tested-example.ts";
 import { SAMPLED_PASS_NOTE } from "../report/tested-example.ts";
 import { INPUT, isUndecidedOutcome, reason, VERDICT_SEVERITY } from "../report/verdict.ts";
+import { SEPARATED_INTROSPECTION_NEED } from "./target-inputs.ts";
 import { requirementRecords } from "../requirements/records/index.ts";
 import { judged } from "./case-judgements.ts";
 import { answeredGrantEnding, requestedGrantEnding, waitPastEnding } from "./real-grant-expiry.ts";
@@ -4452,7 +4453,6 @@ const introspectionMembers = defineCase(
     "8.L1999a",
     "8.L2001a",
     "8.L2028a",
-    "AS-18a",
     "AS-18b",
     "8.3-18",
     "8.L2002a",
@@ -4461,6 +4461,16 @@ const introspectionMembers = defineCase(
     "S10-token-security-3",
   ],
   "per-record"
+);
+
+/**
+ * AS-18a is Core's duty of a separated AS (2534): it authenticates the RS at the introspection endpoint and returns the
+ * whole grant context in one response. It is its own case so that the target's `separated-topology` declaration can close
+ * exactly it (the signing check refuses a test that also cites a record every deployment owes). The suite has no
+ * authenticated resource-server introspection call of its own, so the record is left to the target's fixture.
+ */
+const separatedIntrospection = defineCase("AS-18a", "token-family-separated-introspection-authenticates-the-rs", () =>
+  Promise.resolve({ outcome: "not-run", reason: SEPARATED_INTROSPECTION_NEED } as const)
 );
 
 const refreshRevocation = defineCase(
@@ -5176,6 +5186,7 @@ export const TOKEN_LIFECYCLE_CASES: readonly FamilyCase<"tokens">[] = [
   exactRecoveryResponse,
   existingErasureClocks,
   introspectionMembers,
+  separatedIntrospection,
   refreshRevocation,
   accessRevocation,
   publicSuperseded,

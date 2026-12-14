@@ -38,6 +38,8 @@ export const NOT_VERIFIED_CLEAN = [
   // PAR, where the case passes (test/token-family.test.ts); without PAR it decodes no answer and the case stays open.
   "AS-9/",
   "AS-26/",
+  // The authenticated introspection call exists only in a separated deployment; the stand-in is one, so the case names its input.
+  "AS-18a/",
   "P4-3/",
   "AS-44a/",
   "AS-44b/",
@@ -69,9 +71,7 @@ export const OPEN_UNDER_FAULT = [
   "AS-10/token-family-first-single-use-window@7.8-4",
 ] as const;
 /** Assertions a case leaves Not verified by a reasoned judgement: the stand-in cannot show the duty it names. */
-export const UNJUDGED_BY_DESIGN = [
-  "8.L1995a/token-family-introspection-response-members@AS-18a",
-];
+export const UNJUDGED_BY_DESIGN: readonly string[] = [];
 /** Assertions whose Core condition is absent on a clean run: the token has an expiration, so the no-expiration duty is not triggered. */
 export const NOT_APPLICABLE_IN_CLEAN_RUN = [
   "AS-35/token-family-continuous-token-finite-expiration@S10-token-security-8",

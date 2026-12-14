@@ -2180,6 +2180,29 @@ describe("Core record evidence, references and freshness wire controls", () => {
     assert.equal(legacyOutcomeName(outcomeForRecord(enumerable, "8.L2054b")?.outcome), "not-applicable");
   });
 
+  it("decides 8.L2054b from the product's own metadata reply, never from a value the adapter supplies", async () => {
+    const resource = "https://fixture.invalid/resource";
+    const caseId = "RS-16/metadata-issuer-list-matches-deployment-topology";
+    const issuer = "https://fixture.invalid/issuer";
+    const record = (result: Awaited<ReturnType<typeof runWireFixture>>) =>
+      legacyOutcomeName(outcomeForRecord(result, "8.L2054b")?.outcome);
+    // The adapter supplies no inventory: the reply that lists issuers still shows the set is enumerable (Not applicable),
+    // and a reply with no member omits it as the duty asks (Pass). The case as a whole stays open (statement list).
+    const listed = await runWireFixture(caseId, () => ({ resource, authorization_servers: [issuer] }), {});
+    assert.equal(record(listed), "not-applicable", legacyDetail(listed));
+    assert.equal(legacyOutcomeName(listed.outcome), "not-verified", legacyDetail(listed));
+    assert.match(JSON.stringify(outcomeForRecord(listed, "8.L2054b")), /the product's own protected-resource metadata answered HTTP 200/iu);
+    assert.doesNotMatch(JSON.stringify(outcomeForRecord(listed, "8.L2054b")), /adapter\.expectedAuthorizationServers/u);
+    const omitted = await runWireFixture(caseId, () => ({ resource }), {});
+    assert.equal(record(omitted), "pass", legacyDetail(omitted));
+    // An adapter that claims an inventory cannot make the record Not applicable when the reply omits the member.
+    const claimed = await runWireFixture(caseId, () => ({ resource }), { expectedAuthorizationServers: [issuer] });
+    assert.equal(record(claimed), "pass", legacyDetail(claimed));
+    // A member that is not a list of issuer identifiers is neither enumerable nor omitted: the record is not run.
+    const malformed = await runWireFixture(caseId, () => ({ resource, authorization_servers: [] }), {});
+    assert.equal(record(malformed), "not-verified", legacyDetail(malformed));
+  });
+
   it("judges interval closure only for aligned client freshness timestamps", async () => {
     const hour = 3_600_000;
     const currentInterval = Math.floor(Date.now() / hour) * hour;
