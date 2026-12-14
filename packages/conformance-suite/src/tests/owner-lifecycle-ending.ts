@@ -594,15 +594,46 @@ const afterEnding = ownerCase(
   }
 );
 
+/**
+ * An AS-initiated security ending, and what the owner is shown after it. Two cases use it so that no case cites records under
+ * two different Core conditions: P7-1, P7-2 and P7-3 are conditioned on an AS-initiated security ending (Core 2777, a MAY),
+ * and 7.15-4b on any ending the owner did not ask for (Core 1572). A declaration for one of those conditions can then
+ * close a case without touching the other.
+ */
+async function endBySecurity(fixture: OwnerHistoryFixture) {
+  const grant = await issue(fixture);
+  const ended = await fixture.ownerHistory.securityEnd(grant.grantId, "Client declared compromised");
+  return { grant, ended };
+}
+
+/** The owner's own display of the ended grant: why it ended, and the choice still on offer. */
+async function ownerSeesEnding(fixture: OwnerHistoryFixture, grant: Awaited<ReturnType<typeof issue>>, ended: PdppResponse) {
+  const offered = await fixture.ownerHistory.view("security");
+  const row = ownerRow(offered, grant.grantId);
+  return {
+    offered,
+    outcome: observed(
+      row.readState === "revoked" &&
+        typeof row.reason === "string" &&
+        COMPROMISED.test(row.reason) &&
+        !NOT_COMPROMISED.test(row.reason) &&
+        hasChoices(row) &&
+        stage(row.stage) === "offered",
+      "The owner sees the security ending and supplied reason with choices available until a disposition",
+      [ended, offered],
+      available(ended) && decodedOwner(offered)
+    ),
+  };
+}
+
+/** P7-1, P7-2, P7-3: the effects of an AS-initiated security ending (Core 2673 under 2777). */
 const securityEnding = ownerCase(
   "security-ending-preserves-owner-choice",
-  ["P7-1", "P7-2", "7.15-4b", "P7-3"],
+  ["P7-1", "P7-2", "P7-3"],
   async (fixture, query) => {
-    const grant = await issue(fixture);
-    const compromised = "Client declared compromised";
-    const ended = await fixture.ownerHistory.securityEnd(grant.grantId, compromised);
+    const { grant, ended } = await endBySecurity(fixture);
     const first = await query(grant);
-    const offered = await fixture.ownerHistory.view("security");
+    const { outcome: reasonAndChoice } = await ownerSeesEnding(fixture, grant, ended);
     const sentAt = fixture.now();
     const chosen = await endingSurface(fixture, "interactive").submit(
       { grantId: grant.grantId },
@@ -610,23 +641,6 @@ const securityEnding = ownerCase(
     );
     const erasureWindow = { sentAt, receivedAt: fixture.now() };
     const after = await query(grant);
-    const ownerEnding = (reply: Parameters<typeof ownerRow>[0]) => {
-      const row = ownerRow(reply, grant.grantId);
-      return (
-        row.readState === "revoked" &&
-        typeof row.reason === "string" &&
-        COMPROMISED.test(row.reason) &&
-        !NOT_COMPROMISED.test(row.reason) &&
-        hasChoices(row) &&
-        stage(row.stage) === "offered"
-      );
-    };
-    const reasonAndChoice = observed(
-      ownerEnding(offered),
-      "The owner sees the security ending and supplied reason with choices available until a disposition",
-      [ended, offered],
-      available(ended) && decodedOwner(offered)
-    );
     return {
       "P7-1": observed(
         ended.status === 200 &&
@@ -637,7 +651,6 @@ const securityEnding = ownerCase(
         available(ended) && decodedAnswer(first)
       ),
       "P7-2": reasonAndChoice,
-      "7.15-4b": reasonAndChoice,
       "P7-3": observed(
         chosen.status === 200 &&
           status(after, grant.grantId, "revoked", "erase") &&
@@ -650,8 +663,19 @@ const securityEnding = ownerCase(
   }
 );
 
+/** 7.15-4b: the owner is shown that the grant ended and why, with the disposition on offer (Core 1572: any ending the owner did not ask for). */
+const unrequestedEnding = ownerCase(
+  "security-ending-shows-owner-why-and-choice",
+  ["7.15-4b"],
+  async (fixture) => {
+    const { grant, ended } = await endBySecurity(fixture);
+    return { "7.15-4b": (await ownerSeesEnding(fixture, grant, ended)).outcome };
+  }
+);
+
 /** Applicability uses only captured declarations; the existing fixture is untouched on the supported path. */
-function withSecurityEndingApplicability(probe: FamilyCase<"tokens">): FamilyCase<"tokens"> {
+function withSecurityEndingApplicability(probe: FamilyCase<"tokens">, records: readonly string[]): FamilyCase<"tokens"> {
+  const every = (outcome: AssertionOutcome) => Object.fromEntries(records.map((id) => [id, outcome]));
   return {
     ...probe,
     async run(family, context) {
@@ -665,7 +689,7 @@ function withSecurityEndingApplicability(probe: FamilyCase<"tokens">): FamilyCas
         ),
       };
       if (decision.kind === "missing") {
-        return { byRecord: { "P7-1": missing, "P7-2": missing, "7.15-4b": missing, "P7-3": missing } };
+        return { byRecord: every(missing) };
       }
       // Every record of Core's P7 row (2673) describes what follows an AS-initiated ending. A declared absence is not an
       // observation, so it leaves each Not run; only a contradiction decides anything.
@@ -680,7 +704,7 @@ function withSecurityEndingApplicability(probe: FamilyCase<"tokens">): FamilyCas
               outcome: "not-run",
               reason: reason.input(INPUT.capability("security-ending"), SECURITY_ENDING_DECLARED_NOT_OBSERVED),
             };
-      return { byRecord: { "P7-1": answer, "P7-2": answer, "7.15-4b": answer, "P7-3": answer } };
+      return { byRecord: every(answer) };
     },
   };
 }
@@ -919,7 +943,8 @@ export const OWNER_ENDING_CASES = [
   choices,
   noDefault,
   afterEnding,
-  withSecurityEndingApplicability(securityEnding),
+  withSecurityEndingApplicability(securityEnding, ["P7-1", "P7-2", "P7-3"]),
+  withSecurityEndingApplicability(unrequestedEnding, ["7.15-4b"]),
   immediate,
   disclosure,
   decommission,

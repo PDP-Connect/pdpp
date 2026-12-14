@@ -7029,7 +7029,7 @@ const SECTION_7: readonly ClauseEntry[] = [
     specAnchor: "#ending-paths",
     applicability: "always",
     observable: "client-capture",
-    caseIds: ["AS-46/P7-security-revocation-offers-later-disposition"],
+    caseIds: ["AS-46/P7-ending-not-asked-for-shows-reason-and-offers-disposition"],
   },
   {
     clauseId: "7.15-5",

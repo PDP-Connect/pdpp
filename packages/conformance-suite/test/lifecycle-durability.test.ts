@@ -93,6 +93,11 @@ const WAITS_IN_REAL_TIME = [
 // This case decides only whether its record applies: Not applicable on a refused package request, Not run where packages
 // are granted. It never passes, so test/d1a-2-package-request-1212.test.ts proves each of its outcomes instead.
 const NEVER_PASSES = ["/D1a-package-request-refused-so-no-fan-out"];
+// Core 1572 (7.15-4): an ending the owner did not ask for. Its verdict is the record's own, and the record is judged only on an
+// independently captured owner answer, which this fixture does not serve (its owner review is a function call, not a wire reply).
+// So it is Not run on a passing fixture and on a defective one alike, and never a pass or a fail from the AS-46a observation;
+// test/security-ending-record-split-1214.test.ts and test/p7-715-4-not-run-reason-1212.test.ts hold the reasons.
+const RECORD_NEEDS_CAPTURED_OWNER_ANSWER = "/P7-ending-not-asked-for-shows-reason-and-offers-disposition";
 for (const scenario of [
   ...LIFECYCLE_DURABILITY_CASES,
   ...LIFECYCLE_CACHE_CASES,
@@ -115,6 +120,13 @@ for (const scenario of [
     if ((READING_PROVEN as readonly string[]).includes(scenario.caseId)) {
       const normal = await runCase(scenario, makeContext(createTarget(), []));
       assert.notEqual(legacyOutcomeName(normal.outcome), "fail", legacyDetail(normal));
+      return;
+    }
+    if (scenario.caseId.endsWith(RECORD_NEEDS_CAPTURED_OWNER_ANSWER)) {
+      for (const defect of [undefined, "security-revocation-hides-reason"] as const) {
+        const result = await runCase(scenario, makeContext(createTarget(defect), []));
+        assert.equal(legacyOutcomeName(result.outcome), "not-verified", legacyDetail(result));
+      }
       return;
     }
     const proof = LIFECYCLE_PROOFS.find(([suffix]) => scenario.caseId.endsWith(`/${suffix}`));
