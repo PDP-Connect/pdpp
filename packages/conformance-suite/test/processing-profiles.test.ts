@@ -218,7 +218,13 @@ test("an absent advertisement cites the planned trigger of the record each case 
     const result = await runCase(testCase, makeContext(adapter, []));
     assert.equal(legacyOutcomeName(result.outcome), "not-applicable", legacyDetail(result));
     assert.deepEqual(result.applicability?.condition, planned(record), caseId);
-    assert.ok(result.applicability?.evidence?.[0]?.observation.includes("pdpp_processing_permissions_supported"));
+    // The AS-37 case is decided by the metadata gate, which words the same observation without the member name.
+    const observation = result.applicability?.evidence?.[0]?.observation ?? "";
+    assert.ok(
+      observation.includes("pdpp_processing_permissions_supported") ||
+        observation.includes("advertises no processing permission"),
+      observation
+    );
   }
   // No planned trigger to cite, or one the metadata does not answer: the case keeps its declared-inventory Not run.
   for (const caseId of [
