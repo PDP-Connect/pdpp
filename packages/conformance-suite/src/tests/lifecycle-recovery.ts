@@ -11,6 +11,7 @@ import { fail, inconclusive, notRun, pass } from "../harness/runner.ts";
 import type { Evidence } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import { judgeProseReading } from "./prose-reading.ts";
+import { pageFactsMissing, readRecoveryPage } from "./recovery-page-reading.ts";
 import {
   entry,
   lifecycleCase,
@@ -262,6 +263,16 @@ export function factsMissingFromPage(page: unknown, facts: ReturnType<typeof rev
     .map(([name]) => name);
 }
 
+/** The client as the review names it for this grant: its display name when the review has one, else its id. */
+function clientShownFor(page: unknown, facts: ReturnType<typeof reviewedFacts>): string {
+  for (const row of objectsNaming(page, facts.grantId)) {
+    const client = row.client as { client_id?: unknown; display_name?: unknown } | undefined;
+    if (typeof client?.display_name === "string" && client.display_name !== "") return client.display_name;
+    if (typeof client?.client_id === "string") return client.client_id;
+  }
+  return facts.clientId;
+}
+
 /** Stage the owner's recovery review for the fixture's live and ended grants, without approving it. */
 async function stageReview(fixture: LifecycleFixture) {
   const probe = fixture.recoveryProbe;
@@ -313,11 +324,47 @@ const reviewShowsGrantFacts = lifecycleCase(
     const unshown = expected.flatMap((row) =>
       factsMissingFromPage(exchange.body, row).map((name) => `${name} of grant ${row.grantId}`)
     );
+    // When the owner read the review on a page, the page's own words are judged too: the source by the name the server's
+    // record gives it, the date as the same instant (recovery-page-reading.ts).
+    const page = staged.review.page;
+    if (page) {
+      const lines = (page.screen.body as { lines?: unknown } | undefined)?.lines;
+      if (!Array.isArray(lines) || lines.some((line) => typeof line !== "string")) {
+        return notRun(
+          reason.fixture("recovery-review-page-text", "The owner's page read of the recovery review carried no text lines.")
+        );
+      }
+      const reading = readRecoveryPage(lines as string[]);
+      const judged = expected.map((row) =>
+        pageFactsMissing(reading, page.sources.body, {
+          grantId: row.grantId,
+          clientShown: clientShownFor(exchange.body, row),
+          sourceId: row.sourceId,
+          purpose: row.purpose,
+          issuedAt: row.issuedAt,
+        })
+      );
+      if (judged.some((one) => one.unrecorded)) {
+        return notRun(
+          reason.fixture(
+            "recovery-source-name-record",
+            "The server's own record (GET /owner/sources) gives no name for a requested source, so the name the page shows cannot be checked."
+          )
+        );
+      }
+      const absent = judged.flatMap((one, index) => one.missing.map((name) => `${name} of grant ${expected[index]?.grantId}`));
+      if (absent.length > 0) {
+        return fail(
+          `The recovery page the owner reads did not show: ${absent.join(", ")}.`,
+          capturedExchanges(staged, exchange, page.screen, page.sources)
+        );
+      }
+    }
     const shown = staged.review.grants;
     const rowsAgree =
       shown.length === expected.length && expected.every((row) => shown.some((actual) => isDeepStrictEqual(row, actual)));
     return unshown.length === 0 && rowsAgree
-      ? pass(capturedExchanges(staged, exchange))
+      ? pass(capturedExchanges(staged, exchange, page?.screen, page?.sources))
       : fail(
           unshown.length > 0
             ? `The owner review page did not present: ${unshown.join(", ")}.`

@@ -218,6 +218,13 @@ export interface RecoveryReview {
     readonly purpose: string;
     readonly issuedAt: string;
   }[];
+  /**
+   * The review as the owner reads it on a page, when the owner reached it through one (Vana Account's recovery screen).
+   * `screen` is the page's text, one entry of `body.lines` per line the owner reads; `sources` is the server's own record
+   * of each source's name (GET /pdpp/v1/owner/sources, `body.sources[]` of `source_id` and `display_name`). A case that
+   * judges what the page shows reads both; neither is built by the adapter from the review's rows.
+   */
+  readonly page?: { readonly screen: CapturedExchange; readonly sources: CapturedExchange };
   /** Operations stated on the actual review surface, when it exposes structured terms. */
   readonly operations?: readonly string[];
   /** The review's own statement of what recovery permits, verbatim, when the surface states it in prose only. */
