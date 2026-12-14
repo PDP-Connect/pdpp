@@ -182,7 +182,7 @@ function closedRulesVerdict(verdict: AssertionOutcome): AssertionOutcome {
   return verdict;
 }
 
-async function capture(family: AuthorizationFamily, response: Response, normalize?: "par" | "interaction") {
+export async function capture(family: AuthorizationFamily, response: Response, normalize?: "par" | "interaction") {
   // Raw as the product sent it. Per-request members are found by comparing a same-owner repeat (see `exchangeMask`),
   // never from a label the adapter supplies.
   const headers: Record<string, string> = Object.fromEntries(response.headers);
@@ -194,10 +194,13 @@ async function capture(family: AuthorizationFamily, response: Response, normaliz
     }
   }
   if (normalize === "interaction" && headers.location) {
-    const location = new URL(headers.location);
-    if (location.searchParams.has("request")) {
+    // A Location may be relative (RFC 9110 section 10.2.2): Account's sign-in redirect is. It is read against the
+    // answering URL and kept in the form the product sent it.
+    const sent = headers.location;
+    const location = URL.parse(sent, response.url || "http://interaction.invalid/");
+    if (location?.searchParams.has("request")) {
       location.searchParams.set("request", "<interaction>");
-      headers.location = location.href;
+      headers.location = URL.canParse(sent) ? location.href : `${location.pathname}${location.search}${location.hash}`;
     }
   }
   return { headers, body, status: response.status };
