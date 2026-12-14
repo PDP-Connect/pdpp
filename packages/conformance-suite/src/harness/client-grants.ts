@@ -49,6 +49,8 @@ interface GrantState {
   readonly grant: FixtureGrant;
   readonly readUntil: number;
   securityReason?: string;
+  /** Set when the grant's own client ended it by revoking its credential. */
+  clientEndReason?: string;
 }
 
 interface Family {
@@ -1090,6 +1092,15 @@ export function createFixtureGrants(
       }
       state.securityReason = reason;
       return end(state, clock(), ownerFault("security-ending-erases") ? "delete" : undefined);
+    },
+    /** The grant's own client revokes its credential with no disposition: the grant ends and the owner did not ask for it. */
+    clientEnd(id: string) {
+      const state = grants.get(id);
+      if (!state) {
+        return false;
+      }
+      state.clientEndReason = "client_revocation";
+      return end(state, clock());
     },
     storedInstruction(id: string) {
       return ownerHistory?.journal.read().get(id)?.instruction;
