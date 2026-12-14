@@ -12,6 +12,7 @@
 
 import { createHash, createPublicKey, verify } from "node:crypto";
 import type { AssessedAssertion, AssessmentReport, SignedStatement } from "./result.ts";
+import { readingsCovered } from "./readings.ts";
 import type { SubjectPins } from "./subject.ts";
 import { byCode, readSubjectPins } from "./subject.ts";
 import { INPUT, isUndecidedOutcome, isUndecidedVerdict } from "./verdict.ts";
@@ -30,7 +31,11 @@ export type RefusalReason =
   | "stale"
   | "reviewer-not-independent"
   | "executable-observation-required"
-  | "slot-not-open";
+  | "slot-not-open"
+  /** The statement was signed for text this run did not read: the product served other words, or the statement names none. */
+  | "text-changed"
+  /** The statement is sound, but another text this run read for the same record has no accepted statement. */
+  | "reading-incomplete";
 
 export interface Refusal {
   readonly detail: string;
@@ -47,6 +52,11 @@ export interface StatementFields {
   readonly issuedAt: string;
   readonly kind: "self-signed" | "reviewed";
   readonly requirementIds: readonly string[];
+  /**
+   * Digests (`readingSha256`) of the exact product text this statement was made after reading. Present only on a statement
+   * about a reading; the record it closes is bound to these words, so different text closes nothing.
+   */
+  readonly readings?: readonly string[];
   readonly reviewer?: string;
   readonly signer: string;
   readonly statement: string;
@@ -58,6 +68,7 @@ export interface StatementFields {
 export type AttestedStatement = SignedStatement & {
   readonly expiresAt: string;
   readonly issuedAt: string;
+  readonly readings?: readonly string[];
   readonly reviewSignature?: string;
   readonly subjectSha256: string;
 };
@@ -150,6 +161,7 @@ export function statementPayload(fields: StatementFields): string {
     issuedAt: fields.issuedAt,
     kind: fields.kind,
     requirementIds: [...fields.requirementIds].sort(byCode),
+    ...(fields.readings && fields.readings.length > 0 ? { readings: [...fields.readings].sort(byCode) } : {}),
     ...(fields.reviewer === undefined ? {} : { reviewer: fields.reviewer }),
     signer: fields.signer,
     statement: fields.statement,
@@ -402,8 +414,20 @@ export function isStatementResidueOnly(items: readonly AssessedAssertion[]): boo
   );
 }
 
+/**
+ * The digests of the product text the run captured for a record's open slot and could not judge (`readings` on a Not run
+ * case). Empty when the slot waits for no reading.
+ */
+export function neededReadings(report: AssessmentReport, requirementId: string): ReadonlySet<string> {
+  return new Set(
+    ALL(report)
+      .filter((item) => item.requirement.id === requirementId && isUndecidedOutcome(item))
+      .flatMap((item) => ("readings" in item && item.readings ? item.readings.map(({ sha256: digest }) => digest) : []))
+  );
+}
+
 /** Per-slot rule: an open slot closes for a signed statement, or for the statement-scoped residue of an observed pass. */
-function slotRefusal(report: AssessmentReport, requirementId: string): Refusal | null {
+function slotRefusal(report: AssessmentReport, requirementId: string, statement: AttestedStatement): Refusal | null {
   const items = ALL(report).filter(({ requirement }) => requirement.id === requirementId);
   const record = report.records.find(({ record: planned }) => planned.id === requirementId);
   if (items.length === 0 && !record) {
@@ -425,6 +449,26 @@ function slotRefusal(report: AssessmentReport, requirementId: string): Refusal |
   if (!open) {
     return { reason: "slot-not-open", requirementId, detail: `${requirementId} already has an outcome.` };
   }
+  // A slot that waits for a reading closes only for a statement that names the exact words the run captured.
+  const needed = neededReadings(report, requirementId);
+  if (needed.size > 0) {
+    const named = new Set(statement.readings ?? []);
+    if (named.size === 0) {
+      return {
+        reason: "text-changed",
+        requirementId,
+        detail: `${requirementId} waits for a reading of captured text; this statement names no text digest.`,
+      };
+    }
+    const unread = [...named].filter((digest) => !needed.has(digest));
+    if (unread.length > 0) {
+      return {
+        reason: "text-changed",
+        requirementId,
+        detail: `The statement was made after reading text (${unread.map((digest) => digest.slice(0, 12)).join(", ")}) that this run did not capture for ${requirementId}; the product served other words.`,
+      };
+    }
+  }
   return null;
 }
 
@@ -440,7 +484,7 @@ function screenOne(
   const closes: string[] = [];
   const refusedSlots: Refusal[] = [];
   for (const id of new Set(statement.requirementIds)) {
-    const refusal = slotRefusal(report, id);
+    const refusal = slotRefusal(report, id, statement);
     if (refusal) {
       refusedSlots.push(refusal);
     } else {
@@ -457,6 +501,48 @@ function screenOne(
     return { statement, refusals: [review] };
   }
   return { statement, closes, label: attestationLabel(statement.kind), refusedSlots };
+}
+
+/**
+ * A record that waits for several readings closes only when accepted statements together name every text the run
+ * captured for it. A statement that names some of them stays accepted for what it read, and closes nothing alone.
+ */
+function withCompleteReadings(
+  report: AssessmentReport,
+  screened: readonly (AcceptedStatement | RefusedStatement)[]
+): readonly (AcceptedStatement | RefusedStatement)[] {
+  const accepted = screened.filter((entry): entry is AcceptedStatement => "closes" in entry);
+  const incomplete = new Set<string>();
+  for (const id of new Set(accepted.flatMap(({ closes }) => closes))) {
+    const needed = neededReadings(report, id);
+    const named = new Set(
+      accepted.filter(({ closes }) => closes.includes(id)).flatMap(({ statement }) => statement.readings ?? [])
+    );
+    if (needed.size > 0 && !readingsCovered(needed, named)) {
+      incomplete.add(id);
+    }
+  }
+  if (incomplete.size === 0) {
+    return screened;
+  }
+  return screened.map((entry) => {
+    if (!("closes" in entry)) {
+      return entry;
+    }
+    const held = entry.closes.filter((id) => incomplete.has(id));
+    if (held.length === 0) {
+      return entry;
+    }
+    const refusals: Refusal[] = held.map((requirementId) => ({
+      reason: "reading-incomplete",
+      requirementId,
+      detail: `${requirementId} read more than one text this run, and not every one has an accepted statement.`,
+    }));
+    const closes = entry.closes.filter((id) => !incomplete.has(id));
+    return closes.length === 0
+      ? { statement: entry.statement, refusals: [...entry.refusedSlots, ...refusals] }
+      : { ...entry, closes, refusedSlots: [...entry.refusedSlots, ...refusals] };
+  });
 }
 
 /** Each open slot a statement closes, with the best label any accepted statement gives it. */
@@ -504,8 +590,10 @@ export function screenAttestations(
   assertContext(context);
   const accepted: AcceptedStatement[] = [];
   const refused: RefusedStatement[] = [];
-  for (const statement of statements) {
-    const screened = screenOne(report, statement, context);
+  for (const screened of withCompleteReadings(
+    report,
+    statements.map((statement) => screenOne(report, statement, context))
+  )) {
     if ("closes" in screened) {
       accepted.push(screened);
     } else {

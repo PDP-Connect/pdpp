@@ -65,6 +65,7 @@ import type {
   UncoveredWhy,
 } from "./record-result.ts";
 import { summarizeRecord, UNCOVERED_WHY } from "./record-result.ts";
+import type { ReadingToSign } from "./readings.ts";
 import type { ClauseResult } from "./requirements.ts";
 import { assessClause, caseRole } from "./requirements.ts";
 import type { ReviewEvidence, ReviewEvidenceInput } from "./review-evidence.ts";
@@ -241,6 +242,11 @@ export type StopAssertionOutcome = ObservationProvenance &
          * is not a verdict for the whole record, and a statement never replaces it.
          */
         readonly observedPass?: true;
+        /**
+         * The exact product text the case captured and could not judge (a reading). A signed statement closes the
+         * slot only when it names every digest here; text that changed between runs has a new digest and closes nothing.
+         */
+        readonly readings?: readonly ReadingToSign[];
         /** Every exchange the case made before it stopped, private pack only, so the reason can be audited. */
         readonly exchanges?: readonly Evidence[];
       }
