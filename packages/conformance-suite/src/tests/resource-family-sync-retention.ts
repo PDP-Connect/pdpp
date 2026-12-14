@@ -324,8 +324,25 @@ const horizonRetention = defineCase(
     // where it declares none, that context does not exist and the others still judge the horizon.
     const metadata = await seen.get(family, `/streams/${encodeURIComponent(streams.primary)}`, { token: owner });
     const rangeOperators = object(object(object(metadata.json).query).range_filters).created_at;
-    const rangeDeclared = metadata.status === 200 && Array.isArray(rangeOperators) && rangeOperators.includes("gte");
-    if (metadata.status === 200 && !rangeDeclared) {
+    const declaresRange = metadata.status === 200 && Array.isArray(rangeOperators) && rangeOperators.includes("gte");
+    // Core 2241 offers owner range filters on current-capability reads, not on a sync session. A server that refuses the
+    // filter on a `changes_since` read with its own invalid_request has not offered that context; one that serves it is judged.
+    const rangeProbe = declaresRange
+      ? await seen.get(family, `/streams/${encodeURIComponent(streams.primary)}/records`, {
+          token: owner,
+          query: { "filter[created_at][gte]": "2026-01-01T00:00:00Z", changes_since: "beginning", limit: "1" },
+        })
+      : undefined;
+    const rangeDeclared = declaresRange && !(rangeProbe && matchesResourceError(rangeProbe, "invalid_request"));
+    if (rangeProbe && !rangeDeclared) {
+      seen.expect(
+        true,
+        `The range filter context does not apply: the target answered invalid_request to a created_at range filter on a changes_since read of ${streams.primary}, and Core 2241 offers range filters on owner current-capability reads only.`,
+        "",
+        [rangeProbe]
+      );
+    }
+    if (metadata.status === 200 && !declaresRange) {
       seen.expect(
         true,
         `The range filter context does not apply: the owner metadata of ${streams.primary} declares no created_at range filter, and Core 2241 says range filters "apply only to fields declared in \`query.range_filters\`".`,
