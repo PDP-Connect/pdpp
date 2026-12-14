@@ -17,7 +17,7 @@ import type {
 } from "../harness/families/resources.ts";
 import { unavailableMember } from "../harness/family.ts";
 import type { PdppResponse } from "../harness/http.ts";
-import { isCursorExpired, isNonDecision } from "../harness/http.ts";
+import { isCursorExpired, isNonDecision, request } from "../harness/http.ts";
 import { captureHeaderNames } from "../harness/http-evidence-shape.ts";
 import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionEvidence, AssertionOutcome } from "../report/result.ts";
@@ -695,6 +695,39 @@ function localRevokedRead(family: ResourcesFamily): Promise<AssertionOutcome> {
   });
 }
 
+/**
+ * The resource server's published authorization servers (RFC 9728), read from its own reply, and the issuer's own metadata
+ * (RFC 8414) read from the server it names. When the only issuer named is on the resource's own origin and that origin's
+ * metadata answers for exactly that issuer, the server is its own authorization server: both documents are the product's
+ * replies, not a value the kit declares. Any other answer returns undefined and nothing is selected.
+ */
+async function servedOwnAuthorizationServer(
+  family: ResourcesFamily
+): Promise<readonly [AssertionEvidence, AssertionEvidence] | undefined> {
+  const origin = URL.parse(family.queryBase)?.origin;
+  if (!origin) return undefined;
+  const resourceUrl = `${origin}/.well-known/oauth-protected-resource`;
+  const resource = await request(origin, resourceUrl, { redirect: "manual" });
+  const listed = object(resource.json).authorization_servers;
+  if (resource.status !== 200 || !Array.isArray(listed) || listed.length !== 1 || typeof listed[0] !== "string") return undefined;
+  const issuer = URL.parse(listed[0]);
+  if (!issuer || issuer.origin !== origin || issuer.search || issuer.hash) return undefined;
+  const path = issuer.pathname === "/" ? "" : issuer.pathname.replace(/\/+$/u, "");
+  const metadataUrl = `${origin}/.well-known/oauth-authorization-server${path}`;
+  const metadata = await request(origin, metadataUrl, { redirect: "manual" });
+  if (metadata.status !== 200 || object(metadata.json).issuer !== listed[0]) return undefined;
+  return [
+    {
+      source: `GET ${resourceUrl}`,
+      observation: `The resource server's own metadata answered HTTP 200 and lists exactly one authorization server, ${listed[0]}, on the resource's own origin.`,
+    },
+    {
+      source: `GET ${metadataUrl}`,
+      observation: `That authorization server's metadata, served from the same origin, answered HTTP 200 with issuer ${listed[0]}: the one process serves both roles and names no other authorization server.`,
+    },
+  ];
+}
+
 const measuredColocation = new WeakMap<object, Promise<readonly [AssertionEvidence, ...AssertionEvidence[]] | undefined>>();
 
 /** A connect to a name server is not a request to an authorization server. */
@@ -719,7 +752,11 @@ export function measuredCoLocation(family: ResourcesFamily): Promise<readonly [A
     if (reads.outcome !== "pass") return undefined;
     const connects = (await outbound.since(mark)).filter(({ port }) => port !== DNS_PORT);
     if (connects.length > 0) return undefined;
+    // The product's own replies say which authorization server it names: a trace alone is the launcher's word.
+    const served = await servedOwnAuthorizationServer(family);
+    if (!served) return undefined;
     return [
+      ...served,
       {
         source: "host trace of the resource server's connect calls (strace -f -e trace=connect, started by the launcher outside the process)",
         observation:
