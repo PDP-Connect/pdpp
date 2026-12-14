@@ -681,6 +681,39 @@ async function companionRequired(
 const TWO_HANDLES_NEEDED =
   "A second instance handle the AS issued to this client (the controls.otherSourceInstance member), to name beside the stream's own handle in one resources request. The two handles need not both be eligible: the rule counts the handles listed beside resources.";
 
+/**
+ * A case whose records rest on owner choices that the owner's surface may not offer: each record that has evidence also
+ * says, in plain words, how the owner's step was made when the target reports it was not made on that surface.
+ */
+export function withOwnerStepNotes(run: Parameters<typeof defineAuthorizationCase>[2]): Parameters<typeof defineAuthorizationCase>[2] {
+  const SOURCE = "How the owner's choice reached the product";
+  return async (family, ...rest) => {
+    const notes = new Set<string>();
+    const review = family.review;
+    const noting: typeof family = {
+      ...family,
+      ...(review && {
+        review: async (location, choice) => {
+          try {
+            return await review(location, choice);
+          } finally {
+            const note = family.ownerStepNote?.(location);
+            if (note) notes.add(note);
+          }
+        },
+      }),
+    };
+    const result = await run(noting, ...rest);
+    const annotate = (outcome: AssertionOutcome): AssertionOutcome =>
+      notes.size > 0 && "evidence" in outcome && outcome.evidence
+        ? { ...outcome, evidence: [...outcome.evidence, { source: SOURCE, observation: [...notes].join(" ") }] as [AssertionEvidence, ...AssertionEvidence[]] }
+        : outcome;
+    return "byRecord" in result
+      ? { ...result, byRecord: Object.fromEntries(Object.entries(result.byRecord).map(([id, outcome]) => [id, annotate(outcome)])) }
+      : annotate(result);
+  };
+}
+
 function perRecordCase(
   ids: readonly [AuthorizationFault, ...string[]],
   slug: string,
@@ -4184,7 +4217,7 @@ export const AUTHORIZATION_GRANT_CASES = [
         "6.15-11",
       ],
       "field-and-time-minima",
-      async (family) => {
+      withOwnerStepNotes(async (family) => {
         const { detail, chosen } = minimaRequest();
         // The minimum duties are judged from the plain review: the owner approves it as presented, the ordinary path that
         // needs no narrowing (Core 1250 MAY). The grant carries the request's own fields and time window, and the optional
@@ -4581,7 +4614,7 @@ export const AUTHORIZATION_GRANT_CASES = [
             ])
           ),
         };
-      }
+      })
     ),
     verdict: "per-record" as const,
   },
@@ -4590,7 +4623,7 @@ export const AUTHORIZATION_GRANT_CASES = [
   // The ceiling, the floor and the empty approval belong to the records above; a control that cannot
   // be issued leaves this record Not verified. Core 6.15-12 states the same refusal for the OAuth binding,
   // and the same two refusals observe it.
-  defineAuthorizationCase(["AS-30d", "6.15-12"], "unmet-minimum-is-access-denied", async (family) => {
+  defineAuthorizationCase(["AS-30d", "6.15-12"], "unmet-minimum-is-access-denied", withOwnerStepNotes(async (family) => {
     // The owner's narrowing is the subject (Core 1250 MAY): where it leaves the case inconclusive, or the approval answers
     // 409 or 400 invalid_request, the case did not run. A real grant or access_denied still decides it.
     const narrowingNotRun = (): AssertionOutcome => narrowingSubjectNotRun();
@@ -4664,7 +4697,7 @@ export const AUTHORIZATION_GRANT_CASES = [
       "Selections below the field and time minimum were refused as access_denied.",
       "A selection below the required minimum was not reported as access_denied."
     );
-  }),
+  })),
 
   perRecordCase(
     ["AS-31a", "AS-31c", "6.16-9", "6.16-10", "6.16-11", "6.16-12"],
