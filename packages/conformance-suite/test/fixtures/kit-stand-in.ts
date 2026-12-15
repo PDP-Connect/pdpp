@@ -34,6 +34,8 @@ export interface StandIn {
     blobStatus?: number;
     /** The owner read of a stream answers this status instead of the list. */
     listStatus?: number;
+    /** The detail read of one record answers this status instead of the record or "not found". */
+    detailStatus?: number;
     /** What the product serves for the blob it was sent. */
     blobServed?: string;
     /** The discovery document names an authorization endpoint on another origin. */
@@ -180,6 +182,7 @@ export async function standIn(): Promise<StandIn> {
           }
           return response.writeHead(204).end();
         }
+        if (state.flags.detailStatus) return json(response, state.flags.detailStatus, { error: "broken" });
         const row = stored.find((candidate) => candidate.id === `${stream}\u0000${id}` && (!state.flags.multi || candidate.handle === handle));
         return row
           ? json(response, 200, { id, data: row.data, object: "record", instance_id: "inst_v1_x" })

@@ -101,6 +101,21 @@ describe("changing the suite's records through the store control", () => {
     }
   });
 
+  it("learns what the product holds from the stream's list when it cannot answer a detail read, and still judges a list it cannot read", async () => {
+    const product = await standIn();
+    try {
+      product.flags.detailStatus = 500;
+      const write = (await controlsOf(product))?.controls.write;
+      assert.ok(write);
+      await write({ kind: "upsert", ...target, id: "odd", data: { id: "odd", title: "kept" } });
+      await write({ kind: "remove", ...target, id: "odd" });
+      product.flags.listStatus = 500;
+      await assert.rejects(write({ kind: "upsert", ...target, id: "odd2", data: { id: "odd2", title: "kept" } }), (error: unknown) => error instanceof ProductAnswer);
+    } finally {
+      await product.close();
+    }
+  });
+
   it("puts a removed cast record back and removes a record the cast never held, before the next case", async () => {
     const product = await standIn();
     try {

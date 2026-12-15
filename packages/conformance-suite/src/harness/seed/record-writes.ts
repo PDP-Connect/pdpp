@@ -80,11 +80,37 @@ export function kitResourceControls(options: {
   };
   const scope = ownerReadScopeOf(run, DEFAULT_SOURCE, values.sourceAlias);
   // A product that keeps one instance of the source is read without naming it; one that keeps two is read by handle.
-  const ownerRead = (stream: string, id: string, instanceId: string) =>
+  const instanceQuery = (instanceId: string) => ({ ...scope, ...(run.multiInstance && { instance_id: instanceId }) });
+  const readDetail = (stream: string, id: string, instanceId: string) =>
     request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}/records/${encodeURIComponent(id)}`, {
       token: ownerToken,
-      query: { ...scope, ...(run.multiInstance && { instance_id: instanceId }) },
+      query: instanceQuery(instanceId),
     });
+  // A product that cannot answer a detail read for one test record (a server error) has not said the record is absent
+  // or present. The suite then reads the stream's list, which names every record by its key, to learn what the
+  // product holds. The product's failed detail read stays the product's answer for any case that reads that record.
+  const listed = async (stream: string, id: string, instanceId: string): Promise<PdppResponse | undefined> => {
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page += 1) {
+      // biome-ignore lint/performance/noAwaitInLoops: pages are read in order.
+      const reply = await request(queryBase, `${queryBase}/streams/${encodeURIComponent(stream)}/records`, {
+        token: ownerToken,
+        query: { ...instanceQuery(instanceId), limit: "100", ...(cursor && { cursor }) },
+      });
+      const body = object(reply.json);
+      if (reply.status !== 200 || !Array.isArray(body.data)) return undefined;
+      const row = body.data.map(object).find((candidate) => candidate.id === id);
+      if (row) return { ...reply, json: row };
+      cursor = typeof body.next_cursor === "string" && body.has_more !== false ? body.next_cursor : undefined;
+      if (!cursor) return { ...reply, status: 404, json: undefined };
+    }
+    return undefined;
+  };
+  const ownerRead = async (stream: string, id: string, instanceId: string): Promise<PdppResponse> => {
+    const detail = await readDetail(stream, id, instanceId);
+    if (detail.status < 500) return detail;
+    return (await listed(stream, id, instanceId)) ?? detail;
+  };
 
   const touched = new Map<string, { stream: string; id: string; instanceId: string }>();
 
