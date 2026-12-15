@@ -58,6 +58,13 @@ function deleteNotice(hasFault: HasFault, processingSelected = false) {
   };
 }
 
+/** The review's row without the choices it offers, for the faults that show the ending but not the offer. */
+function withoutChoices<T extends { choices?: unknown }>(row: T, omit: boolean): Omit<T, "choices"> | T {
+  if (!omit) return row;
+  const { choices: _choices, ...rest } = row;
+  return rest;
+}
+
 function endingRow(state: Row, hasFault: HasFault) {
   const { grant, status } = state;
   return {
@@ -315,7 +322,7 @@ export function ownerLifecycleRoutes(
       );
       ownerAnswer(response, 200, {
         grants: visible.map((state) => ({
-          ...endingRow(state, hasFault),
+          ...withoutChoices(endingRow(state, hasFault), state.securityReason !== undefined && hasFault("split-security-no-choices")),
           ...(selectsDelete && {
             selected: "delete",
             delete: deleteNotice(hasFault, !!state.grant.processing_permissions?.length),
@@ -324,10 +331,21 @@ export function ownerLifecycleRoutes(
       });
     } else if (method === "GET" && ["erasure", "security", "decommission", "unrequested"].includes(route)) {
       const visible = route === "decommission" && hasFault("omit-decommission-grant") ? grants.slice(1) : grants;
-      const rows = visible.map((state) => ({
-        ...historyRow(owner, state, route, hasFault),
-        ...(route === "erasure" && { processingStopsBy: processingStopBy?.(state) ?? undefined }),
-      }));
+      const rows = visible.map((state) => {
+        const row = {
+          ...historyRow(owner, state, route, hasFault),
+          ...(route === "erasure" && { processingStopsBy: processingStopBy?.(state) ?? undefined }),
+        };
+        if (route !== "security" || !(hasFault("split-security-display") || hasFault("split-security-no-reason") || hasFault("split-security-no-choices"))) return row;
+        // A display that keeps a reason code apart from the operator's text and offers the choice on the review instead.
+        // With `split-security-no-reason` the text is not shown at all, only the code.
+        const { choices: _choices, stage: _stage, reason, ...rest } = row;
+        return {
+          ...rest,
+          reason: "security",
+          ...(typeof reason === "string" && !hasFault("split-security-no-reason") && { reasonDetail: reason }),
+        };
+      });
       const [first] = rows;
       if (first && route === "decommission" && hasFault("extra-decommission-grant")) {
         rows.push({ ...first, grantId: "synthetic-extra-grant" });

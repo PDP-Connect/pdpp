@@ -841,22 +841,27 @@ const securityRevocationScenario: LifecycleScenario = async (fixture, query, _de
     if (!grant) {
       return notRun(reason.fixture("ordinary-grant", "No ordinary grant could be issued."));
     }
+    // The ending time is the product's own answer, not a fixture clock (as in the token-revocation cases above): it is
+    // finite, not after the answer's assessed_at, and not before the live answer read just before the ending.
+    const live = entry(await query(grant), grant);
     await fixture.securityRevoke(grant.grantId, "Compromised synthetic client");
     const shown = await fixture.ownerReview("security", [grant.grantId]);
     const row = shown.grants.find((grantRow) => grantRow.grantId === grant.grantId);
+    const ended = entry(await query(grant), grant);
     if (
       !row ||
       typeof row.reason !== "string" || row.reason.trim() === "" ||
       !row.choices.includes("keep") ||
       !row.choices.includes("delete") ||
       row.selected !== undefined ||
-      !matches(entry(await query(grant), grant), "revoked", "permitted", T0)
+      !endedAsAnswered(ended, "revoked", "permitted", time(live.assessed_at))
     ) {
       return fail("Security revocation did not show its reason and offer a disposition without creating erasure.");
     }
+    // The erasure the owner asks for later keeps the ending as it was.
     const accepted =
       (await fixture.ownerErase(grant.grantId, "now")).acknowledged &&
-      matches(entry(await query(grant), grant), "revoked", "erase", T0);
+      matches(entry(await query(grant), grant), "revoked", "erase", time(ended.ended_at));
     return accepted ? pass() : fail("The owner's subsequent delete did not create an instruction.");
 };
 
