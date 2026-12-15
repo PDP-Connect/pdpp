@@ -35,6 +35,8 @@ export interface ResourceKitParts {
   readonly fixture: () => ResourcesFamily["fixture"];
   readonly ownerReadScope?: Readonly<Record<string, string>>;
   readonly grant: ResourcesFamily["grant"];
+  /** What the suite observed itself, built once after the seed (see `harness/observers`). */
+  readonly reviewReceipts?: NonNullable<ResourcesFamily["reviewReceipts"]>;
 }
 
 /** Build the context for Core reads on a target configured over HTTP. */
@@ -59,6 +61,7 @@ export function resourceFamilyFromReads(
       },
     }),
     ...(kit?.ownerReadScope && { ownerReadScope: kit.ownerReadScope }),
+    ...(kit?.reviewReceipts && { reviewReceipts: kit.reviewReceipts }),
     ...(ownerCredential && { ownerToken: ownerCredential }),
     get fixture(): ResourcesFamily["fixture"] {
       if (kit) {

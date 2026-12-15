@@ -47,11 +47,14 @@ import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../h
 import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
 import type { KitRun } from "../harness/kit/kit-config.ts";
-import { resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
+import { observerReceipts } from "../harness/observers/index.ts";
+import type { ContractInventoryInput } from "../harness/observers/contract-inventory.ts";
+import { type ResourceKitParts, resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
 import { kitEndGrant } from "../harness/seed/grant-end.ts";
 import { seedSelectionSource } from "../harness/seed/selection-seed.ts";
 import { ownerScopes } from "../harness/seed/owner-scopes.ts";
 import { seedResourceCast } from "../harness/seed/cast-seed.ts";
+import type { ResourceControls } from "../harness/families/resources.ts";
 import { kitResourceControls } from "../harness/seed/record-writes.ts";
 import type { Role } from "../requirements/catalog.ts";
 
@@ -92,6 +95,11 @@ export interface HttpTargetConfig {
    * contract `parameters.json`, with the run's private values). Absent: the resources family stops at the fixture.
    */
   readonly kit?: KitRun;
+  /**
+   * The release owner's signed contract inventory, once the suite has verified it, and where the product serves each
+   * contract's document. Absent: the contract-inventory records keep their not-run reason.
+   */
+  readonly contractInventory?: ContractInventoryInput;
   readonly ownerToken?: string;
   /** Path prefix the Section 8 endpoints extend. Defaults to "/v1". */
   readonly queryBase?: string;
@@ -265,6 +273,28 @@ export class HttpTargetAdapter implements TargetAdapter {
       const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
       const kit = this.config.kit;
       const seeded = kit ? await this.seedOnce(kit, queryBase) : undefined;
+      const grantFor: ResourceKitParts["grant"] = async (selection) => {
+        if (!(kit && seeded) || seeded.error || !seeded.fixture) {
+          throw seeded?.error;
+        }
+        // A selection that names an instance the product does not hold cannot be approved by anyone.
+        const held = seeded.fixture.storedInstances;
+        const absent = selection.flatMap((stream) => stream.instanceIds).filter((id) => held && !held.includes(id));
+        if (absent.length > 0) {
+          throw stop.fixture(
+            "seed-not-present",
+            "The product holds one instance of the suite's source, and this case needs a grant that names another"
+          );
+        }
+        this.journey ??= AuthorizationJourney.open(kit);
+        return (await this.journey).grant(selection, { sourceId: seeded.fixture.sourceId });
+      };
+      // The suite's own observations (blob ranges, session tokens, the wire half of lookup order, the contract
+      // inventory) are made once, on the seeded store, and the store is put back before any case runs.
+      const receipts =
+        kit && seeded?.fixture && !seeded.error
+          ? await this.observeReceipts({ queryBase, seeded: { ...seeded, fixture: seeded.fixture }, grant: grantFor })
+          : undefined;
       this.families = {
         ...this.families,
         resources: resourceFamilyFromReads(
@@ -282,22 +312,8 @@ export class HttpTargetAdapter implements TargetAdapter {
                 }
                 return seeded.fixture as NonNullable<typeof seeded.fixture>;
               },
-              grant: async (selection) => {
-                if (seeded.error || !seeded.fixture) {
-                  throw seeded.error;
-                }
-                // A selection that names an instance the product does not hold cannot be approved by anyone.
-                const held = seeded.fixture.storedInstances;
-                const absent = selection.flatMap((stream) => stream.instanceIds).filter((id) => held && !held.includes(id));
-                if (absent.length > 0) {
-                  throw stop.fixture(
-                    "seed-not-present",
-                    "The product holds one instance of the suite's source, and this case needs a grant that names another"
-                  );
-                }
-                this.journey ??= AuthorizationJourney.open(kit);
-                return (await this.journey).grant(selection, { sourceId: seeded.fixture.sourceId });
-              },
+              grant: grantFor,
+              ...(receipts && { reviewReceipts: receipts }),
             }
         ),
       };
@@ -341,6 +357,38 @@ export class HttpTargetAdapter implements TargetAdapter {
       return { seeded: await seedSelectionSource({ queryBase, run: kit, session: await journey.ownerSession() }) };
     } catch (error) {
       return { failure: error instanceof Error ? error : new Error(String(error)) };
+    }
+  }
+
+  /** What the suite saw itself on the seeded store, as `reviewReceipts`. A member it could not build is left out and said so. */
+  private async observeReceipts(options: {
+    readonly queryBase: string;
+    readonly seeded: {
+      readonly fixture: NonNullable<Awaited<ReturnType<HttpTargetAdapter["seed"]>>["fixture"]>;
+      readonly controls?: { readonly write?: ResourceControls["write"] } | undefined;
+      readonly ownerReadScope?: Readonly<Record<string, string>> | undefined;
+      readonly restore?: (() => Promise<void>) | undefined;
+    };
+    readonly grant: ResourceKitParts["grant"];
+  }) {
+    const { queryBase, seeded, grant } = options;
+    try {
+      const { notes, receipts } = await observerReceipts({
+        queryBase,
+        fixture: seeded.fixture,
+        grant,
+        ...(this.config.ownerToken && { ownerToken: this.config.ownerToken }),
+        ...(seeded.ownerReadScope && { ownerReadScope: seeded.ownerReadScope }),
+        ...(seeded.controls?.write && { write: seeded.controls.write }),
+        ...(this.config.contractInventory && { contractInventory: this.config.contractInventory }),
+      });
+      for (const note of notes) {
+        process.stderr.write(`${note}\n`);
+      }
+      return receipts;
+    } finally {
+      // The observers changed fields outside every credential's scope; each case starts from the seeded cast.
+      await seeded.restore?.();
     }
   }
 
