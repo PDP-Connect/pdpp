@@ -224,6 +224,7 @@ export function pushedApprovalMembers(parts: PushedApprovalParts): ApiApprovalMe
     run,
     client: async () => (await parts.owner()).client(),
     requestRoute: routes.pushedRequest,
+    tokenExchange: routes.tokenExchange,
     stage: async ({ selection, terms, values }) =>
       stageByPush(selection, { run, owner: await parts.owner(), sourceId: await parts.sourceId(), terms, ...(values && { values }) }),
   });

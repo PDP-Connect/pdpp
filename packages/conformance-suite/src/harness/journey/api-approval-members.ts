@@ -96,6 +96,7 @@ export function apiApprovalMembers(parts: ApiApprovalMemberParts): ApiApprovalMe
     run,
     client: parts.client,
     requestRoute: routes.authorizeRequest,
+    tokenExchange: routes.tokenExchange,
     stage: async ({ selection, terms, values, client }) =>
       stageByApi(selection, {
         clientId: client.id,
@@ -128,10 +129,11 @@ export function approvalMembersOver(parts: {
   readonly client: ApiApprovalMemberParts["client"];
   /** The route the client's request is sent on; a grant version is asked for only when this route carries it. */
   readonly requestRoute: RouteTemplate;
+  /** The client's token route: the refresh request is sent to its address, as its actor. */
+  readonly tokenExchange: RouteTemplate;
   readonly stage: (input: StageInput) => Promise<ApiStage>;
 }): ApiApprovalMembers {
-  const { run } = parts;
-  const tokenExchange = run.parameters.routes?.tokenExchange as RouteTemplate;
+  const { run, tokenExchange } = parts;
   const reviews = new Map<string, RouteReply>();
 
   const stage = async (wanted: GrantRequest, values?: Readonly<Record<string, unknown>>): Promise<{ readonly staged: ApiStage; readonly clientId: string } | null> => {
@@ -188,7 +190,6 @@ export function approvalMembersOver(parts: {
     return { accessToken, refreshToken, tokenResponseBody: exchanged.reply.json, refresh: (token) => refreshWith(clientId, token) };
   };
 
-  const authorizeRequest = parts.requestRoute;
   const endGrant = kitEndGrant(run);
   return {
     issueGrant: async (wanted) => {
@@ -258,7 +259,7 @@ export function approvalMembersOver(parts: {
     },
     ...(endGrant && { revokeGrant: (grantId: string) => endGrant(grantId, "keep") }),
     // Only a product whose request route carries the grant version can be asked for one; the version is the case's.
-    ...(routeCarries(authorizeRequest, "grantVersion") && {
+    ...(routeCarries(parts.requestRoute, "grantVersion") && {
       grantWithSchemaVersion: async (version: string, wanted: GrantRequest) => {
         const decided = await issue(wanted, { grantVersion: version });
         return decided === null ? null : { accessToken: decided.grant.token, grantId: decided.grant.grantId };
