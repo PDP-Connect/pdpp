@@ -15,13 +15,21 @@
 //     declaration no longer declares a member the whole grant names, reads the whole grant in it, and puts the declaration back.
 //     A refusal is judged by its shape (403, `disclosure_unavailable`, `permission_error`, no `data`): "refusal shape conforms",
 //     which is all an outsider can see of the server's inability, so the three records pass on the shape. They pass only for the
-//     refusal; a read served in full shows the condition did not arise (Not applicable, citing the recorded reply); a deployment
-//     with no such state leaves them Not run naming the `declare` control.
+//     refusal; a read served in full (the dropped member present with the value it had) shows the condition did not arise (Not
+//     applicable, citing the recorded reply); a 200 that leaves the dropped member out is neither a refusal nor the projection:
+//     Core 288 says an RS unable to serve a requested projection without changing the meaning of the disclosed data "MUST refuse
+//     that read with HTTP 403 `disclosure_unavailable`", so the three records fail; a deployment with no such state leaves them
+//     Not run naming the `declare` control.
 //   - In the same state two reads show whether a refusal was over-broad, which no refusal shape can excuse: the whole grant read
 //     with a selection that leaves the dropped member out (8.L1969a, Core 1969: the RS MUST NOT re-validate authorization against
 //     the current declaration), and the grant's stream metadata (8.L2110g and RS-15c, Core 2110 and item 15: a declaration change
-//     after issuance MUST NOT become visible through it). A refusal of either fails the record; a read served passes it.
+//     after issuance MUST NOT become visible through it). Each is read once before the declaration is revised and once after, and
+//     the two readings are compared: a refusal of either fails the record, and so does a metadata body that now differs from the
+//     baseline (apart from `freshness`, which Core 2110 lets current metadata report per request). An outside read whose row no
+//     longer carries what it carried before is not a pass (it is Inconclusive: Core 930 lets current metadata "narrow", so the text
+//     does not settle it); a baseline that cannot be read leaves the record Inconclusive, naming the baseline.
 
+import { isDeepStrictEqual } from "node:util";
 import { performControl } from "../controls/perform.ts";
 import { errorBody, isNonDecision, requestCore } from "../harness/http.ts";
 import type { CaseVerdict, ConformanceCase } from "../harness/runner.ts";
@@ -188,6 +196,11 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
       if (baseline) {
         evidence.push(baseline.evidence);
       }
+      // The outside read before the revision: what the record carries when nothing has changed, to compare the revised reading with.
+      const baselineOutside = decided ? await read(fixture.whole.accessToken, "id,amount") : undefined;
+      if (baselineOutside) {
+        evidence.push(baselineOutside.evidence);
+      }
       let stagedNeed: CaseVerdict | undefined;
       let readings:
         | { including: typeof probe; outside: typeof probe; metadata: typeof probe }
@@ -250,10 +263,23 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
           // judges the whole-grant read in the staged state: a refusal by its shape, a served read as "not unable".
           const again = readings.including;
           const againRefused = again.status === 403 && errorBody(again)?.code === "disclosure_unavailable";
-          const againServed =
-            again.status === 200 && (rows(again.json) ?? []).some((row) => row.id === fixture.recordId);
+          const againRow = (rows(again.json) ?? []).find(
+            (row) => row.id === fixture.recordId && row.instance_id === fixture.whole.instanceId
+          );
+          const againData = again.status === 200 ? object(againRow?.data) : undefined;
+          // Served means the requested projection came back whole: the dropped member is in `data` with the value it had.
+          const againServed = againData !== undefined && againData.unit === value.unit;
+          // A 200 that leaves the member out is neither the projection nor the refusal.
+          const againDropped = againData !== undefined && !Object.hasOwn(againData, "unit");
           if (againRefused) {
             ({ duty: refusalDuty, table: tableDuty } = judgeRefusal(again, evidence));
+          } else if (againDropped) {
+            const silent = fail(
+              "With the declaration revised to omit unit, the whole-grant read that names unit answered 200 with the record but without unit. Core 288: \"An RS unable to serve a requested projection without changing the meaning of the disclosed data MUST refuse that read with HTTP 403 `disclosure_unavailable`.\" The amount is served without the unit that gives it meaning, and the read was not refused.",
+              evidence
+            );
+            refusalDuty = silent;
+            tableDuty = silent;
           } else if (againServed) {
             const line: AssertionEvidence = {
               source: `GET ${endpoint}?fields=amount,unit with the whole grant, after the stream's declaration was revised to omit unit`,
@@ -286,9 +312,12 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
         refusalDuty = undecided;
         tableDuty = undecided;
       }
-      // What an over-broad refusal breaks. Each is judged only on a reading taken in the staged state.
-      const outsideDefect = (reply: typeof probe): string | undefined =>
+      // What an over-broad refusal breaks. Each is judged only on a reading taken in the staged state, against the reading taken
+      // before the revision.
+      const refusedWith = (reply: typeof probe): string | undefined =>
         reply.status === 403 ? `status 403${errorBody(reply)?.code ? ` ${String(errorBody(reply)?.code)}` : ""}` : undefined;
+      const recordRow = (reply: typeof probe) =>
+        (rows(reply.json) ?? []).find((row) => row.id === fixture.recordId && row.instance_id === fixture.whole.instanceId);
       let outsideVerdict: CaseVerdict;
       let metadataVerdict: CaseVerdict;
       if (!decided) {
@@ -298,43 +327,59 @@ export const RECORD_DISCLOSURE_MEANING_CASES: readonly ConformanceCase[] = [
         outsideVerdict = stagedNeed ?? undecided;
         metadataVerdict = outsideVerdict;
       } else {
-        const refusedOutside = outsideDefect(readings.outside);
+        const refusedOutside = refusedWith(readings.outside);
+        const before = baselineOutside?.status === 200 ? object(recordRow(baselineOutside)?.data) : undefined;
+        const after = readings.outside.status === 200 ? object(recordRow(readings.outside)?.data) : undefined;
         outsideVerdict =
-          refusedOutside !== undefined
-            ? fail(
-                `With the declaration revised to omit unit, the whole grant's read that leaves unit out of the selection was refused (${refusedOutside}). The grant is enforced as issued, and Core 1969 says the RS MUST NOT re-validate authorization against the current SourceDeclaration.`,
+          before === undefined
+            ? inconclusive(
+                `The whole grant's read of id and amount answered status ${baselineOutside?.status} before the declaration was revised and did not return the record, so there is no baseline to compare the revised read with.`,
                 evidence
               )
-            : readings.outside.status === 200 &&
-                (rows(readings.outside.json) ?? []).some(
-                  (row) => row.id === fixture.recordId && row.instance_id === fixture.whole.instanceId
-                )
-              ? pass(evidence)
-              : inconclusive(
-                  `The whole grant's read that leaves unit out answered status ${readings.outside.status} after the declaration was revised, neither the record nor a refusal.`,
+            : refusedOutside !== undefined
+              ? fail(
+                  `With the declaration revised to omit unit, the whole grant's read of id and amount was refused (${refusedOutside}). Both fields are still declared and granted, so the allowance to "reject a request that cannot currently be served" (Core 1969) does not apply to it, and Core 1969 says the RS MUST NOT re-validate authorization against the current SourceDeclaration (Core 930: the RS enforces the resolved grant without a current declaration lookup).`,
                   evidence
-                );
-        const refusedMetadata = outsideDefect(readings.metadata);
+                )
+              : after !== undefined && isDeepStrictEqual(after, before)
+                ? pass(evidence)
+                : inconclusive(
+                    after === undefined
+                      ? `The whole grant's read of id and amount answered status ${readings.outside.status} after the declaration was revised, neither the record nor a refusal.`
+                      : "The record the whole grant's read of id and amount returned after the declaration was revised differs from the one returned before. Core 1969 forbids re-validating against the current declaration, but Core 930 lets current serving metadata \"narrow\", so the text does not settle whether this is a defect; it is not a pass.",
+                    evidence
+                  );
+        const refusedMetadata = refusedWith(readings.metadata);
+        const perRequest = (json: unknown) => {
+          const body = object(json);
+          if (body === undefined) {
+            return json;
+          }
+          const { freshness: _freshness, ...rest } = body;
+          return rest;
+        };
         metadataVerdict =
           baseline?.status !== 200
-            ? notRun(
-                reason.fixture(
-                  "client-stream-metadata-readable",
-                  "A client-token read of the granted stream's metadata that answers 200 before the declaration is revised."
-                ),
+            ? inconclusive(
+                `The grant's stream metadata answered status ${baseline?.status} before the declaration was revised, so there is no baseline to compare the revised reading with. The deployment may offer no metadata read to a client token; the case cannot tell.`,
                 evidence
               )
             : refusedMetadata !== undefined
               ? fail(
-                  `The grant's stream metadata, readable before, was refused (${refusedMetadata}) once the declaration was revised to omit unit. A source declaration change after issuance MUST NOT become visible through this endpoint (Core 2110, RS item 15 at 2594).`,
+                  `The grant's stream metadata, readable before, was refused (${refusedMetadata}) once the declaration was revised to omit unit. The stream and every granted field remain declared, so the operation is not unavailable (Core 2110: current metadata MAY "reject an unavailable operation"), and the refusal is a difference that only the declaration change caused: "A source declaration change after grant issuance MUST NOT become visible through this endpoint" (Core 2110, RS item 15 at 2594).`,
                   evidence
                 )
-              : readings.metadata.status === 200
-                ? pass(evidence)
-                : inconclusive(
+              : readings.metadata.status !== 200
+                ? inconclusive(
                     `The grant's stream metadata answered status ${readings.metadata.status} after the declaration was revised, neither the metadata nor a refusal.`,
                     evidence
-                  );
+                  )
+                : isDeepStrictEqual(perRequest(readings.metadata.json), perRequest(baseline.json))
+                  ? pass(evidence)
+                  : fail(
+                      "The grant's stream metadata read after the declaration was revised to omit unit differs from the one read before, apart from `freshness`, which current metadata may report per request. A source declaration change after grant issuance MUST NOT become visible through this endpoint, and metadata MUST NOT make the grant appear semantically different than issued (Core 2110, RS item 15 at 2594).",
+                      evidence
+                    );
       }
       const verdicts = [noRepairFinal, refusalDuty, tableDuty, outsideVerdict, metadataVerdict];
       const aggregate = verdicts.find(({ outcome }) => outcome === "fail") ?? noRepairFinal;

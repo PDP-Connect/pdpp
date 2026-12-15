@@ -50,6 +50,8 @@ interface Options {
   readonly metadataRead?: (reply: Reply) => unknown;
   /** The control accepts the revision but not the restoring one. */
   readonly restoreFails?: boolean;
+  /** The status of the whole grant's metadata read and of its read of id and amount before the revision (default: 200). */
+  readonly baselineStatus?: { readonly metadata?: number; readonly outside?: number };
 }
 let declareCalls: { declared: unknown; field: unknown; stream: unknown }[] = [];
 
@@ -73,7 +75,16 @@ async function run(
     let body: unknown;
     if (incoming.headers.authorization === "Bearer client-whole") {
       if (!(revised && options.afterRevision)) {
-        body = url.pathname.endsWith("/records") ? list({ id: "row", amount: 12, unit: UNIT }) : METADATA;
+        const isRecords = url.pathname.endsWith("/records");
+        const wanted = url.searchParams.get("fields");
+        const forced = isRecords && wanted === "id,amount" ? options.baselineStatus?.outside : !isRecords ? options.baselineStatus?.metadata : undefined;
+        if (forced !== undefined && forced !== 200) {
+          body = reply(forced, refusal({ type: "api_error", code: "baseline" }));
+        } else if (isRecords) {
+          body = wanted === "id,amount" ? list({ id: "row", amount: 12 }) : list({ id: "row", amount: 12, unit: UNIT });
+        } else {
+          body = METADATA;
+        }
       } else if (!url.pathname.endsWith("/records")) {
         body = options.metadataRead ? options.metadataRead(reply) : METADATA;
       } else if (url.searchParams.get("fields") === "amount,unit") {
@@ -212,6 +223,18 @@ describe("projection whose meaning needs a withheld unit (Core 288, 2427, 2605)"
       assert.equal(result.byRecord?.["8.L2427a"]?.applicability?.condition?.coreLine, 2427);
     });
 
+    it("fails the three records for a 200 that leaves the dropped member out of the read that names it", async () => {
+      const result = await run(alone, FIXTURE, { afterRevision: () => list({ id: "row", amount: 12 }) });
+      assert.deepEqual(outcomes(result), { "4.3-7": "fail", "4.3-8": "pass", "8.L2427a": "fail", "RS-26b": "fail" });
+      assert.match(result.byRecord?.["4.3-7"]?.detail ?? "", /Core 288.*MUST refuse that read with HTTP 403 `disclosure_unavailable`/u);
+      assert.equal(result.outcome, "fail");
+    });
+
+    it("decides nothing from a 200 that carries the dropped member with another value", async () => {
+      const result = await run(alone, FIXTURE, { afterRevision: () => list({ id: "row", amount: 12, unit: "other" }) });
+      assert.equal(result.byRecord?.["4.3-7"]?.outcome, "inconclusive");
+    });
+
     it("decides nothing from a server error after the revision", async () => {
       const result = await run(alone, FIXTURE, {
         afterRevision: (reply) => reply(500, refusal({ type: "api_error", code: "internal_error" })),
@@ -268,6 +291,44 @@ describe("projection whose meaning needs a withheld unit (Core 288, 2427, 2605)"
       const other = (reply: Reply) => reply(403, refusal({ type: "permission_error", code: "forbidden" }));
       const result = await run(alone, FIXTURE, { afterRevision: refuse, outsideRead: other, metadataRead: other });
       assert.deepEqual(probes(result), { "8.L1969a": "fail", "8.L2110g": "fail", "RS-15c": "fail" });
+    });
+
+    it("fails 8.L2110g and RS-15c for stream metadata that now shows the revised declaration", async () => {
+      const result = await run(alone, FIXTURE, {
+        afterRevision: refuse,
+        metadataRead: () => ({ ...METADATA, fields: ["amount"] }),
+      });
+      assert.deepEqual(probes(result), { "8.L1969a": "pass", "8.L2110g": "fail", "RS-15c": "fail" });
+      assert.match(result.byRecord?.["8.L2110g"]?.detail ?? "", /differs from the one read before/u);
+    });
+
+    it("lets the stream metadata differ in freshness alone", async () => {
+      const result = await run(alone, FIXTURE, {
+        afterRevision: refuse,
+        metadataRead: () => ({ ...METADATA, freshness: [{ last_success_at: "2026-01-01T00:00:00Z" }] }),
+      });
+      assert.deepEqual(probes(result), { "8.L1969a": "pass", "8.L2110g": "pass", "RS-15c": "pass" });
+    });
+
+    it("does not pass 8.L1969a for a 200 whose row lost what it carried before", async () => {
+      const result = await run(alone, FIXTURE, { afterRevision: refuse, outsideRead: () => list({}) });
+      assert.deepEqual(probes(result), { "8.L1969a": "inconclusive", "8.L2110g": "pass", "RS-15c": "pass" });
+      assert.match(result.byRecord?.["8.L1969a"]?.reason?.text ?? "", /930/u);
+    });
+
+    it("is Inconclusive, not Not run, when the metadata cannot be read before the revision, and a later refusal does not change that", async () => {
+      const result = await run(alone, FIXTURE, {
+        afterRevision: refuse,
+        metadataRead: refuse,
+        baselineStatus: { metadata: 404 },
+      });
+      assert.deepEqual(probes(result), { "8.L1969a": "pass", "8.L2110g": "inconclusive", "RS-15c": "inconclusive" });
+      assert.match(result.byRecord?.["8.L2110g"]?.reason?.text ?? "", /before the declaration was revised/u);
+    });
+
+    it("is Inconclusive when the read of id and amount cannot be read before the revision", async () => {
+      const result = await run(alone, FIXTURE, { afterRevision: refuse, outsideRead: refuse, baselineStatus: { outside: 500 } });
+      assert.deepEqual(probes(result), { "8.L1969a": "inconclusive", "8.L2110g": "pass", "RS-15c": "pass" });
     });
 
     it("decides nothing from a server error on a probe", async () => {
