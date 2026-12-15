@@ -3976,7 +3976,13 @@ export const AUTHORIZATION_GRANT_CASES = [
       if (cues.test(ownerShown)) {
         return readingPending({
           kind: `owner review time disclosure, ${kind}`,
-          text: maskedWording(ownerShown),
+          // Only the sentences that touch the disclosure are signed, so a per-run value elsewhere on the page cannot change the digest.
+          text: maskedText(
+            sentencesOf(ownerShown)
+              .map((sentence) => sentence.text)
+              .filter((sentence) => cues.test(sentence))
+              .join("\n")
+          ),
           asks: `Does the review disclose that ${what}? The suite found no sentence that states it, and other words can convey it.`,
         });
       }

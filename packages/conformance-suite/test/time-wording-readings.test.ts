@@ -71,7 +71,11 @@ test("AS-28c and AS-28d: disclosures in words the suite cannot read wait for a r
     assert.ok(item && item.outcome === "not-run", `${id}: ${JSON.stringify(item)}`);
     assert.ok("readings" in item && item.readings?.length === 1, id);
     assert.ok(item.readings?.[0]?.kind.startsWith("owner review time disclosure"), id);
-    assert.ok(item.readings?.[0]?.text.includes("Entries beyond the shown dates"), id);
+    assert.equal(
+      item.readings?.[0]?.text,
+      id === "AS-28c" ? "Entries beyond the shown dates may appear." : "Some entries get removed from view later.",
+      id
+    );
   }
 });
 

@@ -962,7 +962,7 @@ const INSTANT_ASKS =
 const DATE_MEANING_ASKS =
   "Does the owner-facing explanation state the declared meaning of the date the period is counted by?";
 const TEMPORAL_ASKS =
-  "Does the owner-facing explanation state the declared meaning of the date the period is counted by, the period it covers with whether each bound is included, that a matching record can include data from outside the selected dates, and that the app can see a record leave the period when its date changes (only where the grant has a fixed end or can move)?";
+  "Does the owner-facing explanation state, for the approved grant: the declared meaning of the date the period is counted by; that records are matched only by that field; the exact approved start day, included, and where the grant has an end, the exact approved end day, not included; for a grant with no end, that the start is fixed and new records are included as they arrive; that a matching record can include data from outside the selected dates; and that the app can see a record leave the period when its date changes?";
 
 function checkTemporalWording(
   text: string | null | undefined,
