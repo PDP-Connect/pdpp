@@ -1,0 +1,91 @@
+// Copyright The PDP-Connect Contributors
+// SPDX-License-Identifier: Apache-2.0
+//
+// The token family, built by the suite from a product's `parameters.json`, beside the authorization family
+// (authorization-from-kit.ts). The suite is the client app: it asks for a grant the way any client does, plays the owner
+// in its own browser on the product's pages, and redeems the code itself. The product supplies addresses, the client's
+// registration and page tasks. A member the parameters cannot support is left out, so the cases that need it stop with
+// the member's name and never reach a verdict.
+
+import { stop } from "../case-stop.ts";
+import { DATA_ACCESS } from "../client-selection.ts";
+import { CORE_HTTP_VERSION, PDPP_VERSION_HEADER } from "../http.ts";
+import type { AuthorizationJourney } from "../journey/authorization-journey.ts";
+import { ProductAnswer } from "../product-answer.ts";
+import type { TokenLifecycleFamily, TokenOwnerChoice } from "./tokens.ts";
+
+const PURPOSE_EXPORT = "https://pdpp.dev/purpose/export";
+const REQUEST_TIMEOUT_MS = 30_000;
+
+export interface KitTokensParts {
+  readonly journey: AuthorizationJourney;
+  readonly metadataUrl: string;
+  /** The source and the stream, with the fields, the suite seeded and may ask a grant for. */
+  readonly fixture: { readonly fields: readonly string[]; readonly sourceId: string; readonly stream: string };
+  readonly queryBase: string;
+}
+
+/** The per-family switch: the tokens family comes from the suite, not the kit, when the run says so. */
+export function suiteBuildsTokensFamily(env: NodeJS.ProcessEnv = process.env): boolean {
+  return env.PDPP_CONFORMANCE_SUITE_TOKENS === "suite";
+}
+
+export function tokensFamilyFromKit(parts: KitTokensParts): TokenLifecycleFamily {
+  const { journey, fixture, queryBase } = parts;
+  const client = journey.client();
+  const approve = async (authorizationUrl: string, choice?: TokenOwnerChoice): Promise<string | null> => {
+    if (choice?.expiresAt !== undefined) {
+      throw stop.control("owner-review.set-expiry", "A page task that sets the grant's expiry on the owner's review");
+    }
+    if (choice?.approveProcessing !== undefined) {
+      throw stop.control("owner-review.approve", "A page task that approves the separate processing detail");
+    }
+    const opened = await journey.openReview(authorizationUrl);
+    if (opened.outcome.kind === "returned") {
+      return callbackOf(journey.lastArrival(), client.redirectUri);
+    }
+    if (opened.outcome.kind === "stuck") {
+      const refusal = await journey.shownRefusal();
+      if (refusal !== undefined) {
+        throw new ProductAnswer("authorization.review", { status: 400, body: refusal, request: { method: "GET", url: authorizationUrl } });
+      }
+      throw stop.control("owner-review", `The product's own pages did not open the owner's review: ${opened.outcome.reason}`);
+    }
+    const decided = await journey.decide("approve", opened.arrivedBefore);
+    return decided.arrival === undefined ? null : callbackOf(decided.arrival, client.redirectUri);
+  };
+  return {
+    kind: "tokens",
+    limits: [
+      "The suite was the client and the owner's approval was played in its own browser on the product's pages; every token request and read is the suite's own.",
+    ],
+    approve,
+    client: { id: client.id, redirectUri: client.redirectUri, authentication: "public" },
+    introspect: () => {
+      throw stop.control("introspection", "A route that asks the product to introspect a token with the resource server's credential");
+    },
+    metadataUrl: parts.metadataUrl,
+    ordinaryDetail: {
+      type: DATA_ACCESS,
+      source: { id: fixture.sourceId },
+      purpose_code: PURPOSE_EXPORT,
+      access_mode: "continuous",
+      streams: [{ name: fixture.stream, fields: [...fixture.fields] }],
+    },
+    read: (token) =>
+      fetch(`${queryBase}/streams/${encodeURIComponent(fixture.stream)}/records?limit=1`, {
+        headers: { authorization: `Bearer ${token}`, [PDPP_VERSION_HEADER]: CORE_HTTP_VERSION },
+        redirect: "manual",
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      }),
+  };
+}
+
+function callbackOf(arrival: URLSearchParams | undefined, redirectUri: string): string | null {
+  if (arrival === undefined) {
+    return null;
+  }
+  const callback = new URL(redirectUri);
+  callback.search = arrival.toString();
+  return callback.href;
+}

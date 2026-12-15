@@ -44,6 +44,7 @@ import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../h
 import { request } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
 import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
+import { suiteBuildsTokensFamily, tokensFamilyFromKit } from "../harness/families/tokens-from-kit.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
 import type { KitRun } from "../harness/kit/kit-config.ts";
 import { resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
@@ -189,6 +190,7 @@ export class HttpTargetAdapter implements TargetAdapter {
   readonly capabilities: TargetCapabilities;
   private readonly config: HttpTargetConfig;
   private journey: Promise<AuthorizationJourney> | undefined;
+  private seeding: ReturnType<HttpTargetAdapter["seed"]> | undefined;
 
   constructor(config: HttpTargetConfig) {
     this.config = config;
@@ -258,7 +260,7 @@ export class HttpTargetAdapter implements TargetAdapter {
     if (buildResources && this.queryBase && isQueryBasePath(this.queryBase)) {
       const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
       const kit = this.config.kit;
-      const seeded = kit ? await this.seed(kit, queryBase) : undefined;
+      const seeded = kit ? await this.seedOnce(kit, queryBase) : undefined;
       this.families = {
         ...this.families,
         resources: resourceFamilyFromReads(
@@ -293,7 +295,36 @@ export class HttpTargetAdapter implements TargetAdapter {
         ),
       };
     }
+    if (suiteBuildsTokensFamily() && this.roles.includes("authorization-server") && this.config.kit && this.queryBase && isQueryBasePath(this.queryBase)) {
+      try {
+        const kit = this.config.kit;
+        this.journey ??= AuthorizationJourney.open(kit);
+        const journey = await this.journey;
+        const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
+        const seeded = await this.seedOnce(kit, queryBase);
+        const primary = seeded?.fixture?.streams.find(({ name }) => name === seeded.fixture?.cast.streams.primary);
+        if (seeded?.fixture && primary) {
+          this.families = {
+            ...this.families,
+            tokens: tokensFamilyFromKit({
+              journey,
+              metadataUrl: journey.metadataUrl(),
+              queryBase,
+              fixture: { sourceId: seeded.fixture.sourceId, stream: primary.name, fields: primary.fields },
+            }),
+          };
+        }
+      } catch (error) {
+        process.stderr.write(`tokens family not built: ${error instanceof Error ? error.message : String(error)}\n`);
+      }
+    }
     return { streams: this.config.streams };
+  }
+
+  /** The cast is put into the product once per run, whichever family asks first. */
+  private seedOnce(kit: KitRun, queryBase: string) {
+    this.seeding ??= this.seed(kit, queryBase);
+    return this.seeding;
   }
 
   /** Seed the suite's cast. A failure is kept and thrown by each case that needs the cast, so it reads Not run. */
