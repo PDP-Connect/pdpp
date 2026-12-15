@@ -12,7 +12,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { type BrowserPage, HeadlessBrowser } from "../browser/cdp-browser.ts";
-import { type OwnerDecision, playOwner, signInOwner } from "../browser/owner-pages.ts";
+import { type OwnerDecision, type OwnerOutcome, playOwner, signInOwner } from "../browser/owner-pages.ts";
 import { stop } from "../case-stop.ts";
 import { DATA_ACCESS } from "../client-selection.ts";
 import type { ResourceGrant, ResourceStreamSelection } from "../families/resources.ts";
@@ -36,22 +36,29 @@ export class AuthorizationJourney {
   private browser: HeadlessBrowser | undefined;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly arrivals: Map<string, URLSearchParams>;
+  /** Every arrival at the suite's callback, in order: a case that cannot know the request's state reads the newest. */
+  private readonly arrivalLog: URLSearchParams[];
   private readonly listener: Server;
   private readonly run: KitRun;
   private readonly clientId: string;
   private readonly authorizeUrl: string;
   private readonly tokenUrl: string;
+  private readonly discoveryUrl: string;
 
   private constructor(init: {
+    arrivalLog: URLSearchParams[];
     arrivals: Map<string, URLSearchParams>;
     authorizeUrl: string;
     clientId: string;
     listener: Server;
+    discoveryUrl: string;
     run: KitRun;
     tokenUrl: string;
   }) {
+    this.discoveryUrl = init.discoveryUrl;
     this.run = init.run;
     this.arrivals = init.arrivals;
+    this.arrivalLog = init.arrivalLog;
     this.clientId = init.clientId;
     this.listener = init.listener;
     this.authorizeUrl = init.authorizeUrl;
@@ -61,6 +68,7 @@ export class AuthorizationJourney {
   /** Open the suite's loopback listener, read the authorization server's metadata and register the suite's client. */
   static async open(run: KitRun): Promise<AuthorizationJourney> {
     const arrivals = new Map<string, URLSearchParams>();
+    const arrivalLog: URLSearchParams[] = [];
     const authorizationServer = run.bases.as;
     const { routes = {}, clients = [], addresses = {}, authorizationEntry } = run.parameters;
     if (authorizationServer === undefined || run.parameters.pages === undefined) {
@@ -74,6 +82,9 @@ export class AuthorizationJourney {
       const state = url.searchParams.get("state");
       if (state !== null) {
         arrivals.set(state, url.searchParams);
+      }
+      if (url.pathname === "/callback") {
+        arrivalLog.push(url.searchParams);
       }
       outgoing.writeHead(200, { "content-type": "text/plain" }).end("PDPP conformance client: authorization received.");
     });
@@ -112,7 +123,7 @@ export class AuthorizationJourney {
       if (clientId === undefined) {
         throw stop.control("clients.client", "A registered client id for the suite's client app");
       }
-      return new AuthorizationJourney({ arrivals, authorizeUrl, clientId, listener, run, tokenUrl });
+      return new AuthorizationJourney({ arrivalLog, arrivals, authorizeUrl, clientId, discoveryUrl: discovery, listener, run, tokenUrl });
     } catch (error) {
       listener.close();
       throw error;
@@ -148,6 +159,67 @@ export class AuthorizationJourney {
     });
     this.queue = signIn.catch(() => undefined);
     return signIn;
+  }
+
+  /** Where the product's authorization server publishes its RFC 8414 metadata, as the product's parameters name it. */
+  metadataUrl(): string {
+    return this.discoveryUrl;
+  }
+
+  /** The client the suite registered, and the address on its own listener that the product sends the owner back to. */
+  client(): { readonly id: string; readonly redirectUri: string } {
+    return { id: this.clientId, redirectUri: `http://127.0.0.1:${(this.listener.address() as AddressInfo).port}/callback` };
+  }
+
+  /**
+   * Take the owner to a request the suite already sent (the product's own reply named where the owner goes next):
+   * sign in and open the product's review page, then stop before any decision. One owner at a time.
+   */
+  openReview(location: string): Promise<{ readonly outcome: OwnerOutcome; readonly arrivedBefore: number }> {
+    const next = this.queue.then(async () => {
+      const arrivedBefore = this.arrivalLog.length;
+      const outcome = await this.playOwnerOn(location, "none", arrivedBefore);
+      return { outcome, arrivedBefore };
+    });
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Decide on the page `openReview` stopped at. The product's redirect to the client is what the suite's listener received. */
+  decide(decision: OwnerDecision, arrivedBefore: number): Promise<{ readonly outcome: OwnerOutcome; readonly arrival?: URLSearchParams }> {
+    const next = this.queue.then(async () => {
+      const outcome = await this.playOwnerOn(undefined, decision, arrivedBefore);
+      return { outcome, ...(this.arrivalLog.length > arrivedBefore && { arrival: this.arrivalLog[this.arrivalLog.length - 1] as URLSearchParams }) };
+    });
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async playOwnerOn(startUrl: string | undefined, decision: OwnerDecision | "none", arrivedBefore: number): Promise<OwnerOutcome> {
+    const owner = this.run.parameters.identities?.owner;
+    return playOwner({
+      decision,
+      page: await this.page(),
+      returned: () => this.arrivalLog.length > arrivedBefore,
+      script: this.run.parameters.pages ?? [],
+      secrets: this.run.secrets,
+      ...(startUrl !== undefined && { startUrl }),
+      values: {
+        ...this.run.bases,
+        "actor.login": owner?.login ?? "",
+        "actor.secret": secretOf(owner?.secret, this.run.secrets) ?? "",
+      },
+    });
+  }
+
+  /** What the product last sent the owner back to the client with, as the suite's listener received it. */
+  lastArrival(): URLSearchParams | undefined {
+    return this.arrivalLog.at(-1);
+  }
+
+  /** The OAuth error the product's page is showing in the browser, when it shows one (see `refusalShown`). */
+  async shownRefusal(): Promise<Record<string, unknown> | undefined> {
+    return this.refusalShown();
   }
 
   /** Get one grant by ordinary authorization: the owner approves on the product's own pages. */

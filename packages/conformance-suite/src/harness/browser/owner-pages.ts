@@ -37,6 +37,8 @@ export interface PageCapture {
 export type OwnerOutcome =
   /** The product sent the owner back to the address the client registered. */
   | { readonly kind: "returned"; readonly captures: readonly PageCapture[] }
+  /** Only with `decision: "none"`: the owner is on the page that asks for the decision, and nothing was decided. */
+  | { readonly kind: "awaiting-decision"; readonly captures: readonly PageCapture[]; readonly url: string }
   /** No page in the script matched, or the page stayed put after its tasks: the product's page did not take the decision. */
   | { readonly kind: "stuck"; readonly captures: readonly PageCapture[]; readonly url: string; readonly reason: string };
 
@@ -120,19 +122,23 @@ async function said(page: BrowserPage): Promise<string> {
  * client's address (`returned()` becomes true) or the pages stop making progress.
  */
 export async function playOwner(options: {
-  readonly decision: OwnerDecision;
+  /** `none`: sign in and open the review, then stop before the decision. */
+  readonly decision: OwnerDecision | "none";
   readonly page: BrowserPage;
   readonly returned: () => boolean;
   readonly script: BrowserScript;
   readonly secrets: Readonly<Record<string, string>>;
-  readonly startUrl: string;
+  /** Where the owner starts; absent: carry on from the page the browser is on. */
+  readonly startUrl?: string;
   /** Case values a task may name: `actor.login`, `actor.secret`, and the addresses the task `match` patterns use. */
   readonly values: Readonly<Record<string, string>>;
 }): Promise<OwnerOutcome> {
   const { decision, page, returned, script, secrets, startUrl, values } = options;
   const captures: PageCapture[] = [];
   const ran = new Map<string, number>();
-  await page.navigate(startUrl);
+  if (startUrl !== undefined) {
+    await page.navigate(startUrl);
+  }
   for (let step = 0; step < MAX_TASKS; step++) {
     if (returned()) {
       return { kind: "returned", captures };
@@ -147,10 +153,13 @@ export async function playOwner(options: {
         reason: `No page of the browser script matches the page the owner is on.${await said(page)}`,
       };
     }
-    const task = ["sign-in", "show", decision]
+    const task = (decision === "none" ? ["sign-in", "show"] : ["sign-in", "show", decision])
       .map((name) => here.find((candidate) => candidate.task === name))
       .find((candidate) => candidate !== undefined && (ran.get(`${url}\n${candidate.task}`) ?? 0) === 0);
     if (!task) {
+      if (decision === "none") {
+        return { kind: "awaiting-decision", captures, url };
+      }
       return { kind: "stuck", captures, url, reason: "Every task for this page ran and the page did not move on." };
     }
     ran.set(`${url}\n${task.task}`, 1);

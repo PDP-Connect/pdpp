@@ -43,6 +43,7 @@ import { CaseStop, stop } from "../harness/case-stop.ts";
 import { frozenWindowMatches, hasFrozenWindow, returnedGrantStreams } from "../harness/grant-readback.ts";
 import { request } from "../harness/http.ts";
 import { ProductAnswer } from "../harness/product-answer.ts";
+import { authorizationFamilyFromKit, suiteBuildsAuthorizationFamily } from "../harness/families/authorization-from-kit.ts";
 import { AuthorizationJourney } from "../harness/journey/authorization-journey.ts";
 import type { KitRun } from "../harness/kit/kit-config.ts";
 import { resourceFamilyFromReads, suiteBuildsResourceFamily } from "../harness/resource-family-reads.ts";
@@ -241,6 +242,18 @@ export class HttpTargetAdapter implements TargetAdapter {
     }
     if (!reachable) {
       throw new Error(`Target ${this.targetId} at ${this.baseUrl} did not answer an HTTP probe.`);
+    }
+    if (suiteBuildsAuthorizationFamily() && this.roles.includes("authorization-server") && this.config.kit) {
+      // A journey that cannot open (no registered client, unreachable metadata) leaves the family out: the cases then
+      // stop on the missing family with the product's own answer, never on a verdict the suite did not observe.
+      try {
+        this.journey ??= AuthorizationJourney.open(this.config.kit);
+        const journey = await this.journey;
+        this.families = { ...this.families, authorization: authorizationFamilyFromKit({ journey, metadataUrl: journey.metadataUrl() }) };
+      } catch (error) {
+        process.stderr.write(`authorization family not built: ${error instanceof Error ? error.message : String(error)}\n`);
+        this.journey = undefined;
+      }
     }
     if (buildResources && this.queryBase && isQueryBasePath(this.queryBase)) {
       const queryBase = new URL(this.queryBase, this.baseUrl).href.replace(/\/$/u, "");
