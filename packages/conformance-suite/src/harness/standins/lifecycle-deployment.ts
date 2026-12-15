@@ -1674,6 +1674,10 @@ export function createLifecycleDeployment(
           grant.currentRefresh = refreshToken;
           grant.familyAccess = [...(grant.familyAccess ?? []), accessToken];
           refreshOwners.set(refreshToken, grant.grantId);
+          // Superseding the presented token is a recorded event (Core 2742). A history restored from before it is behind
+          // the acknowledged events, so current() fails closed and the superseded token cannot redeem again.
+          sequence += 1;
+          acknowledged = sequence;
           return { status: 200, accessToken, refreshToken };
         },
         async captureMain() {
