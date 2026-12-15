@@ -43,11 +43,14 @@ export interface CaseChannel {
 
 class ChannelError extends Error {
   readonly status: number;
-  constructor(status: number, message: string) {
-    super(message);
+  constructor(status: number, message: string, options?: { readonly cause?: unknown }) {
+    super(message, options);
     this.status = status;
   }
 }
+
+/** A run control that refused: 409 with the run's own words, keeping the refusal as the cause. */
+const refusedBy = (error: unknown): ChannelError => new ChannelError(409, (error as Error).message, { cause: error });
 
 /** Does anything answer HTTP at `url` now? A refused or timed-out connection is no. */
 export async function answers(url: string): Promise<{ readonly up: boolean; readonly date?: number }> {
@@ -158,7 +161,7 @@ export async function openCaseChannel(context: ChannelContext, dir: string): Pro
         moved = await context.clock(advance === undefined ? "set-back" : "advance", amount as number);
       } catch (error) {
         refusal ??= (error as Error).message;
-        throw new ChannelError(409, (error as Error).message);
+        throw refusedBy(error);
       }
       if (moved === "not-offered") {
         throw new ChannelError(409, "the launcher offers no `clock` verb");

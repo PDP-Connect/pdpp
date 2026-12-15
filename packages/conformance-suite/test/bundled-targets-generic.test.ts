@@ -8,7 +8,8 @@ import { test } from "node:test";
 const BUNDLED_TARGET_IMPORT = /^import .* from "\.\/targets\/(?<file>[^"]+)";$/gmu;
 
 // A product keeps its target in its own repository (docs/targets/README.md). The suite bundles only its
-// self-test (its server side, and its reference client with the seeded-fault twin) and the generic HTTP target;
+// self-test (its server side, and its reference client with the seeded-fault twin) and the generic HTTP target (with
+// kit-target.ts, which builds it from a version 3 kit);
 // anything else here is a product target that has not moved out.
 test("the CLI registers only the bundled self-test and the generic HTTP target", () => {
   const cli = readFileSync(new URL("../src/cli.ts", import.meta.url), "utf8");
@@ -22,6 +23,8 @@ test("the bundled target modules and inputs are the generic ones", () => {
   const names = (folder: string) => readdirSync(new URL(folder, import.meta.url)).sort((a, b) => a.localeCompare(b));
   assert.deepEqual(names("../src/targets/"), [
     "http-target.ts",
+    // The generic HTTP target built from a version 3 kit when the run is given no --target; it names no product.
+    "kit-target.ts",
     "reference-client",
     "self-test-adapter.ts",
     "self-test-client-fault-table.ts",

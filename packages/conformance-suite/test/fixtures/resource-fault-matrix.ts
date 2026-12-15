@@ -232,7 +232,8 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
     ["8.L2368a/direct-blob-replies-name-known-byte-length", "A direct HTTP 200 HEAD response for the same blob"],
   ],
   "RS-14": [
-    ["RS-20d/owner-tombstones-say-why", "A current owner query declaring a range over created_at"],
+    // The stripped owner metadata declares no range filter, so no owner query can drop a record (resource-family-sync.ts).
+    ["RS-20d/owner-tombstones-say-why", "The owner stream metadata declares no range filter"],
     // The stripped owner metadata publishes no views, so RS-10 has no valid view to name beside the unknown one.
     ["RS-10/unknown-parameters-and-shapes-rejected", "The views the stream publishes in its owner metadata"],
   ],
@@ -245,6 +246,8 @@ const MISSING_BY_FAULT: Readonly<Partial<Record<ResourceFault, readonly (readonl
     ["8.L2345c/owner-delete-obeys-instance-selector", "A record in the single-instance owner stream"],
     ["RS-23a/instance-handles-on-records-and-reads", "An independent owner read with the shared key"],
     ["RS-20d/owner-tombstones-say-why", "The owner instance handle of a stored record for the range probe"],
+    // The refused owner list gives RS-10 no row to read singly with expand[].
+    ["RS-10/unknown-parameters-and-shapes-rejected", "An owner list row to read singly with expand[]"],
   ],
   // Null-filled withheld members make the owner `fields=title` control look unprojected.
   "RS-26a": [["8.L2416a/owner-current-field-error", "omits a field the unprojected read carries"]],

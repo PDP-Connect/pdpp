@@ -59,6 +59,9 @@ const reasonsOf = (outDir: string): string[] =>
     (row.reasons ?? []).map((reason) => reason.text ?? "")
   );
 const verdictOf = (rows: readonly Row[], id: string) => rows.find((row) => row.role === "resource-server" && row.id === id)?.verdict;
+/** On a failure, what the run said about the record and the reasons it published, so a CI log shows why. */
+const whyOf = (outDir: string, id: string) =>
+  JSON.stringify({ row: rowsOf(outDir).find((row) => row.id === id), reasons: [...new Set(reasonsOf(outDir))].slice(0, 12) }).slice(0, 3000);
 
 test("a /3 kit with no --target runs against the suite's own target and gets decided records", async () => {
   const result = await runCaptured(standInKit(), suiteExecutor({ extraArgs: [] }), TIMEOUT);
@@ -68,7 +71,7 @@ test("a /3 kit with no --target runs against the suite's own target and gets dec
   assert.ok(rows.some((row) => row.verdict === "pass"));
   assert.ok(rows.some((row) => row.verdict === "fail"));
   // Its owner reads were made with the credential the instance wrote to $PDPP_ENV_FILE, so this duty was decided.
-  assert.equal(verdictOf(rows, "RS-11a"), "fail");
+  assert.equal(verdictOf(rows, "RS-11a"), "fail", whyOf(result.outDir, "RS-11a"));
   assert.equal(result.exit, 1);
 });
 
@@ -79,7 +82,7 @@ test("a /3 kit missing a required route gets the not-run reason intake names", a
   const result = await runCaptured(product, suiteExecutor({ extraArgs: [] }), TIMEOUT);
   assert.equal(result.manifest.status, "complete", JSON.stringify(result.manifest.notes));
   const rows = rowsOf(result.outDir);
-  assert.ok(reasonsOf(result.outDir).some((reason) => /ingest route/u.test(reason)), "a record names the missing ingest route");
+  assert.ok(reasonsOf(result.outDir).some((reason) => /ingest route/u.test(reason)), `a record names the missing ingest route: ${whyOf(result.outDir, "RS-11a")}`);
   assert.equal(verdictOf(rows, "RS-11a"), "not-run");
 });
 
@@ -87,7 +90,7 @@ test("a wrong value in the env file is what the suite sends: the owner's reads a
   const result = await runCaptured(standInKit({ flags: ["--wrong-owner-token"] }), suiteExecutor({ extraArgs: [] }), TIMEOUT);
   assert.equal(result.manifest.status, "complete", JSON.stringify(result.manifest.notes));
   const rows = rowsOf(result.outDir);
-  assert.ok(reasonsOf(result.outDir).some((reason) => /credential or session was refused/u.test(reason)));
+  assert.ok(reasonsOf(result.outDir).some((reason) => /credential or session was refused/u.test(reason)), whyOf(result.outDir, "RS-11a"));
   assert.equal(verdictOf(rows, "RS-11a"), "not-run");
 });
 

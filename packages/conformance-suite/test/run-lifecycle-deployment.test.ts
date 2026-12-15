@@ -21,10 +21,19 @@ function recordingChannel(): { readonly calls: string[]; readonly channel: CaseC
   const calls: string[] = [];
   const channel: CaseChannelClient = {
     abilities: async () => ALL,
-    crash: async () => (calls.push("crash"), { killed: 1 }),
+    crash: async () => {
+      calls.push("crash");
+      return { killed: 1 };
+    },
     startAgain: async (configuration) => void calls.push(`start ${JSON.stringify(configuration)}`),
-    stopProduct: async () => (calls.push("stop"), { clean: true }),
-    saveState: async () => (calls.push("save"), "state-1"),
+    stopProduct: async () => {
+      calls.push("stop");
+      return { clean: true };
+    },
+    saveState: async () => {
+      calls.push("save");
+      return "state-1";
+    },
     restoreState: async (handle) => void calls.push(`restore ${handle}`),
     operatorEvents: async () => "",
     moveClock: async (move) => void calls.push(`clock ${JSON.stringify(move)}`),
