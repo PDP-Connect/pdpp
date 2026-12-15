@@ -705,6 +705,16 @@ percent-encoded.
 | `{sessionId}`, `{decision}`, `{reviewDigest?}`, `{ownerChoices?}`, `{ownerChoicesJson?}`, `{ownerExpiresAt?}`, `{ownerLanguage?}`, `{grantVersion?}` | the owner's review and decision in the `api-approval` flow (section 6.8) |
 | `{code}`, `{codeVerifier}`, `{instanceId}`, `{requestUri}` | the code exchange, the instance a mint or registration names, the pushed request's reference |
 
+For the route-only client **session** executor, the granted-read and ungranted-read smoke cases use the
+authorization server advertised by the resource peer's protected-resource metadata. In these cases
+`{issuer}` names that issuer and `{source}` is the resource peer's canonical source ID; `{sourceAlias}`
+is only a product alias. The separate AS peer, its different source ID and the issuer for the read are
+recorded in `executor/session-peers.json`. The RS accepts its own issuer's tokens, not the separate AS fixture's;
+the bearer challenge identifies the expected issuer. A single public registration in `peers.registrations`
+binds its exact client ID and callback URIs to the current checked app listener. No confidential or multi-client
+session run is implied by this smoke path. Case values with no binding in the current step are refused before
+sending a request; an unsupported placeholder is not sent as its literal spelling.
+
 Each case value may appear only where its step needs it. Intake refuses any other place, so a secret or a decision
 cannot be put where it leaks or tells the product which case runs:
 

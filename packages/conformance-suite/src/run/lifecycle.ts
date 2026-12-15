@@ -906,7 +906,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   let rows: readonly RecordRow[] = [];
   let unmatched: string[] = [];
   if (result) {
-    const empty = result.rows.length === 0;
+    const empty = result.rows.length === 0 && !result.controls?.length;
     const rowProblem = empty ? undefined : (rowsProblem(result.rows) ?? catalogueProblem(result.rows));
     const problem = result.failed ?? (empty ? "the executor decided no record, so there is nothing to report as a pass" : rowProblem);
     if (problem) {
@@ -919,7 +919,8 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
       // An id given as `--cases` takes it (`legacy:<case>`, `family:<case>`) matches the case it names (flip:runtool).
       unmatched = options.select.filter((id) => !(decided.has(id) || decided.has(id.replace(/^(legacy|family):/u, ""))));
       const derived = rows.some((row) => row.verdict === "fail") ? 1 : rows.some((row) => row.verdict !== "pass") ? 2 : 0;
-      exit = Math.max(result.exit, derived, unmatched.length > 0 ? 2 : 0);
+      const failedControl = result.controls?.some((control) => control.outcome === "fail");
+      exit = failedControl && result.exit <= 2 ? 1 : Math.max(result.exit, derived, unmatched.length > 0 || rows.length === 0 ? 2 : 0);
       if (unmatched.length > 0) {
         notes.push(`--select named ${unmatched.join(", ")}, which no record or case matched: the run is incomplete`);
       }
@@ -927,7 +928,7 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
         manifest.verified = result.verified;
       }
     }
-    folder.putJson("records.json", recordsDocument(rows));
+    folder.putJson("records.json", recordsDocument(rows, result.controls));
     notes.push(...result.notes);
   }
 
@@ -974,10 +975,10 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
     // An action counts as not offered only when this run can show it.
     const seen = coverage(rows, new Set([...unofferedActions.absent, ...unofferedActions.exit3, ...unofferedActions.declared]), unmatched, CATALOGUE_SIZE);
     manifest.coverage = { ...seen, unofferedActions };
-    if (rows.length < CATALOGUE_SIZE) {
-      notes.push(`this run decided ${rows.length} of the ${CATALOGUE_SIZE} records of the suite's catalogue: it is a slice, and says nothing about the rest`);
+    if (seen.decidedRecords < CATALOGUE_SIZE) {
+      notes.push(`this run decided ${seen.decidedRecords} of the ${CATALOGUE_SIZE} records of the suite's catalogue: it is a slice, and says nothing about the rest`);
     }
-    if (options.acceptUnoffered && exit === 2 && seen.everyOfferedRecordRan && status === "complete") {
+    if (options.acceptUnoffered && exit === 2 && seen.everyOfferedRecordRan && status === "complete" && !result.controls?.some((control) => control.outcome !== "pass")) {
       exit = 0;
       manifest.exit = 0;
       notes.push("exit 0 because --accept-unoffered: every record that was not run needs an action the kit does not offer");
@@ -1028,8 +1029,15 @@ async function runWith(options: RunOptions, redact: Redactor): Promise<number> {
   // One line for the person who ran it: the outcome, without opening the folder.
   const counts = countVerdicts(rows);
   const others = Object.entries(counts).filter(([verdict]) => !["pass", "fail", "not-run"].includes(verdict)).map(([verdict, n]) => `, ${verdict} ${n}`);
+  const decidedRecords = (counts.pass ?? 0) + (counts.fail ?? 0);
+  const controls = result?.controls?.filter((control) => control.outcome !== "pass") ?? [];
+  const controlSummary = controls.length ? `; nonpassing controls: ${controls.map((control) => `${control.id}=${control.outcome}`).join(", ")}` : "";
+  const clientRows = rows.filter((row) => row.role === "client");
+  const clientKitHint = contract.contractVersion === 3 && options.executor.name === "suite" && clientRows.length > 0 && clientRows.every((row) => row.verdict === "not-run")
+    ? "; for a route-only /3 client kit use --executor session for the supported smoke cases (see the client-kit quickstart)"
+    : "";
   say(
-    `run ${String(manifest.status)}: decided ${rows.length} of ${CATALOGUE_SIZE} records (pass ${counts.pass ?? 0}, fail ${counts.fail ?? 0}, not-run ${counts["not-run"] ?? 0}${others.join("")}); exit ${exit}; result folder ${outDir}\n`
+    `run ${String(manifest.status)}: decided ${decidedRecords} of ${CATALOGUE_SIZE} records (pass ${counts.pass ?? 0}, fail ${counts.fail ?? 0}, not-run ${counts["not-run"] ?? 0}${others.join("")})${controlSummary}; exit ${exit}; result folder ${outDir}${clientKitHint}\n`
   );
   return exit;
 }

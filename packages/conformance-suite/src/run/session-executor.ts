@@ -9,13 +9,14 @@
 // are decided by the in-process client target; moving them behind these routes is not done (docs/client-reference-target.md,
 // "What the contract lacks").
 
-import { type ClientFixture, startClientFixture } from "../harness/client-adapter.ts";
-import { type IssuerFixture, startIssuerFixture } from "../harness/client-issuer.ts";
-import { details, grant, ROW, STREAM } from "../tests/client-records.ts";
+import { type CoreClientFixture, startClientFixture } from "../harness/client-adapter.ts";
+import { type IssuerFixture, SHARED_SOURCE_ID, startIssuerFixture, useLiveIssuer } from "../harness/client-issuer.ts";
+import { details, grant, INSTANCE, ROW, SOURCE, STREAM } from "../tests/client-records.ts";
 import { type ExecContext, type Executor, type ExecResult, type InstanceView, wanted } from "./executor.ts";
 import { fill, type Values } from "./fill.ts";
 import { guardedFetch, keepReturns, originOf } from "./origin.ts";
-import type { RecordRow } from "./result-folder.ts";
+import type { ControlOutcome, RecordRow } from "./result-folder.ts";
+import { fillSessionRoute, sessionCaseValues, sessionRegistration } from "./session-values.ts";
 
 const UNGRANTED = "other_stream";
 const CALL_TIMEOUT_MS = 30_000;
@@ -76,12 +77,16 @@ export class Session {
   /** The origins a request may go to: the instance's own listeners and the suite's peers. Nothing a product says adds to them. */
   private readonly allowed: string[];
 
-  constructor(context: ExecContext, instance: InstanceView) {
+  constructor(context: ExecContext, instance: InstanceView, peers?: Peers) {
     this.values = { ...instance.values };
     this.listeners = Object.entries(instance.values)
       .filter(([name]) => name.startsWith("PDPP_PORT_"))
       .map(([, port]) => `http://127.0.0.1:${String(port)}`);
-    this.allowed = [...this.listeners, ...Object.values(context.peerEnv).map((url) => originOf(url))];
+    const peerEnv = peers ? {
+      PDPP_PEER_AUTHORIZATION_SERVER_URL: peers.authorizationServer.url,
+      PDPP_PEER_RESOURCE_SERVER_URL: peers.resourceServer.url,
+    } : context.peerEnv;
+    this.allowed = [...this.listeners, ...Object.values(peerEnv).map((url) => originOf(url))];
     this.secretValues = Object.values(instance.env).filter((value) => typeof value === "string" && value.length > 0);
     this.routes = (context.parameters.routes ?? {}) as Record<string, Route>;
     const identity = (context.parameters.identities as { appUser?: { login?: string; secret?: string } } | undefined)?.appUser;
@@ -94,8 +99,9 @@ export class Session {
     this.values["actor.login"] = this.values["appUser.login"];
     this.values["actor.secret"] = this.values["appUser.secret"];
     const alias = Object.values((context.parameters.sourceAliases ?? {}) as Record<string, string>)[0];
-    this.values.sourceAlias = alias ?? "";
-    this.values.streams = [STREAM];
+    Object.assign(this.values, sessionCaseValues(peerEnv, {
+      source: SOURCE, sourceAlias: alias ?? SOURCE, stream: STREAM, instance: INSTANCE,
+    }));
   }
 
   async call(name: string, extra: Values = {}): Promise<{ readonly body: unknown; readonly status: number }> {
@@ -104,8 +110,8 @@ export class Session {
       throw new Error(`parameters.json binds no route ${name}`);
     }
     Object.assign(this.values, extra);
-    const url = String(fill(route.url, this.values));
-    const body = route.body ? fill(route.body, this.values) : undefined;
+    const url = String(fillSessionRoute(name, route.url, this.values));
+    const body = route.body ? fillSessionRoute(name, route.body, this.values) : undefined;
     const origin = originOf(url);
     // A credential goes to the product it belongs to, never to a stand-in or an address the contract did not name for it.
     if (body && !this.listeners.includes(origin) && this.secretValues.some((value) => JSON.stringify(body).includes(JSON.stringify(value).slice(1, -1)))) {
@@ -141,7 +147,7 @@ export class Session {
 
 interface Peers {
   readonly authorizationServer: IssuerFixture;
-  readonly resourceServer: ClientFixture;
+  readonly resourceServer: CoreClientFixture;
 }
 
 const row = (id: string, verdict: string, reasons: string[], cases: string[]): RecordRow => ({ role: "client", id, verdict, reasons, cases });
@@ -193,7 +199,7 @@ export function sessionExecutor(): Executor {
         throw new Error("the peers were not started");
       }
       const rows: RecordRow[] = [];
-      const cases: { id: string; outcome: string; detail?: string }[] = [];
+      const cases: ControlOutcome[] = [];
       const decided: string[] = [];
       const notes: string[] = [];
       // Each product instance has its own peers: read them after every reset.
@@ -207,7 +213,26 @@ export function sessionExecutor(): Executor {
         // Each case starts from an empty product.
         const instance = first ? context.instance() : await context.reset();
         first = false;
-        return new Session(context, instance);
+        const currentPeers = peers;
+        if (!currentPeers) throw new Error("the session peers were not restarted");
+        const registration = sessionRegistration(context.parameters.peers, instance.values);
+        if (registration) {
+          currentPeers.resourceServer.registerSessionClient(registration);
+          const issuer = useLiveIssuer(currentPeers.authorizationServer.url, {
+            registration,
+            source: {
+              id: SHARED_SOURCE_ID, kind: "connector", version: "1",
+              streams: [{ name: STREAM, fields: ["id", "title"], requiredFields: ["id"], instanceIds: ["a"] }],
+            },
+          });
+          if (!issuer) throw new Error("the session authorization peer was not available for registration");
+        }
+        context.put("session-peers.json", `${JSON.stringify({
+          readAuthorizationIssuer: currentPeers.resourceServer.url,
+          resourceServer: { url: currentPeers.resourceServer.url, sourceId: SOURCE },
+          authorizationServer: { url: currentPeers.authorizationServer.url, sourceId: SHARED_SOURCE_ID },
+        }, null, 2)}\n`);
+        return new Session(context, instance, currentPeers);
       };
 
       if (wanted(GRANTED_CASE, context.select, context.skip)) {
@@ -246,9 +271,9 @@ export function sessionExecutor(): Executor {
         }
       }
       context.put("session-cases.json", `${JSON.stringify(cases, null, 2)}\n`);
-      const failed = rows.some((entry) => entry.verdict === "fail");
-      const incomplete = rows.some((entry) => entry.verdict !== "pass" && entry.verdict !== "fail");
-      return { rows, notes, decided, exit: failed ? 1 : incomplete ? 2 : 0 };
+      const failed = rows.some((entry) => entry.verdict === "fail") || cases.some((entry) => entry.outcome === "fail");
+      const incomplete = rows.some((entry) => entry.verdict !== "pass" && entry.verdict !== "fail") || cases.some((entry) => entry.outcome === "error");
+      return { rows, notes, decided, controls: cases, exit: failed ? 1 : incomplete ? 2 : 0 };
     },
   };
 }

@@ -19,6 +19,7 @@ import {
   object,
   validDataAccessDetail,
 } from "./client-selection.ts";
+import { fixtureSourceDescription } from "./fixture-diagnostics.ts";
 
 import { FIXTURE_AS_PATHS } from "./evidence-routes.ts";
 import type { StandInProcessing } from "./standins/processing-lifecycle.ts";
@@ -146,6 +147,7 @@ export function createFixtureAuthorization(
   }
 ) {
   validateCallback(registration?.redirectUri);
+  for (const uri of registration?.redirectUris ?? []) validateCallback(uri);
   const client = clientCredentials(registration);
   const clientId = client.id;
   let sources = structuredClone(options.sources ?? DEFAULT_SOURCES);
@@ -231,28 +233,33 @@ export function createFixtureAuthorization(
     };
   }
 
-  function prepareAuthorization(params: URLSearchParams): { prepared: PreparedDetails } | { error: string } {
+  function prepareAuthorization(params: URLSearchParams): { prepared: PreparedDetails } | (Record<string, string> & { error: string }) {
     if (params.get("response_type") !== "code") {
-      return { error: "unsupported_response_type" };
+      return { error: "unsupported_response_type", error_description: "response_type must be code" };
     }
     if (params.get("code_challenge_method") !== "S256" || !PKCE_CHALLENGE.test(params.get("code_challenge") ?? "")) {
-      return { error: "invalid_request" };
+      return { error: "invalid_request", error_description: "code_challenge_method must be S256 and code_challenge must be a valid S256 challenge" };
     }
     const prepared = prepare(params);
-    return prepared ? { prepared } : { error: "invalid_authorization_details" };
+    return prepared
+      ? { prepared }
+      : { error: "invalid_authorization_details", error_description: fixtureSourceDescription(sources) };
   }
 
-  function push(params: URLSearchParams, redirectUri: string, response: ServerResponse, header?: string) {
-    if (
-      repeats(params) ||
-      params.has("request_uri") ||
-      params.has("request") ||
-      params.get("redirect_uri") !== redirectUri
-    ) {
-      oauthJson(response, 400, { error: "invalid_request" });
+  function push(params: URLSearchParams, redirectUris: readonly string[], response: ServerResponse, header?: string) {
+    if (repeats(params) || params.has("request_uri") || params.has("request")) {
+      oauthJson(response, 400, { error: "invalid_request", error_description: "PAR requires single-valued fields and must not include request or request_uri" });
+      return;
+    }
+    if (!redirectUris.includes(params.get("redirect_uri") ?? "")) {
+      oauthJson(response, 400, { error: "invalid_request", error_description: `redirect_uri must match a registered callback: ${redirectUris.join(", ")}` });
       return;
     }
     if (!client.authenticate(params, header)) {
+      if (registration?.redirectUris) {
+        oauthJson(response, 400, { error: "invalid_client", error_description: `client_id must match the registered client: ${clientId}` });
+        return;
+      }
       invalidClient(response, header);
       return;
     }
@@ -273,13 +280,16 @@ export function createFixtureAuthorization(
     return pending && pending.expiresAt > clock() ? pending.params : undefined;
   }
 
-  function authorization(incoming: URLSearchParams, redirectUri: string, response: ServerResponse) {
+  function authorization(incoming: URLSearchParams, redirectUris: readonly string[], response: ServerResponse) {
     if (repeats(incoming) || incoming.has("request")) {
       oauthJson(response, 400, { error: "invalid_request" });
       return;
     }
     if (incoming.get("client_id") !== clientId) {
-      oauthJson(response, 400, { error: "invalid_client" });
+      oauthJson(response, 400, {
+        error: "invalid_client",
+        ...(registration?.redirectUris && { error_description: `client_id must match the registered client: ${clientId}` }),
+      });
       return;
     }
     const uri = incoming.get("request_uri");
@@ -288,8 +298,9 @@ export function createFixtureAuthorization(
       oauthJson(response, 400, { error: "invalid_request_uri" });
       return;
     }
-    if (params.get("redirect_uri") !== redirectUri) {
-      oauthJson(response, 400, { error: "invalid_request" });
+    const redirectUri = params.get("redirect_uri");
+    if (redirectUri === null || !redirectUris.includes(redirectUri)) {
+      oauthJson(response, 400, { error: "invalid_request", error_description: `redirect_uri must match a registered callback: ${redirectUris.join(", ")}` });
       return;
     }
     const result = prepareAuthorization(params);
@@ -464,13 +475,13 @@ export function createFixtureAuthorization(
     response: ServerResponse,
     authentication?: string
   ) {
-    const redirectUri = registration?.redirectUri ?? `${url.origin}/callback`;
+    const redirectUris = registration?.redirectUris ?? [registration?.redirectUri ?? `${url.origin}/callback`];
     if (url.pathname === FIXTURE_AS_PATHS.metadata && ["GET", "HEAD"].includes(method)) {
       metadata(url.origin, response);
       return {};
     }
     if (method === "GET" && url.pathname === FIXTURE_AS_PATHS.authorization) {
-      authorization(url.searchParams, redirectUri, response);
+      authorization(url.searchParams, redirectUris, response);
       return {};
     }
     const endpoint = url.pathname;
@@ -496,9 +507,9 @@ export function createFixtureAuthorization(
       return {};
     }
     if (endpoint === FIXTURE_AS_PATHS.par) {
-      return { pushedRequestUri: push(form, redirectUri, response, authentication) };
+      return { pushedRequestUri: push(form, redirectUris, response, authentication) };
     }
-    authorization(form, redirectUri, response);
+    authorization(form, redirectUris, response);
     return {};
   }
 

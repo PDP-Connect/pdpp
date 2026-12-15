@@ -330,6 +330,8 @@ export interface ClientFixtureFault {
 }
 
 export interface CoreClientFixture extends ClientFixture {
+  /** Install the session kit's exact registration before any authorization is issued. */
+  readonly registerSessionClient: (client: ClientFixtureRegistration) => void;
   /** Return an override for a recorded exchange, or leave it to the peer. */
   readonly configureFault: (
     fault?: (request: ClientRequest) => ClientFixtureFault | undefined | Promise<ClientFixtureFault | undefined>
@@ -1061,7 +1063,9 @@ async function startFixture(
     }
     options.onTokenIssued?.(issued);
   };
-  const authorize = createFixtureAuthorization(registration, { ...options, clock, onTokenIssued });
+  const makeAuthorization = (client?: ClientFixtureRegistration) => createFixtureAuthorization(client, { ...options, clock, onTokenIssued });
+  let authorize = makeAuthorization(registration);
+  let sessionRegistered = false;
   const { ownerHistory, secondLifecycleClient } = options;
   const secondAuthorization = secondLifecycleClient
     ? createFixtureAuthorization(
@@ -1541,9 +1545,16 @@ async function startFixture(
       scriptedReads = true;
       respondedWithExpiry = false;
     },
-    configureAuthorizationServer: authorize.configureMetadata,
-    configureSourceKind: authorize.configureSourceKind,
-    configureOwner: authorize.configureOwner,
+    registerSessionClient: (client) => {
+      if (registration || sessionRegistered || ownerHistory || secondAuthorization || observedTokenIssuance.size || authorize.issuedAuthorizations().length) {
+        throw new Error("a session registration requires an unused fixture without another client registration");
+      }
+      authorize = makeAuthorization(client);
+      sessionRegistered = true;
+    },
+    configureAuthorizationServer: (metadata) => authorize.configureMetadata(metadata),
+    configureSourceKind: (kind) => authorize.configureSourceKind(kind),
+    configureOwner: (choice) => authorize.configureOwner(choice),
     configureFault: (next) => {
       fault = next;
     },

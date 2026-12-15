@@ -21,6 +21,12 @@ export interface RecordRow {
   readonly verdict: string;
 }
 
+export interface ControlOutcome {
+  readonly id: string;
+  readonly outcome: "pass" | "fail" | "error";
+  readonly detail?: string;
+}
+
 export interface RunManifest {
   [key: string]: unknown;
   readonly format: typeof RUN_FORMAT;
@@ -38,9 +44,9 @@ export function countVerdicts(rows: readonly RecordRow[]): Record<string, number
 }
 
 /** The text of `records.json`: rows sorted by role and id, with the count of each verdict. */
-export function recordsDocument(rows: readonly RecordRow[]): unknown {
+export function recordsDocument(rows: readonly RecordRow[], controls: readonly ControlOutcome[] = []): unknown {
   const sorted = [...rows].sort((a, b) => `${a.role}\0${a.id}`.localeCompare(`${b.role}\0${b.id}`));
-  return { format: RECORDS_FORMAT, counts: countVerdicts(sorted), rows: sorted };
+  return { format: RECORDS_FORMAT, counts: countVerdicts(sorted), rows: sorted, ...(controls.length ? { controls } : {}) };
 }
 
 interface AssessmentRecord {
@@ -97,7 +103,7 @@ export function rowsProblem(rows: readonly RecordRow[]): string | undefined {
 }
 
 export interface Coverage {
-  /** How many records the suite's catalogue has, and how many of them this run has a row for. A run that decided fewer is a slice. */
+  /** Catalogue size and number of records with a conclusive pass/fail verdict. */
   readonly catalogueRecords: number;
   readonly decidedRecords: number;
   /** Not-run rows by the action the run could show the kit does not offer (`control:<name>` reason codes). */
@@ -152,7 +158,7 @@ export function coverage(
   const sound = !empty && selectedButUnmatched.length === 0 && uncovered === 0 && rows.length >= catalogueRecords;
   return {
     catalogueRecords,
-    decidedRecords: rows.length,
+    decidedRecords: rows.filter((row) => row.verdict === "pass" || row.verdict === "fail").length,
     empty,
     notRun: notRun.length,
     notRunForUnofferedAction: unoffered.length,

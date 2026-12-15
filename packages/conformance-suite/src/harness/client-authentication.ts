@@ -10,6 +10,7 @@ export interface ClientFixtureRegistration {
   /** Register a confidential client using OAuth client_secret_basic. */
   readonly clientSecret?: string;
   readonly redirectUri?: string;
+  readonly redirectUris?: readonly string[];
 }
 
 function secretDigest(secret: string) {
