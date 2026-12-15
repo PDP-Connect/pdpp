@@ -11,6 +11,7 @@ import { parseArgs } from "node:util";
 import { compareFolders, renderComparison } from "./compare.ts";
 import type { Executor } from "./executor.ts";
 import { cleanup, redactorFor } from "./fence.ts";
+import { collectExecutorFor } from "./flip-collect-executor.ts";
 import { readGroupFile, hintsFrom, NO_HINTS } from "./flip-runtool-group.ts";
 import { writeMeasure } from "./flip-runtool-measure.ts";
 import { runInstances } from "./flip-runtool-parallel.ts";
@@ -157,7 +158,9 @@ async function runCommand(argv: string[]): Promise<number> {
   }
   // With no --target, a version 3 kit runs against the suite's own target, built from what intake checked.
   const executor: Executor =
-    kind === "suite" ? suiteExecutor({ ...(values.target && { target: resolve(values.target) }), extraArgs: values["suite-arg"] ?? [] }) : sessionExecutor();
+    // flip:collect — a kit that claims only collection roles has no product to send cases to: the collect executor runs it.
+    collectExecutorFor({ declarationFile: resolve(declarationFile), executor: values.executor, target: values.target }) ??
+    (kind === "suite" ? suiteExecutor({ ...(values.target && { target: resolve(values.target) }), extraArgs: values["suite-arg"] ?? [] }) : sessionExecutor());
   const toMs = (value: string | undefined) => {
     const s = seconds(value);
     return s === undefined ? undefined : Math.round(s * 1000);
