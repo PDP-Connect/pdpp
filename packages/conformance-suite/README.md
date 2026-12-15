@@ -54,7 +54,8 @@ version named in the root `package.json` (`corepack enable` installs it). No acc
    It prints `exit 1`, and `records.json` shows `7.3-7` as `fail` with the reason `observed:ungranted-stream-requested`.
 
 4. Compare the two runs. They are two variants of the product, so the comparison needs `--allow-product-change`;
-   without it, compare names what differs and exits 2. It prints only the record that changed and exits 1:
+   without it, compare names what differs and exits 2. With it, it names the two differences it allowed, lists the one
+   record that changed (`REGRESSION client 7.3-7: pass -> fail`) and exits 1:
 
    ```sh
    node --import tsx src/cli.ts compare --allow-product-change ~/pdpp-run-clean ~/pdpp-run-twin
