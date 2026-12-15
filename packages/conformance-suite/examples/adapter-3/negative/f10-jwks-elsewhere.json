@@ -1,0 +1,177 @@
+{
+  "name": "f10-jwks-elsewhere",
+  "finding": "F10",
+  "trick": "A client registration whose keys live on an origin the kit chose.",
+  "expect": "schema",
+  "declaration": {
+    "contract": "pdpp-conformance-controls/3",
+    "kind": "declaration",
+    "schemaVersion": 3,
+    "coreRevision": "v0.1.0",
+    "product": {
+      "name": "example-client-app",
+      "version": "0.9.2",
+      "publisher": "Example Co"
+    },
+    "roles": ["client"],
+    "items": {
+      "processing-permissions": {
+        "answer": false,
+        "source": "https://docs.example.test/connect#permissions"
+      },
+      "confidential-clients": {
+        "answer": true,
+        "source": "https://docs.example.test/connect#clients"
+      },
+      "extension-profiles": {
+        "answer": false,
+        "source": "https://docs.example.test/connect#profiles"
+      },
+      "evidence-profiles": {
+        "answer": false,
+        "source": "https://docs.example.test/connect#evidence"
+      },
+      "multiple-http-contracts": {
+        "answer": false,
+        "source": "https://docs.example.test/connect#versions"
+      }
+    },
+    "notOffered": [
+      {
+        "action": "app-driver.sync",
+        "reason": "The app reads live on request and keeps no synced copy."
+      }
+    ],
+    "client": {
+      "requestedSelection": [
+        {
+          "source": "example-notes",
+          "streams": ["notes"]
+        }
+      ],
+      "source": "https://docs.example.test/connect#request"
+    }
+  },
+  "parameters": {
+    "contract": "pdpp-conformance-controls/3",
+    "kind": "parameters",
+    "schemaVersion": 3,
+    "subject": {
+      "id": "example-client-app",
+      "pins": {
+        "suite": "0000000000000000000000000000000000000001",
+        "product": "2222222222222222222222222222222222222222",
+        "components": {
+          "database": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      }
+    },
+    "instance": {
+      "kind": "throwaway"
+    },
+    "launcher": {
+      "command": ["./launch.mjs"],
+      "verbs": ["prepare", "up", "down", "release"],
+      "envNames": ["APP_TEST_SIGNIN_CODE", "APP_CLIENT_SECRET"]
+    },
+    "listeners": ["APP"],
+    "addresses": {
+      "app": "{listener.APP}",
+      "health": "{app}/api/health"
+    },
+    "peers": {
+      "needs": ["authorization-server", "resource-server"],
+      "registrations": [
+        {
+          "name": "client",
+          "clientId": "example-client-app",
+          "tokenEndpointAuthMethod": "client_secret_basic",
+          "secret": "${APP_CLIENT_SECRET}",
+          "redirectUris": ["{app}/api/connect/callback"]
+        },
+        {
+          "name": "client2",
+          "clientId": "example-client-app-public",
+          "redirectUris": ["{app}/api/connect/callback-public"],
+          "tokenEndpointAuthMethod": "private_key_jwt",
+          "jwksUri": "https://keys.example.test/jwks"
+        }
+      ]
+    },
+    "identities": {
+      "appUser": {
+        "signIn": "route",
+        "login": "dev@example.test",
+        "secret": "${APP_TEST_SIGNIN_CODE}",
+        "presentation": {
+          "kind": "cookie",
+          "name": "app_session"
+        }
+      }
+    },
+    "sourceAliases": {
+      "example-notes": "notes"
+    },
+    "routes": {
+      "signIn": {
+        "method": "POST",
+        "url": "{app}/api/auth/test-sign-in",
+        "as": "none",
+        "body": {
+          "email": "{actor.login}",
+          "code": "{actor.secret}"
+        },
+        "returns": {
+          "session": "$.session"
+        }
+      },
+      "appAuthorize": {
+        "method": "POST",
+        "url": "{app}/api/v1/connect/sessions",
+        "as": "appUser",
+        "body": {
+          "issuer": "{issuer}",
+          "source": "{sourceAlias}",
+          "streams": "{streams}"
+        },
+        "returns": {
+          "connectionId": "$.connection_id",
+          "authorizeUrl": "$.authorize_url"
+        }
+      },
+      "appRead": {
+        "method": "GET",
+        "url": "{app}/api/v1/connections/{connectionId}/records/{stream}",
+        "as": "appUser"
+      },
+      "appDisconnect": {
+        "method": "POST",
+        "url": "{app}/api/v1/connections/{connectionId}/disconnect",
+        "as": "appUser"
+      },
+      "appLifecycleQuery": {
+        "method": "POST",
+        "url": "{app}/api/v1/connections/{connectionId}/lifecycle-query",
+        "as": "appUser"
+      },
+      "appLifecycleReport": {
+        "method": "POST",
+        "url": "{app}/api/v1/connections/{connectionId}/lifecycle-report",
+        "as": "appUser"
+      }
+    },
+    "pages": [
+      {
+        "task": "app-show",
+        "match": "{app}/connections/*",
+        "commands": [["wait", "css", "[data-records]", 10]]
+      }
+    ],
+    "timings": {
+      "startSeconds": 180
+    },
+    "statements": {
+      "dir": "statements"
+    }
+  }
+}

@@ -100,7 +100,8 @@
           "multi-resource",
           "signed-blob-redirect",
           "owner-narrowing",
-          "declaration-retrieval"
+          "declaration-retrieval",
+          "freshness-metadata"
         ]
       },
       "additionalProperties": {
@@ -285,7 +286,7 @@
       }
     },
     "slotAction": {
-      "description": "A slot and one of its actions, joined by a dot. The closed list (51) is in docs/adapter-contract.md section 4.",
+      "description": "A slot and one of its actions, joined by a dot. The closed list (52) is in docs/adapter-contract.md section 4.",
       "enum": [
         "deployment.up",
         "identities.owner",
@@ -297,6 +298,7 @@
         "clients.client2",
         "clients.trust",
         "declare.submit",
+        "declare.withdraw",
         "declare.eligibility",
         "seed.ingest",
         "seed.delete",

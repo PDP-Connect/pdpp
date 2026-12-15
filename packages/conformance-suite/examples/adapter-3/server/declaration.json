@@ -95,6 +95,10 @@
     "declaration-retrieval": {
       "answer": true,
       "source": "repo:src/declarations/fetch.ts#L30"
+    },
+    "freshness-metadata": {
+      "answer": true,
+      "source": "repo:docs/api.md#L88"
     }
   },
   "limits": {

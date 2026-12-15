@@ -11,3 +11,7 @@ started). A served document shows only that the running pinned product produced 
 
 **Why.** These roles have no running service to observe; their duties are about what they publish. A digest pin makes
 the document under assessment exact, and the origin says how much the suite saw for itself.
+
+**What this does not cover.** The pins and `about` are the publisher's word unless an anchor ties them to a public tag
+or registry digest. A `published` document proves only that the address served those bytes. The result prints C2
+when no anchor exists.

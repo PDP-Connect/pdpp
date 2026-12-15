@@ -9,3 +9,7 @@ tenant, for example production in place of a test tenant; it is not evidence and
 
 **Why.** A hosted run cannot reset the service and shares it with other users. Without a mark, a redirect or a
 misconfigured address could send part of a run to a different environment with no trace in the report.
+
+**What this does not cover.** The tenant name and the mark value are chosen by the kit, so a product can echo the mark
+from the wrong tenant. The mark guards against an operator's mistake (threat (a)), not against forgery (threat (c)).
+The result therefore names the origins it tested rather than the tenant, and prints C4.

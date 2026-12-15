@@ -16,7 +16,7 @@
     "kind": "throwaway"
   },
   "launcher": {
-    "command": ["node", "launch.mjs"],
+    "command": ["./launch.mjs"],
     "verbs": ["prepare", "up", "down", "release"],
     "envNames": ["APP_TEST_SIGNIN_CODE", "APP_CLIENT_SECRET"]
   },

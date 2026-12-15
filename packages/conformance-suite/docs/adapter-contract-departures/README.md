@@ -21,6 +21,11 @@ on: the leader, what we do, and why. The programme owner approves each departure
 | D14 | [A client's display is judged from a capture of its own page](./D14-client-display.md) | OpenID RP tests: wire only, manual UI review |
 | D15 | [Suite-chosen lifetimes and separable test actors](./D15-lifetimes-and-actors.md) | Complement, OpenID: fixed users, real lifetimes |
 | D16 | [The awaited tester signal is signed](./D16-signed-tester-signal.md) | Inferno, OpenID: the tester's suite session |
+| D17 | [Kit code the operator runs](./D17-kit-code.md) | Complement: the suite starts the product's image; OpenID runs no vendor code |
+| D18 | [The suite's browser is confined](./D18-confined-browser.md) | OpenID: no limit on the origins a page loads from or sends to |
+| D19 | [Cases state the configuration they need](./D19-declared-configurations.md) | OpenID plan variants: copied in form; the list is ours |
+| D20 | [A result is quoted in one form, with its conditions](./D20-result-form.md) | OpenID, Kubernetes: what a result does not assert lives in certification terms |
+| D21 | [A consent decision must be the owner's act](./D21-owner-decision.md) | OpenID: the outcome of the consent page only |
 
 Not departures, although they look new:
 
@@ -32,3 +37,11 @@ Not departures, although they look new:
 - `notOffered` and required actions per role use the suite's existing words (`not-run`, `incomplete`), after
   Kubernetes: a claim cannot skip a required test.
 - Capability items each cite a Core line, as ISO 9646 PICS items derive from the standard. Checking the answers is D10.
+- Claims do not expire by time (contract H4). OpenID certifications are listed for the version certified and do not
+  expire; the implementer must update or revoke one "if any material information changes". The contract carries the
+  pins and run date for the same reason.
+- The per-case nonce and random case order. We found no leader that requires a test's name to reach the product, or
+  that requires a fixed order; OpenID and Complement both run tests as independent units. The nonce is for log
+  correlation only.
+- The threat split (contract section 2.1) copies OpenID and FIDO: the suite enforces what it can observe, and the
+  submitter answers for the rest. The conditions that state the rest in each result are D20.

@@ -10,3 +10,8 @@ procedure's answer with it (contract sections 4.11 and 6.7). The procedure's own
 
 **Why.** A profile's behaviour is its conformance, so the suite has to run it. Asking the code to judge itself would let
 a verifier that accepts everything pass. Changed inputs with a known answer make such a verifier fail.
+
+**What this does not cover.** The subject's digest must equal a pin the kit declares. Unless that pin is anchored
+outside the kit (a tag or registry digest), the code run is the publisher's word, and the result prints C2. The suite
+makes valid and changed inputs look the same (canonical serialisation, fresh random constants, fresh valid inputs).
+A procedure that recognises the suite's inputs by a feature the suite has not thought of is residual (threat (b)).

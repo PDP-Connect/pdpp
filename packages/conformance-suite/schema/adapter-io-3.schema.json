@@ -288,6 +288,329 @@
           "type": "string",
           "maxLength": 1024
         }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["operation", "outcome"],
+            "properties": {
+              "operation": {
+                "enum": ["attest", "acquire"]
+              },
+              "outcome": {
+                "const": "accept"
+              }
+            }
+          },
+          "then": {
+            "required": ["output"],
+            "properties": {
+              "output": {
+                "minProperties": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "configuration": {
+      "description": "What `up --config` passes: the typed values the cases sharing this instance need (contract section 4.1). Never a case id.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lifetimes": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "accessToken": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 86400
+            },
+            "refreshToken": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 86400
+            },
+            "authorizationCode": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 86400
+            },
+            "pendingRequest": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 86400
+            },
+            "grant": {
+              "type": "integer",
+              "minimum": 5,
+              "maximum": 86400
+            }
+          }
+        },
+        "readBudget": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["requests"],
+          "properties": {
+            "requests": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          }
+        },
+        "secondOwner": {
+          "const": true
+        },
+        "confidentialClient": {
+          "const": true
+        },
+        "durable": {
+          "const": true
+        },
+        "historyLoss": {
+          "const": true
+        },
+        "hostedIdentity": {
+          "const": true
+        },
+        "introspectionPeer": {
+          "const": true
+        },
+        "storeFault": {
+          "enum": [
+            "legacy-authorization",
+            "field-lookup",
+            "unsafe-projection",
+            "expired-checkpoint",
+            "internal-fault",
+            "invalid-stored-time"
+          ]
+        }
+      }
+    },
+    "resultSummary": {
+      "description": "The only form in which a result is quoted (contract section 3.5): per claimed role the readiness word, every bucket over a fixed denominator, and the printed conditions. The buckets sum to the denominator.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "contract",
+        "suitePin",
+        "subject",
+        "kitSha256",
+        "pinsAnchored",
+        "claims",
+        "conditions"
+      ],
+      "properties": {
+        "contract": {
+          "const": "pdpp-conformance-controls/3"
+        },
+        "suitePin": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 1
+        },
+        "kitSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "pinsAnchored": {
+          "type": "boolean"
+        },
+        "claims": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["role", "readiness", "must"],
+            "properties": {
+              "role": {
+                "type": "string",
+                "minLength": 1
+              },
+              "readiness": {
+                "enum": ["failed", "incomplete", "ready-for-review"]
+              },
+              "must": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["denominator", "counts"],
+                "properties": {
+                  "denominator": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "counts": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "pass",
+                      "fail",
+                      "warning",
+                      "inconclusive",
+                      "error",
+                      "notRun",
+                      "attested"
+                    ],
+                    "properties": {
+                      "pass": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "fail": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "warning": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "inconclusive": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "error": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "notRun": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "attested": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              },
+              "should": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["denominator", "counts"],
+                "properties": {
+                  "denominator": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "counts": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "pass",
+                      "fail",
+                      "warning",
+                      "inconclusive",
+                      "error",
+                      "notRun",
+                      "attested"
+                    ],
+                    "properties": {
+                      "pass": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "fail": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "warning": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "inconclusive": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "error": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "notRun": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "attested": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              },
+              "may": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["denominator", "counts"],
+                "properties": {
+                  "denominator": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "counts": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "pass",
+                      "fail",
+                      "warning",
+                      "inconclusive",
+                      "error",
+                      "notRun",
+                      "attested"
+                    ],
+                    "properties": {
+                      "pass": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "fail": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "warning": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "inconclusive": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "error": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "notRun": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "attested": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "conditions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": ["C1", "C2", "C3", "C4", "C5", "C6", "C7", "C8", "C9"]
+          }
+        }
       }
     }
   }

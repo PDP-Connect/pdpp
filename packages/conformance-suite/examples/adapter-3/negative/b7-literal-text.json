@@ -100,6 +100,10 @@
       "declaration-retrieval": {
         "answer": true,
         "source": "repo:src/declarations/fetch.ts#L30"
+      },
+      "freshness-metadata": {
+        "answer": true,
+        "source": "repo:docs/api.md#L88"
       }
     },
     "limits": {
@@ -129,7 +133,14 @@
       "id": "example-data-server",
       "pins": {
         "suite": "0000000000000000000000000000000000000001",
-        "product": "1111111111111111111111111111111111111111"
+        "product": "1111111111111111111111111111111111111111",
+        "anchors": [
+          {
+            "kind": "git-tag",
+            "repository": "https://example.test/data-server.git",
+            "tag": "v2.4.0"
+          }
+        ]
       }
     },
     "instance": {
@@ -139,6 +150,9 @@
       "command": ["./launch"],
       "verbs": ["prepare", "up", "down", "release", "clock"],
       "envNames": ["OWNER_TOKEN", "OPERATOR_TOKEN", "SECOND_OWNER_PASSWORD"]
+    },
+    "configurations": {
+      "builds": ["lifetimes", "secondOwner", "durable"]
     },
     "listeners": ["HTTP"],
     "addresses": {
@@ -305,12 +319,7 @@
       }
     ],
     "timings": {
-      "startSeconds": 90,
-      "lifetimes": {
-        "accessToken": 30,
-        "authorizationCode": 10,
-        "pendingRequest": 20
-      }
+      "startSeconds": 90
     },
     "statements": {
       "dir": "statements"

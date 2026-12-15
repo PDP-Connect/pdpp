@@ -14,3 +14,9 @@ count, and cannot support a Registered claim.
 
 **Why.** Some Core duties are about internal behaviour. Without statements those records would be `not-run` forever;
 with them the report says plainly who answered, and nothing they say can stand in for an observation.
+
+**What this does not cover.** A valid statement closes its record for readiness before anyone reviews it, so a claim
+can read `ready-for-review` with records only the product has answered. The result shows them in the `attested`
+bucket and prints C8 ("Attested, not reviewed"). The statement binds the product at its pins, not the kit files.
+Changing the declaration, parameters, launcher or page tasks after signing does not void it, because those decide
+only which records run, and a statement closes only a statement-list record that the run selected.
