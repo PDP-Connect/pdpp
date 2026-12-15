@@ -42,7 +42,7 @@ import { createLifecycleDeployment } from "../harness/standins/lifecycle-deploym
 import type { Role } from "../requirements/catalog.ts";
 import { checkDeclaration } from "../source/declaration.ts";
 import { SELF_TEST_LIMIT, SelfTestFamilies } from "./self-test-families.ts";
-import { SHORT_CACHE_SECONDS, useShortSelfTestWaits } from "./self-test-waits.ts";
+import { SHORT_CACHE_SECONDS, selfTestRealTimeFor, useShortSelfTestWaits } from "./self-test-waits.ts";
 import type { Defect, StreamFixture } from "./self-test-server.ts";
 import { SEEDED_INSTANCE, SelfTestServer } from "./self-test-server.ts";
 
@@ -503,7 +503,7 @@ export class SelfTestAdapter implements TargetAdapter {
     }
     this.familySupply = options.families ? new SelfTestFamilies(options.shortWaits ? SHORT_CACHE_SECONDS : undefined) : null;
     if (options.families) {
-      this.lifecycleDeployment = createLifecycleDeployment();
+      this.lifecycleDeployment = { ...createLifecycleDeployment(), realTimeFor: selfTestRealTimeFor };
     }
     this.capabilities = { ...CAPABILITIES, singleUseGrants: options.singleUseGrants ?? CAPABILITIES.singleUseGrants };
     // Clause 5.6-2 binds the AS's view DEFINITIONS, so the violating target is

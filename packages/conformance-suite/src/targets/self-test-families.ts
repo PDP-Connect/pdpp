@@ -19,6 +19,7 @@ import type { ResourceStandIn, ResourcesFamily } from "../harness/families/resou
 import type { TokenLifecycleFamily } from "../harness/families/tokens.ts";
 import type { FamilyAdapters } from "../harness/family.ts";
 import { createAuthorizationStandIn } from "../harness/standins/authorization.ts";
+import { openStandInOwnerLifecycle } from "../harness/standins/owner-lifecycle-adapter.ts";
 import { startResourceStandIn } from "../harness/standins/resources.ts";
 
 /**
@@ -92,7 +93,15 @@ export class SelfTestFamilies {
         options.realTime ? {} : { clock: () => SYNTHETIC_START }
       );
       this.closers.tokens = () => peer.close();
-      this.current.tokens = withLimit<TokenLifecycleFamily>(peer.tokenLifecycle);
+      // The owner-lifecycle fixture is a second server with its own clock. A real-time case needs that one on the real
+      // clock too, because the grants it issues are the ones that must end.
+      const tokens: TokenLifecycleFamily = options.realTime
+        ? {
+            ...peer.tokenLifecycle,
+            openOwnerLifecycle: () => openStandInOwnerLifecycle(startClientFixture, undefined, { realClock: true }),
+          }
+        : peer.tokenLifecycle;
+      this.current.tokens = withLimit<TokenLifecycleFamily>(tokens);
     }
   }
 

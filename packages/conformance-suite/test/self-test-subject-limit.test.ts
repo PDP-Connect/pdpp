@@ -6,10 +6,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { makeContext, runCase } from "../src/harness/runner.ts";
 import { assessFamilies } from "../src/suite.ts";
 import { SelfTestAdapter } from "../src/targets/self-test-adapter.ts";
 import { SELF_TEST_LIMIT, SelfTestFamilies } from "../src/targets/self-test-families.ts";
+import { LIFECYCLE_CACHE_CASES } from "../src/tests/lifecycle-cache.ts";
+import { OWNER_INSTRUCTION_CASES } from "../src/tests/owner-lifecycle-instructions.ts";
+import { TOKEN_LIFECYCLE_CASES as WINDOW_CASES } from "../src/tests/token-lifecycle.ts";
 import { TOKEN_LIFECYCLE_CASES } from "../src/tests/token-family.ts";
+import { legacyDetail, legacyOutcomeName } from "./legacy-outcome-kit.ts";
 import { CONFIDENTIAL } from "./token-family-expectations.ts";
 
 test("the self-test states its limit on the whole subject", () => {
@@ -84,4 +89,65 @@ test("the token stand-in is public unless the case needs a client with a secret"
     await families.close();
   }
   assert.deepEqual(kinds, { default: "public", secret: "confidential" });
+});
+
+test("the advance-erasure case, which waits for three short grants to end, asks for the running clock", () => {
+  const waiting = OWNER_INSTRUCTION_CASES.filter((testCase) => testCase.realTime).map(({ caseId }) => caseId);
+  assert.deepEqual(waiting, ["AS-42c/advance-erasure-applies-at-expiry-or-explicit-ending"]);
+});
+
+test("the owner-lifecycle fixture runs on the running clock only for a real-time case", async () => {
+  const ahead = async (options?: { readonly realTime?: boolean }) => {
+    const families = new SelfTestFamilies();
+    try {
+      await families.begin("tokens", options);
+      const fixture = await families.families.tokens?.openOwnerLifecycle?.();
+      try {
+        return Math.abs((fixture?.now() ?? 0) - Date.now()) < 60_000;
+      } finally {
+        await fixture?.close();
+      }
+    } finally {
+      await families.close();
+    }
+  };
+  assert.equal(await ahead(), false);
+  assert.equal(await ahead({ realTime: true }), true);
+});
+
+test("the lifecycle stand-in starts on short real lifetimes for the three cases that wait one out, and for no other", async () => {
+  const deployment = new SelfTestAdapter(undefined, undefined, { families: true }).lifecycleDeployment;
+  assert.ok(deployment?.realTimeFor);
+  const ids = [
+    "AS-10/first-single-use-read-window-closes-at-expiry",
+    "RS-3/D1a-positive-cache-expires-by-sixty-seconds",
+    "RS-3/D1a-positive-cache-never-outlives-token-exp",
+  ];
+  for (const id of ids) {
+    assert.ok(deployment.realTimeFor(id), id);
+  }
+  assert.equal(deployment.realTimeFor("AS-10/first-single-use-token-has-bounded-expiry"), undefined);
+  const ordinary = await deployment.open(Date.parse("2026-12-01T00:00:00Z"));
+  const short = await deployment.open(Date.parse("2026-12-01T00:00:00Z"), deployment.realTimeFor(ids[0] as string));
+  try {
+    assert.equal(ordinary?.lifetimes, undefined);
+    assert.equal(short?.lifetimes?.accessTokenSeconds, 4);
+  } finally {
+    await ordinary?.close();
+    await short?.close();
+  }
+});
+
+test("the cases that wait a real lifetime out are decided on the self-test, each on its own short lifetime", async () => {
+  const wanted = [
+    ...WINDOW_CASES.filter(({ caseId }) => caseId === "AS-10/first-single-use-read-window-closes-at-expiry"),
+    ...LIFECYCLE_CACHE_CASES.filter(({ caseId }) => caseId.startsWith("RS-3/D1a-positive-cache-")),
+  ];
+  assert.equal(wanted.length, 3);
+  const adapter = new SelfTestAdapter(undefined, undefined, { families: true });
+  for (const testCase of wanted) {
+    // biome-ignore lint/performance/noAwaitInLoops: each case waits its own few seconds on the real clock.
+    const verdict = await runCase(testCase, makeContext(adapter, []));
+    assert.equal(legacyOutcomeName(verdict.outcome), "pass", `${testCase.caseId}: ${legacyDetail(verdict)}`);
+  }
 });

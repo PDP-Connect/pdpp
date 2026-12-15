@@ -3,6 +3,7 @@
 
 import { redactCredentials } from "../harness/adapter.ts";
 import { decidingRun } from "../harness/case-exchanges.ts";
+import type { FamilyCase } from "../harness/runner.ts";
 import type { AssertionOutcome } from "../report/result.ts";
 import { reason } from "../report/verdict.ts";
 import {
@@ -462,4 +463,7 @@ const durability = ownerCase(
   }
 );
 
-export const OWNER_INSTRUCTION_CASES = [advancement, durability];
+/** The advance-erasure case waits for three real short grants to end, so a target that holds its clock arranges it on the real one. */
+const advancementOnRealTime: FamilyCase<"tokens"> = { ...advancement, realTime: true };
+
+export const OWNER_INSTRUCTION_CASES = [advancementOnRealTime, durability];

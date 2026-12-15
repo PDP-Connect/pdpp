@@ -662,6 +662,12 @@ export interface LifecycleDeployment extends DeploymentObservation {
    * `durability-statement`, `pending-history-statement`). Each names its reader and the sha256 of the prose it read.
    */
   readonly proseReadings?: ProseReadings;
+  /**
+   * Short lifetimes this deployment starts with for one named case, which then waits them out on the real clock although
+   * the deployment otherwise moves a virtual one. Only a stand-in offers this, to arrange a case that cannot be decided
+   * on a held clock; a product declares its real clock through `advanceTo` and is not asked.
+   */
+  realTimeFor?: (caseId: string) => DeploymentLifetimes | undefined;
   /** Narrow the declared probe labels to the surfaces and failure domains of one assertion. */
   observationFor?: (caseId: string) => Omit<DeploymentObservation, "adapterId">;
   /**

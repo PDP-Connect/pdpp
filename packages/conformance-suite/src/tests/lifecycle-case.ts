@@ -489,12 +489,14 @@ export function deploymentCase(
         },
       };
       let fixture = await deployment.open(T0);
-      if (fixture && options?.lifetimes && (await lifecycleClock(fixture)).real) {
+      // A stand-in that moves a virtual clock may still arrange this one case on short real lifetimes (`realTimeFor`).
+      const arranged = deployment.realTimeFor?.(caseId);
+      if (fixture && (arranged || options?.lifetimes) && (arranged || (await lifecycleClock(fixture)).real)) {
         // Cleanup of the ordinary fixture cannot decide the case; the reopened one is the one judged.
         await Promise.resolve()
           .then(() => fixture?.close())
           .catch(() => undefined);
-        fixture = await deployment.open(T0, options.lifetimes);
+        fixture = await deployment.open(T0, { ...options?.lifetimes, ...arranged });
       }
       if (!fixture) {
         return {

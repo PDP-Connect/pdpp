@@ -7,6 +7,7 @@
 // unit tests set the same values). No case changes: each still waits past the ending its subject answered, and a run
 // against a real product keeps the defaults.
 
+import type { DeploymentLifetimes } from "../harness/lifecycle-deployment.ts";
 import { realExpiry } from "../tests/lifecycle-real-expiry.ts";
 import { cacheLapse } from "../tests/resource-family-separated.ts";
 
@@ -25,3 +26,19 @@ export function useShortSelfTestWaits(): void {
   cacheLapse.seconds = SHORT_CACHE_SECONDS + 0.5;
   process.env.PDPP_CONFORMANCE_SHORT_GRANT_SECONDS ??= SHORT_GRANT_SECONDS;
 }
+
+/** Seconds of the short real lifetimes below. The suite will not wait on a shorter one (twice its 2 s margin). */
+const SHORT_LIFETIME_SECONDS = 4;
+
+/**
+ * The cases that wait a real lifetime out and cannot be decided on the lifecycle stand-in's moved clock. The stand-in
+ * starts for each of these, and no other case, with the short lifetime it needs; the rest of the run keeps the virtual clock.
+ */
+const REAL_TIME_LIFETIMES: Readonly<Record<string, DeploymentLifetimes>> = {
+  "AS-10/first-single-use-read-window-closes-at-expiry": { accessTokenSeconds: SHORT_LIFETIME_SECONDS },
+  "RS-3/D1a-positive-cache-never-outlives-token-exp": { accessTokenSeconds: SHORT_LIFETIME_SECONDS },
+  "RS-3/D1a-positive-cache-expires-by-sixty-seconds": { positiveCacheSeconds: SHORT_LIFETIME_SECONDS },
+};
+
+/** The short real lifetimes the self-test's lifecycle stand-in starts with for one case, or none. */
+export const selfTestRealTimeFor = (caseId: string): DeploymentLifetimes | undefined => REAL_TIME_LIFETIMES[caseId];

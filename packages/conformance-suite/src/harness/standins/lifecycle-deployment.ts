@@ -239,7 +239,7 @@ export function createLifecycleDeployment(
   defect?: LifecycleDefect,
   advertisedPermissions?: unknown,
   /** Short lifetimes this stand-in is "started with". Supplying them puts its clock on real time, with no moved clock. */
-  lifetimes?: DeploymentLifetimes
+  startedWith?: DeploymentLifetimes
 ): LifecycleDeployment {
   return {
     adapterId: "synthetic-lifecycle",
@@ -280,7 +280,9 @@ export function createLifecycleDeployment(
       }
       return { operationSurfaces: LIFECYCLE_OPS, storageSurfaces: LIFECYCLE_STORES, failureDomains: [domain] };
     },
-    async open(started) {
+    async open(started, requested) {
+      // A case that asks for short lifetimes gets them for this fixture alone, on the real clock; the rest keep the moved one.
+      const lifetimes = requested ?? startedWith;
       let now = started;
       // One real-time mode. With `lifetimes` the stand-in's clock follows the wall clock from `started` for the whole
       // deployment. A case that asks for an ending near the real clock turns the same mode on from then: its time
